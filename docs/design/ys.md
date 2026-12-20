@@ -796,10 +796,10 @@ static i64 Double(i64 x) => x * 2;
 .ys / .yns
     -> parse, resolve, check types and side effects
        |-> JVM output: the current build emits Java class files into script JARs
-       |-> Rust output: planned native lowering for eligible .ys functions
+       |-> Rust output: standalone source for the initial numeric subset
 ```
 
-Java is the current compiled target. The test interpreter runs in Rust,
+Java is the current packaged target. The test interpreter runs in Rust,
 but it does not compile a script to a native library. Generated Rust bindings
 for content, UI, and host calls are not a Rust backend for Yog Script.
 
@@ -816,8 +816,11 @@ target = "jvm"
 "src/fabrication/Quote.ys" = "rust"
 ```
 
-The current build validates the selection but cannot compile files assigned
-to `rust` yet. It reports such files before invoking the compiler; it does not
+The project build validates the selection but does not package Rust-target
+scripts yet. The standalone command `yog-script emit-rust <file.ys>` lowers
+the first pure numeric subset to safe Rust, including the unmodified VLSI
+fabrication quote. It emits source, not a loaded mod or Java/Rust bridge. The
+project build reports such files before invoking the compiler; it does not
 package them as JVM scripts. Overrides cannot name nanites, generated files,
 or files outside `src/`. A different target is a build setting, not a
 different dialect of `.ys`.

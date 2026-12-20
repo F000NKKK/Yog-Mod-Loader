@@ -1,0 +1,199 @@
+//! First native lowering pass: checked, standalone numeric Yog Script.
+//! Emits safe Rust and export names, without building a mod or binding JNI.
+
+mod emit;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use yog_data::{Atom, Diagnostic};
+use yog_script_analyze::{
+    Checked, Type,
+    ast::{Decl, DeclKind, ExprKind, Method, MethodBody, Modifier, StrSeg},
+};
+
+type Result<T> = std::result::Result<T, String>;
+
+/// Rust source and the symbols intended for a later host binding.
+pub struct RustSource {
+    pub code: String,
+    pub exports: BTreeMap<String, String>,
+}
+
+/// Lower a self-contained file. Unsupported syntax fails before publishing any source.
+pub fn lower(name: &str, text: &str) -> std::result::Result<RustSource, Vec<Diagnostic>> {
+    if yog_script_analyze::is_nanites(name) {
+        return Err(native_error(name, "Yog Nanite Script is JVM-only"));
+    }
+    let checked = yog_script_analyze::check(name, text);
+    if checked.problems.iter().any(Diagnostic::is_error) {
+        return Err(checked.problems);
+    }
+    source(&checked).map_err(|detail| native_error(name, detail))
+}
+
+fn native_error(name: &str, detail: impl std::fmt::Display) -> Vec<Diagnostic> {
+    vec![Diagnostic::error(Atom::new(yog_ids::script_problem::NOT_COMPILED), detail).in_file(name)]
+}
+
+fn source(checked: &Checked) -> Result<RustSource> {
+    let mut constants = BTreeSet::new();
+    let mut code = String::new();
+    let mut exports = BTreeMap::new();
+    let mut mods = checked.file.decls.iter().filter(|decl| {
+        !matches!(&decl.kind, DeclKind::Using { path, global: false, statics: false }
+            if path.iter().map(|n| n.text.as_str()).eq(["Yog", "Native"]))
+    });
+    let Some(Decl {
+        kind: DeclKind::Mod { name, body },
+        attributes,
+        modifiers,
+        ..
+    }) = mods.next()
+    else {
+        return Err("native lowering currently requires one numeric mod".into());
+    };
+    if mods.next().is_some()
+        || !attributes.is_empty()
+        || !modifiers.is_empty()
+        || name.text == "Math"
+    {
+        return Err("native lowering currently requires one unmodified numeric mod".into());
+    }
+    for decl in body {
+        if let DeclKind::Field(field) = &decl.kind {
+            let Some(value) = &field.value else {
+                return Err("native constants need a value".into());
+            };
+            if decl.modifiers.as_slice() != [Modifier::Const]
+                || !decl.attributes.is_empty()
+                || field.bound.is_some()
+                || field.was.is_some()
+                || emit::decl_type(&field.ty)? != "i32"
+                || !matches!(value.kind, ExprKind::Int(_))
+            {
+                return Err("only literal i32 constants are supported by native lowering".into());
+            }
+            constants.insert(field.name.text.as_str());
+            code.push_str(&format!(
+                "#[allow(non_upper_case_globals)]\nconst {}: i32 = {};\n",
+                emit::ident("k", &field.name.text)?,
+                emit::expression(value, &checked.types, &constants)?
+            ));
+        }
+    }
+    let mut functions = BTreeSet::new();
+    for decl in body {
+        if matches!(decl.kind, DeclKind::Field(_)) {
+            continue;
+        }
+        let DeclKind::Method(method) = &decl.kind else {
+            return Err(
+                "native lowering supports only constants and static numeric functions".into(),
+            );
+        };
+        let symbol = emit::ident("ys", &method.name.text)?;
+        if !functions.insert(symbol.clone()) {
+            return Err(format!(
+                "native lowering does not yet support overloads: {}",
+                method.name.text
+            ));
+        }
+        let (body, ret) = signature(decl, method)?;
+        let params = method
+            .params
+            .iter()
+            .map(|p| {
+                Ok(format!(
+                    "mut {}: {}",
+                    emit::ident("v", &p.name.text)?,
+                    emit::decl_type(&p.ty)?
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?
+            .join(", ");
+        if let Some(address) = address(decl)?
+            && exports.insert(address, symbol.clone()).is_some()
+        {
+            return Err("duplicate native export address".into());
+        }
+        let mut emitter = emit::Body::new(&checked.types, &constants, &ret);
+        match body {
+            MethodBody::Block(block) => emitter.block(block)?,
+            MethodBody::Expr(expr) => emitter.return_expr(expr)?,
+        }
+        code.push_str(&format!(
+            "#[allow(non_snake_case, unused_mut, unused_parens)]\npub fn {symbol}({params}) -> {ret} {{\n{}}}\n",
+            emitter.code
+        ));
+    }
+    if functions.is_empty() {
+        return Err("native lowering needs at least one numeric function".into());
+    }
+    Ok(RustSource { code, exports })
+}
+
+fn signature<'a>(decl: &Decl, method: &'a Method) -> Result<(&'a MethodBody, String)> {
+    if !decl.has(Modifier::Static)
+        || decl
+            .modifiers
+            .iter()
+            .any(|m| !matches!(m, Modifier::Static | Modifier::Public | Modifier::Private))
+        || method.explicit.is_some()
+        || !method.generics.is_empty()
+        || !method.constraints.is_empty()
+        || method.requires.is_some()
+        || method.params.iter().any(|p| {
+            p.extension
+                || p.params
+                || p.pass.is_some()
+                || p.lifetime.is_some()
+                || p.default.is_some()
+        })
+    {
+        return Err(format!(
+            "unsupported native signature: {}",
+            method.name.text
+        ));
+    }
+    let body = method.body.as_ref().ok_or("native function needs a body")?;
+    let ret = method
+        .ret
+        .as_ref()
+        .ok_or("native function needs a numeric result")?;
+    Ok((body, emit::decl_type(ret)?))
+}
+
+fn address(decl: &Decl) -> Result<Option<String>> {
+    let attr = match decl.attributes.as_slice() {
+        [] => return Ok(None),
+        [attr]
+            if attr
+                .path
+                .iter()
+                .map(|n| n.text.as_str())
+                .eq([yog_script_ids::system::PROVIDE]) =>
+        {
+            attr
+        }
+        _ => return Err("only [Provide] is supported on a native numeric function".into()),
+    };
+    match attr.args.as_slice() {
+        [arg] if arg.name.is_none() && arg.pass.is_none() => match &arg.value.kind {
+            ExprKind::Str(segments) => match segments.as_slice() {
+                [StrSeg::Text(address)] => Ok(Some(address.clone())),
+                _ => Err("native [Provide] needs a literal address".into()),
+            },
+            _ => Err("native [Provide] needs a literal address".into()),
+        },
+        _ => Err("native [Provide] needs one address".into()),
+    }
+}
+
+fn numeric_type(ty: &Type) -> Result<&'static str> {
+    match ty {
+        Type::I32 => Ok("i32"),
+        Type::F64 => Ok("f64"),
+        Type::Bool => Ok("bool"),
+        _ => Err(format!("unsupported native scalar type: {ty}")),
+    }
+}

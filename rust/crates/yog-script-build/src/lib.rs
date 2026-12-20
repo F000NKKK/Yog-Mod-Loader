@@ -11,6 +11,7 @@ mod files;
 pub mod index;
 mod jvm;
 mod macros;
+pub mod native;
 mod versions;
 
 use yog_data::Diagnostic;

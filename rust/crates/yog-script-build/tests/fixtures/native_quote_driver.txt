@@ -1,0 +1,35 @@
+fn reference(depths: &[i32], rows: &[f64], discount: f64, max: i32) -> Vec<f64> {
+    if depths.is_empty() || depths.len() * 6 != rows.len() || depths.iter().any(|d| !(1..=max).contains(d)) {
+        return Vec::new();
+    }
+    (0..6).map(|material| {
+        let sum = depths.iter().zip(rows.chunks_exact(6)).fold(0.0, |sum, (&depth, row)| {
+            let factor = (1..depth).fold(discount, |factor, _| factor * discount);
+            sum + row[material] * factor
+        });
+        sum.ceil()
+    }).collect()
+}
+
+fn main() {
+    assert_eq!(ys_Add(i32::MAX), i32::MIN);
+    for case in 0..4096 {
+        let n = 1 + case % 17;
+        let depths: Vec<i32> = (0..n).map(|i| (1 + (case + i * 7) % 8) as i32).collect();
+        let subtotals: Vec<f64> = (0..n*6).map(|i| ((i * 13 + case * 7) % 409) as f64 / 16.0).collect();
+        let discount = (1 + case % 31) as f64 / 32.0;
+        let expected = reference(&depths, &subtotals, discount, 8);
+        let got = ys_Calculate(depths, subtotals, discount, 8);
+        assert!(got.iter().map(|x| x.to_bits()).eq(expected.iter().map(|x| x.to_bits())), "case {case}: {got:?} versus {expected:?}");
+    }
+    for (depths, rows, limit) in [
+        (vec![], vec![], 8),
+        (vec![0], vec![1.0; 6], 8),
+        (vec![9], vec![1.0; 6], 8),
+        (vec![1, 2], vec![1.0; 6], 8),
+        (vec![1], vec![1.0; 7], 8),
+    ] {
+        assert!(ys_Calculate(depths, rows, 0.5, limit).is_empty());
+    }
+    println!("4096 reference cases plus rejects");
+}
