@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::ast::{Decl, DeclKind, Name};
 use crate::resolve::DefKind;
 use crate::token::Span;
 use crate::{Env, check_source};
@@ -38,13 +39,15 @@ impl SemanticKind {
 }
 
 /// A classified name's UTF-8 byte range in the checked source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticToken {
     pub span: Span,
     pub kind: SemanticKind,
     /// Same-source declaration for a reference resolved by lexical scope.
     /// Overload and member calls need the type checker's selected declaration.
     pub definition: Option<Span>,
+    /// Markdown from the parsed `///` comments on this declaration.
+    pub documentation: Option<String>,
 }
 
 pub(crate) type Marks = Vec<(Span, SemanticKind, String)>;
@@ -75,6 +78,7 @@ pub fn check_with_semantics(
                     span,
                     kind,
                     definition: None,
+                    documentation: None,
                 });
             item.kind = kind;
             item.definition = definition.or(item.definition);
@@ -99,7 +103,83 @@ pub fn check_with_semantics(
     for (span, kind, spelling) in checked.types.semantic_marks().iter() {
         add(*span, *kind, spelling, None);
     }
+    add_documentation(source, &checked.file.decls, &mut tokens);
     (checked.problems, tokens.into_values().collect())
+}
+
+fn add_documentation(
+    source: &str,
+    declarations: &[Decl],
+    tokens: &mut BTreeMap<(u32, u32), SemanticToken>,
+) {
+    // Use the parser's attachment, including doc lines before attributes;
+    // a spelling search could attach one overload's docs to another.
+    let mut pending = vec![declarations];
+    while let Some(group) = pending.pop() {
+        for decl in group {
+            if let Some((name, kind)) = documentation_name(&decl.kind) {
+                record_documentation(source, name, kind, &decl.doc, tokens);
+            }
+            if let DeclKind::Enum { variants, .. } = &decl.kind {
+                for variant in variants {
+                    record_documentation(
+                        source,
+                        &variant.name,
+                        SemanticKind::EnumVariant,
+                        &variant.doc,
+                        tokens,
+                    );
+                }
+            }
+            if !decl.kind.members().is_empty() {
+                pending.push(decl.kind.members());
+            }
+        }
+    }
+}
+
+fn documentation_name(kind: &DeclKind) -> Option<(&Name, SemanticKind)> {
+    Some(match kind {
+        DeclKind::Method(method) => (&method.name, SemanticKind::Method),
+        DeclKind::Delegate(method) => (&method.name, SemanticKind::Type),
+        DeclKind::Field(field) => (&field.name, SemanticKind::Property),
+        DeclKind::Event { name, .. } | DeclKind::Property { name, .. } => {
+            (name, SemanticKind::Property)
+        }
+        DeclKind::Content { kind, .. } if kind.text == yog_ids::kind::RECIPE => return None,
+        DeclKind::Type { name, .. }
+        | DeclKind::Unit { name, .. }
+        | DeclKind::Alias { name, .. }
+        | DeclKind::Content { name, .. }
+        | DeclKind::Component { name, .. }
+        | DeclKind::Screen { name, .. }
+        | DeclKind::Mod { name, .. } => (name, SemanticKind::Type),
+        DeclKind::Enum { name, .. } => (name, SemanticKind::Enum),
+        DeclKind::System { name, .. } => (name, SemanticKind::Method),
+        _ => return None,
+    })
+}
+
+fn record_documentation(
+    source: &str,
+    name: &Name,
+    kind: SemanticKind,
+    doc: &[String],
+    tokens: &mut BTreeMap<(u32, u32), SemanticToken>,
+) {
+    let span = name.span;
+    if !doc.iter().any(|line| !line.trim().is_empty()) || !written_name(source, span, &name.text) {
+        return;
+    }
+    let item = tokens
+        .entry((span.start, span.end))
+        .or_insert(SemanticToken {
+            span,
+            kind,
+            definition: None,
+            documentation: None,
+        });
+    item.documentation = Some(doc.join("\n"));
 }
 
 fn written_name(source: &str, span: Span, spelling: &str) -> bool {

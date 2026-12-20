@@ -20,6 +20,8 @@ pub(crate) struct WireToken {
     kind: String,
     #[data(default)]
     definition: Option<WireSpan>,
+    #[data(default)]
+    documentation: Option<String>,
 }
 
 #[derive(Debug, Schema)]
@@ -48,6 +50,7 @@ pub(crate) fn check(path: &str, text: &str) -> Checked {
                             start: span.start,
                             end: span.end,
                         }),
+                        documentation: token.documentation,
                     })
                     .collect(),
             ),

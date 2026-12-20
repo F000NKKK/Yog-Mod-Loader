@@ -78,3 +78,55 @@ fn jumps_only_to_lexically_resolved_bindings() {
     let use_at = source.find("Add(1, 2)").expect("overloaded call");
     assert_eq!(token_at(use_at).definition, None);
 }
+
+#[test]
+fn attaches_markdown_to_exact_declarations_without_guessing_an_overload() {
+    let source = r#"/// **Modes** for the test.
+enum Mode {
+    /// An idle mode.
+    Idle,
+    /// Working.
+    Active,
+}
+/// Adds one input.
+///
+/// ```ys
+/// Add(1);
+/// ```
+[Obsolete("test")]
+i32 Add(i32 n) => n;
+/// Adds two inputs.
+i32 Add(i32 n, i32 m) => n + m;
+// Not a documentation comment.
+i32 NoDocs() => 0;
+i32 Call() => Add(1, 2);
+"#;
+    let tokens = semantic_tokens("Docs.ys", source, Env::default());
+    let token = |marker: &str| {
+        let start = source.find(marker).expect("fixture spelling");
+        tokens
+            .iter()
+            .find(|t| t.span.start as usize == start)
+            .expect("fixture token")
+    };
+    assert_eq!(
+        token("Mode {").documentation.as_deref(),
+        Some("**Modes** for the test.")
+    );
+    assert_eq!(
+        token("Idle,").documentation.as_deref(),
+        Some("An idle mode.")
+    );
+    assert_eq!(token("Active,").documentation.as_deref(), Some("Working."));
+    assert_eq!(
+        token("Add(i32 n)").documentation.as_deref(),
+        Some("Adds one input.\n\n```ys\nAdd(1);\n```"),
+    );
+    assert_eq!(
+        token("Add(i32 n,").documentation.as_deref(),
+        Some("Adds two inputs.")
+    );
+    assert!(token("NoDocs()").documentation.is_none());
+    assert!(token("Add(1, 2)").documentation.is_none());
+    assert!(token("Add(1, 2)").definition.is_none());
+}
