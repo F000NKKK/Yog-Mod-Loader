@@ -792,20 +792,45 @@ static i64 Double(i64 x) => x * 2;
 
 ## 8. How it compiles
 
+```text
+.ys / .yns
+    -> parse, resolve, check types and side effects
+       |-> JVM output: the current build emits Java class files into script JARs
+       |-> Rust output: planned native lowering for eligible .ys functions
 ```
-.ys / .yns ─► parse ─► resolve (Yog's surface; a .yns also the class
-                        index of each version it targets; yog-ids, the
-                        mod's .yres) ─► type check (sides, ranges,
-                        nullables) ─► Yog IR (Yog Data, in the .yog)
-                                                   │
-                         ┌─────────────────────────┴───────────────┐
-                         ▼                                         ▼
-              JVM: the host lowers IR to bytecode       Rust: `yog build` lowers IR to a
-              at launch, running in the host through     generated crate (rustc): logic that
-              Yog's own hooks (events, ticks, mirrors,   isn't hot, or a mod's choice
-              services): no bus on hot paths; a .yns
-              through nanites (Mixin-level)
-```
+
+Java is the current compiled target. The test interpreter runs in Rust,
+but it does not compile a script to a native library. Generated Rust bindings
+for content, UI, and host calls are not a Rust backend for Yog Script.
+
+### Runtime placement and boundary
+
+- Keep code that reads or changes Minecraft objects on the JVM and the
+  correct game thread. JVM callbacks, tick logic, and local calls should
+  not cross JNI or serialize through the bus simply because they are written
+  in `.ys`.
+- A project chooses its default target, and its build configuration may
+  override the target by `.ys` file. No syntax change or handwritten bridge
+  is required in `.ys`. Both sides resolve the same typed call. Calls within
+  one target are direct; a call between JVM and Rust emits a typed bridge in
+  the required direction. Keep target selection out of the source language
+  and package both outputs together in mixed builds.
+- Start native lowering with pure functions over owned numeric values and
+  arrays, with no Minecraft handles, GUI, or remote effects. Reject an
+  unsupported native file or a cross-target signature that cannot preserve
+  types, ownership, or thread affinity at build time. Do not silently run
+  a different backend. `.yns` game patches stay JVM-only.
+- Share name resolution, type checks, and language semantics across targets.
+  Native code consumes its own data; do not share raw heap objects or let
+  either runtime mutate the other's state. Cross only at compiler-generated calls between targets or declared host
+  services and events, with one request/result for a complete operation where possible.
+  Keep explicit ABI versions, ownership, and error semantics at that boundary.
+- Use the VLSI fabrication quote as the first parity fixture: run the same
+  source and edge cases through the interpreter, JVM, and future native
+  backend. Measure direct execution and full cross-runtime exchange
+  separately; report debug and release builds and keep Minecraft work outside
+  the pure computation measurement. Do not select a target based on a single
+  benchmark.
 
 - `yog-script-analyze` reads a source (lexer, parser, resolver);
   `yog-script-build` is the compiler; `yog-cli` builds a mod's scripts
@@ -820,7 +845,7 @@ static i64 Double(i64 x) => x * 2;
 - Every mod has a native: the generated Rust of its content and `.yui`
   design, with a crate root `yog build` writes when the mod has no
   `src/lib.rs`. Its Yog Script reaches it through generated bindings
-  (`ys-bindings.md`). Rust lowering is chosen per mod or per method.
+  (`ys-bindings.md`). The future Rust target will be selected explicitly; it is not part of today's build.
 - Line numbers: bytecode carries `SourceFile` = the `.ys` and its lines.
 
 ## 9. Steps
