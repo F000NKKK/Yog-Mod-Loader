@@ -74,9 +74,8 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100"
 authors = ["F000NK, Yog Team, Voluntas Progressus"]
 # Default for the protected engine (runtime + host). The mod-author-facing
 # `yog-api` overrides this with a permissive license so the
@@ -84,14 +83,12 @@ authors = ["F000NK, Yog Team, Voluntas Progressus"]
 license = "AGPL-3.0-only"
 
 [workspace.dependencies]
-bumpalo = "3"
 const_format = "0.2.37"
 # Names composed in macros (`actions!`'s functions: `GiveItem` → `give_item`).
 pastey = "0.2.3"
 criterion = { version = "0.8", default-features = false }
 libc = "0.2"
 resvg = { version = "0.49", default-features = false }
-serde_spanned = "1"
 toml = { version = "1", default-features = false }
 yog-abi = { version = "0.37.0", path = "crates/yog-abi" }
 yog-api = { version = "0.109.0", path = "crates/yog-api" }
@@ -124,7 +121,6 @@ yog-mirror = { version = "0.7.0", path = "crates/yog-mirror" }
 yog-sync = { version = "0.8.0", path = "crates/yog-sync" }
 yog-media = { version = "0.11.0", path = "crates/yog-media" }
 yog-interop = { version = "0.29.0", path = "crates/yog-interop" }
-yog-kit = { version = "0.20.0", path = "crates/yog-kit" }
 yog-inventory = { version = "0.28.0", path = "crates/yog-inventory" }
 yog-logging = { version = "0.7.0", path = "crates/yog-logging" }
 yog-network = { version = "0.9.0", path = "crates/yog-network" }
@@ -132,7 +128,6 @@ yog-registry = { version = "0.45.0", path = "crates/yog-registry" }
 yog-mappings = { version = "0.5.0", path = "crates/yog-mappings" }
 yog-script-analyze = { version = "0.6.1", path = "crates/yog-script-analyze" }
 yog-script-ids = { version = "0.4.1", path = "crates/yog-script-ids" }
-yog-script = { version = "0.8.1", path = "crates/yog-script" }
 yog-script-build = { version = "0.6.1", path = "crates/yog-script-build" }
 yog-script-run = { version = "0.5.0", path = "crates/yog-script-run" }
 yog-script-java = { version = "0.5.1", path = "crates/yog-script-java" }
@@ -142,14 +137,10 @@ yog-ui = { version = "0.53.0", path = "crates/yog-ui" }
 yog-worldgen = { version = "0.11.0", path = "crates/yog-worldgen" }
 syn = { version = "3", features = ["full", "extra-traits"] }
 quote = "1"
-proc-macro-crate = "3.5.0"
 proc-macro2 = "1"
 serde = { version = "1", features = ["derive"] }
-linkme = "0.3"
 serde_json = "1"
 # What yog-data's benchmarks measure it against (dev only).
-rkyv = "0.8"
-postcard = { version = "1", features = ["alloc"] }
 semver = "1"
 png = "0.18"
 base64 = "0.23"

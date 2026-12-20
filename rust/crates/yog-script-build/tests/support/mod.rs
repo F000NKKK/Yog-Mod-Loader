@@ -9,7 +9,7 @@ use std::process::Command;
 use yog_script_analyze::ast::Decl;
 use yog_script_analyze::{Env, check_in, declarations};
 
-/// The JDK the tests run with: `YOG_TEST_JDK`, else Java 21's.
+/// Fallback when neither `YOG_TEST_JDK` nor `JAVA_HOME` is set.
 const JDK: &str = "/usr/lib/jvm/java-21-openjdk-amd64";
 /// The package the sources compile into.
 const PACKAGE: &str = "t";
@@ -23,7 +23,14 @@ fn runtime_jar() -> PathBuf {
 }
 
 fn jdk() -> PathBuf {
-    std::env::var_os("YOG_TEST_JDK").map_or_else(|| PathBuf::from(JDK), PathBuf::from)
+    std::env::var_os("YOG_TEST_JDK")
+        .or_else(|| std::env::var_os("JAVA_HOME"))
+        .map_or_else(|| PathBuf::from(JDK), PathBuf::from)
+}
+
+fn java_tool(jdk: &Path, name: &str) -> PathBuf {
+    jdk.join("bin")
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
 /// What `expr` (Java, over the compiled classes: `t.MainScript.Run()`)
@@ -36,7 +43,14 @@ pub fn run(sources: &[(&str, &str)], expr: &str) -> Option<String> {
 /// `run`, the sources warned of each of `warned` (codes) and of nothing else.
 pub fn run_warned(sources: &[(&str, &str)], expr: &str, warned: &[&str]) -> Option<String> {
     let (jdk, jar) = (jdk(), runtime_jar());
-    if !jdk.join("bin/javac").is_file() || !jar.is_file() {
+    let (javac, java) = (java_tool(&jdk, "javac"), java_tool(&jdk, "java"));
+    if !javac.is_file() || !java.is_file() || !jar.is_file() {
+        assert!(
+            std::env::var_os("YOG_REQUIRE_JVM_TESTS").is_none(),
+            "JVM tests require both a JDK at {} and {}",
+            jdk.display(),
+            jar.display()
+        );
         eprintln!(
             "SKIPPED: no JDK at {} or no {}",
             jdk.display(),
@@ -110,7 +124,7 @@ pub fn run_warned(sources: &[(&str, &str)], expr: &str, warned: &[&str]) -> Opti
     .unwrap();
     files.push(main);
     let classes = work.join("classes");
-    let javac = Command::new(jdk.join("bin/javac"))
+    let javac = Command::new(javac)
         .arg("-nowarn")
         .arg("-cp")
         .arg(&jar)
@@ -125,7 +139,7 @@ pub fn run_warned(sources: &[(&str, &str)], expr: &str, warned: &[&str]) -> Opti
         String::from_utf8_lossy(&javac.stderr)
     );
     let cp = std::env::join_paths([classes.as_path(), jar.as_path()]).unwrap();
-    let java = Command::new(jdk.join("bin/java"))
+    let java = Command::new(java)
         .arg("-cp")
         .arg(cp)
         .arg("Main")

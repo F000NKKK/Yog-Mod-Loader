@@ -263,7 +263,10 @@ owned!(
     /// A value kept for each player of the world, by uuid
     /// (`<world>/yog-data/<mod>/player/<uuid>.ydata`, at its key); synced,
     /// to that player alone.
-    PlayerData, String, &str, str::to_owned,
+    PlayerData,
+    String,
+    &str,
+    str::to_owned,
     &Owners {
         place: |uuid, key| Some((crate::storage::player(uuid)?, key.to_owned())),
         whose: |_| None,
@@ -276,7 +279,9 @@ owned!(
     /// A value kept for each block, by dimension and place (its chunk's
     /// store, as `<x>_<y>_<z>.<key>` within the chunk): removed as it's
     /// broken or another is put there.
-    BlockData, (String, [i32; 3]), (&str, BlockPos),
+    BlockData,
+    (String, [i32; 3]),
+    (&str, BlockPos),
     |(dim, pos): (&str, BlockPos)| (dim.to_owned(), [pos.x, pos.y, pos.z]),
     &Owners {
         place: block_place,

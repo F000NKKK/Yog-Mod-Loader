@@ -1,5 +1,5 @@
 [toolchain]
-channel = "1.99"
+channel = "1.100.0"
 components = ["rustfmt", "clippy", "llvm-tools"]
 # Every platform a `.yog` bundles natives for; rustup installs missing ones on first use.
 targets = [
