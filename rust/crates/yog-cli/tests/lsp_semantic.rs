@@ -7,13 +7,14 @@ use substrate_framing::{read_frame, write_frame};
 
 #[test]
 fn stdio_colors_unsaved_script_and_updates_exact_utf16_ranges() {
-    let source = "enum Mode { Idle, Active }\r\nclass Reader {\r\n    /// Adds **one**.\r\n    public static i32 Read(i32 value) => value;\r\n}\r\ni32 Use() => Reader.Read(3);";
+    let source = "enum Mode { Idle, Active }\r\nclass Reader {\r\n    /// Adds **one**.\r\n    public static i32 Read(i32 value) => value;\r\n}\r\ni32 Use() => Reader.Read(3);\r\nconst i32 Limit = 42;";
     let edited = r#"enum Mode { Idle, Active }
 class Reader {
     /// Adds **one**.
     public static i32 Read(i32 value) => value;
 }
-i32 Use() { string s = "💡"; return Reader.Read(3); }"#;
+i32 Use() { string s = "💡"; return Reader.Read(3); }
+const i32 Limit = 42;"#;
     let uri = Url::from_file_path(std::env::temp_dir().join("not-written # семантика.ys")).unwrap();
     let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
         .arg("lsp")
@@ -73,6 +74,7 @@ i32 Use() { string s = "💡"; return Reader.Read(3); }"#;
         assert!(marks.contains(&(0, "Idle".into(), "enumMember".into())));
         assert!(marks.contains(&(5, "Reader".into(), "type".into())));
         assert!(marks.contains(&(5, "Read".into(), "method".into())));
+        assert!(marks.contains(&(6, "Limit".into(), "constant".into())));
     }
     let row = edited.lines().nth(5).unwrap();
     let column = row[..row.find("Reader.Read").unwrap() + "Reader.".len()]
