@@ -145,19 +145,19 @@ pub(crate) fn highlight_text(path: &str, text: &str) -> Highlighted {
     let tokens = tokens
         .into_iter()
         .map(|mut token| {
-            let location = token.project_definition.as_ref().and_then(|target| {
+            let location = token.project_definition.as_mut().and_then(|target| {
                 let (name, source) = siblings.get(target.source)?;
-                locations
+                let location = locations
                     .entry(target.source)
                     .or_insert_with(|| ScriptLocations::new(root, name, source))
                     .as_ref()?
-                    .locate(target)
-            });
-            if location.is_some()
-                && let Some(target) = &mut token.project_definition
-            {
+                    .locate(target)?;
                 token.documentation = target.documentation.take();
-            }
+                token.signature = target.signature.and_then(|header| {
+                    yog_script_analyze::method_signature(source, header, target.span)
+                });
+                Some(location)
+            });
             (token, location)
         })
         .collect();

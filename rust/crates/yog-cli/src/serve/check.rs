@@ -24,6 +24,8 @@ pub(crate) struct WireToken {
     project_definition: Option<crate::script::ScriptLocation>,
     #[data(default)]
     documentation: Option<String>,
+    #[data(default)]
+    signature: Option<String>,
 }
 
 #[derive(Debug, Schema)]
@@ -54,6 +56,7 @@ pub(crate) fn check(path: &str, text: &str) -> Checked {
                         }),
                         project_definition,
                         documentation: token.documentation,
+                        signature: token.signature,
                     })
                     .collect(),
             ),

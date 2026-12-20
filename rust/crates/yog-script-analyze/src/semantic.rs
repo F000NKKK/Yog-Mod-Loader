@@ -50,6 +50,8 @@ pub struct SemanticToken {
     pub project_definition: Option<ProjectDefinition>,
     /// Markdown from the parsed `///` comments on this declaration.
     pub documentation: Option<String>,
+    /// A method signature suitable for plaintext display, without its body.
+    pub signature: Option<String>,
 }
 
 pub(crate) type Marks = Vec<(Span, SemanticKind, String)>;
@@ -64,6 +66,8 @@ pub struct ProjectDefinition {
     pub source: usize,
     pub span: Span,
     pub spelling: String,
+    /// Exact header range of the selected declaration in its own file.
+    pub signature: Option<Span>,
     /// Parsed Markdown of the selected declaration, if unambiguous.
     pub documentation: Option<String>,
 }
@@ -99,6 +103,7 @@ pub fn check_with_semantics(
                     definition: None,
                     project_definition: None,
                     documentation: None,
+                    signature: None,
                 });
             item.kind = kind;
             item.definition = definition.or(item.definition);
@@ -168,32 +173,33 @@ fn add_call_definitions(
             definition: None,
             project_definition: None,
             documentation: None,
+            signature: None,
         });
         item.kind = SemanticKind::Method;
         match origin {
             MethodSource::Current => item.definition = Some(span),
             MethodSource::Other(source) => {
-                let documentation = others.get(source).and_then(|decls| {
+                let details = others.get(source).and_then(|decls| {
                     sibling_docs
                         .entry(source)
                         .or_insert_with(|| method_docs(decls))
                         .get(&(span.start, span.end, spelling))
                         .copied()
                         .flatten()
-                        .and_then(markdown)
                 });
                 item.project_definition = Some(ProjectDefinition {
                     source,
                     span,
                     spelling: spelling.to_owned(),
-                    documentation,
+                    documentation: details.and_then(|(_, doc)| markdown(doc)),
+                    signature: details.map(|(signature, _)| signature),
                 })
             }
         }
     }
 }
 
-type MethodDocs<'a> = BTreeMap<(u32, u32, &'a str), Option<&'a [String]>>;
+type MethodDocs<'a> = BTreeMap<(u32, u32, &'a str), Option<(Span, &'a [String])>>;
 
 fn method_docs(declarations: &[Decl]) -> MethodDocs<'_> {
     let mut docs = BTreeMap::new();
@@ -202,7 +208,7 @@ fn method_docs(declarations: &[Decl]) -> MethodDocs<'_> {
             let name = &method.name;
             docs.entry((name.span.start, name.span.end, name.text.as_str()))
                 .and_modify(|previous| *previous = None)
-                .or_insert(Some(declaration.doc.as_slice()));
+                .or_insert(Some((method.signature, declaration.doc.as_slice())));
         }
     }
     docs
@@ -240,7 +246,11 @@ fn add_documentation(
     // a spelling search could attach one overload's docs to another.
     for decl in walk_declarations(declarations) {
         if let Some((name, kind)) = documentation_name(&decl.kind) {
-            record_documentation(source, name, kind, &decl.doc, tokens);
+            let signature = match &decl.kind {
+                DeclKind::Method(method) => method_signature(source, method.signature, name.span),
+                _ => None,
+            };
+            record_documentation(source, name, kind, (&decl.doc, signature), tokens);
         }
         if let DeclKind::Enum { variants, .. } = &decl.kind {
             for variant in variants {
@@ -248,7 +258,7 @@ fn add_documentation(
                     source,
                     &variant.name,
                     SemanticKind::EnumVariant,
-                    &variant.doc,
+                    (&variant.doc, None),
                     tokens,
                 );
             }
@@ -282,16 +292,17 @@ fn record_documentation(
     source: &str,
     name: &Name,
     kind: SemanticKind,
-    doc: &[String],
+    (doc, signature): (&[String], Option<String>),
     tokens: &mut BTreeMap<(u32, u32), SemanticToken>,
 ) {
     let span = name.span;
     if !written_name(source, span, &name.text) {
         return;
     }
-    let Some(documentation) = markdown(doc) else {
+    let documentation = markdown(doc);
+    if documentation.is_none() && signature.is_none() {
         return;
-    };
+    }
     let item = tokens
         .entry((span.start, span.end))
         .or_insert(SemanticToken {
@@ -300,8 +311,25 @@ fn record_documentation(
             definition: None,
             project_definition: None,
             documentation: None,
+            signature: None,
         });
-    item.documentation = Some(documentation);
+    item.documentation = documentation;
+    item.signature = signature;
+}
+
+/// Extracts the parser's header as plain text, or suppresses an invalid/synthetic
+/// span. Complex types, defaults and line breaks stay exactly as written.
+#[must_use]
+pub fn method_signature(source: &str, header: Span, name: Span) -> Option<String> {
+    const MAX_HEADER_BYTES: u32 = 4096;
+    if !(header.start < name.start && name.end < header.end)
+        || header.end - header.start > MAX_HEADER_BYTES
+    {
+        return None;
+    }
+    source
+        .get(header.start as usize..header.end as usize)
+        .map(str::to_owned)
 }
 
 fn written_name(source: &str, span: Span, spelling: &str) -> bool {

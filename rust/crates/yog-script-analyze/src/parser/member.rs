@@ -209,8 +209,10 @@ impl Parser<'_, '_, '_> {
         } else {
             None
         };
+        let signature = name.span.to(self.prev());
         let body = self.method_body()?;
         Ok(Method {
+            signature,
             ret,
             name,
             explicit: None,

@@ -119,7 +119,7 @@ impl Checker<'_, '_, '_> {
         }
         let t = self.member(&on, &name.text, safe, name.span);
         if matches!(on, Type::Namespace(_)) {
-            self.mark_enum_type(&t, name.span, &name.text);
+            self.mark_static_type(&t, name.span, &name.text);
         }
         // `a.B` known not null where a condition proved it.
         let path = super::nulls::path_of(expr).map(|p| super::nulls::member_path(&p, &name.text));
@@ -147,7 +147,7 @@ impl Checker<'_, '_, '_> {
             return t;
         }
         let t = self.name(name, e.span);
-        self.mark_enum_type(&t, e.span, name);
+        self.mark_static_type(&t, e.span, name);
         self.member_read(name, &t, e.span);
         // A member by its name alone: known not null as a local is.
         if self.is_narrowed(name, 0) {
@@ -156,15 +156,20 @@ impl Checker<'_, '_, '_> {
         t
     }
 
-    fn mark_enum_type(&mut self, ty: &Type, span: Span, spelling: &str) {
+    fn mark_static_type(&mut self, ty: &Type, span: Span, spelling: &str) {
         if self.types.collects_semantics()
             && let Type::Static(name, args) = ty
-            && self
+        {
+            let kind = if self
                 .own
                 .get(name, args.len())
                 .is_some_and(|own| own.is_enum)
-        {
-            self.types.mark(span, crate::SemanticKind::Enum, spelling);
+            {
+                crate::SemanticKind::Enum
+            } else {
+                crate::SemanticKind::Type
+            };
+            self.types.mark(span, kind, spelling);
         }
     }
 

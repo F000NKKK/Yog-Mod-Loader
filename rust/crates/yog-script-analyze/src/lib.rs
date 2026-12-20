@@ -41,7 +41,8 @@ pub mod yog;
 
 mod semantic;
 pub use semantic::{
-    ProjectDefinition, SemanticKind, SemanticToken, check_with_semantics, semantic_tokens,
+    ProjectDefinition, SemanticKind, SemanticToken, check_with_semantics, method_signature,
+    semantic_tokens,
 };
 
 use std::path::Path;

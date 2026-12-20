@@ -64,12 +64,16 @@ impl Parser<'_, '_, '_> {
                 _ => break,
             }
         }
+        let signature_start = self.span().start;
         let mut modifiers = Vec::new();
         while let Some(m) = self.modifier_here() {
             modifiers.push(m);
             self.bump();
         }
-        let kind = self.decl_kind()?;
+        let mut kind = self.decl_kind()?;
+        if let DeclKind::Method(method) = &mut kind {
+            method.signature.start = signature_start;
+        }
         Ok(Decl {
             attributes,
             doc,

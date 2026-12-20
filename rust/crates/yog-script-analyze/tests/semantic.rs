@@ -231,3 +231,35 @@ i32 External() => Reader.Read(3, 4);
         other_source.find("Read(i32").unwrap()
     );
 }
+
+#[test]
+fn method_signature_excludes_docs_attributes_and_the_body() {
+    let source = r#"
+class Reader {
+    /// A documented overload.
+    [Obsolete("use another method")]
+    public static i32 Read(
+        i32 value = 2,
+        i32 scale = 3
+    ) => value * scale;
+    public void Reset() {}
+}
+interface Source {
+    i32 Size();
+}
+"#;
+    let tokens = semantic_tokens("Reader.ys", source, Env::default());
+    let signature = |name| {
+        let start = source.find(name).unwrap() as u32;
+        tokens
+            .iter()
+            .find(|token| token.span.start == start)
+            .and_then(|token| token.signature.as_deref())
+    };
+    assert_eq!(
+        signature("Read("),
+        Some("public static i32 Read(\n        i32 value = 2,\n        i32 scale = 3\n    )")
+    );
+    assert_eq!(signature("Reset("), Some("public void Reset()"));
+    assert_eq!(signature("Size("), Some("i32 Size()"));
+}

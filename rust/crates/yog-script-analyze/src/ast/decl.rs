@@ -200,6 +200,8 @@ pub struct Prop {
 /// `i32 Area(i32 w, i32 h) => w * h;`; `ret` None: `void`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Method {
+    /// Header as written, without attributes or body. Synthetic accessors have an empty span.
+    pub signature: Span,
     pub ret: Option<Type>,
     pub name: Name,
     /// The interface it implements explicitly (`void ICollection<T>.Add(T

@@ -81,6 +81,7 @@ impl Indexer {
         body: Option<MethodBody>,
     ) -> Method {
         Method {
+            signature: Default::default(),
             ret,
             name: Name {
                 text: accessor_name(word),
