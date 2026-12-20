@@ -9,7 +9,7 @@ mod members;
 mod templates;
 mod threads;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::{self, Method};
 
@@ -133,6 +133,14 @@ pub(crate) struct Indexer {
     pub settable: bool,
 }
 
+/// The declarations already present before collecting the edited file. An
+/// owner shared across files cannot supply a reliable same-file offset.
+#[derive(Default)]
+struct ForeignMethods {
+    owners: HashSet<TypeKey>,
+    file_prefixes: HashMap<String, usize>,
+}
+
 /// Every type the source declares, by name and arity; the units it declares.
 #[derive(Default)]
 pub(crate) struct OwnTypes {
@@ -160,9 +168,22 @@ pub(crate) struct OwnTypes {
     current_usings: Vec<Vec<String>>,
     /// Collecting another source of the project: its types only.
     types_only: bool,
+    foreign_methods: Option<ForeignMethods>,
 }
 
 impl OwnTypes {
+    pub(super) fn type_in_current_file(&self, key: &TypeKey) -> bool {
+        self.foreign_methods
+            .as_ref()
+            .is_some_and(|foreign| self.types.contains_key(key) && !foreign.owners.contains(key))
+    }
+
+    pub(super) fn file_method_in_current_file(&self, name: &str, index: usize) -> bool {
+        self.foreign_methods.as_ref().is_some_and(|foreign| {
+            index >= foreign.file_prefixes.get(name).copied().unwrap_or_default()
+        })
+    }
+
     /// The type `name` of `arity` type parameters.
     pub fn get(&self, name: &str, arity: usize) -> Option<&OwnType> {
         self.types.get(&TypeKey::new(name, arity))

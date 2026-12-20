@@ -15,6 +15,7 @@ pub struct Types {
     types: HashMap<usize, Type>,
     /// Only requested by an editor, never allocated during normal builds.
     semantic: Option<crate::semantic::Marks>,
+    call_definitions: Option<crate::semantic::CallDefinitions>,
     /// The operators a type declares that expressions are (`a + b`, `-a`,
     /// `(Energy)n`), by expression.
     operators: HashMap<usize, OperatorUse>,
@@ -114,6 +115,7 @@ impl Types {
     pub(super) fn with_semantics(enabled: bool) -> Self {
         Self {
             semantic: enabled.then(Vec::new),
+            call_definitions: enabled.then(Vec::new),
             ..Self::default()
         }
     }
@@ -130,6 +132,20 @@ impl Types {
     ) {
         if let Some(marks) = &mut self.semantic {
             marks.push((span, kind, spelling.to_owned()));
+        }
+    }
+
+    pub(crate) fn call_definitions(&self) -> &[(crate::token::Span, crate::token::Span, String)] {
+        self.call_definitions.as_deref().unwrap_or_default()
+    }
+
+    pub(super) fn mark_call_definition(
+        &mut self,
+        call: crate::token::Span,
+        method: &crate::ast::Name,
+    ) {
+        if let Some(definitions) = &mut self.call_definitions {
+            definitions.push((call, method.span, method.text.clone()));
         }
     }
 

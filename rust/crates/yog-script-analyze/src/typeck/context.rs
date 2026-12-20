@@ -15,13 +15,16 @@ pub(super) struct Context {
     pub bound: Bound,
     pub ns: Vec<String>,
     pub usings: Option<Vec<Vec<String>>>,
+    pub method_in_current_file: bool,
 }
 
 impl Checker<'_, '_, '_> {
     /// Own type `name<args>`'s context.
     pub(super) fn context_of(&self, name: &str, args: &[Type]) -> Context {
+        let key = TypeKey::new(name, args.len());
         Context {
-            owner: Some(TypeKey::new(name, args.len())),
+            method_in_current_file: self.own.type_in_current_file(&key),
+            owner: Some(key),
             bound: self.bound_of(name, args),
             ns: self.ns_of(name),
             usings: self.own.usings.get(name).cloned(),
@@ -36,6 +39,7 @@ impl Checker<'_, '_, '_> {
             bound: Bound::new(),
             ns: self.ns.clone(),
             usings: None,
+            method_in_current_file: false,
         }
     }
 
@@ -69,6 +73,7 @@ impl Checker<'_, '_, '_> {
     ) -> R {
         let context = Context {
             owner: Some(TypeKey::new(name, generics.len())),
+            method_in_current_file: false,
             bound: params_of_names(generics),
             ns: self.ns_of(name),
             usings: self.own.usings.get(name).cloned(),

@@ -60,7 +60,13 @@ impl Checker<'_, '_, '_> {
         if let Some((_, _, arg)) = &receiver {
             args.insert(0, arg);
         }
-        let (t, used) = self.called_with(target, (&given, &args), &explicit, callee.span);
+        let name_span = match &callee.kind {
+            ExprKind::Ident(_) => Some(callee.span),
+            ExprKind::Member { name, .. } => Some(name.span),
+            _ => None,
+        };
+        let (t, used) =
+            self.called_with(target, (&given, &args), &explicit, (callee.span, name_span));
         if let (Some((expr, got, _)), Some(used)) = (&receiver, &used) {
             // The receiver's own conversion, the copy handed to `pick` aside.
             if let Some(param) = used.taken.first() {
@@ -84,7 +90,7 @@ impl Checker<'_, '_, '_> {
         (given, args): (&[Type], &[&Arg]),
         at: Span,
     ) -> Type {
-        let (t, _) = self.called_with(target, (given, args), &[], at);
+        let (t, _) = self.called_with(target, (given, args), &[], (at, None));
         t
     }
 
@@ -98,7 +104,7 @@ impl Checker<'_, '_, '_> {
         at: Span,
     ) -> (Type, Option<MethodUse>) {
         let args: Vec<&Arg> = args.iter().collect();
-        self.called_with(target, (given, &args), &[], at)
+        self.called_with(target, (given, &args), &[], (at, None))
     }
 
     /// [`Self::called`] with type arguments given (`F<i32>(…)`): each
@@ -108,14 +114,14 @@ impl Checker<'_, '_, '_> {
         target: Callee,
         (given, args): (&[Type], &[&Arg]),
         explicit: &[Type],
-        at: Span,
+        at: (Span, Option<Span>),
     ) -> (Type, Option<MethodUse>) {
         match target {
             Callee::Own(methods) => self.own_called(&methods, false, (given, args), explicit, at),
             Callee::Extension(methods) => {
                 self.own_called(&methods, true, (given, args), explicit, at)
             }
-            Callee::Typed(sigs) => (self.pick(&sigs, given, args, at).0, None),
+            Callee::Typed(sigs) => (self.pick(&sigs, given, args, at.0).0, None),
             Callee::Unknown => (Type::Unknown, None),
         }
     }
@@ -159,7 +165,7 @@ impl Checker<'_, '_, '_> {
         extension: bool,
         (given, args): (&[Type], &[&Arg]),
         explicit: &[Type],
-        at: Span,
+        (at, name_span): (Span, Option<Span>),
     ) -> (Type, Option<MethodUse>) {
         let sigs: Vec<Signature> = methods
             .iter()
@@ -169,6 +175,12 @@ impl Checker<'_, '_, '_> {
         let (t, chosen) = self.pick(&sigs, given, args, at);
         let used = chosen.map(|c| {
             let (m, context) = &methods[c.index];
+            if context.method_in_current_file
+                && given.iter().all(Type::known)
+                && let Some(span) = name_span
+            {
+                self.types.mark_call_definition(span, &m.name);
+            }
             MethodUse {
                 extension,
                 taken: c.params,

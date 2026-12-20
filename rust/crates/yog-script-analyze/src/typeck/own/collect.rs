@@ -1,6 +1,6 @@
 //! The library's and a source's declarations collected into [`OwnTypes`].
 
-use super::{OwnType, OwnTypes, TypeKey, members::members};
+use super::{ForeignMethods, OwnType, OwnTypes, TypeKey, members::members};
 use crate::ast::{self, Decl, DeclKind};
 
 impl OwnTypes {
@@ -18,7 +18,12 @@ impl OwnTypes {
     /// The library's types, the project's other sources' (`others`: their
     /// types only — a file's own methods and fields are its class's in
     /// Java, not reached by name from another), then `file`'s.
-    pub fn collect_project(library: &[Decl], others: &[&[Decl]], file: &[Decl]) -> Self {
+    pub fn collect_project(
+        library: &[Decl],
+        others: &[&[Decl]],
+        file: &[Decl],
+        editor: bool,
+    ) -> Self {
         let mut out = OwnTypes::collect(&[library]);
         for decls in others {
             out.current.clear();
@@ -26,6 +31,14 @@ impl OwnTypes {
             out.types_only = true;
             out.file(decls);
         }
+        out.foreign_methods = editor.then(|| ForeignMethods {
+            owners: out.types.keys().cloned().collect(),
+            file_prefixes: out
+                .methods
+                .iter()
+                .map(|(name, set)| (name.clone(), set.len()))
+                .collect(),
+        });
         out.types_only = false;
         out.current.clear();
         out.current_usings = super::super::names::Directives::collect(file).usings;

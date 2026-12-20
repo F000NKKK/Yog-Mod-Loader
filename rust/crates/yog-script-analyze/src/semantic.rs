@@ -51,6 +51,7 @@ pub struct SemanticToken {
 }
 
 pub(crate) type Marks = Vec<(Span, SemanticKind, String)>;
+pub(crate) type CallDefinitions = Vec<(Span, Span, String)>;
 
 /// Checks the source in its project and returns source-ordered symbol ranges.
 /// Incomplete code still gets names the resolver can identify. Unresolved
@@ -102,6 +103,36 @@ pub fn check_with_semantics(
     }
     for (span, kind, spelling) in checked.types.semantic_marks().iter() {
         add(*span, *kind, spelling, None);
+    }
+    // Different expansions can share an editor span. Suppress conflicting
+    // selections instead of pointing the source token at an arbitrary method.
+    let mut calls = BTreeMap::new();
+    for (span, target, spelling) in checked.types.call_definitions() {
+        if span != target
+            && written_name(source, *span, spelling)
+            && written_name(source, *target, spelling)
+        {
+            calls
+                .entry((span.start, span.end))
+                .and_modify(|previous| {
+                    if *previous != Some(*target) {
+                        *previous = None;
+                    }
+                })
+                .or_insert(Some(*target));
+        }
+    }
+    for ((start, end), target) in calls {
+        if let Some(definition) = target {
+            let item = tokens.entry((start, end)).or_insert(SemanticToken {
+                span: Span { start, end },
+                kind: SemanticKind::Method,
+                definition: None,
+                documentation: None,
+            });
+            item.kind = SemanticKind::Method;
+            item.definition = Some(definition);
+        }
     }
     add_documentation(source, &checked.file.decls, &mut tokens);
     (checked.problems, tokens.into_values().collect())

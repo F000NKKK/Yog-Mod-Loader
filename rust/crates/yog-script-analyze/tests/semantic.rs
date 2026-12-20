@@ -57,8 +57,8 @@ fn incomplete_source_still_highlights_enum_declarations_and_cases() {
 }
 
 #[test]
-fn jumps_only_to_lexically_resolved_bindings() {
-    let source = "// 🧪 тест\ni32 Other(i32 value) => value;\ni32 Same(i32 value) => value;\ni32 Add(i32 v) => v;\ni32 Add(i32 a, i32 b) => a + b;\ni32 Call() => Add(1, 2);";
+fn jumps_to_each_lexically_resolved_parameter() {
+    let source = "// 🧪 тест\ni32 Other(i32 value) => value;\ni32 Same(i32 value) => value;";
     let tokens = semantic_tokens("Bindings.ys", source, Env::default());
     let token_at = |offset: usize| {
         tokens
@@ -75,8 +75,6 @@ fn jumps_only_to_lexically_resolved_bindings() {
         assert_eq!(&source[target.start as usize..target.end as usize], "value");
         assert_eq!(token_at(declaration).definition, None);
     }
-    let use_at = source.find("Add(1, 2)").expect("overloaded call");
-    assert_eq!(token_at(use_at).definition, None);
 }
 
 #[test]
@@ -128,5 +126,61 @@ i32 Call() => Add(1, 2);
     );
     assert!(token("NoDocs()").documentation.is_none());
     assert!(token("Add(1, 2)").documentation.is_none());
-    assert!(token("Add(1, 2)").definition.is_none());
+    assert_eq!(
+        token("Add(1, 2)").definition,
+        Some(token("Add(i32 n,").span),
+    );
+}
+
+#[test]
+fn overloaded_members_navigate_to_the_checked_declaration() {
+    let source = r#"
+class Reader {
+    public static i32 Read(i32 value) => value;
+    /// Read a pair.
+    public static i32 Read(i32 first, i32 second) => first + second;
+}
+i32 Use() => Reader.Read(3, 4);
+i32 IncompleteCall() => Reader.Read(NotDefined, 4);
+"#;
+    let tokens = semantic_tokens("Local.ys", source, Env::default());
+    let at = |marker| {
+        let start = source.find(marker).unwrap();
+        tokens
+            .iter()
+            .find(|t| t.span.start as usize == start)
+            .unwrap()
+    };
+    assert_eq!(at("Read(3, 4)").definition, Some(at("Read(i32 first").span));
+    let incomplete = source.find("Read(NotDefined").unwrap();
+    assert!(
+        !tokens
+            .iter()
+            .any(|t| t.span.start as usize == incomplete && t.definition.is_some())
+    );
+}
+
+#[test]
+fn external_method_does_not_navigate_to_a_same_spelling_at_the_same_offset() {
+    let method = "public static i32 Read(i32 value) => value;";
+    let other_source = format!("class Other {{ {method} }}");
+    let source = format!("class Local {{ {method} }}\ni32 Use() => Other.Read(3);");
+    assert_eq!(source.find("Read(i32"), other_source.find("Read(i32"));
+    let other = declarations("Other.ys", &other_source, Env::default());
+    let (diagnostics, tokens) = yog_script_analyze::check_with_semantics(
+        "Local.ys",
+        &source,
+        Env {
+            others: &[&other],
+            ..Env::default()
+        },
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let call = source.find("Read(3)").unwrap();
+    // External member may be colored, but never linked to that local span.
+    assert!(
+        !tokens
+            .iter()
+            .any(|t| t.span.start as usize == call && t.definition.is_some())
+    );
 }

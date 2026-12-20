@@ -347,7 +347,11 @@ impl Checker<'_, '_, '_> {
             .local_fns
             .iter()
             .filter(|(_, m)| m.name.text == name)
-            .map(|(_, m)| (m.clone(), self.here()))
+            .map(|(_, m)| {
+                let mut context = self.here();
+                context.method_in_current_file = true;
+                (m.clone(), context)
+            })
             .collect();
         if !local.is_empty() {
             return local;
@@ -357,7 +361,20 @@ impl Checker<'_, '_, '_> {
             _ => self.own_methods(&t, name),
         });
         in_this
-            .or_else(|| self.own.methods.get(name).map(|m| self.unbound(m)))
+            .or_else(|| {
+                self.own.methods.get(name).map(|methods| {
+                    methods
+                        .iter()
+                        .enumerate()
+                        .map(|(index, method)| {
+                            let mut context = self.here();
+                            context.method_in_current_file =
+                                self.own.file_method_in_current_file(name, index);
+                            (method.clone(), context)
+                        })
+                        .collect()
+                })
+            })
             .unwrap_or_default()
     }
 
@@ -592,7 +609,11 @@ impl Checker<'_, '_, '_> {
             .into_iter()
             .flatten()
             .filter(|(key, _)| self.own_in_reach(&key.name))
-            .map(|(key, m)| (m.clone(), self.context_of(&key.name, &[])))
+            .map(|(key, m)| {
+                let mut context = self.context_of(&key.name, &[]);
+                context.method_in_current_file = self.own.type_in_current_file(key);
+                (m.clone(), context)
+            })
             .collect();
         if !methods.is_empty() {
             return Callee::Extension(methods);

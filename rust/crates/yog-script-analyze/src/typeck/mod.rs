@@ -184,7 +184,12 @@ pub(crate) fn check<'d>(
     report: &mut Report<'_>,
     written_types: Option<&std::collections::HashSet<usize>>,
 ) -> Types {
-    let mut own = OwnTypes::collect_project(&crate::system::DECLS, others, &file.decls);
+    let mut own = OwnTypes::collect_project(
+        &crate::system::DECLS,
+        others,
+        &file.decls,
+        written_types.is_some(),
+    );
     for decls in others {
         own.extensions(decls);
     }
