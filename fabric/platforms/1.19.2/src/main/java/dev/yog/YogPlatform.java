@@ -93,8 +93,11 @@ public final class YogPlatform {
     /**
      * Namespace ns's creative tab, titled ns: a new slot in the game's tab
      * array (as Fabric's own builder makes one), holding what fill gives.
+     * A dedicated server registers the same items without a creative tab.
      */
     public static CreativeModeTab tab(String ns, Supplier<ItemStack> icon, Consumer<NonNullList<ItemStack>> fill) {
+        // Expanding the creative inventory is unnecessary on a dedicated server.
+        if (!isClient()) return null;
         ((ItemGroupExtensions) CreativeModeTab.TAB_BUILDING_BLOCKS).fabric_expandArray();
         return new CreativeModeTab(CreativeModeTab.TABS.length - 1, ns + "." + ns) {
             @Override public ItemStack makeIcon() { return icon.get(); }
