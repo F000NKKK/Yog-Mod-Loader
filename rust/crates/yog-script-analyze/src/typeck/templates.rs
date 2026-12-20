@@ -53,7 +53,7 @@ impl Checker<'_, '_, '_> {
                 );
             }
         }
-        for (_, m) in self
+        for (_, m, _) in self
             .own
             .extension_methods
             .get(&name.text)

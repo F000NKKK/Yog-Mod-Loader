@@ -204,7 +204,7 @@ impl Checker<'_, '_, '_> {
     ) -> Option<Vec<(Method, Context)>> {
         let ext = self.own.extended.get(crate::index::simple_name(class))?;
         match ext.methods.get(name) {
-            Some(methods) => Some(self.unbound(methods)),
+            Some(methods) => Some(self.member_candidates(ext, name, methods, self.here())),
             None => ext
                 .components
                 .iter()
@@ -349,7 +349,7 @@ impl Checker<'_, '_, '_> {
             .filter(|(_, m)| m.name.text == name)
             .map(|(_, m)| {
                 let mut context = self.here();
-                context.method_in_current_file = true;
+                context.method_origin = Some(crate::semantic::MethodSource::Current);
                 (m.clone(), context)
             })
             .collect();
@@ -368,8 +368,7 @@ impl Checker<'_, '_, '_> {
                         .enumerate()
                         .map(|(index, method)| {
                             let mut context = self.here();
-                            context.method_in_current_file =
-                                self.own.file_method_in_current_file(name, index);
+                            context.method_origin = self.own.file_method_origin(name, index);
                             (method.clone(), context)
                         })
                         .collect()
@@ -397,12 +396,7 @@ impl Checker<'_, '_, '_> {
                 match own.methods.get(name) {
                     Some(methods) => {
                         let context = self.context_of(&key.name, &args);
-                        Some(
-                            methods
-                                .iter()
-                                .map(|m| (m.clone(), context.clone()))
-                                .collect(),
-                        )
+                        Some(self.member_candidates(own, name, methods, context))
                     }
                     None => own
                         .components
@@ -557,11 +551,22 @@ pub(super) fn own_args(t: &Type) -> &[Type] {
 }
 
 impl Checker<'_, '_, '_> {
-    /// Methods that bind no type parameters (the file's, an extension's),
-    /// read where the code is.
-    fn unbound(&self, methods: &[Method]) -> Vec<(Method, Context)> {
-        let here = self.here();
-        methods.iter().map(|m| (m.clone(), here.clone())).collect()
+    fn member_candidates(
+        &self,
+        owner: &super::own::OwnType,
+        name: &str,
+        methods: &[Method],
+        context: Context,
+    ) -> Vec<(Method, Context)> {
+        methods
+            .iter()
+            .enumerate()
+            .map(|(index, method)| {
+                let mut context = context.clone();
+                context.method_origin = owner.method_origin(name, index);
+                (method.clone(), context)
+            })
+            .collect()
     }
 }
 
@@ -608,10 +613,10 @@ impl Checker<'_, '_, '_> {
             .get(&name.text)
             .into_iter()
             .flatten()
-            .filter(|(key, _)| self.own_in_reach(&key.name))
-            .map(|(key, m)| {
+            .filter(|(key, _, _)| self.own_in_reach(&key.name))
+            .map(|(key, m, origin)| {
                 let mut context = self.context_of(&key.name, &[]);
-                context.method_in_current_file = self.own.type_in_current_file(key);
+                context.method_origin = *origin;
                 (m.clone(), context)
             })
             .collect();

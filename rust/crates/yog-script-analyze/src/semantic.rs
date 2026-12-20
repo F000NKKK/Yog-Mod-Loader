@@ -46,12 +46,28 @@ pub struct SemanticToken {
     /// Same-source declaration for a reference resolved by lexical scope.
     /// Overload and member calls need the type checker's selected declaration.
     pub definition: Option<Span>,
+    /// A declaration in the matching entry of Env::others.
+    pub project_definition: Option<ProjectDefinition>,
     /// Markdown from the parsed `///` comments on this declaration.
     pub documentation: Option<String>,
 }
 
 pub(crate) type Marks = Vec<(Span, SemanticKind, String)>;
-pub(crate) type CallDefinitions = Vec<(Span, Span, String)>;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MethodSource {
+    Current,
+    Other(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectDefinition {
+    pub source: usize,
+    pub span: Span,
+    pub spelling: String,
+}
+
+pub(crate) type CallDefinition = (Span, Span, String, MethodSource);
+pub(crate) type CallDefinitions = Vec<CallDefinition>;
 
 /// Checks the source in its project and returns source-ordered symbol ranges.
 /// Incomplete code still gets names the resolver can identify. Unresolved
@@ -79,6 +95,7 @@ pub fn check_with_semantics(
                     span,
                     kind,
                     definition: None,
+                    project_definition: None,
                     documentation: None,
                 });
             item.kind = kind;
@@ -104,38 +121,57 @@ pub fn check_with_semantics(
     for (span, kind, spelling) in checked.types.semantic_marks().iter() {
         add(*span, *kind, spelling, None);
     }
-    // Different expansions can share an editor span. Suppress conflicting
-    // selections instead of pointing the source token at an arbitrary method.
+    add_call_definitions(source, checked.types.call_definitions(), &mut tokens);
+    add_documentation(source, &checked.file.decls, &mut tokens);
+    (checked.problems, tokens.into_values().collect())
+}
+
+fn add_call_definitions(
+    source: &str,
+    definitions: &[CallDefinition],
+    tokens: &mut BTreeMap<(u32, u32), SemanticToken>,
+) {
+    // Different macro expansions can share an editor span. Suppress conflicting targets.
     let mut calls = BTreeMap::new();
-    for (span, target, spelling) in checked.types.call_definitions() {
-        if span != target
-            && written_name(source, *span, spelling)
-            && written_name(source, *target, spelling)
+    for (span, target, spelling, origin) in definitions {
+        if written_name(source, *span, spelling)
+            && (*origin != MethodSource::Current
+                || (span != target && written_name(source, *target, spelling)))
         {
+            let resolved = (*target, spelling.as_str(), *origin);
             calls
                 .entry((span.start, span.end))
                 .and_modify(|previous| {
-                    if *previous != Some(*target) {
+                    if *previous != Some(resolved) {
                         *previous = None;
                     }
                 })
-                .or_insert(Some(*target));
+                .or_insert(Some(resolved));
         }
     }
     for ((start, end), target) in calls {
-        if let Some(definition) = target {
-            let item = tokens.entry((start, end)).or_insert(SemanticToken {
-                span: Span { start, end },
-                kind: SemanticKind::Method,
-                definition: None,
-                documentation: None,
-            });
-            item.kind = SemanticKind::Method;
-            item.definition = Some(definition);
+        let Some((span, spelling, origin)) = target else {
+            continue;
+        };
+        let item = tokens.entry((start, end)).or_insert(SemanticToken {
+            span: Span { start, end },
+            kind: SemanticKind::Method,
+            definition: None,
+            project_definition: None,
+            documentation: None,
+        });
+        item.kind = SemanticKind::Method;
+        match origin {
+            MethodSource::Current => item.definition = Some(span),
+            MethodSource::Other(source) => {
+                item.project_definition = Some(ProjectDefinition {
+                    source,
+                    span,
+                    spelling: spelling.to_owned(),
+                })
+            }
         }
     }
-    add_documentation(source, &checked.file.decls, &mut tokens);
-    (checked.problems, tokens.into_values().collect())
 }
 
 fn add_documentation(
@@ -208,6 +244,7 @@ fn record_documentation(
             span,
             kind,
             definition: None,
+            project_definition: None,
             documentation: None,
         });
     item.documentation = Some(doc.join("\n"));

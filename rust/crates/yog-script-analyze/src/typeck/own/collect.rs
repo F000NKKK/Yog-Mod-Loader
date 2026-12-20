@@ -1,7 +1,8 @@
 //! The library's and a source's declarations collected into [`OwnTypes`].
 
-use super::{ForeignMethods, OwnType, OwnTypes, TypeKey, members::members};
+use super::{OwnType, OwnTypes, TypeKey, members::members};
 use crate::ast::{self, Decl, DeclKind};
+use crate::semantic::MethodSource;
 
 impl OwnTypes {
     /// The types of each of `sources` (the library's, then the file's).
@@ -25,20 +26,20 @@ impl OwnTypes {
         editor: bool,
     ) -> Self {
         let mut out = OwnTypes::collect(&[library]);
-        for decls in others {
+        for (index, decls) in others.iter().enumerate() {
+            out.current_origin = editor.then_some(MethodSource::Other(index));
             out.current.clear();
             out.current_usings = super::super::names::Directives::collect(decls).usings;
             out.types_only = true;
             out.file(decls);
         }
-        out.foreign_methods = editor.then(|| ForeignMethods {
-            owners: out.types.keys().cloned().collect(),
-            file_prefixes: out
-                .methods
+        out.foreign_file_prefixes = editor.then(|| {
+            out.methods
                 .iter()
                 .map(|(name, set)| (name.clone(), set.len()))
-                .collect(),
+                .collect()
         });
+        out.current_origin = editor.then_some(MethodSource::Current);
         out.types_only = false;
         out.current.clear();
         out.current_usings = super::super::names::Directives::collect(file).usings;
@@ -115,7 +116,7 @@ impl OwnTypes {
                 self.extension_methods
                     .entry(method.name.text.clone())
                     .or_default()
-                    .push((key.clone(), method.clone()));
+                    .push((key.clone(), method.clone(), self.current_origin));
             }
         }
     }
@@ -141,6 +142,7 @@ impl OwnTypes {
     }
 
     fn type_decl(&mut self, d: &Decl) {
+        let origin = self.current_origin;
         let (t, body, has) = match &d.kind {
             DeclKind::Type {
                 name,
@@ -217,7 +219,7 @@ impl OwnTypes {
             _ => return,
         };
         t.components.extend(has.iter().filter_map(component_name));
-        members(t, body);
+        members(t, body, origin);
         self.nested(body);
     }
 
@@ -239,7 +241,7 @@ impl OwnTypes {
 
     /// `extend T { … }`'s members and components: added to `T` when it's
     /// the source's own, kept beside the game's members when it's the game's.
-    pub fn extensions(&mut self, decls: &[Decl]) {
+    pub fn extensions(&mut self, decls: &[Decl], origin: Option<MethodSource>) {
         for d in decls {
             if let DeclKind::Extend { ty, header, body } = &d.kind
                 && let Some(key) = TypeKey::of_written(ty)
@@ -250,7 +252,7 @@ impl OwnTypes {
                 };
                 t.components
                     .extend(header.has.iter().filter_map(component_name));
-                members(t, body);
+                members(t, body, origin);
             }
         }
     }

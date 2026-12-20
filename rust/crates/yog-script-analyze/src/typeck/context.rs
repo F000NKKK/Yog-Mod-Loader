@@ -15,7 +15,7 @@ pub(super) struct Context {
     pub bound: Bound,
     pub ns: Vec<String>,
     pub usings: Option<Vec<Vec<String>>>,
-    pub method_in_current_file: bool,
+    pub method_origin: Option<crate::semantic::MethodSource>,
 }
 
 impl Checker<'_, '_, '_> {
@@ -23,7 +23,7 @@ impl Checker<'_, '_, '_> {
     pub(super) fn context_of(&self, name: &str, args: &[Type]) -> Context {
         let key = TypeKey::new(name, args.len());
         Context {
-            method_in_current_file: self.own.type_in_current_file(&key),
+            method_origin: None,
             owner: Some(key),
             bound: self.bound_of(name, args),
             ns: self.ns_of(name),
@@ -39,7 +39,7 @@ impl Checker<'_, '_, '_> {
             bound: Bound::new(),
             ns: self.ns.clone(),
             usings: None,
-            method_in_current_file: false,
+            method_origin: None,
         }
     }
 
@@ -73,7 +73,7 @@ impl Checker<'_, '_, '_> {
     ) -> R {
         let context = Context {
             owner: Some(TypeKey::new(name, generics.len())),
-            method_in_current_file: false,
+            method_origin: None,
             bound: params_of_names(generics),
             ns: self.ns_of(name),
             usings: self.own.usings.get(name).cloned(),

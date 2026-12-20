@@ -28,6 +28,10 @@ pub(crate) struct ScriptProject {
 impl ScriptProject {
     /// The project of the mod at `root`.
     pub(crate) fn read(root: &Path) -> Self {
+        Self::from_sources(root, &jvm::sources(root).unwrap_or_default())
+    }
+
+    fn from_sources(root: &Path, sources: &[(String, String)]) -> Self {
         let to_server =
             crate::project::manifest::YogToml::read(&root.join(crate::project::manifest::MANIFEST))
                 .is_ok_and(|m| m.to_server);
@@ -39,12 +43,13 @@ impl ScriptProject {
             to_server,
             ..Default::default()
         };
-        let decls = jvm::sources(root)
-            .unwrap_or_default()
-            .into_iter()
+        let decls = sources
+            .iter()
             .map(|(name, text)| {
-                let d = yog_script_analyze::declarations(&name, &text, env);
-                (name, d)
+                (
+                    name.clone(),
+                    yog_script_analyze::declarations(name, text, env),
+                )
             })
             .collect();
         ScriptProject {
@@ -62,7 +67,15 @@ impl ScriptProject {
             .collect()
     }
 
-    fn highlight(&self, path: &str, relative: &str, text: &str) -> Highlighted {
+    fn highlight(
+        &self,
+        path: &str,
+        relative: &str,
+        text: &str,
+    ) -> (
+        Vec<yog_data::Diagnostic>,
+        Vec<yog_script_analyze::SemanticToken>,
+    ) {
         let others = self.other_declarations(relative);
         yog_script_analyze::check_with_semantics(
             path,
@@ -96,20 +109,100 @@ impl ScriptProject {
     }
 }
 
+#[derive(Debug, yog_data::Schema)]
+pub(crate) struct ScriptLocation {
+    pub(crate) path: String,
+    pub(crate) line: u32,
+    pub(crate) column: u32,
+    pub(crate) line_text: String,
+}
+
 pub(crate) type Highlighted = (
     Vec<yog_data::Diagnostic>,
-    Vec<yog_script_analyze::SemanticToken>,
+    Vec<(yog_script_analyze::SemanticToken, Option<ScriptLocation>)>,
 );
 
 /// The editor's unsaved .ys text and its siblings, in one analysis.
 pub(crate) fn highlight_text(path: &str, text: &str) -> Highlighted {
     let source = Path::new(path);
-    match mod_root(source) {
-        Some(root) => {
-            let name = crate::shown_path(root, source);
-            ScriptProject::read(root).highlight(path, &name, text)
+    let Some(root) = mod_root(source) else {
+        let (diagnostics, tokens) =
+            yog_script_analyze::check_with_semantics(path, text, Default::default());
+        return (
+            diagnostics,
+            tokens.into_iter().map(|token| (token, None)).collect(),
+        );
+    };
+    let relative = crate::shown_path(root, source);
+    let sources = jvm::sources(root).unwrap_or_default();
+    let project = ScriptProject::from_sources(root, &sources);
+    let (diagnostics, tokens) = project.highlight(path, &relative, text);
+    let siblings: Vec<_> = sources
+        .iter()
+        .filter(|(name, _)| *name != relative)
+        .collect();
+    let mut locations = std::collections::HashMap::new();
+    let tokens = tokens
+        .into_iter()
+        .map(|token| {
+            let location = token.project_definition.as_ref().and_then(|target| {
+                let (name, source) = siblings.get(target.source)?;
+                locations
+                    .entry(target.source)
+                    .or_insert_with(|| ScriptLocations::new(root, name, source))
+                    .as_ref()?
+                    .locate(target)
+            });
+            (token, location)
+        })
+        .collect();
+    (diagnostics, tokens)
+}
+
+/// A sibling's immutable source as read by this check. Build its line index
+/// only if an actual checked call points there.
+struct ScriptLocations<'a> {
+    path: String,
+    text: &'a str,
+    lines: Vec<usize>,
+}
+
+impl<'a> ScriptLocations<'a> {
+    fn new(root: &Path, name: &str, text: &'a str) -> Option<Self> {
+        let relative = Path::new(name);
+        if !relative
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+        {
+            return None;
         }
-        None => yog_script_analyze::check_with_semantics(path, text, Default::default()),
+        let relative: std::path::PathBuf = relative.components().collect();
+        let lines = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+            .collect();
+        Some(Self {
+            path: root.join(relative).to_string_lossy().into_owned(),
+            text,
+            lines,
+        })
+    }
+
+    fn locate(&self, target: &yog_script_analyze::ProjectDefinition) -> Option<ScriptLocation> {
+        let at = target.span.start as usize;
+        let spelling = self.text.get(at..target.span.end as usize)?;
+        if spelling != target.spelling && spelling.strip_prefix('@') != Some(&target.spelling) {
+            return None;
+        }
+        let line = self.lines.partition_point(|&start| start <= at);
+        let start = *self.lines.get(line.checked_sub(1)?)?;
+        let column = u32::try_from(self.text.get(start..at)?.encode_utf16().count() + 1).ok()?;
+        let line_text = self.text.get(start..)?.lines().next()?.to_owned();
+        Some(ScriptLocation {
+            path: self.path.clone(),
+            line: u32::try_from(line).ok()?,
+            column,
+            line_text,
+        })
     }
 }
 

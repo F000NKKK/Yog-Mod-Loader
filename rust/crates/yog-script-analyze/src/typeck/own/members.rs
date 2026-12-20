@@ -3,10 +3,11 @@
 
 use super::{Indexer, OwnType, threads};
 use crate::ast::{self, Decl, DeclKind};
+use crate::semantic::MethodSource;
 use yog_script_ids::system::SETS_REQUIRED_MEMBERS;
 
 /// The values, methods and indexers of a body.
-pub(super) fn members(t: &mut OwnType, body: &[Decl]) {
+pub(super) fn members(t: &mut OwnType, body: &[Decl], origin: Option<MethodSource>) {
     for d in body {
         match &d.kind {
             DeclKind::Field(f) => {
@@ -53,10 +54,13 @@ pub(super) fn members(t: &mut OwnType, body: &[Decl]) {
                 if d.has(ast::Modifier::Readonly) || d.has(ast::Modifier::Static) {
                     t.readonly.push(m.name.text.clone());
                 }
-                t.methods
-                    .entry(m.name.text.clone())
-                    .or_default()
-                    .push(m.clone());
+                let methods = t.methods.entry(m.name.text.clone()).or_default();
+                if let Some(origin) = origin {
+                    let origins = t.method_origins.entry(m.name.text.clone()).or_default();
+                    origins.resize(methods.len(), None);
+                    origins.push(Some(origin));
+                }
+                methods.push(m.clone());
                 if d.has(ast::Modifier::Static) {
                     t.static_methods.push(m.name.text.clone());
                 }

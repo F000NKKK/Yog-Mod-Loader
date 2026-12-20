@@ -135,7 +135,7 @@ impl Types {
         }
     }
 
-    pub(crate) fn call_definitions(&self) -> &[(crate::token::Span, crate::token::Span, String)] {
+    pub(crate) fn call_definitions(&self) -> &[crate::semantic::CallDefinition] {
         self.call_definitions.as_deref().unwrap_or_default()
     }
 
@@ -143,9 +143,10 @@ impl Types {
         &mut self,
         call: crate::token::Span,
         method: &crate::ast::Name,
+        origin: crate::semantic::MethodSource,
     ) {
         if let Some(definitions) = &mut self.call_definitions {
-            definitions.push((call, method.span, method.text.clone()));
+            definitions.push((call, method.span, method.text.clone(), origin));
         }
     }
 

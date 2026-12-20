@@ -175,11 +175,11 @@ impl Checker<'_, '_, '_> {
         let (t, chosen) = self.pick(&sigs, given, args, at);
         let used = chosen.map(|c| {
             let (m, context) = &methods[c.index];
-            if context.method_in_current_file
+            if let Some(origin) = context.method_origin
                 && given.iter().all(Type::known)
                 && let Some(span) = name_span
             {
-                self.types.mark_call_definition(span, &m.name);
+                self.types.mark_call_definition(span, &m.name, origin);
             }
             MethodUse {
                 extension,

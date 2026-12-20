@@ -190,10 +190,17 @@ pub(crate) fn check<'d>(
         &file.decls,
         written_types.is_some(),
     );
-    for decls in others {
-        own.extensions(decls);
+    let editor = written_types.is_some();
+    for (index, decls) in others.iter().enumerate() {
+        own.extensions(
+            decls,
+            editor.then_some(crate::semantic::MethodSource::Other(index)),
+        );
     }
-    own.extensions(&file.decls);
+    own.extensions(
+        &file.decls,
+        editor.then_some(crate::semantic::MethodSource::Current),
+    );
     let mut c = Checker {
         report,
         lookup: index.map(ClassIndex::lookup),

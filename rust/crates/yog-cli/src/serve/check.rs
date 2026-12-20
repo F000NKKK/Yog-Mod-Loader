@@ -21,6 +21,8 @@ pub(crate) struct WireToken {
     #[data(default)]
     definition: Option<WireSpan>,
     #[data(default)]
+    project_definition: Option<crate::script::ScriptLocation>,
+    #[data(default)]
     documentation: Option<String>,
 }
 
@@ -42,7 +44,7 @@ pub(crate) fn check(path: &str, text: &str) -> Checked {
             semantic_tokens: Some(
                 semantic
                     .into_iter()
-                    .map(|token| WireToken {
+                    .map(|(token, project_definition)| WireToken {
                         start: token.span.start,
                         end: token.span.end,
                         kind: token.kind.name().to_owned(),
@@ -50,6 +52,7 @@ pub(crate) fn check(path: &str, text: &str) -> Checked {
                             start: span.start,
                             end: span.end,
                         }),
+                        project_definition,
                         documentation: token.documentation,
                     })
                     .collect(),

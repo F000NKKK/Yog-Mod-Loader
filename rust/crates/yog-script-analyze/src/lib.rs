@@ -40,7 +40,9 @@ pub mod spelling {
 pub mod yog;
 
 mod semantic;
-pub use semantic::{SemanticKind, SemanticToken, check_with_semantics, semantic_tokens};
+pub use semantic::{
+    ProjectDefinition, SemanticKind, SemanticToken, check_with_semantics, semantic_tokens,
+};
 
 use std::path::Path;
 

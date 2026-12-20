@@ -9,7 +9,9 @@ mod members;
 mod templates;
 mod threads;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+
+use crate::semantic::MethodSource;
 
 use crate::ast::{self, Method};
 
@@ -41,6 +43,10 @@ impl TypeKey {
 }
 
 impl OwnType {
+    pub(super) fn method_origin(&self, name: &str, index: usize) -> Option<MethodSource> {
+        self.method_origins.get(name)?.get(index).copied().flatten()
+    }
+
     /// Never changed, so shared rather than owned: a record, a `readonly
     /// class` (`Type`, an expression tree) — `Copy`, as `string` is.
     pub fn shared(&self) -> bool {
@@ -53,6 +59,7 @@ impl OwnType {
 pub(crate) struct OwnType {
     pub values: HashMap<String, ast::Type>,
     pub methods: HashMap<String, Vec<Method>>,
+    method_origins: HashMap<String, Vec<Option<MethodSource>>>,
     /// The components an object of it has (`has Charge(…)`), by name.
     pub components: Vec<String>,
     pub cases: Vec<String>,
@@ -133,14 +140,6 @@ pub(crate) struct Indexer {
     pub settable: bool,
 }
 
-/// The declarations already present before collecting the edited file. An
-/// owner shared across files cannot supply a reliable same-file offset.
-#[derive(Default)]
-struct ForeignMethods {
-    owners: HashSet<TypeKey>,
-    file_prefixes: HashMap<String, usize>,
-}
-
 /// Every type the source declares, by name and arity; the units it declares.
 #[derive(Default)]
 pub(crate) struct OwnTypes {
@@ -156,7 +155,7 @@ pub(crate) struct OwnTypes {
     pub extended: HashMap<String, OwnType>,
     /// Extension methods (`static R F(this T x, …)`), by name: each with
     /// the type declaring it.
-    pub extension_methods: HashMap<String, Vec<(TypeKey, Method)>>,
+    pub extension_methods: HashMap<String, Vec<(TypeKey, Method, Option<MethodSource>)>>,
     /// Each type's namespace (`namespace A.B;`), by its name.
     pub namespaces: HashMap<String, Vec<String>>,
     /// The `using`s of the file each type is declared in: what its
@@ -168,20 +167,14 @@ pub(crate) struct OwnTypes {
     current_usings: Vec<Vec<String>>,
     /// Collecting another source of the project: its types only.
     types_only: bool,
-    foreign_methods: Option<ForeignMethods>,
+    foreign_file_prefixes: Option<HashMap<String, usize>>,
+    current_origin: Option<MethodSource>,
 }
 
 impl OwnTypes {
-    pub(super) fn type_in_current_file(&self, key: &TypeKey) -> bool {
-        self.foreign_methods
-            .as_ref()
-            .is_some_and(|foreign| self.types.contains_key(key) && !foreign.owners.contains(key))
-    }
-
-    pub(super) fn file_method_in_current_file(&self, name: &str, index: usize) -> bool {
-        self.foreign_methods.as_ref().is_some_and(|foreign| {
-            index >= foreign.file_prefixes.get(name).copied().unwrap_or_default()
-        })
+    pub(super) fn file_method_origin(&self, name: &str, index: usize) -> Option<MethodSource> {
+        let prefixes = self.foreign_file_prefixes.as_ref()?;
+        (index >= prefixes.get(name).copied().unwrap_or_default()).then_some(MethodSource::Current)
     }
 
     /// The type `name` of `arity` type parameters.

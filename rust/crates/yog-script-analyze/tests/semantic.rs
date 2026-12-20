@@ -177,10 +177,52 @@ fn external_method_does_not_navigate_to_a_same_spelling_at_the_same_offset() {
     );
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     let call = source.find("Read(3)").unwrap();
-    // External member may be colored, but never linked to that local span.
-    assert!(
-        !tokens
-            .iter()
-            .any(|t| t.span.start as usize == call && t.definition.is_some())
+    let token = tokens
+        .iter()
+        .find(|t| t.span.start as usize == call)
+        .unwrap();
+    assert!(token.definition.is_none());
+    let target = token.project_definition.as_ref().unwrap();
+    assert_eq!(target.source, 0);
+    assert_eq!(
+        target.span.start as usize,
+        other_source.find("Read(i32").unwrap()
+    );
+}
+
+#[test]
+fn an_extension_method_keeps_its_own_file_not_its_receivers_file() {
+    let source = r#"
+class Reader { public static i32 Read(i32 value) => value; }
+i32 Local() => Reader.Read(3);
+i32 External() => Reader.Read(3, 4);
+"#;
+    let unrelated = declarations("Unused.ys", "class Unused {}", Env::default());
+    let other_source = "extend Reader { public static i32 Read(i32 a, i32 b) => a + b; }";
+    let other = declarations("Extra.ys", other_source, Env::default());
+    let (diagnostics, tokens) = yog_script_analyze::check_with_semantics(
+        "Reader.ys",
+        source,
+        Env {
+            others: &[&unrelated, &other],
+            ..Env::default()
+        },
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let find = |spelling| {
+        let start = source.find(spelling).unwrap() as u32;
+        tokens.iter().find(|t| t.span.start == start).unwrap()
+    };
+    assert_eq!(
+        find("Read(3)").definition,
+        Some(find("Read(i32 value").span)
+    );
+    let external = find("Read(3, 4)");
+    assert!(external.definition.is_none());
+    let target = external.project_definition.as_ref().unwrap();
+    assert_eq!(target.source, 1);
+    assert_eq!(
+        target.span.start as usize,
+        other_source.find("Read(i32").unwrap()
     );
 }
