@@ -1,0 +1,91 @@
+# Leave default setup enabled for an upload-free validation run.
+# Each database receives only one loader's production source sets.
+name: CodeQL by host
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_results:
+        description: Upload to Code Scanning (requires advanced setup)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      hosts: ${{ steps.hosts.outputs.hosts }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: hosts
+        run: |
+          hosts=$(python3 scripts/codeql-java-matrix.py)
+          echo "hosts=$hosts" >> "$GITHUB_OUTPUT"
+
+  java:
+    needs: matrix
+    name: ${{ matrix.loader }} ${{ matrix.mc }} (Java ${{ matrix.java }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.hosts) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: F000NKKK/Substrate-Data
+          ref: 908920c087c15b0ac1ed5efc9d89cdfb296bffb8
+          path: substrate-data
+      - name: Locate shared Java sources
+        run: ln -s "$GITHUB_WORKSPACE/substrate-data" "$GITHUB_WORKSPACE/../../Substrate-Data"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Rust for the mappings generator
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: java-kotlin
+          build-mode: manual
+      - name: Compile the selected host with its wrapper
+        working-directory: ${{ matrix.project }}
+        env:
+          MC_VERSION: ${{ matrix.mc }}
+        run: ./gradlew --no-daemon --rerun-tasks "-Pminecraft_version=$MC_VERSION" -Pyog_release=true compileJava
+      - uses: github/codeql-action/analyze@v4
+        with:
+          upload: ${{ inputs.publish_results && 'always' || 'never' }}
+          category: /language:java-kotlin/loader:${{ matrix.loader }}/mc:${{ matrix.mc }}
+
+  other:
+    name: ${{ matrix.language }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [rust, python, actions]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust toolchain for analysis
+        if: matrix.language == 'rust'
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4
+        with:
+          upload: ${{ inputs.publish_results && 'always' || 'never' }}
+          category: /language:${{ matrix.language }}
