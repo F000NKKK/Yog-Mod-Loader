@@ -651,3 +651,25 @@ fn a_query_is_linqs_calls() {
         assert!(out.contains(want), "missing `{want}` in:\n{out}");
     }
 }
+
+#[test]
+fn a_mod_provider_uses_its_own_request_record() {
+    let source = r#"
+        using Yog.Native;
+        mod Feedback {
+            [Service("yog:sound/play_to_player")]
+            static extern bool Sound(string player, string sound, f32 volume, f32 pitch);
+            [Provide("example:feedback")]
+            static bool Play(string player) {
+                return Sound(player, "example:cue", 1.0f32, 1.0f32);
+            }
+        }
+    "#;
+    let out = java(source).unwrap_or_else(|p| panic!("{p:#?}"));
+    assert!(out.contains("Feedback.PlayRequest.class"), "{out}");
+    assert!(out.contains("Feedback.Play("), "{out}");
+    assert!(
+        out.contains("Sound(player, \"example:cue\", 1.0f, 1.0f)"),
+        "{out}"
+    );
+}

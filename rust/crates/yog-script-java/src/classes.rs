@@ -59,12 +59,15 @@ impl Gen<'_> {
         if saved || synced {
             self.saved_owner = Some(name.to_string());
         }
+        // Provider records live inside the mod class, not in the file class.
+        let outer = self.owner.replace((name.to_owned(), 0));
         self.class_with(
             d,
             (name, &TypeHeader::default()),
             body,
             Some(crate::MOD_INTERFACE),
         );
+        self.owner = outer;
     }
 
     pub(crate) fn class(&mut self, d: &Decl, name: &str, header: &TypeHeader, body: &[Decl]) {
