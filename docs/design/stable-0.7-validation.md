@@ -30,6 +30,16 @@ YOG_REQUIRE_JVM_TESTS=1 cargo test --locked -p yog-script-build --test jvm_exten
 With this flag the run fails instead of silently skipping when the compiler,
 launcher or API JAR is missing.
 
+To verify that the Java host rejects a wrong-version or corrupt replacement
+without retiring a running script, use the built API and the game's SLF4J API:
+
+```sh
+bash scripts/test-script-reload.sh /absolute/path/to/slf4j-api.jar
+```
+
+This tests the real host classes in a JVM, without Minecraft tick or network I/O.
+It does not promise rollback after a script constructor has run.
+
 ## Migration acceptance
 
 | Mod | Behavior to preserve | New functionality to demonstrate in context |

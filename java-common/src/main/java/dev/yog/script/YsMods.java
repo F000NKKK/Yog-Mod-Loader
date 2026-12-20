@@ -75,10 +75,25 @@ public final class YsMods {
     }
 
     private static boolean reloadNow(String modId, Path path) {
-        List<ModLoader> old = LOADERS.remove(modId);
-        if (old == null) {
-            return folder != null && loadMod(modId, path);
+        try (ZipFile zip = new ZipFile(path.toFile())) {
+            List<ModLoader> old = LOADERS.get(modId);
+            if (old == null) {
+                return folder != null && loadMod(modId, path, zip);
+            }
+            // Check the same archive the replacement will read. A wrong game
+            // version must not retire an already running generation.
+            if (zip.stream().noneMatch(YsMods::isScriptJar)) {
+                return false;
+            }
+            return replace(modId, path, zip, old);
+        } catch (IOException e) {
+            YogLog.error("Yog Script: " + path.getFileName() + " couldn't reload: " + e);
+            return false;
         }
+    }
+
+    private static boolean replace(String modId, Path path, ZipFile zip, List<ModLoader> old) {
+        LOADERS.remove(modId);
         java.util.Set<ClassLoader> was = new java.util.HashSet<>(old);
         List<Class<?>> classes = new java.util.ArrayList<>();
         for (ModLoader loader : old) {
@@ -91,7 +106,7 @@ public final class YsMods {
         dev.yog.script.yog.EntityObject.retire(was);
         dev.yog.script.yog.ItemObject.retire(was);
         Map<String, Object> live = dev.yog.script.yog.Session.retire(was);
-        boolean loaded = folder != null && loadMod(modId, path);
+        boolean loaded = loadMod(modId, path, zip);
         List<ModLoader> next = LOADERS.getOrDefault(modId, List.of());
         if (loaded && !next.isEmpty()) {
             dev.yog.script.yog.Session.carry(was, live, classes, new java.util.ArrayList<>(next));
@@ -118,14 +133,28 @@ public final class YsMods {
         return name.endsWith(MOD_EXT) ? name.substring(0, name.length() - MOD_EXT.length()) : name;
     }
 
+    private static boolean isScriptJar(ZipEntry entry) {
+        String name = entry.getName();
+        return folder != null && !entry.isDirectory()
+                && name.startsWith(folder) && name.endsWith(JAR_EXT);
+    }
+
     /** {@code mod}'s scripts for this game version loaded; whether it loaded. */
     private static boolean loadMod(String modId, Path mod) {
         try (ZipFile zip = new ZipFile(mod.toFile())) {
+            return loadMod(modId, mod, zip);
+        } catch (IOException e) {
+            YogLog.error("Yog Script: " + mod.getFileName() + " didn't load: " + e);
+            return false;
+        }
+    }
+
+    private static boolean loadMod(String modId, Path mod, ZipFile zip) {
+        try {
             var entries = zip.entries();
             while (entries.hasMoreElements()) {
                 ZipEntry e = entries.nextElement();
-                String name = e.getName();
-                if (name.startsWith(folder) && name.endsWith(JAR_EXT)) {
+                if (isScriptJar(e)) {
                     LOADERS.computeIfAbsent(modId, k -> new CopyOnWriteArrayList<>()).add(start(extracted(zip, e), mod));
                 }
             }

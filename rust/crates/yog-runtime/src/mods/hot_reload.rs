@@ -67,9 +67,19 @@ pub(crate) fn trigger_hot_reload(mod_id: &str, new_yog_path: &Path) -> bool {
         return false;
     }
 
+    // A native-only host may not have this service. An explicit rejection
+    // is different: report partial failure rather than claiming success.
+    let script_reload = yog_event::call(&yog_event::script::Reload {
+        mod_id: mod_id.to_owned(),
+        path: new_yog_path.to_string_lossy().into_owned(),
+    });
+    if script_reload == Some(false) {
+        yog_logging::error!(
+            "hot-reload {}: native updated, but the script host rejected the replacement",
+            mod_id
+        );
+        return false;
+    }
     yog_logging::info!("hot-reloaded mod {}", mod_id);
-    // Its scripts too: the host keeps their state and loads the new classes
-    // (no host answering, as in tests: nothing to reload).
-    yog_event::script::reload(mod_id, new_yog_path.to_string_lossy().into_owned());
     true
 }
