@@ -5,5 +5,6 @@ mod diagnostics;
 mod document;
 mod semantic;
 mod server;
+mod signature;
 
 pub use server::run;

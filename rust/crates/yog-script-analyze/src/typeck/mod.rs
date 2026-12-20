@@ -50,6 +50,7 @@ mod required;
 mod saved;
 mod saved_task;
 mod shapes;
+mod signature;
 mod stmts;
 pub(crate) mod surface;
 mod templates;
@@ -68,6 +69,7 @@ pub use iterators::{body_yields, item_of};
 pub use list_patterns::list_item;
 pub use model::Type;
 pub use nulls::leaves;
+pub(crate) use signature::signature_help;
 pub use templates::{MessageTemplate, holes};
 pub use types::{Message, MethodUse, OperatorUse, Quoted, Types};
 
@@ -147,6 +149,7 @@ pub(crate) struct Checker<'r, 's, 'i> {
     /// An index's arguments are being checked: `^n` counts from the end.
     indexing: bool,
     member_probe: Option<crate::completion::MemberProbe>,
+    signature_probe: Option<crate::signature::Probe>,
 }
 
 /// What a source may reach: the game's classes (a `.yns`), sending to the
@@ -201,6 +204,7 @@ enum Editor<'a> {
     None,
     Semantics(&'a std::collections::HashSet<usize>),
     Completion(crate::completion::MemberProbe),
+    Signature(&'a mut crate::signature::Probe),
 }
 
 fn check_with_editor<'d>(
@@ -210,10 +214,11 @@ fn check_with_editor<'d>(
     report: &mut Report<'_>,
     editor: Editor<'_>,
 ) -> (Types, Option<Vec<crate::CompletionName>>) {
-    let (written_types, member_probe) = match editor {
-        Editor::None => (None, None),
-        Editor::Semantics(written) => (Some(written), None),
-        Editor::Completion(probe) => (None, Some(probe)),
+    let (written_types, member_probe, signature) = match editor {
+        Editor::None => (None, None, None),
+        Editor::Semantics(written) => (Some(written), None, None),
+        Editor::Completion(probe) => (None, Some(probe), None),
+        Editor::Signature(probe) => (None, None, Some(probe)),
     };
     let mut own = OwnTypes::collect_project(
         &crate::system::DECLS,
@@ -266,12 +271,18 @@ fn check_with_editor<'d>(
         local_fns: Vec::new(),
         indexing: false,
         member_probe,
+        signature_probe: signature.as_ref().map(|probe| crate::signature::Probe {
+            site: probe.site,
+            result: None,
+        }),
     };
     c.type_bases();
     c.type_delegates();
     c.type_operators();
     c.decls(&file.decls);
-    if c.member_probe.is_none() {
+    if let Some(probe) = signature {
+        probe.result = c.signature_probe.take().and_then(|found| found.result);
+    } else if c.member_probe.is_none() {
         inherit::check((&crate::system::DECLS, others), &file.decls, c.report);
     }
     (c.types, c.member_probe.and_then(|probe| probe.result))

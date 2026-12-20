@@ -25,12 +25,16 @@ i32 Use() { string s = "💡"; return Reader.Read(3); }"#;
     let mut output = BufReader::new(process.stdout.take().unwrap());
     write_frame(
         &mut input,
-        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"textDocument":{"signatureHelp":{"signatureInformation":{"parameterInformation":{"labelOffsetSupport":true}}}}}}}),
     )
     .unwrap();
     let response = reply(&mut output);
     let caps = &response["result"]["capabilities"];
     assert_eq!(caps["positionEncoding"], "utf-16");
+    assert_eq!(
+        caps["signatureHelpProvider"]["triggerCharacters"],
+        json!(["(", ","])
+    );
     let legend = caps["semanticTokensProvider"]["legend"]["tokenTypes"]
         .as_array()
         .unwrap();
@@ -150,6 +154,31 @@ i32 Use() { string s = "💡"; return Reader.Read(3); }"#;
         missing["range"]["start"],
         json!({"line":0,"character":column})
     );
+    let input_text = "i32 Pair(i32 𝑙eft, i32 right) => 0;\ni32 Use() => Pair(1, );";
+    notify(
+        &mut input,
+        "textDocument/didChange",
+        json!({
+            "textDocument":{"uri":uri,"version":4}, "contentChanges":[{"text":input_text}]
+        }),
+    );
+    write_frame(
+        &mut input,
+        &json!({
+            "jsonrpc":"2.0","id":9,"method":"textDocument/signatureHelp","params":{
+                "textDocument":document(),"position":{"line":1,"character":20}
+            }
+        }),
+    )
+    .unwrap();
+    let signature = reply(&mut output);
+    assert_eq!(signature["id"], 9);
+    let active = &signature["result"]["signatures"][0];
+    assert_eq!(active["label"], "i32 Pair(i32 𝑙eft, i32 right)");
+    assert_eq!(active["activeParameter"], 1);
+    let begin = "i32 Pair(i32 𝑙eft, ".encode_utf16().count();
+    let end = begin + "i32 right".len();
+    assert_eq!(active["parameters"][1]["label"], json!([begin, end]));
     notify(
         &mut input,
         "textDocument/didClose",

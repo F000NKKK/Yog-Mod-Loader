@@ -870,6 +870,17 @@ different dialect of `.ys`.
   (`ys-bindings.md`). The future Rust target will be selected explicitly; it is not part of today's build.
 - Line numbers: bytecode carries `SourceFile` = the `.ys` and its lines.
 
+### Parameter information in editors
+
+`yog lsp` serves standard `textDocument/signatureHelp` over stdio. The
+parser finds the innermost source call and counts only that call's argument
+separators. The type checker supplies project method candidates and uses the
+already written argument prefix to choose one. A missing closing parenthesis
+at a statement boundary can be recovered for this request; the source and its
+diagnostics are not changed. The server reports parameter label ranges in UTF-16
+when the client advertises support for offsets. The first implementation covers
+methods resolved from Yog Script declarations, not all host callables.
+
 ## 9. Steps
 
 1. This document; the grammar (`ys-grammar.md`); the IR.

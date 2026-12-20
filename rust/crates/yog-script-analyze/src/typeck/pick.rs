@@ -180,6 +180,21 @@ impl Checker<'_, '_, '_> {
         Some(found)
     }
 
+    /// Reuse overload applicability for the already written positional prefix.
+    pub(super) fn fits_prefix(
+        &mut self,
+        mut sig: Signature,
+        given: &[Type],
+        args: &[&Arg],
+    ) -> bool {
+        if sig.required == usize::MAX {
+            return false;
+        }
+        sig.required = 0;
+        self.fit(&sig, given, args).is_some()
+            || expanded(&sig, given.len()).is_some_and(|sig| self.fit(&sig, given, args).is_some())
+    }
+
     /// Whether one of `sigs` takes `given` (as written, or `params` expanded).
     pub(super) fn fits_any(&mut self, sigs: &[Signature], given: &[Type], args: &[&Arg]) -> bool {
         sigs.iter().any(|s| {

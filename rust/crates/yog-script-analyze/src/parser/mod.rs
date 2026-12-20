@@ -29,6 +29,13 @@ pub struct Fail;
 
 pub type PResult<T> = Result<T, Fail>;
 
+#[derive(Clone, Copy)]
+pub(crate) struct CallSite {
+    pub callee: Span,
+    pub argument: usize,
+    open: u32,
+}
+
 pub struct Parser<'t, 'r, 'a> {
     toks: &'t [Token],
     pos: usize,
@@ -38,6 +45,8 @@ pub struct Parser<'t, 'r, 'a> {
     /// A `{` here ends the expression (a system's period, a guard) instead
     /// of starting a trailing lambda.
     no_brace: bool,
+    call_cursor: Option<u32>,
+    call_site: Option<CallSite>,
 }
 
 impl<'t, 'r, 'a> Parser<'t, 'r, 'a> {
@@ -49,7 +58,15 @@ impl<'t, 'r, 'a> Parser<'t, 'r, 'a> {
             report,
             nanites,
             no_brace: false,
+            call_cursor: None,
+            call_site: None,
         }
+    }
+
+    pub(crate) fn file_at_call(mut self, cursor: u32) -> (crate::ast::File, Option<CallSite>) {
+        self.call_cursor = Some(cursor);
+        let file = self.file();
+        (file, self.call_site)
     }
 
     /// How many tokens are read.

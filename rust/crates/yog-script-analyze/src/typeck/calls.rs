@@ -16,6 +16,7 @@ impl Checker<'_, '_, '_> {
         if let Some(t) = self.message_call(e, callee, args) {
             return t;
         }
+        let written_callee = callee.span;
         // `F<T>(…)`: the method's type parameters given, not inferred.
         let (callee, explicit) = match &callee.kind {
             ExprKind::TypeArgs { expr, args } => {
@@ -65,6 +66,7 @@ impl Checker<'_, '_, '_> {
             ExprKind::Member { name, .. } => Some(name.span),
             _ => None,
         };
+        self.capture_signature(written_callee, &target, (&given, &args), &explicit);
         let (t, used) =
             self.called_with(target, (&given, &args), &explicit, (callee.span, name_span));
         if let (Some((expr, got, _)), Some(used)) = (&receiver, &used) {
@@ -259,7 +261,7 @@ impl Signature {
     /// The signature with its own type parameters bound by `explicit` (in
     /// order), none left to infer; as it is when none are given. One of
     /// another count of them takes nothing.
-    fn given(self, explicit: &[Type]) -> Signature {
+    pub(super) fn given(self, explicit: &[Type]) -> Signature {
         if explicit.is_empty() {
             return self;
         }

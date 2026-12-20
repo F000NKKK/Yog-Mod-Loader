@@ -2,7 +2,7 @@
 //! type arguments, `!`.
 
 use super::expr::POSTFIXES;
-use super::{PResult, Parser};
+use super::{CallSite, PResult, Parser};
 use crate::ast::{Arg, Expr, ExprKind};
 use crate::source::token::{Punct, Tok};
 
@@ -66,8 +66,25 @@ impl Parser<'_, '_, '_> {
     }
 
     fn call(&mut self, callee: Expr) -> PResult<Expr> {
-        let args = self.args()?;
-        let span = callee.span.to(self.prev());
+        let open = self.span();
+        let cursor = self.call_cursor.filter(|&cursor| open.end <= cursor);
+        let mut argument = 0;
+        let args = self.arguments(|comma| {
+            if cursor.is_some_and(|cursor| comma.end <= cursor) {
+                argument += 1;
+            }
+        })?;
+        let close = self.prev();
+        if cursor.is_some_and(|cursor| cursor <= close.start)
+            && self.call_site.is_none_or(|site| site.open < open.start)
+        {
+            self.call_site = Some(CallSite {
+                callee: callee.span,
+                argument,
+                open: open.start,
+            });
+        }
+        let span = callee.span.to(close);
         Ok(Expr {
             kind: ExprKind::Call {
                 callee: Box::new(callee),

@@ -3,7 +3,7 @@
 
 use super::{PResult, Parser};
 use crate::ast::{Arg, Expr, ExprKind, Generic, Name, Param, Pass, Variance};
-use crate::source::token::{Punct, StrPart, Tok};
+use crate::source::token::{Punct, Span, StrPart, Tok};
 use crate::words::{r#in, r#let, r#move, r#mut, out, r#ref};
 
 impl Parser<'_, '_, '_> {
@@ -85,8 +85,12 @@ impl Parser<'_, '_, '_> {
 
     /// `(a, name: b)`.
     pub(crate) fn args(&mut self) -> PResult<Vec<Arg>> {
+        self.arguments(|_| {})
+    }
+
+    pub(crate) fn arguments(&mut self, separator: impl FnMut(Span)) -> PResult<Vec<Arg>> {
         self.need(Punct::LParen)?;
-        self.braces(|p| p.list(Punct::RParen, Self::arg))
+        self.braces(|p| p.list_separated(Punct::RParen, Self::arg, separator))
     }
 
     /// `name: value` or `value`.
@@ -184,7 +188,16 @@ impl Parser<'_, '_, '_> {
     pub(crate) fn list<T>(
         &mut self,
         close: Punct,
+        item: impl FnMut(&mut Self) -> PResult<T>,
+    ) -> PResult<Vec<T>> {
+        self.list_separated(close, item, |_| {})
+    }
+
+    fn list_separated<T>(
+        &mut self,
+        close: Punct,
         mut item: impl FnMut(&mut Self) -> PResult<T>,
+        mut separator: impl FnMut(Span),
     ) -> PResult<Vec<T>> {
         let mut out = Vec::new();
         loop {
@@ -196,6 +209,7 @@ impl Parser<'_, '_, '_> {
                 self.need(close)?;
                 return Ok(out);
             }
+            separator(self.prev());
         }
     }
 

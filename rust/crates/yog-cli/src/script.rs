@@ -141,24 +141,36 @@ fn complete_members(
     text: &str,
     offset: usize,
 ) -> Option<yog_script_analyze::Completion> {
+    in_script_scope(path, |env| {
+        yog_script_analyze::complete_members_in(path, text, offset, env)
+    })
+}
+
+/// Parameter information in the same project context as member completion.
+pub(crate) fn signature_help(
+    path: &str,
+    text: &str,
+    offset: usize,
+) -> Option<yog_script_analyze::SignatureHelp> {
+    in_script_scope(path, |env| {
+        yog_script_analyze::signature_help(path, text, offset, env)
+    })
+}
+
+fn in_script_scope<T>(path: &str, inspect: impl FnOnce(yog_script_analyze::Env<'_>) -> T) -> T {
     let source = Path::new(path);
     let Some(root) = mod_root(source) else {
-        return yog_script_analyze::complete_members_in(path, text, offset, Default::default());
+        return inspect(Default::default());
     };
     let project = ScriptProject::read(root);
     let relative = crate::shown_path(root, source);
     let others = project.other_declarations(&relative);
-    yog_script_analyze::complete_members_in(
-        path,
-        text,
-        offset,
-        yog_script_analyze::Env {
-            files: Some(&project.files),
-            to_server: project.to_server,
-            others: &others,
-            ..Default::default()
-        },
-    )
+    inspect(yog_script_analyze::Env {
+        files: Some(&project.files),
+        to_server: project.to_server,
+        others: &others,
+        ..Default::default()
+    })
 }
 
 /// The editor's unsaved .ys text and its siblings, in one analysis.

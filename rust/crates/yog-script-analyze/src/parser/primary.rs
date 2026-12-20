@@ -131,6 +131,7 @@ impl Parser<'_, '_, '_> {
             },
         });
         let mut sub = Parser::new(&toks, &mut *self.report, self.nanites);
+        sub.call_cursor = self.call_cursor;
         let expr = sub.expr().and_then(|e| {
             if *sub.tok() == Tok::Eof {
                 Ok(e)
@@ -138,6 +139,13 @@ impl Parser<'_, '_, '_> {
                 Err(sub.expected("the end of `{…}`"))
             }
         });
+        if let Some(site) = sub.call_site
+            && self
+                .call_site
+                .is_none_or(|previous| previous.open < site.open)
+        {
+            self.call_site = Some(site);
+        }
         expr.unwrap_or(Expr {
             kind: ExprKind::Error,
             span,

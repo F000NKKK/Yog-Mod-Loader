@@ -5,19 +5,20 @@ use std::{collections::HashMap, io};
 use lsp_types::{
     CompletionParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, GotoDefinitionParams, HoverParams, PublishDiagnosticsParams,
-    SemanticTokensParams, Url,
+    SemanticTokensParams, SignatureHelpParams, Url,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use substrate_framing::{read_frame, write_frame};
 
-use super::{completion, diagnostics, document, semantic};
+use super::{completion, diagnostics, document, semantic, signature};
 
 #[derive(Default)]
 struct Session {
     documents: HashMap<Url, String>,
     initialized: bool,
     shutdown: bool,
+    signature_label_offsets: bool,
 }
 
 impl Session {
@@ -66,11 +67,15 @@ impl Session {
     fn request(&mut self, method: &str, params: Value) -> Result<Value, (i32, String)> {
         if method == "initialize" && !self.initialized {
             self.initialized = true;
+            self.signature_label_offsets = params.pointer(
+                "/capabilities/textDocument/signatureHelp/signatureInformation/parameterInformation/labelOffsetSupport",
+            ).and_then(Value::as_bool).unwrap_or(false);
             return Ok(json!({ "capabilities": {
                 "positionEncoding": "utf-16",
                 "textDocumentSync": { "openClose": true, "change": 1 },
                 "hoverProvider": true,
                 "definitionProvider": true,
+                "signatureHelpProvider": {"triggerCharacters":["(", ","], "retriggerCharacters":[")"]},
                 "completionProvider": {"triggerCharacters":["."]},
                 "semanticTokensProvider": {
                     "legend": {"tokenTypes": semantic::LEGEND, "tokenModifiers": semantic::MODIFIERS},
@@ -94,6 +99,13 @@ impl Session {
                 let uri = request.text_document.uri;
                 Ok(json!(self.documents.get(&uri).and_then(|text| {
                     completion::items(&uri, text, request.position)
+                })))
+            }
+            "textDocument/signatureHelp" => {
+                let request = decode::<SignatureHelpParams>(params)?.text_document_position_params;
+                let uri = request.text_document.uri;
+                Ok(json!(self.documents.get(&uri).and_then(|text| {
+                    signature::help(&uri, text, request.position, self.signature_label_offsets)
                 })))
             }
             "textDocument/hover" => {

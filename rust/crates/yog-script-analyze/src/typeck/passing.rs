@@ -45,7 +45,7 @@ fn agrees(given: Option<Pass>, param: Option<Pass>) -> bool {
 }
 
 /// The word that passes so.
-fn word(p: Pass) -> &'static Word {
+pub(super) fn word(p: Pass) -> &'static Word {
     match p {
         Pass::In => &words::r#in::WORD,
         Pass::Ref => &words::r#ref::WORD,

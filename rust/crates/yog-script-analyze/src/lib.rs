@@ -44,6 +44,9 @@ pub use completion::{
     Completion, CompletionName, complete_locals, complete_members_in, is_member_completion,
 };
 
+mod signature;
+pub use signature::{CallSignature, SignatureHelp, signature_help};
+
 mod semantic;
 pub use semantic::{
     ProjectDefinition, SemanticKind, SemanticToken, check_with_semantics, method_signature,
@@ -183,16 +186,25 @@ fn read(
     report: &mut yog_analysis::Report<'_>,
 ) -> ast::File {
     let nanites = is_nanites(name);
-    let text = preprocessed(src, mc, nanites, report);
-    let tokens = macros::expand(
+    let tokens = source_tokens(name, src, (mc, env), report);
+    let file = parser::Parser::new(&tokens, report, nanites).file();
+    check_targets(&file, nanites, report);
+    file
+}
+
+fn source_tokens(
+    name: &str,
+    src: &str,
+    (mc, env): (&str, Env<'_>),
+    report: &mut yog_analysis::Report<'_>,
+) -> Vec<token::Token> {
+    let text = preprocessed(src, mc, is_nanites(name), report);
+    macros::expand(
         lexer::lex(&text, report),
         (&text, name),
         (env.macros, env.files),
         report,
-    );
-    let file = parser::Parser::new(&tokens, report, nanites).file();
-    check_targets(&file, nanites, report);
-    file
+    )
 }
 
 /// `src` as game version `mc` reads it: a `.yns`'s `#if MC >= 1.21`
