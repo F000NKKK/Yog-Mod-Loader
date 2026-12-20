@@ -59,6 +59,7 @@ Options:
 Environment:
   YOG_TARGETS=linux-x86_64              only build these runtime platforms
                                         (comma-separated tags or triples)
+  YOG_REQUIRE_ALL_TARGETS=1             fail if a selected runtime target is missing or fails
   YOG_PREBUILT_NATIVES=1                publish: take the natives already in
                                         <loader>/src/main/resources/natives/
 
@@ -199,7 +200,16 @@ cargo_builder() { command -v cargo-zigbuild >/dev/null 2>&1 && echo zigbuild || 
 # `<native>.debug` beside the native; Yog Installer's runtime symbols component).
 SYMBOLS_DIR="$ROOT/artifacts/symbols"
 SYMBOLS_ZIP="$ROOT/artifacts/yog-runtime-symbols.zip"
-rust_objcopy() { find "$(rustc --print sysroot)/lib/rustlib" -path '*/bin/rust-objcopy*' -type f | head -1; }
+rust_objcopy() {
+    local sysroot host tool
+    sysroot="$(rustc --print sysroot)"
+    host="$(rustc -vV | sed -n 's/^host: //p')"
+    tool="$sysroot/lib/rustlib/$host/bin/rust-objcopy"
+    [ -x "$tool" ] || tool="$tool.exe"
+    [ -x "$tool" ] || die "rust-objcopy not found for $host; install llvm-tools for the active Rust toolchain"
+    # llvm-tools launches outside rustc; its shared LLVM library lives in the sysroot.
+    LD_LIBRARY_PATH="$sysroot/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"         DYLD_FALLBACK_LIBRARY_PATH="$sysroot/lib${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"         "$tool" "$@"
+}
 
 # Build the runtime for every available platform and embed each into the loader
 # jars (resources/natives/<tag>/) so a single jar works on all OSes.
@@ -212,10 +222,9 @@ build_rust() {
     local features=""; [ "$DEV" = 1 ] && features="--features dev"
     installed="$(rustup target list --installed 2>/dev/null)"
     built=()
-    local split=0 oc=""
+    local split=0
     if [ "$DEV" = 0 ] && [ "$CONFIG" = "Release" ]; then
-        oc="$(rust_objcopy)"
-        [ -n "$oc" ] || die "no rust-objcopy: rustup's llvm-tools component (rust-toolchain.toml lists it) — can't split the release's symbols"
+        rust_objcopy --version >/dev/null
         split=1
         export CARGO_PROFILE_RELEASE_DEBUG=true CARGO_PROFILE_RELEASE_STRIP=none
         rm -rf "$SYMBOLS_DIR" "$SYMBOLS_ZIP"
@@ -227,17 +236,18 @@ build_rust() {
             continue
         fi
         if ! grep -qx "$triple" <<<"$installed"; then
+            [ "${YOG_REQUIRE_ALL_TARGETS:-0}" != 1 ] || die "Rust target $triple ($tag) is not installed"
             echo "    skip $tag (target not installed)"
             continue
         fi
         if cargo "$builder" $profile $features --target "$triple" -p yog-runtime \
-                --manifest-path "$ROOT/rust/Cargo.toml" >/dev/null 2>&1; then
+                --manifest-path "$ROOT/rust/Cargo.toml"; then
             local src="$ROOT/rust/target/$triple/$(cargo_profile_dir)/$(runtime_lib_for_os "$os")"
             if [ -f "$src" ] && [ "$split" = 1 ]; then
                 local lib; lib="$(basename "$src")"
                 mkdir -p "$SYMBOLS_DIR/$tag" "$ROOT/rust/target/$triple/stripped"
-                "$oc" --only-keep-debug "$src" "$SYMBOLS_DIR/$tag/$lib.debug"
-                "$oc" --strip-debug "$src" "$ROOT/rust/target/$triple/stripped/$lib"
+                rust_objcopy --only-keep-debug "$src" "$SYMBOLS_DIR/$tag/$lib.debug"
+                rust_objcopy --strip-debug "$src" "$ROOT/rust/target/$triple/stripped/$lib"
                 src="$ROOT/rust/target/$triple/stripped/$lib"
             fi
             if [ -f "$src" ]; then
@@ -246,8 +256,11 @@ build_rust() {
                     cp "$src" "$ROOT/$l/src/main/resources/natives/$tag/"
                 done
                 built+=("$tag")
+            elif [ "${YOG_REQUIRE_ALL_TARGETS:-0}" = 1 ]; then
+                die "runtime artifact not found for $tag: $src"
             fi
         else
+            [ "${YOG_REQUIRE_ALL_TARGETS:-0}" != 1 ] || die "runtime build failed for $tag"
             echo "    skip $tag (build failed — toolchain/SDK?)"
         fi
     done
