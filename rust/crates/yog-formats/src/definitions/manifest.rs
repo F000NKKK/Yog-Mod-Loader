@@ -71,6 +71,25 @@ pub struct NetworkSection {
     pub to_server: bool,
 }
 
+/// A compilation target for authored Yog Script, independent of the mod's language preference.
+#[derive(Schema, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ScriptTarget {
+    #[default]
+    #[data(rename = "jvm")]
+    Jvm,
+    #[data(rename = "rust")]
+    Rust,
+}
+
+/// `[script]`, with project-relative file overrides under `[script.files]`.
+#[derive(Schema, Debug)]
+pub struct ScriptSection {
+    #[data(default)]
+    pub target: ScriptTarget,
+    #[data(default)]
+    pub files: Ordered<ScriptTarget>,
+}
+
 /// A whole `yog.toml`.
 #[derive(Schema)]
 pub struct ManifestFile {
@@ -78,6 +97,7 @@ pub struct ManifestFile {
     pub module: ModSection,
     pub dev: Option<DevSection>,
     pub network: Option<NetworkSection>,
+    pub script: Option<ScriptSection>,
     /// Crates as Cargo writes them; `exports` is the other Yog mods'.
     #[data(default)]
     pub dependencies: Ordered<Value>,

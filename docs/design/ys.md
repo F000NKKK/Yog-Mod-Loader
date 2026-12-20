@@ -803,6 +803,25 @@ Java is the current compiled target. The test interpreter runs in Rust,
 but it does not compile a script to a native library. Generated Rust bindings
 for content, UI, and host calls are not a Rust backend for Yog Script.
 
+### Selecting a target
+
+Projects without a target setting compile to the JVM. In `yog.toml`, an
+override is the exact project-relative path of an authored `.ys` file:
+
+```toml
+[script]
+target = "jvm"
+
+[script.files]
+"src/fabrication/Quote.ys" = "rust"
+```
+
+The current build validates the selection but cannot compile files assigned
+to `rust` yet. It reports such files before invoking the compiler; it does not
+package them as JVM scripts. Overrides cannot name nanites, generated files,
+or files outside `src/`. A different target is a build setting, not a
+different dialect of `.ys`.
+
 ### Runtime placement and boundary
 
 - Keep code that reads or changes Minecraft objects on the JVM and the

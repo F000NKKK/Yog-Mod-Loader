@@ -33,6 +33,8 @@ pub(crate) struct Prepared {
 pub(crate) fn prepare() -> Result<Prepared, String> {
     let root = project_root()?;
     let mut meta = read_meta(&root).map_err(|e| diagnostics::failed(build_problem::MANIFEST, e))?;
+    yog_cli::script::validate_targets(&root, &meta)
+        .map_err(|e| diagnostics::failed(build_problem::MANIFEST, e))?;
     // Resources first: `.yui` screens and yog.toml (name, description,
     // icon) refer to them.
     let resources = yres::compile(&root, &meta.id)?;

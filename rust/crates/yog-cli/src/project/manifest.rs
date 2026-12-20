@@ -92,6 +92,8 @@ pub struct YogToml {
     pub to_server: bool,
     /// The language the tools default to for its code (`[mod] language`).
     pub language: yog_formats::manifest::Language,
+    /// Target selection for authored `.ys` sources.
+    pub(crate) script: Option<yog_formats::manifest::ScriptSection>,
 }
 
 /// One `[external.<namespace>]` section.
@@ -247,6 +249,7 @@ pub(crate) fn parse_yog_toml(text: &str) -> Result<YogToml, String> {
             .collect(),
         to_server: f.network.is_some_and(|n| n.to_server),
         language: m.language,
+        script: f.script,
         id: m.id,
     })
 }

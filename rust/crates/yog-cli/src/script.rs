@@ -3,6 +3,8 @@
 //! and column; errors stop the build.
 
 pub mod jvm;
+mod targets;
+pub use targets::validate_targets;
 
 use std::path::Path;
 

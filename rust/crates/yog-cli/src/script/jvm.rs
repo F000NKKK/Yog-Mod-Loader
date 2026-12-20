@@ -30,6 +30,7 @@ pub fn jars(
     build_dir: &Path,
     content: &[(String, String)],
 ) -> Result<Vec<(String, Vec<u8>)>, String> {
+    super::validate_targets(root, meta)?;
     let sources = sources(root)?;
     if sources.is_empty() {
         return Ok(Vec::new());
