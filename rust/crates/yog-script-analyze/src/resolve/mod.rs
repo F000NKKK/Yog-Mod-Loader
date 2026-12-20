@@ -57,6 +57,7 @@ pub(crate) struct Resolver<'r, 's> {
     /// The labels of the blocks around the code (in its method or lambda),
     /// innermost last: what a `goto` reaches.
     labels: Vec<Vec<String>>,
+    completion: Option<crate::completion::Probe>,
 }
 
 /// `file`'s names resolved, what's out of place reported.
@@ -65,6 +66,25 @@ pub(crate) fn resolve(
     report: &mut Report<'_>,
     collect_semantics: bool,
 ) -> Symbols {
+    resolve_in(file, report, collect_semantics, None).symbols
+}
+
+pub(crate) fn complete(
+    file: &ast::File,
+    report: &mut Report<'_>,
+    probe: crate::completion::Probe,
+) -> Option<Vec<crate::completion::CompletionName>> {
+    resolve_in(file, report, false, Some(probe))
+        .completion?
+        .result
+}
+
+fn resolve_in<'r, 's>(
+    file: &ast::File,
+    report: &'r mut Report<'s>,
+    collect_semantics: bool,
+    completion: Option<crate::completion::Probe>,
+) -> Resolver<'r, 's> {
     let mut r = Resolver {
         report,
         scopes: vec![Scope::default()],
@@ -74,9 +94,10 @@ pub(crate) fn resolve(
         },
         cx: Context::default(),
         labels: Vec::new(),
+        completion,
     };
     r.decls(&file.decls);
-    r.symbols
+    r
 }
 
 impl Resolver<'_, '_> {

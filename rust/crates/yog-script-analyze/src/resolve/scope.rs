@@ -188,6 +188,9 @@ impl Resolver<'_, '_> {
                 kind,
             });
         }
+        if let Some(probe) = &mut self.completion {
+            probe.locals.insert(id);
+        }
         // A local function is named as any method is (C#'s).
         let case = if kind == DefKind::Method {
             Case::Pascal
@@ -195,6 +198,44 @@ impl Resolver<'_, '_> {
             Case::Camel
         };
         self.check_case(name, case);
+    }
+
+    /// Collect only lexical bindings, at the exact expression probe. Never
+    /// offer a member that would need a type or static-context check here.
+    pub(super) fn complete_name(&mut self, name: &str, span: Span) {
+        use crate::completion::{CompletionName, PROBE_NAME};
+        let Some(probe) = &mut self.completion else {
+            return;
+        };
+        if name != PROBE_NAME || span != probe.span {
+            return;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut choices = Vec::new();
+        for scope in self.scopes.iter().rev() {
+            for (name, &id) in &scope.names {
+                if !seen.insert(name) || !name.starts_with(&probe.prefix) {
+                    continue;
+                }
+                let kind = match self.symbols.defs[id].kind {
+                    DefKind::Param => crate::SemanticKind::Parameter,
+                    DefKind::Variable | DefKind::ReadOnly if probe.locals.contains(&id) => {
+                        crate::SemanticKind::Variable
+                    }
+                    DefKind::Method if probe.locals.contains(&id) => crate::SemanticKind::Method,
+                    _ => continue,
+                };
+                let spelling = if probe.verbatim || crate::spelling::is_keyword(name) {
+                    format!("@{name}")
+                } else {
+                    name.clone()
+                };
+                choices.push(CompletionName { spelling, kind });
+            }
+        }
+        choices.sort_unstable_by(|a, b| a.spelling.cmp(&b.spelling));
+        choices.truncate(128);
+        probe.result = Some(choices);
     }
 
     /// The definition `name` stands for here, innermost first.

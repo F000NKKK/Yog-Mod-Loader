@@ -67,6 +67,13 @@ pub(super) fn method(method: &str, params: &Value) -> Option<Reply> {
         // its syntax, then its format's problems, each at its line and column.
         M::SOURCE_CHECK => text(params, P::PATH)
             .and_then(|p| Ok(super::check::check(p, text(params, P::TEXT)?).write())),
+        // The resolver's visible bindings in an unsaved Yog Script expression.
+        M::SOURCE_COMPLETE => text(params, P::PATH).and_then(|path| {
+            let offset = param(params, P::OFFSET)?
+                .as_i64()
+                .and_then(|n| usize::try_from(n).ok());
+            Ok(super::check::complete(path, text(params, P::TEXT)?, offset))
+        }),
         // A file's data of a format, every field it leaves out at its default
         // (what a designer's preview takes, as the game does).
         M::FORMAT_COMPLETE => param(params, P::FORMAT).and_then(|name| {

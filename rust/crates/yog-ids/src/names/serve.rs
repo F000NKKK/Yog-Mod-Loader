@@ -41,6 +41,7 @@ names! {
         FORMAT = "format",
         FRAME = crate::word::FRAME,
         KEY = crate::word::KEY,
+        OFFSET = "offset",
     }
 
     /// The methods of `yog serve` (the CLI as a service), by the name a tool
@@ -88,6 +89,7 @@ names! {
         /// A render's frame, decoded as the game decodes it (PNG).
         VIDEO_FRAME = "video_frame",
         SOURCE_CHECK = "source.check",
+        SOURCE_COMPLETE = "source.complete",
         SOURCE_READ = "source.read",
         SOURCE_WRITE = "source.write",
         TEXTURE_ANIMATION_FORMAT = "texture_animation_format",

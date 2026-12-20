@@ -39,6 +39,9 @@ pub mod spelling {
 }
 pub mod yog;
 
+mod completion;
+pub use completion::{Completion, CompletionName, complete_locals};
+
 mod semantic;
 pub use semantic::{
     ProjectDefinition, SemanticKind, SemanticToken, check_with_semantics, method_signature,

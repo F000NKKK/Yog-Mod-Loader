@@ -19,7 +19,10 @@ impl Resolver<'_, '_> {
 
     pub(super) fn expr(&mut self, e: &Expr) {
         match &e.kind {
-            ExprKind::Ident(name) => self.name_use(name, e),
+            ExprKind::Ident(name) => {
+                self.complete_name(name, e.span);
+                self.name_use(name, e);
+            }
             ExprKind::This if !self.cx.member => self.report.error(
                 script_problem::THIS_OUTSIDE_MEMBER,
                 e.span,

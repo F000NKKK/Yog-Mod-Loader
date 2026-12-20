@@ -34,6 +34,43 @@ struct WireSpan {
     end: u32,
 }
 
+#[derive(Debug, Schema)]
+struct WireCompletion {
+    start: u32,
+    end: u32,
+    names: Vec<WireCompletionName>,
+}
+
+#[derive(Debug, Schema)]
+struct WireCompletionName {
+    spelling: String,
+    kind: String,
+}
+
+pub(crate) fn complete(path: &str, text: &str, offset: Option<usize>) -> yog_data::Value {
+    if yog_ids::Format::of_path(std::path::Path::new(path)) != Some(yog_ids::Format::Script) {
+        return yog_data::Value::Null;
+    }
+    let Some(result) =
+        offset.and_then(|offset| yog_script_analyze::complete_locals(path, text, offset))
+    else {
+        return yog_data::Value::Null;
+    };
+    WireCompletion {
+        start: result.range.start,
+        end: result.range.end,
+        names: result
+            .names
+            .into_iter()
+            .map(|name| WireCompletionName {
+                spelling: name.spelling,
+                kind: name.kind.name().to_owned(),
+            })
+            .collect(),
+    }
+    .write()
+}
+
 /// The text of the file at `path` (unsaved, as edited), checked: a syntax
 /// error, or what its format finds (none for a format it doesn't know).
 pub(crate) fn check(path: &str, text: &str) -> Checked {
