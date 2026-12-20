@@ -7,6 +7,8 @@ use crate::resolve::DefKind;
 use crate::token::Span;
 use crate::{Env, check_source};
 
+mod recovery;
+
 /// A symbol category determined by the source resolver or type checker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SemanticKind {
@@ -91,7 +93,18 @@ pub fn check_with_semantics(
     source: &str,
     env: Env<'_>,
 ) -> (Vec<yog_data::Diagnostic>, Vec<SemanticToken>) {
-    let checked = check_source(name, source, env, true);
+    let mut checked = check_source(name, source, env, true);
+    if !checked.types.collects_semantics()
+        && let Some(scratch) = recovery::without_dangling_members(name, source)
+    {
+        let mut recovered = check_source(name, &scratch, env, true);
+        if recovered.types.collects_semantics() {
+            // Keep diagnostics from the actual buffer. Only names and spans
+            // proven on the width-preserving scratch input can be reused.
+            recovered.problems = checked.problems;
+            checked = recovered;
+        }
+    }
     let mut tokens = BTreeMap::new();
     let mut add = |span: Span, kind: SemanticKind, spelling: &str, definition: Option<Span>| {
         if written_name(source, span, spelling) {

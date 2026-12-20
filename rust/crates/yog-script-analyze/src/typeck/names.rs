@@ -138,7 +138,7 @@ impl Checker<'_, '_, '_> {
             .namespaces
             .values()
             .any(|ns| ns.first().is_some_and(|f| f == name));
-        if name == ROOT || own_root {
+        if name == ROOT || name == yog_codegen::pascal(yog_ids::ns::YOG) || own_root {
             Type::Namespace(name.to_string())
         } else {
             Type::Unknown

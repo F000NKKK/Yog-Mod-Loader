@@ -263,3 +263,47 @@ interface Source {
     assert_eq!(signature("Reset("), Some("public void Reset()"));
     assert_eq!(signature("Size("), Some("i32 Size()"));
 }
+
+#[test]
+fn keeps_resolved_receiver_colors_during_an_unfinished_member_edit() {
+    let other = declarations(
+        "Reader.ys",
+        "public class Reader { public static i32 Read() => 0; }",
+        Env::default(),
+    );
+    let env = Env {
+        others: &[&other],
+        ..Env::default()
+    };
+    for (source, spelling, kind) in [
+        (
+            "// 🧪\ni32 F() { return Reader.; }",
+            "Reader",
+            SemanticKind::Type,
+        ),
+        ("i32 F() { return Reader. }", "Reader", SemanticKind::Type),
+        (
+            "i32 F(Reader Reader) { return Reader.; }",
+            "Reader",
+            SemanticKind::Parameter,
+        ),
+        (
+            "i32 F(Reader value) { return value?.; }",
+            "value",
+            SemanticKind::Parameter,
+        ),
+    ] {
+        let (diagnostics, tokens) =
+            yog_script_analyze::check_with_semantics("Usage.ys", source, env);
+        assert!(diagnostics.iter().any(|d| d.is_error()), "{source}");
+        let at = source.rfind(spelling).unwrap();
+        assert!(
+            tokens.iter().any(|t| {
+                t.span.start as usize == at
+                    && t.span.end as usize == at + spelling.len()
+                    && t.kind == kind
+            }),
+            "{source}: {tokens:#?}"
+        );
+    }
+}

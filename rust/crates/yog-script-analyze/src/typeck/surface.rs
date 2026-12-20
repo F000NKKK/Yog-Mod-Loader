@@ -51,6 +51,14 @@ const ARGS: &str = yog_script_ids::system::ARGS_SUFFIX;
 /// Yog's surface, made once a process.
 pub(crate) static SURFACE: LazyLock<Surface> = LazyLock::new(Surface::make);
 
+pub(super) fn requires_to_server(methods: &[YogMethod]) -> bool {
+    methods
+        .iter()
+        .any(|method| method.address == yog_ids::service_net::SEND_TO_SERVER)
+}
+
+mod completion;
+
 impl Surface {
     fn make() -> Self {
         let mut out = Surface::default();
@@ -71,6 +79,14 @@ impl Surface {
                 out.note(&(f.shape)());
             }
             out.note(&s.reply);
+            // The namespace segments above a leaf group are also
+            // members: Client must exist even if all its services are
+            // actually in Client.Control and another subgroup.
+            let mut parent = group.as_str();
+            while let Some((prefix, _)) = parent.rsplit_once(GROUP_SEP) {
+                out.groups.entry(prefix.to_owned()).or_default();
+                parent = prefix;
+            }
             let method = YogMethod {
                 params,
                 reply: s.reply.clone(),

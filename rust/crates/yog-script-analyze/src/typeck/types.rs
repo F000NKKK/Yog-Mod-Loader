@@ -150,7 +150,7 @@ impl Types {
         }
     }
 
-    pub(super) fn collects_semantics(&self) -> bool {
+    pub(crate) fn collects_semantics(&self) -> bool {
         self.semantic.is_some()
     }
 

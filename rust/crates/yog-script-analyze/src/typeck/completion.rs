@@ -80,7 +80,17 @@ impl Checker<'_, '_, '_> {
         {
             return false;
         }
-        let choices = self.declared_members(receiver.non_null());
+        let receiver = receiver.non_null();
+        let surface = &*super::surface::SURFACE;
+        let choices = match receiver {
+            Type::Yog(name) => surface.complete_group(name, |methods| {
+                self.to_server || !super::surface::requires_to_server(methods)
+            }),
+            Type::Namespace(name) if super::names::yog_ns() == [name.as_str()] => {
+                Some(surface.complete_root())
+            }
+            other => self.declared_members(other),
+        };
         if let Some(probe) = &mut self.member_probe {
             probe.result = choices;
         }

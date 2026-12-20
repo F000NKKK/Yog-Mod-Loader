@@ -460,11 +460,7 @@ impl Checker<'_, '_, '_> {
             self.unknown_member(&Type::Yog(group.to_string()), name, at);
             return Callee::Unknown;
         };
-        if !self.to_server
-            && methods
-                .iter()
-                .any(|m| m.address == yog_ids::service_net::SEND_TO_SERVER)
-        {
+        if !self.to_server && super::surface::requires_to_server(methods) {
             self.report.error(
                 script_problem::UNDECLARED,
                 at,

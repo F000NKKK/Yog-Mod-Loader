@@ -180,3 +180,73 @@ fn suggests_enum_variants_only_on_the_type_and_ignores_non_members() {
         );
     }
 }
+
+#[test]
+fn completes_standard_yog_namespaces_services_handles_and_reply_fields() {
+    for (source, marker, spelling, kind) in [
+        ("void F() { Yog.Ch }", "Yog.Ch", "Chat", SemanticKind::Type),
+        (
+            "void F() { Yog.Chat.Bro }",
+            "Chat.Bro",
+            "Broadcast",
+            SemanticKind::Method,
+        ),
+        (
+            "void F() { Client.Con }",
+            "Client.Con",
+            "Control",
+            SemanticKind::Type,
+        ),
+        (
+            "void F() { Client.Control.Att }",
+            "Control.Att",
+            "Attack",
+            SemanticKind::Method,
+        ),
+        (
+            "void F() { Player.Jo }",
+            "Player.Jo",
+            "Join",
+            SemanticKind::Property,
+        ),
+        (
+            "void F(Player p) { p.Give }",
+            "p.Give",
+            "GiveItem",
+            SemanticKind::Method,
+        ),
+        (
+            "void F(Player p) { p.Info()?.Xp }",
+            "?.Xp",
+            "XpLevel",
+            SemanticKind::Property,
+        ),
+    ] {
+        let result =
+            member_names(source, marker, Default::default()).unwrap_or_else(|| panic!("{source}"));
+        assert!(
+            names(&result).contains(&(spelling, kind)),
+            "{source}: {:?}",
+            result.names
+        );
+    }
+    let alias = "using Y = Yog; void F() { Y.Chat.Bro; }";
+    assert!(
+        names(&member_names(alias, "Chat.Bro", Default::default()).unwrap())
+            .contains(&("Broadcast", SemanticKind::Method))
+    );
+}
+
+#[test]
+fn does_not_offer_net_send_without_the_mod_declaring_server_messages() {
+    let source = "void F() { Net.SendToS }";
+    let search = |env| member_names(source, "Net.SendToS", env).unwrap();
+    assert!(search(Default::default()).names.is_empty());
+    assert_eq!(
+        names(&search(yog_script_analyze::Env {
+            to_server: true,
+            ..Default::default()
+        })),
+        [("SendToServer", SemanticKind::Method)],
+    );
+}
