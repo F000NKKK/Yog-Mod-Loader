@@ -18,6 +18,14 @@ pub(crate) struct WireToken {
     start: u32,
     end: u32,
     kind: String,
+    #[data(default)]
+    definition: Option<WireSpan>,
+}
+
+#[derive(Debug, Schema)]
+struct WireSpan {
+    start: u32,
+    end: u32,
 }
 
 /// The text of the file at `path` (unsaved, as edited), checked: a syntax
@@ -36,6 +44,10 @@ pub(crate) fn check(path: &str, text: &str) -> Checked {
                         start: token.span.start,
                         end: token.span.end,
                         kind: token.kind.name().to_owned(),
+                        definition: token.definition.map(|span| WireSpan {
+                            start: span.start,
+                            end: span.end,
+                        }),
                     })
                     .collect(),
             ),

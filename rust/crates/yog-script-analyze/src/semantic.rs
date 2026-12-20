@@ -42,6 +42,9 @@ impl SemanticKind {
 pub struct SemanticToken {
     pub span: Span,
     pub kind: SemanticKind,
+    /// Same-source declaration for a reference resolved by lexical scope.
+    /// Overload and member calls need the type checker's selected declaration.
+    pub definition: Option<Span>,
 }
 
 pub(crate) type Marks = Vec<(Span, SemanticKind, String)>;
@@ -64,28 +67,47 @@ pub fn check_with_semantics(
 ) -> (Vec<yog_data::Diagnostic>, Vec<SemanticToken>) {
     let checked = check_source(name, source, env, true);
     let mut tokens = BTreeMap::new();
-    let mut add = |span: Span, kind: SemanticKind, spelling: &str| {
-        if source
-            .get(span.start as usize..span.end as usize)
-            .is_some_and(|text| {
-                !text.is_empty() && (text == spelling || text.strip_prefix('@') == Some(spelling))
-            })
-        {
-            tokens.insert((span.start, span.end), SemanticToken { span, kind });
+    let mut add = |span: Span, kind: SemanticKind, spelling: &str, definition: Option<Span>| {
+        if written_name(source, span, spelling) {
+            let item = tokens
+                .entry((span.start, span.end))
+                .or_insert(SemanticToken {
+                    span,
+                    kind,
+                    definition: None,
+                });
+            item.kind = kind;
+            item.definition = definition.or(item.definition);
         }
     };
     for def in &checked.symbols.defs {
-        add(def.span, kind_of(def.kind), &def.name);
+        add(def.span, kind_of(def.kind), &def.name, None);
     }
     for (span, index) in &checked.symbols.refs {
         if let Some(def) = checked.symbols.defs.get(*index) {
-            add(*span, kind_of(def.kind), &def.name);
+            // The lexical resolver stores only the first method of an overload
+            // set. Do not send a guessed destination for one of its calls.
+            let definition = matches!(
+                def.kind,
+                DefKind::Param | DefKind::ReadOnly | DefKind::Variable | DefKind::Constant
+            )
+            .then_some(def.span)
+            .filter(|target| *target != *span && written_name(source, *target, &def.name));
+            add(*span, kind_of(def.kind), &def.name, definition);
         }
     }
     for (span, kind, spelling) in checked.types.semantic_marks().iter() {
-        add(*span, *kind, spelling);
+        add(*span, *kind, spelling, None);
     }
     (checked.problems, tokens.into_values().collect())
+}
+
+fn written_name(source: &str, span: Span, spelling: &str) -> bool {
+    source
+        .get(span.start as usize..span.end as usize)
+        .is_some_and(|text| {
+            !text.is_empty() && (text == spelling || text.strip_prefix('@') == Some(spelling))
+        })
 }
 
 fn kind_of(kind: DefKind) -> SemanticKind {

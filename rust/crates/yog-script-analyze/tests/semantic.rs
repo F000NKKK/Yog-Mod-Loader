@@ -55,3 +55,26 @@ fn incomplete_source_still_highlights_enum_declarations_and_cases() {
         "{tokens:#?}"
     );
 }
+
+#[test]
+fn jumps_only_to_lexically_resolved_bindings() {
+    let source = "// 🧪 тест\ni32 Other(i32 value) => value;\ni32 Same(i32 value) => value;\ni32 Add(i32 v) => v;\ni32 Add(i32 a, i32 b) => a + b;\ni32 Call() => Add(1, 2);";
+    let tokens = semantic_tokens("Bindings.ys", source, Env::default());
+    let token_at = |offset: usize| {
+        tokens
+            .iter()
+            .find(|t| t.span.start as usize == offset)
+            .expect("fixture token")
+    };
+    for marker in ["Other(i32 value", "Same(i32 value"] {
+        let start = source.find(marker).expect("fixture method");
+        let use_at = start + source[start..].find("=> value").expect("fixture use") + 3;
+        let declaration = start + marker.len() - "value".len();
+        let target = token_at(use_at).definition.expect("resolved parameter");
+        assert_eq!(target.start as usize, declaration);
+        assert_eq!(&source[target.start as usize..target.end as usize], "value");
+        assert_eq!(token_at(declaration).definition, None);
+    }
+    let use_at = source.find("Add(1, 2)").expect("overloaded call");
+    assert_eq!(token_at(use_at).definition, None);
+}
