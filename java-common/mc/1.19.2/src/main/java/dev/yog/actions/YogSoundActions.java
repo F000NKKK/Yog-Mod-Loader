@@ -5,6 +5,7 @@ import dev.yog.NativeBridge;
 import dev.yog.YogServiceHost;
 
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.network.protocol.game.ClientboundCustomSoundPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundSource;
@@ -28,9 +29,10 @@ public final class YogSoundActions {
     public static boolean playSoundToPlayer(String playerName, String soundId, float volume, float pitch) {
         ServerPlayer p = NativeBridge.playerByName(playerName);
         ResourceLocation id = ResourceLocation.tryParse(soundId);
-        if (p == null || id == null) return false;
-        p.getLevel().playSound(null, p.getX(), p.getY(), p.getZ(),
-                new net.minecraft.sounds.SoundEvent(id), SoundSource.MASTER, volume, pitch);
+        if (p == null || p.connection == null || id == null) return false;
+        // Level.playSound broadcasts to nearby players; use this connection only.
+        p.connection.send(new ClientboundCustomSoundPacket(
+                id, SoundSource.MASTER, p.position(), volume, pitch, p.getRandom().nextLong()));
         return true;
     }
 }
