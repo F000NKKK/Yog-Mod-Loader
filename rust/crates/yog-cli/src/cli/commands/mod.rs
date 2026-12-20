@@ -13,6 +13,7 @@ mod designer_lib;
 mod doctor;
 mod help;
 mod import;
+mod lsp;
 mod mappings;
 mod new;
 mod publish;
@@ -45,6 +46,7 @@ commands!(
     schema,
     bench,
     serve,
+    lsp,
     designer_lib,
     design_host,
     new,

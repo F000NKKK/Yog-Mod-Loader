@@ -9,6 +9,7 @@ Commands:
   build release       Optimized, the debug info split out to artifacts/symbols/<platform>/
   build [debug] --dev For a game that hot-reloads it (Yog-IDLE, dev.sh): what hot reload checks
   check               Generate .yog-build/ and `cargo check` the mod (host only)
+  lsp                 Serve Yog Script language features over standard LSP on stdio
   bench [filter]      Run the mod's benches/*.rs #[yog_api::bench] functions (host only)
   designer-lib        Build the mod's library for this machine (Yog-IDLE's designer); prints its path
   setup               Check and install build dependencies (Rust, Zig, targets)

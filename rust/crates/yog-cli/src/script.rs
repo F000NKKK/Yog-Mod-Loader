@@ -122,8 +122,21 @@ pub(crate) type Highlighted = (
     Vec<(yog_script_analyze::SemanticToken, Option<ScriptLocation>)>,
 );
 
+/// A completion from the language analyzer, independent of editor transport.
+pub(crate) fn complete(
+    path: &str,
+    text: &str,
+    offset: usize,
+) -> Option<yog_script_analyze::Completion> {
+    if yog_script_analyze::is_member_completion(text, offset) {
+        complete_members(path, text, offset)
+    } else {
+        yog_script_analyze::complete_locals(path, text, offset)
+    }
+}
+
 /// Type-aware member completion in the same project context as diagnostics.
-pub(crate) fn complete_members(
+fn complete_members(
     path: &str,
     text: &str,
     offset: usize,
