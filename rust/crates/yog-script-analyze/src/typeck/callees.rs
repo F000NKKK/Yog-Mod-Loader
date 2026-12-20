@@ -11,6 +11,9 @@ impl Checker<'_, '_, '_> {
     /// `on.name(…)`: what's called (`on` is `expr`).
     pub(super) fn method_of(&mut self, expr: &Expr, name: &Name) -> Callee {
         let on = self.expr(expr);
+        if self.capture_member_completion(&on, name) {
+            return Callee::Unknown;
+        }
         if let Some(methods) = self.nullable_methods(&on, &name.text) {
             return Callee::Own(methods);
         }

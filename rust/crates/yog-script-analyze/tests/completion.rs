@@ -57,3 +57,126 @@ fn does_not_guess_in_comments_strings_member_names_or_declarations() {
         );
     }
 }
+
+fn member_names(
+    source: &str,
+    marker: &str,
+    env: yog_script_analyze::Env<'_>,
+) -> Option<yog_script_analyze::Completion> {
+    let at = source.find(marker).unwrap() + marker.len();
+    yog_script_analyze::complete_members_in("Usage.ys", source, at, env)
+}
+
+fn names(result: &yog_script_analyze::Completion) -> Vec<(&str, SemanticKind)> {
+    result
+        .names
+        .iter()
+        .map(|name| (name.spelling.as_str(), name.kind))
+        .collect()
+}
+
+const READER: &str = r#"
+namespace Example;
+public class Buffer {
+    public i32 Length;
+    private i32 Secret;
+}
+public class Reader : Buffer {
+    public i32 Count { get { return 1; } }
+    public i32 ReadNext() => 0;
+    public static Reader Create() => new Reader();
+    public static i32 ReadDefault() => 0;
+    public static i32 Both(i32 arg) => arg;
+    public i32 Both() => 0;
+    private static i32 Hidden() => 0;
+}
+public enum Mode { Fast, Safe }
+"#;
+
+#[test]
+fn separates_static_and_instance_members_in_another_source() {
+    let reader = yog_script_analyze::declarations("Reader.ys", READER, Default::default());
+    let others = [reader.as_slice()];
+    let env = yog_script_analyze::Env {
+        others: &others,
+        ..Default::default()
+    };
+    let static_use = "using Example; i32 Use() { return Reader. }";
+    let statics = member_names(static_use, "Reader.", env).unwrap();
+    assert_eq!(
+        names(&statics),
+        [
+            ("Both", SemanticKind::Method),
+            ("Create", SemanticKind::Method),
+            ("ReadDefault", SemanticKind::Method),
+        ]
+    );
+    let instance_use = "using Example; i32 Use(Reader reader) { return reader. }";
+    let instance = member_names(instance_use, "reader.", env).unwrap();
+    assert_eq!(
+        names(&instance),
+        [
+            ("Both", SemanticKind::Method),
+            ("Count", SemanticKind::Property),
+            ("Equals", SemanticKind::Method),
+            ("GetHashCode", SemanticKind::Method),
+            ("GetType", SemanticKind::Method),
+            ("Length", SemanticKind::Property),
+            ("ReadNext", SemanticKind::Method),
+            ("ToString", SemanticKind::Method),
+        ],
+    );
+}
+
+#[test]
+fn completes_chained_receivers_and_replaces_mid_word_in_a_call() {
+    let reader = yog_script_analyze::declarations("Reader.ys", READER, Default::default());
+    let others = [reader.as_slice()];
+    let env = yog_script_analyze::Env {
+        others: &others,
+        ..Default::default()
+    };
+    let source = "using Example; i32 Use() { /* 🧪 */ return Reader.Create().ReTypo(); }";
+    let result = member_names(source, "().Re", env).unwrap();
+    assert_eq!(names(&result), [("ReadNext", SemanticKind::Method)]);
+    assert_eq!(
+        &source[result.range.start as usize..result.range.end as usize],
+        "ReTypo"
+    );
+}
+
+#[test]
+fn suggests_enum_variants_only_on_the_type_and_ignores_non_members() {
+    let source = "enum Mode { Fast, Safe } Mode Use() { return Mode. }";
+    let result = member_names(source, "Mode.", Default::default()).unwrap();
+    assert_eq!(
+        names(&result)
+            .into_iter()
+            .filter(|(_, kind)| *kind == SemanticKind::EnumVariant)
+            .collect::<Vec<_>>(),
+        [
+            ("Fast", SemanticKind::EnumVariant),
+            ("Safe", SemanticKind::EnumVariant),
+        ]
+    );
+    let instance = "enum Mode { Fast, Safe } Mode Use(Mode mode) { return mode. }";
+    assert!(
+        member_names(instance, "mode.", Default::default())
+            .unwrap()
+            .names
+            .iter()
+            .all(|member| member.kind != SemanticKind::EnumVariant)
+    );
+    for (source, marker) in [
+        ("i32 Use() { return missing. }", "missing."),
+        ("void Flush() {} i32 Use() { return Flush(). }", "Flush()."),
+        ("i32 Use(dynamic value) { return value. }", "value."),
+        ("string Use() => \"reader.\";", "reader."),
+        ("i32 Use() { /* reader. */ return 1; }", "reader."),
+    ] {
+        assert!(
+            member_names(source, marker, Default::default()).is_none(),
+            "{source}"
+        );
+    }
+}

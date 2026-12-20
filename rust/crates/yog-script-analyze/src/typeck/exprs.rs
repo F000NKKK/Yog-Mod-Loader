@@ -112,6 +112,9 @@ impl Checker<'_, '_, '_> {
     /// code that reads it).
     fn member_expr(&mut self, expr: &Expr, name: &crate::ast::Name, safe: bool) -> Type {
         let on = self.expr(expr);
+        if self.capture_member_completion(&on, name) {
+            return Type::Unknown;
+        }
         if let Type::Param(p) = on.non_null()
             && let Some((bound, _)) = self.param_member(p, &name.text)
         {

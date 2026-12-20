@@ -15,6 +15,7 @@ mod callees;
 mod calls;
 mod collections;
 pub mod commands;
+mod completion;
 mod constraints;
 mod content;
 mod content_ids;
@@ -61,6 +62,7 @@ mod written;
 
 use std::collections::HashMap;
 
+pub(crate) use completion::complete_members;
 pub use content::content_path;
 pub use iterators::{body_yields, item_of};
 pub use list_patterns::list_item;
@@ -144,6 +146,7 @@ pub(crate) struct Checker<'r, 's, 'i> {
     local_fns: Vec<(usize, crate::ast::Method)>,
     /// An index's arguments are being checked: `^n` counts from the end.
     indexing: bool,
+    member_probe: Option<crate::completion::MemberProbe>,
 }
 
 /// What a source may reach: the game's classes (a `.yns`), sending to the
@@ -184,11 +187,40 @@ pub(crate) fn check<'d>(
     report: &mut Report<'_>,
     written_types: Option<&std::collections::HashSet<usize>>,
 ) -> Types {
+    check_with_editor(
+        file,
+        allowed,
+        (index, others),
+        report,
+        written_types.map_or(Editor::None, Editor::Semantics),
+    )
+    .0
+}
+
+enum Editor<'a> {
+    None,
+    Semantics(&'a std::collections::HashSet<usize>),
+    Completion(crate::completion::MemberProbe),
+}
+
+fn check_with_editor<'d>(
+    file: &'d File,
+    allowed: Allowed,
+    (index, others): (Option<&ClassIndex>, &[&'d [crate::ast::Decl]]),
+    report: &mut Report<'_>,
+    editor: Editor<'_>,
+) -> (Types, Option<Vec<crate::CompletionName>>) {
+    let (written_types, member_probe) = match editor {
+        Editor::None => (None, None),
+        Editor::Semantics(written) => (Some(written), None),
+        Editor::Completion(probe) => (None, Some(probe)),
+    };
     let mut own = OwnTypes::collect_project(
         &crate::system::DECLS,
         others,
         &file.decls,
         written_types.is_some(),
+        member_probe.is_some(),
     );
     let editor = written_types.is_some();
     for (index, decls) in others.iter().enumerate() {
@@ -233,13 +265,16 @@ pub(crate) fn check<'d>(
         non_null: Vec::new(),
         local_fns: Vec::new(),
         indexing: false,
+        member_probe,
     };
     c.type_bases();
     c.type_delegates();
     c.type_operators();
     c.decls(&file.decls);
-    inherit::check((&crate::system::DECLS, others), &file.decls, c.report);
-    c.types
+    if c.member_probe.is_none() {
+        inherit::check((&crate::system::DECLS, others), &file.decls, c.report);
+    }
+    (c.types, c.member_probe.and_then(|probe| probe.result))
 }
 
 impl Checker<'_, '_, '_> {

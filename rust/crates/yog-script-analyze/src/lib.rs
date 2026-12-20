@@ -40,7 +40,9 @@ pub mod spelling {
 pub mod yog;
 
 mod completion;
-pub use completion::{Completion, CompletionName, complete_locals};
+pub use completion::{
+    Completion, CompletionName, complete_locals, complete_members_in, is_member_completion,
+};
 
 mod semantic;
 pub use semantic::{

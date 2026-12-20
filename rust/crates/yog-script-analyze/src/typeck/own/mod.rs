@@ -62,6 +62,7 @@ pub(crate) struct OwnType {
     method_origins: HashMap<String, Vec<Option<MethodSource>>>,
     /// The components an object of it has (`has Charge(…)`), by name.
     pub components: Vec<String>,
+    pub completion: Option<Vec<super::completion::DeclaredMember>>,
     pub cases: Vec<String>,
     /// What it inherits and implements, as written (`: Machine, IList<T>`).
     pub bases: Vec<ast::Type>,
@@ -169,6 +170,7 @@ pub(crate) struct OwnTypes {
     types_only: bool,
     foreign_file_prefixes: Option<HashMap<String, usize>>,
     current_origin: Option<MethodSource>,
+    collect_completion: bool,
 }
 
 impl OwnTypes {

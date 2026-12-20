@@ -9,6 +9,9 @@ use yog_script_ids::system::SETS_REQUIRED_MEMBERS;
 /// The values, methods and indexers of a body.
 pub(super) fn members(t: &mut OwnType, body: &[Decl], origin: Option<MethodSource>) {
     for d in body {
+        if let Some(completion) = &mut t.completion {
+            completion.extend(super::super::completion::DeclaredMember::from_decl(d));
+        }
         match &d.kind {
             DeclKind::Field(f) => {
                 marked(t, d, &f.name.text);

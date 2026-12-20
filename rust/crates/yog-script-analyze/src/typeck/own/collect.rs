@@ -5,15 +5,12 @@ use crate::ast::{self, Decl, DeclKind};
 use crate::semantic::MethodSource;
 
 impl OwnTypes {
-    /// The types of each of `sources` (the library's, then the file's).
-    pub fn collect(sources: &[&[Decl]]) -> Self {
-        let mut out = OwnTypes::default();
+    fn files(&mut self, sources: &[&[Decl]]) {
         for decls in sources {
-            out.current.clear();
-            out.current_usings = super::super::names::Directives::collect(decls).usings;
-            out.file(decls);
+            self.current.clear();
+            self.current_usings = super::super::names::Directives::collect(decls).usings;
+            self.file(decls);
         }
-        out
     }
 
     /// The library's types, the project's other sources' (`others`: their
@@ -24,8 +21,13 @@ impl OwnTypes {
         others: &[&[Decl]],
         file: &[Decl],
         editor: bool,
+        collect_completion: bool,
     ) -> Self {
-        let mut out = OwnTypes::collect(&[library]);
+        let mut out = OwnTypes {
+            collect_completion,
+            ..OwnTypes::default()
+        };
+        out.files(&[library]);
         for (index, decls) in others.iter().enumerate() {
             out.current_origin = editor.then_some(MethodSource::Other(index));
             out.current.clear();
@@ -132,6 +134,9 @@ impl OwnTypes {
             .types
             .entry(TypeKey::new(name, params.len()))
             .or_default();
+        if self.collect_completion && t.completion.is_none() {
+            t.completion = Some(Vec::new());
+        }
         t.generics = params;
         t.variance = generics
             .iter()
@@ -167,6 +172,13 @@ impl OwnTypes {
                     for p in header.ctor.iter().flatten() {
                         t.values.insert(p.name.text.clone(), p.ty.clone());
                         t.stored.push(p.name.text.clone());
+                        if let Some(completion) = &mut t.completion {
+                            completion.push(
+                                super::super::completion::DeclaredMember::record_property(
+                                    &p.name.text,
+                                ),
+                            );
+                        }
                     }
                 }
                 (t, body.as_slice(), header.has.as_slice())

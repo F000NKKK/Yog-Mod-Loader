@@ -51,9 +51,13 @@ pub(crate) fn complete(path: &str, text: &str, offset: Option<usize>) -> yog_dat
     if yog_ids::Format::of_path(std::path::Path::new(path)) != Some(yog_ids::Format::Script) {
         return yog_data::Value::Null;
     }
-    let Some(result) =
-        offset.and_then(|offset| yog_script_analyze::complete_locals(path, text, offset))
-    else {
+    let Some(result) = offset.and_then(|offset| {
+        if yog_script_analyze::is_member_completion(text, offset) {
+            crate::script::complete_members(path, text, offset)
+        } else {
+            yog_script_analyze::complete_locals(path, text, offset)
+        }
+    }) else {
         return yog_data::Value::Null;
     };
     WireCompletion {

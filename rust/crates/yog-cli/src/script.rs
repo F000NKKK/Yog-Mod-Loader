@@ -122,6 +122,32 @@ pub(crate) type Highlighted = (
     Vec<(yog_script_analyze::SemanticToken, Option<ScriptLocation>)>,
 );
 
+/// Type-aware member completion in the same project context as diagnostics.
+pub(crate) fn complete_members(
+    path: &str,
+    text: &str,
+    offset: usize,
+) -> Option<yog_script_analyze::Completion> {
+    let source = Path::new(path);
+    let Some(root) = mod_root(source) else {
+        return yog_script_analyze::complete_members_in(path, text, offset, Default::default());
+    };
+    let project = ScriptProject::read(root);
+    let relative = crate::shown_path(root, source);
+    let others = project.other_declarations(&relative);
+    yog_script_analyze::complete_members_in(
+        path,
+        text,
+        offset,
+        yog_script_analyze::Env {
+            files: Some(&project.files),
+            to_server: project.to_server,
+            others: &others,
+            ..Default::default()
+        },
+    )
+}
+
 /// The editor's unsaved .ys text and its siblings, in one analysis.
 pub(crate) fn highlight_text(path: &str, text: &str) -> Highlighted {
     let source = Path::new(path);

@@ -264,3 +264,44 @@ fn a_source_being_edited_is_checked_where_it_goes_wrong() {
         Some(yog_data::Problem::Syntax.code())
     );
 }
+
+#[test]
+fn source_completion_resolves_the_unsaved_receiver_from_a_sibling() {
+    use yog_ids::{serve_method::SOURCE_COMPLETE, serve_param as P};
+    let root = std::env::temp_dir().join(format!("yog-serve-member-{}", std::process::id()));
+    let sources = root.join("src");
+    std::fs::create_dir_all(&sources).unwrap();
+    std::fs::write(root.join("yog.toml"), "").unwrap();
+    std::fs::write(
+        sources.join("Reader.ys"),
+        "public class Reader { public static i32 ReadDefault() => 0; public i32 ReadNext() => 1; }",
+    )
+    .unwrap();
+    let path = sources.join("Usage.ys");
+    std::fs::write(&path, "i32 Use() => 0;").unwrap();
+    let complete = |prefix: &str| {
+        let text = format!("i32 Use(Reader reader) {{ return {prefix}Typo(); }}");
+        let offset = text.find("Typo").unwrap();
+        answer(&Request {
+            method: SOURCE_COMPLETE.into(),
+            params: Value::Map(
+                [
+                    (P::PATH, Value::from(path.to_string_lossy().as_ref())),
+                    (P::TEXT, Value::from(text)),
+                    (P::OFFSET, Value::Int(i64::try_from(offset).unwrap())),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        })
+        .unwrap()
+    };
+    let static_reply = complete("Reader.Re");
+    let instance_reply = complete("reader.Re");
+    std::fs::remove_dir_all(&root).unwrap();
+    for (reply, want) in [(static_reply, "ReadDefault"), (instance_reply, "ReadNext")] {
+        assert_eq!(at(&reply, &["names"]).as_list().unwrap().len(), 1);
+        assert_eq!(at(&reply, &["names", "0", "spelling"]).as_str(), Some(want));
+        assert_eq!(at(&reply, &["names", "0", "kind"]).as_str(), Some("method"));
+    }
+}

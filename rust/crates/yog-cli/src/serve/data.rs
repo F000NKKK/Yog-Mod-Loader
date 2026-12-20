@@ -67,7 +67,7 @@ pub(super) fn method(method: &str, params: &Value) -> Option<Reply> {
         // its syntax, then its format's problems, each at its line and column.
         M::SOURCE_CHECK => text(params, P::PATH)
             .and_then(|p| Ok(super::check::check(p, text(params, P::TEXT)?).write())),
-        // The resolver's visible bindings in an unsaved Yog Script expression.
+        // Visible bindings or typed receiver members in an unsaved Yog Script expression.
         M::SOURCE_COMPLETE => text(params, P::PATH).and_then(|path| {
             let offset = param(params, P::OFFSET)?
                 .as_i64()
