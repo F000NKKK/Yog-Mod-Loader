@@ -80,3 +80,55 @@ fn uses_a_method_declared_in_another_source() {
     assert_eq!(signature.label, "i32 Read(i32 start, i32 count)");
     assert_eq!(signature.active_parameter, Some(1));
 }
+
+#[test]
+fn constructors_share_nesting_recovery_and_overload_applicability() {
+    let source = r#"
+class Box {
+    public Box(i32 start, i32 count) {}
+    public Box(string name, bool enabled) {}
+}
+i32 Pair(i32 left, i32 right) => left + right;
+Box Construct() => new Box("a,b", );
+Box Nested() => new Box(Pair(1, 2), 3);
+"#;
+    let lookup = |source: &str, marker: &str| {
+        let cursor = source.find(marker).unwrap() + marker.len();
+        let help = signature_help("Box.ys", source, cursor, Env::default()).unwrap();
+        let signature = &help.signatures[help.active_signature];
+        (signature.label.clone(), signature.active_parameter)
+    };
+    assert_eq!(
+        lookup(source, r#"Box("a,b", "#),
+        ("new Box(string name, bool enabled)".into(), Some(1)),
+    );
+    let grouped = source.replace(r#"new Box("a,b", );"#, r#"(new Box("a,b", ));"#);
+    assert_eq!(
+        lookup(&grouped, r#"Box("a,b", "#),
+        ("new Box(string name, bool enabled)".into(), Some(1)),
+    );
+    let incomplete = source.replace(r#"Box("a,b", );"#, r#"Box("a,b", ;"#);
+    assert_eq!(
+        lookup(&incomplete, r#"Box("a,b", "#),
+        ("new Box(string name, bool enabled)".into(), Some(1)),
+    );
+    assert_eq!(
+        lookup(source, "Pair(1, "),
+        ("i32 Pair(i32 left, i32 right)".into(), Some(1)),
+    );
+    assert_eq!(
+        lookup(source, "Pair(1, 2), "),
+        ("new Box(i32 start, i32 count)".into(), Some(1)),
+    );
+}
+
+#[test]
+fn primary_generic_constructor_displays_the_resolved_parameter_type() {
+    let source =
+        "class Box<T>(T value, i32 count) {}\nBox<string> Make() => new Box<string>(\"a\", );";
+    let cursor = source.rfind(", ").unwrap() + 2;
+    let help = signature_help("Box.ys", source, cursor, Env::default()).unwrap();
+    let signature = &help.signatures[help.active_signature];
+    assert_eq!(signature.label, "new Box<string>(string value, i32 count)");
+    assert_eq!(signature.active_parameter, Some(1));
+}

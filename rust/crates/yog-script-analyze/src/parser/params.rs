@@ -1,7 +1,7 @@
 //! Names, parameter and argument lists, strings and numbers as forms take
 //! them.
 
-use super::{PResult, Parser};
+use super::{CallSite, CallTarget, PResult, Parser};
 use crate::ast::{Arg, Expr, ExprKind, Generic, Name, Param, Pass, Variance};
 use crate::source::token::{Punct, Span, StrPart, Tok};
 use crate::words::{r#in, r#let, r#move, r#mut, out, r#ref};
@@ -88,7 +88,30 @@ impl Parser<'_, '_, '_> {
         self.arguments(|_| {})
     }
 
-    pub(crate) fn arguments(&mut self, separator: impl FnMut(Span)) -> PResult<Vec<Arg>> {
+    /// The common argument reader, also reporting the separator at the caret
+    /// when the editor asks about a specific call.
+    pub(crate) fn call_arguments(&mut self, target: CallTarget) -> PResult<Vec<Arg>> {
+        let open = self.span();
+        let Some(cursor) = self.call_cursor.filter(|&cursor| open.end <= cursor) else {
+            return self.args();
+        };
+        let mut argument = 0;
+        let args = self.arguments(|comma| {
+            if comma.end <= cursor {
+                argument += 1;
+            }
+        })?;
+        if cursor <= self.prev().start && self.call_site.is_none_or(|site| site.open < open.start) {
+            self.call_site = Some(CallSite {
+                target,
+                argument,
+                open: open.start,
+            });
+        }
+        Ok(args)
+    }
+
+    fn arguments(&mut self, separator: impl FnMut(Span)) -> PResult<Vec<Arg>> {
         self.need(Punct::LParen)?;
         self.braces(|p| p.list_separated(Punct::RParen, Self::arg, separator))
     }

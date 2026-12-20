@@ -2,7 +2,7 @@
 
 use crate::ast::{Arg, ArrayItem, Expr, ExprKind, Modifier, Name, Stmt, Type, TypeKind};
 use yog_script_ids::members::{ADD, MADE};
-use crate::parser::{PResult, Parser};
+use crate::parser::{CallTarget, PResult, Parser};
 use crate::source::token::{Punct, Tok};
 use crate::words::{Role, Word};
 
@@ -37,7 +37,7 @@ fn parse(p: &mut Parser) -> PResult<Expr> {
         let kind = ExprKind::NewArray { elem: Some((**item).clone()), rank: *rank, sizes: Vec::new(), init };
         return Ok(Expr { kind, span: start.to(p.prev()) });
     }
-    let args = if p.at(Punct::LParen) { Some(p.args()?) } else { None };
+    let args = if p.at(Punct::LParen) { Some(p.call_arguments(CallTarget::Constructor(ty.as_ref().map_or(start, |ty| ty.span)))?) } else { None };
     let (init, items) = if p.at(Punct::LBrace) { initializer(p)? } else { (Vec::new(), Vec::new()) };
     Ok(Expr { kind: ExprKind::New { ty, args, init, items }, span: start.to(p.prev()) })
 }

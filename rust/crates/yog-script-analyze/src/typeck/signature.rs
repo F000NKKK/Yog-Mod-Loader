@@ -4,8 +4,8 @@ use std::fmt::Write as _;
 
 use super::members::{Callee, Signature};
 use super::{Allowed, Checker, Editor, Type, check_with_editor};
-use crate::ast::{Arg, File, Method};
-use crate::parser::CallSite;
+use crate::ast::{Arg, File, Method, Param};
+use crate::parser::{CallSite, CallTarget};
 use crate::signature::{CallSignature, Probe, SignatureHelp};
 use crate::{Env, token::Span};
 
@@ -38,40 +38,68 @@ impl Checker<'_, '_, '_> {
         (given, args): (&[Type], &[&Arg]),
         explicit: &[Type],
     ) {
-        let Some(site) = self
-            .signature_probe
-            .as_ref()
-            .map(|probe| probe.site)
-            .filter(|site| site.callee == callee)
-        else {
+        let target_site = CallTarget::Method(callee);
+        if self.signature_argument(target_site).is_none() {
             return;
-        };
+        }
         let (methods, receiver) = match target {
             Callee::Own(methods) => (methods, 0),
             Callee::Extension(methods) => (methods, 1),
             _ => return,
         };
-        let active = site.argument + receiver;
+        let signatures: Vec<_> = methods
+            .iter()
+            .map(|(method, context)| {
+                self.in_context(context, |checker| checker.signature(method))
+                    .given(explicit)
+            })
+            .collect();
+        let candidates = methods
+            .iter()
+            .zip(&signatures)
+            .filter(|(_, sig)| sig.required != usize::MAX)
+            .map(|((method, _), sig)| (method_label(method, sig), method.params.as_slice(), sig));
+        self.save_signature_help(target_site, (given, args), receiver, candidates);
+    }
+
+    pub(super) fn signature_argument(&self, target: CallTarget) -> Option<usize> {
+        self.signature_probe
+            .as_ref()
+            .map(|probe| probe.site)
+            .filter(|site| site.target == target)
+            .map(|site| site.argument)
+    }
+
+    pub(super) fn save_signature_help<'a>(
+        &mut self,
+        target: CallTarget,
+        (given, args): (&[Type], &[&Arg]),
+        receiver: usize,
+        candidates: impl Iterator<Item = (String, &'a [Param], &'a Signature)>,
+    ) {
+        let Some(argument) = self.signature_argument(target) else {
+            return;
+        };
+        let active = argument + receiver;
         let prefix = active.min(given.len());
+        let name = args
+            .get(active)
+            .and_then(|arg| arg.name.as_ref())
+            .map(|name| name.text.as_str());
         let mut preferred = None;
         let mut signatures = Vec::new();
-        for (method, context) in methods {
-            let sig = self
-                .in_context(context, |checker| checker.signature(method))
-                .given(explicit);
-            if sig.required == usize::MAX {
-                continue;
-            }
-            let candidate = display_signature(method, &sig, receiver, active, args);
+        for (label, params, sig) in candidates {
+            let focus = parameter_index(params, active, sig.rest, name)
+                .and_then(|index| index.checked_sub(receiver));
             if preferred.is_none()
-                && candidate.active_parameter.is_some()
+                && focus.is_some()
                 && args[..prefix].iter().all(|arg| arg.name.is_none())
                 && self
                     .quietly(|checker| checker.fits_prefix(sig, &given[..prefix], &args[..prefix]))
             {
                 preferred = Some(signatures.len());
             }
-            signatures.push(candidate);
+            signatures.push(display_signature(label, params, sig, receiver, focus));
         }
         if let Some(probe) = self.signature_probe.as_mut()
             && !signatures.is_empty()
@@ -84,19 +112,40 @@ impl Checker<'_, '_, '_> {
     }
 }
 
-fn display_signature(
-    method: &Method,
-    sig: &Signature,
-    receiver: usize,
-    active: usize,
-    args: &[&Arg],
-) -> CallSignature {
+fn method_label(method: &Method, sig: &Signature) -> String {
     let mut label = format!("{} {}", sig.ret, method.name.text);
     if !sig.generics.is_empty() {
         let _ = write!(label, "<{}>", sig.generics.join(", "));
     }
+    label
+}
+
+fn parameter_index(
+    params: &[Param],
+    active: usize,
+    rest: bool,
+    name: Option<&str>,
+) -> Option<usize> {
+    if let Some(name) = name {
+        params.iter().position(|param| param.name.text == name)
+    } else if active < params.len() {
+        Some(active)
+    } else if rest {
+        params.len().checked_sub(1)
+    } else {
+        None
+    }
+}
+
+fn display_signature(
+    mut label: String,
+    params: &[Param],
+    sig: &Signature,
+    receiver: usize,
+    active_parameter: Option<usize>,
+) -> CallSignature {
     label.push('(');
-    let params = method.params.iter().zip(&sig.params).skip(receiver);
+    let params = params.iter().zip(&sig.params).skip(receiver);
     let mut parameters = Vec::new();
     for (param, ty) in params {
         if !parameters.is_empty() {
@@ -116,21 +165,9 @@ fn display_signature(
         parameters.push(Span::new(start, label.len()));
     }
     label.push(')');
-    let index = if let Some(name) = args.get(active).and_then(|arg| arg.name.as_ref()) {
-        method
-            .params
-            .iter()
-            .position(|param| param.name.text == name.text)
-    } else if active < method.params.len() {
-        Some(active)
-    } else if sig.rest {
-        method.params.len().checked_sub(1)
-    } else {
-        None
-    };
     CallSignature {
         label,
         parameters,
-        active_parameter: index.and_then(|index| index.checked_sub(receiver)),
+        active_parameter,
     }
 }

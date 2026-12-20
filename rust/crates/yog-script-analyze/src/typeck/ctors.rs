@@ -6,14 +6,15 @@ use super::Checker;
 use super::members::Signature;
 use super::model::Type;
 use crate::ast::{Arg, Expr, ExprKind, Param};
+use crate::parser::CallTarget;
 
 impl Checker<'_, '_, '_> {
     /// `new t(args)` (expression `e`): the constructor chosen noted.
     pub(super) fn constructed(&mut self, e: &Expr, t: &Type, args: &[Arg]) {
         let at = e.span;
-        let sigs = match t {
+        let (declared, sigs) = match t {
             Type::Own(name, targs) => self.constructors(name, targs),
-            _ => Vec::new(),
+            _ => (Vec::new(), Vec::new()),
         };
         let given: Vec<Type> = args
             .iter()
@@ -24,6 +25,23 @@ impl Checker<'_, '_, '_> {
             .collect();
         if !sigs.is_empty() {
             let args: Vec<&Arg> = args.iter().collect();
+            if let ExprKind::New { ty: Some(ty), .. } = &e.kind
+                && self
+                    .signature_argument(CallTarget::Constructor(ty.span))
+                    .is_some()
+            {
+                let name = format!("{} {t}", crate::words::new::WORD.text);
+                let candidates = declared
+                    .iter()
+                    .zip(&sigs)
+                    .map(|(params, sig)| (name.clone(), params.as_slice(), sig));
+                self.save_signature_help(
+                    CallTarget::Constructor(ty.span),
+                    (&given, &args),
+                    0,
+                    candidates,
+                );
+            }
             if let (_, Some(chosen)) = self.pick(&sigs, &given, &args, at) {
                 self.types.set_constructor(e, chosen.index);
                 if let Type::Own(name, targs) = t {
@@ -44,21 +62,23 @@ impl Checker<'_, '_, '_> {
     /// Own type `name<targs>`'s constructors: those its body writes, and
     /// its primary one (unless only those are, it taking nothing). None for
     /// a struct (one makes any `new S()`) or a type not known.
-    fn constructors(&mut self, name: &str, targs: &[Type]) -> Vec<Signature> {
+    fn constructors(&mut self, name: &str, targs: &[Type]) -> (Vec<Vec<Param>>, Vec<Signature>) {
         let Some(own) = self.own.get(name, targs.len()) else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
         if !own.heap {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
         let mut all = own.ctors.clone();
         if all.is_empty() || !own.ctor.is_empty() {
             all.push(own.ctor.clone());
         }
         let context = self.context_of(name, targs);
-        all.iter()
+        let signatures = all
+            .iter()
             .map(|params| self.in_context(&context, |c| c.ctor_signature(params)))
-            .collect()
+            .collect();
+        (all, signatures)
     }
 
     fn ctor_signature(&mut self, params: &[Param]) -> Signature {

@@ -878,8 +878,9 @@ separators. The type checker supplies project method candidates and uses the
 already written argument prefix to choose one. A missing closing parenthesis
 at a statement boundary can be recovered for this request; the source and its
 diagnostics are not changed. The server reports parameter label ranges in UTF-16
-when the client advertises support for offsets. The first implementation covers
-methods resolved from Yog Script declarations, not all host callables.
+when the client advertises support for offsets. It covers
+methods and explicit constructors resolved from Yog Script declarations.
+Implicit `new(...)` and host callables do not yet provide parameter information.
 
 ## 9. Steps
 

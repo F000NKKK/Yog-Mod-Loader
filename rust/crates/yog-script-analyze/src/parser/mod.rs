@@ -29,9 +29,15 @@ pub struct Fail;
 
 pub type PResult<T> = Result<T, Fail>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallTarget {
+    Method(Span),
+    Constructor(Span),
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct CallSite {
-    pub callee: Span,
+    pub target: CallTarget,
     pub argument: usize,
     open: u32,
 }

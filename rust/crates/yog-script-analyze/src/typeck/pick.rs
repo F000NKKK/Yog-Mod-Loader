@@ -132,7 +132,17 @@ impl Checker<'_, '_, '_> {
     /// Whether `s` takes `given`: its bound type parameters, if it does.
     /// The lambdas come last, typed by their delegates as far as known.
     fn fit(&mut self, s: &Signature, given: &[Type], args: &[&Arg]) -> Option<Bound> {
-        if !(s.required..=s.params.len()).contains(&given.len()) {
+        self.fit_at_least(s, given, args, s.required)
+    }
+
+    fn fit_at_least(
+        &mut self,
+        s: &Signature,
+        given: &[Type],
+        args: &[&Arg],
+        required: usize,
+    ) -> Option<Bound> {
+        if !(required..=s.params.len()).contains(&given.len()) {
             return None;
         }
         let mut found = s.bound.clone();
@@ -181,18 +191,11 @@ impl Checker<'_, '_, '_> {
     }
 
     /// Reuse overload applicability for the already written positional prefix.
-    pub(super) fn fits_prefix(
-        &mut self,
-        mut sig: Signature,
-        given: &[Type],
-        args: &[&Arg],
-    ) -> bool {
-        if sig.required == usize::MAX {
-            return false;
-        }
-        sig.required = 0;
-        self.fit(&sig, given, args).is_some()
-            || expanded(&sig, given.len()).is_some_and(|sig| self.fit(&sig, given, args).is_some())
+    pub(super) fn fits_prefix(&mut self, sig: &Signature, given: &[Type], args: &[&Arg]) -> bool {
+        sig.required != usize::MAX
+            && (self.fit_at_least(sig, given, args, 0).is_some()
+                || expanded(sig, given.len())
+                    .is_some_and(|sig| self.fit(&sig, given, args).is_some()))
     }
 
     /// Whether one of `sigs` takes `given` (as written, or `params` expanded).

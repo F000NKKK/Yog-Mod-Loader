@@ -179,6 +179,35 @@ i32 Use() { string s = "💡"; return Reader.Read(3); }"#;
     let begin = "i32 Pair(i32 𝑙eft, ".encode_utf16().count();
     let end = begin + "i32 right".len();
     assert_eq!(active["parameters"][1]["label"], json!([begin, end]));
+    let ctor_text = concat!(
+        "class Gear(string model, i32 teeth) {}\n",
+        "Gear Make() => new Gear(\"M4\", ;",
+    );
+    notify(
+        &mut input,
+        "textDocument/didChange",
+        json!({
+            "textDocument":{"uri":uri,"version":5}, "contentChanges":[{"text":ctor_text}]
+        }),
+    );
+    let ctor_row = ctor_text.lines().nth(1).unwrap();
+    let position = ctor_row[..ctor_row.find(';').unwrap()]
+        .encode_utf16()
+        .count();
+    write_frame(
+        &mut input,
+        &json!({
+            "jsonrpc":"2.0","id":10,"method":"textDocument/signatureHelp","params":{
+                "textDocument":document(),"position":{"line":1,"character":position}
+            }
+        }),
+    )
+    .unwrap();
+    let ctor = reply(&mut output);
+    assert_eq!(ctor["id"], 10);
+    let ctor = &ctor["result"]["signatures"][0];
+    assert_eq!(ctor["label"], "new Gear(string model, i32 teeth)");
+    assert_eq!(ctor["activeParameter"], 1);
     notify(
         &mut input,
         "textDocument/didClose",
