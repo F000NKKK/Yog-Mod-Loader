@@ -1,6 +1,6 @@
 //! Source ranges for semantic highlighting. The editor chooses the colors.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::ast::{Decl, DeclKind, Name};
 use crate::resolve::DefKind;
@@ -64,6 +64,8 @@ pub struct ProjectDefinition {
     pub source: usize,
     pub span: Span,
     pub spelling: String,
+    /// Parsed Markdown of the selected declaration, if unambiguous.
+    pub documentation: Option<String>,
 }
 
 pub(crate) type CallDefinition = (Span, Span, String, MethodSource);
@@ -121,13 +123,19 @@ pub fn check_with_semantics(
     for (span, kind, spelling) in checked.types.semantic_marks().iter() {
         add(*span, *kind, spelling, None);
     }
-    add_call_definitions(source, checked.types.call_definitions(), &mut tokens);
+    add_call_definitions(
+        source,
+        env.others,
+        checked.types.call_definitions(),
+        &mut tokens,
+    );
     add_documentation(source, &checked.file.decls, &mut tokens);
     (checked.problems, tokens.into_values().collect())
 }
 
 fn add_call_definitions(
     source: &str,
+    others: &[&[Decl]],
     definitions: &[CallDefinition],
     tokens: &mut BTreeMap<(u32, u32), SemanticToken>,
 ) {
@@ -149,6 +157,7 @@ fn add_call_definitions(
                 .or_insert(Some(resolved));
         }
     }
+    let mut sibling_docs = HashMap::new();
     for ((start, end), target) in calls {
         let Some((span, spelling, origin)) = target else {
             continue;
@@ -164,14 +173,62 @@ fn add_call_definitions(
         match origin {
             MethodSource::Current => item.definition = Some(span),
             MethodSource::Other(source) => {
+                let documentation = others.get(source).and_then(|decls| {
+                    sibling_docs
+                        .entry(source)
+                        .or_insert_with(|| method_docs(decls))
+                        .get(&(span.start, span.end, spelling))
+                        .copied()
+                        .flatten()
+                        .and_then(markdown)
+                });
                 item.project_definition = Some(ProjectDefinition {
                     source,
                     span,
                     spelling: spelling.to_owned(),
+                    documentation,
                 })
             }
         }
     }
+}
+
+type MethodDocs<'a> = BTreeMap<(u32, u32, &'a str), Option<&'a [String]>>;
+
+fn method_docs(declarations: &[Decl]) -> MethodDocs<'_> {
+    let mut docs = BTreeMap::new();
+    for declaration in walk_declarations(declarations) {
+        if let DeclKind::Method(method) = &declaration.kind {
+            let name = &method.name;
+            docs.entry((name.span.start, name.span.end, name.text.as_str()))
+                .and_modify(|previous| *previous = None)
+                .or_insert(Some(declaration.doc.as_slice()));
+        }
+    }
+    docs
+}
+
+fn walk_declarations(declarations: &[Decl]) -> impl Iterator<Item = &Decl> {
+    let mut pending = vec![declarations.iter()];
+    std::iter::from_fn(move || {
+        while let Some(group) = pending.last_mut() {
+            if let Some(declaration) = group.next() {
+                let members = declaration.kind.members();
+                if !members.is_empty() {
+                    pending.push(members.iter());
+                }
+                return Some(declaration);
+            }
+            pending.pop();
+        }
+        None
+    })
+}
+
+fn markdown(doc: &[String]) -> Option<String> {
+    doc.iter()
+        .any(|line| !line.trim().is_empty())
+        .then(|| doc.join("\n"))
 }
 
 fn add_documentation(
@@ -181,25 +238,19 @@ fn add_documentation(
 ) {
     // Use the parser's attachment, including doc lines before attributes;
     // a spelling search could attach one overload's docs to another.
-    let mut pending = vec![declarations];
-    while let Some(group) = pending.pop() {
-        for decl in group {
-            if let Some((name, kind)) = documentation_name(&decl.kind) {
-                record_documentation(source, name, kind, &decl.doc, tokens);
-            }
-            if let DeclKind::Enum { variants, .. } = &decl.kind {
-                for variant in variants {
-                    record_documentation(
-                        source,
-                        &variant.name,
-                        SemanticKind::EnumVariant,
-                        &variant.doc,
-                        tokens,
-                    );
-                }
-            }
-            if !decl.kind.members().is_empty() {
-                pending.push(decl.kind.members());
+    for decl in walk_declarations(declarations) {
+        if let Some((name, kind)) = documentation_name(&decl.kind) {
+            record_documentation(source, name, kind, &decl.doc, tokens);
+        }
+        if let DeclKind::Enum { variants, .. } = &decl.kind {
+            for variant in variants {
+                record_documentation(
+                    source,
+                    &variant.name,
+                    SemanticKind::EnumVariant,
+                    &variant.doc,
+                    tokens,
+                );
             }
         }
     }
@@ -235,9 +286,12 @@ fn record_documentation(
     tokens: &mut BTreeMap<(u32, u32), SemanticToken>,
 ) {
     let span = name.span;
-    if !doc.iter().any(|line| !line.trim().is_empty()) || !written_name(source, span, &name.text) {
+    if !written_name(source, span, &name.text) {
         return;
     }
+    let Some(documentation) = markdown(doc) else {
+        return;
+    };
     let item = tokens
         .entry((span.start, span.end))
         .or_insert(SemanticToken {
@@ -247,7 +301,7 @@ fn record_documentation(
             project_definition: None,
             documentation: None,
         });
-    item.documentation = Some(doc.join("\n"));
+    item.documentation = Some(documentation);
 }
 
 fn written_name(source: &str, span: Span, spelling: &str) -> bool {

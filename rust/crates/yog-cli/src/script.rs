@@ -144,7 +144,7 @@ pub(crate) fn highlight_text(path: &str, text: &str) -> Highlighted {
     let mut locations = std::collections::HashMap::new();
     let tokens = tokens
         .into_iter()
-        .map(|token| {
+        .map(|mut token| {
             let location = token.project_definition.as_ref().and_then(|target| {
                 let (name, source) = siblings.get(target.source)?;
                 locations
@@ -153,6 +153,11 @@ pub(crate) fn highlight_text(path: &str, text: &str) -> Highlighted {
                     .as_ref()?
                     .locate(target)
             });
+            if location.is_some()
+                && let Some(target) = &mut token.project_definition
+            {
+                token.documentation = target.documentation.take();
+            }
             (token, location)
         })
         .collect();

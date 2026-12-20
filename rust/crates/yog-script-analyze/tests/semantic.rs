@@ -184,6 +184,7 @@ fn external_method_does_not_navigate_to_a_same_spelling_at_the_same_offset() {
     assert!(token.definition.is_none());
     let target = token.project_definition.as_ref().unwrap();
     assert_eq!(target.source, 0);
+    assert_eq!(target.documentation, None);
     assert_eq!(
         target.span.start as usize,
         other_source.find("Read(i32").unwrap()
@@ -198,7 +199,7 @@ i32 Local() => Reader.Read(3);
 i32 External() => Reader.Read(3, 4);
 "#;
     let unrelated = declarations("Unused.ys", "class Unused {}", Env::default());
-    let other_source = "extend Reader { public static i32 Read(i32 a, i32 b) => a + b; }";
+    let other_source = "extend Reader {\n/// Adds **two** numbers.\npublic static i32 Read(i32 a, i32 b) => a + b;\n}";
     let other = declarations("Extra.ys", other_source, Env::default());
     let (diagnostics, tokens) = yog_script_analyze::check_with_semantics(
         "Reader.ys",
@@ -221,6 +222,10 @@ i32 External() => Reader.Read(3, 4);
     assert!(external.definition.is_none());
     let target = external.project_definition.as_ref().unwrap();
     assert_eq!(target.source, 1);
+    assert_eq!(
+        target.documentation.as_deref(),
+        Some("Adds **two** numbers.")
+    );
     assert_eq!(
         target.span.start as usize,
         other_source.find("Read(i32").unwrap()
