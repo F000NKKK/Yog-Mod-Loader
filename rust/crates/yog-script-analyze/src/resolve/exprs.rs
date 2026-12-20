@@ -214,6 +214,10 @@ impl Resolver<'_, '_> {
     pub(super) fn ty(&mut self, t: &Type) {
         match &t.kind {
             TypeKind::Path { path, args } => {
+                if let (Some(written), Some(last)) = (&mut self.symbols.written_types, path.last())
+                {
+                    written.insert(std::ptr::from_ref(last) as usize);
+                }
                 if let Some(first) = path.first() {
                     self.refer(&first.text, first.span);
                 }

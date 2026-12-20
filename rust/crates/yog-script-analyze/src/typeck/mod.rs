@@ -119,6 +119,8 @@ pub(crate) struct Checker<'r, 's, 'i> {
     type_params: Vec<generics::Bound>,
     /// Each expression's type found.
     types: Types,
+    /// Editor ranges can originate only from these nodes in the current AST.
+    written_types: Option<&'i std::collections::HashSet<usize>>,
     /// Each own type's bases, typed.
     bases: lineage::Bases,
     /// Each declared delegate's signature, typed.
@@ -180,6 +182,7 @@ pub(crate) fn check<'d>(
     allowed: Allowed,
     (index, others): (Option<&ClassIndex>, &[&'d [crate::ast::Decl]]),
     report: &mut Report<'_>,
+    written_types: Option<&std::collections::HashSet<usize>>,
 ) -> Types {
     let mut own = OwnTypes::collect_project(&crate::system::DECLS, others, &file.decls);
     for decls in others {
@@ -206,7 +209,8 @@ pub(crate) fn check<'d>(
         type_params: Vec::new(),
         readonly_this: false,
         in_content: false,
-        types: Types::default(),
+        types: Types::with_semantics(written_types.is_some()),
+        written_types,
         bases: lineage::Bases::new(),
         delegates: delegates::Delegates::new(),
         operators: operators::Operators::new(),

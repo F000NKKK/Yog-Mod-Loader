@@ -23,6 +23,8 @@ pub enum DefKind {
     Method,
     /// A type: a class, record, union, enum, interface, alias, unit, generic.
     Type,
+    /// An enum declaration, separate from a class or record.
+    Enum,
     /// An enum's case, a union's variant.
     Case,
     /// A field or a property that can be set.
@@ -67,6 +69,8 @@ pub struct Def {
 pub struct Symbols {
     pub defs: Vec<Def>,
     pub refs: Vec<(Span, usize)>,
+    /// Real AST name nodes in syntactic types, excluding cloned foreign signatures.
+    pub(crate) written_types: Option<std::collections::HashSet<usize>>,
 }
 
 impl Symbols {
@@ -135,7 +139,14 @@ impl Resolver<'_, '_> {
     /// Declares type `name` of `arity` type parameters: a second of the same
     /// name and arity is an error (unless `again`), one of another arity a
     /// type apart.
-    pub(super) fn define_type(&mut self, name: &Name, arity: usize, case: Case, again: bool) {
+    pub(super) fn define_type(
+        &mut self,
+        name: &Name,
+        arity: usize,
+        kind: DefKind,
+        case: Case,
+        again: bool,
+    ) {
         let key = (name.text.clone(), arity);
         let Some(scope) = self.scopes.last_mut() else {
             return;
@@ -161,7 +172,7 @@ impl Resolver<'_, '_> {
         self.symbols.defs.push(Def {
             name: name.text.clone(),
             span: name.span,
-            kind: DefKind::Type,
+            kind,
         });
         self.check_case(name, case);
     }

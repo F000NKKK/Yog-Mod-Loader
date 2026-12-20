@@ -77,12 +77,19 @@ impl Checker<'_, '_, '_> {
                 if !found.known() && !case && !self.own_has_method(&t, name) {
                     self.unknown_member(on.non_null(), name, at);
                 }
+                if case {
+                    self.types.mark(at, crate::SemanticKind::EnumVariant, name);
+                } else if found.known() {
+                    self.types.mark(at, crate::SemanticKind::Property, name);
+                }
                 self.static_field_read(of, name, &found, at);
                 found
             }
             Type::Own(..) => {
                 let t = self.own_member(on.non_null(), name);
-                if !t.known() && !self.own_has_method(on.non_null(), name) {
+                if t.known() {
+                    self.types.mark(at, crate::SemanticKind::Property, name);
+                } else if !self.own_has_method(on.non_null(), name) {
                     self.unknown_member(on.non_null(), name, at);
                 }
                 t

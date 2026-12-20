@@ -13,6 +13,8 @@ use crate::ast::Expr;
 #[derive(Debug, Default)]
 pub struct Types {
     types: HashMap<usize, Type>,
+    /// Only requested by an editor, never allocated during normal builds.
+    semantic: Option<crate::semantic::Marks>,
     /// The operators a type declares that expressions are (`a + b`, `-a`,
     /// `(Energy)n`), by expression.
     operators: HashMap<usize, OperatorUse>,
@@ -109,6 +111,32 @@ pub struct MethodUse {
 }
 
 impl Types {
+    pub(super) fn with_semantics(enabled: bool) -> Self {
+        Self {
+            semantic: enabled.then(Vec::new),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn semantic_marks(&self) -> &[(crate::token::Span, crate::SemanticKind, String)] {
+        self.semantic.as_deref().unwrap_or_default()
+    }
+
+    pub(super) fn mark(
+        &mut self,
+        span: crate::token::Span,
+        kind: crate::SemanticKind,
+        spelling: &str,
+    ) {
+        if let Some(marks) = &mut self.semantic {
+            marks.push((span, kind, spelling.to_owned()));
+        }
+    }
+
+    pub(super) fn collects_semantics(&self) -> bool {
+        self.semantic.is_some()
+    }
+
     /// The type `e`'s value is recast to, going where it's wanted by
     /// variance (`IEnumerable<string>` as an `IEnumerable<object>`).
     /// Lambda `e` as an expression tree, when it's given as one.

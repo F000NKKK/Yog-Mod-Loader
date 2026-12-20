@@ -82,6 +82,15 @@ impl Checker<'_, '_, '_> {
                 self.bind_as(&n.text, on.clone(), true);
             }
             Pattern::Variant { path, args } => {
+                if let (Type::Own(of, of_args), Some(case)) = (on.non_null(), path.last())
+                    && self
+                        .own
+                        .get(of, of_args.len())
+                        .is_some_and(|own| own.cases.contains(&case.text))
+                {
+                    self.types
+                        .mark(case.span, crate::SemanticKind::EnumVariant, &case.text);
+                }
                 let (fields, context) = match (on.non_null(), path.last()) {
                     (Type::Own(of, of_args), Some(case)) => (
                         self.own

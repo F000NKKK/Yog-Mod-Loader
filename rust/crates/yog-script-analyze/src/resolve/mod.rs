@@ -60,11 +60,18 @@ pub(crate) struct Resolver<'r, 's> {
 }
 
 /// `file`'s names resolved, what's out of place reported.
-pub(crate) fn resolve(file: &ast::File, report: &mut Report<'_>) -> Symbols {
+pub(crate) fn resolve(
+    file: &ast::File,
+    report: &mut Report<'_>,
+    collect_semantics: bool,
+) -> Symbols {
     let mut r = Resolver {
         report,
         scopes: vec![Scope::default()],
-        symbols: Symbols::default(),
+        symbols: Symbols {
+            written_types: collect_semantics.then(Default::default),
+            ..Symbols::default()
+        },
         cx: Context::default(),
         labels: Vec::new(),
     };

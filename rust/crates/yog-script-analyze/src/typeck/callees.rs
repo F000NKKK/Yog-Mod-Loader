@@ -61,7 +61,11 @@ impl Checker<'_, '_, '_> {
                 self.unknown_member(on.non_null(), &name.text, name.span);
                 Callee::Unknown
             }
-            made => made,
+            made => {
+                self.types
+                    .mark(name.span, crate::SemanticKind::EnumVariant, &name.text);
+                made
+            }
         }
     }
 }

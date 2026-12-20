@@ -39,6 +39,9 @@ pub mod spelling {
 }
 pub mod yog;
 
+mod semantic;
+pub use semantic::{SemanticKind, SemanticToken, check_with_semantics, semantic_tokens};
+
 use std::path::Path;
 
 use yog_data::Diagnostic;
@@ -127,12 +130,16 @@ pub fn declarations(name: &str, src: &str, env: Env<'_>) -> Vec<ast::Decl> {
 /// [`check_with`] in `env`.
 #[must_use]
 pub fn check_in(name: &str, src: &str, env: Env<'_>) -> Checked {
+    check_source(name, src, env, false)
+}
+
+fn check_source(name: &str, src: &str, env: Env<'_>, collect_semantics: bool) -> Checked {
     let game = env.game;
     let mut report = yog_analysis::Report::new(name, src);
     // A `.yns` is read as the version whose classes it's checked with.
     let mc = game.map_or(versions::newest(), |g| g.mc.as_str());
     let file = read(name, src, (mc, env), &mut report);
-    let symbols = resolve::resolve(&file, &mut report);
+    let symbols = resolve::resolve(&file, &mut report, collect_semantics);
     let game = game.filter(|_| is_nanites(name));
     // Types are checked in what reads and resolves cleanly: a broken tree
     // would only report the same problem again.
@@ -143,7 +150,13 @@ pub fn check_in(name: &str, src: &str, env: Env<'_>) -> Checked {
             to_server: env.to_server,
             content: env.content.map(<[_]>::to_vec),
         };
-        types = typeck::check(&file, side, (game, env.others), &mut report);
+        types = typeck::check(
+            &file,
+            side,
+            (game, env.others),
+            &mut report,
+            symbols.written_types.as_ref(),
+        );
         borrowck::check(&file, &types, &mut report);
     }
     Checked {

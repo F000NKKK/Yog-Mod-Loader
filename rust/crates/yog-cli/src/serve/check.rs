@@ -8,6 +8,16 @@ use yog_data::{Diagnostic, Schema};
 #[derive(Debug, Default, Schema)]
 pub(crate) struct Checked {
     pub(crate) problems: Vec<Diagnostic>,
+    /// Absent for non-Script formats. UTF-8 byte offsets into the submitted text.
+    #[data(default)]
+    pub(crate) semantic_tokens: Option<Vec<WireToken>>,
+}
+
+#[derive(Debug, Schema)]
+pub(crate) struct WireToken {
+    start: u32,
+    end: u32,
+    kind: String,
 }
 
 /// The text of the file at `path` (unsaved, as edited), checked: a syntax
@@ -15,21 +25,38 @@ pub(crate) struct Checked {
 pub(crate) fn check(path: &str, text: &str) -> Checked {
     // Yog Script is code, not Yog Data: its own reader says what's wrong.
     let format = yog_ids::Format::of_path(std::path::Path::new(path));
-    if matches!(
-        format,
-        Some(yog_ids::Format::Script | yog_ids::Format::Nanites)
-    ) {
+    if format == Some(yog_ids::Format::Script) {
+        let (problems, semantic) = crate::script::highlight_text(path, text);
+        return Checked {
+            problems,
+            semantic_tokens: Some(
+                semantic
+                    .into_iter()
+                    .map(|token| WireToken {
+                        start: token.span.start,
+                        end: token.span.end,
+                        kind: token.kind.name().to_owned(),
+                    })
+                    .collect(),
+            ),
+        };
+    }
+    if format == Some(yog_ids::Format::Nanites) {
         let problems = match crate::script::mod_root(std::path::Path::new(path)) {
             Some(root) => crate::script::check_text(path, text, root, None),
             None => yog_script_build::check_source(path, text),
         };
-        return Checked { problems };
+        return Checked {
+            problems,
+            semantic_tokens: None,
+        };
     }
     let doc = match yog_data::text::parse(text) {
         Ok(doc) => doc,
         Err(e) => {
             return Checked {
                 problems: vec![Diagnostic::syntax(e)],
+                semantic_tokens: None,
             };
         }
     };
@@ -40,5 +67,8 @@ pub(crate) fn check(path: &str, text: &str) -> Checked {
         .into_iter()
         .map(|p| yog_data::placed(text, &doc, p))
         .collect();
-    Checked { problems }
+    Checked {
+        problems,
+        semantic_tokens: None,
+    }
 }

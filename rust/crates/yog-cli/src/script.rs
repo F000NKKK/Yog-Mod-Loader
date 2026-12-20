@@ -52,6 +52,28 @@ impl ScriptProject {
         }
     }
 
+    fn other_declarations(&self, name: &str) -> Vec<&[yog_script_analyze::ast::Decl]> {
+        self.decls
+            .iter()
+            .filter(|(other, _)| other != name)
+            .map(|(_, d)| d.as_slice())
+            .collect()
+    }
+
+    fn highlight(&self, path: &str, relative: &str, text: &str) -> Highlighted {
+        let others = self.other_declarations(relative);
+        yog_script_analyze::check_with_semantics(
+            path,
+            text,
+            yog_script_analyze::Env {
+                files: Some(&self.files),
+                to_server: self.to_server,
+                others: &others,
+                ..Default::default()
+            },
+        )
+    }
+
     /// Source `name`'s `text` checked in the project, its content files
     /// (`content`: each (kind, id)) known when they are.
     pub(crate) fn check(
@@ -60,12 +82,7 @@ impl ScriptProject {
         text: &str,
         content: Option<&[(String, String)]>,
     ) -> Vec<yog_data::Diagnostic> {
-        let others: Vec<&[yog_script_analyze::ast::Decl]> = self
-            .decls
-            .iter()
-            .filter(|(other, _)| other != name)
-            .map(|(_, d)| d.as_slice())
-            .collect();
+        let others = self.other_declarations(name);
         let project = yog_script_build::Project {
             to_server: self.to_server,
             files: Some(&self.files),
@@ -74,6 +91,23 @@ impl ScriptProject {
             ..Default::default()
         };
         yog_script_build::check_source_using(name, text, yog_script_build::index::load, project)
+    }
+}
+
+pub(crate) type Highlighted = (
+    Vec<yog_data::Diagnostic>,
+    Vec<yog_script_analyze::SemanticToken>,
+);
+
+/// The editor's unsaved .ys text and its siblings, in one analysis.
+pub(crate) fn highlight_text(path: &str, text: &str) -> Highlighted {
+    let source = Path::new(path);
+    match mod_root(source) {
+        Some(root) => {
+            let name = crate::shown_path(root, source);
+            ScriptProject::read(root).highlight(path, &name, text)
+        }
+        None => yog_script_analyze::check_with_semantics(path, text, Default::default()),
     }
 }
 

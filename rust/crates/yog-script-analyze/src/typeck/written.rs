@@ -39,6 +39,25 @@ impl Checker<'_, '_, '_> {
                         other => other,
                     },
                 };
+                if let Some(name) = path.last()
+                    && self.written_types.is_some_and(|written| {
+                        written.contains(&(std::ptr::from_ref(name) as usize))
+                    })
+                    && typed.known()
+                {
+                    let kind = match &typed {
+                        Type::Own(name, args)
+                            if self
+                                .own
+                                .get(name, args.len())
+                                .is_some_and(|own| own.is_enum) =>
+                        {
+                            crate::SemanticKind::Enum
+                        }
+                        _ => crate::SemanticKind::Type,
+                    };
+                    self.types.mark(name.span, kind, &name.text);
+                }
                 self.type_meets(&typed, t.span);
                 typed
             }

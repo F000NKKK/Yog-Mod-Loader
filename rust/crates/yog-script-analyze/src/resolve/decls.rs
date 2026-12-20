@@ -31,9 +31,11 @@ impl Resolver<'_, '_> {
             // A `using` brings in a namespace's types, which aren't this
             // source's to know: it declares no name (an alias does).
             DeclKind::Alias { name, .. } => self.define(name, DefKind::Import, Case::Any, again),
-            DeclKind::Unit { name, .. } => self.define_type(name, 0, Case::Pascal, again),
+            DeclKind::Unit { name, .. } => {
+                self.define_type(name, 0, DefKind::Type, Case::Pascal, again)
+            }
             DeclKind::Enum { name, generics, .. } => {
-                self.define_type(name, arity(generics), Case::Pascal, again);
+                self.define_type(name, arity(generics), DefKind::Enum, Case::Pascal, again);
             }
             DeclKind::Type {
                 word, name, header, ..
@@ -43,11 +45,17 @@ impl Resolver<'_, '_> {
                 } else {
                     Case::Pascal
                 };
-                self.define_type(name, arity(&header.generics), case, again);
+                self.define_type(name, arity(&header.generics), DefKind::Type, case, again);
             }
             DeclKind::Method(m) => self.define(&m.name, DefKind::Method, Case::Pascal, again),
             DeclKind::Delegate(m) => {
-                self.define_type(&m.name, arity(&m.generics), Case::Pascal, again);
+                self.define_type(
+                    &m.name,
+                    arity(&m.generics),
+                    DefKind::Type,
+                    Case::Pascal,
+                    again,
+                );
             }
             DeclKind::Event { name, .. } => self.define(name, DefKind::Field, Case::Pascal, again),
             DeclKind::Field(f) => self.define(&f.name, field_kind(d), field_case(d), again),
