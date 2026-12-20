@@ -129,7 +129,11 @@ impl<'s, 'r, 'a> Lexer<'s, 'r, 'a> {
         let text = &self.src[self.pos..end];
         self.pos = end;
         if doc {
-            let line = text[DOC_COMMENT.len()..].trim().to_string();
+            let body = &text[DOC_COMMENT.len()..];
+            let line = body.strip_suffix('\r').unwrap_or(body);
+            // Remove the optional separator after `///`, not Markdown
+            // indentation, fence contents, or trailing hard-break spaces.
+            let line = line.strip_prefix(' ').unwrap_or(line).to_owned();
             self.push(Tok::Doc(line), start);
         }
     }

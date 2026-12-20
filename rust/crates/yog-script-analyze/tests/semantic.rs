@@ -307,3 +307,28 @@ fn keeps_resolved_receiver_colors_during_an_unfinished_member_edit() {
         );
     }
 }
+
+#[test]
+fn documentation_keeps_markdown_indentation_and_hard_breaks_with_crlf() {
+    let source = concat!(
+        "/// Reads a value.  \r\n",
+        "///\r\n",
+        "/// ```ys\r\n",
+        "/// i32 Sample() {\r\n",
+        "/// \t    return Read(1);\r\n",
+        "/// }\r\n",
+        "/// ```\r\n",
+        "i32 Read(i32 value) => value;\r\n",
+    );
+    let (problems, tokens) =
+        yog_script_analyze::check_with_semantics("Read.ys", source, Default::default());
+    assert!(problems.is_empty(), "{problems:?}");
+    let documentation = tokens
+        .iter()
+        .find_map(|token| token.documentation.as_deref())
+        .expect("declaration docs");
+    assert_eq!(
+        documentation,
+        "Reads a value.  \n\n```ys\ni32 Sample() {\n\t    return Read(1);\n}\n```"
+    );
+}

@@ -23,7 +23,9 @@ Notation: EBNF. `a?` optional, `a*` zero or more, `a+` one or more,
   (`i32 X = 0;`, `i32 Area(i32 w, i32 h) => w * h;`); a block (`{ … }`)
   ends its own declaration or statement.
 - Comments: `// …` to the end of the line, `/* … */`, `/// …` a doc
-  comment for the next declaration (shown by the LSP and IDLE).
+  comment for the next declaration (shown by the LSP and IDLE). One optional space
+  after `///` separates the marker from the text. All other whitespace in
+  the comment is preserved for Markdown lists, code samples and hard breaks.
 
 ### 1.2 Tokens
 
