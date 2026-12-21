@@ -9,8 +9,14 @@ on:
   push:
     tags: ["[0-9]+.[0-9]+.[0-9]+*"]
     branches: [master]
-    paths: [version.properties, build.sh, .github/workflows/release.yml]
+    paths: [version.properties, build.sh, docs/releases/**, .github/workflows/release.yml]
   workflow_dispatch:
+
+# Superseded branch candidates must not occupy release verification runners.
+# A version tag is independent and is never cancelled by a branch push.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
 permissions:
   contents: read
