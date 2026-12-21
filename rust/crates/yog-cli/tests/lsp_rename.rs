@@ -928,3 +928,30 @@ fn label_rename_preserves_value_namespace_and_other_callables() {
     );
     client.close();
 }
+
+#[test]
+fn local_function_rename_includes_recursion_and_method_group() {
+    let source = "i32 Run() { Func<i32,i32> callback = Fact; return callback(4) + Fact(3); i32 Fact(i32 k) => k <= 1 ? 1 : k * Fact(k - 1); }\ni32 Fact(i32 k) => k;";
+    let mut client = Client::new(true, source);
+    let cursor = u32::try_from(source.find("Fact;").unwrap()).unwrap();
+    let prepared = client.request("textDocument/prepareRename", client.at(0, cursor));
+    assert_eq!(prepared["result"]["placeholder"], "Fact", "{prepared}");
+    let definition = client.request("textDocument/definition", client.at(0, cursor));
+    assert_eq!(
+        definition["result"]["range"]["start"]["character"],
+        source.find("Fact(i32 k)").unwrap()
+    );
+    let refs = client.request("textDocument/references", json!({"textDocument":{"uri":client.uri},"position":{"line":0,"character":cursor},"context":{"includeDeclaration":true}}));
+    assert_eq!(refs["result"].as_array().unwrap().len(), 4);
+    let renamed = client.rename(0, cursor, "Factorial");
+    let edits = renamed["result"]["documentChanges"][0]["edits"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{renamed}"));
+    assert_eq!(edits.len(), 4);
+    assert!(
+        edits
+            .iter()
+            .all(|edit| edit["range"]["start"]["line"] == 0 && edit["newText"] == "Factorial")
+    );
+    client.close();
+}

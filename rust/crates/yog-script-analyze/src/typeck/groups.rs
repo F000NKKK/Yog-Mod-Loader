@@ -57,6 +57,14 @@ impl Checker<'_, '_, '_> {
         match self.of_shape(&methods, params, Some(ret)) {
             Some((m, context)) => {
                 let used = self.method_use(&m, &context);
+                let name_span = match &e.kind {
+                    ExprKind::Ident(_) => Some(e.span),
+                    ExprKind::Member { name, .. } => Some(name.span),
+                    _ => None,
+                };
+                if let (Some(span), Some(origin)) = (name_span, context.method_origin) {
+                    self.types.mark_call_definition(span, &m.name, origin);
+                }
                 self.types.set_method(e, used);
                 self.types.set(e, wanted);
             }

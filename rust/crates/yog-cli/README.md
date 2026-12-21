@@ -10,6 +10,8 @@ The command-line tool that scaffolds, checks, builds and packages mods. Its libr
 
 The standard `textDocument/documentSymbol` request returns the current open document’s declaration tree, including authored macros. Clients without hierarchical symbol support receive flat symbols with container names.
 
+Unambiguous local functions also support F2 on declarations, recursive calls and method groups. The compiler-selected reference graph must remain unchanged; ambiguous local overload declarations are refused.
+
 Named goto labels have their own lexical identity and semantic token type. F12, references, F2 and completion use only reachable labels, never same-spelled values or labels inside another function.
 
 Completion items for macros, attributes, lifetimes and type parameters carry the explicit semantic token type in item data, alongside their standard LSP completion kind.

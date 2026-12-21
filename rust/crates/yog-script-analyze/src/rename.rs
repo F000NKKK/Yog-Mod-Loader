@@ -29,6 +29,7 @@ struct Prepared {
     hit: Span,
     spans: Vec<Span>,
     symbols: Symbols,
+    method_targets: Option<crate::semantic::SymbolDefinitions>,
 }
 
 /// Exact identifier at the caret, when supported by the lexical refactoring.
@@ -70,6 +71,7 @@ pub fn rename_local(
     let changed = check_source(name, &rewritten, env, true);
     if changed.problems.iter().any(yog_data::Diagnostic::is_error)
         || !same_resolution(&plan, &changed.symbols, &canonical, new_name.len())
+        || !same_method_targets(&plan, &changed, &canonical, new_name.len())
     {
         return Err(RenameError::ChangesResolution);
     }
@@ -251,7 +253,9 @@ fn prepare(name: &str, source: &str, offset: usize, env: Env<'_>) -> Option<Prep
     let symbols = checked.symbols;
     let (hit, id) = target(&symbols, offset)?;
     let def = symbols.defs.get(id)?;
-    if !symbols.local_bindings.contains(&id)
+    let local_function = symbols.local_functions.contains(&id);
+    if !local_function
+        && !symbols.local_bindings.contains(&id)
         && !matches!(
             def.kind,
             crate::resolve::DefKind::TypeParameter
@@ -280,11 +284,29 @@ fn prepare(name: &str, source: &str, offset: usize, env: Env<'_>) -> Option<Prep
     {
         return None;
     }
+    let method_targets = if local_function {
+        // The resolver and code generators do not yet disambiguate overloads
+        // of a local function consistently. Never offer an ambiguous edit.
+        if symbols
+            .local_functions
+            .iter()
+            .filter(|&&other| symbols.defs[other].name == def.name)
+            .count()
+            != 1
+            || !local_method_targets(checked.types.symbol_definitions(), def.span, &spans)
+        {
+            return None;
+        }
+        Some(checked.types.symbol_definitions().to_vec())
+    } else {
+        None
+    };
     Some(Prepared {
         id,
         hit,
         spans,
         symbols,
+        method_targets,
     })
 }
 
@@ -368,6 +390,7 @@ fn same_resolution(plan: &Prepared, changed: &Symbols, name: &str, width: usize)
     previous.defs.len() == changed.defs.len()
         && previous.refs.len() == changed.refs.len()
         && previous.local_bindings == changed.local_bindings
+        && previous.local_functions == changed.local_functions
         && previous
             .defs
             .iter()
@@ -385,6 +408,78 @@ fn same_resolution(plan: &Prepared, changed: &Symbols, name: &str, width: usize)
             .all(|((old, a), (new, b))| {
                 a == b && remap_rename_span(*old, &plan.spans, width) == Some(*new)
             })
+}
+
+/// Every proposed local-function occurrence must also be selected by the
+/// type checker, including recursion and method-group conversions.
+fn local_method_targets(
+    definitions: &[crate::semantic::SymbolDefinition],
+    declaration: Span,
+    spans: &[Span],
+) -> bool {
+    use crate::semantic::{SemanticKind, SymbolSource};
+    let targets: Vec<_> = definitions
+        .iter()
+        .filter(|(_, target, _, origin, kind)| {
+            *target == declaration
+                && *origin == SymbolSource::Current
+                && *kind == SemanticKind::Method
+        })
+        .map(|(at, ..)| *at)
+        .collect();
+    spans
+        .iter()
+        .all(|span| *span == declaration || targets.contains(span))
+        && targets.iter().all(|span| spans.contains(span))
+        && definitions.iter().all(|(at, target, _, origin, kind)| {
+            !spans.contains(at)
+                || (*target == declaration
+                    && *origin == SymbolSource::Current
+                    && *kind == SemanticKind::Method)
+        })
+}
+
+fn same_method_targets(
+    plan: &Prepared,
+    changed: &crate::Checked,
+    name: &str,
+    width: usize,
+) -> bool {
+    use crate::semantic::SymbolSource;
+    let Some(previous) = &plan.method_targets else {
+        return true;
+    };
+    let declaration = plan.symbols.defs[plan.id].span;
+    if changed
+        .symbols
+        .local_functions
+        .iter()
+        .filter(|&&id| changed.symbols.defs[id].name == name)
+        .count()
+        != 1
+    {
+        return false;
+    }
+    let next = changed.types.symbol_definitions();
+    previous.len() == next.len()
+        && previous.iter().zip(next).all(|(old, new)| {
+            let (at, target, spelling, origin, kind) = old;
+            let expected_target = if *origin == SymbolSource::Current {
+                remap_rename_span(*target, &plan.spans, width)
+            } else {
+                Some(*target)
+            };
+            let expected_spelling = if *origin == SymbolSource::Current && *target == declaration {
+                name
+            } else {
+                spelling
+            };
+            remap_rename_span(*at, &plan.spans, width) == Some(new.0)
+                && expected_target == Some(new.1)
+                && expected_spelling == new.2
+                && *origin == new.3
+                && *kind == new.4
+        })
 }
 
 /// Map both boundaries across sorted, nonoverlapping edits. A position strictly within a
@@ -465,6 +560,25 @@ mod tests {
         assert_eq!(
             rename(source, "'a i32", "'data"),
             Ok(source.replace("'a", "'data"))
+        );
+    }
+
+    #[test]
+    fn local_function_rename_refuses_unclear_overloads_and_capture() {
+        let source = "i32 Run() { i32 Add(i32 n) => n; i32 Other(i32 n) => n + 1; return Add(1) + Other(2); }";
+        assert_eq!(
+            rename(source, "Add", "Other"),
+            Err(RenameError::ChangesResolution)
+        );
+        assert_eq!(
+            rename(source, "Add", "Increase"),
+            Ok(source.replace("Add", "Increase"))
+        );
+        let overloaded =
+            "i32 Run() { i32 Add(i32 n) => n; i32 Add(string s) => 2; return Add(1); }";
+        assert_eq!(
+            rename(overloaded, "Add", "Increase"),
+            Err(RenameError::Unsupported)
         );
     }
 
