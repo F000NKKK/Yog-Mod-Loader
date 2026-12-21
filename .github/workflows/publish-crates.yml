@@ -1,6 +1,9 @@
 name: Publish Rust crates
 
 on:
+  push:
+    branches: [master]
+    paths: [rust/release-request.json]
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -41,13 +44,41 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Confirm reviewed commit
+          fetch-depth: 2
+      - name: Confirm reviewed commit and explicit release request
+        id: release
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
+          REQUESTED_PACKAGES: ${{ inputs.packages }}
+          REQUESTED_PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
-          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+          if os.environ["GITHUB_EVENT_NAME"] == "push":
+              request = json.loads(Path("release-request.json").read_text())
+              assert set(request) == {"expected_sha", "packages", "publish"}
+              assert git("diff", "--name-only", "HEAD^", "HEAD").splitlines() == ["rust/release-request.json"], "Only the request may change"
+              assert request["expected_sha"] == git("rev-parse", "HEAD^"), "Release commit mismatch"
+              assert request["publish"] is True, "Request must explicitly authorize publication"
+              assert isinstance(request["packages"], list) and all(isinstance(x, str) for x in request["packages"])
+              packages = request["packages"]
+              publish = True
+          else:
+              sha = os.environ["EXPECTED_SHA"]
+              assert re.fullmatch(r"[0-9a-f]{40}", sha) and sha == git("rev-parse", "HEAD"), "Release commit mismatch"
+              packages = os.environ["REQUESTED_PACKAGES"].split()
+              publish = os.environ["REQUESTED_PUBLISH"] == "true"
+          assert packages and len(packages) == len(set(packages))
+          assert all(re.fullmatch(r"[A-Za-z0-9_-]+", x) for x in packages)
+          root = Path(os.environ["RUNNER_TEMP"])
+          (root / "crates-request.txt").write_text("\n".join(packages) + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"publish={str(publish).lower()}", file=out)
+          PY
       - name: Select pinned Rust toolchain
         run: |
           if [[ ! -f rust-toolchain.toml && ! -f rust-toolchain ]]; then
@@ -59,8 +90,6 @@ jobs:
           cargo --version
 
       - name: Validate explicit package selection
-        env:
-          PACKAGES: ${{ inputs.packages }}
         run: |
           set -euo pipefail
           if [[ ! -f Cargo.lock ]]; then cargo generate-lockfile; fi
@@ -70,7 +99,7 @@ jobs:
           from pathlib import Path
           root = Path(os.environ["RUNNER_TEMP"])
           meta = json.loads((root / "crates-metadata.json").read_text())
-          names = os.environ["PACKAGES"].split()
+          names = (root / "crates-request.txt").read_text().splitlines()
           assert names and len(names) == len(set(names)), "Select distinct crate names"
           members = set(meta["workspace_members"])
           eligible = {p["name"]: p for p in meta["packages"]
@@ -81,21 +110,15 @@ jobs:
           (root / "crates-selection.txt").write_text("\n".join(names) + "\n")
           PY
       - name: Verify package artifacts without uploading
-        run: |
-          set -euo pipefail
-          args=()
-          while IFS= read -r name; do args+=(-p "$name"); done < "$RUNNER_TEMP/crates-selection.txt"
-          cargo publish --locked --registry crates-io --dry-run "${args[@]}"
-      - name: Authenticate via short-lived OIDC
-        if: inputs.publish
-        id: auth
-        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-      - name: Publish reviewed versions
-        if: inputs.publish
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: |
-          set -euo pipefail
-          args=()
-          while IFS= read -r name; do args+=(-p "$name"); done < "$RUNNER_TEMP/crates-selection.txt"
-          cargo publish --locked --registry crates-io "${args[@]}"
+        uses: F000NKKK/Substrate-Platform/.github/actions/crates-publish@e1b1a97e3f03a0419e4ff2e40685e5ddf64f2b9a
+        with:
+          workspace: ${{ github.workspace }}/rust
+          selection: ${{ runner.temp }}/crates-selection.txt
+          dry-run: 'true'
+      - name: Publish reviewed versions with registry backoff
+        if: steps.release.outputs.publish == 'true'
+        uses: F000NKKK/Substrate-Platform/.github/actions/crates-publish@e1b1a97e3f03a0419e4ff2e40685e5ddf64f2b9a
+        with:
+          workspace: ${{ github.workspace }}/rust
+          selection: ${{ runner.temp }}/crates-selection.txt
+          dry-run: 'false'
