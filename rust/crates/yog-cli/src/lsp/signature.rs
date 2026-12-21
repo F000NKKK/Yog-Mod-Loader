@@ -11,10 +11,11 @@ pub(super) fn help(
     text: &str,
     position: Position,
     offsets: bool,
+    opened: &crate::script::OpenSources<'_>,
 ) -> Option<SignatureHelp> {
     let path = uri.to_file_path().ok()?;
     let cursor = document::offset(text, position)?;
-    let result = crate::script::signature_help(path.to_str()?, text, cursor)?;
+    let result = crate::script::signature_help(path.to_str()?, text, cursor, opened)?;
     let signatures = result
         .signatures
         .into_iter()

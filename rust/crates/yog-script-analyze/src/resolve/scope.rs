@@ -230,7 +230,7 @@ impl Resolver<'_, '_> {
                 } else {
                     name.clone()
                 };
-                choices.push(CompletionName { spelling, kind });
+                choices.push(CompletionName::new(spelling, kind));
             }
         }
         choices.sort_unstable_by(|a, b| a.spelling.cmp(&b.spelling));

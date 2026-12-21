@@ -6,7 +6,7 @@ pub mod jvm;
 mod targets;
 pub use targets::validate_targets;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use yog_ids::Format;
 
@@ -25,7 +25,48 @@ pub(crate) struct ScriptProject {
     decls: Vec<(String, Vec<yog_script_analyze::ast::Decl>)>,
 }
 
+pub(crate) type OpenSources<'a> = [(PathBuf, &'a str)];
+
+fn project_sources(root: &Path, opened: &OpenSources<'_>) -> Vec<(String, String)> {
+    let mut sources = jvm::sources(root).unwrap_or_default();
+    for (path, text) in opened {
+        if Format::of_path(path) != Some(Format::Script)
+            || mod_root(path) != Some(root)
+            || !(path.starts_with(root.join(SOURCES))
+                || path.starts_with(root.join(yog_ids::project::GENERATED)))
+        {
+            continue;
+        }
+        let name = crate::shown_path(root, path);
+        if let Some((_, source)) = sources.iter_mut().find(|(other, _)| *other == name) {
+            *source = (*text).to_owned();
+        } else {
+            sources.push((name, (*text).to_owned()));
+        }
+    }
+    sources
+}
+
 impl ScriptProject {
+    pub(crate) fn with_opened(root: &Path, opened: &OpenSources<'_>) -> Self {
+        Self::from_sources(root, &project_sources(root, opened))
+    }
+
+    fn diagnostics(&self, path: &str, relative: &str, text: &str) -> Vec<yog_data::Diagnostic> {
+        let others = self.other_declarations(relative);
+        yog_script_analyze::check_in(
+            path,
+            text,
+            yog_script_analyze::Env {
+                files: Some(&self.files),
+                to_server: self.to_server,
+                others: &others,
+                ..Default::default()
+            },
+        )
+        .problems
+    }
+
     /// The project of the mod at `root`.
     pub(crate) fn read(root: &Path) -> Self {
         Self::from_sources(root, &jvm::sources(root).unwrap_or_default())
@@ -114,6 +155,7 @@ pub(crate) struct ScriptLocation {
     pub(crate) path: String,
     pub(crate) line: u32,
     pub(crate) column: u32,
+    pub(crate) end_column: u32,
     pub(crate) line_text: String,
 }
 
@@ -127,9 +169,10 @@ pub(crate) fn complete(
     path: &str,
     text: &str,
     offset: usize,
+    opened: &OpenSources<'_>,
 ) -> Option<yog_script_analyze::Completion> {
     if yog_script_analyze::is_member_completion(text, offset) {
-        complete_members(path, text, offset)
+        complete_members(path, text, offset, opened)
     } else {
         yog_script_analyze::complete_locals(path, text, offset)
     }
@@ -140,9 +183,20 @@ fn complete_members(
     path: &str,
     text: &str,
     offset: usize,
+    opened: &OpenSources<'_>,
 ) -> Option<yog_script_analyze::Completion> {
-    in_script_scope(path, |env| {
-        yog_script_analyze::complete_members_in(path, text, offset, env)
+    in_script_scope(path, opened, |env, siblings| {
+        let mut result = yog_script_analyze::complete_members_in(path, text, offset, env)?;
+        for name in &mut result.names {
+            if let Some(source) = name
+                .declaration
+                .and_then(|decl| decl.source)
+                .and_then(|i| siblings.get(i))
+            {
+                name.resolve_detail(source);
+            }
+        }
+        Some(result)
     })
 }
 
@@ -151,30 +205,44 @@ pub(crate) fn signature_help(
     path: &str,
     text: &str,
     offset: usize,
+    opened: &OpenSources<'_>,
 ) -> Option<yog_script_analyze::SignatureHelp> {
-    in_script_scope(path, |env| {
+    in_script_scope(path, opened, |env, _| {
         yog_script_analyze::signature_help(path, text, offset, env)
     })
 }
 
-fn in_script_scope<T>(path: &str, inspect: impl FnOnce(yog_script_analyze::Env<'_>) -> T) -> T {
+fn in_script_scope<T>(
+    path: &str,
+    opened: &OpenSources<'_>,
+    inspect: impl FnOnce(yog_script_analyze::Env<'_>, &[&str]) -> T,
+) -> T {
     let source = Path::new(path);
     let Some(root) = mod_root(source) else {
-        return inspect(Default::default());
+        return inspect(Default::default(), &[]);
     };
-    let project = ScriptProject::read(root);
+    let sources = project_sources(root, opened);
+    let project = ScriptProject::from_sources(root, &sources);
     let relative = crate::shown_path(root, source);
     let others = project.other_declarations(&relative);
-    inspect(yog_script_analyze::Env {
-        files: Some(&project.files),
-        to_server: project.to_server,
-        others: &others,
-        ..Default::default()
-    })
+    let siblings: Vec<_> = sources
+        .iter()
+        .filter(|(name, _)| *name != relative)
+        .map(|(_, text)| text.as_str())
+        .collect();
+    inspect(
+        yog_script_analyze::Env {
+            files: Some(&project.files),
+            to_server: project.to_server,
+            others: &others,
+            ..Default::default()
+        },
+        &siblings,
+    )
 }
 
 /// The editor's unsaved .ys text and its siblings, in one analysis.
-pub(crate) fn highlight_text(path: &str, text: &str) -> Highlighted {
+pub(crate) fn highlight_text(path: &str, text: &str, opened: &OpenSources<'_>) -> Highlighted {
     let source = Path::new(path);
     let Some(root) = mod_root(source) else {
         let (diagnostics, tokens) =
@@ -185,7 +253,7 @@ pub(crate) fn highlight_text(path: &str, text: &str) -> Highlighted {
         );
     };
     let relative = crate::shown_path(root, source);
-    let sources = jvm::sources(root).unwrap_or_default();
+    let sources = project_sources(root, opened);
     let project = ScriptProject::from_sources(root, &sources);
     let (diagnostics, tokens) = project.highlight(path, &relative, text);
     let siblings: Vec<_> = sources
@@ -257,8 +325,21 @@ impl<'a> ScriptLocations<'a> {
             path: self.path.clone(),
             line: u32::try_from(line).ok()?,
             column,
+            end_column: column.checked_add(u32::try_from(spelling.encode_utf16().count()).ok()?)?,
             line_text,
         })
+    }
+}
+
+pub(crate) fn diagnostic_text(
+    path: &str,
+    text: &str,
+    project: Option<&ScriptProject>,
+) -> Vec<yog_data::Diagnostic> {
+    if let Some((project, root)) = project.zip(mod_root(Path::new(path))) {
+        project.diagnostics(path, &crate::shown_path(root, Path::new(path)), text)
+    } else {
+        yog_script_analyze::check_in(path, text, Default::default()).problems
     }
 }
 
@@ -317,6 +398,28 @@ pub fn check(root: &Path, content: &[(String, String)]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshots_overlay_disk_and_new_unsaved_script_files() {
+        let root = std::env::temp_dir().join(format!("yog-script-overlay-{}", std::process::id()));
+        let src = root.join(SOURCES);
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(root.join(crate::project::manifest::MANIFEST), "").unwrap();
+        let disk = src.join("Reader.ys");
+        let new = src.join("Added.ys");
+        std::fs::write(&disk, "class Old {}").unwrap();
+        let opened = [
+            (disk, "class Reader {}"),
+            (new.clone(), "class Added {}"),
+            (src.join("NotScript.json"), "{}"),
+        ];
+        let sources = project_sources(&root, &opened);
+        assert!(sources.contains(&("src/Reader.ys".into(), "class Reader {}".into())));
+        assert!(sources.contains(&("src/Added.ys".into(), "class Added {}".into())));
+        assert_eq!(sources.len(), 2);
+        assert!(!new.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn a_mods_scripts_are_checked() {

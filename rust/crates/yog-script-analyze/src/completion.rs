@@ -17,6 +17,52 @@ pub(crate) struct Probe {
 pub struct CompletionName {
     pub spelling: String,
     pub kind: SemanticKind,
+    /// Parsed documentation for this candidate; overloads have separate candidates.
+    pub documentation: Option<String>,
+    /// The method's source and exact declaration spans.
+    pub declaration: Option<CompletionDeclaration>,
+    /// Exact declaration text when its source is available.
+    pub detail: Option<String>,
+    /// Text after the exact declaration name (generics and parameters).
+    pub label_suffix: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompletionDeclaration {
+    /// None denotes the current source, not a built-in member.
+    pub source: Option<usize>,
+    pub header: Span,
+    pub name: Span,
+}
+
+impl CompletionName {
+    pub(crate) fn new(spelling: String, kind: SemanticKind) -> Self {
+        Self {
+            spelling,
+            kind,
+            documentation: None,
+            declaration: None,
+            detail: None,
+            label_suffix: None,
+        }
+    }
+
+    /// Resolve an exact header against its designated source.
+    pub fn resolve_detail(&mut self, source: &str) {
+        let Some(decl) = self.declaration else {
+            return;
+        };
+        let spelling = self.spelling.strip_prefix('@').unwrap_or(&self.spelling);
+        self.detail = source
+            .get(decl.name.start as usize..decl.name.end as usize)
+            .filter(|text| *text == spelling || text.strip_prefix('@') == Some(spelling))
+            .and_then(|_| crate::method_signature(source, decl.header, decl.name));
+        self.label_suffix = self.detail.as_ref().and_then(|_| {
+            source
+                .get(decl.name.end as usize..decl.header.end as usize)
+                .map(str::to_owned)
+        });
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +169,19 @@ pub fn complete_locals(path: &str, source: &str, offset: usize) -> Option<Comple
     })
 }
 
+fn original_span(span: Span, replaced: Span, probe_end: u32, length_delta: i64) -> Option<Span> {
+    if span.end <= replaced.start {
+        return Some(span);
+    }
+    if span.start < probe_end {
+        return None;
+    }
+    Some(Span {
+        start: u32::try_from(i64::from(span.start) - length_delta).ok()?,
+        end: u32::try_from(i64::from(span.end) - length_delta).ok()?,
+    })
+}
+
 pub(crate) struct MemberProbe {
     pub(crate) span: Span,
     pub(crate) result: Option<Vec<CompletionName>>,
@@ -146,12 +205,24 @@ pub fn complete_members_in(
     let file = crate::read(path, &text, (crate::versions::newest(), env), &mut report);
     let mut names = crate::typeck::complete_members(&file, env, &mut report, span)?;
     names.retain(|name| name.spelling.starts_with(&site.prefix));
+    let delta = text.len() as i64 - source.len() as i64;
+    let replacement_end = u32::try_from(i64::from(site.range.end) + delta).ok()?;
     for name in &mut names {
+        if let Some(decl) = name.declaration.filter(|decl| decl.source.is_none()) {
+            name.declaration = original_span(decl.header, site.range, replacement_end, delta)
+                .zip(original_span(decl.name, site.range, replacement_end, delta))
+                .map(|(header, name)| CompletionDeclaration {
+                    source: None,
+                    header,
+                    name,
+                });
+            name.resolve_detail(source);
+        }
         if site.verbatim || crate::spelling::is_keyword(&name.spelling) {
             name.spelling.insert(0, '@');
         }
     }
-    names.sort_unstable_by(|a, b| a.spelling.cmp(&b.spelling));
+    names.sort_by(|a, b| a.spelling.cmp(&b.spelling));
     names.truncate(128);
     Some(Completion {
         range: site.range,

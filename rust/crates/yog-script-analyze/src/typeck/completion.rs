@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use super::{Allowed, Checker, Editor, Type, check_with_editor};
 use crate::ast::{Decl, DeclKind, File, Modifier, Name};
-use crate::completion::{MemberProbe, PROBE_NAME};
+use crate::completion::{CompletionDeclaration, MemberProbe, PROBE_NAME};
+use crate::semantic::MethodSource;
 use crate::{CompletionName, Env, SemanticKind, token::Span};
 
 pub(crate) fn complete_members(
@@ -34,10 +35,12 @@ pub(super) struct DeclaredMember {
     kind: SemanticKind,
     static_member: bool,
     owner_only: bool,
+    documentation: Option<String>,
+    declaration: Option<CompletionDeclaration>,
 }
 
 impl DeclaredMember {
-    pub(super) fn from_decl(decl: &Decl) -> Option<Self> {
+    pub(super) fn from_decl(decl: &Decl, origin: Option<MethodSource>) -> Option<Self> {
         let (name, kind) = match &decl.kind {
             DeclKind::Method(m) if m.explicit.is_none() => (&m.name, SemanticKind::Method),
             DeclKind::Field(f) if decl.has(Modifier::Const) => (&f.name, SemanticKind::Constant),
@@ -57,6 +60,18 @@ impl DeclaredMember {
             // Until protected receivers have a shared access check, don't
             // offer explicitly private/protected members outside their owner.
             owner_only: decl.has(Modifier::Private) || decl.has(Modifier::Protected),
+            documentation: crate::semantic::markdown(&decl.doc),
+            declaration: match (&decl.kind, origin) {
+                (DeclKind::Method(method), Some(origin)) => Some(CompletionDeclaration {
+                    source: match origin {
+                        MethodSource::Current => None,
+                        MethodSource::Other(index) => Some(index),
+                    },
+                    header: method.signature,
+                    name: method.name.span,
+                }),
+                _ => None,
+            },
         })
     }
 
@@ -66,6 +81,8 @@ impl DeclaredMember {
             kind: SemanticKind::Property,
             static_member: false,
             owner_only: false,
+            documentation: None,
+            declaration: None,
         }
     }
 }
@@ -113,25 +130,46 @@ impl Checker<'_, '_, '_> {
                 continue;
             };
             let inside_owner = matches!(&self.this, Some(Type::Own(owner, _) | Type::Static(owner, _)) if owner == &key.name);
+            let mut local: BTreeMap<&str, Vec<CompletionName>> = BTreeMap::new();
             if statics {
                 for case in &decl.cases {
-                    choices.entry(case).or_insert(SemanticKind::EnumVariant);
+                    local
+                        .entry(case)
+                        .or_default()
+                        .push(CompletionName::new(case.clone(), SemanticKind::EnumVariant));
                 }
             }
             for member in decl.completion.iter().flatten() {
                 if member.static_member == statics && (!member.owner_only || inside_owner) {
-                    choices.entry(&member.name).or_insert(member.kind);
+                    local.entry(&member.name).or_default().push(CompletionName {
+                        spelling: member.name.clone(),
+                        kind: member.kind,
+                        documentation: member.documentation.clone(),
+                        declaration: member.declaration,
+                        detail: None,
+                        label_suffix: None,
+                    });
                 }
             }
+            for (name, mut candidates) in local {
+                if candidates.len() > 1
+                    && !candidates.iter().all(|candidate| {
+                        candidate.kind == SemanticKind::Method && candidate.declaration.is_some()
+                    })
+                {
+                    let mut first = candidates.remove(0);
+                    first.declaration = None;
+                    if candidates.iter().any(|candidate| {
+                        candidate.kind != first.kind
+                            || candidate.documentation != first.documentation
+                    }) {
+                        first.documentation = None;
+                    }
+                    candidates = vec![first];
+                }
+                choices.entry(name).or_insert(candidates);
+            }
         }
-        Some(
-            choices
-                .into_iter()
-                .map(|(spelling, kind)| CompletionName {
-                    spelling: spelling.clone(),
-                    kind,
-                })
-                .collect(),
-        )
+        Some(choices.into_values().flatten().collect())
     }
 }

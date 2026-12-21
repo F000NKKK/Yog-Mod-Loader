@@ -65,6 +65,6 @@ impl Surface {
 fn names(choices: BTreeMap<String, SemanticKind>) -> Vec<CompletionName> {
     choices
         .into_iter()
-        .map(|(spelling, kind)| CompletionName { spelling, kind })
+        .map(|(spelling, kind)| CompletionName::new(spelling, kind))
         .collect()
 }

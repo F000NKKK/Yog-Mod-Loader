@@ -250,3 +250,37 @@ fn does_not_offer_net_send_without_the_mod_declaring_server_messages() {
         [("SendToServer", SemanticKind::Method)],
     );
 }
+
+#[test]
+fn overload_candidates_keep_exact_documentation_and_source_metadata() {
+    let source = r#"
+i32 Use() => Reader.Re;
+public class Reader {
+    /// First **overload**.
+    public static i32 Read(i32 value) => value;
+    /// Second overload.
+    public static i32 Read(i32 a, i32 b) => a+b;
+    private static i32 Read(i32 a, i32 b, i32 c) => a+b+c;
+    public i32 Read() => 0;
+}
+"#;
+    let result = member_names(source, "Reader.Re", Default::default()).unwrap();
+    let reads: Vec<_> = result
+        .names
+        .iter()
+        .filter(|n| n.spelling == "Read")
+        .collect();
+    assert_eq!(reads.len(), 2);
+    assert!(reads.iter().any(
+        |n| n.documentation.as_deref() == Some("First **overload**.")
+            && n.detail.as_deref() == Some("public static i32 Read(i32 value)")
+            && n.label_suffix.as_deref() == Some("(i32 value)")
+    ));
+    assert!(
+        reads
+            .iter()
+            .any(|n| n.documentation.as_deref() == Some("Second overload.")
+                && n.detail.as_deref() == Some("public static i32 Read(i32 a, i32 b)")
+                && n.label_suffix.as_deref() == Some("(i32 a, i32 b)"))
+    );
+}

@@ -51,9 +51,14 @@ pub(crate) fn complete(path: &str, text: &str, offset: Option<usize>) -> yog_dat
     if yog_ids::Format::of_path(std::path::Path::new(path)) != Some(yog_ids::Format::Script) {
         return yog_data::Value::Null;
     }
-    let Some(result) = offset.and_then(|offset| crate::script::complete(path, text, offset)) else {
+    let Some(mut result) =
+        offset.and_then(|offset| crate::script::complete(path, text, offset, &[]))
+    else {
         return yog_data::Value::Null;
     };
+    result
+        .names
+        .dedup_by(|a, b| a.spelling == b.spelling && a.kind == b.kind);
     WireCompletion {
         start: result.range.start,
         end: result.range.end,
@@ -75,7 +80,7 @@ pub(crate) fn check(path: &str, text: &str) -> Checked {
     // Yog Script is code, not Yog Data: its own reader says what's wrong.
     let format = yog_ids::Format::of_path(std::path::Path::new(path));
     if format == Some(yog_ids::Format::Script) {
-        let (problems, semantic) = crate::script::highlight_text(path, text);
+        let (problems, semantic) = crate::script::highlight_text(path, text, &[]);
         return Checked {
             problems,
             semantic_tokens: Some(

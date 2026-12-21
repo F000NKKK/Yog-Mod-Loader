@@ -29,7 +29,8 @@ impl OwnTypes {
         };
         out.files(&[library]);
         for (index, decls) in others.iter().enumerate() {
-            out.current_origin = editor.then_some(MethodSource::Other(index));
+            out.current_origin =
+                (editor || collect_completion).then_some(MethodSource::Other(index));
             out.current.clear();
             out.current_usings = super::super::names::Directives::collect(decls).usings;
             out.types_only = true;
@@ -41,7 +42,7 @@ impl OwnTypes {
                 .map(|(name, set)| (name.clone(), set.len()))
                 .collect()
         });
-        out.current_origin = editor.then_some(MethodSource::Current);
+        out.current_origin = (editor || collect_completion).then_some(MethodSource::Current);
         out.types_only = false;
         out.current.clear();
         out.current_usings = super::super::names::Directives::collect(file).usings;

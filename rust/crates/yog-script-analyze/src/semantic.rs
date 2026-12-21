@@ -244,7 +244,7 @@ fn walk_declarations(declarations: &[Decl]) -> impl Iterator<Item = &Decl> {
     })
 }
 
-fn markdown(doc: &[String]) -> Option<String> {
+pub(crate) fn markdown(doc: &[String]) -> Option<String> {
     doc.iter()
         .any(|line| !line.trim().is_empty())
         .then(|| doc.join("\n"))

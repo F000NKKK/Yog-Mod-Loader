@@ -41,7 +41,8 @@ pub mod yog;
 
 mod completion;
 pub use completion::{
-    Completion, CompletionName, complete_locals, complete_members_in, is_member_completion,
+    Completion, CompletionDeclaration, CompletionName, complete_locals, complete_members_in,
+    is_member_completion,
 };
 
 mod signature;

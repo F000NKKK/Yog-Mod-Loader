@@ -7,8 +7,13 @@ use yog_script_analyze::SemanticToken;
 
 use crate::script::ScriptLocation;
 
-pub(super) fn hover(uri: &Url, text: &str, position: Position) -> Option<Hover> {
-    let (hit, _, local) = symbol(uri, text, position)?;
+pub(super) fn hover(
+    uri: &Url,
+    text: &str,
+    position: Position,
+    opened: &crate::script::OpenSources<'_>,
+) -> Option<Hover> {
+    let (hit, _, local) = symbol(uri, text, position, opened)?;
     let own = hit.documentation.as_ref();
     let docs = own.or_else(|| local.as_ref()?.documentation.as_ref());
     let signature = hit
@@ -36,8 +41,13 @@ pub(super) fn hover(uri: &Url, text: &str, position: Position) -> Option<Hover> 
     })
 }
 
-pub(super) fn definition(uri: &Url, text: &str, position: Position) -> Option<Location> {
-    let (hit, project, _) = symbol(uri, text, position)?;
+pub(super) fn definition(
+    uri: &Url,
+    text: &str,
+    position: Position,
+    opened: &crate::script::OpenSources<'_>,
+) -> Option<Location> {
+    let (hit, project, _) = symbol(uri, text, position, opened)?;
     if let Some(target) = hit.definition {
         return Some(Location::new(
             uri.clone(),
@@ -47,17 +57,24 @@ pub(super) fn definition(uri: &Url, text: &str, position: Position) -> Option<Lo
     let project = project?;
     let uri = Url::from_file_path(Path::new(&project.path)).ok()?;
     let start = Position::new(project.line.checked_sub(1)?, project.column.checked_sub(1)?);
-    Some(Location::new(uri, Range::new(start, start)))
+    Some(Location::new(
+        uri,
+        Range::new(
+            start,
+            Position::new(start.line, project.end_column.checked_sub(1)?),
+        ),
+    ))
 }
 
 fn symbol(
     uri: &Url,
     text: &str,
     position: Position,
+    opened: &crate::script::OpenSources<'_>,
 ) -> Option<(SemanticToken, Option<ScriptLocation>, Option<SemanticToken>)> {
     let path = uri.to_file_path().ok()?;
     let offset = offset(text, position)?;
-    let (_, mut names) = crate::script::highlight_text(path.to_str()?, text);
+    let (_, mut names) = crate::script::highlight_text(path.to_str()?, text, opened);
     let at = names.iter().position(|(name, _)| {
         (name.span.start as usize..name.span.end as usize).contains(&offset)
     })?;

@@ -30,8 +30,12 @@ fn category(kind: SemanticKind) -> (u32, u32) {
     }
 }
 
-pub(super) fn tokens(path: &str, text: &str) -> SemanticTokens {
-    let (_, names) = crate::script::highlight_text(path, text);
+pub(super) fn tokens(
+    path: &str,
+    text: &str,
+    opened: &crate::script::OpenSources<'_>,
+) -> SemanticTokens {
+    let (_, names) = crate::script::highlight_text(path, text, opened);
     let mut previous = Position::default();
     let mut remaining = text;
     let mut consumed = 0;

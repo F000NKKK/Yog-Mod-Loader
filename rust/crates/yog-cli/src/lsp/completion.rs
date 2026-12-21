@@ -1,14 +1,23 @@
 //! Typed analyzer completions translated into ordinary LSP text edits.
 
-use lsp_types::{CompletionItem, CompletionItemKind, CompletionTextEdit, Position, TextEdit, Url};
+use lsp_types::{
+    CompletionItem, CompletionItemKind, CompletionItemLabelDetails, CompletionTextEdit,
+    Documentation, MarkupContent, MarkupKind, Position, TextEdit, Url,
+};
 use yog_script_analyze::SemanticKind;
 
 use super::document;
 
-pub(super) fn items(uri: &Url, text: &str, position: Position) -> Option<Vec<CompletionItem>> {
+pub(super) fn items(
+    uri: &Url,
+    text: &str,
+    position: Position,
+    label_details: bool,
+    opened: &crate::script::OpenSources<'_>,
+) -> Option<Vec<CompletionItem>> {
     let path = uri.to_file_path().ok()?;
     let offset = document::offset(text, position)?;
-    let result = crate::script::complete(path.to_str()?, text, offset)?;
+    let result = crate::script::complete(path.to_str()?, text, offset, opened)?;
     let range = document::range(text, result.range.start, result.range.end)?;
     Some(
         result
@@ -22,6 +31,21 @@ pub(super) fn items(uri: &Url, text: &str, position: Position) -> Option<Vec<Com
                     range,
                     name.spelling.clone(),
                 ))),
+                detail: name.detail,
+                documentation: name.documentation.map(|value| {
+                    Documentation::MarkupContent(MarkupContent {
+                        kind: MarkupKind::Markdown,
+                        value,
+                    })
+                }),
+                label_details: if label_details {
+                    name.label_suffix.map(|detail| CompletionItemLabelDetails {
+                        detail: Some(detail),
+                        description: None,
+                    })
+                } else {
+                    None
+                },
                 label: name.spelling,
                 ..CompletionItem::default()
             })

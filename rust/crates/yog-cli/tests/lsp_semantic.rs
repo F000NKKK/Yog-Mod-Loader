@@ -268,3 +268,239 @@ fn decode_marks(
         })
         .collect()
 }
+
+#[test]
+fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagnostics() {
+    let dir = std::env::temp_dir().join(format!("yog-overlay-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("yog.toml"), "").unwrap();
+    let library_path = dir.join("src/Reader.ys");
+    std::fs::write(
+        &library_path,
+        "namespace Example; public class Reader { public static i32 Old() => 0; }",
+    )
+    .unwrap();
+    let library = Url::from_file_path(&library_path).unwrap();
+    let caller = Url::from_file_path(dir.join("src/Caller.ys")).unwrap();
+    let source = "namespace Example; public class Reader {\n    /// First **overload**.\n    public static i32 Read(i32 value) => value;\n    /// Second overload.\n    public static i32 Read(i32 a, i32 b) => a+b;\n}";
+    let call = "using Example; i32 Use() => Reader.Read(3);";
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"textDocument":{"completion":{"completionItem":{"labelDetailsSupport":true}}},"workspace":{"semanticTokens":{"refreshSupport":true}}}}})).unwrap();
+    let caps = reply(&mut output);
+    assert_eq!(
+        caps["result"]["capabilities"]["completionProvider"]["completionItem"]["labelDetailsSupport"],
+        true
+    );
+    let send = |input: &mut _, method: &str, params: Value| {
+        write_frame(
+            input,
+            &json!({"jsonrpc":"2.0","method":method,"params":params}),
+        )
+        .unwrap();
+    };
+    send(
+        &mut input,
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":caller,"languageId":"yog-script","version":1,"text":call}}),
+    );
+    let before = read_frame(&mut output).unwrap().unwrap();
+    assert!(
+        !before["params"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    send(
+        &mut input,
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":library,"languageId":"yog-script","version":1,"text":source}}),
+    );
+    let a = read_frame(&mut output).unwrap().unwrap();
+    let b = read_frame(&mut output).unwrap().unwrap();
+    let diag = [&a, &b]
+        .into_iter()
+        .find(|msg| msg["params"]["uri"] == json!(caller))
+        .unwrap();
+    assert_eq!(diag["params"]["diagnostics"], json!([]));
+    let refresh = read_frame(&mut output).unwrap().unwrap();
+    assert_eq!(refresh["method"], "workspace/semanticTokens/refresh");
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":refresh["id"],"result":null}),
+    )
+    .unwrap();
+    let ask = |input: &mut _, output: &mut _, id: i32, method: &str, character: usize| {
+        write_frame(input, &json!({"jsonrpc":"2.0","id":id,"method":method,"params":{"textDocument":{"uri":caller},"position":{"line":0,"character":character}}})).unwrap();
+        let response = reply(output);
+        assert_eq!(response["id"], id);
+        response["result"].clone()
+    };
+    let pos = call.find(".Read").unwrap() + 1;
+    let completions = ask(
+        &mut input,
+        &mut output,
+        2,
+        "textDocument/completion",
+        pos + 2,
+    );
+    let reads: Vec<_> = completions
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["label"] == "Read")
+        .collect();
+    assert_eq!(reads.len(), 2, "{completions:#}");
+    assert!(
+        reads
+            .iter()
+            .any(|n| n["detail"] == "public static i32 Read(i32 value)"
+                && n["documentation"]["value"] == "First **overload**."
+                && n["labelDetails"]["detail"] == "(i32 value)")
+    );
+    assert!(
+        reads
+            .iter()
+            .any(|n| n["detail"] == "public static i32 Read(i32 a, i32 b)"
+                && n["documentation"]["value"] == "Second overload.")
+    );
+    let hover = ask(&mut input, &mut output, 3, "textDocument/hover", pos);
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("First **overload**.")
+    );
+    let definition = ask(&mut input, &mut output, 4, "textDocument/definition", pos);
+    assert_eq!(definition["uri"], json!(library));
+    assert_eq!(
+        definition["range"],
+        json!({"start":{"line":2,"character":22},"end":{"line":2,"character":26}})
+    );
+    let signatures = ask(
+        &mut input,
+        &mut output,
+        5,
+        "textDocument/signatureHelp",
+        pos + 5,
+    );
+    assert_eq!(signatures["signatures"].as_array().unwrap().len(), 2);
+    let result = ask(
+        &mut input,
+        &mut output,
+        6,
+        "textDocument/semanticTokens/full",
+        pos,
+    );
+    let tokens: SemanticTokens = serde_json::from_value(result).unwrap();
+    let marks = decode_marks(
+        call,
+        &tokens,
+        caps["result"]["capabilities"]["semanticTokensProvider"]["legend"]["tokenTypes"]
+            .as_array()
+            .unwrap(),
+    );
+    assert!(marks.contains(&(0, "Read".into(), "method".into())));
+    send(
+        &mut input,
+        "textDocument/didChange",
+        json!({"textDocument":{"uri":library,"version":2},"contentChanges":[{"text":"namespace Example; public class Reader {}"}]}),
+    );
+    let changed = read_frame(&mut output).unwrap().unwrap();
+    assert_eq!(changed["params"]["uri"], json!(caller));
+    assert!(
+        !changed["params"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        read_frame(&mut output).unwrap().unwrap()["params"]["version"],
+        2
+    );
+    let refresh = read_frame(&mut output).unwrap().unwrap();
+    assert_eq!(refresh["method"], "workspace/semanticTokens/refresh");
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":refresh["id"],"result":null}),
+    )
+    .unwrap();
+    // Old document changes must not revert the newer analysis.
+    send(
+        &mut input,
+        "textDocument/didChange",
+        json!({"textDocument":{"uri":library,"version":1},"contentChanges":[{"text":source}]}),
+    );
+    let stale = ask(
+        &mut input,
+        &mut output,
+        8,
+        "textDocument/completion",
+        pos + 2,
+    );
+    assert!(
+        !stale
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["label"] == "Read")
+    );
+    send(
+        &mut input,
+        "textDocument/didChange",
+        json!({"textDocument":{"uri":library,"version":3},"contentChanges":[{"text":source}]}),
+    );
+    let restored = read_frame(&mut output).unwrap().unwrap();
+    assert_eq!(restored["params"]["uri"], json!(caller));
+    assert_eq!(restored["params"]["diagnostics"], json!([]));
+    assert_eq!(
+        read_frame(&mut output).unwrap().unwrap()["params"]["version"],
+        3
+    );
+    let refresh = read_frame(&mut output).unwrap().unwrap();
+    assert_eq!(refresh["method"], "workspace/semanticTokens/refresh");
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":refresh["id"],"result":null}),
+    )
+    .unwrap();
+    send(
+        &mut input,
+        "textDocument/didClose",
+        json!({"textDocument":{"uri":library}}),
+    );
+    let closed = read_frame(&mut output).unwrap().unwrap();
+    assert_eq!(closed["params"]["uri"], json!(caller));
+    assert!(
+        !closed["params"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        read_frame(&mut output).unwrap().unwrap()["params"]["uri"],
+        json!(library)
+    );
+    let refresh = read_frame(&mut output).unwrap().unwrap();
+    assert_eq!(refresh["method"], "workspace/semanticTokens/refresh");
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":refresh["id"],"result":null}),
+    )
+    .unwrap();
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":7,"method":"shutdown"}),
+    )
+    .unwrap();
+    assert_eq!(reply(&mut output)["id"], 7);
+    send(&mut input, "exit", Value::Null);
+    assert!(process.wait().unwrap().success());
+    std::fs::remove_dir_all(dir).unwrap();
+}

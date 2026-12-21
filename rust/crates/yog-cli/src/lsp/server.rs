@@ -1,6 +1,6 @@
 //! A single stdio client owns a session and its unsaved file contents.
 
-use std::{collections::HashMap, io};
+use std::{collections::HashMap, io, path::PathBuf};
 
 use lsp_types::{
     CompletionParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
@@ -13,55 +13,110 @@ use substrate_framing::{read_frame, write_frame};
 
 use super::{completion, diagnostics, document, semantic, signature};
 
+struct OpenDocument {
+    text: String,
+    version: i32,
+}
 #[derive(Default)]
 struct Session {
-    documents: HashMap<Url, String>,
+    documents: HashMap<Url, OpenDocument>,
     initialized: bool,
     shutdown: bool,
     signature_label_offsets: bool,
+    completion_label_details: bool,
+    semantic_refresh: bool,
+    refresh_id: u64,
 }
 
 impl Session {
-    fn notify(&mut self, method: &str, params: Value) -> Option<PublishDiagnosticsParams> {
+    fn opened_sources(&self) -> Vec<(PathBuf, &str)> {
+        let mut sources: Vec<_> = self
+            .documents
+            .iter()
+            .filter_map(|(uri, doc)| Some((uri.to_file_path().ok()?, doc.text.as_str())))
+            .collect();
+        sources.sort_by(|(a, _), (b, _)| a.cmp(b));
+        sources
+    }
+
+    fn diagnostics_for(&self, changed: &Url) -> Vec<PublishDiagnosticsParams> {
+        let path = changed.to_file_path().ok();
+        let root = path.as_deref().and_then(crate::script::mod_root);
+        let opened = self.opened_sources();
+        let project = root.map(|root| crate::script::ScriptProject::with_opened(root, &opened));
+        let mut documents: Vec<_> = self
+            .documents
+            .iter()
+            .filter(|(uri, _)| {
+                *uri == changed
+                    || root.is_some_and(|root| {
+                        uri.to_file_path()
+                            .ok()
+                            .as_deref()
+                            .and_then(crate::script::mod_root)
+                            == Some(root)
+                    })
+            })
+            .collect();
+        documents.sort_by(|(a, _), (b, _)| a.as_str().cmp(b.as_str()));
+        documents
+            .into_iter()
+            .filter_map(|(uri, doc)| {
+                diagnostics::analyze(uri, &doc.text, doc.version, project.as_ref())
+            })
+            .collect()
+    }
+
+    fn notify(&mut self, method: &str, params: Value) -> Option<Vec<PublishDiagnosticsParams>> {
         if !self.initialized || self.shutdown {
             return None;
         }
-        match method {
+        let (changed, closed) = match method {
             "textDocument/didOpen" => {
                 let DidOpenTextDocumentParams { text_document } = decode(params).ok()?;
-                let result = diagnostics::analyze(
-                    &text_document.uri,
-                    &text_document.text,
-                    text_document.version,
+                let uri = text_document.uri;
+                self.documents.insert(
+                    uri.clone(),
+                    OpenDocument {
+                        text: text_document.text,
+                        version: text_document.version,
+                    },
                 );
-                self.documents.insert(text_document.uri, text_document.text);
-                result
+                (uri, false)
             }
             "textDocument/didChange" => {
                 let mut change = decode::<DidChangeTextDocumentParams>(params).ok()?;
                 let current = self.documents.get_mut(&change.text_document.uri)?;
                 let last = change.content_changes.pop()?;
-                if last.range.is_some() {
+                if last.range.is_some() || change.text_document.version <= current.version {
                     return None;
                 }
-                *current = last.text;
-                diagnostics::analyze(
-                    &change.text_document.uri,
-                    current,
-                    change.text_document.version,
-                )
+                current.text = last.text;
+                current.version = change.text_document.version;
+                (change.text_document.uri, false)
             }
             "textDocument/didClose" => {
                 let DidCloseTextDocumentParams { text_document } = decode(params).ok()?;
                 self.documents.remove(&text_document.uri)?;
-                Some(PublishDiagnosticsParams::new(
-                    text_document.uri,
-                    vec![],
-                    None,
-                ))
+                (text_document.uri, true)
             }
-            _ => None,
+            _ => return None,
+        };
+        let mut result = self.diagnostics_for(&changed);
+        if closed {
+            result.push(PublishDiagnosticsParams::new(changed, vec![], None));
         }
+        Some(result)
+    }
+
+    fn semantic_refresh_request(&mut self, affected: usize) -> Option<Value> {
+        if !self.semantic_refresh || affected < 2 {
+            return None;
+        }
+        self.refresh_id += 1;
+        Some(
+            json!({"jsonrpc":"2.0","id":format!("yog-semantic-refresh-{}",self.refresh_id),"method":"workspace/semanticTokens/refresh"}),
+        )
     }
 
     fn request(&mut self, method: &str, params: Value) -> Result<Value, (i32, String)> {
@@ -70,13 +125,21 @@ impl Session {
             self.signature_label_offsets = params.pointer(
                 "/capabilities/textDocument/signatureHelp/signatureInformation/parameterInformation/labelOffsetSupport",
             ).and_then(Value::as_bool).unwrap_or(false);
+            self.completion_label_details = params
+                .pointer("/capabilities/textDocument/completion/completionItem/labelDetailsSupport")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            self.semantic_refresh = params
+                .pointer("/capabilities/workspace/semanticTokens/refreshSupport")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             return Ok(json!({ "capabilities": {
                 "positionEncoding": "utf-16",
                 "textDocumentSync": { "openClose": true, "change": 1 },
                 "hoverProvider": true,
                 "definitionProvider": true,
                 "signatureHelpProvider": {"triggerCharacters":["(", ","], "retriggerCharacters":[")"]},
-                "completionProvider": {"triggerCharacters":["."]},
+                "completionProvider": {"triggerCharacters":["."],"completionItem":{"labelDetailsSupport":true}},
                 "semanticTokensProvider": {
                     "legend": {"tokenTypes": semantic::LEGEND, "tokenModifiers": semantic::MODIFIERS},
                     "full": true
@@ -89,6 +152,7 @@ impl Session {
         if self.shutdown || method == "initialize" {
             return Err((-32600, "Invalid request in this session state".into()));
         }
+        let opened = self.opened_sources();
         match method {
             "shutdown" => {
                 self.shutdown = true;
@@ -97,37 +161,49 @@ impl Session {
             "textDocument/completion" => {
                 let request = decode::<CompletionParams>(params)?.text_document_position;
                 let uri = request.text_document.uri;
-                Ok(json!(self.documents.get(&uri).and_then(|text| {
-                    completion::items(&uri, text, request.position)
+                Ok(json!(self.documents.get(&uri).and_then(|doc| {
+                    completion::items(
+                        &uri,
+                        &doc.text,
+                        request.position,
+                        self.completion_label_details,
+                        &opened,
+                    )
                 })))
             }
             "textDocument/signatureHelp" => {
                 let request = decode::<SignatureHelpParams>(params)?.text_document_position_params;
                 let uri = request.text_document.uri;
-                Ok(json!(self.documents.get(&uri).and_then(|text| {
-                    signature::help(&uri, text, request.position, self.signature_label_offsets)
+                Ok(json!(self.documents.get(&uri).and_then(|doc| {
+                    signature::help(
+                        &uri,
+                        &doc.text,
+                        request.position,
+                        self.signature_label_offsets,
+                        &opened,
+                    )
                 })))
             }
             "textDocument/hover" => {
                 let request = decode::<HoverParams>(params)?.text_document_position_params;
                 let uri = request.text_document.uri;
-                Ok(json!(self.documents.get(&uri).and_then(|text| {
-                    document::hover(&uri, text, request.position)
+                Ok(json!(self.documents.get(&uri).and_then(|doc| {
+                    document::hover(&uri, &doc.text, request.position, &opened)
                 })))
             }
             "textDocument/definition" => {
                 let request = decode::<GotoDefinitionParams>(params)?.text_document_position_params;
                 let uri = request.text_document.uri;
-                Ok(json!(self.documents.get(&uri).and_then(|text| {
-                    document::definition(&uri, text, request.position)
+                Ok(json!(self.documents.get(&uri).and_then(|doc| {
+                    document::definition(&uri, &doc.text, request.position, &opened)
                 })))
             }
             "textDocument/semanticTokens/full" => {
                 let request = decode::<SemanticTokensParams>(params)?;
                 let uri = request.text_document.uri;
-                let tokens = self.documents.get(&uri).and_then(|text| {
+                let tokens = self.documents.get(&uri).and_then(|doc| {
                     let path = uri.to_file_path().ok()?;
-                    Some(semantic::tokens(path.to_str()?, text))
+                    Some(semantic::tokens(path.to_str()?, &doc.text, &opened))
                 });
                 Ok(json!(tokens))
             }
@@ -153,7 +229,9 @@ fn serve(mut input: impl io::BufRead, mut output: impl io::Write) -> io::Result<
     let mut session = Session::default();
     while let Some(mut message) = read_frame(&mut input)? {
         let params = message["params"].take();
-        let method = message["method"].as_str().unwrap_or_default();
+        let Some(method) = message["method"].as_str() else {
+            continue;
+        };
         if let Some(id) = message.get("id") {
             let response = match session.request(method, params) {
                 Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
@@ -169,12 +247,18 @@ fn serve(mut input: impl io::BufRead, mut output: impl io::Write) -> io::Result<
                 Err(io::Error::other("LSP exit before shutdown"))
             };
         } else if let Some(params) = session.notify(method, params) {
-            write_frame(
-                &mut output,
-                &json!({
-                    "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": params
-                }),
-            )?;
+            let affected = params.len();
+            for params in params {
+                write_frame(
+                    &mut output,
+                    &json!({
+                        "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": params
+                    }),
+                )?;
+            }
+            if let Some(refresh) = session.semantic_refresh_request(affected) {
+                write_frame(&mut output, &refresh)?;
+            }
         }
     }
     Ok(())

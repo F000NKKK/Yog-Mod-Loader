@@ -5,9 +5,14 @@ use lsp_types::{
 };
 use yog_data::Severity;
 
-pub(super) fn analyze(uri: &Url, text: &str, version: i32) -> Option<PublishDiagnosticsParams> {
+pub(super) fn analyze(
+    uri: &Url,
+    text: &str,
+    version: i32,
+    project: Option<&crate::script::ScriptProject>,
+) -> Option<PublishDiagnosticsParams> {
     let source = uri.to_file_path().ok()?;
-    let (problems, _) = crate::script::highlight_text(source.to_str()?, text);
+    let problems = crate::script::diagnostic_text(source.to_str()?, text, project);
     let diagnostics = problems
         .into_iter()
         .filter_map(|problem| convert(text, problem))
