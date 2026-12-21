@@ -61,7 +61,26 @@ impl Checker<'_, '_, '_> {
         match self.variant_ctor(of, &name.text) {
             Callee::Unknown if instance => self.extension_or_unknown(on.non_null(), name),
             Callee::Unknown => {
-                self.unknown_member(on.non_null(), &name.text, name.span);
+                // A fieldless enum case is a known value, not a callable.
+                // Keep its semantic identity even when used incorrectly.
+                if self
+                    .own
+                    .named(of)
+                    .is_some_and(|(_, own)| own.cases.contains(&name.text))
+                {
+                    self.types
+                        .mark(name.span, crate::SemanticKind::EnumVariant, &name.text);
+                    self.report.error(
+                        yog_ids::script_problem::TYPE_MISMATCH,
+                        name.span,
+                        format!(
+                            "`{of}.{}` is an enum value; use it without parentheses",
+                            name.text
+                        ),
+                    );
+                } else {
+                    self.unknown_member(on.non_null(), &name.text, name.span);
+                }
                 Callee::Unknown
             }
             made => {

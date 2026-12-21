@@ -451,17 +451,69 @@ fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagn
             .iter()
             .any(|n| n["label"] == "Read")
     );
+    // A formerly callable member is now a fieldless enum value. Keep its
+    // semantic role and report the invalid call on the unchanged caller.
     send(
         &mut input,
         "textDocument/didChange",
-        json!({"textDocument":{"uri":library,"version":3},"contentChanges":[{"text":source}]}),
+        json!({"textDocument":{"uri":library,"version":3},"contentChanges":[{"text":"namespace Example; public enum Reader { Read, Other }"}]}),
+    );
+    let invalid = read_frame(&mut output).unwrap().unwrap();
+    assert_eq!(invalid["params"]["uri"], json!(caller));
+    assert_eq!(invalid["params"]["version"], 1);
+    let diagnostics = invalid["params"]["diagnostics"].as_array().unwrap();
+    let error = diagnostics
+        .iter()
+        .find(|d| {
+            d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("without parentheses"))
+        })
+        .unwrap();
+    assert_eq!(error["severity"], 1);
+    assert_eq!(
+        error["range"],
+        json!({"start":{"line":0,"character":pos},"end":{"line":0,"character":pos+4}})
+    );
+    assert_eq!(
+        read_frame(&mut output).unwrap().unwrap()["params"]["version"],
+        3
+    );
+    let refresh = read_frame(&mut output).unwrap().unwrap();
+    assert_eq!(refresh["method"], "workspace/semanticTokens/refresh");
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":refresh["id"],"result":null}),
+    )
+    .unwrap();
+    let result = ask(
+        &mut input,
+        &mut output,
+        9,
+        "textDocument/semanticTokens/full",
+        pos,
+    );
+    let tokens: SemanticTokens = serde_json::from_value(result).unwrap();
+    let marks = decode_marks(
+        call,
+        &tokens,
+        caps["result"]["capabilities"]["semanticTokensProvider"]["legend"]["tokenTypes"]
+            .as_array()
+            .unwrap(),
+    );
+    assert!(marks.contains(&(0, "Reader".into(), "enum".into())));
+    assert!(marks.contains(&(0, "Read".into(), "enumMember".into())));
+    send(
+        &mut input,
+        "textDocument/didChange",
+        json!({"textDocument":{"uri":library,"version":4},"contentChanges":[{"text":source}]}),
     );
     let restored = read_frame(&mut output).unwrap().unwrap();
     assert_eq!(restored["params"]["uri"], json!(caller));
     assert_eq!(restored["params"]["diagnostics"], json!([]));
     assert_eq!(
         read_frame(&mut output).unwrap().unwrap()["params"]["version"],
-        3
+        4
     );
     let refresh = read_frame(&mut output).unwrap().unwrap();
     assert_eq!(refresh["method"], "workspace/semanticTokens/refresh");

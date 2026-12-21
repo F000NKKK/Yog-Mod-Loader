@@ -332,3 +332,18 @@ fn documentation_keeps_markdown_indentation_and_hard_breaks_with_crlf() {
         "Reads a value.  \n\n```ys\ni32 Sample() {\n\t    return Read(1);\n}\n```"
     );
 }
+
+#[test]
+fn invalid_fieldless_enum_call_still_resolves_the_variant() {
+    let source = "enum Reader { Read, Other } i32 Use() => Reader.Read(3);";
+    let at = source.find(".Read").unwrap() + 1;
+    let tokens = semantic_tokens("Invalid.ys", source, Env::default());
+    let token = tokens.iter().find(|t| t.span.start as usize == at).unwrap();
+    assert_eq!(token.kind, SemanticKind::EnumVariant);
+    let diagnostics = yog_script_analyze::check("Invalid.ys", source).problems;
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("without parentheses"))
+    );
+}
