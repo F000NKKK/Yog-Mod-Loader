@@ -476,6 +476,7 @@ crate with `yog publish exports`.
 | `yog new <name>` | Create a mod project |
 | `yog build [debug\|release] [--dev]` | Build for every platform, compile the scripts, and package `bin/<id>.yog` (`debug` keeps debug info for the debugger, `--dev` adds what hot reload checks) |
 | `yog check` | Generate `obj/`, check the Yog Script sources, and `cargo check` for this machine |
+| `yog prepare [--json]` | Prepare the IDE workspace and generated bindings without running Cargo; print the generated manifest path |
 | `yog run <loader> <mc> [--debug]` | Build, copy the `.yog` into that loader's dev game, and launch it. Targets come from the loader SDK and `~/.yog/local.toml`, never from the mod (`yog run --list`) |
 | `yog ui gen` | Generate `.g.rs` from `.yui` screens and components |
 | `yog res check` | Validate `.yres` files, regenerate accessors, list untranslated texts |

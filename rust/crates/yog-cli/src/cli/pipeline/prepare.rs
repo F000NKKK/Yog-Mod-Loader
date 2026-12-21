@@ -69,7 +69,7 @@ const CARGO_LOCK: &str = "Cargo.lock";
 
 /// The mod's `yog.toml` — never a `Cargo.toml` beside it — with
 /// `yog_api_path` made absolute (Cargo.toml lives one level deeper).
-fn read_meta(root: &Path) -> Result<YogToml, String> {
+pub(super) fn read_meta(root: &Path) -> Result<YogToml, String> {
     if root.join(CARGO_TOML).exists() {
         return Err("Cargo.toml found in mod root — this is forbidden. Use yog.toml only. Remove Cargo.toml and retry.".into());
     }
@@ -87,14 +87,9 @@ fn read_meta(root: &Path) -> Result<YogToml, String> {
 /// `obj/`: its `Cargo.toml`, the benches', the screens' code, the
 /// toolchain; the editor pointed at it.
 fn write_build_dir(root: &Path, meta: &YogToml) -> Result<PathBuf, String> {
-    let build_dir = root.join(yog_ids::project::OBJ);
-    std::fs::create_dir_all(&build_dir).map_err(|e| e.to_string())?;
     let benches = bench::discover(root).map_err(diagnostics::reported)?;
     bench::write_sources(root, &benches)?;
-    write_file(
-        &build_dir.join(CARGO_TOML),
-        generate_cargo_toml(meta, &benches, &script_lib::lib_path(root)).as_bytes(),
-    )?;
+    let build_dir = write_cargo_graph(root, meta, &benches)?;
     let yui::Generated { screens, warnings } =
         yui::generate_all(root).map_err(diagnostics::reported)?;
     warn_all(&warnings);
@@ -105,21 +100,36 @@ fn write_build_dir(root: &Path, meta: &YogToml) -> Result<PathBuf, String> {
         );
     }
     configure_editor(root).map_err(|e| format!("configuring .vscode/settings.json: {e}"))?;
-    write_file(
-        &build_dir.join("rust-toolchain.toml"),
-        generate_rust_toolchain().as_bytes(),
-    )?;
+    Ok(build_dir)
+}
+
+/// The generated Cargo graph is independent of build validation and lock
+/// settlement. Both build and IDE preparation use identical manifest codegen.
+pub(super) fn write_cargo_graph(
+    root: &Path,
+    meta: &YogToml,
+    benches: &[bench::BenchFile],
+) -> Result<PathBuf, String> {
+    let build_dir = root.join(yog_ids::project::OBJ);
+    std::fs::create_dir_all(&build_dir).map_err(|e| e.to_string())?;
+    for (name, text) in [
+        (
+            CARGO_TOML,
+            generate_cargo_toml(meta, benches, &script_lib::lib_path(root)),
+        ),
+        ("rust-toolchain.toml", generate_rust_toolchain()),
+    ] {
+        let path = build_dir.join(name);
+        yog_codegen::write_if_changed(&path, text)
+            .map_err(|e| format!("writing {}: {e}", path.display()))?;
+    }
     Ok(build_dir)
 }
 
 /// The lock cargo builds with: `yog.lock` restored, old loader crates
 /// moved up, settled as cargo will build it — one version of each loader crate.
 fn settle_lock(root: &Path, build_dir: &Path) -> Result<(), String> {
-    let yog_lock = root.join(yog_ids::file::LOCK);
-    let cargo_lock = build_dir.join(CARGO_LOCK);
-    if yog_lock.exists() && !cargo_lock.exists() {
-        std::fs::copy(&yog_lock, &cargo_lock).map_err(|e| e.to_string())?;
-    }
+    let cargo_lock = restore_lock(root, build_dir)?;
     update_old_deps(build_dir, &cargo_lock);
     // The lock as cargo will build with it: made, or — a dependency the
     // manifest changed (yog-api pinned up, a patch) — moved, what's left
@@ -142,6 +152,18 @@ fn settle_lock(root: &Path, build_dir: &Path) -> Result<(), String> {
         );
     }
     one_loader_version(&cargo_lock)
+}
+
+/// Seed the generated lock from the source lock, without running Cargo or
+/// changing the source lock. An already generated lock is left alone.
+pub(super) fn restore_lock(root: &Path, build_dir: &Path) -> Result<PathBuf, String> {
+    let yog_lock = root.join(yog_ids::file::LOCK);
+    let cargo_lock = build_dir.join(CARGO_LOCK);
+    if yog_lock.exists() && !cargo_lock.exists() {
+        std::fs::copy(&yog_lock, &cargo_lock)
+            .map_err(|e| format!("copying {}: {e}", yog_lock.display()))?;
+    }
+    Ok(cargo_lock)
 }
 
 /// The oldest versions of the loader crates this yog's generated code and

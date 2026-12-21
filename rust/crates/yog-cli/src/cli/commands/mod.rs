@@ -16,6 +16,7 @@ mod import;
 mod lsp;
 mod mappings;
 mod new;
+mod prepare;
 mod publish;
 mod remove;
 mod res;
@@ -43,6 +44,7 @@ macro_rules! commands {
 commands!(
     build,
     check,
+    prepare,
     schema,
     bench,
     serve,

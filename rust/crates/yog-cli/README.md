@@ -10,6 +10,8 @@ The command-line tool that scaffolds, checks, builds and packages mods. Its libr
 
 Requires Rust 1.100.0.
 
+`yog prepare` generates `obj/Cargo.toml`, the toolchain and Rust bindings for an IDE, without running Cargo, updating the dependency lock, editing VS Code settings or validating Yog Script. Resource/content/screen generation is best-effort while editing; `yog check` and `yog build` still reject errors. Its stdout is the absolute manifest path; with `--json` it is an object containing `manifestPath`. Use that path when configuring the Rust language server's linked projects. Dependency resolution remains the language server's responsibility, so required crate sources must be available to it.
+
 ## Installation
 
 ```sh

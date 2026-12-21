@@ -140,6 +140,27 @@ impl YogToml {
         format!("yog-api = {:?}", version)
     }
 
+    /// Fix the implicit API version for IDE workspace generation without
+    /// consulting crates.io. An explicit dependency, environment override or
+    /// local API path retains the same priority as a normal build.
+    pub fn pin_api_for_editor(&mut self, root: &Path) {
+        if self.yog_api_path.is_some()
+            || self.yog_api_version.is_some()
+            || std::env::var(yog_ids::env::API_PATH).is_ok()
+            || std::env::var(yog_ids::env::API_VERSION).is_ok()
+        {
+            return;
+        }
+        let source = root.join(yog_ids::file::LOCK);
+        let generated = root.join(yog_ids::project::OBJ).join("Cargo.lock");
+        self.yog_api_version = Some(
+            [source, generated]
+                .iter()
+                .find_map(|path| locked_api_version(path))
+                .unwrap_or_else(|| FALLBACK_API_VERSION.to_owned()),
+        );
+    }
+
     /// yog-api's dependency line, with the features the manifest asks for.
     pub(crate) fn api_line(&self) -> String {
         let line = self.api_dep();
@@ -313,6 +334,23 @@ fn external(namespace: String, e: yog_formats::manifest::ExternalSection) -> Ext
     .filter(|(_, v)| !v.is_empty())
     .collect();
     External { namespace, ids }
+}
+
+/// The locked API version when precisely one package supplies it. Do not
+/// silently select one of several incompatible API copies.
+fn locked_api_version(path: &Path) -> Option<String> {
+    let source = std::fs::read_to_string(path).ok()?;
+    let lock = yog_data::toml::parse(&source).ok()?.value;
+    let packages = lock.get("package")?.as_list()?;
+    let mut versions = packages
+        .iter()
+        .filter(|package| package.get("name").and_then(Value::as_str) == Some(rust_crate::API))
+        .filter_map(|package| package.get("version")?.as_str());
+    let version = versions.next()?;
+    if versions.next().is_some() {
+        return None;
+    }
+    Some(format!("={version}"))
 }
 
 /// Fetch the latest non-yanked version of `yog-api` from crates.io.

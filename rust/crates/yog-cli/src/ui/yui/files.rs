@@ -115,6 +115,26 @@ pub struct Generated {
 /// `yog build`'s step: regenerates every `src/**/*.yui`'s `.g.rs` and drops
 /// generated files whose `.yui` is gone.
 pub fn generate_all(root: &Path) -> Result<Generated, Diagnostic> {
+    generate_project(root, FailureMode::Strict)
+}
+
+/// Editor generation is best-effort: a malformed screen does not prevent
+/// other bindings from being written. Do not remove prior outputs while any
+/// screen has errors; the normal build still rejects every invalid screen.
+pub fn generate_editor(root: &Path) -> Vec<Diagnostic> {
+    match generate_project(root, FailureMode::Editor) {
+        Ok(generated) => generated.warnings,
+        Err(error) => vec![error],
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FailureMode {
+    Strict,
+    Editor,
+}
+
+fn generate_project(root: &Path, mode: FailureMode) -> Result<Generated, Diagnostic> {
     let files = find_yui_files(&root.join(yog_ids::project::SRC));
     let mut wanted = Vec::new();
     let mut warnings = Vec::new();
@@ -123,17 +143,36 @@ pub fn generate_all(root: &Path) -> Result<Generated, Diagnostic> {
         if is_book_page_file(file) {
             continue;
         }
-        let (out, w) = generate_file(root, file)?;
-        wanted.push(out);
-        warnings.extend(w);
+        match generate_file(root, file) {
+            Ok((out, found)) => {
+                wanted.push(out);
+                warnings.extend(found);
+            }
+            Err(error) if mode == FailureMode::Editor => warnings.push(error),
+            Err(error) => return Err(error),
+        }
     }
     // Components without a code-behind, for `ui_components!()`.
-    let (index, warning) = crate::ui::component::write_index(root)?;
-    wanted.push(index);
-    warnings.extend(
-        warning
-            .map(|w| Diagnostic::warning(yog_data::Atom::new(yog_ids::build_problem::SCREEN), w)),
-    );
+    match crate::ui::component::write_index(root) {
+        Ok((index, warning)) => {
+            wanted.push(index);
+            warnings.extend(warning.map(|w| {
+                Diagnostic::warning(yog_data::Atom::new(yog_ids::build_problem::SCREEN), w)
+            }));
+        }
+        Err(error) if mode == FailureMode::Editor => warnings.push(error),
+        Err(error) => return Err(error),
+    }
+    if !warnings.iter().any(Diagnostic::is_error) {
+        prune_stale(root, &wanted);
+    }
+    Ok(Generated {
+        screens: files.len(),
+        warnings,
+    })
+}
+
+fn prune_stale(root: &Path, wanted: &[PathBuf]) {
     // `.yres` accessors live there too (`crate::yres` cleans those up).
     let res_index = root.join(crate::yres::GENERATED_FILE);
     let res_dir = root.join(crate::yres::GENERATED_DIR);
@@ -155,8 +194,4 @@ pub fn generate_all(root: &Path) -> Result<Generated, Diagnostic> {
             crate::files::remove(&stale);
         }
     }
-    Ok(Generated {
-        screens: files.len(),
-        warnings,
-    })
 }

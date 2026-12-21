@@ -332,6 +332,7 @@ let reached = broadcast(
 | yog new | 创建模组项目。 |
 | yog build | 构建 .yog。 |
 | yog check | 生成 obj/，检查脚本并运行本机 Cargo 检查。 |
+| yog prepare [--json] | 为 IDE 生成工作区和绑定，不运行 Cargo，输出生成的清单路径。 |
 | yog run &lt;loader&gt; &lt;mc&gt; | 构建、复制并启动开发实例；yog run --list 查看目标。 |
 | yog ui gen / res check / content check | 生成界面、资源访问器及内容代码。 |
 | yog import resourcepack / bbmodel | 导入资源包和 Blockbench 文件。 |

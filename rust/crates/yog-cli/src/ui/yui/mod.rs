@@ -31,7 +31,7 @@ mod values;
 mod widget;
 
 pub(crate) use files::include_name;
-pub use files::{GENERATED_DIR, Generated, generate_all};
+pub use files::{GENERATED_DIR, Generated, generate_all, generate_editor};
 pub use files::{find_yui_files, generate_file, project_root};
 pub use screen::generate_for;
 pub(crate) use screen::generate_with;

@@ -2,6 +2,7 @@
 //! compiled, its assets gathered, the `.yog` packaged.
 
 pub(crate) mod cargo_out;
+pub(crate) mod ide;
 mod pictures;
 pub(crate) mod prepare;
 mod prune;
