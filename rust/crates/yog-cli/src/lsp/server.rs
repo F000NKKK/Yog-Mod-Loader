@@ -5,14 +5,14 @@ use std::{collections::HashMap, io, path::PathBuf};
 use lsp_types::{
     CodeLensParams, CompletionParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, DocumentHighlightParams, DocumentSymbolParams, GotoDefinitionParams,
-    HoverParams, InlayHintParams, PublishDiagnosticsParams, ReferenceParams, SemanticTokensParams,
-    SignatureHelpParams, Uri,
+    HoverParams, InlayHintParams, PublishDiagnosticsParams, ReferenceParams, RenameParams,
+    SemanticTokensParams, SignatureHelpParams, TextDocumentPositionParams, Uri,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use substrate_framing::{read_frame, write_frame};
 
-use super::{completion, diagnostics, document, inlay, outline, semantic, signature};
+use super::{completion, diagnostics, document, inlay, outline, rename, semantic, signature};
 
 struct OpenDocument {
     text: String,
@@ -26,6 +26,7 @@ struct Session {
     signature_label_offsets: bool,
     completion_label_details: bool,
     hierarchical_symbols: bool,
+    versioned_edits: bool,
     semantic_refresh: bool,
     inlay_refresh: bool,
     code_lens_refresh: bool,
@@ -146,6 +147,10 @@ impl Session {
                 )
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            self.versioned_edits = params
+                .pointer("/capabilities/workspace/workspaceEdit/documentChanges")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             self.semantic_refresh = params
                 .pointer("/capabilities/workspace/semanticTokens/refreshSupport")
                 .and_then(Value::as_bool)
@@ -166,6 +171,7 @@ impl Session {
                 "documentSymbolProvider": true,
                 "documentHighlightProvider": true,
                 "referencesProvider": true,
+                "renameProvider": {"prepareProvider": true},
                 "codeLensProvider": {"resolveProvider": false},
                 "inlayHintProvider": {"resolveProvider": false},
                 "signatureHelpProvider": {"triggerCharacters":["(", ","], "retriggerCharacters":[")"]},
@@ -262,6 +268,30 @@ impl Session {
                         &opened,
                     )
                 })))
+            }
+            "textDocument/prepareRename" => {
+                let request = decode::<TextDocumentPositionParams>(params)?;
+                let uri = request.text_document.uri;
+                Ok(self
+                    .documents
+                    .get(&uri)
+                    .and_then(|doc| rename::prepare(&uri, &doc.text, request.position, &opened))
+                    .unwrap_or(Value::Null))
+            }
+            "textDocument/rename" => {
+                let request = decode::<RenameParams>(params)?;
+                let position = request.text_document_position;
+                let uri = position.text_document.uri;
+                let doc = self.documents.get(&uri).ok_or_else(rename::unsupported)?;
+                rename::edit(
+                    &uri,
+                    &doc.text,
+                    doc.version,
+                    position.position,
+                    &request.new_name,
+                    &opened,
+                    self.versioned_edits,
+                )
             }
             "textDocument/documentHighlight" => {
                 let request =

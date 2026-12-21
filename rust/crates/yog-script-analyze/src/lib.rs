@@ -53,6 +53,9 @@ pub use inlay::{
     InferredTypeHint, InlayHints, ParameterNameHint, inferred_type_hints, inlay_hints,
 };
 
+mod rename;
+pub use rename::{RenameError, prepare_local_rename, rename_local};
+
 mod outline;
 pub use outline::{OutlineKind, OutlineSymbol, document_outline};
 

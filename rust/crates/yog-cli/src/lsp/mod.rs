@@ -5,6 +5,7 @@ mod diagnostics;
 mod document;
 mod inlay;
 mod outline;
+mod rename;
 mod semantic;
 mod server;
 mod signature;

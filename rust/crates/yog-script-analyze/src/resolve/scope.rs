@@ -69,6 +69,8 @@ pub struct Def {
 pub struct Symbols {
     pub defs: Vec<Def>,
     pub refs: Vec<(Span, usize)>,
+    /// Bindings introduced by statements, not properties or callable parameters.
+    pub(crate) local_bindings: std::collections::HashSet<usize>,
     /// Real AST name nodes in syntactic types, excluding cloned foreign signatures.
     pub(crate) written_types: Option<std::collections::HashSet<usize>>,
 }
@@ -182,6 +184,11 @@ impl Resolver<'_, '_> {
         let id = self.symbols.defs.len();
         if let Some(scope) = self.scopes.last_mut() {
             scope.names.insert(name.text.clone(), id);
+            if self.symbols.written_types.is_some()
+                && matches!(kind, DefKind::Variable | DefKind::ReadOnly)
+            {
+                self.symbols.local_bindings.insert(id);
+            }
             self.symbols.defs.push(Def {
                 name: name.text.clone(),
                 span: name.span,

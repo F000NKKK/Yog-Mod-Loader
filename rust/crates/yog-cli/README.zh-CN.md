@@ -10,6 +10,8 @@ yog 命令创建项目、检查及构建 Rust/YS 模组、生成资源并打包 
 
 标准 `textDocument/documentSymbol` 请求返回当前打开文档的声明树，包括源代码中编写的宏。未支持层级符号的客户端会收到带容器名称的扁平列表。
 
+标准 LSP `textDocument/prepareRename` 和 `textDocument/rename` 支持已检查的 Yog Script 源码中的局部绑定。分析器在建议修改后重新检查绑定图，拒绝名称捕获、不明确的宏展开和无效标识符。命名参数、类型成员及 Nanite 补丁操作数暂不支持重命名。
+
 要求 Rust 1.100.0。
 
 `yog prepare` 为 IDE 生成 `obj/Cargo.toml`、工具链配置和 Rust 绑定，不运行 Cargo，不更新依赖锁文件，不修改 VS Code 设置，也不验证 Yog Script。编辑过程中，资源、内容和界面生成会尽量继续；`yog check` 与 `yog build` 仍会拒绝错误。标准输出为清单的绝对路径；带 `--json` 时输出含 `manifestPath` 字段的对象。配置 Rust 语言服务器的关联项目时请使用此路径。依赖解析由语言服务器负责，因此它必须能够访问所需 crate 的源码。

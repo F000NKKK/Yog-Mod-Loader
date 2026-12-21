@@ -10,6 +10,8 @@
 
 `document_outline` 返回源代码中的声明树（包括展开前的宏声明），保留嵌套符号及精确源范围，无需类型检查成功。
 
+标准 LSP `textDocument/prepareRename` 和 `textDocument/rename` 支持已检查的 Yog Script 源码中的局部绑定。分析器在建议修改后重新检查绑定图，拒绝名称捕获、不明确的宏展开和无效标识符。命名参数、类型成员及 Nanite 补丁操作数暂不支持重命名。
+
 要求 Rust 1.100.0。
 
 加载器与工具的内部组件。普通 Rust 模组使用 [yog-api](https://crates.io/crates/yog-api)。

@@ -10,6 +10,8 @@ The command-line tool that scaffolds, checks, builds and packages mods. Its libr
 
 The standard `textDocument/documentSymbol` request returns the current open document’s declaration tree, including authored macros. Clients without hierarchical symbol support receive flat symbols with container names.
 
+Standard LSP `textDocument/prepareRename` and `textDocument/rename` support authored local bindings in checked Yog Script. The analyzer rechecks the entire binding graph after the proposed edit, refusing captures, ambiguous expansions and invalid identifiers. Named callable parameters, members and Nanite patch operands are not yet refactorable.
+
 Requires Rust 1.100.0.
 
 `yog prepare` generates `obj/Cargo.toml`, the toolchain and Rust bindings for an IDE, without running Cargo, updating the dependency lock, editing VS Code settings or validating Yog Script. Resource/content/screen generation is best-effort while editing; `yog check` and `yog build` still reject errors. Its stdout is the absolute manifest path; with `--json` it is an object containing `manifestPath`. Use that path when configuring the Rust language server's linked projects. Dependency resolution remains the language server's responsibility, so required crate sources must be available to it.

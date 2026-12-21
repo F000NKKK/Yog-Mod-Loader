@@ -254,6 +254,26 @@ fn in_script_scope<T>(
     )
 }
 
+/// Run lexical refactoring with the same project context as diagnostics.
+pub(crate) fn with_refactor_env<T>(
+    path: &str,
+    opened: &OpenSources<'_>,
+    action: impl FnOnce(yog_script_analyze::Env<'_>) -> T,
+) -> T {
+    let source = Path::new(path);
+    let Some(root) = mod_root(source) else {
+        return action(yog_script_analyze::Env::default());
+    };
+    let project = ScriptProject::with_opened(root, opened);
+    let others = project.other_declarations(&crate::shown_path(root, source));
+    action(yog_script_analyze::Env {
+        files: Some(&project.files),
+        to_server: project.to_server,
+        others: &others,
+        ..Default::default()
+    })
+}
+
 /// The editor's unsaved .ys text and its siblings, in one analysis.
 pub(crate) fn highlight_text(path: &str, text: &str, opened: &OpenSources<'_>) -> Highlighted {
     let source = Path::new(path);
