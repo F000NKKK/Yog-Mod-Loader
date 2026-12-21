@@ -441,3 +441,33 @@ fn instance_rename_refuses_interface_dispatch() {
     assert_eq!(result["error"]["code"], -32803);
     client.close();
 }
+
+#[test]
+fn private_instance_rename_ignores_public_methods_and_rejects_collisions() {
+    let project = Project::new("private");
+    let source = "public class Reader { private i32 Read(i32 value) => value; public i32 Other(i32 value) => value; public i32 Use() => Read(value: 3); }";
+    let library = project.write("Reader.ys", source);
+    project.write("Different.ys", "public class Different { public i32 Read(i32 value) => value; public i32 Use() => Read(value: 4); }");
+    let mut client = Client::at_path(true, source, &library);
+    let cursor = u32::try_from(source.rfind("Read(").unwrap()).unwrap();
+    let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+    assert_eq!(prepare["result"]["placeholder"], "Read", "{prepare}");
+    let rejected = client.rename(0, cursor, "Other");
+    assert_eq!(rejected["error"]["code"], -32803);
+    let result = client.rename(0, cursor, "Measure");
+    let changes = result["result"]["documentChanges"]
+        .as_array()
+        .expect("private method edit");
+    assert_eq!(changes.len(), 1, "{result}");
+    assert_eq!(changes[0]["edits"].as_array().unwrap().len(), 2);
+    let position = u32::try_from(source.rfind("value:").unwrap()).unwrap();
+    let result = client.rename(0, position, "amount");
+    let changes = result["result"]["documentChanges"]
+        .as_array()
+        .expect("private parameter edit");
+    assert_eq!(changes.len(), 1, "{result}");
+    assert_eq!(changes[0]["edits"].as_array().unwrap().len(), 3);
+    let public = u32::try_from(source.find("Other(").unwrap()).unwrap();
+    assert!(client.request("textDocument/prepareRename", client.at(0, public))["result"].is_null());
+    client.close();
+}

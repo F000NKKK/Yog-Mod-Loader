@@ -147,24 +147,55 @@ fn edges(source: usize, tokens: &[SemanticToken], sources: &Sources) -> Vec<Edge
         .collect()
 }
 
-fn eligible_method(decls: &[Decl], span: Span, kind: SemanticKind, static_container: bool) -> bool {
+#[derive(Clone, Copy)]
+enum MethodScope {
+    Static,
+    PrivateInstance,
+    Ordinary,
+}
+
+impl MethodScope {
+    fn allows(self, decl: &Decl) -> bool {
+        decl.has(Modifier::Static)
+            || match self {
+                Self::Static => false,
+                Self::PrivateInstance => decl.has(Modifier::Private),
+                Self::Ordinary => true,
+            }
+    }
+
+    fn class(decl: &Decl, word: &str, header: &yog_script_analyze::ast::TypeHeader) -> Self {
+        if word != "class"
+            || decl.has(Modifier::Partial)
+            || !header.bases.is_empty()
+            || !decl.attributes.is_empty()
+        {
+            return Self::Static;
+        }
+        if decl.has(Modifier::Sealed) {
+            Self::Ordinary
+        } else {
+            // Explicitly private methods cannot participate in virtual or
+            // interface dispatch of valid programs.
+            Self::PrivateInstance
+        }
+    }
+}
+
+fn eligible_method(decls: &[Decl], span: Span, kind: SemanticKind, scope: MethodScope) -> bool {
     decls.iter().any(|decl| match &decl.kind {
         DeclKind::Namespace {
             body: Some(body), ..
-        } => eligible_method(body, span, kind, false),
+        } => eligible_method(body, span, kind, MethodScope::Ordinary),
         DeclKind::Type {
             word, header, body, ..
-        } => {
-            // A sealed class without explicit bases cannot implement a
-            // user-defined virtual/interface dispatch slot implicitly.
-            let closed = word.text == "class"
-                && decl.has(Modifier::Sealed)
-                && !decl.has(Modifier::Partial)
-                && header.bases.is_empty()
-                && decl.attributes.is_empty();
-            eligible_method(body, span, kind, !closed)
-        }
-        DeclKind::Mod { body, .. } => eligible_method(body, span, kind, true),
+        } => eligible_method(
+            body,
+            span,
+            kind,
+            MethodScope::class(decl, &word.text, header),
+        ),
+        DeclKind::Mod { body, .. } => eligible_method(body, span, kind, MethodScope::Static),
         DeclKind::Method(method) => {
             (match kind {
                 SemanticKind::Method => method.name.span == span,
@@ -174,7 +205,7 @@ fn eligible_method(decls: &[Decl], span: Span, kind: SemanticKind, static_contai
                 _ => false,
             }) && method.body.is_some()
                 && method.explicit.is_none()
-                && (!static_container || decl.has(Modifier::Static))
+                && scope.allows(decl)
                 && decl.attributes.is_empty()
                 && ![
                     Modifier::Extern,
@@ -215,7 +246,7 @@ fn candidate(
         &project.decls[target.source].1,
         target.span,
         hit.kind,
-        false,
+        MethodScope::Ordinary,
     ) {
         return None;
     }
