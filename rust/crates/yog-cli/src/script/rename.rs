@@ -202,6 +202,12 @@ fn eligible_member(decls: &[Decl], span: Span, kind: SemanticKind, scope: Member
                 && field.name.span == span
                 && eligible_field(decl, field, scope)
         }
+        DeclKind::Property { name, explicit, .. } => {
+            kind == SemanticKind::Property
+                && name.span == span
+                && explicit.is_none()
+                && eligible_property(decl, scope)
+        }
         DeclKind::Method(method) => {
             (match kind {
                 SemanticKind::Method => method.name.span == span,
@@ -228,12 +234,30 @@ fn eligible_member(decls: &[Decl], span: Span, kind: SemanticKind, scope: Member
     })
 }
 
-fn eligible_field(decl: &Decl, field: &yog_script_analyze::ast::Field, scope: MemberScope) -> bool {
+fn ordinary_value(decl: &Decl, scope: MemberScope) -> bool {
     matches!(
         scope,
         MemberScope::ClosedClass | MemberScope::PrivateInstance
     ) && scope.allows(decl)
         && decl.attributes.is_empty()
+}
+
+fn eligible_property(decl: &Decl, scope: MemberScope) -> bool {
+    ordinary_value(decl, scope)
+        && decl.modifiers.iter().all(|modifier| {
+            matches!(
+                modifier,
+                Modifier::Public
+                    | Modifier::Private
+                    | Modifier::Internal
+                    | Modifier::Static
+                    | Modifier::Required
+            )
+        })
+}
+
+fn eligible_field(decl: &Decl, field: &yog_script_analyze::ast::Field, scope: MemberScope) -> bool {
+    ordinary_value(decl, scope)
         && field.bound.is_none()
         && field.was.is_none()
         && decl.modifiers.iter().all(|modifier| {

@@ -509,3 +509,55 @@ fn field_rename_includes_object_initializer_and_qualified_reads() {
     }
     client.close();
 }
+
+#[test]
+fn property_rename_handles_get_set_init_without_touching_backing_fields() {
+    let project = Project::new("property");
+    let source = "namespace Example; public sealed class Reader { private i32 storage; public i32 Count { get { return storage; } set { storage = value; } } public required i32 Limit { get; init; } }";
+    project.write("Reader.ys", source);
+    let usage = "using Example; Reader Make() => new Reader { Count = 3, Limit = 5 }; i32 Use(Reader reader) { reader.Count = 4; return reader.Count + reader.Limit; }";
+    let caller = project.write("Caller.ys", usage);
+    project.write("Other.ys", "public sealed class Other { public i32 Count { get; set; } public i32 Limit { get; init; } }");
+    let mut client = Client::at_path(true, usage, &caller);
+    for (marker, old, new, total) in [
+        ("Count =", "Count", "Amount", 4),
+        ("Limit =", "Limit", "Maximum", 3),
+    ] {
+        let cursor = u32::try_from(usage.find(marker).unwrap()).unwrap();
+        let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+        assert_eq!(prepare["result"]["placeholder"], old, "{prepare}");
+        let result = client.rename(0, cursor, new);
+        let changes = result["result"]["documentChanges"]
+            .as_array()
+            .expect("checked property edit");
+        assert_eq!(changes.len(), 2, "{result}");
+        assert_eq!(
+            changes
+                .iter()
+                .map(|change| change["edits"].as_array().unwrap().len())
+                .sum::<usize>(),
+            total
+        );
+        assert!(changes.iter().all(|change| {
+            !change["textDocument"]["uri"]
+                .as_str()
+                .unwrap()
+                .ends_with("/Other.ys")
+        }));
+    }
+    client.close();
+}
+
+#[test]
+fn property_rename_refuses_interface_implementations() {
+    let project = Project::new("property-interface");
+    let source = "public interface IReader { i32 Count { get; set; } } public sealed class Reader : IReader { public i32 Count { get; set; } }";
+    let library = project.write("Reader.ys", source);
+    let mut client = Client::at_path(true, source, &library);
+    let cursor = u32::try_from(source.rfind("Count").unwrap()).unwrap();
+    let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+    assert!(prepare["result"].is_null(), "{prepare}");
+    let result = client.rename(0, cursor, "Amount");
+    assert_eq!(result["error"]["code"], -32803);
+    client.close();
+}
