@@ -27,6 +27,7 @@ struct Session {
     completion_label_details: bool,
     semantic_refresh: bool,
     inlay_refresh: bool,
+    code_lens_refresh: bool,
     refresh_id: u64,
 }
 
@@ -117,6 +118,7 @@ impl Session {
         [
             (self.semantic_refresh, "workspace/semanticTokens/refresh"),
             (self.inlay_refresh, "workspace/inlayHint/refresh"),
+            (self.code_lens_refresh, "workspace/codeLens/refresh"),
         ]
         .into_iter()
         .filter(|(enabled, _)| *enabled)
@@ -143,6 +145,10 @@ impl Session {
                 .unwrap_or(false);
             self.inlay_refresh = params
                 .pointer("/capabilities/workspace/inlayHint/refreshSupport")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            self.code_lens_refresh = params
+                .pointer("/capabilities/workspace/codeLens/refreshSupport")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             return Ok(json!({ "capabilities": {
@@ -336,5 +342,10 @@ mod tests {
         assert_eq!(refreshes[0]["method"], "workspace/semanticTokens/refresh");
         assert_eq!(refreshes[1]["method"], "workspace/inlayHint/refresh");
         assert_ne!(refreshes[0]["id"], refreshes[1]["id"]);
+        session.code_lens_refresh = true;
+        let refreshes = session.refresh_requests(2);
+        assert_eq!(refreshes.len(), 3);
+        assert_eq!(refreshes[2]["method"], "workspace/codeLens/refresh");
+        assert_ne!(refreshes[1]["id"], refreshes[2]["id"]);
     }
 }
