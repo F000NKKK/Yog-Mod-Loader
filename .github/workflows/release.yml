@@ -24,6 +24,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - name: Verify the reviewed binary release request policy
+        run: python3 scripts/test-binary-release-request.py
       - name: Validate release version
         run: |
           set -euo pipefail

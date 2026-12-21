@@ -11,7 +11,7 @@ yog 命令创建项目、检查及构建 Rust/YS 模组、生成资源并打包 
 ## 安装
 
 ```sh
-cargo install --locked yog-cli --version 0.58.0
+cargo install --locked yog-cli --version 0.58.1
 yog --help
 ```
 

@@ -706,3 +706,60 @@ fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagn
     assert!(process.wait().unwrap().success());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn stdio_inlay_hints_preserve_utf16_and_visible_range() {
+    let uri = Url::from_file_path(std::env::temp_dir().join("not-written-inlay.ys")).unwrap();
+    let text = "i32 Read() => 3;\ni32 Use() { string s = \"💡\"; let inferred = Read(); return inferred; }";
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+    )
+    .unwrap();
+    assert_eq!(
+        reply(&mut output)["result"]["capabilities"]["inlayHintProvider"]["resolveProvider"],
+        false
+    );
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+    )
+    .unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":text}}})).unwrap();
+    let row = text.lines().nth(1).unwrap();
+    let end = row[..row.find("inferred").unwrap() + "inferred".len()]
+        .encode_utf16()
+        .count();
+    let request = |input: &mut _, output: &mut _, id, line, end| {
+        write_frame(input, &json!({"jsonrpc":"2.0","id":id,"method":"textDocument/inlayHint","params":{"textDocument":{"uri":uri},"range":{"start":{"line":line,"character":0},"end":{"line":line,"character":end}}}})).unwrap();
+        reply(output)["result"].clone()
+    };
+    assert_eq!(request(&mut input, &mut output, 2, 0, 15), json!([]));
+    let hints = request(&mut input, &mut output, 3, 1, row.encode_utf16().count());
+    assert_eq!(hints.as_array().unwrap().len(), 1);
+    assert_eq!(hints[0]["position"], json!({"line":1,"character":end}));
+    assert_eq!(hints[0]["label"], ": i32");
+    assert_eq!(hints[0]["kind"], 1);
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}),
+    )
+    .unwrap();
+    assert_eq!(reply(&mut output)["result"], Value::Null);
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"exit","params":null}),
+    )
+    .unwrap();
+    input.flush().unwrap();
+    drop(input);
+    assert!(process.wait().unwrap().success());
+}

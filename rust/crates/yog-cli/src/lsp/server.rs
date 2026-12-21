@@ -5,13 +5,14 @@ use std::{collections::HashMap, io, path::PathBuf};
 use lsp_types::{
     CodeLensParams, CompletionParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, DocumentHighlightParams, GotoDefinitionParams, HoverParams,
-    PublishDiagnosticsParams, ReferenceParams, SemanticTokensParams, SignatureHelpParams, Url,
+    InlayHintParams, PublishDiagnosticsParams, ReferenceParams, SemanticTokensParams,
+    SignatureHelpParams, Url,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use substrate_framing::{read_frame, write_frame};
 
-use super::{completion, diagnostics, document, semantic, signature};
+use super::{completion, diagnostics, document, inlay, semantic, signature};
 
 struct OpenDocument {
     text: String,
@@ -25,6 +26,7 @@ struct Session {
     signature_label_offsets: bool,
     completion_label_details: bool,
     semantic_refresh: bool,
+    inlay_refresh: bool,
     refresh_id: u64,
 }
 
@@ -109,14 +111,21 @@ impl Session {
         Some(result)
     }
 
-    fn semantic_refresh_request(&mut self, affected: usize) -> Option<Value> {
-        if !self.semantic_refresh || affected < 2 {
-            return None;
+    fn refresh_requests(&mut self, affected: usize) -> Vec<Value> {
+        if affected < 2 {
+            return Vec::new();
         }
-        self.refresh_id += 1;
-        Some(
-            json!({"jsonrpc":"2.0","id":format!("yog-semantic-refresh-{}",self.refresh_id),"method":"workspace/semanticTokens/refresh"}),
-        )
+        [
+            (self.semantic_refresh, "workspace/semanticTokens/refresh"),
+            (self.inlay_refresh, "workspace/inlayHint/refresh"),
+        ]
+        .into_iter()
+        .filter(|(enabled, _)| *enabled)
+        .map(|(_, method)| {
+            self.refresh_id += 1;
+            json!({"jsonrpc":"2.0","id":format!("yog-refresh-{}",self.refresh_id),"method":method})
+        })
+        .collect()
     }
 
     fn request(&mut self, method: &str, params: Value) -> Result<Value, (i32, String)> {
@@ -133,6 +142,10 @@ impl Session {
                 .pointer("/capabilities/workspace/semanticTokens/refreshSupport")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            self.inlay_refresh = params
+                .pointer("/capabilities/workspace/inlayHint/refreshSupport")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             return Ok(json!({ "capabilities": {
                 "positionEncoding": "utf-16",
                 "textDocumentSync": { "openClose": true, "change": 1 },
@@ -141,6 +154,7 @@ impl Session {
                 "documentHighlightProvider": true,
                 "referencesProvider": true,
                 "codeLensProvider": {"resolveProvider": false},
+                "inlayHintProvider": {"resolveProvider": false},
                 "signatureHelpProvider": {"triggerCharacters":["(", ","], "retriggerCharacters":[")"]},
                 "completionProvider": {"triggerCharacters":["."],"completionItem":{"labelDetailsSupport":true}},
                 "semanticTokensProvider": {
@@ -199,6 +213,13 @@ impl Session {
                 let uri = request.text_document.uri;
                 Ok(json!(self.documents.get(&uri).and_then(|doc| {
                     document::definition(&uri, &doc.text, request.position, &opened)
+                })))
+            }
+            "textDocument/inlayHint" => {
+                let request = decode::<InlayHintParams>(params)?;
+                let uri = request.text_document.uri;
+                Ok(json!(self.documents.get(&uri).and_then(|doc| {
+                    inlay::hints(&uri, &doc.text, request.range, &opened)
                 })))
             }
             "textDocument/codeLens" => {
@@ -288,10 +309,33 @@ fn serve(mut input: impl io::BufRead, mut output: impl io::Write) -> io::Result<
                     }),
                 )?;
             }
-            if let Some(refresh) = session.semantic_refresh_request(affected) {
+            for refresh in session.refresh_requests(affected) {
                 write_frame(&mut output, &refresh)?;
             }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refresh_requests_respect_negotiated_capabilities() {
+        let mut session = Session {
+            inlay_refresh: true,
+            ..Session::default()
+        };
+        assert!(session.refresh_requests(1).is_empty());
+        let refreshes = session.refresh_requests(2);
+        assert_eq!(refreshes.len(), 1);
+        assert_eq!(refreshes[0]["method"], "workspace/inlayHint/refresh");
+        session.semantic_refresh = true;
+        let refreshes = session.refresh_requests(2);
+        assert_eq!(refreshes.len(), 2);
+        assert_eq!(refreshes[0]["method"], "workspace/semanticTokens/refresh");
+        assert_eq!(refreshes[1]["method"], "workspace/inlayHint/refresh");
+        assert_ne!(refreshes[0]["id"], refreshes[1]["id"]);
+    }
 }

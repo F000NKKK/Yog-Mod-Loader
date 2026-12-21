@@ -15,6 +15,7 @@ pub struct Types {
     types: HashMap<usize, Type>,
     /// Only requested by an editor, never allocated during normal builds.
     semantic: Option<crate::semantic::Marks>,
+    inferred_bindings: Option<Vec<(crate::token::Span, String, Type)>>,
     symbol_definitions: Option<crate::semantic::SymbolDefinitions>,
     /// The operators a type declares that expressions are (`a + b`, `-a`,
     /// `(Energy)n`), by expression.
@@ -115,8 +116,19 @@ impl Types {
     pub(super) fn with_semantics(enabled: bool) -> Self {
         Self {
             semantic: enabled.then(Vec::new),
+            inferred_bindings: enabled.then(Vec::new),
             symbol_definitions: enabled.then(Vec::new),
             ..Self::default()
+        }
+    }
+
+    pub(crate) fn inferred_bindings(&self) -> &[(crate::token::Span, String, Type)] {
+        self.inferred_bindings.as_deref().unwrap_or_default()
+    }
+
+    pub(super) fn mark_inferred_binding(&mut self, name: &crate::ast::Name, ty: &Type) {
+        if let Some(bindings) = &mut self.inferred_bindings {
+            bindings.push((name.span, name.text.clone(), ty.clone()));
         }
     }
 

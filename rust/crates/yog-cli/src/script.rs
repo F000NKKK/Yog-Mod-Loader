@@ -214,6 +214,17 @@ pub(crate) fn signature_help(
     })
 }
 
+/// Inlay type hints in the same project scope as the other editor requests.
+pub(crate) fn inferred_type_hints(
+    path: &str,
+    text: &str,
+    opened: &OpenSources<'_>,
+) -> Vec<yog_script_analyze::InferredTypeHint> {
+    in_script_scope(path, opened, |env, _| {
+        yog_script_analyze::inferred_type_hints(path, text, env)
+    })
+}
+
 fn in_script_scope<T>(
     path: &str,
     opened: &OpenSources<'_>,

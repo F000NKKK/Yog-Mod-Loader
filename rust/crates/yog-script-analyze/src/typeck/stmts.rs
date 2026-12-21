@@ -108,6 +108,9 @@ impl Checker<'_, '_, '_> {
             self.handed(v, &t);
         }
         self.bind_binding(binding, &t, !mutable);
+        if ty.is_none() {
+            self.inferred_binding(binding, &t);
+        }
     }
 
     /// `foreach (T x in items)`: `x` an item of what's gone through (an
@@ -129,6 +132,9 @@ impl Checker<'_, '_, '_> {
         self.types.set_item(iter, t.clone());
         self.scoped(|c| {
             c.bind_binding(binding, &t, !mutable);
+            if ty.is_none() {
+                c.inferred_binding(binding, &t);
+            }
             c.branch(body);
         });
     }
@@ -257,6 +263,23 @@ impl Checker<'_, '_, '_> {
         self.in_context(&context, |c| {
             params.iter().map(|p| c.type_of(&p.ty)).collect()
         })
+    }
+
+    /// Record the type actually assigned to each inferred local for editors.
+    fn inferred_binding(&mut self, binding: &Binding, ty: &Type) {
+        if !self.types.collects_semantics() {
+            return;
+        }
+        match binding {
+            Binding::One(name) => self.types.mark_inferred_binding(name, ty),
+            Binding::Tuple(names) => {
+                for name in names {
+                    if let Some(item) = self.types.binding(name).cloned() {
+                        self.types.mark_inferred_binding(name, &item);
+                    }
+                }
+            }
+        }
     }
 
     fn bind_binding(&mut self, b: &Binding, t: &Type, fixed: bool) {

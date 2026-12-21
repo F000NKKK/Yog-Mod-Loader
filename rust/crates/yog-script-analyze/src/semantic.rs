@@ -373,7 +373,7 @@ pub fn method_signature(source: &str, header: Span, name: Span) -> Option<String
         .map(str::to_owned)
 }
 
-fn written_name(source: &str, span: Span, spelling: &str) -> bool {
+pub(crate) fn written_name(source: &str, span: Span, spelling: &str) -> bool {
     source
         .get(span.start as usize..span.end as usize)
         .is_some_and(|text| {

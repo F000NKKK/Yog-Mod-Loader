@@ -3,6 +3,7 @@
 mod completion;
 mod diagnostics;
 mod document;
+mod inlay;
 mod semantic;
 mod server;
 mod signature;

@@ -48,6 +48,9 @@ pub use completion::{
 mod signature;
 pub use signature::{CallSignature, SignatureHelp, signature_help};
 
+mod inlay;
+pub use inlay::{InferredTypeHint, inferred_type_hints};
+
 mod semantic;
 pub use semantic::{
     ProjectDefinition, SemanticKind, SemanticToken, check_with_semantics, method_signature,

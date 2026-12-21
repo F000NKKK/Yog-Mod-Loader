@@ -1,0 +1,83 @@
+name: Publish reviewed loader binaries
+
+on:
+  push:
+    branches: [master]
+    paths: [binary-release-request.json]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: loader-binary-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    outputs:
+      source_sha: ${{ steps.request.outputs.source_sha }}
+      version: ${{ steps.request.outputs.version }}
+      run_id: ${{ steps.request.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - id: request
+        name: Validate reviewed commit and successful CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/verify-binary-release-request.py
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.verify.outputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ needs.verify.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: out
+          merge-multiple: true
+      - name: Publish exact artifacts on the reviewed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+          SOURCE_SHA: ${{ needs.verify.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          [[ "$(sed -n 's/^mod_version=//p' version.properties)" == "$RELEASE_VERSION" ]]
+          notes="docs/releases/$RELEASE_VERSION.md"
+          test -s "$notes"
+          tag_ref="refs/tags/$RELEASE_VERSION"
+          existing="$(git ls-remote --tags origin "$tag_ref" "$tag_ref^{}" | tail -1 | cut -f1)"
+          [[ -z "$existing" || "$existing" == "$SOURCE_SHA" ]]
+          shopt -s nullglob
+          jars=(out/*.jar)
+          [[ "${#jars[@]}" == 11 && -s out/yog-runtime-symbols.zip ]]
+          pre=(); [[ "$RELEASE_VERSION" == *-* ]] && pre=(--prerelease)
+          if gh release view "$RELEASE_VERSION" >/dev/null 2>&1; then
+            echo "Release already exists; inspect it rather than overwriting assets."
+            exit 1
+          fi
+          target=(--target "$SOURCE_SHA"); [[ -n "$existing" ]] && target=(--verify-tag)
+          gh release create "$RELEASE_VERSION" "${jars[@]}" out/yog-runtime-symbols.zip \
+            "${target[@]}" --draft --title "Yog $RELEASE_VERSION" --notes-file "$notes" "${pre[@]}"
+          gh release view "$RELEASE_VERSION" --json isDraft,assets > release.json
+          expected="$(printf '%s\n' "${jars[@]}" out/yog-runtime-symbols.zip | xargs -n1 basename | sort)"
+          actual="$(jq -er '.assets[] | select(.size > 0) | .name' release.json | sort)"
+          jq -e '.isDraft and (.assets | length == 12)' release.json >/dev/null
+          [[ "$actual" == "$expected" ]]
+          gh release edit "$RELEASE_VERSION" --draft=false

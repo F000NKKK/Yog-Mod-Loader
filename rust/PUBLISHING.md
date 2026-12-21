@@ -47,3 +47,17 @@ already published when resuming. It does not silently retry compile failures.
 After a successful run, verify the expected versions and update downstream
 crates.io dependencies and lockfiles. Do not use the setup-only token that
 was used to register the trusted publishers.
+
+## Publish loader binaries without a permanent token
+
+Prepare the release version in `version.properties` and its release notes. The existing **Release** workflow builds the 11 loader/Minecraft JARs and runtime symbols on the source commit; wait for its success and Rust quality/Debugger CI. If needed, publish the reviewed crate changes first. Then an authorized commit changing only `binary-release-request.json` can publish the already-built assets, creating the version tag at the exact reviewed source commit. `expected_sha` is the current parent; it may differ from `source_sha` only by a successful crate-release-request commit. `run_id` must be the successful Release workflow's run for `source_sha` (illustrative value below). Existing direct tag releases still work.
+
+```json
+{
+  "expected_sha": "<full current parent SHA>",
+  "source_sha": "<full reviewed source SHA>",
+  "version": "0.7.0-beta.6",
+  "run_id": 123456789,
+  "publish": true
+}
+```
