@@ -22,10 +22,8 @@ yog-body = { workspace = true }
 yog-core = { workspace = true }
 substrate-lock = { workspace = true }
 yog-ids = { workspace = true }
-# Pinned to 0.21 — 0.22 split `JNIEnv` into `Env`/`EnvUnowned` (a breaking
-# rewrite of the whole FFI surface this crate uses); don't bump past 0.21.x
-# without migrating every `Java_dev_yog_NativeBridge_*` signature and env
-# call site to the new API first.
+# Native entry points borrow EnvUnowned; JNI operations run within scoped Env
+# callbacks. Java method descriptors and the public Yog mod ABI are unchanged.
 jni = { workspace = true }
 
 yog-abi = { workspace = true }

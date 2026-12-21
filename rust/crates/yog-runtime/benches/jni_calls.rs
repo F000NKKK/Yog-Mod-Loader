@@ -9,8 +9,8 @@
 use std::path::{Path, PathBuf};
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use jni::JNIEnv;
-use jni::objects::JValue;
+use jni::objects::JString;
+use jni::{Env, JValue, JValueOwned, jni_sig, jni_str};
 use yog_abi::YogStr;
 
 #[path = "../src/jni/call.rs"]
@@ -35,11 +35,11 @@ fn compile_stubs(jdk: &Path) -> PathBuf {
 }
 
 /// What every host call used to do: look up by name, then call.
-fn by_name_rect(env: &mut JNIEnv) {
+fn by_name_rect(env: &mut Env) {
     let _ = env.call_static_method(
-        "dev/yog/render/NativeDraw",
-        "drawRect",
-        "(FFFFI)V",
+        jni_str!("dev/yog/render/NativeDraw"),
+        jni_str!("drawRect"),
+        jni_sig!("(FFFFI)V"),
         &[
             JValue::Float(1.0),
             JValue::Float(2.0),
@@ -50,30 +50,30 @@ fn by_name_rect(env: &mut JNIEnv) {
     );
 }
 
-fn by_name_text(env: &mut JNIEnv, text: &str) {
+fn by_name_text(env: &mut Env, text: &str) {
     let jt = env.new_string(text).unwrap();
     let _ = env.call_static_method(
-        "dev/yog/render/NativeDraw",
-        "drawText",
-        "(Ljava/lang/String;FFIZ)V",
+        jni_str!("dev/yog/render/NativeDraw"),
+        jni_str!("drawText"),
+        jni_sig!("(Ljava/lang/String;FFIZ)V"),
         &[
             JValue::Object(&jt),
             JValue::Float(4.0),
             JValue::Float(8.0),
             JValue::Int(-1),
-            JValue::Bool(1),
+            JValue::Bool(true),
         ],
     );
-    let _ = env.delete_local_ref(jt);
+    env.delete_local_ref(jt);
 }
 
-fn by_name_get_block(env: &mut JNIEnv, dim: &str) -> Option<String> {
+fn by_name_get_block(env: &mut Env, dim: &str) -> Option<String> {
     let jd = env.new_string(dim).unwrap();
     let ret = env
         .call_static_method(
-            "dev/yog/NativeBridge",
-            "getBlock",
-            "(Ljava/lang/String;III)Ljava/lang/String;",
+            jni_str!("dev/yog/NativeBridge"),
+            jni_str!("getBlock"),
+            jni_sig!("(Ljava/lang/String;III)Ljava/lang/String;"),
             &[
                 JValue::Object(&jd),
                 JValue::Int(1),
@@ -81,22 +81,22 @@ fn by_name_get_block(env: &mut JNIEnv, dim: &str) -> Option<String> {
                 JValue::Int(-3),
             ],
         )
-        .and_then(jni::objects::JValueGen::l)
+        .and_then(JValueOwned::l)
         .ok()?;
-    let ret = jni::objects::JString::from(ret);
-    let s = env.get_string(&ret).ok().map(String::from);
-    let _ = env.delete_local_ref(ret);
-    let _ = env.delete_local_ref(jd);
+    let ret = env.cast_local::<JString>(ret).ok()?;
+    let s = ret.try_to_string(env).ok();
+    env.delete_local_ref(ret);
+    env.delete_local_ref(jd);
     s
 }
 
-fn by_name_teleport(env: &mut JNIEnv, player: &str) -> bool {
+fn by_name_teleport(env: &mut Env, player: &str) -> bool {
     let jp = env.new_string(player).unwrap();
     let ok = env
         .call_static_method(
-            "dev/yog/NativeBridge",
-            "teleport",
-            "(Ljava/lang/String;DDD)Z",
+            jni_str!("dev/yog/NativeBridge"),
+            jni_str!("teleport"),
+            jni_sig!("(Ljava/lang/String;DDD)Z"),
             &[
                 JValue::Object(&jp),
                 JValue::Double(0.5),
@@ -104,9 +104,9 @@ fn by_name_teleport(env: &mut JNIEnv, player: &str) -> bool {
                 JValue::Double(-3.5),
             ],
         )
-        .and_then(jni::objects::JValueGen::z)
+        .and_then(JValueOwned::z)
         .unwrap_or(false);
-    let _ = env.delete_local_ref(jp);
+    env.delete_local_ref(jp);
     ok
 }
 
@@ -127,25 +127,32 @@ fn bench(c: &mut Criterion) {
         return;
     };
     let vm = test_jvm::start(&jdk, &compile_stubs(&jdk));
-    let mut env = vm.attach_current_thread().unwrap();
+    vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        bench_attached(c, env);
+        Ok(())
+    })
+    .expect("attached");
+}
+
+fn bench_attached(c: &mut Criterion, env: &mut Env) {
     let text = YogStr::from_str("Hello, Yog!");
     let dim = YogStr::from_str("minecraft:overworld");
 
-    warm(|| by_name_rect(&mut env));
-    warm(|| by_name_text(&mut env, "Hello, Yog!"));
+    warm(|| by_name_rect(env));
+    warm(|| by_name_text(env, "Hello, Yog!"));
     warm(|| {
-        by_name_get_block(&mut env, "minecraft:overworld");
+        by_name_get_block(env, "minecraft:overworld");
     });
     warm(|| {
-        by_name_teleport(&mut env, "Steve");
+        by_name_teleport(env, "Steve");
     });
 
     let mut g = c.benchmark_group("jni");
-    g.bench_function("drawRect/by_name", |b| b.iter(|| by_name_rect(&mut env)));
+    g.bench_function("drawRect/by_name", |b| b.iter(|| by_name_rect(env)));
     g.bench_function("drawRect/cached", |b| {
         b.iter(|| unsafe {
             let _: Option<()> = jcall!(
-                &mut env,
+                env,
                 "dev/yog/render/NativeDraw",
                 "drawRect",
                 [F(1.0), F(2.0), F(30.0), F(40.0), I(-1)]
@@ -153,12 +160,12 @@ fn bench(c: &mut Criterion) {
         });
     });
     g.bench_function("drawText/by_name", |b| {
-        b.iter(|| by_name_text(&mut env, "Hello, Yog!"));
+        b.iter(|| by_name_text(env, "Hello, Yog!"));
     });
     g.bench_function("drawText/cached", |b| {
         b.iter(|| unsafe {
             let _: Option<()> = jcall!(
-                &mut env,
+                env,
                 "dev/yog/render/NativeDraw",
                 "drawText",
                 [S(text), F(4.0), F(8.0), I(-1), Z(true)]
@@ -166,12 +173,12 @@ fn bench(c: &mut Criterion) {
         });
     });
     g.bench_function("getBlock/by_name", |b| {
-        b.iter(|| by_name_get_block(&mut env, "minecraft:overworld"));
+        b.iter(|| by_name_get_block(env, "minecraft:overworld"));
     });
     g.bench_function("getBlock/cached", |b| {
         b.iter(|| unsafe {
             let s: Option<String> = jcall!(
-                &mut env,
+                env,
                 "dev/yog/NativeBridge",
                 "getBlock",
                 [S(dim), I(1), I(64), I(-3)]
@@ -180,7 +187,7 @@ fn bench(c: &mut Criterion) {
         });
     });
     g.bench_function("teleport/by_name", |b| {
-        b.iter(|| by_name_teleport(&mut env, "Steve"));
+        b.iter(|| by_name_teleport(env, "Steve"));
     });
     g.finish();
 }

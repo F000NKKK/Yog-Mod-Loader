@@ -4,7 +4,7 @@ use crate::game::machine;
 use crate::globals::HOT_RELOADER;
 use crate::jni::util::guard;
 use crate::mods::handlers::handlers;
-use jni::JNIEnv;
+use jni::EnvUnowned;
 use jni::objects::JClass;
 use jni::objects::JString;
 use jni::sys::jint;
@@ -75,7 +75,7 @@ pub(crate) fn machine_recipe(
 /// `recipe\nresult\ncount`, or null.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeMachineResult<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     def: JString<'l>,
     dimension: JString<'l>,
@@ -84,23 +84,25 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeMachineResult<'l>(
     z: jint,
     items: JString<'l>,
 ) -> jstring {
-    let (def, d, items) = (
-        jstr!(env, def, std::ptr::null_mut()),
-        jstr!(env, dimension, std::ptr::null_mut()),
-        jstr!(env, items, std::ptr::null_mut()),
-    );
-    let items: Vec<String> = items.split('\n').map(str::to_string).collect();
-    let mut found = None;
-    guard("machine_result", || {
-        found = machine_recipe(&def, &d, BlockPos { x, y, z }, &items, None)
-    });
-    match found {
-        Some(f) => env
-            .new_string(format!("{}\n{}\n{}", f.recipe, f.result, f.count))
-            .map(JString::into_raw)
-            .unwrap_or(std::ptr::null_mut()),
-        None => std::ptr::null_mut(),
-    }
+    crate::jni::util::with_native_env(env, "nativeMachineResult", std::ptr::null_mut(), |env| {
+        let (def, d, items) = (
+            jstr!(env, def, std::ptr::null_mut()),
+            jstr!(env, dimension, std::ptr::null_mut()),
+            jstr!(env, items, std::ptr::null_mut()),
+        );
+        let items: Vec<String> = items.split('\n').map(str::to_string).collect();
+        let mut found = None;
+        guard("machine_result", || {
+            found = machine_recipe(&def, &d, BlockPos { x, y, z }, &items, None)
+        });
+        match found {
+            Some(f) => env
+                .new_string(format!("{}\n{}\n{}", f.recipe, f.result, f.count))
+                .map(JString::into_raw)
+                .unwrap_or(std::ptr::null_mut()),
+            None => std::ptr::null_mut(),
+        }
+    })
 }
 
 /// `player` took machine `def`'s result, made by `recipe` of `items` (the
@@ -109,7 +111,7 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeMachineResult<'l>(
 // The native method's signature is Java's: one parameter per argument.
 #[allow(clippy::too_many_arguments)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeMachineCraft<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     def: JString<'l>,
     recipe: JString<'l>,
@@ -120,33 +122,35 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeMachineCraft<'l>(
     items: JString<'l>,
     player: JString<'l>,
 ) -> jni::sys::jboolean {
-    let (def, recipe, d, items, player) = (
-        jstr!(env, def, 0),
-        jstr!(env, recipe, 0),
-        jstr!(env, dimension, 0),
-        jstr!(env, items, 0),
-        jstr!(env, player, 0),
-    );
-    let items: Vec<String> = items.split('\n').map(str::to_string).collect();
-    let pos = BlockPos { x, y, z };
-    let mut made = false;
-    guard("machine_craft", || {
-        let Some(found) = machine_recipe(&def, &d, pos, &items, Some(&recipe)) else {
-            return;
-        };
-        let h = handlers();
-        let Some(m) = h
-            .inventories
-            .iter()
-            .find(|i| i.id == def)
-            .and_then(|i| i.machine.as_ref())
-        else {
-            return;
-        };
-        crate::bus::emitted(&machine_event(m, &def, &found, &d, pos, &player));
-        made = true;
-    });
-    made as jni::sys::jboolean
+    crate::jni::util::with_native_env(env, "nativeMachineCraft", false, |env| {
+        let (def, recipe, d, items, player) = (
+            jstr!(env, def, false),
+            jstr!(env, recipe, false),
+            jstr!(env, dimension, false),
+            jstr!(env, items, false),
+            jstr!(env, player, false),
+        );
+        let items: Vec<String> = items.split('\n').map(str::to_string).collect();
+        let pos = BlockPos { x, y, z };
+        let mut made = false;
+        guard("machine_craft", || {
+            let Some(found) = machine_recipe(&def, &d, pos, &items, Some(&recipe)) else {
+                return;
+            };
+            let h = handlers();
+            let Some(m) = h
+                .inventories
+                .iter()
+                .find(|i| i.id == def)
+                .and_then(|i| i.machine.as_ref())
+            else {
+                return;
+            };
+            crate::bus::emitted(&machine_event(m, &def, &found, &d, pos, &player));
+            made = true;
+        });
+        made
+    })
 }
 
 /// The Yog mods being loaded, by id (all of them, before the first registers).

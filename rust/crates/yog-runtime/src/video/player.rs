@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use jni::JNIEnv;
+use jni::Env;
 use yog_event::{client, video};
 use yog_media::video::Decoder;
 use yog_registry::{Clock, VideoDef};
@@ -62,7 +62,7 @@ impl Player {
     }
 
     /// Its picture now: the clock moved on, the frame it's on decoded into its texture.
-    pub(super) fn frame(&mut self, env: &mut JNIEnv) -> Option<video::Picture> {
+    pub(super) fn frame(&mut self, env: &mut Env) -> Option<video::Picture> {
         let target = self.tick();
         self.show(target)?;
         let (width, height) = (self.def.width, self.def.height);
@@ -80,7 +80,7 @@ impl Player {
     }
 
     /// Its picture and sound let go.
-    pub(super) fn close(&mut self, env: &mut JNIEnv) {
+    pub(super) fn close(&mut self, env: &mut Env) {
         self.stop_sound();
         crate::gfx::textures::release(env, &self.texture);
     }

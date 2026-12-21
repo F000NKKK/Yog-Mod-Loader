@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{LazyLock, Mutex};
 use substrate_lock::Locked;
 
-use jni::JNIEnv;
+use jni::EnvUnowned;
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::jbyteArray;
 use yog_abi::YogStr;
@@ -196,11 +196,11 @@ pub(crate) fn register() {
 /// for a player who starts seeing it; null for nothing.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeEntityDataFor<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     uuid: JString<'l>,
 ) -> jbyteArray {
-    crate::jni::util::guarded("nativeEntityDataFor", std::ptr::null_mut(), || {
+    crate::jni::util::with_native_env(env, "nativeEntityDataFor", std::ptr::null_mut(), |env| {
         let uuid = jstr!(env, uuid, std::ptr::null_mut());
         let mut changes = Vec::new();
         if let Some(values) = SERVER.locked().get(&uuid) {
@@ -224,11 +224,11 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeEntityDataFor<'l>(
 /// entity when it's saved; null for none.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeEntityDataSave<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     uuid: JString<'l>,
 ) -> jbyteArray {
-    crate::jni::util::guarded("nativeEntityDataSave", std::ptr::null_mut(), || {
+    crate::jni::util::with_native_env(env, "nativeEntityDataSave", std::ptr::null_mut(), |env| {
         let uuid = jstr!(env, uuid, std::ptr::null_mut());
         let changes: Vec<Change> = SERVER
             .locked()
@@ -250,12 +250,12 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeEntityDataSave<'l>(
 /// as the entity loads.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeEntityDataLoad<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     uuid: JString<'l>,
     saved: JByteArray<'l>,
 ) {
-    crate::jni::util::guard("nativeEntityDataLoad", || {
+    crate::jni::util::with_native_env(env, "nativeEntityDataLoad", (), |env| {
         let uuid = jstr!(env, uuid);
         let Ok(saved) = env.convert_byte_array(&saved) else {
             return;
@@ -281,13 +281,13 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeEntityDataLoad<'l>(
 /// mod's; null removes it. Not saved: the host keeps its entity's state.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeEntityDataSet<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     uuid: JString<'l>,
     key: JString<'l>,
     value: JByteArray<'l>,
 ) {
-    crate::jni::util::guard("nativeEntityDataSet", || {
+    crate::jni::util::with_native_env(env, "nativeEntityDataSet", (), |env| {
         let uuid = jstr!(env, uuid);
         let key = jstr!(env, key);
         let value = if value.is_null() {
@@ -305,11 +305,11 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeEntityDataSet<'l>(
 /// memory (unloaded, gone); what it keeps was saved with it.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeEntityDataForget<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     uuid: JString<'l>,
 ) {
-    crate::jni::util::guard("nativeEntityDataForget", || {
+    crate::jni::util::with_native_env(env, "nativeEntityDataForget", (), |env| {
         let uuid = jstr!(env, uuid);
         SERVER.locked().remove(&uuid);
     });
@@ -386,7 +386,7 @@ pub(crate) fn client_values(uuid: &str) -> Vec<(String, Vec<u8>)> {
 /// `nativeEntityDataClientReset()`: the client left a world — forget it all.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeEntityDataClientReset<'l>(
-    _env: JNIEnv<'l>,
+    _env: EnvUnowned<'l>,
     _class: JClass<'l>,
 ) {
     crate::jni::util::guard("nativeEntityDataClientReset", || {

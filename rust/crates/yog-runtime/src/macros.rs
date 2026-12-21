@@ -7,7 +7,7 @@ macro_rules! jstr {
         jstr!($env, $s, Default::default())
     };
     ($env:expr_2021, $s:expr_2021, $or:expr_2021) => {
-        match $env.get_string(&$s) {
+        match $s.mutf8_chars($env) {
             Ok(s) => String::from(s),
             Err(_) => return $or,
         }
@@ -18,10 +18,9 @@ macro_rules! jstr {
 /// [`jcall!`]; `None` without a JVM too.
 macro_rules! host {
     ($class:literal, $name:literal, [$($kind:ident($arg:expr_2021)),* $(,)?]) => {
-        match $crate::jni::util::attached_env() {
-            Some(mut env) => $crate::jni::call::jcall!(&mut env, $class, $name, [$($kind($arg)),*]),
-            None => None,
-        }
+        $crate::jni::util::with_attached_env(|env| {
+            $crate::jni::call::jcall!(env, $class, $name, [$($kind($arg)),*])
+        }).flatten()
     };
 }
 

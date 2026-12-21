@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use jni::objects::JString;
+use jni::{jni_sig, jni_str};
 
 #[path = "../src/testing/host_sources.rs"]
 mod host_sources;
@@ -42,20 +43,19 @@ fn main() {
     .collect();
     assert!(test_jvm::javac(&jdk, &out, &sources), "javac failed");
     let vm = test_jvm::start(&jdk, &out);
-    let mut env = vm.attach_current_thread().expect("a thread on the JVM");
-    let result = env
-        .call_static_method(
-            "dev/yog/nanite/NaniteBench",
-            "run",
-            "()Ljava/lang/String;",
-            &[],
-        )
-        .and_then(|v| v.l())
+    let result = vm
+        .attach_current_thread(|env| -> jni::errors::Result<String> {
+            let result = env
+                .call_static_method(
+                    jni_str!("dev/yog/nanite/NaniteBench"),
+                    jni_str!("run"),
+                    jni_sig!("()Ljava/lang/String;"),
+                    &[],
+                )?
+                .l()?;
+            env.cast_local::<JString>(result)?.try_to_string(env)
+        })
         .expect("the bench runs");
-    let result: String = env
-        .get_string(&JString::from(result))
-        .expect("its result")
-        .into();
     let [plain, nanite, chain] = result.split(',').collect::<Vec<_>>()[..] else {
         panic!("unexpected result {result}");
     };

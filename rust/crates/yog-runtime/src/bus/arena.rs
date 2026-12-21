@@ -14,9 +14,9 @@
 
 use std::cell::{Cell, RefCell};
 
-use jni::JNIEnv;
 use jni::objects::{JClass, JObject};
 use jni::sys::{jbyteArray, jint, jlong, jobject};
+use jni::{Env, EnvUnowned};
 use std::os::raw::c_void;
 
 use yog_abi::{YogReply, YogStatus, status};
@@ -102,7 +102,7 @@ pub(crate) fn frames_top() -> usize {
 /// `reply`: `None` when the payload doesn't fit (the caller sends it the
 /// old way).
 pub(super) fn run_java(
-    env: &mut JNIEnv,
+    env: &mut Env,
     handler: i32,
     payload: &[u8],
     reply: &YogReply,
@@ -214,10 +214,10 @@ fn from_java(at: jint, len: jint, send: impl FnOnce(&[u8], &YogReply) -> YogStat
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_YogBus_nativeArena<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
 ) -> jobject {
-    crate::jni::util::guarded("nativeArena", std::ptr::null_mut(), || {
+    crate::jni::util::with_native_env(env, "nativeArena", std::ptr::null_mut(), |env| {
         let buffer = unsafe { env.new_direct_byte_buffer(base(), BYTES) };
         buffer.map_or(std::ptr::null_mut(), |b| JObject::from(b).into_raw())
     })
@@ -225,7 +225,7 @@ pub extern "system" fn Java_dev_yog_YogBus_nativeArena<'l>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_YogBus_nativeCallAt<'l>(
-    _env: JNIEnv<'l>,
+    _env: EnvUnowned<'l>,
     _class: JClass<'l>,
     to: jint,
     at: jint,
@@ -240,7 +240,7 @@ pub extern "system" fn Java_dev_yog_YogBus_nativeCallAt<'l>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_YogBus_nativeEmitAt<'l>(
-    _env: JNIEnv<'l>,
+    _env: EnvUnowned<'l>,
     _class: JClass<'l>,
     event: jint,
     at: jint,
@@ -255,10 +255,10 @@ pub extern "system" fn Java_dev_yog_YogBus_nativeEmitAt<'l>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_YogBus_nativeTakeReply<'l>(
-    env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
 ) -> jbyteArray {
-    crate::jni::util::guarded("nativeTakeReply", std::ptr::null_mut(), || {
+    crate::jni::util::with_native_env(env, "nativeTakeReply", std::ptr::null_mut(), |env| {
         let reply = SPILL.with(|s| std::mem::take(&mut *s.borrow_mut()));
         env.byte_array_from_slice(&reply)
             .map_or(std::ptr::null_mut(), |a| a.into_raw())

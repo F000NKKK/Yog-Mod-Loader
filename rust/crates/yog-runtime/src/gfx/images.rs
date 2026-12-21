@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use substrate_lock::Locked;
 
-use jni::JNIEnv;
+use jni::Env;
 use yog_abi::YogStr;
 use yog_gfx::image::{self, ImageSource, LegacyRegion, Sprite, SpriteSource};
 use yog_gfx::{Color, Rect, Vec2};
@@ -40,7 +40,7 @@ fn warn_once(source: &str, why: &str) {
 }
 
 /// Whether the host's GUI sprite atlas has sprite `id` (none before 1.20.2).
-fn has_gui_sprite(env: &mut JNIEnv, id: &str) -> bool {
+fn has_gui_sprite(env: &mut Env, id: &str) -> bool {
     unsafe {
         jcall!(
             env,
@@ -53,7 +53,7 @@ fn has_gui_sprite(env: &mut JNIEnv, id: &str) -> bool {
 }
 
 /// The source of `sp` this game has: the first of its sources the host finds.
-fn resolve<'s>(env: &mut JNIEnv, sp: &'s Sprite) -> Option<SpriteSource<'s>> {
+fn resolve<'s>(env: &mut Env, sp: &'s Sprite) -> Option<SpriteSource<'s>> {
     let sources = sp.sources();
     let cached = RESOLVED
         .locked()
@@ -83,7 +83,7 @@ fn natural_size(sp: &Sprite, source: Option<&SpriteSource<'_>>) -> Vec2 {
     }
 }
 
-fn texture_size(env: &mut JNIEnv, id: &str) -> Option<Vec2> {
+fn texture_size(env: &mut Env, id: &str) -> Option<Vec2> {
     let mut cache = TEXTURE_SIZES.locked();
     let cache = cache.get_or_insert_with(HashMap::new);
     if let Some(hit) = cache.get(id) {
@@ -111,7 +111,7 @@ struct Region {
     texture: Vec2,
 }
 
-fn draw_texture(env: &mut JNIEnv, id: &str, dest: Rect, region: Region, tint: Color) {
+fn draw_texture(env: &mut Env, id: &str, dest: Rect, region: Region, tint: Color) {
     let Rect { x, y, w, h } = dest;
     let (
         Rect {
@@ -148,7 +148,7 @@ fn draw_texture(env: &mut JNIEnv, id: &str, dest: Rect, region: Region, tint: Co
     };
 }
 
-fn draw_item(env: &mut JNIEnv, id: &str, block: bool, dest: Rect) {
+fn draw_item(env: &mut Env, id: &str, block: bool, dest: Rect) {
     let Rect { x, y, w, h } = dest;
     let _: Option<()> = unsafe {
         jcall!(
@@ -160,7 +160,7 @@ fn draw_item(env: &mut JNIEnv, id: &str, block: bool, dest: Rect) {
     };
 }
 
-fn draw_atlas_sprite(env: &mut JNIEnv, id: &str, dest: Rect, tint: Color) {
+fn draw_atlas_sprite(env: &mut Env, id: &str, dest: Rect, tint: Color) {
     let Rect { x, y, w, h } = dest;
     let _: Option<()> = unsafe {
         jcall!(
@@ -180,7 +180,7 @@ fn draw_atlas_sprite(env: &mut JNIEnv, id: &str, dest: Rect, tint: Color) {
 }
 
 /// Fills `area` with `color`.
-fn rect(env: &mut JNIEnv, area: Rect, color: Color) {
+fn rect(env: &mut Env, area: Rect, color: Color) {
     let (x1, y1, x2, y2) = (area.x, area.y, area.right(), area.bottom());
     let _: Option<()> = unsafe {
         jcall!(
@@ -194,21 +194,21 @@ fn rect(env: &mut JNIEnv, area: Rect, color: Color) {
 
 /// The inventory slot: grey with a dark top-left and a light bottom-right
 /// edge, like vanilla's container backgrounds (yog-ui's colours).
-fn draw_slot(env: &mut JNIEnv, dest: Rect) {
+fn draw_slot(env: &mut Env, dest: Rect) {
     for (r, color) in yog_ui::inv_slot_bevel(dest) {
         rect(env, r, color);
     }
 }
 
 /// A 1.20.1 texture region, nine-sliced by `border` when stretched.
-fn draw_legacy(env: &mut JNIEnv, l: &LegacyRegion, border: f32, dest: Rect, tint: Color) {
+fn draw_legacy(env: &mut Env, l: &LegacyRegion, border: f32, dest: Rect, tint: Color) {
     let texture = l.texture_size;
     for (to, uv) in image::nine_slice(dest, l.region, border) {
         draw_texture(env, &l.texture, to, Region { uv, texture }, tint);
     }
 }
 
-fn draw_sprite(env: &mut JNIEnv, source: &str, sp: &Sprite, dest: Rect, tint: Color) {
+fn draw_sprite(env: &mut Env, source: &str, sp: &Sprite, dest: Rect, tint: Color) {
     if sp.is_procedural() {
         draw_slot(env, dest);
         return;
@@ -252,57 +252,52 @@ pub(crate) unsafe extern "C" fn gfx_draw2d_image(
                 return;
             }
             let source = source.as_str();
-            let Some(mut env) = crate::jni::util::attached_env() else {
-                return;
-            };
-            let (dest, tint) = (Rect::new(x, y, w, h), Color(tint));
-            match ImageSource::parse(source) {
-                Some(ImageSource::Item(id)) => draw_item(&mut env, &id, false, dest),
-                Some(ImageSource::Block(id)) => draw_item(&mut env, &id, true, dest),
-                Some(ImageSource::Sprite(name)) => match image::sprite(&name) {
-                    Some(sp) => draw_sprite(&mut env, source, sp, dest, tint),
-                    // A raw atlas id (`sprite:minecraft:widget/button`).
-                    None if name.contains(':') && has_gui_sprite(&mut env, &name) => {
-                        draw_atlas_sprite(&mut env, &name, dest, tint);
+            let _ = crate::jni::util::with_attached_env(|env| {
+                let (dest, tint) = (Rect::new(x, y, w, h), Color(tint));
+                match ImageSource::parse(source) {
+                    Some(ImageSource::Item(id)) => draw_item(env, &id, false, dest),
+                    Some(ImageSource::Block(id)) => draw_item(env, &id, true, dest),
+                    Some(ImageSource::Sprite(name)) => match image::sprite(&name) {
+                        Some(sp) => draw_sprite(env, source, sp, dest, tint),
+                        // A raw atlas id (`sprite:minecraft:widget/button`).
+                        None if name.contains(':') && has_gui_sprite(env, &name) => {
+                            draw_atlas_sprite(env, &name, dest, tint);
+                        }
+                        None => {
+                            warn_once(source, "unknown sprite name (see yog_gfx::image::SPRITES)")
+                        }
+                    },
+                    Some(ImageSource::Texture(id)) if id.ends_with(".svg") => {
+                        match crate::gfx::svg::file(env, &id) {
+                            Some(doc) => crate::gfx::svg::draw(env, &doc, dest, tint),
+                            None => warn_once(source, &format!("SVG {id} not found")),
+                        }
                     }
-                    None => warn_once(source, "unknown sprite name (see yog_gfx::image::SPRITES)"),
-                },
-                Some(ImageSource::Texture(id)) if id.ends_with(".svg") => {
-                    match crate::gfx::svg::file(&mut env, &id) {
-                        Some(doc) => crate::gfx::svg::draw(&mut env, &doc, dest, tint),
-                        None => warn_once(source, &format!("SVG {id} not found")),
-                    }
+                    Some(ImageSource::Texture(id)) => match texture_size(env, &id) {
+                        Some(size) => {
+                            let uv = region(Rect::new(u, v, uw, vh), size);
+                            draw_texture(env, &id, dest, Region { uv, texture: size }, tint);
+                        }
+                        None => warn_once(source, &format!("texture {id} not found")),
+                    },
+                    Some(ImageSource::Video(id)) => match crate::video::ambient::frame(env, &id) {
+                        Some(p) => {
+                            let size = Vec2::new(p.width as f32, p.height as f32);
+                            let uv = region(Rect::new(u, v, uw, vh), size);
+                            draw_texture(env, &p.texture, dest, Region { uv, texture: size }, tint);
+                        }
+                        None => warn_once(source, &format!("video {id} not found")),
+                    },
+                    Some(ImageSource::ModPath(_)) => warn_once(
+                        source,
+                        "`mod:` is resolved by `yog build` in .yui files — in Rust write `<mod id>:<path>`",
+                    ),
+                    None => warn_once(
+                        source,
+                        "not an image source (item:, block:, sprite:, video:, <ns>:<path>)",
+                    ),
                 }
-                Some(ImageSource::Texture(id)) => match texture_size(&mut env, &id) {
-                    Some(size) => {
-                        let uv = region(Rect::new(u, v, uw, vh), size);
-                        draw_texture(&mut env, &id, dest, Region { uv, texture: size }, tint);
-                    }
-                    None => warn_once(source, &format!("texture {id} not found")),
-                },
-                Some(ImageSource::Video(id)) => match crate::video::ambient::frame(&mut env, &id) {
-                    Some(p) => {
-                        let size = Vec2::new(p.width as f32, p.height as f32);
-                        let uv = region(Rect::new(u, v, uw, vh), size);
-                        draw_texture(
-                            &mut env,
-                            &p.texture,
-                            dest,
-                            Region { uv, texture: size },
-                            tint,
-                        );
-                    }
-                    None => warn_once(source, &format!("video {id} not found")),
-                },
-                Some(ImageSource::ModPath(_)) => warn_once(
-                    source,
-                    "`mod:` is resolved by `yog build` in .yui files — in Rust write `<mod id>:<path>`",
-                ),
-                None => warn_once(
-                    source,
-                    "not an image source (item:, block:, sprite:, video:, <ns>:<path>)",
-                ),
-            }
+            });
         }
     });
 }
@@ -316,17 +311,18 @@ pub(crate) unsafe extern "C" fn gfx_image_size(source: YogStr, w: *mut f32, h: *
                 Some(Vec2::new(ICON_SIZE, ICON_SIZE))
             }
             Some(ImageSource::Sprite(name)) => match image::sprite(&name) {
-                Some(sp) => crate::jni::util::attached_env()
-                    .map(|mut env| natural_size(sp, resolve(&mut env, sp).as_ref())),
+                Some(sp) => crate::jni::util::with_attached_env(|env| {
+                    natural_size(sp, resolve(env, sp).as_ref())
+                }),
                 None => None,
             },
             Some(ImageSource::Texture(id)) if id.ends_with(".svg") => {
-                crate::jni::util::attached_env()
-                    .and_then(|mut env| crate::gfx::svg::file(&mut env, &id))
+                crate::jni::util::with_attached_env(|env| crate::gfx::svg::file(env, &id))
+                    .flatten()
                     .and_then(|doc| yog_media::svg::size(&doc))
             }
             Some(ImageSource::Texture(id)) => {
-                crate::jni::util::attached_env().and_then(|mut env| texture_size(&mut env, &id))
+                crate::jni::util::with_attached_env(|env| texture_size(env, &id)).flatten()
             }
             Some(ImageSource::Video(id)) => {
                 crate::video::size(&id).map(|(w, h)| Vec2::new(w as f32, h as f32))

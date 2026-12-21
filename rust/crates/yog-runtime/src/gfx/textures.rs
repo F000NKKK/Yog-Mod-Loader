@@ -1,14 +1,14 @@
 //! Textures the runtime makes (rasterized SVGs, text in Yog's fonts):
 //! handed to the host as dynamic textures, drawn like any other.
 
-use jni::JNIEnv;
+use jni::Env;
 use yog_abi::YogStr;
 use yog_gfx::{Color, Rect};
 
 use crate::jni::call::jcall;
 
 /// Hands the host texture `id`: `w`×`h` RGBA pixels (straight alpha); whether it took it.
-pub(crate) fn register(env: &mut JNIEnv, id: &str, w: u32, h: u32, rgba: &[u8]) -> bool {
+pub(crate) fn register(env: &mut Env, id: &str, w: u32, h: u32, rgba: &[u8]) -> bool {
     let ok: Option<bool> = unsafe {
         jcall!(
             env,
@@ -27,7 +27,7 @@ pub(crate) fn register(env: &mut JNIEnv, id: &str, w: u32, h: u32, rgba: &[u8]) 
 
 /// Replaces texture `id`'s pixels (`w`×`h` RGBA) — kept when its size is
 /// the same, else made anew (a video's frame each frame); whether it took them.
-pub(crate) fn update(env: &mut JNIEnv, id: &str, w: u32, h: u32, rgba: &[u8]) -> bool {
+pub(crate) fn update(env: &mut Env, id: &str, w: u32, h: u32, rgba: &[u8]) -> bool {
     let ok: Option<bool> = unsafe {
         jcall!(
             env,
@@ -45,7 +45,7 @@ pub(crate) fn update(env: &mut JNIEnv, id: &str, w: u32, h: u32, rgba: &[u8]) ->
 }
 
 /// Lets go of texture `id`.
-pub(crate) fn release(env: &mut JNIEnv, id: &str) {
+pub(crate) fn release(env: &mut Env, id: &str) {
     let _: Option<()> = unsafe {
         jcall!(
             env,
@@ -57,7 +57,7 @@ pub(crate) fn release(env: &mut JNIEnv, id: &str) {
 }
 
 /// Draws the whole of texture `id` (`size` its pixels) into `dest` GUI pixels, colors times `tint`.
-pub(crate) fn draw(env: &mut JNIEnv, id: &str, size: (u32, u32), dest: Rect, tint: Color) {
+pub(crate) fn draw(env: &mut Env, id: &str, size: (u32, u32), dest: Rect, tint: Color) {
     let (fw, fh) = (size.0 as f32, size.1 as f32);
     let Rect { x, y, w, h } = dest;
     let _: Option<()> = unsafe {

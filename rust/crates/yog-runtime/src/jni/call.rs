@@ -1,6 +1,6 @@
 //! Calls from Rust into the host's `dev.yog.*` static methods.
 //!
-//! `JNIEnv::call_static_method` looks the class and method up by name and
+//! `Env::call_static_method` looks the class and method up by name and
 //! re-parses the signature on every call — several JNI round-trips per
 //! `drawRect`. [`jcall!`] instead gives each call site its own
 //! [`StaticMethod`], which resolves once (class pinned by a global ref) and
@@ -13,9 +13,11 @@
 
 use std::sync::OnceLock;
 
-use jni::JNIEnv;
-use jni::objects::{GlobalRef, JClass, JObject, JStaticMethodID, JString, JValueOwned};
+use jni::Env;
+use jni::objects::{Global, JClass, JObject, JStaticMethodID, JString, JValueOwned};
+use jni::signature::RuntimeMethodSignature;
 use jni::signature::{Primitive, ReturnType};
+use jni::strings::JNIStr;
 use jni::sys::jvalue;
 use yog_abi::YogStr;
 
@@ -50,7 +52,7 @@ impl JArg<'_> {
 pub(crate) trait FromJava: Sized {
     const DESCRIPTOR: &'static str;
     const RETURN: ReturnType;
-    fn from_java(env: &mut JNIEnv, value: JValueOwned) -> Option<Self>;
+    fn from_java<'local>(env: &mut Env<'local>, value: JValueOwned<'local>) -> Option<Self>;
 }
 
 macro_rules! primitive_return {
@@ -58,7 +60,7 @@ macro_rules! primitive_return {
         impl FromJava for $ty {
             const DESCRIPTOR: &'static str = $desc;
             const RETURN: ReturnType = ReturnType::Primitive(Primitive::$prim);
-            fn from_java(_: &mut JNIEnv, value: JValueOwned) -> Option<Self> {
+            fn from_java<'local>(_: &mut Env<'local>, value: JValueOwned<'local>) -> Option<Self> {
                 value.$get().ok()
             }
         }
@@ -78,14 +80,16 @@ primitive_return! {
 impl FromJava for String {
     const DESCRIPTOR: &'static str = "Ljava/lang/String;";
     const RETURN: ReturnType = ReturnType::Object;
-    fn from_java(env: &mut JNIEnv, value: JValueOwned) -> Option<Self> {
+    fn from_java<'local>(env: &mut Env<'local>, value: JValueOwned<'local>) -> Option<Self> {
         let obj = value.l().ok()?;
         if obj.as_raw().is_null() {
             return None;
         }
-        let s = JString::from(obj);
-        let out = env.get_string(&s).ok().map(String::from);
-        let _ = env.delete_local_ref(s);
+        // Safety: the resolved method descriptor guarantees a String; consume
+        // the local reference without an additional JNI type check.
+        let s = unsafe { JString::from_raw(env, obj.into_raw()) };
+        let out = s.mutf8_chars(env).ok().map(String::from);
+        env.delete_local_ref(s);
         out
     }
 }
@@ -94,29 +98,30 @@ impl FromJava for String {
 impl FromJava for Vec<u8> {
     const DESCRIPTOR: &'static str = "[B";
     const RETURN: ReturnType = ReturnType::Array;
-    fn from_java(env: &mut JNIEnv, value: JValueOwned) -> Option<Self> {
+    fn from_java<'local>(env: &mut Env<'local>, value: JValueOwned<'local>) -> Option<Self> {
         let obj = value.l().ok()?;
         if obj.as_raw().is_null() {
             return None;
         }
-        let arr = jni::objects::JByteArray::from(obj);
+        // Safety: the resolved method descriptor guarantees byte[].
+        let arr = unsafe { jni::objects::JByteArray::from_raw(env, obj.into_raw()) };
         let out = env.convert_byte_array(&arr).ok();
-        let _ = env.delete_local_ref(arr);
+        env.delete_local_ref(arr);
         out
     }
 }
 
 /// A static method of a host class, resolved on first use.
 pub(crate) struct StaticMethod {
-    class: &'static str,
-    name: &'static str,
-    resolved: OnceLock<(GlobalRef, JStaticMethodID)>,
+    class: &'static JNIStr,
+    name: &'static JNIStr,
+    resolved: OnceLock<(Global<JClass<'static>>, JStaticMethodID)>,
     /// A failure of this call site was logged (once is enough to see it).
     reported: std::sync::atomic::AtomicBool,
 }
 
 impl StaticMethod {
-    pub(crate) const fn new(class: &'static str, name: &'static str) -> Self {
+    pub(crate) const fn new(class: &'static JNIStr, name: &'static JNIStr) -> Self {
         Self {
             class,
             name,
@@ -129,9 +134,9 @@ impl StaticMethod {
     /// loader doesn't see the host classes and succeed on the next one.
     fn resolve<R: FromJava>(
         &self,
-        env: &mut JNIEnv,
+        env: &mut Env,
         args: &[JArg],
-    ) -> Option<&(GlobalRef, JStaticMethodID)> {
+    ) -> Option<&(Global<JClass<'static>>, JStaticMethodID)> {
         if let Some(r) = self.resolved.get() {
             return Some(r);
         }
@@ -142,9 +147,12 @@ impl StaticMethod {
         sig.push(')');
         sig.push_str(R::DESCRIPTOR);
         let class = env.find_class(self.class).ok()?;
-        let id = env.get_static_method_id(&class, self.name, &sig).ok()?;
+        let signature = RuntimeMethodSignature::from_str(sig).ok()?;
+        let id = env
+            .get_static_method_id(&class, self.name, signature.method_signature())
+            .ok()?;
         let global = env.new_global_ref(&class).ok()?;
-        let _ = env.delete_local_ref(class);
+        env.delete_local_ref(class);
         Some(self.resolved.get_or_init(|| (global, id)))
     }
 
@@ -155,11 +163,11 @@ impl StaticMethod {
     /// Every `JArg::S` must hold valid UTF-8, and a call site must always
     /// pass the same argument kinds and expect the same `R` (the resolved
     /// signature is cached per site).
-    pub(crate) unsafe fn call<R: FromJava>(&self, env: &mut JNIEnv, args: &[JArg]) -> Option<R> {
+    pub(crate) unsafe fn call<R: FromJava>(&self, env: &mut Env, args: &[JArg]) -> Option<R> {
         unsafe {
             assert!(args.len() <= MAX_ARGS, "{}: too many arguments", self.name);
             let result = self.invoke::<R>(env, args);
-            if result.is_none() && env.exception_check().unwrap_or(false) {
+            if result.is_none() && env.exception_check() {
                 // The first throw of each method goes to the game log with
                 // its stack trace — a host bug, otherwise only a silent
                 // `false`/`None` to the mod.
@@ -172,15 +180,15 @@ impl StaticMethod {
                         self.class,
                         self.name
                     );
-                    let _ = env.exception_describe();
+                    env.exception_describe();
                 }
-                let _ = env.exception_clear();
+                env.exception_clear();
             }
             result
         }
     }
 
-    unsafe fn invoke<R: FromJava>(&self, env: &mut JNIEnv, args: &[JArg]) -> Option<R> {
+    unsafe fn invoke<R: FromJava>(&self, env: &mut Env, args: &[JArg]) -> Option<R> {
         unsafe {
             let (class, id) = self.resolve::<R>(env, args)?;
             let mut values = [jvalue { j: 0 }; MAX_ARGS];
@@ -212,11 +220,11 @@ impl StaticMethod {
                     },
                     JArg::F(f) => jvalue { f },
                     JArg::I(i) => jvalue { i },
-                    JArg::Z(z) => jvalue { z: z as u8 },
+                    JArg::Z(z) => jvalue { z },
                 };
             }
             let result = if converted {
-                let class = <&JClass>::from(class.as_obj());
+                let class = &**class;
                 env.call_static_method_unchecked(class, *id, R::RETURN, &values[..args.len()])
                     .ok()
                     .and_then(|v| R::from_java(env, v))
@@ -226,7 +234,7 @@ impl StaticMethod {
             // Free the argument copies now: a render pass can make thousands of
             // these calls inside one native frame.
             for obj in locals.into_iter().flatten() {
-                let _ = env.delete_local_ref(obj);
+                env.delete_local_ref(obj);
             }
             result
         }
@@ -241,7 +249,7 @@ impl StaticMethod {
 macro_rules! jcall {
     ($env:expr_2021, $class:literal, $name:literal, [$($kind:ident($arg:expr_2021)),* $(,)?]) => {{
         static METHOD: $crate::jcall::StaticMethod =
-            $crate::jcall::StaticMethod::new($class, $name);
+            $crate::jcall::StaticMethod::new(jni::jni_str!($class), jni::jni_str!($name));
         METHOD.call($env, &[$($crate::jcall::JArg::$kind($arg)),*])
     }};
 }

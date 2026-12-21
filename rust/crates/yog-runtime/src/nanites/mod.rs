@@ -7,7 +7,7 @@
 use std::path::Path;
 use substrate_lock::Locked;
 
-use jni::JNIEnv;
+use jni::EnvUnowned;
 use jni::objects::{JClass, JString};
 use jni::sys::jbyteArray;
 use libloading::{Library, Symbol};
@@ -72,15 +72,12 @@ static ASKED: std::sync::Mutex<Option<(String, Vec<u8>)>> = std::sync::Mutex::ne
 /// Data (`yog_event::nanite::Nanites`).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_nanite_YogNanites_nativeDeclarations<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     mods_dir: JString<'l>,
 ) -> jbyteArray {
-    crate::jni::util::guarded("nativeDeclarations", std::ptr::null_mut(), || {
-        let dir: String = env
-            .get_string(&mods_dir)
-            .map(Into::into)
-            .unwrap_or_default();
+    crate::jni::util::with_native_env(env, "nativeDeclarations", std::ptr::null_mut(), |env| {
+        let dir: String = mods_dir.try_to_string(env).unwrap_or_default();
         let mut asked = ASKED.locked();
         let bytes = match asked.as_ref() {
             Some((d, bytes)) if *d == dir => bytes.clone(),

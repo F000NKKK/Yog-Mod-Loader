@@ -7,7 +7,7 @@ use crate::gfx::gl_context::GlCtx;
 use crate::gfx::table::GFX_FN_TABLE;
 use crate::mods::handlers::UiLayer;
 use crate::mods::handlers::handlers;
-use jni::JNIEnv;
+use jni::EnvUnowned;
 use jni::objects::JClass;
 use jni::objects::JFloatArray;
 use jni::sys::jfloat;
@@ -25,7 +25,7 @@ pub(crate) fn gl_proc_address(sym: &str) -> usize {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeGlInit<'l>(
-    _env: JNIEnv<'l>,
+    _env: EnvUnowned<'l>,
     _class: JClass<'l>,
 ) {
     crate::jni::util::guard("nativeGlInit", || {
@@ -58,7 +58,7 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeGlInit<'l>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeOnHudRender<'l>(
-    _env: JNIEnv<'l>,
+    _env: EnvUnowned<'l>,
     _class: JClass<'l>,
     delta_tick: jfloat,
     screen_w: jint,
@@ -100,7 +100,7 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeOnHudRender<'l>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeOnWorldRender<'l>(
-    env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     delta_tick: jfloat,
     screen_w: jint,
@@ -114,15 +114,12 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeOnWorldRender<'l>(
     player_y: jfloat,
     player_z: jfloat,
 ) {
-    crate::jni::util::guard("nativeOnWorldRender", || {
+    crate::jni::util::with_native_env(env, "nativeOnWorldRender", (), |env| {
         if !crate::bus::heard::<yog_event::client::render::World>() {
             return;
         }
         let mut view_proj = [0f32; 16];
-        if env
-            .get_float_array_region(&view_proj_arr, 0, &mut view_proj)
-            .is_err()
-        {
+        if view_proj_arr.get_region(env, 0, &mut view_proj).is_err() {
             return;
         }
         let mut gfx = GFX_FN_TABLE;
@@ -143,25 +140,27 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeOnWorldRender<'l>(
 /// (`gpu_record`): a GUI extracted now and drawn after (26.x).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeGfxRecordStart<'l>(
-    _env: JNIEnv<'l>,
+    _env: EnvUnowned<'l>,
     _class: JClass<'l>,
 ) {
-    crate::gfx::gpu_record::start();
+    crate::jni::util::guard("nativeGfxRecordStart", crate::gfx::gpu_record::start);
 }
 
 /// Stops keeping them: the recording's id (0: nothing was drawn).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeGfxRecordFinish<'l>(
-    _env: JNIEnv<'l>,
+    _env: EnvUnowned<'l>,
     _class: JClass<'l>,
 ) -> jni::sys::jlong {
-    crate::gfx::gpu_record::finish() as jni::sys::jlong
+    crate::jni::util::guarded("nativeGfxRecordFinish", 0, || {
+        crate::gfx::gpu_record::finish() as jni::sys::jlong
+    })
 }
 
 /// Draws recording `id` now, on the target bound.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeGfxReplay<'l>(
-    _env: JNIEnv<'l>,
+    _env: EnvUnowned<'l>,
     _class: JClass<'l>,
     id: jni::sys::jlong,
 ) {

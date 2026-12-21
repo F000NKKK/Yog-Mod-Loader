@@ -11,6 +11,14 @@ on:
       - "version.properties"
       - "docs/releases/**"
       - ".github/workflows/debugger.yml"
+  pull_request:
+    branches: [master]
+    paths:
+      - "rust/crates/yog-debugger/**"
+      - "rust/crates/yog-symbols/**"
+      - "version.properties"
+      - "docs/releases/**"
+      - ".github/workflows/debugger.yml"
   workflow_dispatch:
 
 # Superseded branch candidates must not occupy release verification runners.

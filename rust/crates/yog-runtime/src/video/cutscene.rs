@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 use substrate_lock::Locked;
 
-use jni::JNIEnv;
+use jni::Env;
 use yog_event::{ui, video};
 use yog_gfx::image::{Stretch, fit};
 use yog_gfx::{Color, Rect, Vec2};
@@ -43,7 +43,7 @@ pub(super) fn start(c: &video::Cutscene) -> bool {
 }
 
 /// Draws screen `id` when it's the cutscene's (`w`×`h` GUI pixels); whether it was.
-pub(crate) fn render(env: &mut JNIEnv, id: &str, (w, h): (f32, f32)) -> bool {
+pub(crate) fn render(env: &mut Env, id: &str, (w, h): (f32, f32)) -> bool {
     if id != CUTSCENE_SCREEN {
         return false;
     }

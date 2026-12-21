@@ -15,17 +15,42 @@ use jni::sys::{
 /// The JDK when `JAVA_HOME` names none.
 const DEFAULT_JDK: &str = "/usr/lib/jvm/java-21-openjdk-amd64";
 
-/// The JDK to use, if there's one.
-pub fn jdk() -> Option<PathBuf> {
+/// The compiler in a JDK's platform-specific executable format.
+pub fn javac_path(jdk: &Path) -> PathBuf {
+    jdk.join(if cfg!(windows) {
+        "bin/javac.exe"
+    } else {
+        "bin/javac"
+    })
+}
+
+/// The HotSpot server library in the current platform's JDK layout.
+pub(crate) fn jvm_library(jdk: &Path) -> PathBuf {
+    jdk.join(if cfg!(windows) {
+        "bin/server/jvm.dll"
+    } else if cfg!(target_os = "macos") {
+        "lib/server/libjvm.dylib"
+    } else {
+        "lib/server/libjvm.so"
+    })
+}
+
+/// The Java runtime (which need not include `javac`) available to native JVM tests.
+pub fn runtime_home() -> Option<PathBuf> {
     let home = std::env::var_os("JAVA_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(DEFAULT_JDK));
-    home.join("bin/javac").is_file().then_some(home)
+    jvm_library(&home).is_file().then_some(home)
+}
+
+/// The JDK to use for tests that additionally compile Java sources.
+pub fn jdk() -> Option<PathBuf> {
+    runtime_home().filter(|home| javac_path(home).is_file())
 }
 
 /// Compiles `sources` into `out`; whether javac succeeded.
 pub fn javac(jdk: &Path, out: &Path, sources: &[PathBuf]) -> bool {
-    Command::new(jdk.join("bin/javac"))
+    Command::new(javac_path(jdk))
         .arg("-d")
         .arg(out)
         .args(sources)
@@ -36,7 +61,7 @@ pub fn javac(jdk: &Path, out: &Path, sources: &[PathBuf]) -> bool {
 /// Starts the JVM from `jdk`'s `libjvm` with `classpath` (the library is leaked: the JVM lives as long as the process).
 pub fn start(jdk: &Path, classpath: &Path) -> JavaVM {
     let lib = Box::leak(Box::new(
-        unsafe { libloading::Library::new(jdk.join("lib/server/libjvm.so")) }.expect("load libjvm"),
+        unsafe { libloading::Library::new(jvm_library(jdk)) }.expect("load libjvm"),
     ));
     type CreateVm =
         unsafe extern "system" fn(*mut *mut RawVm, *mut *mut c_void, *mut c_void) -> jint;
@@ -52,7 +77,7 @@ pub fn start(jdk: &Path, classpath: &Path) -> JavaVM {
         version: JNI_VERSION_1_8,
         nOptions: options.len() as jint,
         options: options.as_mut_ptr(),
-        ignoreUnrecognized: 0,
+        ignoreUnrecognized: false,
     };
     let mut vm: *mut RawVm = std::ptr::null_mut();
     let mut env: *mut RawEnv = std::ptr::null_mut();
@@ -64,5 +89,5 @@ pub fn start(jdk: &Path, classpath: &Path) -> JavaVM {
         )
     };
     assert_eq!(rc, JNI_OK, "JNI_CreateJavaVM failed");
-    unsafe { JavaVM::from_raw(vm) }.expect("the new JVM")
+    unsafe { JavaVM::from_raw(vm) }
 }
