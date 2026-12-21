@@ -148,6 +148,33 @@ pub(super) fn highlights(
     )
 }
 
+pub(super) fn references(
+    uri: &Url,
+    text: &str,
+    position: Position,
+    include_declaration: bool,
+    opened: &crate::script::OpenSources<'_>,
+) -> Option<Vec<Location>> {
+    let path = uri.to_file_path().ok()?;
+    let offset = offset(text, position)?;
+    Some(
+        crate::script::references(path.to_str()?, text, offset, include_declaration, opened)
+            .into_iter()
+            .filter_map(|item| {
+                let uri = Url::from_file_path(Path::new(&item.path)).ok()?;
+                let start = Position::new(item.line.checked_sub(1)?, item.column.checked_sub(1)?);
+                Some(Location::new(
+                    uri,
+                    Range::new(
+                        start,
+                        Position::new(start.line, item.end_column.checked_sub(1)?),
+                    ),
+                ))
+            })
+            .collect(),
+    )
+}
+
 fn symbol(
     uri: &Url,
     text: &str,

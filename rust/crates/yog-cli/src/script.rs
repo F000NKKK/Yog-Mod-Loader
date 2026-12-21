@@ -3,7 +3,9 @@
 //! and column; errors stop the build.
 
 pub mod jvm;
+mod references;
 mod targets;
+pub(crate) use references::references;
 pub use targets::validate_targets;
 
 use std::path::{Path, PathBuf};
@@ -301,20 +303,33 @@ impl<'a> ScriptLocations<'a> {
             return None;
         }
         let relative: std::path::PathBuf = relative.components().collect();
+        Some(Self::for_path(
+            root.join(relative).to_string_lossy().into_owned(),
+            text,
+        ))
+    }
+
+    fn for_path(path: String, text: &'a str) -> Self {
         let lines = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(at, _)| at + 1))
             .collect();
-        Some(Self {
-            path: root.join(relative).to_string_lossy().into_owned(),
-            text,
-            lines,
-        })
+        Self { path, text, lines }
     }
 
     fn locate(&self, target: &yog_script_analyze::ProjectDefinition) -> Option<ScriptLocation> {
-        let at = target.span.start as usize;
-        let spelling = self.text.get(at..target.span.end as usize)?;
+        let spelling = self
+            .text
+            .get(target.span.start as usize..target.span.end as usize)?;
         if spelling != target.spelling && spelling.strip_prefix('@') != Some(&target.spelling) {
+            return None;
+        }
+        self.locate_span(target.span)
+    }
+
+    fn locate_span(&self, span: yog_script_analyze::token::Span) -> Option<ScriptLocation> {
+        let at = span.start as usize;
+        let spelling = self.text.get(at..span.end as usize)?;
+        if spelling.is_empty() || spelling.contains(['\n', '\r']) {
             return None;
         }
         let line = self.lines.partition_point(|&start| start <= at);

@@ -5,7 +5,7 @@ use std::{collections::HashMap, io, path::PathBuf};
 use lsp_types::{
     CompletionParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, DocumentHighlightParams, GotoDefinitionParams, HoverParams,
-    PublishDiagnosticsParams, SemanticTokensParams, SignatureHelpParams, Url,
+    PublishDiagnosticsParams, ReferenceParams, SemanticTokensParams, SignatureHelpParams, Url,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -139,6 +139,7 @@ impl Session {
                 "hoverProvider": true,
                 "definitionProvider": true,
                 "documentHighlightProvider": true,
+                "referencesProvider": true,
                 "signatureHelpProvider": {"triggerCharacters":["(", ","], "retriggerCharacters":[")"]},
                 "completionProvider": {"triggerCharacters":["."],"completionItem":{"labelDetailsSupport":true}},
                 "semanticTokensProvider": {
@@ -197,6 +198,20 @@ impl Session {
                 let uri = request.text_document.uri;
                 Ok(json!(self.documents.get(&uri).and_then(|doc| {
                     document::definition(&uri, &doc.text, request.position, &opened)
+                })))
+            }
+            "textDocument/references" => {
+                let request = decode::<ReferenceParams>(params)?;
+                let position = request.text_document_position;
+                let uri = position.text_document.uri;
+                Ok(json!(self.documents.get(&uri).and_then(|doc| {
+                    document::references(
+                        &uri,
+                        &doc.text,
+                        position.position,
+                        request.context.include_declaration,
+                        &opened,
+                    )
                 })))
             }
             "textDocument/documentHighlight" => {

@@ -14,7 +14,7 @@ pub(super) const LEGEND: &[&str] = &[
     "lifetime",
     "constant",
 ];
-pub(super) const MODIFIERS: &[&str] = &["readonly"];
+pub(super) const MODIFIERS: &[&str] = &["readonly", "declaration"];
 
 fn category(kind: SemanticKind) -> (u32, u32) {
     match kind {
@@ -49,7 +49,10 @@ pub(super) fn tokens(
                 return None;
             }
             let prefix = remaining.get(..start.checked_sub(consumed)?)?;
-            let (token_type, token_modifiers_bitset) = category(name.kind);
+            let (token_type, mut token_modifiers_bitset) = category(name.kind);
+            if name.is_declaration {
+                token_modifiers_bitset |= 2;
+            }
             let lines = prefix.bytes().filter(|&b| b == b'\n').count() as u32;
             let (delta_start, column) = if let Some((_, tail)) = prefix.rsplit_once('\n') {
                 let column = tail.encode_utf16().count() as u32;

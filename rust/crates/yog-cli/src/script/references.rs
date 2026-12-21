@@ -1,0 +1,186 @@
+//! Find resolved references in a single immutable project snapshot.
+
+use std::path::Path;
+
+use yog_script_analyze::{Env, SemanticKind, SemanticToken, token::Span};
+
+use super::{
+    OpenSources, ScriptLocation, ScriptLocations, ScriptProject, mod_root, project_sources,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Identity {
+    source: usize,
+    span: Span,
+}
+
+fn target_of(
+    source: usize,
+    token: &SemanticToken,
+    sources: &[(String, String)],
+) -> Option<Identity> {
+    if let Some(span) = token.definition {
+        return Some(Identity { source, span });
+    }
+    let external = token.project_definition.as_ref()?;
+    // Env::others excludes precisely this source, keeping its original order.
+    let index = external.source + usize::from(external.source >= source);
+    let text = &sources.get(index)?.1;
+    let spelling = text.get(external.span.start as usize..external.span.end as usize)?;
+    if spelling != external.spelling && spelling.strip_prefix('@') != Some(&external.spelling) {
+        return None;
+    }
+    Some(Identity {
+        source: index,
+        span: external.span,
+    })
+}
+
+fn hit_at(tokens: &[SemanticToken], offset: usize) -> Option<&SemanticToken> {
+    tokens
+        .iter()
+        .find(|t| (t.span.start as usize..t.span.end as usize).contains(&offset))
+        .or_else(|| tokens.iter().find(|t| t.span.end as usize == offset))
+}
+
+/// All currently resolved references, optionally including their declaration.
+/// Unsaved overlays take precedence over disk; one declaration index is shared
+/// across the separate source checks. A local binding never needs a project scan.
+pub(crate) fn references(
+    path: &str,
+    text: &str,
+    offset: usize,
+    include_declaration: bool,
+    opened: &OpenSources<'_>,
+) -> Vec<ScriptLocation> {
+    if let Some(root) = mod_root(Path::new(path)) {
+        let relative = crate::shown_path(root, Path::new(path));
+        let mut sources = project_sources(root, opened);
+        let source = if let Some(index) = sources.iter().position(|(name, _)| *name == relative) {
+            sources[index].1 = text.to_owned();
+            index
+        } else {
+            sources.push((relative, text.to_owned()));
+            sources.len() - 1
+        };
+        let project = ScriptProject::from_sources(root, &sources);
+        let mut locations = std::collections::HashMap::new();
+        search(
+            &sources,
+            source,
+            offset,
+            include_declaration,
+            |i| {
+                let path = root.join(&sources[i].0);
+                project
+                    .highlight(&path.to_string_lossy(), &sources[i].0, &sources[i].1)
+                    .1
+            },
+            |i, span| {
+                locations
+                    .entry(i)
+                    .or_insert_with(|| ScriptLocations::new(root, &sources[i].0, &sources[i].1))
+                    .as_ref()?
+                    .locate_span(span)
+            },
+        )
+    } else {
+        let sources = vec![(path.to_owned(), text.to_owned())];
+        let locations = ScriptLocations::for_path(path.to_owned(), text);
+        search(
+            &sources,
+            0,
+            offset,
+            include_declaration,
+            |_| yog_script_analyze::semantic_tokens(path, text, Env::default()),
+            |_, span| locations.locate_span(span),
+        )
+    }
+}
+
+fn search(
+    sources: &[(String, String)],
+    source: usize,
+    offset: usize,
+    include_declaration: bool,
+    analyze: impl Fn(usize) -> Vec<SemanticToken>,
+    mut location: impl FnMut(usize, Span) -> Option<ScriptLocation>,
+) -> Vec<ScriptLocation> {
+    let current = analyze(source);
+    let Some(hit) = hit_at(&current, offset) else {
+        return Vec::new();
+    };
+    let Some(target) = target_of(source, hit, sources).or_else(|| {
+        hit.is_declaration.then_some(Identity {
+            source,
+            span: hit.span,
+        })
+    }) else {
+        return Vec::new();
+    };
+    // Only selected methods currently carry cross-source definition links.
+    let project_wide = hit.kind == SemanticKind::Method;
+    let mut matches = Vec::new();
+    if include_declaration {
+        matches.push(target);
+    }
+    for i in 0..sources.len() {
+        if i != source && !project_wide {
+            continue;
+        }
+        let elsewhere;
+        let tokens = if i == source {
+            &current
+        } else {
+            elsewhere = analyze(i);
+            &elsewhere
+        };
+        for token in tokens {
+            if target_of(i, token, sources) == Some(target) {
+                matches.push(Identity {
+                    source: i,
+                    span: token.span,
+                });
+            }
+        }
+    }
+    let mut result: Vec<_> = matches
+        .into_iter()
+        .filter_map(|m| location(m.source, m.span))
+        .collect();
+    result.sort_by(|a, b| {
+        (&a.path, a.line, a.column, a.end_column).cmp(&(&b.path, b.line, b.column, b.end_column))
+    });
+    result.dedup_by(|a, b| {
+        (&a.path, a.line, a.column, a.end_column) == (&b.path, b.line, b.column, b.end_column)
+    });
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lexical_references_do_not_merge_same_named_parameters() {
+        let path = std::env::temp_dir().join("not-written-reference.ys");
+        let text = "i32 One(i32 value) => value;\ni32 Two(i32 value) => value;";
+        let first = references(path.to_str().unwrap(), text, 13, true, &[]);
+        assert_eq!(first.len(), 2);
+        assert!(first.iter().all(|r| r.line == 1));
+        assert_eq!(
+            references(path.to_str().unwrap(), text, 13, false, &[]).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn an_unreferenced_declaration_is_not_an_unresolved_use() {
+        let path = std::env::temp_dir().join("not-written-declaration.ys");
+        let path = path.to_str().unwrap();
+        let text = "i32 Unused() => 0;\ni32 Broken() => Missing;";
+        let declaration = text.find("Unused").unwrap();
+        assert_eq!(references(path, text, declaration, true, &[]).len(), 1);
+        assert!(references(path, text, declaration, false, &[]).is_empty());
+        assert!(references(path, text, text.find("Missing").unwrap(), true, &[]).is_empty());
+    }
+}

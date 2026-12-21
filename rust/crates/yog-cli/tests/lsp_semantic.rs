@@ -33,6 +33,7 @@ const i32 Limit = 42;"#;
     let caps = &response["result"]["capabilities"];
     assert_eq!(caps["positionEncoding"], "utf-16");
     assert_eq!(caps["documentHighlightProvider"], true);
+    assert_eq!(caps["referencesProvider"], true);
     assert_eq!(
         caps["signatureHelpProvider"]["triggerCharacters"],
         json!(["(", ","])
@@ -297,6 +298,9 @@ fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagn
     .unwrap();
     let library = Url::from_file_path(&library_path).unwrap();
     let caller = Url::from_file_path(dir.join("src/Caller.ys")).unwrap();
+    let disk_path = dir.join("src/Disk.ys");
+    std::fs::write(&disk_path, "using Example; i32 Disk() => Reader.Read(7);").unwrap();
+    let disk = Url::from_file_path(&disk_path).unwrap();
     let source = "namespace Example; public class Reader {\n    /// First **overload**.\n    public static i32 Read(i32 value) => value;\n    /// Second overload.\n    public static i32 Read(i32 a, i32 b) => a+b;\n}";
     let call = "using Example; i32 Use() => Reader.Read(3);\ni32 Again() => Reader.Read(5);\ni32 Pair() => Reader.Read(3, 4);";
     let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
@@ -414,6 +418,38 @@ fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagn
             .collect::<Vec<_>>(),
         vec![0, 1]
     );
+    for (id, include, selected, line, character) in [
+        (62, true, &caller, 0, pos),
+        (63, false, &caller, 0, pos),
+        (64, true, &library, 2, 22),
+    ] {
+        write_frame(
+            &mut input,
+            &json!({"jsonrpc":"2.0","id":id,"method":"textDocument/references","params":{
+                "textDocument":{"uri":selected}, "position":{"line":line,"character":character},
+                "context":{"includeDeclaration":include}
+            }}),
+        )
+        .unwrap();
+        let response = reply(&mut output);
+        assert_eq!(response["id"], id);
+        let items = response["result"].as_array().unwrap();
+        assert_eq!(items.len(), if include { 4 } else { 3 }, "{items:?}");
+        assert_eq!(
+            items.iter().filter(|h| h["uri"] == json!(caller)).count(),
+            2
+        );
+        assert_eq!(items.iter().filter(|h| h["uri"] == json!(disk)).count(), 1);
+        assert_eq!(
+            items.iter().filter(|h| h["uri"] == json!(library)).count(),
+            usize::from(include)
+        );
+        assert!(
+            items
+                .iter()
+                .all(|h| h["uri"] != json!(caller) || h["range"]["start"]["line"] != 2)
+        );
+    }
     let signatures = ask(
         &mut input,
         &mut output,

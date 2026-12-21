@@ -45,6 +45,8 @@ impl SemanticKind {
 pub struct SemanticToken {
     pub span: Span,
     pub kind: SemanticKind,
+    /// A declaration written at this exact source range.
+    pub is_declaration: bool,
     /// Same-source declaration for a reference resolved by lexical scope.
     /// Overload and member calls need the type checker's selected declaration.
     pub definition: Option<Span>,
@@ -106,24 +108,30 @@ pub fn check_with_semantics(
         }
     }
     let mut tokens = BTreeMap::new();
-    let mut add = |span: Span, kind: SemanticKind, spelling: &str, definition: Option<Span>| {
+    let mut add = |span: Span,
+                   kind: SemanticKind,
+                   spelling: &str,
+                   definition: Option<Span>,
+                   declaration: bool| {
         if written_name(source, span, spelling) {
             let item = tokens
                 .entry((span.start, span.end))
                 .or_insert(SemanticToken {
                     span,
                     kind,
+                    is_declaration: false,
                     definition: None,
                     project_definition: None,
                     documentation: None,
                     signature: None,
                 });
             item.kind = kind;
+            item.is_declaration |= declaration;
             item.definition = definition.or(item.definition);
         }
     };
     for def in &checked.symbols.defs {
-        add(def.span, kind_of(def.kind), &def.name, None);
+        add(def.span, kind_of(def.kind), &def.name, None, true);
     }
     for (span, index) in &checked.symbols.refs {
         if let Some(def) = checked.symbols.defs.get(*index) {
@@ -135,11 +143,11 @@ pub fn check_with_semantics(
             )
             .then_some(def.span)
             .filter(|target| *target != *span && written_name(source, *target, &def.name));
-            add(*span, kind_of(def.kind), &def.name, definition);
+            add(*span, kind_of(def.kind), &def.name, definition, false);
         }
     }
     for (span, kind, spelling) in checked.types.semantic_marks().iter() {
-        add(*span, *kind, spelling, None);
+        add(*span, *kind, spelling, None, false);
     }
     add_call_definitions(
         source,
@@ -183,6 +191,7 @@ fn add_call_definitions(
         let item = tokens.entry((start, end)).or_insert(SemanticToken {
             span: Span { start, end },
             kind: SemanticKind::Method,
+            is_declaration: false,
             definition: None,
             project_definition: None,
             documentation: None,
@@ -313,19 +322,18 @@ fn record_documentation(
         return;
     }
     let documentation = markdown(doc);
-    if documentation.is_none() && signature.is_none() {
-        return;
-    }
     let item = tokens
         .entry((span.start, span.end))
         .or_insert(SemanticToken {
             span,
             kind,
+            is_declaration: true,
             definition: None,
             project_definition: None,
             documentation: None,
             signature: None,
         });
+    item.is_declaration = true;
     item.documentation = documentation;
     item.signature = signature;
 }
