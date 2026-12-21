@@ -153,7 +153,7 @@ fn count(
     let current = analyze(source);
     let mut counts: std::collections::BTreeMap<(u32, u32), usize> = current
         .iter()
-        .filter(|t| t.is_declaration && project_symbol(t.kind))
+        .filter(|t| t.is_declaration && (project_symbol(t.kind) || t.kind == SemanticKind::Macro))
         .map(|t| ((t.span.start, t.span.end), 0))
         .collect();
     if counts.is_empty() {
@@ -254,6 +254,23 @@ mod tests {
         assert_eq!(
             references(path.to_str().unwrap(), text, 13, false, &[]).len(),
             1
+        );
+    }
+
+    #[test]
+    fn macro_references_count_authored_calls_not_the_expansion() {
+        let path = std::env::temp_dir().join("not-written-macro-reference.ys");
+        let path = path.to_str().unwrap();
+        let text = "macro Twice { ($x:expr) => { $x + $x }; }\ni32 A() => Twice!(1);\ni32 B() => Twice!(2);";
+        let declaration = text.find("Twice").unwrap();
+        let call = text.rfind("Twice").unwrap();
+        assert_eq!(references(path, text, call, false, &[]).len(), 2);
+        assert_eq!(references(path, text, declaration, true, &[]).len(), 3);
+        let counts = reference_counts(path, text, &[]);
+        assert!(
+            counts
+                .iter()
+                .any(|(span, count)| span.start as usize == declaration && *count == 2)
         );
     }
 
