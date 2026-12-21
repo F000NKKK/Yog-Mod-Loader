@@ -158,7 +158,7 @@ ignore = "0.4.34"
 quick-xml = "0.42"
 glow = "0.18"
 ctor = "1"
-object = "0.40"
+object = "0.41"
 gimli = "0.34"
 addr2line = "0.27"
 nix = { version = "0.31", features = ["ptrace", "signal", "process"] }
