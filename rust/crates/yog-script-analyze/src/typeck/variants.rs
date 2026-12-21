@@ -111,6 +111,7 @@ impl Checker<'_, '_, '_> {
                     self.bind_arm(arg, &ft);
                 }
             }
+            Pattern::Not(inner) => self.scoped(|c| c.bind_arm(inner, on)),
             Pattern::Or(a, b) | Pattern::And(a, b) => {
                 self.bind_arm(a, on);
                 self.bind_arm(b, on);
@@ -131,7 +132,10 @@ impl Checker<'_, '_, '_> {
             Pattern::Property { ty, fields } => {
                 let t = ty.as_ref().map_or_else(|| on.clone(), |t| self.type_of(t));
                 for (name, field) in fields {
-                    let ft = self.own_member(&t, &name.text);
+                    let ft = self.own_member_at(t.non_null(), &name.text, Some(name.span));
+                    if !ft.known() && matches!(t.non_null(), Type::Own(..)) {
+                        self.unknown_member(&t, &name.text, name.span);
+                    }
                     self.bind_arm(field, &ft);
                 }
             }
@@ -222,7 +226,7 @@ impl Checker<'_, '_, '_> {
             );
         }
         for (name, value) in inits {
-            let member = self.own_member(&t, &name.text);
+            let member = self.own_member_at(t.non_null(), &name.text, Some(name.span));
             if !member.known() && t.known() {
                 self.unknown_member(&t, &name.text, name.span);
             }

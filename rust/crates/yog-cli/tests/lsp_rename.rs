@@ -471,3 +471,41 @@ fn private_instance_rename_ignores_public_methods_and_rejects_collisions() {
     assert!(client.request("textDocument/prepareRename", client.at(0, public))["result"].is_null());
     client.close();
 }
+
+#[test]
+fn field_rename_includes_object_initializer_and_qualified_reads() {
+    let project = Project::new("field");
+    let source = "namespace Example; public sealed class Reader { public i32 Count; public i32 Read(i32 Count) => this.Count + Count; }";
+    project.write("Reader.ys", source);
+    let usage = "using Example; Reader Make() => new Reader { Count = 3 }; i32 Use(Reader reader) => reader.Count; bool Has(Reader reader) => reader is Reader { Count: 3 };";
+    let caller = project.write("Caller.ys", usage);
+    project.write(
+        "Other.ys",
+        "public sealed class Other { public i32 Count; public i32 Read() => this.Count; }",
+    );
+    let mut client = Client::at_path(true, usage, &caller);
+    for marker in ["Count =", "Count;", "Count:"] {
+        let cursor = u32::try_from(usage.find(marker).unwrap()).unwrap();
+        let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+        assert_eq!(prepare["result"]["placeholder"], "Count", "{prepare}");
+        let result = client.rename(0, cursor, "Amount");
+        let changes = result["result"]["documentChanges"]
+            .as_array()
+            .expect("checked field edit");
+        assert_eq!(changes.len(), 2, "{result}");
+        assert_eq!(
+            changes
+                .iter()
+                .map(|change| change["edits"].as_array().unwrap().len())
+                .sum::<usize>(),
+            5
+        );
+        assert!(changes.iter().all(|change| {
+            !change["textDocument"]["uri"]
+                .as_str()
+                .unwrap()
+                .ends_with("/Other.ys")
+        }));
+    }
+    client.close();
+}

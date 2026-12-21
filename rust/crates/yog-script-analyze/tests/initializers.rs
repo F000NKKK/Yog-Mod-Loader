@@ -35,3 +35,19 @@ fn required_members_are_set() {
     let wrong = format!("{types}Item A() => new Item(\"b\") {{ Count = \"x\" }};\n");
     assert_eq!(codes(&wrong), [script_problem::TYPE_MISMATCH]);
 }
+
+#[test]
+fn unknown_initializers_are_diagnosed() {
+    assert_eq!(
+        codes("class Box { public i32 Count; } Box Make() => new Box { Missing = 1 };"),
+        [script_problem::UNKNOWN_MEMBER]
+    );
+}
+
+#[test]
+fn unknown_property_patterns_are_diagnosed_once() {
+    let source = "class Box { public i32 Count; } bool Has(Box box) => box is Box { Missing: 3 };";
+    assert_eq!(codes(source), [script_problem::UNKNOWN_MEMBER]);
+    let branch = "class Box { public i32 Count; } bool Has(Box box) { if (box is Box { Missing: 3 }) return true; return false; }";
+    assert_eq!(codes(branch), [script_problem::UNKNOWN_MEMBER]);
+}

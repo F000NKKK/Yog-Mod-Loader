@@ -100,7 +100,11 @@ impl Checker<'_, '_, '_> {
     /// The parts of an expression whose type isn't known yet, checked inside.
     fn walk_inner(&mut self, e: &Expr) {
         match &e.kind {
-            ExprKind::Is { expr, .. } | ExprKind::Has { expr, .. } => {
+            ExprKind::Is { expr, pattern } => {
+                let on = self.expr(expr);
+                self.scoped(|c| c.bind_arm(pattern, &on));
+            }
+            ExprKind::Has { expr, .. } => {
                 self.expr(expr);
             }
             ExprKind::Range { from, to, .. } => {

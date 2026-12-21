@@ -148,19 +148,20 @@ fn edges(source: usize, tokens: &[SemanticToken], sources: &Sources) -> Vec<Edge
 }
 
 #[derive(Clone, Copy)]
-enum MethodScope {
+enum MemberScope {
     Static,
     PrivateInstance,
+    ClosedClass,
     Ordinary,
 }
 
-impl MethodScope {
+impl MemberScope {
     fn allows(self, decl: &Decl) -> bool {
         decl.has(Modifier::Static)
             || match self {
                 Self::Static => false,
                 Self::PrivateInstance => decl.has(Modifier::Private),
-                Self::Ordinary => true,
+                Self::ClosedClass | Self::Ordinary => true,
             }
     }
 
@@ -173,7 +174,7 @@ impl MethodScope {
             return Self::Static;
         }
         if decl.has(Modifier::Sealed) {
-            Self::Ordinary
+            Self::ClosedClass
         } else {
             // Explicitly private methods cannot participate in virtual or
             // interface dispatch of valid programs.
@@ -182,20 +183,25 @@ impl MethodScope {
     }
 }
 
-fn eligible_method(decls: &[Decl], span: Span, kind: SemanticKind, scope: MethodScope) -> bool {
+fn eligible_member(decls: &[Decl], span: Span, kind: SemanticKind, scope: MemberScope) -> bool {
     decls.iter().any(|decl| match &decl.kind {
         DeclKind::Namespace {
             body: Some(body), ..
-        } => eligible_method(body, span, kind, MethodScope::Ordinary),
+        } => eligible_member(body, span, kind, MemberScope::Ordinary),
         DeclKind::Type {
             word, header, body, ..
-        } => eligible_method(
+        } => eligible_member(
             body,
             span,
             kind,
-            MethodScope::class(decl, &word.text, header),
+            MemberScope::class(decl, &word.text, header),
         ),
-        DeclKind::Mod { body, .. } => eligible_method(body, span, kind, MethodScope::Static),
+        DeclKind::Mod { body, .. } => eligible_member(body, span, kind, MemberScope::Static),
+        DeclKind::Field(field) => {
+            kind == SemanticKind::Property
+                && field.name.span == span
+                && eligible_field(decl, field, scope)
+        }
         DeclKind::Method(method) => {
             (match kind {
                 SemanticKind::Method => method.name.span == span,
@@ -222,6 +228,27 @@ fn eligible_method(decls: &[Decl], span: Span, kind: SemanticKind, scope: Method
     })
 }
 
+fn eligible_field(decl: &Decl, field: &yog_script_analyze::ast::Field, scope: MemberScope) -> bool {
+    matches!(
+        scope,
+        MemberScope::ClosedClass | MemberScope::PrivateInstance
+    ) && scope.allows(decl)
+        && decl.attributes.is_empty()
+        && field.bound.is_none()
+        && field.was.is_none()
+        && decl.modifiers.iter().all(|modifier| {
+            matches!(
+                modifier,
+                Modifier::Public
+                    | Modifier::Private
+                    | Modifier::Internal
+                    | Modifier::Static
+                    | Modifier::Readonly
+                    | Modifier::Const
+            )
+        })
+}
+
 fn candidate(
     snapshot: &Snapshot,
     project: &ScriptProject,
@@ -233,7 +260,10 @@ fn candidate(
         return None;
     }
     let hit = hit_at(&tokens, cursor)?;
-    if !matches!(hit.kind, SemanticKind::Method | SemanticKind::Parameter) {
+    if !matches!(
+        hit.kind,
+        SemanticKind::Method | SemanticKind::Parameter | SemanticKind::Property
+    ) {
         return None;
     }
     let target = target_of(snapshot.selected, hit, &snapshot.sources).or_else(|| {
@@ -242,11 +272,11 @@ fn candidate(
             span: hit.span,
         })
     })?;
-    if !eligible_method(
+    if !eligible_member(
         &project.decls[target.source].1,
         target.span,
         hit.kind,
-        MethodScope::Ordinary,
+        MemberScope::Ordinary,
     ) {
         return None;
     }

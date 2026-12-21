@@ -313,8 +313,10 @@ impl Checker<'_, '_, '_> {
         match &e.kind {
             // Typed by what's matched, looked at quietly: it's checked after.
             ExprKind::Is { expr, pattern } => {
-                let on = self.quietly(|c| c.expr(expr));
-                self.bind_arm(pattern, &on);
+                self.quietly(|c| {
+                    let on = c.expr(expr);
+                    c.bind_arm(pattern, &on);
+                });
             }
             ExprKind::Binary { left, right, .. } => {
                 self.patterns_in(left);

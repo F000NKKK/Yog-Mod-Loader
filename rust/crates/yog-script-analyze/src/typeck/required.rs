@@ -15,10 +15,13 @@ impl Checker<'_, '_, '_> {
     /// `required` members left out said.
     pub(super) fn initialized(&mut self, e: &Expr, t: &Type, init: &[(Name, Expr)]) {
         for (name, v) in init {
-            let wanted = self.own_member(t, &name.text);
+            let wanted = self.own_member_at(t, &name.text, Some(name.span));
             if wanted.known() {
                 self.fits(v, &wanted);
             } else {
+                if matches!(t.non_null(), Type::Own(..)) {
+                    self.unknown_member(t, &name.text, name.span);
+                }
                 self.expr(v);
             }
         }
