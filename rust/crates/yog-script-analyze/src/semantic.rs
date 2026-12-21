@@ -13,6 +13,7 @@ mod recovery;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SemanticKind {
     Type,
+    TypeParameter,
     Enum,
     EnumVariant,
     Method,
@@ -30,6 +31,7 @@ impl SemanticKind {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Type => "type",
+            Self::TypeParameter => "type_parameter",
             Self::Enum => "enum",
             Self::EnumVariant => "enum_variant",
             Self::Method => "method",
@@ -143,7 +145,11 @@ pub fn check_with_semantics(
             // set. Do not send a guessed destination for one of its calls.
             let definition = matches!(
                 def.kind,
-                DefKind::Param | DefKind::ReadOnly | DefKind::Variable | DefKind::Constant
+                DefKind::Param
+                    | DefKind::ReadOnly
+                    | DefKind::Variable
+                    | DefKind::Constant
+                    | DefKind::TypeParameter
             )
             .then_some(def.span)
             .filter(|target| *target != *span && written_name(source, *target, &def.name));
@@ -405,6 +411,7 @@ fn kind_of(kind: DefKind) -> SemanticKind {
         DefKind::Type | DefKind::Content | DefKind::Component | DefKind::Import => {
             SemanticKind::Type
         }
+        DefKind::TypeParameter => SemanticKind::TypeParameter,
         DefKind::Enum => SemanticKind::Enum,
         DefKind::Case => SemanticKind::EnumVariant,
         DefKind::Method => SemanticKind::Method,

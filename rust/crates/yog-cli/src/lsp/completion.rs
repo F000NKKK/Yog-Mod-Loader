@@ -62,7 +62,7 @@ fn kind(kind: SemanticKind) -> CompletionItemKind {
         SemanticKind::Property => CompletionItemKind::PROPERTY,
         SemanticKind::Parameter | SemanticKind::Variable => CompletionItemKind::VARIABLE,
         SemanticKind::Constant => CompletionItemKind::CONSTANT,
-        SemanticKind::Lifetime => CompletionItemKind::TYPE_PARAMETER,
+        SemanticKind::Lifetime | SemanticKind::TypeParameter => CompletionItemKind::TYPE_PARAMETER,
         SemanticKind::Macro => CompletionItemKind::FUNCTION,
     }
 }

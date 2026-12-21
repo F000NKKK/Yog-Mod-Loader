@@ -14,6 +14,7 @@ struct Client {
     output: BufReader<ChildStdout>,
     uri: String,
     id: u32,
+    type_parameter_kind: usize,
 }
 
 impl Client {
@@ -41,6 +42,7 @@ impl Client {
             output,
             uri,
             id: 0,
+            type_parameter_kind: 0,
         };
         let response = client.request(
             "initialize",
@@ -50,6 +52,13 @@ impl Client {
             response["result"]["capabilities"]["renameProvider"]["prepareProvider"],
             true
         );
+        client.type_parameter_kind =
+            response["result"]["capabilities"]["semanticTokensProvider"]["legend"]["tokenTypes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|kind| kind == "typeParameter")
+                .unwrap();
         client.notify("textDocument/didOpen", json!({"textDocument":{"uri":client.uri,"languageId":"yog-script","version":1,"text":text}}));
         client
     }
@@ -824,5 +833,41 @@ fn macro_rename_updates_rule_calls_and_invocations_without_touching_strings() {
             .iter()
             .all(|edit| edit["range"]["start"]["line"].as_u64().unwrap() < 4)
     );
+    client.close();
+}
+
+#[test]
+fn type_parameter_rename_includes_constraints_and_keeps_other_scopes() {
+    let source = "public class Box<T,TOther> where T : class { public T Read(T value) => value; }\nT Identity<T>(T value) where T : struct => value;";
+    let mut client = Client::new(true, source);
+    let cursor = u32::try_from(source.find("T,TOther").unwrap()).unwrap();
+    let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+    assert_eq!(prepare["result"]["placeholder"], "T", "{prepare}");
+    let tokens = client.request(
+        "textDocument/semanticTokens/full",
+        json!({"textDocument":{"uri":client.uri}}),
+    );
+    let tokens = tokens["result"]["data"].as_array().unwrap();
+    assert_eq!(
+        tokens
+            .as_chunks::<5>()
+            .0
+            .iter()
+            .filter(|token| token[3] == json!(client.type_parameter_kind))
+            .count(),
+        9
+    );
+    let references = client.request("textDocument/references", json!({"textDocument":{"uri":client.uri},"position":{"line":0,"character":cursor},"context":{"includeDeclaration":true}}));
+    assert_eq!(references["result"].as_array().unwrap().len(), 4);
+    let rejected = client.rename(0, cursor, "TOther");
+    assert_eq!(rejected["error"]["code"], -32803);
+    let result = client.rename(0, cursor, "TItem");
+    let changes = result["result"]["documentChanges"]
+        .as_array()
+        .unwrap_or_else(|| panic!("type parameter edit: {result}"));
+    assert_eq!(changes.len(), 1);
+    let edits = changes[0]["edits"].as_array().unwrap();
+    assert_eq!(edits.len(), 4);
+    assert!(edits.iter().all(|edit| edit["range"]["start"]["line"] == 0));
     client.close();
 }

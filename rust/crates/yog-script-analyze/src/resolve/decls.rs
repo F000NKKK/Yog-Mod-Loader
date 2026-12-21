@@ -313,15 +313,18 @@ impl Resolver<'_, '_> {
                 };
                 self.define(&key, DefKind::Lifetime, Case::Any, false);
             } else {
-                self.define(&g.name, DefKind::Type, Case::TypeParam, false);
+                self.define(&g.name, DefKind::TypeParameter, Case::TypeParam, false);
             }
         }
     }
 
     fn constraints(&mut self, constraints: &[Where]) {
-        for b in constraints.iter().flat_map(|w| &w.bounds) {
-            if let Constraint::Type(t) = b {
-                self.ty(t);
+        for constraint in constraints {
+            self.refer_type(&constraint.name.text, constraint.name.span);
+            for bound in &constraint.bounds {
+                if let Constraint::Type(t) = bound {
+                    self.ty(t);
+                }
             }
         }
     }

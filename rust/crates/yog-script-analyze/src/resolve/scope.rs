@@ -21,8 +21,10 @@ pub enum DefKind {
     Variable,
     Param,
     Method,
-    /// A type: a class, record, union, enum, interface, alias, unit, generic.
+    /// A type: a class, record, union, enum, interface, alias or unit.
     Type,
+    /// A lexically scoped generic type parameter.
+    TypeParameter,
     /// An enum declaration, separate from a class or record.
     Enum,
     /// An enum's case, a union's variant.
@@ -226,6 +228,7 @@ impl Resolver<'_, '_> {
                 }
                 let kind = match self.symbols.defs[id].kind {
                     DefKind::Param => crate::SemanticKind::Parameter,
+                    DefKind::TypeParameter => crate::SemanticKind::TypeParameter,
                     DefKind::Variable | DefKind::ReadOnly if probe.locals.contains(&id) => {
                         crate::SemanticKind::Variable
                     }
@@ -251,6 +254,23 @@ impl Resolver<'_, '_> {
             .iter()
             .rev()
             .find_map(|s| s.names.get(name).copied())
+    }
+
+    /// Syntactic type names select generic parameters from the type scope,
+    /// even if a nested value binding uses the same spelling.
+    pub(super) fn refer_type(&mut self, name: &str, span: Span) -> Option<DefKind> {
+        if let Some(id) = self
+            .scopes
+            .iter()
+            .rev()
+            .filter_map(|scope| scope.names.get(name).copied())
+            .find(|&id| self.symbols.defs[id].kind == DefKind::TypeParameter)
+        {
+            self.symbols.refs.push((span, id));
+            Some(DefKind::TypeParameter)
+        } else {
+            self.refer(name, span)
+        }
     }
 
     /// A use of `name` at `span`: recorded when it's one of the source's

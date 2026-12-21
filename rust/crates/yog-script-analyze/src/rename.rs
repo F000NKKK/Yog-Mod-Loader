@@ -222,7 +222,9 @@ fn prepare(name: &str, source: &str, offset: usize, env: Env<'_>) -> Option<Prep
     }
     let symbols = checked.symbols;
     let (hit, id) = target(&symbols, offset)?;
-    if !symbols.local_bindings.contains(&id) {
+    if !symbols.local_bindings.contains(&id)
+        && symbols.defs.get(id)?.kind != crate::resolve::DefKind::TypeParameter
+    {
         return None;
     }
     let def = symbols.defs.get(id)?;
@@ -407,6 +409,13 @@ mod tests {
         let offset = text.find("return count").unwrap() + "return ".len();
         let hit = prepare_local_rename("demo.ys", text, offset, Env::default()).unwrap();
         assert_eq!(&text[hit.start as usize..hit.end as usize], "count");
+    }
+
+    #[test]
+    fn type_parameter_rename_does_not_change_a_nested_value_binding() {
+        let source = "public class Box<T> { public T Read(T value) { let T = 1; T result = value; return result; } }";
+        let expected = "public class Box<TItem> { public TItem Read(TItem value) { let T = 1; TItem result = value; return result; } }";
+        assert_eq!(rename(source, "T>", "TItem"), Ok(expected.into()));
     }
 
     #[test]

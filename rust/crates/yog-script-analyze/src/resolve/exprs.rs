@@ -222,7 +222,7 @@ impl Resolver<'_, '_> {
                     written.insert(std::ptr::from_ref(last) as usize);
                 }
                 if let Some(first) = path.first() {
-                    self.refer(&first.text, first.span);
+                    self.refer_type(&first.text, first.span);
                 }
                 args.iter().for_each(|a| self.ty(a));
             }

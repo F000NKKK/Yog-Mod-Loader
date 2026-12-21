@@ -54,6 +54,7 @@ impl Checker<'_, '_, '_> {
                         {
                             crate::SemanticKind::Enum
                         }
+                        Type::Param(_) => crate::SemanticKind::TypeParameter,
                         _ => crate::SemanticKind::Type,
                     };
                     self.types.mark(name.span, kind, &name.text);
