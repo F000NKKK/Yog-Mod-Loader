@@ -794,3 +794,27 @@ fn locks_lend_their_value() {
     let waits = "using System.Threading;\nusing System.Threading.Tasks;\nasync void F(Lock<i32> l) {\n    lock (l) { await Task.Yield(); }\n}\n";
     assert_eq!(codes(waits), [script_problem::AWAIT_OUTSIDE_ASYNC]);
 }
+
+#[test]
+fn ordered_named_arguments_are_checked_and_select_overloads() {
+    let source = "i32 Pair(i32 left, i32 right) => left * 10 + right; ";
+    assert!(codes(&format!("{source} i32 Use() => Pair(left: 3, right: 5);")).is_empty());
+    assert_eq!(
+        codes(&format!("{source} i32 Use() => Pair(right: 5, left: 3);")),
+        [script_problem::WRONG_ARGS]
+    );
+    assert_eq!(
+        codes(&format!(
+            "{source} i32 Use() => Pair(missing: 3, right: 5);"
+        )),
+        [script_problem::WRONG_ARGS]
+    );
+    assert_eq!(
+        codes(&format!(
+            "{source} i32 Use() => Pair(left: true, right: 5);"
+        )),
+        [script_problem::TYPE_MISMATCH]
+    );
+    let overloads = "i32 Read(i32 value) => value; i32 Read(i32 first, i32 second) => first + second; i32 Use() => Read(first: 1, second: 2);";
+    assert!(codes(overloads).is_empty());
+}

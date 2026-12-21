@@ -220,3 +220,10 @@ fn content_ids_are_their_text() {
         Ok(Value::str("minecraft:stick minecraft lamp"))
     );
 }
+
+#[test]
+fn named_arguments_in_declared_order_preserve_runtime_argument_order() {
+    let source =
+        "i32 Pair(i32 left, i32 right) => left * 10 + right; i32 Use() => Pair(left: 3, right: 5);";
+    assert_eq!(run(source, "Use", vec![]), Ok(int(35)));
+}

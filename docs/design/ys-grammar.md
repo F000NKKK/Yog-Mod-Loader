@@ -431,7 +431,7 @@ lambda      = (IDENT | '(' (param_or_name (',' param_or_name)*)? ')') '=>' (expr
 param_or_name = type? IDENT ;
 block_lambda = '{' stmt* expr? '}' ;                               (* trailing lambda: `it` its parameter, the last expression its value *)
 call_args   = '(' (arg (',' arg)*)? ')' ;
-arg         = (IDENT ':')? pass? (out_decl | expr) ;               (* named arguments, as in C# *)
+arg         = (IDENT ':')? pass? (out_decl | expr) ;               (* named argument syntax; resolved methods currently require declaration order *)
 out_decl    = ('let' 'mut'? | type) IDENT ;                  (* F(out let x) *)
 ```
 

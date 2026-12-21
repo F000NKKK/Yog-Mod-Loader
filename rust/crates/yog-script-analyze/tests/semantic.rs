@@ -648,3 +648,25 @@ i32 Unknown() => missing!(3);
     assert!(builtin.definition.is_none());
     assert!(diagnostics.iter().any(|d| d.is_error()));
 }
+
+#[test]
+fn named_arguments_link_to_the_exact_parameter_of_the_resolved_overload() {
+    let library = "namespace Example; public class Reader { public static i32 Read(i32 value) => value; public static i32 Read(i32 value, i32 other) => value+other; }";
+    let other = declarations("Reader.ys", library, Env::default());
+    let source = "using Example; i32 One() => Reader.Read(value: 1); i32 Two() => Reader.Read(value: 1, other: 2);";
+    let env = Env {
+        others: &[&other],
+        ..Env::default()
+    };
+    let tokens = semantic_tokens("Caller.ys", source, env);
+    let params: Vec<_> = tokens
+        .iter()
+        .filter(|token| token.kind == SemanticKind::Parameter)
+        .filter_map(|token| token.project_definition.as_ref())
+        .map(|target| target.span.start as usize)
+        .collect();
+    let first = library.find("value)").unwrap();
+    let second = library.find("value,").unwrap();
+    let third = library.find("other)").unwrap();
+    assert_eq!(params, [first, second, third]);
+}

@@ -62,7 +62,28 @@ impl Checker<'_, '_, '_> {
         args: &[&Arg],
         at: Span,
     ) -> (Type, Option<Chosen>) {
-        if sigs.is_empty() || args.iter().any(|a| a.name.is_some()) {
+        if args.iter().any(|a| a.name.is_some()) {
+            self.report.error(
+                script_problem::WRONG_ARGS,
+                at,
+                "named arguments require a resolved method declaration",
+            );
+            self.lambdas_alone(args);
+            return (Type::Unknown, None);
+        }
+        self.pick_ordered(sigs, given, args, at)
+    }
+
+    /// The caller has already checked that every named argument occupies its
+    /// declared position. Argument evaluation and lowering remain positional.
+    pub(super) fn pick_ordered(
+        &mut self,
+        sigs: &[Signature],
+        given: &[Type],
+        args: &[&Arg],
+        at: Span,
+    ) -> (Type, Option<Chosen>) {
+        if sigs.is_empty() {
             self.lambdas_alone(args);
             return (Type::Unknown, None);
         }

@@ -300,3 +300,41 @@ fn generated_reference_prevents_a_partial_project_edit() {
     assert!(response.get("result").is_none());
     client.close();
 }
+
+#[test]
+fn project_parameter_rename_updates_named_call_labels_and_the_method_body() {
+    let project = Project::new("named");
+    let source = "using Example; i32 Use() => Reader.Read(value: 3);";
+    let declaration = "namespace Example; public class Reader { public static i32 Read(i32 value) => value; public static i32 Read(i32 value, i32 other) => value+other; }";
+    project.write("Reader.ys", declaration);
+    let caller = project.write("Caller.ys", source);
+    project.write(
+        "Other.ys",
+        "using Example; i32 Other() => Reader.Read(value: 1, other: 2);",
+    );
+    let mut client = Client::at_path(true, source, &caller);
+    let cursor = u32::try_from(source.find("value:").unwrap()).unwrap();
+    let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+    assert_eq!(prepare["result"]["placeholder"], "value", "{prepare}");
+    let references = client.request("textDocument/references", json!({"textDocument":{"uri":client.uri},"position":{"line":0,"character":cursor},"context":{"includeDeclaration":true}}));
+    assert_eq!(references["result"].as_array().unwrap().len(), 3);
+    let response = client.rename(0, cursor, "amount");
+    let changes = response["result"]["documentChanges"]
+        .as_array()
+        .expect("named parameter workspace edit");
+    assert_eq!(changes.len(), 2, "{response}");
+    assert_eq!(
+        changes
+            .iter()
+            .map(|change| change["edits"].as_array().unwrap().len())
+            .sum::<usize>(),
+        3
+    );
+    assert!(changes.iter().all(|change| {
+        !change["textDocument"]["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("/Other.ys")
+    }));
+    client.close();
+}

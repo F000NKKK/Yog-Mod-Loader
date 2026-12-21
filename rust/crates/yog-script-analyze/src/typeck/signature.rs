@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 
+use super::calls::ordered_labels;
 use super::members::{Callee, Signature};
 use super::{Allowed, Checker, Editor, Type, check_with_editor};
 use crate::ast::{Arg, ExprKind, File, Method, Param};
@@ -128,7 +129,8 @@ impl Checker<'_, '_, '_> {
                 .and_then(|index| index.checked_sub(receiver));
             if preferred.is_none()
                 && focus.is_some()
-                && args[..prefix].iter().all(|arg| arg.name.is_none())
+                && ordered_labels(params, &args[..prefix])
+                && name.is_none_or(|name| params.get(active).is_some_and(|p| p.name.text == name))
                 && self
                     .quietly(|checker| checker.fits_prefix(sig, &given[..prefix], &args[..prefix]))
             {

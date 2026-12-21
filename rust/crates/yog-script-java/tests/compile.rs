@@ -673,3 +673,13 @@ fn a_mod_provider_uses_its_own_request_record() {
         "{out}"
     );
 }
+
+#[test]
+fn ordered_named_arguments_lower_to_verified_positional_java() {
+    let source =
+        "i32 Pair(i32 left, i32 right) => left * 10 + right; i32 Use() => Pair(left: 3, right: 5);";
+    let output = java(source).unwrap();
+    assert!(output.contains("Pair(3, 5)"), "{output}");
+    assert!(!output.contains("left:"));
+    assert!(!output.contains("right:"));
+}

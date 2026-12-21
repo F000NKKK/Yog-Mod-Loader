@@ -117,6 +117,7 @@ fn project_symbol(kind: SemanticKind) -> bool {
             | SemanticKind::Enum
             | SemanticKind::EnumVariant
             | SemanticKind::Property
+            | SemanticKind::Parameter
     )
 }
 
@@ -153,7 +154,11 @@ fn count(
     let current = analyze(source);
     let mut counts: std::collections::BTreeMap<(u32, u32), usize> = current
         .iter()
-        .filter(|t| t.is_declaration && (project_symbol(t.kind) || t.kind == SemanticKind::Macro))
+        .filter(|t| {
+            t.is_declaration
+                && t.kind != SemanticKind::Parameter
+                && (project_symbol(t.kind) || t.kind == SemanticKind::Macro)
+        })
         .map(|t| ((t.span.start, t.span.end), 0))
         .collect();
     if counts.is_empty() {

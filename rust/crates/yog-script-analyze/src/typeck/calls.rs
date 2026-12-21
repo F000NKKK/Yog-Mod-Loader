@@ -7,8 +7,9 @@ use super::context::Context;
 use super::members::{Callee, Signature};
 use super::model::Type;
 use super::types::MethodUse;
-use crate::ast::{Arg, Expr, ExprKind, Method};
+use crate::ast::{Arg, Expr, ExprKind, Method, Param};
 use crate::source::token::Span;
+use yog_ids::script_problem;
 
 impl Checker<'_, '_, '_> {
     /// A call: its arguments checked against the callee's parameters; its result.
@@ -146,7 +147,10 @@ impl Checker<'_, '_, '_> {
         }
         let sigs: Vec<Signature> = methods
             .iter()
-            .map(|(m, context)| self.in_context(context, |c| c.signature(m)))
+            .filter(|(method, _)| ordered_labels(&method.params, args))
+            .map(|(m, context)| {
+                self.in_context(context, |c| c.signature(m).for_labels(&m.params, args))
+            })
             .map(|s| s.given(explicit))
             .collect();
         let fits = self.quietly(|c| c.fits_any(&sigs, given, args));
@@ -169,15 +173,29 @@ impl Checker<'_, '_, '_> {
         explicit: &[Type],
         (at, name_span): (Span, Option<Span>),
     ) -> (Type, Option<MethodUse>) {
-        let sigs: Vec<Signature> = methods
+        let candidates: Vec<_> = methods
             .iter()
-            .map(|(m, context)| self.in_context(context, |c| c.signature(m)))
+            .filter(|(method, _)| ordered_labels(&method.params, args))
+            .collect();
+        if candidates.is_empty() && args.iter().any(|arg| arg.name.is_some()) {
+            self.report.error(
+                script_problem::WRONG_ARGS,
+                at,
+                "named arguments must match their declared parameter positions",
+            );
+            return (Type::Unknown, None);
+        }
+        let sigs: Vec<Signature> = candidates
+            .iter()
+            .map(|(m, context)| {
+                self.in_context(context, |c| c.signature(m).for_labels(&m.params, args))
+            })
             .map(|s| s.given(explicit))
             .collect();
         let before = self.report.out.len();
-        let (t, chosen) = self.pick(&sigs, given, args, at);
+        let (t, chosen) = self.pick_ordered(&sigs, given, args, at);
         let used = chosen.map(|c| {
-            let (m, context) = &methods[c.index];
+            let (m, context) = candidates[c.index];
             if c.applicable
                 && self.report.out.len() == before
                 && name_span.is_some()
@@ -190,6 +208,9 @@ impl Checker<'_, '_, '_> {
                     c.rest_from,
                     at.end,
                 );
+                if let Some(origin) = context.method_origin {
+                    self.mark_named_arguments(&m.params, args, origin);
+                }
             }
             if let Some(origin) = context.method_origin
                 && given.iter().all(Type::known)
@@ -206,6 +227,24 @@ impl Checker<'_, '_, '_> {
             }
         });
         (t, used)
+    }
+
+    fn mark_named_arguments(
+        &mut self,
+        params: &[Param],
+        args: &[&Arg],
+        origin: crate::semantic::SymbolSource,
+    ) {
+        for (param, arg) in params.iter().zip(args) {
+            if let Some(name) = &arg.name {
+                self.types.mark_symbol_definition(
+                    name.span,
+                    &param.name,
+                    origin,
+                    crate::SemanticKind::Parameter,
+                );
+            }
+        }
     }
 
     /// Method `m` (its declaration's `context`) as a call uses it: whose,
@@ -271,7 +310,34 @@ impl Checker<'_, '_, '_> {
     }
 }
 
+/// No reordering, skipping, or duplicate parameter positions until lowering
+/// can preserve written evaluation order for arbitrary named arguments.
+pub(super) fn ordered_labels(params: &[Param], args: &[&Arg]) -> bool {
+    args.iter().enumerate().all(|(index, arg)| {
+        arg.name.as_ref().is_none_or(|name| {
+            params
+                .get(index)
+                .is_some_and(|param| param.name.text == name.text)
+        })
+    })
+}
+
 impl Signature {
+    /// A named variadic parameter takes its declared array, never an
+    /// implicitly expanded single element.
+    fn for_labels(mut self, params: &[Param], args: &[&Arg]) -> Self {
+        if self.rest
+            && params
+                .len()
+                .checked_sub(1)
+                .and_then(|i| args.get(i))
+                .is_some_and(|arg| arg.name.is_some())
+        {
+            self.rest = false;
+        }
+        self
+    }
+
     /// The signature with its own type parameters bound by `explicit` (in
     /// order), none left to infer; as it is when none are given. One of
     /// another count of them takes nothing.

@@ -132,3 +132,11 @@ fn primary_generic_constructor_displays_the_resolved_parameter_type() {
     assert_eq!(signature.label, "new Box<string>(string value, i32 count)");
     assert_eq!(signature.active_parameter, Some(1));
 }
+
+#[test]
+fn named_argument_prefix_selects_the_compatible_overload() {
+    assert_eq!(
+        at(r#"i32 Use() => Pick(first: "hi", width: ⚑2);"#),
+        Some(("i32 Pick(string first, i32 width)".into(), Some(1)))
+    );
+}

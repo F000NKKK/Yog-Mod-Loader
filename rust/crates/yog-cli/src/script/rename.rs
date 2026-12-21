@@ -147,17 +147,22 @@ fn edges(source: usize, tokens: &[SemanticToken], sources: &Sources) -> Vec<Edge
         .collect()
 }
 
-fn eligible_method(decls: &[Decl], span: Span, static_container: bool) -> bool {
+fn eligible_method(decls: &[Decl], span: Span, kind: SemanticKind, static_container: bool) -> bool {
     decls.iter().any(|decl| match &decl.kind {
         DeclKind::Namespace {
             body: Some(body), ..
-        } => eligible_method(body, span, false),
+        } => eligible_method(body, span, kind, false),
         DeclKind::Type { body, .. } | DeclKind::Mod { body, .. } => {
-            eligible_method(body, span, true)
+            eligible_method(body, span, kind, true)
         }
         DeclKind::Method(method) => {
-            method.name.span == span
-                && method.body.is_some()
+            (match kind {
+                SemanticKind::Method => method.name.span == span,
+                SemanticKind::Parameter => {
+                    method.params.iter().any(|param| param.name.span == span)
+                }
+                _ => false,
+            }) && method.body.is_some()
                 && method.explicit.is_none()
                 && (!static_container || decl.has(Modifier::Static))
                 && decl.attributes.is_empty()
@@ -187,7 +192,7 @@ fn candidate(
         return None;
     }
     let hit = hit_at(&tokens, cursor)?;
-    if hit.kind != SemanticKind::Method {
+    if !matches!(hit.kind, SemanticKind::Method | SemanticKind::Parameter) {
         return None;
     }
     let target = target_of(snapshot.selected, hit, &snapshot.sources).or_else(|| {
@@ -196,7 +201,12 @@ fn candidate(
             span: hit.span,
         })
     })?;
-    if !eligible_method(&project.decls[target.source].1, target.span, false) {
+    if !eligible_method(
+        &project.decls[target.source].1,
+        target.span,
+        hit.kind,
+        false,
+    ) {
         return None;
     }
     let (target_name, target_text) = &snapshot.sources[target.source];
