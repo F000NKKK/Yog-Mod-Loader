@@ -10,6 +10,12 @@ Requires Rust 1.100.0.
 
 Internal loader/tooling component. For an ordinary Rust mod, use [yog-api](https://crates.io/crates/yog-api).
 
+On macOS, the debugger uses the token-based Mach thread suspension pair when
+the running OS provides both functions. Older supported macOS releases use
+the original paired thread operations. Each held thread is resumed or cleaned
+up independently; a consumed suspension token is never reused.
+
+
 ## Source and verification
 
 From the repository’s rust/ directory:

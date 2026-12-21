@@ -17,7 +17,6 @@ use mach2::exception_types::{
 use mach2::mach_types::{task_t, thread_act_t};
 use mach2::port::{MACH_PORT_NULL, mach_port_t};
 use mach2::task::{task_get_exception_ports, task_set_exception_ports};
-use mach2::thread_act::{thread_resume, thread_suspend};
 use mach2::thread_status::{THREAD_STATE_NONE, thread_state_flavor_t};
 use std::sync::Mutex;
 
@@ -25,11 +24,13 @@ use crate::process::arch::TRAP_ADVANCE;
 use crate::process::target::{Event, Module, OsError, Regs, Target, Tid};
 
 use events::{ExitWatch, Ports, Received};
+use suspension::ThreadHold;
 use sys::check;
 
 mod events;
 mod images;
 mod state;
+mod suspension;
 mod sys;
 
 /// The most exception handlers a task can have (one per exception type).
@@ -92,7 +93,7 @@ pub struct Process {
     /// Events of other threads, kept while waiting on one.
     queue: VecDeque<Event>,
     /// Threads we hold stopped (suspended).
-    held: HashSet<Tid>,
+    held: HashMap<Tid, ThreadHold>,
     /// Threads we single-stepped: their next breakpoint exception is ours.
     stepping: HashSet<Tid>,
     /// Addresses of our breakpoints (ever): a trap there is ours.
@@ -171,19 +172,17 @@ impl Process {
     /// Suspends `tid`: it stays stopped while the process runs on.
     fn hold(&mut self, tid: Tid) -> Result<(), OsError> {
         let thread = self.thread(tid)?;
-        if !self.held.contains(&tid) {
-            // SAFETY: a thread port of ours.
-            check("stopping a thread", unsafe { thread_suspend(thread) })?;
-            self.held.insert(tid);
+        if let Entry::Vacant(slot) = self.held.entry(tid) {
+            slot.insert(ThreadHold::acquire(thread)?);
         }
         Ok(())
     }
 
     fn forget(&mut self, tid: Tid) {
+        self.held.remove(&tid);
         if let Some(thread) = self.threads.remove(&tid) {
             sys::release(thread);
         }
-        self.held.remove(&tid);
         self.stepping.remove(&tid);
     }
 
@@ -279,7 +278,7 @@ impl Target for Process {
             leader: 0,
             threads: HashMap::new(),
             queue: VecDeque::new(),
-            held: HashSet::new(),
+            held: HashMap::new(),
             stepping: HashSet::new(),
             claimed: HashSet::new(),
         };
@@ -319,10 +318,13 @@ impl Target for Process {
 
     fn resume(&mut self, tid: Tid) -> Result<(), OsError> {
         event_log!("resume {tid}");
-        let thread = self.thread(tid)?;
-        if self.held.remove(&tid) {
-            // SAFETY: a thread port of ours, suspended by us.
-            check("resuming a thread", unsafe { thread_resume(thread) })?;
+        self.thread(tid)?;
+        if let Entry::Occupied(mut slot) = self.held.entry(tid) {
+            let result = slot.get_mut().resume();
+            if !slot.get().is_held() {
+                slot.remove();
+            }
+            result?;
         }
         Ok(())
     }
@@ -388,7 +390,7 @@ impl Target for Process {
         images::modules(self.task)
     }
 
-    fn detach(&mut self, stopped: &[Tid]) {
+    fn detach(&mut self, _stopped: &[Tid]) {
         self.previous.restore(self.task);
         self.drain();
         for tid in std::mem::take(&mut self.stepping) {
@@ -396,9 +398,9 @@ impl Target for Process {
                 let _ = state::set_stepping(thread, false);
             }
         }
-        for &tid in stopped.iter().chain(self.held.clone().iter()) {
-            let _ = self.resume(tid);
-        }
+        // The owned holds, not the debugger's logical thread list, are
+        // authoritative. Dropping each balances exactly our suspension.
+        self.held.clear();
         for (_, thread) in self.threads.drain() {
             sys::release(thread);
         }
