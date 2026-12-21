@@ -160,8 +160,8 @@ pub(crate) fn install_targets(targets: &[&Platform]) {
 
 /// The mod toolchain's sysroot, if it's installed.
 pub(crate) fn toolchain_sysroot() -> Option<PathBuf> {
-    let out = Command::new("rustc")
-        .args([&format!("+{RUST_TOOLCHAIN}"), "--print", "sysroot"])
+    let out = Command::new("rustup")
+        .args(["run", RUST_TOOLCHAIN, "rustc", "--print", "sysroot"])
         .output()
         .ok()?;
     out.status
@@ -213,8 +213,8 @@ pub(crate) fn lib_filename(name: &str, os: &str) -> String {
 
 /// Whether `cargo zigbuild` is installed.
 pub(crate) fn has_zigbuild() -> bool {
-    Command::new("cargo")
-        .args(["zigbuild", "--help"])
+    Command::new("rustup")
+        .args(["run", RUST_TOOLCHAIN, "cargo", "zigbuild", "--help"])
         .output()
         .is_ok_and(|o| o.status.success())
 }

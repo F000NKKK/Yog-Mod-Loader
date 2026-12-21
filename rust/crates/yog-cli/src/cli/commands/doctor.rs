@@ -2,7 +2,10 @@
 
 pub(super) const WORDS: &[&str] = &["doctor"];
 
-pub(super) fn run(_rest: &[String]) -> Result<(), String> {
-    crate::cli::project::setup::doctor_cmd();
-    Ok(())
+pub(super) fn run(rest: &[String]) -> Result<(), String> {
+    match rest {
+        [] => crate::cli::project::setup::doctor_cmd(false),
+        [flag] if flag == "--json" => crate::cli::project::setup::doctor_cmd(true),
+        _ => Err("usage: yog doctor [--json]".into()),
+    }
 }

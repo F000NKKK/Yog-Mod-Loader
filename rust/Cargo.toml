@@ -75,7 +75,7 @@ members = [
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.100.0"
 authors = ["F000NK, Yog Team, Voluntas Progressus"]
 # Default for the protected engine (runtime + host). The mod-author-facing
 # `yog-api` overrides this with a permissive license so the

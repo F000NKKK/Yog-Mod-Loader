@@ -33,17 +33,38 @@ pub(crate) fn setup() -> Result<(), String> {
     Ok(())
 }
 
+/// Probe the exact compiler Cargo will use for generated mod projects.
+/// No default-toolchain mutation and no implicit download during detection.
+fn tool_version(tool: &str) -> Option<String> {
+    first_line_of("rustup", &["run", RUST_TOOLCHAIN, tool, "--version"])
+}
+
 pub(crate) fn check_rust() -> bool {
-    eprint!("  [?] Rust / cargo ... ");
-    if let Some(ver) = first_line_of("cargo", &["--version"]) {
+    eprint!("  [?] Rust {RUST_TOOLCHAIN} / cargo ... ");
+    if let Some(ver) = tool_version("cargo") {
         eprintln!("OK  ({ver})");
-        true
-    } else {
+        return true;
+    }
+    if first_line_of("rustup", &["--version"]).is_none() {
         eprintln!("NOT FOUND");
         eprintln!("       Install Rust via rustup:");
         eprintln!("         curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh");
-        false
+        return false;
     }
+    eprintln!("NOT INSTALLED");
+    // Setup is explicitly requested; doctor uses only read-only probes.
+    let installed = Command::new("rustup")
+        .args([
+            "toolchain",
+            "install",
+            RUST_TOOLCHAIN,
+            "--profile",
+            "minimal",
+            "--no-self-update",
+        ])
+        .status()
+        .is_ok_and(|status| status.success());
+    installed && tool_version("cargo").is_some()
 }
 
 pub(crate) fn check_zigbuild() -> bool {
@@ -59,9 +80,16 @@ pub(crate) fn check_zigbuild() -> bool {
         std::io::stdin().read_line(&mut input).ok();
         let input = input.trim().to_lowercase();
         if input.is_empty() || input == "y" {
-            eprintln!("       Running: cargo install cargo-zigbuild");
-            let status = Command::new("cargo")
-                .args(["install", "cargo-zigbuild"])
+            eprintln!("       Running: cargo +{RUST_TOOLCHAIN} install cargo-zigbuild");
+            let status = Command::new("rustup")
+                .args([
+                    "run",
+                    RUST_TOOLCHAIN,
+                    "cargo",
+                    "install",
+                    "--locked",
+                    "cargo-zigbuild",
+                ])
                 .status();
             match status {
                 Ok(s) if s.success() => {
@@ -172,10 +200,12 @@ pub(crate) fn check_targets() {
 /// and non-interactive, so IDEs (Yog-IDLE) can show it and install what's
 /// missing themselves. `--json` is the machine-readable form; its keys are
 /// a stable contract.
+#[derive(serde::Serialize)]
 pub(crate) struct DoctorReport {
     pub(super) cli_version: &'static str,
     pub(super) rust_toolchain: &'static str,
     pub(super) cargo: Option<String>,
+    pub(super) rustc: Option<String>,
     pub(super) rustup: Option<String>,
     pub(super) cargo_zigbuild: bool,
     pub(super) zig: Option<String>,
@@ -188,7 +218,8 @@ pub(crate) fn doctor() -> DoctorReport {
     DoctorReport {
         cli_version: env!("CARGO_PKG_VERSION"),
         rust_toolchain: RUST_TOOLCHAIN,
-        cargo: first_line_of("cargo", &["--version"]),
+        cargo: tool_version("cargo"),
+        rustc: tool_version("rustc"),
         rustup: first_line_of("rustup", &["--version"]),
         cargo_zigbuild: has_zigbuild(),
         zig: first_line_of("zig", &["version"]),
@@ -209,6 +240,7 @@ impl DoctorReport {
             "yog {} (mods build with Rust {})",
             self.cli_version, self.rust_toolchain
         );
+        show("rustc", &self.rustc);
         show("cargo", &self.cargo);
         show("rustup", &self.rustup);
         println!(
@@ -233,6 +265,15 @@ impl DoctorReport {
 }
 
 /// `yog doctor [--json]`: the report, for people or (`json`) for tools.
-pub(crate) fn doctor_cmd() {
-    doctor().print();
+pub(crate) fn doctor_cmd(json: bool) -> Result<(), String> {
+    let report = doctor();
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(&report).map_err(|e| e.to_string())?
+        );
+    } else {
+        report.print();
+    }
+    Ok(())
 }

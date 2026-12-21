@@ -19,6 +19,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WS="$SCRIPT_DIR"
+cd "$WS"
 
 # ── Цвета ─────────────────────────────────────────────────────────────────────
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
@@ -150,8 +151,10 @@ fi
 # Версии внутренних крейтов живут в одном месте — корневом
 # [workspace.dependencies] (крейты берут их через `{ workspace = true }`).
 # Требования пинятся полной версией, поэтому обновляются при любом бампе.
-# Вне воркспейса на крейты ссылается только Yog-IDLE (через [patch] на пути).
-REF_FILES=("$WS/Cargo.toml" "$WS/../../Yog-IDLE/src-tauri/Cargo.toml")
+# Внешние приложения ссылаются на те же крейты. Если рабочие копии
+# находятся рядом, обновляем их требования; lock-файлы приложений обновляются
+# после публикации всей цепочки, когда версии доступны на crates.io.
+REF_FILES=("$WS/Cargo.toml" "$WS/../../Yog-IDLE/src-tauri/Cargo.toml" "$WS/../../Yog-Installer/Cargo.toml")
 
 # set_ref <crate> <file> <new>: `crate = "x"` и `crate = { version = "x", ... }`.
 set_ref() {
@@ -287,12 +290,14 @@ done
 
 # ── Шаг 2: один общий check по воркспейсу ────────────────────────────────────
 echo ""
-info "cargo check --workspace ..."
+info "cargo check, fmt и Clippy всех крейтов ..."
 if $DRY_RUN; then
-    dryrun "cargo check --workspace (пропущено)"
+    dryrun "cargo check --workspace; cargo fmt --all -- --check; cargo clippy --locked --workspace --all-targets --all-features -- -D warnings (пропущено)"
 else
     cargo check --offline --workspace 2>&1 | tail -3
-    ok "check пройден"
+    cargo fmt --all -- --check
+    cargo clippy --offline --locked --workspace --all-targets --all-features -- -D warnings
+    ok "check, fmt и Clippy пройдены"
 fi
 
 # ── Шаг 3: коммит бампов ──────────────────────────────────────────────────────
