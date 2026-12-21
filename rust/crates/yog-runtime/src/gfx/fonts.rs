@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use substrate_lock::Locked;
 use substrate_lock::ReadWrite;
 
-use jni::JNIEnv;
+use jni::Env;
 use yog_event::content::Font as Atlas;
 use yog_font::Font;
 use yog_graphics::{Color, Rect};
@@ -198,7 +198,7 @@ pub(crate) fn width(font: &Font, text: &str, scale: f32) -> f32 {
 }
 
 /// `text`'s run in font `id` at `px_per_em` pixels to an em: made (and kept) once.
-fn run(env: &mut JNIEnv, id: &str, font: &Font, text: &str, px_per_em: u32) -> Option<Run> {
+fn run(env: &mut Env, id: &str, font: &Font, text: &str, px_per_em: u32) -> Option<Run> {
     let key = (id.to_owned(), text.to_owned(), px_per_em);
     let mut runs = RUNS.locked();
     let runs = runs.get_or_insert_with(Runs::default);
@@ -263,35 +263,34 @@ pub(crate) fn draw(
     color: u32,
     with_shadow: bool,
 ) {
-    let Some(mut env) = crate::jni::util::attached_env() else {
-        return;
-    };
-    let sf = crate::gfx::frame::scale_factor();
-    let px_per_em = (EM * scale * sf).round().max(1.0) as u32;
-    let Some(r) = run(&mut env, id, font, text, px_per_em) else {
-        return;
-    };
-    let baseline = y + font.ascent as f32 * unit(font, scale);
-    let rect = |dx: f32| {
-        let (w, h) = (r.size.0 as f32 / sf, r.size.1 as f32 / sf);
-        Rect::new(
-            x + dx + r.offset.0 as f32 / sf,
-            baseline + dx + r.offset.1 as f32 / sf,
-            w,
-            h,
-        )
-    };
-    let tint = tint(Color(color));
-    if with_shadow {
-        crate::gfx::textures::draw(
-            &mut env,
-            &r.texture,
-            r.size,
-            rect(SHADOW_OFFSET * scale),
-            shadow(tint),
-        );
-    }
-    crate::gfx::textures::draw(&mut env, &r.texture, r.size, rect(0.0), tint);
+    let _ = crate::jni::util::with_attached_env(|env| {
+        let sf = crate::gfx::frame::scale_factor();
+        let px_per_em = (EM * scale * sf).round().max(1.0) as u32;
+        let Some(r) = run(env, id, font, text, px_per_em) else {
+            return;
+        };
+        let baseline = y + font.ascent as f32 * unit(font, scale);
+        let rect = |dx: f32| {
+            let (w, h) = (r.size.0 as f32 / sf, r.size.1 as f32 / sf);
+            Rect::new(
+                x + dx + r.offset.0 as f32 / sf,
+                baseline + dx + r.offset.1 as f32 / sf,
+                w,
+                h,
+            )
+        };
+        let tint = tint(Color(color));
+        if with_shadow {
+            crate::gfx::textures::draw(
+                env,
+                &r.texture,
+                r.size,
+                rect(SHADOW_OFFSET * scale),
+                shadow(tint),
+            );
+        }
+        crate::gfx::textures::draw(env, &r.texture, r.size, rect(0.0), tint);
+    });
 }
 
 #[cfg(test)]

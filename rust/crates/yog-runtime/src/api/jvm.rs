@@ -6,19 +6,28 @@
 
 use std::path::{Path, PathBuf};
 
-use jni::JNIEnv;
 use jni::objects::JString;
+use jni::{Env, jni_sig, jni_str, strings::JNIString};
 
-const PROBE: &str = "dev/yog/api/ApiProbe";
+const PROBE: &jni::strings::JNIStr = jni_str!("dev/yog/api/ApiProbe");
 
-fn string(env: &mut JNIEnv, method: &str) -> String {
+fn string(env: &mut Env, method: &str) -> String {
     let out = env
-        .call_static_method(PROBE, method, "()Ljava/lang/String;", &[])
+        .call_static_method(
+            PROBE,
+            JNIString::new(method),
+            jni_sig!("()Ljava/lang/String;"),
+            &[],
+        )
         .and_then(|v| v.l());
-    if env.exception_check().unwrap_or(false) {
-        env.exception_describe().ok();
+    if env.exception_check() {
+        env.exception_describe();
     }
-    env.get_string(&JString::from(out.unwrap())).unwrap().into()
+    JString::cast_local(env, out.unwrap())
+        .unwrap()
+        .mutf8_chars(env)
+        .unwrap()
+        .into()
 }
 
 #[test]
@@ -51,16 +60,19 @@ fn java_mods_on_the_bus() {
     ])
     .collect();
     assert!(jvm.compile(&sources), "javac failed");
-    let _ = crate::globals::JAVA_VM
-        .set(unsafe { jni::JavaVM::from_raw(jvm.vm.get_java_vm_pointer()) }.unwrap());
-    let mut env = jvm.vm.attach_current_thread().unwrap();
-    crate::bus::jvm_support::register_natives(&mut env).unwrap();
-    assert_eq!(
-        string(&mut env, "sameFrame"),
-        "true,true",
-        "a record is the generated record's frame"
-    );
-    assert_eq!(string(&mut env, "roundTrip"), "42,2x!,true,false,101");
+    let _ = crate::globals::JAVA_VM.set(jvm.vm.clone());
+    jvm.vm
+        .attach_current_thread(|env| {
+            crate::bus::jvm_support::register_natives(env).unwrap();
+            assert_eq!(
+                string(env, "sameFrame"),
+                "true,true",
+                "a record is the generated record's frame"
+            );
+            assert_eq!(string(env, "roundTrip"), "42,2x!,true,false,101");
+            Ok::<_, jni::errors::Error>(())
+        })
+        .unwrap();
 }
 
 /// A `.yog`'s yimage handed to the game as PNG through the wrapped pack
@@ -98,33 +110,40 @@ fn a_packs_yimages_are_read_as_pngs() {
     ])
     .collect();
     assert!(jvm.compile(&sources), "javac failed");
-    let _ = crate::globals::JAVA_VM
-        .set(unsafe { jni::JavaVM::from_raw(jvm.vm.get_java_vm_pointer()) }.unwrap());
-    let mut env = jvm.vm.attach_current_thread().unwrap();
-    crate::bus::jvm_support::register_natives(&mut env).unwrap();
-    crate::bus::own::register();
-    let img = yog_media::image::Image {
-        width: 2,
-        height: 2,
-        rgba: [[1, 2, 3, 255], [9, 9, 9, 255]].repeat(2).concat(),
-    };
-    let yimage = env
-        .byte_array_from_slice(&yog_media::yimage::encode(&img).unwrap())
+    let _ = crate::globals::JAVA_VM.set(jvm.vm.clone());
+    jvm.vm
+        .attach_current_thread(|env| {
+            crate::bus::jvm_support::register_natives(env).unwrap();
+            crate::bus::own::register();
+            let img = yog_media::image::Image {
+                width: 2,
+                height: 2,
+                rgba: [[1, 2, 3, 255], [9, 9, 9, 255]].repeat(2).concat(),
+            };
+            let yimage = env
+                .byte_array_from_slice(&yog_media::yimage::encode(&img).unwrap())
+                .unwrap();
+            let png = env
+                .byte_array_from_slice(&yog_media::image::encode_png(&img).unwrap())
+                .unwrap();
+            let out = env
+                .call_static_method(
+                    jni_str!("dev/yog/util/ImageProbe"),
+                    jni_str!("run"),
+                    jni_sig!("([B[B)Ljava/lang/String;"),
+                    &[(&yimage).into(), (&png).into()],
+                )
+                .and_then(|v| v.l());
+            if env.exception_check() {
+                env.exception_describe();
+            }
+            let out: String = JString::cast_local(env, out.unwrap())
+                .unwrap()
+                .mutf8_chars(env)
+                .unwrap()
+                .into();
+            assert_eq!(out, "true,true,[true],true");
+            Ok::<_, jni::errors::Error>(())
+        })
         .unwrap();
-    let png = env
-        .byte_array_from_slice(&yog_media::image::encode_png(&img).unwrap())
-        .unwrap();
-    let out = env
-        .call_static_method(
-            "dev/yog/util/ImageProbe",
-            "run",
-            "([B[B)Ljava/lang/String;",
-            &[(&yimage).into(), (&png).into()],
-        )
-        .and_then(|v| v.l());
-    if env.exception_check().unwrap_or(false) {
-        env.exception_describe().ok();
-    }
-    let out: String = env.get_string(&JString::from(out.unwrap())).unwrap().into();
-    assert_eq!(out, "true,true,[true],true");
 }

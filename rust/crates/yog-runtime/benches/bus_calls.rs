@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use jni::JNIEnv;
-use jni::objects::JValue;
+use jni::strings::JNIString;
+use jni::{Env, JValue, jni_sig, jni_str};
 use yog_abi::{YogBytes, YogReply, YogStatus, status};
 use yog_core::{BlockArea, Point, SlotStack};
 use yog_data::frame::{read_frame, read_view, to_frame};
@@ -66,12 +66,12 @@ unsafe extern "C" fn point_back(
     status::OK
 }
 
-fn probe(env: &mut JNIEnv, method: &str, address: &str) {
+fn probe(env: &mut Env, method: &str, address: &str) {
     let a = env.new_string(address).expect("a string");
     env.call_static_method(
-        "dev/yog/BusProbe",
-        method,
-        "(Ljava/lang/String;)V",
+        jni_str!("dev/yog/BusProbe"),
+        JNIString::new(method),
+        jni_sig!("(Ljava/lang/String;)V"),
         &[JValue::Object(&a)],
     )
     .expect("the probe");
@@ -90,14 +90,21 @@ fn bench(c: &mut Criterion) {
     };
     let vm = jvm::start(&jdk, &compile(&jdk));
     jvm::adopt(&vm);
-    let mut env = vm.attach_current_thread().expect("attached");
-    jvm::register_natives(&mut env).expect("natives");
+    vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        bench_attached(c, env);
+        Ok(())
+    })
+    .expect("attached");
+}
+
+fn bench_attached(c: &mut Criterion, env: &mut Env) {
+    jvm::register_natives(env).expect("natives");
     for (method, address) in [
         ("providePoint", "bench:point"),
         ("provideInventory", "bench:inventory"),
         ("provideArea", "bench:area"),
     ] {
-        probe(&mut env, method, address);
+        probe(env, method, address);
     }
     jvm::provide_native("bench:rust_point", point_back);
     let (point, inventory, area, rust_point) = (
@@ -177,9 +184,9 @@ fn bench(c: &mut Criterion) {
     let mut java_calls = |n: u64| {
         let start = Instant::now();
         env.call_static_method(
-            "dev/yog/BusProbe",
-            "callPoints",
-            "(Ljava/lang/String;J)D",
+            jni_str!("dev/yog/BusProbe"),
+            jni_str!("callPoints"),
+            jni_sig!("(Ljava/lang/String;J)D"),
             &[JValue::Object(&address), JValue::Long(n as i64)],
         )
         .expect("calls");

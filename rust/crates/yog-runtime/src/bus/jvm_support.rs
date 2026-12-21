@@ -5,94 +5,83 @@
 
 use std::os::raw::c_void;
 
-use jni::{JNIEnv, NativeMethod};
+use jni::{Env, NativeMethod, jni_str};
 use yog_abi::YogHandlerFn;
 #[cfg(feature = "bench")]
 use yog_abi::{YogReply, YogStatus};
 
 use super::{Handler, ROUTER, arena, java};
 
-fn native(name: &str, sig: &str, f: *mut c_void) -> NativeMethod {
-    NativeMethod {
-        name: name.into(),
-        sig: sig.into(),
-        fn_ptr: f,
-    }
+macro_rules! native {
+    ($name:literal, $sig:literal, $f:path $(,)?) => {
+        // SAFETY: the listed descriptor matches the corresponding JNI export.
+        unsafe { NativeMethod::from_raw_parts(jni_str!($name), jni_str!($sig), $f as *mut c_void) }
+    };
 }
 
 /// Binds `YogBus`'s and `YogAtoms`' natives to the runtime's functions.
-pub fn register_natives(env: &mut JNIEnv) -> jni::errors::Result<()> {
+pub fn register_natives(env: &mut Env) -> jni::errors::Result<()> {
     let bus = [
-        native(
+        native!(
             "nativeResolve",
             "(Ljava/lang/String;)I",
-            java::Java_dev_yog_YogBus_nativeResolve as *mut c_void,
+            java::Java_dev_yog_YogBus_nativeResolve,
         ),
-        native(
+        native!(
             "nativeCall",
             "(I[B)[B",
-            java::Java_dev_yog_YogBus_nativeCall as *mut c_void,
+            java::Java_dev_yog_YogBus_nativeCall,
         ),
-        native(
+        native!(
             "nativeEmit",
             "(I[B)[B",
-            java::Java_dev_yog_YogBus_nativeEmit as *mut c_void,
+            java::Java_dev_yog_YogBus_nativeEmit,
         ),
-        native(
+        native!(
             "nativeProvide",
             "(II)Z",
-            java::Java_dev_yog_YogBus_nativeProvide as *mut c_void,
+            java::Java_dev_yog_YogBus_nativeProvide,
         ),
-        native(
-            "nativeOn",
-            "(III)V",
-            java::Java_dev_yog_YogBus_nativeOn as *mut c_void,
-        ),
-        native(
-            "nativeOff",
-            "([I)V",
-            java::Java_dev_yog_YogBus_nativeOff as *mut c_void,
-        ),
-        native(
-            "nativeHeard",
-            "(I)Z",
-            java::Java_dev_yog_YogBus_nativeHeard as *mut c_void,
-        ),
-        native(
+        native!("nativeOn", "(III)V", java::Java_dev_yog_YogBus_nativeOn,),
+        native!("nativeOff", "([I)V", java::Java_dev_yog_YogBus_nativeOff,),
+        native!("nativeHeard", "(I)Z", java::Java_dev_yog_YogBus_nativeHeard,),
+        native!(
             "nativeArena",
             "()Ljava/nio/ByteBuffer;",
-            arena::Java_dev_yog_YogBus_nativeArena as *mut c_void,
+            arena::Java_dev_yog_YogBus_nativeArena,
         ),
-        native(
+        native!(
             "nativeCallAt",
             "(III)J",
-            arena::Java_dev_yog_YogBus_nativeCallAt as *mut c_void,
+            arena::Java_dev_yog_YogBus_nativeCallAt,
         ),
-        native(
+        native!(
             "nativeEmitAt",
             "(III)J",
-            arena::Java_dev_yog_YogBus_nativeEmitAt as *mut c_void,
+            arena::Java_dev_yog_YogBus_nativeEmitAt,
         ),
-        native(
+        native!(
             "nativeTakeReply",
             "()[B",
-            arena::Java_dev_yog_YogBus_nativeTakeReply as *mut c_void,
+            arena::Java_dev_yog_YogBus_nativeTakeReply,
         ),
     ];
-    env.register_native_methods("dev/yog/YogBus", &bus)?;
+    // SAFETY: each entry matches the Java native declaration.
+    unsafe { env.register_native_methods(jni_str!("dev/yog/YogBus"), &bus) }?;
     let atoms = [
-        native(
+        native!(
             "nativeAtom",
             "(Ljava/lang/String;)I",
-            java::Java_dev_yog_YogAtoms_nativeAtom as *mut c_void,
+            java::Java_dev_yog_YogAtoms_nativeAtom,
         ),
-        native(
+        native!(
             "nativeAtomName",
             "(I)Ljava/lang/String;",
-            java::Java_dev_yog_YogAtoms_nativeAtomName as *mut c_void,
+            java::Java_dev_yog_YogAtoms_nativeAtomName,
         ),
     ];
-    env.register_native_methods("dev/yog/YogAtoms", &atoms)
+    // SAFETY: each entry matches the Java native declaration.
+    unsafe { env.register_native_methods(jni_str!("dev/yog/YogAtoms"), &atoms) }
 }
 
 #[cfg(feature = "bench")]

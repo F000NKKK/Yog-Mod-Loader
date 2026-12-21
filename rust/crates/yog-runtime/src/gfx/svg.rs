@@ -9,7 +9,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
 use substrate_lock::Locked;
 
-use jni::JNIEnv;
+use jni::Env;
 use yog_abi::YogStr;
 use yog_gfx::{Color, Rect};
 
@@ -46,7 +46,7 @@ fn hash(data: &str) -> u64 {
 }
 
 /// The document of the `.svg` resource `id` (`ns:textures/x.svg`).
-pub fn file(env: &mut JNIEnv, id: &str) -> Option<String> {
+pub fn file(env: &mut Env, id: &str) -> Option<String> {
     if let Some(hit) = with(|c| c.files.get(id).cloned()) {
         return hit;
     }
@@ -64,7 +64,7 @@ pub fn file(env: &mut JNIEnv, id: &str) -> Option<String> {
 }
 
 /// Draws `data` into `dest` GUI pixels.
-pub fn draw(env: &mut JNIEnv, data: &str, dest: Rect, tint: Color) {
+pub fn draw(env: &mut Env, data: &str, dest: Rect, tint: Color) {
     let Rect { w, h, .. } = dest;
     if w <= 0.0 || h <= 0.0 {
         return;
@@ -98,14 +98,14 @@ pub fn draw(env: &mut JNIEnv, data: &str, dest: Rect, tint: Color) {
 /// `draw2d_svg` — see `YogGfxApi::draw2d_svg`.
 pub(crate) unsafe extern "C" fn gfx_draw2d_svg(data: YogStr, x: f32, y: f32, w: f32, h: f32) {
     crate::jni::util::guard("gfx_draw2d_svg", || {
-        if let Some(mut env) = crate::jni::util::attached_env() {
+        let _ = crate::jni::util::with_attached_env(|env| {
             draw(
-                &mut env,
+                env,
                 unsafe { data.as_str() },
                 Rect::new(x, y, w, h),
                 Color::WHITE,
             );
-        }
+        });
     });
 }
 
@@ -123,15 +123,15 @@ pub(crate) unsafe extern "C" fn gfx_draw2d_entity(
         if w <= 0.0 || h <= 0.0 {
             return;
         }
-        if let Some(mut env) = crate::jni::util::attached_env() {
+        let _ = crate::jni::util::with_attached_env(|env| {
             let _: Option<()> = unsafe {
                 jcall!(
-                    &mut env,
+                    env,
                     "dev/yog/render/NativeDraw",
                     "drawEntity",
                     [S(entity), F(x), F(y), F(w), F(h), F(yaw), F(pitch)]
                 )
             };
-        }
+        });
     });
 }

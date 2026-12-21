@@ -1,7 +1,7 @@
 //! UI system JNI — layer management, show/hide, hit-test, event dispatch.
 
 use crate::mods::handlers::{UiLayer, handlers};
-use jni::{JNIEnv, objects::JClass, objects::JString, sys::*};
+use jni::{EnvUnowned, objects::JClass, objects::JString, sys::*};
 use substrate_lock::Locked;
 
 use std::cell::Cell;
@@ -21,7 +21,7 @@ fn dispatch(id: &str, ev: &str) -> bool {
 /// `open:W:H` for its handler (yog-kit's `on_open`).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIShow<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     ui_id: JString<'l>,
     parent_id: JString<'l>,
@@ -30,7 +30,7 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIShow<'l>(
     screen_w: jint,
     screen_h: jint,
 ) {
-    crate::jni::util::guard("nativeUIShow", || {
+    crate::jni::util::with_native_env(env, "nativeUIShow", (), |env| {
         let id = jstr!(env, ui_id);
         let parent = jstr!(env, parent_id);
         let parent = (!parent.is_empty()).then_some(parent);
@@ -40,7 +40,7 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIShow<'l>(
         let layer = UiLayer {
             id: id.clone(),
             parent,
-            modal: modal != 0,
+            modal,
             visible: true,
             z_index: active.iter().map(|l| l.z_index).max().unwrap_or(0) + 1,
         };
@@ -49,8 +49,8 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIShow<'l>(
         yog_logging::info!(
             "UI show: {} modal={} pause={} layers={}",
             id,
-            modal != 0,
-            pause_game != 0,
+            modal,
+            pause_game,
             active.len()
         );
         drop(active);
@@ -62,11 +62,11 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIShow<'l>(
 /// `close` (yog-kit's `on_close`).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIHide<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     ui_id: JString<'l>,
 ) {
-    crate::jni::util::guard("nativeUIHide", || {
+    crate::jni::util::with_native_env(env, "nativeUIHide", (), |env| {
         let id = jstr!(env, ui_id);
         let h = handlers();
         let mut active = h.active_uis.locked();
@@ -88,13 +88,13 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIHide<'l>(
 /// states, wheel routing).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIMove<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     ui_id: JString<'l>,
     mx: jfloat,
     my: jfloat,
 ) {
-    crate::jni::util::guard("nativeUIMove", || {
+    crate::jni::util::with_native_env(env, "nativeUIMove", (), |env| {
         let id = jstr!(env, ui_id);
         dispatch(&id, &format!("move:{mx:.1}:{my:.1}"));
     });
@@ -102,28 +102,28 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIMove<'l>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeIsUIActive<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     ui_id: JString<'l>,
 ) -> jboolean {
-    crate::jni::util::guarded("nativeIsUIActive", 0, || {
+    crate::jni::util::with_native_env(env, "nativeIsUIActive", false, |env| {
         let id = jstr!(env, ui_id);
         let h = handlers();
         let active = h.active_uis.locked();
-        active.iter().any(|l| l.id == id && l.visible) as jboolean
+        active.iter().any(|l| l.id == id && l.visible)
     })
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIClick<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     ui_id: JString<'l>,
     mx: jfloat,
     my: jfloat,
     button: jint,
 ) -> jboolean {
-    crate::jni::util::guarded("nativeUIClick", 0, || {
+    crate::jni::util::with_native_env(env, "nativeUIClick", false, |env| {
         let id = jstr!(env, ui_id);
         let h = handlers();
         let active = h.active_uis.locked();
@@ -137,7 +137,7 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIClick<'l>(
         if let Some(ref modal_id) = top_modal
             && id != *modal_id
         {
-            return 0;
+            return false;
         }
         drop(active);
 
@@ -158,9 +158,9 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIClick<'l>(
                         r.handle_event(&ev);
                     }
                     yog_logging::info!("book click '{}' → '{}'", &id, &ev);
-                    return 1;
+                    return true;
                 }
-                return 1; // book UI consumed the click (no hit on widget, but in book area)
+                return true; // book UI consumed the click (no hit on widget, but in book area)
             }
             // ui=None (JSON parse failed) → fall through to generic handler
         }
@@ -168,18 +168,18 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIClick<'l>(
         // Generic UI handler: raw click coords, hit-tested by the mod. A click
         // it doesn't use (on an inventory screen's slot, say) goes on to the game.
         let _ = button;
-        dispatch(&id, &format!("click:{mx:.1}:{my:.1}")) as jboolean
+        dispatch(&id, &format!("click:{mx:.1}:{my:.1}"))
     })
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIScroll<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     ui_id: JString<'l>,
     dy: jfloat,
 ) {
-    crate::jni::util::guard("nativeUIScroll", || {
+    crate::jni::util::with_native_env(env, "nativeUIScroll", (), |env| {
         let id = jstr!(env, ui_id);
         dispatch(&id, &format!("scroll:{dy:.2}"));
     });
@@ -187,13 +187,13 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIScroll<'l>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIDrag<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     ui_id: JString<'l>,
     mx: jfloat,
     my: jfloat,
 ) {
-    crate::jni::util::guard("nativeUIDrag", || {
+    crate::jni::util::with_native_env(env, "nativeUIDrag", (), |env| {
         let id = jstr!(env, ui_id);
         dispatch(&id, &format!("drag:{mx:.1}:{my:.1}"));
     });
@@ -201,13 +201,13 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIDrag<'l>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIRelease<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     ui_id: JString<'l>,
     mx: jfloat,
     my: jfloat,
 ) {
-    crate::jni::util::guard("nativeUIRelease", || {
+    crate::jni::util::with_native_env(env, "nativeUIRelease", (), |env| {
         let id = jstr!(env, ui_id);
         dispatch(&id, &format!("release:{mx:.1}:{my:.1}"));
     });
@@ -224,7 +224,7 @@ thread_local! {
 /// consumed it; if not, the host does its default (Esc closes the screen).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIKey<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     ui_id: JString<'l>,
     key: jint,
@@ -232,12 +232,12 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIKey<'l>(
     mods: jint,
     action: jint,
 ) -> jboolean {
-    crate::jni::util::guarded("nativeUIKey", 0, || {
+    crate::jni::util::with_native_env(env, "nativeUIKey", false, |env| {
         let id = jstr!(env, ui_id);
         if action == 0 {
-            return 0;
+            return false;
         }
-        dispatch(&id, &format!("key:{key}:{mods}")) as jboolean
+        dispatch(&id, &format!("key:{key}:{mods}"))
     })
 }
 
@@ -246,19 +246,19 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIKey<'l>(
 /// character is known. Returns whether the mod consumed it.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIChar<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     ui_id: JString<'l>,
     chr: jchar,
     _mods: jint,
 ) -> jboolean {
-    crate::jni::util::guarded("nativeUIChar", 0, || {
+    crate::jni::util::with_native_env(env, "nativeUIChar", false, |env| {
         let id = jstr!(env, ui_id);
         let pending = HIGH_SURROGATE.with(std::cell::Cell::take);
         let c = match chr {
             0xD800..=0xDBFF => {
                 HIGH_SURROGATE.with(|p| p.set(Some(chr)));
-                return 1;
+                return true;
             }
             0xDC00..=0xDFFF => match pending {
                 Some(hi) => char::decode_utf16([hi, chr])
@@ -268,20 +268,20 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIChar<'l>(
             },
             _ => char::from_u32(chr as u32),
         };
-        let Some(c) = c else { return 0 };
-        dispatch(&id, &format!("char:{}", c as u32)) as jboolean
+        let Some(c) = c else { return false };
+        dispatch(&id, &format!("char:{}", c as u32))
     })
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIRender<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     ui_id: JString<'l>,
     screen_w: jint,
     screen_h: jint,
 ) {
-    crate::jni::util::guard("nativeUIRender", || {
+    crate::jni::util::with_native_env(env, "nativeUIRender", (), |env| {
         let id = jstr!(env, ui_id);
 
         let h = crate::mods::handlers::handlers();
@@ -293,7 +293,7 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIRender<'l>(
         let ctx = unsafe { yog_gfx::GfxContext::from_raw(&gfx as *const _) };
         let sw = screen_w as f32;
         let sh = screen_h as f32;
-        if crate::video::cutscene::render(&mut env, &id, (sw, sh)) {
+        if crate::video::cutscene::render(env, &id, (sw, sh)) {
             return;
         }
 
@@ -333,7 +333,7 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeUIRender<'l>(
 // The native method's signature is Java's: one parameter per argument.
 #[allow(clippy::too_many_arguments)]
 pub extern "system" fn Java_dev_yog_NativeBridge_nativeTooltipDraw<'l>(
-    mut env: JNIEnv<'l>,
+    env: EnvUnowned<'l>,
     _class: JClass<'l>,
     item: JString<'l>,
     snbt: JString<'l>,
@@ -344,7 +344,7 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeTooltipDraw<'l>(
     screen_w: jint,
     screen_h: jint,
 ) {
-    crate::jni::util::guard("nativeTooltipDraw", || {
+    crate::jni::util::with_native_env(env, "nativeTooltipDraw", (), |env| {
         let item = jstr!(env, item);
         let snbt = jstr!(env, snbt);
         let mut gfx = crate::gfx::table::GFX_FN_TABLE;

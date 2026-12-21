@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use substrate_lock::Locked;
 
-use jni::JNIEnv;
+use jni::Env;
 use yog_event::video;
 
 /// How long a video goes undrawn before its player is let go.
@@ -20,7 +20,7 @@ static DRAWN: Mutex<Option<HashMap<String, (u32, Instant)>>> = Mutex::new(None);
 
 /// Video `id`'s picture now, its player opened (and played) if it has none;
 /// players not drawn lately closed.
-pub(crate) fn frame(env: &mut JNIEnv, id: &str) -> Option<video::Picture> {
+pub(crate) fn frame(env: &mut Env, id: &str) -> Option<video::Picture> {
     super::size(id)?;
     let now = Instant::now();
     sweep();
@@ -72,15 +72,14 @@ pub(crate) fn body_textures(draws: &mut [yog_body::wire::Draw]) {
     if !draws.iter().any(|d| video_of(&d.mesh.texture).is_some()) {
         return;
     }
-    let Some(mut env) = crate::jni::util::attached_env() else {
-        return;
-    };
-    for d in draws {
-        let Some(id) = video_of(&d.mesh.texture).map(str::to_owned) else {
-            continue;
-        };
-        if let Some(p) = frame(&mut env, &id) {
-            d.mesh.texture = p.texture;
+    let _ = crate::jni::util::with_attached_env(|env| {
+        for d in draws {
+            let Some(id) = video_of(&d.mesh.texture).map(str::to_owned) else {
+                continue;
+            };
+            if let Some(p) = frame(env, &id) {
+                d.mesh.texture = p.texture;
+            }
         }
-    }
+    });
 }

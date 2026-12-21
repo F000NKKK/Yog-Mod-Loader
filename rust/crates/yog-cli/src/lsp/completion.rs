@@ -2,20 +2,20 @@
 
 use lsp_types::{
     CompletionItem, CompletionItemKind, CompletionItemLabelDetails, CompletionTextEdit,
-    Documentation, MarkupContent, MarkupKind, Position, TextEdit, Url,
+    Documentation, MarkupContent, MarkupKind, Position, TextEdit, Uri,
 };
 use yog_script_analyze::SemanticKind;
 
 use super::document;
 
 pub(super) fn items(
-    uri: &Url,
+    uri: &Uri,
     text: &str,
     position: Position,
     label_details: bool,
     opened: &crate::script::OpenSources<'_>,
 ) -> Option<Vec<CompletionItem>> {
-    let path = uri.to_file_path().ok()?;
+    let path = super::uri::file_path(uri)?;
     let offset = document::offset(text, position)?;
     let result = crate::script::complete(path.to_str()?, text, offset, opened)?;
     let range = document::range(text, result.range.start, result.range.end)?;

@@ -4,14 +4,14 @@ use std::path::Path;
 
 use lsp_types::{
     CodeLens, Command, DocumentHighlight, Hover, HoverContents, Location, MarkupContent,
-    MarkupKind, Position, Range, Url,
+    MarkupKind, Position, Range, Uri,
 };
 use yog_script_analyze::SemanticToken;
 
 use crate::script::ScriptLocation;
 
 pub(super) fn hover(
-    uri: &Url,
+    uri: &Uri,
     text: &str,
     position: Position,
     opened: &crate::script::OpenSources<'_>,
@@ -45,7 +45,7 @@ pub(super) fn hover(
 }
 
 pub(super) fn definition(
-    uri: &Url,
+    uri: &Uri,
     text: &str,
     position: Position,
     opened: &crate::script::OpenSources<'_>,
@@ -55,7 +55,7 @@ pub(super) fn definition(
 }
 
 fn target_location(
-    uri: &Url,
+    uri: &Uri,
     text: &str,
     hit: &SemanticToken,
     project: Option<&ScriptLocation>,
@@ -67,7 +67,7 @@ fn target_location(
         ));
     }
     let project = project?;
-    let uri = Url::from_file_path(Path::new(&project.path)).ok()?;
+    let uri = super::uri::file_uri(Path::new(&project.path))?;
     let start = Position::new(project.line.checked_sub(1)?, project.column.checked_sub(1)?);
     Some(Location::new(
         uri,
@@ -104,12 +104,12 @@ fn identity<'a>(
 /// The declaration itself is included when that target lies in this file.
 /// Unresolved names and coincidentally identical spellings are not matches.
 pub(super) fn highlights(
-    uri: &Url,
+    uri: &Uri,
     text: &str,
     position: Position,
     opened: &crate::script::OpenSources<'_>,
 ) -> Option<Vec<DocumentHighlight>> {
-    let path = uri.to_file_path().ok()?;
+    let path = super::uri::file_path(uri)?;
     let cursor = offset(text, position)?;
     let (_, names) = crate::script::highlight_text(path.to_str()?, text, opened);
     let Some((hit, project)) = names
@@ -149,11 +149,11 @@ pub(super) fn highlights(
 }
 
 pub(super) fn code_lenses(
-    uri: &Url,
+    uri: &Uri,
     text: &str,
     opened: &crate::script::OpenSources<'_>,
 ) -> Option<Vec<CodeLens>> {
-    let path = uri.to_file_path().ok()?;
+    let path = super::uri::file_path(uri)?;
     Some(
         crate::script::reference_counts(path.to_str()?, text, opened)
             .into_iter()
@@ -173,19 +173,19 @@ pub(super) fn code_lenses(
 }
 
 pub(super) fn references(
-    uri: &Url,
+    uri: &Uri,
     text: &str,
     position: Position,
     include_declaration: bool,
     opened: &crate::script::OpenSources<'_>,
 ) -> Option<Vec<Location>> {
-    let path = uri.to_file_path().ok()?;
+    let path = super::uri::file_path(uri)?;
     let offset = offset(text, position)?;
     Some(
         crate::script::references(path.to_str()?, text, offset, include_declaration, opened)
             .into_iter()
             .filter_map(|item| {
-                let uri = Url::from_file_path(Path::new(&item.path)).ok()?;
+                let uri = super::uri::file_uri(Path::new(&item.path))?;
                 let start = Position::new(item.line.checked_sub(1)?, item.column.checked_sub(1)?);
                 Some(Location::new(
                     uri,
@@ -200,12 +200,12 @@ pub(super) fn references(
 }
 
 fn symbol(
-    uri: &Url,
+    uri: &Uri,
     text: &str,
     position: Position,
     opened: &crate::script::OpenSources<'_>,
 ) -> Option<(SemanticToken, Option<ScriptLocation>, Option<SemanticToken>)> {
-    let path = uri.to_file_path().ok()?;
+    let path = super::uri::file_path(uri)?;
     let offset = offset(text, position)?;
     let (_, mut names) = crate::script::highlight_text(path.to_str()?, text, opened);
     let at = names.iter().position(|(name, _)| {
@@ -258,8 +258,8 @@ mod tests {
 
     #[test]
     fn highlights_follow_resolved_bindings_not_spelling() {
-        let uri =
-            Url::from_file_path(std::env::temp_dir().join("not-written-highlight.ys")).unwrap();
+        let uri = crate::lsp::uri::file_uri(std::env::temp_dir().join("not-written-highlight.ys"))
+            .unwrap();
         let text = "i32 One(i32 value) => value;\ni32 Two(i32 value) => value;";
         let first = highlights(&uri, text, Position::new(0, 12), &[]).unwrap();
         assert_eq!(first.len(), 2);
@@ -276,8 +276,8 @@ mod tests {
 
     #[test]
     fn highlights_distinguish_overload_targets() {
-        let uri =
-            Url::from_file_path(std::env::temp_dir().join("not-written-overloads.ys")).unwrap();
+        let uri = crate::lsp::uri::file_uri(std::env::temp_dir().join("not-written-overloads.ys"))
+            .unwrap();
         let text = "i32 Add(i32 a) => a;\ni32 Add(i32 a, i32 b) => a+b;\ni32 One() => Add(1);\ni32 Two() => Add(2, 3);";
         let result = highlights(&uri, text, Position::new(2, 14), &[]).unwrap();
         assert_eq!(

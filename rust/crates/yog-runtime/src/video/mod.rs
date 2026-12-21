@@ -73,17 +73,15 @@ fn open(o: &video::Open) -> Option<u32> {
 }
 
 fn frame(f: &video::Frame) -> Option<video::Picture> {
-    let mut env = crate::jni::util::attached_env()?;
-    with_player(f.handle, |p| p.frame(&mut env)).flatten()
+    crate::jni::util::with_attached_env(|env| with_player(f.handle, |p| p.frame(env)).flatten())
+        .flatten()
 }
 
 fn close(c: &video::Close) -> bool {
     let Some(mut p) = with_players(|p| p.open.remove(&c.handle)) else {
         return false;
     };
-    if let Some(mut env) = crate::jni::util::attached_env() {
-        p.close(&mut env);
-    }
+    let _ = crate::jni::util::with_attached_env(|env| p.close(env));
     true
 }
 

@@ -4,6 +4,8 @@
 pub(crate) mod call;
 mod client;
 mod init;
+#[cfg(test)]
+mod jvm;
 mod server;
 pub(crate) mod ui;
 pub(crate) mod util;

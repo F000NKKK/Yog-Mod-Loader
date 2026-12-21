@@ -2,13 +2,13 @@
 //! runtime draws in game and the IDE's designers show.
 
 use resvg::tiny_skia::{Pixmap, Transform};
-use resvg::usvg::{Options, Tree};
+use resvg::usvg::{Options, Resolvers, Tree};
 
 /// Opaque alpha: a pixel that needs no un-premultiplying.
 const OPAQUE: u32 = 255;
 
 fn tree(data: &str) -> Option<Tree> {
-    Tree::from_str(data, &Options::default()).ok()
+    Tree::from_str(data, &Options::default(), &Resolvers::default()).ok()
 }
 
 /// `data` as straight-alpha RGBA pixels, `w`×`h`.

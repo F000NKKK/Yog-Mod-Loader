@@ -219,20 +219,18 @@ fn owned(by: &HashMap<u32, ModuleGeneration>, generation: ModuleGeneration) -> V
 /// memory, as a `Write` handed it to the Java host.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yog_mirror_YogMirrorMemory_nativeBuffer<'l>(
-    mut env: jni::JNIEnv<'l>,
+    env: jni::EnvUnowned<'l>,
     _class: jni::objects::JClass<'l>,
     address: jni::sys::jlong,
     length: jni::sys::jlong,
 ) -> jni::sys::jobject {
-    crate::jni::util::guarded("nativeBuffer", std::ptr::null_mut(), || {
+    crate::jni::util::with_native_env(env, "nativeBuffer", std::ptr::null_mut(), |env| {
         let (Ok(length), false) = (usize::try_from(length), address == 0) else {
             return std::ptr::null_mut();
         };
         // SAFETY: the runtime's own memory, alive while its column is.
         let buffer = unsafe { env.new_direct_byte_buffer(address as *mut u8, length) };
-        buffer.map_or(std::ptr::null_mut(), |b| {
-            jni::objects::JObject::from(b).into_raw()
-        })
+        buffer.map_or(std::ptr::null_mut(), |b| b.into_raw())
     })
 }
 

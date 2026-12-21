@@ -11,7 +11,7 @@
 ## Подключение
 
 ```sh
-cargo add yog-media@0.12.0
+cargo add yog-media@0.12.1
 ```
 
 Модам обычно достаточно фасада [yog-api](https://crates.io/crates/yog-api).

@@ -7,5 +7,6 @@ mod inlay;
 mod semantic;
 mod server;
 mod signature;
+mod uri;
 
 pub use server::run;
