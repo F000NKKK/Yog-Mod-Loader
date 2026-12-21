@@ -33,6 +33,7 @@ pub type PResult<T> = Result<T, Fail>;
 pub(crate) enum CallTarget {
     Method(Span),
     Constructor(Span),
+    Attribute(Span),
 }
 
 #[derive(Clone, Copy)]

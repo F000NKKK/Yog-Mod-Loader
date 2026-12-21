@@ -155,7 +155,7 @@ impl Session {
                 "codeLensProvider": {"resolveProvider": false},
                 "inlayHintProvider": {"resolveProvider": false},
                 "signatureHelpProvider": {"triggerCharacters":["(", ","], "retriggerCharacters":[")"]},
-                "completionProvider": {"triggerCharacters":["."],"completionItem":{"labelDetailsSupport":true}},
+                "completionProvider": {"triggerCharacters":[".", "["],"completionItem":{"labelDetailsSupport":true}},
                 "semanticTokensProvider": {
                     "legend": {"tokenTypes": semantic::LEGEND, "tokenModifiers": semantic::MODIFIERS},
                     "full": true

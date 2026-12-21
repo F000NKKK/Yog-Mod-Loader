@@ -187,7 +187,7 @@ pub(crate) struct MemberProbe {
     pub(crate) result: Option<Vec<CompletionName>>,
 }
 
-/// Completes members of the receiver resolved by the type checker, including
+/// Completes members of resolved receivers and declaration attributes, including
 /// declared types from other sources in the same project.
 #[must_use]
 pub fn complete_members_in(
@@ -197,13 +197,43 @@ pub fn complete_members_in(
     env: Env<'_>,
 ) -> Option<Completion> {
     let site = Site::at(source, offset)?;
-    if !site.member {
+    if !site.member
+        && !source[..site.range.start as usize]
+            .trim_end()
+            .ends_with(['[', ','])
+    {
         return None;
     }
-    let (text, span) = site.edit(source)?;
-    let mut report = yog_analysis::Report::new(path, &text);
-    let file = crate::read(path, &text, (crate::versions::newest(), env), &mut report);
-    let mut names = crate::typeck::complete_members(&file, env, &mut report, span)?;
+    let (mut text, span) = site.edit(source)?;
+    let query = |text: &str| {
+        let mut report = yog_analysis::Report::new(path, text);
+        let file = crate::read(path, text, (crate::versions::newest(), env), &mut report);
+        crate::typeck::complete_members(&file, env, &mut report, span)
+    };
+    let mut names = if let Some(names) = query(&text) {
+        names
+    } else {
+        // An open attribute list may not have its closing bracket yet.
+        // The parser must recognize the probe as a declaration attribute;
+        // never infer that an ordinary indexing expression is an attribute.
+        let tail = &source[site.range.end as usize..];
+        if tail.trim_start().starts_with([']', '(', ',']) {
+            return None;
+        }
+        let mut repair = source[..site.range.start as usize].to_owned();
+        repair.push_str(PROBE_NAME);
+        repair.push(']');
+        if tail.trim_start().is_empty() || tail.trim_start().starts_with('}') {
+            repair.push_str(" class yogEditorAttributeProbe {} ");
+        }
+        repair.push_str(tail);
+        let names = query(&repair)?;
+        if names.iter().any(|n| n.kind != SemanticKind::Decorator) {
+            return None;
+        }
+        text = repair;
+        names
+    };
     names.retain(|name| name.spelling.starts_with(&site.prefix));
     let delta = text.len() as i64 - source.len() as i64;
     let replacement_end = u32::try_from(i64::from(site.range.end) + delta).ok()?;

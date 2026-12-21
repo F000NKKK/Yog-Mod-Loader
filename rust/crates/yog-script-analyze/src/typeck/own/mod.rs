@@ -59,6 +59,7 @@ impl OwnType {
 pub(crate) struct OwnType {
     // A unique source declaration. Merged/repeated declarations have no single destination.
     declaration: Option<(ast::Name, SymbolSource, Vec<String>)>,
+    pub(super) documentation: Option<String>,
     pub(super) case_definitions: Option<HashMap<String, ast::Name>>,
     pub(super) value_definitions: HashMap<String, Option<(ast::Name, SymbolSource)>>,
 
@@ -176,6 +177,7 @@ pub(crate) struct OwnTypes {
     foreign_file_prefixes: Option<HashMap<String, usize>>,
     current_origin: Option<SymbolSource>,
     collect_completion: bool,
+    collect_documentation: bool,
 }
 
 impl OwnTypes {

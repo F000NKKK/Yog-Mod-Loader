@@ -112,6 +112,7 @@ fn project_symbol(kind: SemanticKind) -> bool {
     matches!(
         kind,
         SemanticKind::Method
+            | SemanticKind::Decorator
             | SemanticKind::Type
             | SemanticKind::Enum
             | SemanticKind::EnumVariant

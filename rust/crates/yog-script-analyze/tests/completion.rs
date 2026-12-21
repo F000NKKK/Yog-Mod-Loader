@@ -284,3 +284,34 @@ public class Reader {
                 && n.label_suffix.as_deref() == Some("(i32 a, i32 b)"))
     );
 }
+
+#[test]
+fn attributes_complete_from_resolved_types_and_recover_missing_bracket() {
+    use yog_script_analyze::{Env, SemanticKind, complete_members_in};
+    for suffix in ["] class X {}", " class X {}", ""] {
+        let prefix =
+            "using Yog.Native; class Plain {} class Marker(string text) : Attribute {} [Ser";
+        let text = format!("{prefix}{suffix}");
+        let result =
+            complete_members_in("attributes.ys", &text, prefix.len(), Env::default()).unwrap();
+        assert!(
+            result.names.iter().any(|name| name.spelling == "Service"
+                && name.kind == SemanticKind::Decorator
+                && name.documentation.is_some()),
+            "{result:?}"
+        );
+    }
+    let prefix = "class NotAnAttribute {} class Mark(string address) : Attribute {} [";
+    let text = format!("{prefix}] class X {{}}");
+    let result = complete_members_in("attributes.ys", &text, prefix.len(), Env::default()).unwrap();
+    assert!(result.names.iter().any(|name| name.spelling == "Mark"));
+    assert!(
+        !result
+            .names
+            .iter()
+            .any(|name| name.spelling == "NotAnAttribute" || name.spelling == "Service")
+    );
+    let prefix = "i32 F(i32[] values) => values[";
+    let text = format!("{prefix}0];");
+    assert!(complete_members_in("array.ys", &text, prefix.len(), Env::default()).is_none());
+}

@@ -25,6 +25,7 @@ impl OwnTypes {
     ) -> Self {
         let mut out = OwnTypes {
             collect_completion,
+            collect_documentation: editor || collect_completion,
             ..OwnTypes::default()
         };
         out.files(&[library]);
@@ -159,6 +160,7 @@ impl OwnTypes {
 
     fn type_decl(&mut self, d: &Decl) {
         let origin = self.current_origin;
+        let collect_documentation = self.collect_documentation;
         let (t, body, has) = match &d.kind {
             DeclKind::Type {
                 name,
@@ -169,6 +171,9 @@ impl OwnTypes {
             } => {
                 let record = word.text == crate::words::record::WORD.text;
                 let t = self.declared(name, &header.generics);
+                if collect_documentation {
+                    t.documentation = crate::semantic::markdown(&d.doc);
+                }
                 t.bases = header.bases.clone();
                 t.interface = word.text == crate::words::interface::WORD.text;
                 t.is_abstract = d.has(ast::Modifier::Abstract);

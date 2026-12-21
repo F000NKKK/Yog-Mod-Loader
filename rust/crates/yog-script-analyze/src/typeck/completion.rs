@@ -88,6 +88,54 @@ impl DeclaredMember {
 }
 
 impl Checker<'_, '_, '_> {
+    pub(super) fn capture_attribute_completion(&mut self, path: &[Name]) -> bool {
+        let Some(last) = path.last() else {
+            return false;
+        };
+        if last.text != PROBE_NAME
+            || !self
+                .member_probe
+                .as_ref()
+                .is_some_and(|p| p.span == last.span)
+        {
+            return false;
+        }
+        let namespace: Vec<_> = path[..path.len() - 1]
+            .iter()
+            .map(|n| n.text.clone())
+            .collect();
+        let candidates: Vec<_> = self
+            .own
+            .all()
+            .filter(|(key, ty)| {
+                key.arity == 0
+                    && !ty.is_abstract
+                    && self.own.is_a(&key.name, yog_script_ids::system::ATTRIBUTE)
+            })
+            .filter(|(key, _)| {
+                if namespace.is_empty() {
+                    self.own_in_reach(&key.name)
+                } else {
+                    self.own.namespaces.get(&key.name) == Some(&namespace)
+                }
+            })
+            .map(|(key, ty)| (key.name.clone(), ty.documentation.clone(), ty.ctor.clone()))
+            .collect();
+        let mut choices = Vec::new();
+        for (name, documentation, params) in candidates {
+            let context = self.context_of(&name, &[]);
+            let sig = self.in_context(&context, |c| c.ctor_signature(&params));
+            let mut item = CompletionName::new(name.clone(), SemanticKind::Decorator);
+            item.documentation = documentation;
+            let display = super::signature::display_signature(name.clone(), &params, &sig, 0, None);
+            item.label_suffix = Some(display.label[name.len()..].to_owned());
+            item.detail = Some(display.label);
+            choices.push(item);
+        }
+        self.member_probe.as_mut().unwrap().result = Some(choices);
+        true
+    }
+
     pub(super) fn capture_member_completion(&mut self, receiver: &Type, name: &Name) -> bool {
         if name.text != PROBE_NAME
             || !self

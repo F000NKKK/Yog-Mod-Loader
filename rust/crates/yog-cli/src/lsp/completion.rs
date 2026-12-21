@@ -55,7 +55,7 @@ pub(super) fn items(
 
 fn kind(kind: SemanticKind) -> CompletionItemKind {
     match kind {
-        SemanticKind::Type => CompletionItemKind::CLASS,
+        SemanticKind::Type | SemanticKind::Decorator => CompletionItemKind::CLASS,
         SemanticKind::Enum => CompletionItemKind::ENUM,
         SemanticKind::EnumVariant => CompletionItemKind::ENUM_MEMBER,
         SemanticKind::Method => CompletionItemKind::METHOD,

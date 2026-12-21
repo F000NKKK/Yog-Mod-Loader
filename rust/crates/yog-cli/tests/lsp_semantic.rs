@@ -774,3 +774,101 @@ fn stdio_inlay_hints_preserve_utf16_and_visible_range() {
     drop(input);
     assert!(process.wait().unwrap().success());
 }
+
+#[test]
+fn attributes_use_real_lsp_legend_hover_completion_and_definition() {
+    let source = r#"using Yog.Native;
+/// A local test marker.
+class Marker(string name) : Attribute {}
+mod FabricationFeedback {
+    [Service("yog:sound/play_to_player")]
+    static extern bool PlayToPlayer(string player);
+    [Provide("yog-vlsi:fabrication_feedback")]
+    [Marker("test")]
+    static bool Play(string player) => PlayToPlayer(player);
+}"#;
+    let uri = file_uri(std::env::temp_dir().join("attribute-lsp.ys")).unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+    )
+    .unwrap();
+    let initialized = reply(&mut output);
+    let legend =
+        initialized["result"]["capabilities"]["semanticTokensProvider"]["legend"]["tokenTypes"]
+            .as_array()
+            .unwrap();
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+    )
+    .unwrap();
+    write_frame(&mut input,&json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}})).unwrap();
+    write_frame(&mut input,&json!({"jsonrpc":"2.0","id":2,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":uri}}})).unwrap();
+    let result: SemanticTokens =
+        serde_json::from_value(reply(&mut output)["result"].clone()).unwrap();
+    let marks = decode_marks(source, &result, legend);
+    for (line, name) in [(4, "Service"), (6, "Provide"), (7, "Marker")] {
+        assert!(
+            marks.contains(&(line, name.into(), "decorator".into())),
+            "{marks:?}"
+        );
+    }
+    let mut request = |id, method, line, character| {
+        write_frame(&mut input,&json!({"jsonrpc":"2.0","id":id,"method":method,"params":{"textDocument":{"uri":uri},"position":{"line":line,"character":character}}})).unwrap();
+        reply(&mut output)["result"].clone()
+    };
+    let service = request(3, "textDocument/hover", 4, 6);
+    let value = service["contents"]["value"].as_str().unwrap();
+    assert!(
+        value.contains("Service(string address)") && value.contains("call on the bus"),
+        "{service}"
+    );
+    let marker = request(4, "textDocument/hover", 7, 6);
+    assert!(
+        marker["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("A local test marker")
+    );
+    assert_eq!(
+        request(5, "textDocument/definition", 7, 6)["range"]["start"],
+        json!({"line":2,"character":6})
+    );
+    assert!(request(6, "textDocument/definition", 4, 6).is_null());
+    let completion = request(7, "textDocument/completion", 4, 8);
+    let options = completion.as_array().unwrap();
+    assert!(
+        options
+            .iter()
+            .any(|option| option["label"] == "Service"
+                && option["detail"] == "Service(string address)"),
+        "{completion}"
+    );
+    let signature = request(8, "textDocument/signatureHelp", 4, 13);
+    assert_eq!(
+        signature["signatures"][0]["label"],
+        "Service(string address)"
+    );
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":9,"method":"shutdown"}),
+    )
+    .unwrap();
+    assert_eq!(reply(&mut output)["id"], 9);
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"exit","params":null}),
+    )
+    .unwrap();
+    input.flush().unwrap();
+    assert!(process.wait().unwrap().success());
+}

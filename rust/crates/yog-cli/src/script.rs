@@ -173,11 +173,8 @@ pub(crate) fn complete(
     offset: usize,
     opened: &OpenSources<'_>,
 ) -> Option<yog_script_analyze::Completion> {
-    if yog_script_analyze::is_member_completion(text, offset) {
-        complete_members(path, text, offset, opened)
-    } else {
-        yog_script_analyze::complete_locals(path, text, offset)
-    }
+    complete_members(path, text, offset, opened)
+        .or_else(|| yog_script_analyze::complete_locals(path, text, offset))
 }
 
 /// Type-aware member completion in the same project context as diagnostics.
@@ -284,10 +281,14 @@ pub(crate) fn highlight_text(path: &str, text: &str, opened: &OpenSources<'_>) -
                     .or_insert_with(|| ScriptLocations::new(root, name, source))
                     .as_ref()?
                     .locate(target)?;
-                token.documentation = target.documentation.take();
-                token.signature = target.signature.and_then(|header| {
-                    yog_script_analyze::method_signature(source, header, target.span)
-                });
+                if token.documentation.is_none() {
+                    token.documentation = target.documentation.take();
+                }
+                if token.signature.is_none() {
+                    token.signature = target.signature.and_then(|header| {
+                        yog_script_analyze::method_signature(source, header, target.span)
+                    });
+                }
                 Some(location)
             });
             (token, location)

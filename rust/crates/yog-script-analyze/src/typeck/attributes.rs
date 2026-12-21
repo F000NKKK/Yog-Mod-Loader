@@ -25,6 +25,9 @@ impl Checker<'_, '_, '_> {
             return;
         };
         let at = first.span.to(last.span);
+        if self.capture_attribute_completion(&a.path) {
+            return;
+        }
         let written = ast::Type {
             kind: TypeKind::Path {
                 path: a.path.clone(),
@@ -47,6 +50,53 @@ impl Checker<'_, '_, '_> {
             .named(class)
             .map(|(_, o)| o.ctor.clone())
             .unwrap_or_default();
+        self.types
+            .mark(last.span, crate::SemanticKind::Decorator, &last.text);
+        if let Some((target, origin)) = self.own.declaration(class, 0) {
+            self.types.mark_symbol_definition(
+                last.span,
+                target,
+                origin,
+                crate::SemanticKind::Decorator,
+            );
+        }
+        let context = self.context_of(class, &[]);
+        if self.types.collects_semantics()
+            || self
+                .signature_argument(crate::parser::CallTarget::Attribute(at))
+                .is_some()
+        {
+            let sig = self.in_context(&context, |c| c.ctor_signature(&params));
+            let display =
+                super::signature::display_signature(class.clone(), &params, &sig, 0, None);
+            if self.types.collects_semantics() {
+                let docs = self
+                    .own
+                    .named(class)
+                    .and_then(|(_, own)| own.documentation.clone());
+                self.types.mark_attribute_details((
+                    last.span,
+                    last.text.clone(),
+                    docs,
+                    display.label,
+                ));
+                let args: Vec<_> = a.args.iter().collect();
+                self.capture_parameter_hints(&params, &args, 0, None, last.span.end);
+            }
+            if self
+                .signature_argument(crate::parser::CallTarget::Attribute(at))
+                .is_some()
+            {
+                let args: Vec<_> = a.args.iter().collect();
+                let given: Vec<_> = args.iter().map(|arg| self.expr(&arg.value)).collect();
+                self.save_signature_help(
+                    crate::parser::CallTarget::Attribute(at),
+                    (&given, &args),
+                    0,
+                    std::iter::once((class.clone(), params.as_slice(), &sig)),
+                );
+            }
+        }
         // `[Derive(Clone)]` names macros, not values: a class without a
         // constructor takes what its macro reads.
         if params.is_empty() {

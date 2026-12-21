@@ -21,6 +21,7 @@ pub enum SemanticKind {
     Variable,
     Constant,
     Lifetime,
+    Decorator,
 }
 
 impl SemanticKind {
@@ -36,6 +37,7 @@ impl SemanticKind {
             Self::Variable => "variable",
             Self::Constant => "constant",
             Self::Lifetime => "lifetime",
+            Self::Decorator => "decorator",
         }
     }
 }
@@ -156,6 +158,14 @@ pub fn check_with_semantics(
         &mut tokens,
     );
     add_documentation(source, &checked.file.decls, &mut tokens);
+    for (span, spelling, documentation, signature) in checked.types.attribute_details() {
+        if written_name(source, *span, spelling)
+            && let Some(token) = tokens.get_mut(&(span.start, span.end))
+        {
+            token.documentation = documentation.clone();
+            token.signature = Some(signature.clone());
+        }
+    }
     (checked.problems, tokens.into_values().collect())
 }
 

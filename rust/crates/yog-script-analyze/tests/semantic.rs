@@ -549,3 +549,56 @@ fn generic_only_enum_receiver_is_an_enum_not_a_class() {
     assert_eq!(token.kind, SemanticKind::Enum);
     assert!(token.project_definition.is_some());
 }
+
+#[test]
+fn attributes_are_resolved_without_confusing_types_or_inventing_library_locations() {
+    use yog_script_analyze::{Env, SemanticKind, declarations, semantic_tokens};
+    let sibling =
+        "namespace Project;\n/// Marker documentation.\nclass Marker(string name) : Attribute {}";
+    let other = declarations("marker.ys", sibling, Env::default());
+    let source = r#"using Project;
+using Yog.Native;
+class Plain {}
+[Service("bus:call")]
+static extern bool Call();
+[Marker("name")]
+class Marked {}
+[Plain]
+class Invalid {}
+"#;
+    let tokens = semantic_tokens(
+        "attributes.ys",
+        source,
+        Env {
+            others: &[&other],
+            ..Env::default()
+        },
+    );
+    let token = |name| {
+        tokens.iter().find(|t| {
+            t.kind == SemanticKind::Decorator
+                && &source[t.span.start as usize..t.span.end as usize] == name
+        })
+    };
+    let service = token("Service").unwrap();
+    assert!(service.definition.is_none() && service.project_definition.is_none());
+    assert!(
+        service
+            .documentation
+            .as_ref()
+            .unwrap()
+            .contains("call on the bus")
+    );
+    let marker = token("Marker").unwrap();
+    let target = marker.project_definition.as_ref().unwrap();
+    assert_eq!(target.source, 0);
+    assert_eq!(
+        &sibling[target.span.start as usize..target.span.end as usize],
+        "Marker"
+    );
+    assert_eq!(
+        marker.documentation.as_deref(),
+        Some("Marker documentation.")
+    );
+    assert!(token("Plain").is_none());
+}

@@ -89,7 +89,9 @@ impl Parser<'_, '_, '_> {
         self.list(Punct::RBracket, |p| {
             let path = p.path("an attribute")?;
             let args = if p.at(Punct::LParen) {
-                p.args()?
+                p.call_arguments(super::CallTarget::Attribute(
+                    path[0].span.to(path.last().unwrap().span),
+                ))?
             } else {
                 Vec::new()
             };

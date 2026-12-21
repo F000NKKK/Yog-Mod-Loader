@@ -172,7 +172,7 @@ fn parameter_index(
     }
 }
 
-fn display_signature(
+pub(super) fn display_signature(
     mut label: String,
     params: &[Param],
     sig: &Signature,

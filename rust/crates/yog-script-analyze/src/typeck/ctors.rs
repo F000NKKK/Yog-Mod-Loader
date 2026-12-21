@@ -95,7 +95,7 @@ impl Checker<'_, '_, '_> {
         (all, signatures)
     }
 
-    fn ctor_signature(&mut self, params: &[Param]) -> Signature {
+    pub(super) fn ctor_signature(&mut self, params: &[Param]) -> Signature {
         Signature {
             params: params.iter().map(|p| self.type_of(&p.ty)).collect(),
             passes: params.iter().map(|p| p.pass).collect(),

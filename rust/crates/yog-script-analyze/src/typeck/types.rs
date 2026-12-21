@@ -18,6 +18,7 @@ pub struct Types {
     inferred_bindings: Option<Vec<(crate::token::Span, String, Type)>>,
     pub(super) parameter_hints: Option<Vec<(crate::token::Span, String)>>,
     symbol_definitions: Option<crate::semantic::SymbolDefinitions>,
+    attribute_details: Option<Vec<AttributeDetails>>,
     /// The operators a type declares that expressions are (`a + b`, `-a`,
     /// `(Energy)n`), by expression.
     operators: HashMap<usize, OperatorUse>,
@@ -113,6 +114,8 @@ pub struct MethodUse {
     pub rest_from: Option<usize>,
 }
 
+type AttributeDetails = (crate::token::Span, String, Option<String>, String);
+
 impl Types {
     pub(super) fn with_semantics(enabled: bool) -> Self {
         Self {
@@ -120,7 +123,18 @@ impl Types {
             inferred_bindings: enabled.then(Vec::new),
             parameter_hints: enabled.then(Vec::new),
             symbol_definitions: enabled.then(Vec::new),
+            attribute_details: enabled.then(Vec::new),
             ..Self::default()
+        }
+    }
+
+    pub(crate) fn attribute_details(&self) -> &[AttributeDetails] {
+        self.attribute_details.as_deref().unwrap_or_default()
+    }
+
+    pub(super) fn mark_attribute_details(&mut self, detail: AttributeDetails) {
+        if let Some(details) = &mut self.attribute_details {
+            details.push(detail);
         }
     }
 
