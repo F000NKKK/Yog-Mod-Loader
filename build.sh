@@ -59,6 +59,7 @@ Options:
 Environment:
   YOG_TARGETS=linux-x86_64              only build these runtime platforms
                                         (comma-separated tags or triples)
+  YOG_ZIG_DARWIN_SDK=/path/to/sdk       Zig's bundled Darwin sysroot for macOS cross-builds
   YOG_REQUIRE_ALL_TARGETS=1             fail if a selected runtime target is missing or fails
   YOG_PREBUILT_NATIVES=1                publish: take the natives already in
                                         <loader>/src/main/resources/natives/
@@ -240,7 +241,14 @@ build_rust() {
             echo "    skip $tag (target not installed)"
             continue
         fi
-        if cargo "$builder" $profile $features --target "$triple" -p yog-runtime \
+        local sdk_env=()
+        if [ "$os" = macos ] && [ "$builder" = zigbuild ] &&
+            [ -z "${SDKROOT:-}" ] && [ -n "${YOG_ZIG_DARWIN_SDK:-}" ]; then
+            test -s "$YOG_ZIG_DARWIN_SDK/SDKSettings.json" || die "Darwin SDK metadata missing"
+            test -s "$YOG_ZIG_DARWIN_SDK/usr/lib/libSystem.tbd" || die "Darwin system stubs missing"
+            sdk_env=("SDKROOT=$YOG_ZIG_DARWIN_SDK")
+        fi
+        if env "${sdk_env[@]}" cargo "$builder" $profile $features --target "$triple" -p yog-runtime \
                 --manifest-path "$ROOT/rust/Cargo.toml"; then
             local src="$ROOT/rust/target/$triple/$(cargo_profile_dir)/$(runtime_lib_for_os "$os")"
             if [ -f "$src" ] && [ "$split" = 1 ]; then

@@ -59,6 +59,10 @@ jobs:
           echo "YOG_REAL_ZIG=$RUNNER_TEMP/zig-x86_64-linux-${ZIG_VERSION}/zig" >> "$GITHUB_ENV"
           echo "CARGO_ZIGBUILD_ZIG_PATH=$GITHUB_WORKSPACE/scripts/zig-linker.py" >> "$GITHUB_ENV"
           python3 scripts/test-zig-linker.py
+          # rustc needs SDKROOT when cross-linking Darwin without xcrun.
+          # Reuse the bundled Zig headers, stubs and actual SDK metadata.
+          bash scripts/prepare-zig-darwin-sdk.sh "$RUNNER_TEMP/zig-x86_64-linux-${ZIG_VERSION}/lib" "$RUNNER_TEMP/yog-zig-darwin-sdk"
+          echo "YOG_ZIG_DARWIN_SDK=$RUNNER_TEMP/yog-zig-darwin-sdk" >> "$GITHUB_ENV"
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -71,8 +75,9 @@ jobs:
         run: |
           set -euo pipefail
           ./build.sh runtime 2>&1 | tee "$RUNNER_TEMP/yog-runtime-build.log"
-          if grep -Fq "ignoring deprecated linker optimization setting" "$RUNNER_TEMP/yog-runtime-build.log"; then
-            echo "Deprecated Zig linker flag reached a runtime build" >&2
+          if grep -Fq "ignoring deprecated linker optimization setting" "$RUNNER_TEMP/yog-runtime-build.log" ||
+             grep -Eq 'xcrun.*MacOSX.sdk.*failed' "$RUNNER_TEMP/yog-runtime-build.log"; then
+            echo "Unexpected Zig linker or Darwin SDK warning" >&2
             exit 1
           fi
           test "$(find fabric/src/main/resources/natives -type f | wc -l)" -eq 5
