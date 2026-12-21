@@ -901,3 +901,30 @@ fn lifetime_rename_keeps_other_scopes_and_character_literals() {
     );
     client.close();
 }
+
+#[test]
+fn label_rename_preserves_value_namespace_and_other_callables() {
+    let source = "void First(i32 n) { let target = 1; goto target; target: if (n > target) { goto target; } }\nvoid Second() { target: goto target; }";
+    let mut client = Client::new(true, source);
+    let cursor = u32::try_from(source.find("goto target").unwrap() + 5).unwrap();
+    let prepared = client.request("textDocument/prepareRename", client.at(0, cursor));
+    assert_eq!(prepared["result"]["placeholder"], "target", "{prepared}");
+    let definition = client.request("textDocument/definition", client.at(0, cursor));
+    assert_eq!(
+        definition["result"]["range"]["start"]["character"],
+        source.find("target:").unwrap()
+    );
+    let refs = client.request("textDocument/references", json!({"textDocument":{"uri":client.uri},"position":{"line":0,"character":cursor},"context":{"includeDeclaration":true}}));
+    assert_eq!(refs["result"].as_array().unwrap().len(), 3);
+    let renamed = client.rename(0, cursor, "finish");
+    let edits = renamed["result"]["documentChanges"][0]["edits"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{renamed}"));
+    assert_eq!(edits.len(), 3);
+    assert!(
+        edits
+            .iter()
+            .all(|edit| edit["range"]["start"]["line"] == 0 && edit["newText"] == "finish")
+    );
+    client.close();
+}

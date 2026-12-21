@@ -40,6 +40,8 @@ pub enum DefKind {
     Import,
     /// `'a`, declared by a generic list.
     Lifetime,
+    /// A named jump target in its own lexical namespace.
+    Label,
 }
 
 impl DefKind {

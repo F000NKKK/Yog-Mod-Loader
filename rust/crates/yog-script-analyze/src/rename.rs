@@ -254,7 +254,9 @@ fn prepare(name: &str, source: &str, offset: usize, env: Env<'_>) -> Option<Prep
     if !symbols.local_bindings.contains(&id)
         && !matches!(
             def.kind,
-            crate::resolve::DefKind::TypeParameter | crate::resolve::DefKind::Lifetime
+            crate::resolve::DefKind::TypeParameter
+                | crate::resolve::DefKind::Lifetime
+                | crate::resolve::DefKind::Label
         )
     {
         return None;
@@ -463,6 +465,19 @@ mod tests {
         assert_eq!(
             rename(source, "'a i32", "'data"),
             Ok(source.replace("'a", "'data"))
+        );
+    }
+
+    #[test]
+    fn label_rename_rejects_enclosing_collision() {
+        let source = "void First() { finish: { goto target; target: return; } }";
+        assert_eq!(
+            rename(source, "target", "finish"),
+            Err(RenameError::ChangesResolution)
+        );
+        assert_eq!(
+            rename(source, "target", "done"),
+            Ok(source.replace("target", "done"))
         );
     }
 

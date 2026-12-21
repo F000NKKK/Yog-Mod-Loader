@@ -697,3 +697,30 @@ fn explicit_and_static_lifetimes_have_correct_semantic_identity() {
         }
     }
 }
+
+#[test]
+fn goto_targets_are_distinct_from_same_spelled_values_and_other_methods() {
+    let source = "void First(i32 n) { let target = 1; goto target; target: if (n > target) { goto target; } }\nvoid Second() { target: goto target; }";
+    let tokens = semantic_tokens("Demo.ys", source, Env::default());
+    let labels: Vec<_> = tokens
+        .iter()
+        .filter(|token| token.kind == SemanticKind::Label)
+        .collect();
+    assert_eq!(labels.len(), 5);
+    assert_eq!(labels[0].definition, Some(labels[1].span));
+    assert_eq!(labels[2].definition, Some(labels[1].span));
+    assert_eq!(labels[4].definition, Some(labels[3].span));
+    assert!(labels[1].is_declaration && labels[3].is_declaration);
+}
+
+#[test]
+fn goto_completion_offers_only_labels_in_reach() {
+    let source = "macro targetMacro { () => { 1 }; }\nvoid First() { let targetValue = 1; goto tar; target: { targetInner: ; } }\nvoid Second() { targetOther: ; }";
+    let offset = source.find("goto tar").unwrap() + "goto tar".len();
+    let result =
+        yog_script_analyze::complete_expressions("Demo.ys", source, offset, Env::default())
+            .unwrap();
+    assert_eq!(result.names.len(), 1);
+    assert_eq!(result.names[0].spelling, "target");
+    assert_eq!(result.names[0].kind, SemanticKind::Label);
+}

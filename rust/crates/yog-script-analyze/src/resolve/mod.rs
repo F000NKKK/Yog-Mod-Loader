@@ -56,7 +56,7 @@ pub(crate) struct Resolver<'r, 's> {
     cx: Context,
     /// The labels of the blocks around the code (in its method or lambda),
     /// innermost last: what a `goto` reaches.
-    labels: Vec<Vec<String>>,
+    labels: Vec<std::collections::HashMap<String, usize>>,
     completion: Option<crate::completion::Probe>,
 }
 
@@ -73,10 +73,9 @@ pub(crate) fn complete(
     file: &ast::File,
     report: &mut Report<'_>,
     probe: crate::completion::Probe,
-) -> Option<Vec<crate::completion::CompletionName>> {
-    resolve_in(file, report, false, Some(probe))
-        .completion?
-        .result
+) -> Option<(Vec<crate::completion::CompletionName>, bool)> {
+    let probe = resolve_in(file, report, false, Some(probe)).completion?;
+    Some((probe.result?, probe.labels_only))
 }
 
 fn resolve_in<'r, 's>(

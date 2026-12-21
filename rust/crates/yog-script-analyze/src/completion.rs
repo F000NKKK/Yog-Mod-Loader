@@ -11,6 +11,7 @@ pub(crate) struct Probe {
     pub(crate) verbatim: bool,
     pub(crate) locals: HashSet<usize>,
     pub(crate) result: Option<Vec<CompletionName>>,
+    pub(crate) labels_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,6 +141,10 @@ pub fn is_member_completion(source: &str, offset: usize) -> bool {
 /// Completes parameters, local bindings and local functions.
 #[must_use]
 pub fn complete_locals(path: &str, source: &str, offset: usize) -> Option<Completion> {
+    complete_lexical(path, source, offset).map(|(completion, _)| completion)
+}
+
+fn complete_lexical(path: &str, source: &str, offset: usize) -> Option<(Completion, bool)> {
     let site = Site::at(source, offset)?;
     if site.member {
         return None;
@@ -152,7 +157,7 @@ pub fn complete_locals(path: &str, source: &str, offset: usize) -> Option<Comple
         (crate::versions::newest(), Env::default()),
         &mut report,
     );
-    let names = crate::resolve::complete(
+    let (names, labels_only) = crate::resolve::complete(
         &file,
         &mut report,
         Probe {
@@ -161,12 +166,16 @@ pub fn complete_locals(path: &str, source: &str, offset: usize) -> Option<Comple
             verbatim: site.verbatim,
             locals: HashSet::new(),
             result: None,
+            labels_only: false,
         },
     )?;
-    Some(Completion {
-        range: site.range,
-        names,
-    })
+    Some((
+        Completion {
+            range: site.range,
+            names,
+        },
+        labels_only,
+    ))
 }
 
 /// Completes macro names at a lexical expression site or in an existing
@@ -182,7 +191,12 @@ pub fn complete_expressions(
     if site.member {
         return None;
     }
-    let mut result = complete_locals(path, source, offset);
+    let lexical = complete_lexical(path, source, offset);
+    let mut result = match lexical {
+        Some((completion, true)) => return Some(completion),
+        Some((completion, false)) => Some(completion),
+        None => None,
+    };
     let mut report = yog_analysis::Report::new(path, source);
     let mc = env
         .game

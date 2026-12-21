@@ -22,6 +22,7 @@ pub enum SemanticKind {
     Variable,
     Constant,
     Lifetime,
+    Label,
     Decorator,
     Macro,
 }
@@ -40,6 +41,7 @@ impl SemanticKind {
             Self::Variable => "variable",
             Self::Constant => "constant",
             Self::Lifetime => "lifetime",
+            Self::Label => "label",
             Self::Decorator => "decorator",
             Self::Macro => "macro",
         }
@@ -151,6 +153,7 @@ pub fn check_with_semantics(
                     | DefKind::Constant
                     | DefKind::TypeParameter
                     | DefKind::Lifetime
+                    | DefKind::Label
             )
             .then_some(def.span)
             .filter(|target| *target != *span && written_name(source, *target, &def.name));
@@ -424,5 +427,6 @@ fn kind_of(kind: DefKind) -> SemanticKind {
         DefKind::ReadOnly | DefKind::Variable => SemanticKind::Variable,
         DefKind::Constant => SemanticKind::Constant,
         DefKind::Lifetime => SemanticKind::Lifetime,
+        DefKind::Label => SemanticKind::Label,
     }
 }

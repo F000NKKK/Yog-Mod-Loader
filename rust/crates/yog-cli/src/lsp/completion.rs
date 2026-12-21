@@ -65,6 +65,7 @@ fn kind(kind: SemanticKind) -> CompletionItemKind {
         SemanticKind::Constant => CompletionItemKind::CONSTANT,
         SemanticKind::Lifetime | SemanticKind::TypeParameter => CompletionItemKind::TYPE_PARAMETER,
         SemanticKind::Macro => CompletionItemKind::FUNCTION,
+        SemanticKind::Label => CompletionItemKind::REFERENCE,
     }
 }
 
@@ -77,6 +78,7 @@ fn semantic_type(kind: SemanticKind) -> Option<serde_json::Value> {
         SemanticKind::Decorator => "decorator",
         SemanticKind::Lifetime => "lifetime",
         SemanticKind::TypeParameter => "typeParameter",
+        SemanticKind::Label => "label",
         _ => return None,
     };
     Some(serde_json::json!({ "semanticTokenType": role }))
