@@ -172,7 +172,16 @@ pub fn check_with_semantics(
         checked.types.symbol_definitions(),
         &mut tokens,
     );
-    add_documentation(source, &checked.file.decls, &mut tokens);
+    add_documentation(
+        source,
+        &checked.file.decls,
+        checked
+            .symbols
+            .local_function_docs
+            .as_deref()
+            .unwrap_or_default(),
+        &mut tokens,
+    );
     for (span, spelling, documentation, signature) in checked.types.attribute_details() {
         if written_name(source, *span, spelling)
             && let Some(token) = tokens.get_mut(&(span.start, span.end))
@@ -314,6 +323,7 @@ pub(crate) fn markdown(doc: &[String]) -> Option<String> {
 fn add_documentation(
     source: &str,
     declarations: &[Decl],
+    local_functions: &[crate::resolve::LocalFunctionDoc],
     tokens: &mut BTreeMap<(u32, u32), SemanticToken>,
 ) {
     // Use the parser's attachment, including doc lines before attributes;
@@ -337,6 +347,16 @@ fn add_documentation(
                 );
             }
         }
+    }
+    for function in local_functions {
+        let signature = method_signature(source, function.signature, function.name.span);
+        record_documentation(
+            source,
+            &function.name,
+            SemanticKind::Method,
+            (&function.doc, signature),
+            tokens,
+        );
     }
 }
 

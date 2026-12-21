@@ -955,3 +955,35 @@ fn local_function_rename_includes_recursion_and_method_group() {
     );
     client.close();
 }
+
+#[test]
+fn local_function_hover_uses_the_resolved_declarations_documentation() {
+    let source = r#"i32 Run() {
+    Func<i32,i32> callback = Fact;
+    /// This comment does not belong to Fact.
+    let result = Fact(3);
+    /// Local factorial.
+    /// Counts down to one.
+    i32 Fact(i32 k) => k <= 1 ? 1 : k * Fact(k - 1);
+    return callback(result);
+    /// A trailing comment is not a statement.
+}
+/// Global identity.
+i32 Fact(i32 k) => k;
+i32 Outside() => Fact(5);
+"#;
+    let mut client = Client::new(true, source);
+    for (line, character) in [(1, 29), (3, 17), (6, 8), (6, 40)] {
+        let response = client.request("textDocument/hover", client.at(line, character));
+        let content = response["result"]["contents"]["value"].as_str();
+        assert_eq!(
+            content,
+            Some("```yog-script\ni32 Fact(i32 k)\n```\n\nLocal factorial.\nCounts down to one."),
+            "{line}:{character}: {response}"
+        );
+    }
+    let global = client.request("textDocument/hover", client.at(12, 17));
+    let content = global["result"]["contents"]["value"].as_str().unwrap();
+    assert!(content.ends_with("Global identity."), "{global}");
+    client.close();
+}

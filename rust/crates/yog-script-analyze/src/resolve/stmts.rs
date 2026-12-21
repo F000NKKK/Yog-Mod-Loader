@@ -2,6 +2,7 @@
 
 use yog_ids::script_problem;
 
+use super::scope::LocalFunctionDoc;
 use super::{Context, DefKind, Resolver};
 use crate::ast::{Binding, Block, Expr, ExprKind, Stmt, Type};
 
@@ -24,6 +25,19 @@ impl Resolver<'_, '_> {
         });
     }
 
+    fn local_function(&mut self, d: &crate::ast::Decl) {
+        if let crate::ast::DeclKind::Method(m) = &d.kind {
+            if let Some(docs) = &mut self.symbols.local_function_docs {
+                docs.push(LocalFunctionDoc {
+                    name: m.name.clone(),
+                    signature: m.signature,
+                    doc: d.doc.clone(),
+                });
+            }
+            self.method(m, d.has(crate::ast::Modifier::Async));
+        }
+    }
+
     /// A statement standing as a branch or a body: its own scope.
     fn branch(&mut self, s: &Stmt) {
         self.scoped(|r| r.stmt(s));
@@ -32,11 +46,7 @@ impl Resolver<'_, '_> {
     pub(super) fn stmt(&mut self, s: &Stmt) {
         match s {
             Stmt::Switch { expr, sections } => self.switch_stmt(expr, sections),
-            Stmt::Function(d) => {
-                if let crate::ast::DeclKind::Method(m) = &d.kind {
-                    self.method(m, d.has(crate::ast::Modifier::Async));
-                }
-            }
+            Stmt::Function(declaration) => self.local_function(declaration),
             Stmt::Local {
                 ty,
                 binding,

@@ -68,6 +68,14 @@ pub struct Def {
     pub kind: DefKind,
 }
 
+/// Parser-authored hover content for a callable declared in a block.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LocalFunctionDoc {
+    pub name: Name,
+    pub signature: Span,
+    pub doc: Vec<String>,
+}
+
 /// A source's definitions, and each use of one (where, which).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Symbols {
@@ -77,6 +85,7 @@ pub struct Symbols {
     pub(crate) local_bindings: std::collections::HashSet<usize>,
     /// Callable declarations introduced by block statements.
     pub(crate) local_functions: std::collections::HashSet<usize>,
+    pub(crate) local_function_docs: Option<Vec<LocalFunctionDoc>>,
     /// Built-in lifetimes have no declaration identity.
     pub(crate) static_lifetimes: Vec<Span>,
     /// Real AST name nodes in syntactic types, excluding cloned foreign signatures.

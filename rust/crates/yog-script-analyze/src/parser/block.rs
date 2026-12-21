@@ -3,7 +3,7 @@
 
 use super::{PResult, Parser};
 use crate::ast::{BinOp, Binding, Block, Expr, Stmt};
-use crate::source::token::{Punct, Tok};
+use crate::source::token::{Punct, Span, Tok};
 use crate::words::{ALL, Role};
 
 /// Assignments and the operator each applies first (`=` none).
@@ -48,7 +48,7 @@ impl Parser<'_, '_, '_> {
     pub(crate) fn stmts(&mut self, value: bool) -> PResult<Vec<Stmt>> {
         let mut stmts = Vec::new();
         loop {
-            self.skip_docs();
+            let docs = self.statement_docs();
             if self.eat(Punct::RBrace) {
                 return Ok(stmts);
             }
@@ -68,7 +68,7 @@ impl Parser<'_, '_, '_> {
                     }
                 }
             }
-            match self.stmt_in(value) {
+            match self.stmt_in(value, docs) {
                 Ok(s) => stmts.push(s),
                 Err(_) => self.recover(),
             }
@@ -77,10 +77,21 @@ impl Parser<'_, '_, '_> {
 
     /// One statement, with its `;`.
     pub(crate) fn stmt(&mut self) -> PResult<Stmt> {
-        self.stmt_in(false)
+        let docs = self.statement_docs();
+        self.stmt_in(false, docs)
     }
 
-    fn stmt_in(&mut self, value: bool) -> PResult<Stmt> {
+    fn statement_docs(&mut self) -> Option<(Span, Vec<String>)> {
+        let start = self.span();
+        let mut lines = Vec::new();
+        while let Tok::Doc(line) = self.tok() {
+            lines.push(line.clone());
+            self.bump();
+        }
+        (!lines.is_empty()).then_some((start, lines))
+    }
+
+    fn stmt_in(&mut self, value: bool, docs: Option<(Span, Vec<String>)>) -> PResult<Stmt> {
         // `;` alone: an empty statement, as C#'s (after a macro's own `;`).
         if self.at(Punct::Semi) {
             let span = self.bump().span;
@@ -122,7 +133,7 @@ impl Parser<'_, '_, '_> {
             return parse(self);
         }
         if self.local_fn_ahead() {
-            return Ok(Stmt::Function(Box::new(self.decl()?)));
+            return self.local_function(docs);
         }
         if let Some(len) = self.typed_ahead()
             && matches!(self.nth(len + 1), Tok::Punct(Punct::Eq | Punct::Semi))
@@ -138,6 +149,15 @@ impl Parser<'_, '_, '_> {
         let s = self.assign_or(expr)?;
         self.end()?;
         Ok(s)
+    }
+
+    fn local_function(&mut self, docs: Option<(Span, Vec<String>)>) -> PResult<Stmt> {
+        let mut declaration = self.decl()?;
+        if let Some((start, lines)) = docs {
+            declaration.span = start.to(declaration.span);
+            declaration.doc = lines;
+        }
+        Ok(Stmt::Function(Box::new(declaration)))
     }
 
     /// Whether a local function starts here: its modifiers (`static`,

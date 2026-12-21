@@ -15,6 +15,7 @@ mod patterns;
 mod scope;
 mod stmts;
 
+pub(crate) use scope::LocalFunctionDoc;
 pub use scope::{Def, DefKind, Symbols};
 
 /// The name a lifetime is kept by among the scope's: `'a`, apart from an
@@ -89,6 +90,7 @@ fn resolve_in<'r, 's>(
         scopes: vec![Scope::default()],
         symbols: Symbols {
             written_types: collect_semantics.then(Default::default),
+            local_function_docs: collect_semantics.then(Vec::new),
             ..Symbols::default()
         },
         cx: Context::default(),
