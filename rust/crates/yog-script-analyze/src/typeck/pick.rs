@@ -16,6 +16,8 @@ use crate::source::token::Span;
 /// parameters bound.
 pub(super) struct Chosen {
     pub index: usize,
+    /// False for the recovery signature selected solely to report a mismatch.
+    pub applicable: bool,
     pub params: Vec<Type>,
     /// Its own type parameters' types, in order (unknown where nothing said).
     pub type_args: Vec<Type>,
@@ -120,6 +122,7 @@ impl Checker<'_, '_, '_> {
                 ret,
                 Some(Chosen {
                     index: i,
+                    applicable: true,
                     params,
                     type_args,
                     rest_from,
@@ -261,6 +264,7 @@ impl Checker<'_, '_, '_> {
                     one.ret.clone(),
                     Some(Chosen {
                         index: i,
+                        applicable: false,
                         params,
                         type_args,
                         rest_from: None,

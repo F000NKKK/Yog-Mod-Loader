@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use super::members::{Callee, Signature};
 use super::{Allowed, Checker, Editor, Type, check_with_editor};
-use crate::ast::{Arg, File, Method, Param};
+use crate::ast::{Arg, ExprKind, File, Method, Param};
 use crate::parser::{CallSite, CallTarget};
 use crate::signature::{CallSignature, Probe, SignatureHelp};
 use crate::{Env, token::Span};
@@ -31,6 +31,41 @@ pub(crate) fn signature_help(
 }
 
 impl Checker<'_, '_, '_> {
+    /// Record parameter names from an applicable overload, never from a
+    /// signature guessed by spelling or a synthetic extension receiver.
+    pub(super) fn capture_parameter_hints(
+        &mut self,
+        params: &[Param],
+        args: &[&Arg],
+        receiver: usize,
+        rest_from: Option<usize>,
+        callee_end: u32,
+    ) {
+        let Some(hints) = &mut self.types.parameter_hints else {
+            return;
+        };
+        for (index, arg) in args.iter().enumerate().skip(receiver) {
+            if rest_from.is_some_and(|from| index > from) {
+                continue;
+            }
+            let Some(param) = params.get(index) else {
+                continue;
+            };
+            let span = arg.value.span;
+            if arg.name.is_some()
+                || arg.pass.is_some()
+                || span.start <= callee_end
+                || span.start >= span.end
+            {
+                continue;
+            }
+            if matches!(&arg.value.kind, ExprKind::Ident(name) if name == &param.name.text) {
+                continue;
+            }
+            hints.push((span, param.name.text.clone()));
+        }
+    }
+
     pub(super) fn capture_signature(
         &mut self,
         callee: Span,

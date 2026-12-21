@@ -174,9 +174,23 @@ impl Checker<'_, '_, '_> {
             .map(|(m, context)| self.in_context(context, |c| c.signature(m)))
             .map(|s| s.given(explicit))
             .collect();
+        let before = self.report.out.len();
         let (t, chosen) = self.pick(&sigs, given, args, at);
         let used = chosen.map(|c| {
             let (m, context) = &methods[c.index];
+            if c.applicable
+                && self.report.out.len() == before
+                && name_span.is_some()
+                && given.iter().all(Type::known)
+            {
+                self.capture_parameter_hints(
+                    &m.params,
+                    args,
+                    usize::from(extension),
+                    c.rest_from,
+                    at.end,
+                );
+            }
             if let Some(origin) = context.method_origin
                 && given.iter().all(Type::known)
                 && let Some(span) = name_span

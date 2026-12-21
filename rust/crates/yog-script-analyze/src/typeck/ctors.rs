@@ -42,7 +42,21 @@ impl Checker<'_, '_, '_> {
                     candidates,
                 );
             }
+            let before = self.report.out.len();
             if let (_, Some(chosen)) = self.pick(&sigs, &given, &args, at) {
+                if chosen.applicable
+                    && self.report.out.len() == before
+                    && given.iter().all(Type::known)
+                    && let ExprKind::New { ty: Some(ty), .. } = &e.kind
+                {
+                    self.capture_parameter_hints(
+                        &declared[chosen.index],
+                        &args,
+                        0,
+                        chosen.rest_from,
+                        ty.span.end,
+                    );
+                }
                 self.types.set_constructor(e, chosen.index);
                 if let Type::Own(name, targs) = t {
                     let key = super::own::TypeKey::new(name, targs.len());

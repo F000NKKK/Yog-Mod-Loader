@@ -16,26 +16,43 @@ pub(super) fn hints(
     if from > to {
         return None;
     }
-    Some(
-        crate::script::inferred_type_hints(path.to_str()?, text, opened)
-            .into_iter()
-            .filter_map(|hint| {
-                let offset = hint.span.end as usize;
-                if offset < from || offset > to {
-                    return None;
-                }
-                let position = document::range(text, hint.span.end, hint.span.end)?.start;
-                Some(InlayHint {
-                    position,
-                    label: InlayHintLabel::String(format!(": {}", hint.ty)),
-                    kind: Some(InlayHintKind::TYPE),
-                    text_edits: None,
-                    tooltip: None,
-                    padding_left: Some(false),
-                    padding_right: Some(false),
-                    data: None,
-                })
-            })
-            .collect(),
-    )
+    let hints = crate::script::inlay_hints(path.to_str()?, text, opened);
+    let at = |offset: u32, label: String, kind: InlayHintKind, padding_right| {
+        if (offset as usize) < from || (offset as usize) > to {
+            return None;
+        }
+        let position = document::range(text, offset, offset)?.start;
+        Some(InlayHint {
+            position,
+            label: InlayHintLabel::String(label),
+            kind: Some(kind),
+            text_edits: None,
+            tooltip: None,
+            padding_left: Some(false),
+            padding_right: Some(padding_right),
+            data: None,
+        })
+    };
+    let mut result: Vec<_> = hints
+        .types
+        .into_iter()
+        .filter_map(|hint| {
+            at(
+                hint.span.end,
+                format!(": {}", hint.ty),
+                InlayHintKind::TYPE,
+                false,
+            )
+        })
+        .chain(hints.parameters.into_iter().filter_map(|hint| {
+            at(
+                hint.span.start,
+                format!("{}:", hint.name),
+                InlayHintKind::PARAMETER,
+                true,
+            )
+        }))
+        .collect();
+    result.sort_by_key(|hint| (hint.position.line, hint.position.character));
+    Some(result)
 }

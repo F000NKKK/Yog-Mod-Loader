@@ -6,6 +6,8 @@
 
 The command-line tool that scaffolds, checks, builds and packages mods. Its library is an implementation detail for the binary, tests and benchmarks, not a stable external API.
 
+`yog lsp` provides standard LSP inlay hints for inferred types and resolved parameter names, without editor-specific inference.
+
 Requires Rust 1.100.0.
 
 ## Installation

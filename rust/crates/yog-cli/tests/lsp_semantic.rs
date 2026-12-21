@@ -710,7 +710,7 @@ fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagn
 #[test]
 fn stdio_inlay_hints_preserve_utf16_and_visible_range() {
     let uri = Url::from_file_path(std::env::temp_dir().join("not-written-inlay.ys")).unwrap();
-    let text = "i32 Read() => 3;\ni32 Use() { string s = \"💡\"; let inferred = Read(); return inferred; }";
+    let text = "i32 Read(i32 count) => count;\ni32 Use() { string s = \"💡\"; let inferred = Read(3); return inferred; }";
     let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
         .arg("lsp")
         .stdin(Stdio::piped())
@@ -744,10 +744,17 @@ fn stdio_inlay_hints_preserve_utf16_and_visible_range() {
     };
     assert_eq!(request(&mut input, &mut output, 2, 0, 15), json!([]));
     let hints = request(&mut input, &mut output, 3, 1, row.encode_utf16().count());
-    assert_eq!(hints.as_array().unwrap().len(), 1);
+    assert_eq!(hints.as_array().unwrap().len(), 2);
     assert_eq!(hints[0]["position"], json!({"line":1,"character":end}));
     assert_eq!(hints[0]["label"], ": i32");
     assert_eq!(hints[0]["kind"], 1);
+    let argument = row[..row.find("Read(3)").unwrap() + "Read(".len()]
+        .encode_utf16()
+        .count();
+    assert_eq!(hints[1]["position"], json!({"line":1,"character":argument}));
+    assert_eq!(hints[1]["label"], "count:");
+    assert_eq!(hints[1]["kind"], 2);
+    assert_eq!(hints[1]["paddingRight"], true);
     write_frame(
         &mut input,
         &json!({"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}),

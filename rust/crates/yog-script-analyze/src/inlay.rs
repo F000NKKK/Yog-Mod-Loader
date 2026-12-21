@@ -17,8 +17,12 @@ pub struct InferredTypeHint {
 #[must_use]
 pub fn inferred_type_hints(name: &str, source: &str, env: Env<'_>) -> Vec<InferredTypeHint> {
     let checked = check_source(name, source, env, true);
+    collect_types(source, &checked.types)
+}
+
+fn collect_types(source: &str, types: &crate::typeck::Types) -> Vec<InferredTypeHint> {
     let mut hints = BTreeMap::<(u32, u32), Option<String>>::new();
-    for (span, spelling, ty) in checked.types.inferred_bindings() {
+    for (span, spelling, ty) in types.inferred_bindings() {
         if !crate::semantic::written_name(source, *span, spelling)
             || !displayable(ty)
             || matches!(ty, Type::Void)
@@ -53,5 +57,53 @@ fn displayable(ty: &Type) -> bool {
         Type::Array(inner, _) | Type::Nullable(inner) => displayable(inner),
         Type::Fn(params, ret) => params.iter().all(displayable) && displayable(ret),
         _ => true,
+    }
+}
+
+/// A parameter name at the start of its actual argument expression.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParameterNameHint {
+    pub span: Span,
+    pub name: String,
+}
+
+/// Both kinds of hints, computed with one project-aware type-check pass.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct InlayHints {
+    pub types: Vec<InferredTypeHint>,
+    pub parameters: Vec<ParameterNameHint>,
+}
+
+/// All semantic inlay hints for a source.
+#[must_use]
+pub fn inlay_hints(name: &str, source: &str, env: Env<'_>) -> InlayHints {
+    let checked = check_source(name, source, env, true);
+    let mut parameters = BTreeMap::<u32, Option<(Span, String)>>::new();
+    for (span, name) in checked.types.parameter_hints() {
+        if source
+            .get(span.start as usize..span.end as usize)
+            .is_none_or(str::is_empty)
+        {
+            continue;
+        }
+        parameters
+            .entry(span.start)
+            .and_modify(|previous| {
+                if previous
+                    .as_ref()
+                    .is_some_and(|(old_span, old)| old_span != span || old != name)
+                {
+                    *previous = None;
+                }
+            })
+            .or_insert_with(|| Some((*span, name.clone())));
+    }
+    InlayHints {
+        types: collect_types(source, &checked.types),
+        parameters: parameters
+            .into_values()
+            .flatten()
+            .map(|(span, name)| ParameterNameHint { span, name })
+            .collect(),
     }
 }

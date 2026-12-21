@@ -49,7 +49,9 @@ mod signature;
 pub use signature::{CallSignature, SignatureHelp, signature_help};
 
 mod inlay;
-pub use inlay::{InferredTypeHint, inferred_type_hints};
+pub use inlay::{
+    InferredTypeHint, InlayHints, ParameterNameHint, inferred_type_hints, inlay_hints,
+};
 
 mod semantic;
 pub use semantic::{

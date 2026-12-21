@@ -77,7 +77,9 @@ impl Checker<'_, '_, '_> {
     /// `f` run with what it reports dropped.
     pub(super) fn quietly<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let kept = std::mem::take(&mut self.report.out);
+        let hints = self.types.parameter_hints.take();
         let out = f(self);
+        self.types.parameter_hints = hints;
         self.report.out = kept;
         out
     }

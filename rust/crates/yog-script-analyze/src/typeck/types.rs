@@ -16,6 +16,7 @@ pub struct Types {
     /// Only requested by an editor, never allocated during normal builds.
     semantic: Option<crate::semantic::Marks>,
     inferred_bindings: Option<Vec<(crate::token::Span, String, Type)>>,
+    pub(super) parameter_hints: Option<Vec<(crate::token::Span, String)>>,
     symbol_definitions: Option<crate::semantic::SymbolDefinitions>,
     /// The operators a type declares that expressions are (`a + b`, `-a`,
     /// `(Energy)n`), by expression.
@@ -117,6 +118,7 @@ impl Types {
         Self {
             semantic: enabled.then(Vec::new),
             inferred_bindings: enabled.then(Vec::new),
+            parameter_hints: enabled.then(Vec::new),
             symbol_definitions: enabled.then(Vec::new),
             ..Self::default()
         }
@@ -124,6 +126,10 @@ impl Types {
 
     pub(crate) fn inferred_bindings(&self) -> &[(crate::token::Span, String, Type)] {
         self.inferred_bindings.as_deref().unwrap_or_default()
+    }
+
+    pub(crate) fn parameter_hints(&self) -> &[(crate::token::Span, String)] {
+        self.parameter_hints.as_deref().unwrap_or_default()
     }
 
     pub(super) fn mark_inferred_binding(&mut self, name: &crate::ast::Name, ty: &Type) {

@@ -6,7 +6,7 @@
 
 Yog Script (`.ys`) and Yog Nanite Script (`.yns`): the language a Yog mod is written in (`docs/design/ys.md`, `docs/design/ys-grammar.md`). This crate reads a source into its syntax tree, resolves its names and says what's wrong with it, as Diagnostics placed in the source.
 
-The analyzer also exposes inferred local types for LSP inlay hints, using its checked bindings rather than editor-side inference.
+The analyzer also exposes inferred local types for LSP inlay hints, using its checked bindings rather than editor-side inference. It also exposes parameter names from resolved overloads and constructors in the same project-aware analysis pass.
 
 Requires Rust 1.100.0.
 
