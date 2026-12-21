@@ -104,8 +104,9 @@ impl Checker<'_, '_, '_> {
                 }
             }
             Pattern::Type { ty, bind: None } => {
-                if let TypeKind::Path { path, .. } = &ty.kind {
-                    self.mark_pattern_case(path, on);
+                if !matches!(&ty.kind, TypeKind::Path { path, .. } if self.mark_pattern_case(path, on))
+                {
+                    self.type_of(ty);
                 }
             }
             Pattern::Not(inner) => self.scoped(|c| c.bind_arm(inner, on)),
@@ -142,17 +143,17 @@ impl Checker<'_, '_, '_> {
 
     /// Case identities come from the matched enum, never from a coincidentally
     /// named variant of a different type.
-    fn mark_pattern_case(&mut self, path: &[crate::ast::Name], on: &Type) {
+    fn mark_pattern_case(&mut self, path: &[crate::ast::Name], on: &Type) -> bool {
         let (Type::Own(owner, args), Some((case, qualifier))) = (on.non_null(), path.split_last())
         else {
-            return;
+            return false;
         };
         if !self
             .own
             .get(owner, args.len())
             .is_some_and(|own| own.is_enum)
         {
-            return;
+            return false;
         }
         let matches_owner = qualifier.is_empty()
             || matches!(self.qualified(qualifier, case.span), Type::Own(name, _) if name == *owner);
@@ -164,8 +165,23 @@ impl Checker<'_, '_, '_> {
             self.types
                 .mark(case.span, crate::SemanticKind::EnumVariant, &case.text);
             self.mark_case_definition(on.non_null(), &case.text, case.span);
+            if let Some(qualifier) = qualifier.last()
+                && qualifier.text == *owner
+                && let Some((target, origin)) = self.own.declaration(owner, args.len())
+            {
+                self.types.mark_symbol_definition(
+                    qualifier.span,
+                    target,
+                    origin,
+                    crate::SemanticKind::Enum,
+                );
+            }
+            true
         } else if !qualifier.is_empty() {
             self.unknown_member(on, &case.text, case.span);
+            true
+        } else {
+            false
         }
     }
 

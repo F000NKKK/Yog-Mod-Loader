@@ -189,22 +189,38 @@ fn eligible_member(decls: &[Decl], span: Span, kind: SemanticKind, scope: Member
             body: Some(body), ..
         } => eligible_member(body, span, kind, MemberScope::Ordinary),
         DeclKind::Type {
-            word, header, body, ..
-        } => eligible_member(
+            word,
+            name,
+            header,
             body,
-            span,
-            kind,
-            MemberScope::class(decl, &word.text, header),
-        ),
+            ..
+        } => {
+            (kind == SemanticKind::Type
+                && name.span == span
+                && matches!(word.text.as_str(), "class" | "struct")
+                && header.generics.is_empty()
+                && decl.attributes.is_empty()
+                && !decl.has(Modifier::Partial))
+                || eligible_member(
+                    body,
+                    span,
+                    kind,
+                    MemberScope::class(decl, &word.text, header),
+                )
+        }
         DeclKind::Mod { body, .. } => eligible_member(body, span, kind, MemberScope::Static),
         DeclKind::Enum {
-            generics, variants, ..
+            name,
+            generics,
+            variants,
+            ..
         } => {
-            kind == SemanticKind::EnumVariant
-                && generics.is_empty()
+            generics.is_empty()
                 && decl.attributes.is_empty()
                 && !decl.has(Modifier::Partial)
-                && variants.iter().any(|variant| variant.name.span == span)
+                && ((kind == SemanticKind::Enum && name.span == span)
+                    || (kind == SemanticKind::EnumVariant
+                        && variants.iter().any(|variant| variant.name.span == span)))
         }
         DeclKind::Field(field) => {
             kind == SemanticKind::Property
@@ -305,6 +321,8 @@ fn candidate(
             | SemanticKind::Parameter
             | SemanticKind::Property
             | SemanticKind::EnumVariant
+            | SemanticKind::Type
+            | SemanticKind::Enum
     ) {
         return None;
     }
@@ -344,7 +362,7 @@ struct Plan {
     snapshot: Snapshot,
     graph: Vec<Vec<Edge>>,
     edits: Vec<Vec<Span>>,
-    case_rename: bool,
+    strict_names: bool,
 }
 
 impl Plan {
@@ -363,10 +381,14 @@ impl Plan {
             .enumerate()
             .map(|(i, tokens)| edges(i, tokens, &snapshot.sources))
             .collect();
-        let case_rename = tokens[target.source]
-            .iter()
-            .any(|token| token.span == target.span && token.kind == SemanticKind::EnumVariant);
-        if case_rename && !all_names_resolved(&snapshot.sources, &graph, &spelling) {
+        let strict_names = tokens[target.source].iter().any(|token| {
+            token.span == target.span
+                && matches!(
+                    token.kind,
+                    SemanticKind::EnumVariant | SemanticKind::Type | SemanticKind::Enum
+                )
+        });
+        if strict_names && !all_names_resolved(&snapshot.sources, &graph, &spelling) {
             return None;
         }
         let edits = edit_ranges(&snapshot, &graph, target, &spelling)?;
@@ -375,14 +397,14 @@ impl Plan {
                 snapshot,
                 graph,
                 edits,
-                case_rename,
+                strict_names,
             },
             hit,
         ))
     }
 
     fn rename(self, new_name: &str) -> Result<Vec<ProjectEdit>, RenameError> {
-        if self.case_rename
+        if self.strict_names
             && !all_names_resolved(
                 &self.snapshot.sources,
                 &self.graph,
@@ -443,7 +465,7 @@ impl Plan {
     }
 }
 
-/// An enum case can also occur in a pattern whose scrutinee is not known.
+/// Types and enum cases can also occur in patterns whose scrutinee is not known.
 /// Refuse to leave any same-spelled, unresolved authored identifier behind.
 fn all_names_resolved(sources: &Sources, graph: &[Vec<Edge>], spelling: &str) -> bool {
     sources.iter().zip(graph).all(|((name, text), edges)| {

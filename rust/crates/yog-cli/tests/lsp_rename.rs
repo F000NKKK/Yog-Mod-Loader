@@ -641,3 +641,86 @@ fn enum_variant_rename_refuses_unresolved_pattern_occurrences() {
     );
     client.close();
 }
+
+#[test]
+fn class_rename_includes_explicit_constructor_and_written_types() {
+    let project = Project::new("class-name");
+    let source = "namespace Example; public class Reader { public Reader(i32 value) {} public static i32 Read() => 3; }";
+    project.write("Reader.ys", source);
+    let usage = "using Example; Reader Make() => new Reader(1); i32 Use(Reader reader) => Reader.Read(); bool Matches(object value) => value is Reader;";
+    let caller = project.write("Caller.ys", usage);
+    project.write("Other.ys", "namespace Example; public class Sensor {}");
+    let mut client = Client::at_path(true, usage, &caller);
+    let cursor = u32::try_from(usage.find("Reader(1)").unwrap()).unwrap();
+    let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+    assert_eq!(prepare["result"]["placeholder"], "Reader", "{prepare}");
+    let rejected = client.rename(0, cursor, "Sensor");
+    assert_eq!(rejected["error"]["code"], -32803);
+    let result = client.rename(0, cursor, "Monitor");
+    let changes = result["result"]["documentChanges"]
+        .as_array()
+        .expect("checked type edit");
+    assert_eq!(changes.len(), 2, "{result}");
+    assert_eq!(
+        changes
+            .iter()
+            .map(|change| change["edits"].as_array().unwrap().len())
+            .sum::<usize>(),
+        7
+    );
+    client.close();
+}
+
+#[test]
+fn enum_type_rename_includes_pattern_qualifiers() {
+    let project = Project::new("enum-name");
+    project.write(
+        "Mode.ys",
+        "namespace Example; public enum Mode { Idle, Charging(i32 Rate) }",
+    );
+    let usage = "using Example; Mode Make() => Mode.Charging(2); i32 Read(Mode mode) => mode switch { Mode.Charging(let r) => r, Mode.Idle => 0 };";
+    let caller = project.write("Caller.ys", usage);
+    let mut client = Client::at_path(true, usage, &caller);
+    let cursor = u32::try_from(usage.find("Mode.Charging").unwrap()).unwrap();
+    let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+    assert_eq!(prepare["result"]["placeholder"], "Mode", "{prepare}");
+    let result = client.rename(0, cursor, "OperationMode");
+    let changes = result["result"]["documentChanges"]
+        .as_array()
+        .unwrap_or_else(|| panic!("checked enum type edit: {result}"));
+    assert_eq!(changes.len(), 2, "{result}");
+    assert_eq!(
+        changes
+            .iter()
+            .map(|change| change["edits"].as_array().unwrap().len())
+            .sum::<usize>(),
+        6
+    );
+    client.close();
+}
+
+#[test]
+fn struct_rename_preserves_written_and_constructor_types() {
+    let project = Project::new("struct-name");
+    project.write(
+        "Sample.ys",
+        "namespace Example; public struct Sample { public i32 Count; }",
+    );
+    let usage = "using Example; Sample Make() => new Sample { Count = 2 }; i32 Read(Sample value) => value.Count;";
+    let caller = project.write("Caller.ys", usage);
+    let mut client = Client::at_path(true, usage, &caller);
+    let cursor = u32::try_from(usage.find("Sample {").unwrap()).unwrap();
+    let result = client.rename(0, cursor, "Measurement");
+    let changes = result["result"]["documentChanges"]
+        .as_array()
+        .unwrap_or_else(|| panic!("checked struct type edit: {result}"));
+    assert_eq!(changes.len(), 2);
+    assert_eq!(
+        changes
+            .iter()
+            .map(|change| change["edits"].as_array().unwrap().len())
+            .sum::<usize>(),
+        4
+    );
+    client.close();
+}

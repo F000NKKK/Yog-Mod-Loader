@@ -59,6 +59,17 @@ impl Checker<'_, '_, '_> {
             }
             DeclKind::Ctor(c) => {
                 let this = self.this.clone();
+                if let Some(Type::Own(owner, args)) = &this
+                    && c.name.text == *owner
+                    && let Some((target, origin)) = self.own.declaration(owner, args.len())
+                {
+                    self.types.mark_symbol_definition(
+                        c.name.span,
+                        target,
+                        origin,
+                        crate::SemanticKind::Type,
+                    );
+                }
                 self.within(this, side, Some(Type::Void), |ch| {
                     ch.params(&c.params);
                     ch.block(&c.body);
