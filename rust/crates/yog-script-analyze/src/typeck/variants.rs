@@ -82,15 +82,7 @@ impl Checker<'_, '_, '_> {
                 self.bind_as(&n.text, on.clone(), true);
             }
             Pattern::Variant { path, args } => {
-                if let (Type::Own(of, of_args), Some(case)) = (on.non_null(), path.last())
-                    && self
-                        .own
-                        .get(of, of_args.len())
-                        .is_some_and(|own| own.cases.contains(&case.text))
-                {
-                    self.types
-                        .mark(case.span, crate::SemanticKind::EnumVariant, &case.text);
-                }
+                self.mark_pattern_case(path, on);
                 let (fields, context) = match (on.non_null(), path.last()) {
                     (Type::Own(of, of_args), Some(case)) => (
                         self.own
@@ -109,6 +101,11 @@ impl Checker<'_, '_, '_> {
                         _ => Type::Unknown,
                     };
                     self.bind_arm(arg, &ft);
+                }
+            }
+            Pattern::Type { ty, bind: None } => {
+                if let TypeKind::Path { path, .. } = &ty.kind {
+                    self.mark_pattern_case(path, on);
                 }
             }
             Pattern::Not(inner) => self.scoped(|c| c.bind_arm(inner, on)),
@@ -140,6 +137,35 @@ impl Checker<'_, '_, '_> {
                 }
             }
             _ => self.bind_pattern(p),
+        }
+    }
+
+    /// Case identities come from the matched enum, never from a coincidentally
+    /// named variant of a different type.
+    fn mark_pattern_case(&mut self, path: &[crate::ast::Name], on: &Type) {
+        let (Type::Own(owner, args), Some((case, qualifier))) = (on.non_null(), path.split_last())
+        else {
+            return;
+        };
+        if !self
+            .own
+            .get(owner, args.len())
+            .is_some_and(|own| own.is_enum)
+        {
+            return;
+        }
+        let matches_owner = qualifier.is_empty()
+            || matches!(self.qualified(qualifier, case.span), Type::Own(name, _) if name == *owner);
+        let known_case = self
+            .own
+            .get(owner, args.len())
+            .is_some_and(|own| own.cases.contains(&case.text));
+        if matches_owner && known_case {
+            self.types
+                .mark(case.span, crate::SemanticKind::EnumVariant, &case.text);
+            self.mark_case_definition(on.non_null(), &case.text, case.span);
+        } else if !qualifier.is_empty() {
+            self.unknown_member(on, &case.text, case.span);
         }
     }
 

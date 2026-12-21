@@ -561,3 +561,83 @@ fn property_rename_refuses_interface_implementations() {
     assert_eq!(result["error"]["code"], -32803);
     client.close();
 }
+
+#[test]
+fn enum_variant_rename_includes_qualified_and_shorthand_patterns() {
+    let project = Project::new("variants");
+    project.write(
+        "Mode.ys",
+        "namespace Example; public enum Mode { Idle, Charging(i32 Rate) }",
+    );
+    let usage = "using Example; Mode Make() => Mode.Charging(2); Mode Rest() => Mode.Idle; i32 Read(Mode mode) => mode switch { Mode.Charging(let r) => r, Idle => 0 }; bool IsIdle(Mode mode) => mode is Mode.Idle;";
+    let caller = project.write("Caller.ys", usage);
+    project.write(
+        "Other.ys",
+        "public enum Other { Idle, Charging(i32 Rate) } Other MakeOther() => Other.Idle;",
+    );
+    let mut client = Client::at_path(true, usage, &caller);
+    for (marker, old, new, total) in [
+        ("Charging(2)", "Charging", "Active", 3),
+        ("Mode.Idle;", "Idle", "Resting", 4),
+    ] {
+        let cursor = u32::try_from(
+            usage.find(marker).unwrap() + if marker.starts_with("Mode.") { 5 } else { 0 },
+        )
+        .unwrap();
+        let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+        assert_eq!(prepare["result"]["placeholder"], old, "{prepare}");
+        let result = client.rename(0, cursor, new);
+        let changes = result["result"]["documentChanges"]
+            .as_array()
+            .expect("checked enum edit");
+        assert_eq!(changes.len(), 2, "{result}");
+        assert_eq!(
+            changes
+                .iter()
+                .map(|change| change["edits"].as_array().unwrap().len())
+                .sum::<usize>(),
+            total
+        );
+        assert!(changes.iter().all(|change| {
+            !change["textDocument"]["uri"]
+                .as_str()
+                .unwrap()
+                .ends_with("/Other.ys")
+        }));
+    }
+    client.close();
+}
+
+#[test]
+fn enum_variant_rename_refuses_unresolved_pattern_occurrences() {
+    let project = Project::new("unresolved-variant");
+    let source = "public enum Mode { Idle, Full }";
+    let library = project.write("Mode.ys", source);
+    project.write(
+        "Dynamic.ys",
+        "bool IsIdle(object value) => value is Mode.Idle;",
+    );
+    let mut client = Client::at_path(true, source, &library);
+    let cursor = u32::try_from(source.find("Idle").unwrap()).unwrap();
+    let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+    assert!(prepare["result"].is_null(), "{prepare}");
+    let result = client.rename(0, cursor, "Resting");
+    assert_eq!(result["error"]["code"], -32803);
+    project.write(
+        "Dynamic.ys",
+        "bool IsIdle(object value) => value is Mode.Resting;",
+    );
+    let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+    assert_eq!(prepare["result"]["placeholder"], "Idle", "{prepare}");
+    let result = client.rename(0, cursor, "Resting");
+    assert_eq!(result["error"]["code"], -32803);
+    let result = client.rename(0, cursor, "Quiet");
+    assert_eq!(
+        result["result"]["documentChanges"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    client.close();
+}

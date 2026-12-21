@@ -161,6 +161,36 @@ pub fn authored_rename_spans(name: &str, source: &str, spelling: &str, spans: &[
         .all(|span| real_identifier(&tokens, *span, spelling))
 }
 
+/// Every exact authored identifier with this canonical spelling, including
+/// interpolation expressions but excluding comments and string text.
+#[must_use]
+pub fn authored_identifier_spans(name: &str, source: &str, spelling: &str) -> Vec<Span> {
+    let mut report = yog_analysis::Report::new(name, source);
+    let mut spans = Vec::new();
+    collect_identifiers(
+        &crate::lexer::lex(source, &mut report),
+        spelling,
+        &mut spans,
+    );
+    spans
+}
+
+fn collect_identifiers(tokens: &[Token], spelling: &str, spans: &mut Vec<Span>) {
+    for token in tokens {
+        match &token.tok {
+            Tok::Ident(name) if name == spelling => spans.push(token.span),
+            Tok::Str(parts) => {
+                for part in parts {
+                    if let StrPart::Expr { tokens, .. } = part {
+                        collect_identifiers(tokens, spelling, spans);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn real_identifier(tokens: &[Token], span: Span, spelling: &str) -> bool {
     tokens.iter().any(|token| match &token.tok {
         Tok::Ident(name) => token.span == span && name == spelling,

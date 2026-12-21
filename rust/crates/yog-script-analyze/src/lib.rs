@@ -55,8 +55,8 @@ pub use inlay::{
 
 mod rename;
 pub use rename::{
-    RenameError, authored_rename_spans, prepare_local_rename, remap_rename_span, rename_identifier,
-    rename_local,
+    RenameError, authored_identifier_spans, authored_rename_spans, prepare_local_rename,
+    remap_rename_span, rename_identifier, rename_local,
 };
 
 mod outline;

@@ -818,3 +818,9 @@ fn ordered_named_arguments_are_checked_and_select_overloads() {
     let overloads = "i32 Read(i32 value) => value; i32 Read(i32 first, i32 second) => first + second; i32 Use() => Read(first: 1, second: 2);";
     assert!(codes(overloads).is_empty());
 }
+
+#[test]
+fn a_pattern_cannot_borrow_a_case_from_another_enum() {
+    let source = "enum Mode { Idle, Full } enum Other { Idle, Full } bool Has(Mode mode) => mode is Other.Idle;";
+    assert_eq!(codes(source), [script_problem::UNKNOWN_MEMBER]);
+}

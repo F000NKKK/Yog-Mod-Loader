@@ -8,7 +8,7 @@ use std::{
 use yog_script_analyze::{
     RenameError, SemanticKind, SemanticToken,
     ast::{Decl, DeclKind, Modifier},
-    authored_rename_spans, remap_rename_span, rename_identifier,
+    authored_identifier_spans, authored_rename_spans, remap_rename_span, rename_identifier,
     token::Span,
 };
 
@@ -197,6 +197,15 @@ fn eligible_member(decls: &[Decl], span: Span, kind: SemanticKind, scope: Member
             MemberScope::class(decl, &word.text, header),
         ),
         DeclKind::Mod { body, .. } => eligible_member(body, span, kind, MemberScope::Static),
+        DeclKind::Enum {
+            generics, variants, ..
+        } => {
+            kind == SemanticKind::EnumVariant
+                && generics.is_empty()
+                && decl.attributes.is_empty()
+                && !decl.has(Modifier::Partial)
+                && variants.iter().any(|variant| variant.name.span == span)
+        }
         DeclKind::Field(field) => {
             kind == SemanticKind::Property
                 && field.name.span == span
@@ -208,30 +217,36 @@ fn eligible_member(decls: &[Decl], span: Span, kind: SemanticKind, scope: Member
                 && explicit.is_none()
                 && eligible_property(decl, scope)
         }
-        DeclKind::Method(method) => {
-            (match kind {
-                SemanticKind::Method => method.name.span == span,
-                SemanticKind::Parameter => {
-                    method.params.iter().any(|param| param.name.span == span)
-                }
-                _ => false,
-            }) && method.body.is_some()
-                && method.explicit.is_none()
-                && scope.allows(decl)
-                && decl.attributes.is_empty()
-                && ![
-                    Modifier::Extern,
-                    Modifier::Partial,
-                    Modifier::Virtual,
-                    Modifier::Override,
-                    Modifier::Abstract,
-                    Modifier::New,
-                ]
-                .iter()
-                .any(|modifier| decl.has(*modifier))
-        }
+        DeclKind::Method(method) => eligible_method(decl, method, span, kind, scope),
         _ => false,
     })
+}
+
+fn eligible_method(
+    decl: &Decl,
+    method: &yog_script_analyze::ast::Method,
+    span: Span,
+    kind: SemanticKind,
+    scope: MemberScope,
+) -> bool {
+    (match kind {
+        SemanticKind::Method => method.name.span == span,
+        SemanticKind::Parameter => method.params.iter().any(|param| param.name.span == span),
+        _ => false,
+    }) && method.body.is_some()
+        && method.explicit.is_none()
+        && scope.allows(decl)
+        && decl.attributes.is_empty()
+        && ![
+            Modifier::Extern,
+            Modifier::Partial,
+            Modifier::Virtual,
+            Modifier::Override,
+            Modifier::Abstract,
+            Modifier::New,
+        ]
+        .iter()
+        .any(|modifier| decl.has(*modifier))
 }
 
 fn ordinary_value(decl: &Decl, scope: MemberScope) -> bool {
@@ -286,7 +301,10 @@ fn candidate(
     let hit = hit_at(&tokens, cursor)?;
     if !matches!(
         hit.kind,
-        SemanticKind::Method | SemanticKind::Parameter | SemanticKind::Property
+        SemanticKind::Method
+            | SemanticKind::Parameter
+            | SemanticKind::Property
+            | SemanticKind::EnumVariant
     ) {
         return None;
     }
@@ -326,6 +344,7 @@ struct Plan {
     snapshot: Snapshot,
     graph: Vec<Vec<Edge>>,
     edits: Vec<Vec<Span>>,
+    case_rename: bool,
 }
 
 impl Plan {
@@ -344,18 +363,34 @@ impl Plan {
             .enumerate()
             .map(|(i, tokens)| edges(i, tokens, &snapshot.sources))
             .collect();
+        let case_rename = tokens[target.source]
+            .iter()
+            .any(|token| token.span == target.span && token.kind == SemanticKind::EnumVariant);
+        if case_rename && !all_names_resolved(&snapshot.sources, &graph, &spelling) {
+            return None;
+        }
         let edits = edit_ranges(&snapshot, &graph, target, &spelling)?;
         Some((
             Self {
                 snapshot,
                 graph,
                 edits,
+                case_rename,
             },
             hit,
         ))
     }
 
     fn rename(self, new_name: &str) -> Result<Vec<ProjectEdit>, RenameError> {
+        if self.case_rename
+            && !all_names_resolved(
+                &self.snapshot.sources,
+                &self.graph,
+                &rename_identifier(new_name).ok_or(RenameError::InvalidName)?,
+            )
+        {
+            return Err(RenameError::ChangesResolution);
+        }
         let mut changed = self.snapshot.sources.clone();
         let mut result = Vec::new();
         for ((name, text), spans) in changed.iter_mut().zip(&self.edits) {
@@ -406,6 +441,20 @@ impl Plan {
                 })
         })
     }
+}
+
+/// An enum case can also occur in a pattern whose scrutinee is not known.
+/// Refuse to leave any same-spelled, unresolved authored identifier behind.
+fn all_names_resolved(sources: &Sources, graph: &[Vec<Edge>], spelling: &str) -> bool {
+    sources.iter().zip(graph).all(|((name, text), edges)| {
+        authored_identifier_spans(name, text, spelling)
+            .into_iter()
+            .all(|span| {
+                edges
+                    .iter()
+                    .any(|edge| edge.span == span && (edge.declaration || edge.target.is_some()))
+            })
+    })
 }
 
 fn edit_ranges(
