@@ -18,7 +18,7 @@ impl fmt::Display for RenameError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Unsupported => "This symbol cannot safely be renamed.",
-            Self::InvalidName => "The new name must be a valid Yog Script identifier.",
+            Self::InvalidName => "The new name must be a valid Yog Script identifier or explicit lifetime for the selected symbol.",
             Self::ChangesResolution => "The new name changes the resolution of existing symbols.",
         })
     }
@@ -53,10 +53,16 @@ pub fn rename_local(
     new_name: &str,
     env: Env<'_>,
 ) -> Result<Vec<Span>, RenameError> {
-    let canonical = rename_identifier(new_name).ok_or(RenameError::InvalidName)?;
     let Some(plan) = prepare(name, source, offset, env) else {
+        let canonical = rename_identifier(new_name).ok_or(RenameError::InvalidName)?;
         return rename_macro(name, source, offset, new_name, &canonical, env);
     };
+    let canonical = if plan.symbols.defs[plan.id].kind == crate::resolve::DefKind::Lifetime {
+        rename_lifetime(new_name)
+    } else {
+        rename_identifier(new_name)
+    }
+    .ok_or(RenameError::InvalidName)?;
     let mut rewritten = source.to_owned();
     for span in plan.spans.iter().rev() {
         rewritten.replace_range(span.start as usize..span.end as usize, new_name);
@@ -210,6 +216,28 @@ pub fn rename_identifier(text: &str) -> Option<String> {
     .then(|| name.clone())
 }
 
+/// A complete lifetime token, including its apostrophe. Reserved lifetimes
+/// and character literals cannot be rename destinations.
+fn rename_lifetime(text: &str) -> Option<String> {
+    let mut report = yog_analysis::Report::new("rename.ys", text);
+    let tokens = crate::lexer::lex(text, &mut report);
+    let [
+        Token {
+            tok: Tok::Lifetime(name),
+            span,
+        },
+        Token { tok: Tok::Eof, .. },
+    ] = tokens.as_slice()
+    else {
+        return None;
+    };
+    (span.start == 0
+        && span.end as usize == text.len()
+        && !matches!(name.as_str(), "static" | "_")
+        && !report.out.iter().any(yog_data::Diagnostic::is_error))
+    .then(|| format!("'{name}"))
+}
+
 fn prepare(name: &str, source: &str, offset: usize, env: Env<'_>) -> Option<Prepared> {
     // Nanite bindings can denote JVM patch operands; only script locals are
     // supported until those identities have a cross-target contract.
@@ -222,12 +250,18 @@ fn prepare(name: &str, source: &str, offset: usize, env: Env<'_>) -> Option<Prep
     }
     let symbols = checked.symbols;
     let (hit, id) = target(&symbols, offset)?;
+    let def = symbols.defs.get(id)?;
     if !symbols.local_bindings.contains(&id)
-        && symbols.defs.get(id)?.kind != crate::resolve::DefKind::TypeParameter
+        && !matches!(
+            def.kind,
+            crate::resolve::DefKind::TypeParameter | crate::resolve::DefKind::Lifetime
+        )
     {
         return None;
     }
-    let def = symbols.defs.get(id)?;
+    if def.kind == crate::resolve::DefKind::Lifetime && rename_lifetime(&def.name).is_none() {
+        return None;
+    }
     let mut spans = vec![def.span];
     spans.extend(
         symbols
@@ -318,6 +352,7 @@ fn collect_identifiers(tokens: &[Token], spelling: &str, spans: &mut Vec<Span>) 
 fn real_identifier(tokens: &[Token], span: Span, spelling: &str) -> bool {
     tokens.iter().any(|token| match &token.tok {
         Tok::Ident(name) => token.span == span && name == spelling,
+        Tok::Lifetime(name) => token.span == span && spelling.strip_prefix('\'') == Some(name),
         Tok::Str(parts) => parts.iter().any(|part| match part {
             StrPart::Expr { tokens, .. } => real_identifier(tokens, span, spelling),
             StrPart::Text(_) => false,
@@ -416,6 +451,19 @@ mod tests {
         let source = "public class Box<T> { public T Read(T value) { let T = 1; T result = value; return result; } }";
         let expected = "public class Box<TItem> { public TItem Read(TItem value) { let T = 1; TItem result = value; return result; } }";
         assert_eq!(rename(source, "T>", "TItem"), Ok(expected.into()));
+    }
+
+    #[test]
+    fn lifetime_rename_rejects_an_existing_lifetime() {
+        let source = "public static class Borrows { public static in 'a i32 First<'a,'b>(in 'a List<i32> items, in 'b List<i32> other) => items[0]; }";
+        assert_eq!(
+            rename(source, "'a i32", "'b"),
+            Err(RenameError::ChangesResolution)
+        );
+        assert_eq!(
+            rename(source, "'a i32", "'data"),
+            Ok(source.replace("'a", "'data"))
+        );
     }
 
     #[test]

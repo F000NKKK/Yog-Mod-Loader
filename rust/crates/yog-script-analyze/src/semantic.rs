@@ -150,11 +150,15 @@ pub fn check_with_semantics(
                     | DefKind::Variable
                     | DefKind::Constant
                     | DefKind::TypeParameter
+                    | DefKind::Lifetime
             )
             .then_some(def.span)
             .filter(|target| *target != *span && written_name(source, *target, &def.name));
             add(*span, kind_of(def.kind), &def.name, definition, false);
         }
+    }
+    for &span in &checked.symbols.static_lifetimes {
+        add(span, SemanticKind::Lifetime, "'static", None, false);
     }
     for (span, kind, spelling) in checked.types.semantic_marks().iter() {
         add(*span, *kind, spelling, None, false);

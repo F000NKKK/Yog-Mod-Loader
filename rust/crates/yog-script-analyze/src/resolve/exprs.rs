@@ -266,7 +266,13 @@ impl Resolver<'_, '_> {
 
     /// `'a`: declared by a generic list around it, or `'static`.
     pub(super) fn lifetime(&mut self, l: &Name) {
-        if l.text == r#static::WORD.text || self.refer(&lifetime_key(&l.text), l.span).is_some() {
+        if l.text == r#static::WORD.text {
+            if self.symbols.written_types.is_some() {
+                self.symbols.static_lifetimes.push(l.span);
+            }
+            return;
+        }
+        if self.refer(&lifetime_key(&l.text), l.span).is_some() {
             return;
         }
         self.report.error(

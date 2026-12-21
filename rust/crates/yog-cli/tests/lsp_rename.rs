@@ -871,3 +871,33 @@ fn type_parameter_rename_includes_constraints_and_keeps_other_scopes() {
     assert!(edits.iter().all(|edit| edit["range"]["start"]["line"] == 0));
     client.close();
 }
+
+#[test]
+fn lifetime_rename_keeps_other_scopes_and_character_literals() {
+    let source = "public static class Borrows { public static in 'a i32 First<'a>(in 'a List<i32> items) => items[0]; public static in 'a i32 Second<'a>(in 'a List<i32> items) => items[1]; public static char Letter() => 'a'; }";
+    let mut client = Client::new(true, source);
+    let cursor = u32::try_from(source.find("'a i32 First").unwrap()).unwrap();
+    let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+    assert_eq!(prepare["result"]["placeholder"], "'a", "{prepare}");
+    let references = client.request("textDocument/references", json!({"textDocument":{"uri":client.uri},"position":{"line":0,"character":cursor},"context":{"includeDeclaration":true}}));
+    assert_eq!(references["result"].as_array().unwrap().len(), 3);
+    for forbidden in ["data", "'static", "'a'", "'_"] {
+        let result = client.rename(0, cursor, forbidden);
+        assert_eq!(result["error"]["code"], -32803);
+    }
+    let result = client.rename(0, cursor, "'data");
+    let changes = result["result"]["documentChanges"]
+        .as_array()
+        .unwrap_or_else(|| panic!("lifetime edit: {result}"));
+    assert_eq!(changes.len(), 1);
+    let edits = changes[0]["edits"].as_array().unwrap();
+    assert_eq!(edits.len(), 3);
+    assert!(
+        edits
+            .iter()
+            .all(|edit| edit["range"]["start"]["character"].as_u64().unwrap()
+                < source.find("Second").unwrap() as u64
+                && edit["newText"] == "'data")
+    );
+    client.close();
+}

@@ -670,3 +670,30 @@ fn named_arguments_link_to_the_exact_parameter_of_the_resolved_overload() {
     let third = library.find("other)").unwrap();
     assert_eq!(params, [first, second, third]);
 }
+
+#[test]
+fn explicit_and_static_lifetimes_have_correct_semantic_identity() {
+    let source = "public static class Borrows { public static in 'a i32 First<'a>(in 'a List<i32> items) => items[0]; public static in 'static i32 Last(in 'static List<i32> items) => items[0]; public static char Letter() => 'a'; }";
+    let tokens = semantic_tokens("Lifetimes.ys", source, Env::default());
+    let lifetimes: Vec<_> = tokens
+        .iter()
+        .filter(|token| token.kind == SemanticKind::Lifetime)
+        .collect();
+    let declaration = lifetimes
+        .iter()
+        .find(|token| token.is_declaration)
+        .unwrap()
+        .span;
+    assert_eq!(lifetimes.len(), 5);
+    for token in lifetimes {
+        let text = &source[token.span.start as usize..token.span.end as usize];
+        if text == "'static" {
+            assert!(!token.is_declaration && token.definition.is_none());
+        } else {
+            assert_eq!(text, "'a");
+            if !token.is_declaration {
+                assert_eq!(token.definition, Some(declaration));
+            }
+        }
+    }
+}

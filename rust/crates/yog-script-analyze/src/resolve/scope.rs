@@ -73,6 +73,8 @@ pub struct Symbols {
     pub refs: Vec<(Span, usize)>,
     /// Bindings introduced by statements, not properties or callable parameters.
     pub(crate) local_bindings: std::collections::HashSet<usize>,
+    /// Built-in lifetimes have no declaration identity.
+    pub(crate) static_lifetimes: Vec<Span>,
     /// Real AST name nodes in syntactic types, excluding cloned foreign signatures.
     pub(crate) written_types: Option<std::collections::HashSet<usize>>,
 }
