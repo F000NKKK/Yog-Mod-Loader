@@ -152,9 +152,19 @@ fn eligible_method(decls: &[Decl], span: Span, kind: SemanticKind, static_contai
         DeclKind::Namespace {
             body: Some(body), ..
         } => eligible_method(body, span, kind, false),
-        DeclKind::Type { body, .. } | DeclKind::Mod { body, .. } => {
-            eligible_method(body, span, kind, true)
+        DeclKind::Type {
+            word, header, body, ..
+        } => {
+            // A sealed class without explicit bases cannot implement a
+            // user-defined virtual/interface dispatch slot implicitly.
+            let closed = word.text == "class"
+                && decl.has(Modifier::Sealed)
+                && !decl.has(Modifier::Partial)
+                && header.bases.is_empty()
+                && decl.attributes.is_empty();
+            eligible_method(body, span, kind, !closed)
         }
+        DeclKind::Mod { body, .. } => eligible_method(body, span, kind, true),
         DeclKind::Method(method) => {
             (match kind {
                 SemanticKind::Method => method.name.span == span,

@@ -384,3 +384,60 @@ fn prepare_checks_unsaved_siblings_before_offering_project_rename() {
     );
     client.close();
 }
+
+#[test]
+fn sealed_class_instance_renames_preserve_overloads_and_named_parameters() {
+    let project = Project::new("instance");
+    let declaration = "namespace Example; public sealed class Reader { public i32 Read(i32 value) => value; public i32 Read(i32 value, i32 other) => value+other; }";
+    project.write("Reader.ys", declaration);
+    let source = "using Example; i32 Use(Reader reader) => reader.Read(value: 3);";
+    let caller = project.write("Caller.ys", source);
+    project.write(
+        "Other.ys",
+        "using Example; i32 Other(Reader reader) => reader.Read(value: 1, other: 2);",
+    );
+    let mut client = Client::at_path(true, source, &caller);
+    for (old, new, count) in [("Read(", "Measure", 2), ("value:", "amount", 3)] {
+        let cursor = u32::try_from(source.find(old).unwrap()).unwrap();
+        let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+        assert_eq!(
+            prepare["result"]["placeholder"],
+            old.trim_end_matches(['(', ':']),
+            "{prepare}"
+        );
+        let result = client.rename(0, cursor, new);
+        let changes = result["result"]["documentChanges"]
+            .as_array()
+            .expect("checked instance edit");
+        assert_eq!(changes.len(), 2, "{result}");
+        assert_eq!(
+            changes
+                .iter()
+                .map(|change| change["edits"].as_array().unwrap().len())
+                .sum::<usize>(),
+            count
+        );
+        assert!(changes.iter().all(|change| {
+            !change["textDocument"]["uri"]
+                .as_str()
+                .unwrap()
+                .ends_with("/Other.ys")
+        }));
+    }
+    client.close();
+}
+
+#[test]
+fn instance_rename_refuses_interface_dispatch() {
+    let project = Project::new("interface");
+    let declaration = "namespace Example; public interface IReader { i32 Read(i32 value); } public sealed class Reader : IReader { public i32 Read(i32 value) => value; }";
+    let library = project.write("Reader.ys", declaration);
+    let source = declaration;
+    let mut client = Client::at_path(true, source, &library);
+    let cursor = u32::try_from(source.rfind("Read(").unwrap()).unwrap();
+    let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+    assert!(prepare["result"].is_null(), "{prepare}");
+    let result = client.rename(0, cursor, "Measure");
+    assert_eq!(result["error"]["code"], -32803);
+    client.close();
+}
