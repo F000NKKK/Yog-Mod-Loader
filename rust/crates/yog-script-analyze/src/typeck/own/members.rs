@@ -3,11 +3,11 @@
 
 use super::{Indexer, OwnType, threads};
 use crate::ast::{self, Decl, DeclKind};
-use crate::semantic::MethodSource;
+use crate::semantic::SymbolSource;
 use yog_script_ids::system::SETS_REQUIRED_MEMBERS;
 
 /// The values, methods and indexers of a body.
-pub(super) fn members(t: &mut OwnType, body: &[Decl], origin: Option<MethodSource>) {
+pub(super) fn members(t: &mut OwnType, body: &[Decl], origin: Option<SymbolSource>) {
     for d in body {
         if let Some(completion) = &mut t.completion {
             completion.extend(super::super::completion::DeclaredMember::from_decl(
@@ -17,7 +17,7 @@ pub(super) fn members(t: &mut OwnType, body: &[Decl], origin: Option<MethodSourc
         match &d.kind {
             DeclKind::Field(f) => {
                 marked(t, d, &f.name.text);
-                t.values.insert(f.name.text.clone(), f.ty.clone());
+                value(t, &f.name, &f.ty, origin);
                 threads::field(t, d, &f.name.text);
             }
             DeclKind::Property {
@@ -27,13 +27,13 @@ pub(super) fn members(t: &mut OwnType, body: &[Decl], origin: Option<MethodSourc
                 ..
             } => {
                 marked(t, d, &name.text);
-                t.values.insert(name.text.clone(), ty.clone());
+                value(t, name, ty, origin);
                 if crate::ast::stores_value(d) {
                     threads::field(t, d, &name.text);
                 }
             }
             DeclKind::Event { ty, name } => {
-                t.values.insert(name.text.clone(), ty.clone());
+                value(t, name, ty, origin);
             }
             DeclKind::Operator(op) => t.operators.push(op.clone()),
             DeclKind::Ctor(c) => {
@@ -80,6 +80,18 @@ pub(super) fn members(t: &mut OwnType, body: &[Decl], origin: Option<MethodSourc
             }
             _ => {}
         }
+    }
+}
+
+fn value(t: &mut OwnType, name: &ast::Name, ty: &ast::Type, origin: Option<SymbolSource>) {
+    let repeated = t.values.insert(name.text.clone(), ty.clone()).is_some();
+    if let Some(origin) = origin {
+        t.value_definitions.insert(
+            name.text.clone(),
+            (!repeated).then(|| (name.clone(), origin)),
+        );
+    } else if repeated {
+        t.value_definitions.remove(&name.text);
     }
 }
 

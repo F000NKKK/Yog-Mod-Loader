@@ -2,7 +2,7 @@
 
 use super::{OwnType, OwnTypes, TypeKey, members::members};
 use crate::ast::{self, Decl, DeclKind};
-use crate::semantic::MethodSource;
+use crate::semantic::SymbolSource;
 
 impl OwnTypes {
     fn files(&mut self, sources: &[&[Decl]]) {
@@ -30,7 +30,7 @@ impl OwnTypes {
         out.files(&[library]);
         for (index, decls) in others.iter().enumerate() {
             out.current_origin =
-                (editor || collect_completion).then_some(MethodSource::Other(index));
+                (editor || collect_completion).then_some(SymbolSource::Other(index));
             out.current.clear();
             out.current_usings = super::super::names::Directives::collect(decls).usings;
             out.types_only = true;
@@ -42,7 +42,7 @@ impl OwnTypes {
                 .map(|(name, set)| (name.clone(), set.len()))
                 .collect()
         });
-        out.current_origin = (editor || collect_completion).then_some(MethodSource::Current);
+        out.current_origin = (editor || collect_completion).then_some(SymbolSource::Current);
         out.types_only = false;
         out.current.clear();
         out.current_usings = super::super::names::Directives::collect(file).usings;
@@ -125,16 +125,26 @@ impl OwnTypes {
     }
 
     /// Type `name` of `generics`, made if it isn't yet, its namespace noted.
-    fn declared(&mut self, name: &str, generics: &[ast::Generic]) -> &mut OwnType {
+    fn declared(&mut self, name: &ast::Name, generics: &[ast::Generic]) -> &mut OwnType {
         self.namespaces
-            .insert(name.to_string(), self.current.clone());
+            .insert(name.text.clone(), self.current.clone());
         self.usings
-            .insert(name.to_string(), self.current_usings.clone());
+            .insert(name.text.clone(), self.current_usings.clone());
         let params = type_params(generics);
-        let t = self
-            .types
-            .entry(TypeKey::new(name, params.len()))
-            .or_default();
+        let key = TypeKey::new(&name.text, params.len());
+        let t = match self.types.entry(key) {
+            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(OwnType {
+                declaration: self
+                    .current_origin
+                    .map(|origin| (name.clone(), origin, self.current.clone())),
+                ..Default::default()
+            }),
+            std::collections::hash_map::Entry::Occupied(entry) => {
+                let t = entry.into_mut();
+                t.declaration = None;
+                t
+            }
+        };
         if self.collect_completion && t.completion.is_none() {
             t.completion = Some(Vec::new());
         }
@@ -158,7 +168,7 @@ impl OwnTypes {
                 value,
             } => {
                 let record = word.text == crate::words::record::WORD.text;
-                let t = self.declared(&name.text, &header.generics);
+                let t = self.declared(name, &header.generics);
                 t.bases = header.bases.clone();
                 t.interface = word.text == crate::words::interface::WORD.text;
                 t.is_abstract = d.has(ast::Modifier::Abstract);
@@ -190,7 +200,7 @@ impl OwnTypes {
                 body,
                 kind,
             } if kind.text != yog_ids::kind::RECIPE => {
-                let t = self.declared(&name.text, &header.generics);
+                let t = self.declared(name, &header.generics);
                 t.content = Some(kind.text.clone());
                 t.heap = true;
                 (t, body.as_slice(), header.has.as_slice())
@@ -199,19 +209,17 @@ impl OwnTypes {
             | DeclKind::Screen {
                 name, header, body, ..
             } => {
-                let t = self.declared(&name.text, &header.generics);
+                let t = self.declared(name, &header.generics);
                 (t, body.as_slice(), header.has.as_slice())
             }
             DeclKind::Delegate(m) => {
-                let t = self.declared(&m.name.text, &m.generics);
+                let t = self.declared(&m.name, &m.generics);
                 t.delegate = Some(m.clone());
                 t.heap = true;
                 return;
             }
             // The mod is an object too: its members, its constructor.
-            DeclKind::Mod { name, body } => {
-                (self.declared(&name.text, &[]), body.as_slice(), &[][..])
-            }
+            DeclKind::Mod { name, body } => (self.declared(name, &[]), body.as_slice(), &[][..]),
             DeclKind::Enum {
                 name,
                 generics,
@@ -219,9 +227,28 @@ impl OwnTypes {
                 body,
                 ..
             } => {
-                let t = self.declared(&name.text, generics);
+                let t = self.declared(name, generics);
                 t.cases = variants.iter().map(|v| v.name.text.clone()).collect();
                 t.is_enum = true;
+                if t.declaration.is_some() {
+                    let mut cases = std::collections::HashMap::new();
+                    for case in variants {
+                        cases
+                            .entry(case.name.text.clone())
+                            .and_modify(|previous| *previous = None)
+                            .or_insert_with(|| Some(case.name.clone()));
+                    }
+                    t.case_definitions = Some(
+                        cases
+                            .into_iter()
+                            .filter_map(|(name, declaration)| {
+                                declaration.map(|declaration| (name, declaration))
+                            })
+                            .collect(),
+                    );
+                } else {
+                    t.case_definitions = None;
+                }
                 t.variants = variants
                     .iter()
                     .filter(|v| !v.fields.is_empty())
@@ -254,7 +281,7 @@ impl OwnTypes {
 
     /// `extend T { … }`'s members and components: added to `T` when it's
     /// the source's own, kept beside the game's members when it's the game's.
-    pub fn extensions(&mut self, decls: &[Decl], origin: Option<MethodSource>) {
+    pub fn extensions(&mut self, decls: &[Decl], origin: Option<SymbolSource>) {
         for d in decls {
             if let DeclKind::Extend { ty, header, body } = &d.kind
                 && let Some(key) = TypeKey::of_written(ty)

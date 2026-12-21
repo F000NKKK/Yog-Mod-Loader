@@ -69,7 +69,7 @@ impl Checker<'_, '_, '_> {
             },
             Type::Static(of, args) => {
                 let t = self.statics_type(of, args);
-                let found = self.own_member(&t, name);
+                let found = self.own_member_at(&t, name, Some(at));
                 let case = self
                     .own
                     .named(of)
@@ -79,6 +79,13 @@ impl Checker<'_, '_, '_> {
                 }
                 if case {
                     self.types.mark(at, crate::SemanticKind::EnumVariant, name);
+                    if let Type::Own(_, args) = &t
+                        && self.own.named(of).is_some_and(|(key, own)| {
+                            key.arity == args.len() && !own.values.contains_key(name)
+                        })
+                    {
+                        self.mark_case_definition(&t, name, at);
+                    }
                 } else if found.known() {
                     self.types.mark(at, crate::SemanticKind::Property, name);
                 }
@@ -86,7 +93,7 @@ impl Checker<'_, '_, '_> {
                 found
             }
             Type::Own(..) => {
-                let t = self.own_member(on.non_null(), name);
+                let t = self.own_member_at(on.non_null(), name, Some(at));
                 if t.known() {
                     self.types.mark(at, crate::SemanticKind::Property, name);
                 } else if !self.own_has_method(on.non_null(), name) {
@@ -126,9 +133,29 @@ impl Checker<'_, '_, '_> {
         if safe { t.nullable() } else { t }
     }
 
+    pub(super) fn mark_case_definition(&mut self, owner: &Type, name: &str, at: Span) {
+        let Type::Own(owner, args) = owner else {
+            return;
+        };
+        if let Some((_, origin)) = self.own.declaration(owner, args.len())
+            && let Some(own) = self.own.get(owner, args.len())
+            && let Some(target) = own
+                .case_definitions
+                .as_ref()
+                .and_then(|cases| cases.get(name))
+        {
+            self.types
+                .mark_symbol_definition(at, target, origin, crate::SemanticKind::EnumVariant);
+        }
+    }
+
     /// The type of member `name` of the source's own type `t` (or of a
     /// component it has, or the component itself).
     pub(super) fn own_member(&mut self, t: &Type, name: &str) -> Type {
+        self.own_member_at(t, name, None)
+    }
+
+    pub(super) fn own_member_at(&mut self, t: &Type, name: &str, at: Option<Span>) -> Type {
         let (type_name, args) = match t {
             Type::Own(n, args) => (n, args),
             Type::Game(class) | Type::Yog(class) => {
@@ -140,6 +167,18 @@ impl Checker<'_, '_, '_> {
             let context = self.context_of(&key.name, &args);
             let found = self.in_context(&context, |c| c.own_member_of(&key, name));
             if found.known() {
+                if let Some(at) = at
+                    && self.own.declaration(&key.name, key.arity).is_some()
+                    && let Some(own) = self.own.of_key(&key)
+                    && let Some(Some((target, origin))) = own.value_definitions.get(name)
+                {
+                    self.types.mark_symbol_definition(
+                        at,
+                        target,
+                        *origin,
+                        crate::SemanticKind::Property,
+                    );
+                }
                 return found;
             }
         }
@@ -349,7 +388,7 @@ impl Checker<'_, '_, '_> {
             .filter(|(_, m)| m.name.text == name)
             .map(|(_, m)| {
                 let mut context = self.here();
-                context.method_origin = Some(crate::semantic::MethodSource::Current);
+                context.method_origin = Some(crate::semantic::SymbolSource::Current);
                 (m.clone(), context)
             })
             .collect();

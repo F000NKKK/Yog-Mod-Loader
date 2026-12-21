@@ -347,3 +347,132 @@ fn invalid_fieldless_enum_call_still_resolves_the_variant() {
             .any(|d| d.message.contains("without parentheses"))
     );
 }
+
+#[test]
+fn cross_source_types_and_members_use_the_checked_owner() {
+    let declarations_src = "/// Battery modes.\nenum Mode { Idle, Charging(i32 Rate) }\nclass Battery {\n/// The current **power**.\npublic i32 Charging = 0;\n}";
+    let sibling = declarations("Types.ys", declarations_src, Env::default());
+    let source = "Mode Current() => Mode.Charging(2);\nMode DefaultMode() => Mode.Idle;\ni32 Power(Battery battery) => battery.Charging;";
+    let (diagnostics, tokens) = yog_script_analyze::check_with_semantics(
+        "Use.ys",
+        source,
+        Env {
+            others: &[&sibling],
+            ..Env::default()
+        },
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let target_at = |marker: &str| {
+        let start = source.find(marker).unwrap() as u32;
+        let token = tokens.iter().find(|t| t.span.start == start).unwrap();
+        (token.kind, token.project_definition.as_ref().unwrap())
+    };
+    for (marker, declaration, kind) in [
+        ("Mode Current", "Mode {", SemanticKind::Enum),
+        ("Mode.Charging", "Mode {", SemanticKind::Enum),
+        ("Charging(2)", "Charging(i32", SemanticKind::EnumVariant),
+        ("Mode.Idle", "Mode {", SemanticKind::Enum),
+        ("Idle;", "Idle,", SemanticKind::EnumVariant),
+        ("Battery battery", "Battery {", SemanticKind::Type),
+        ("Charging;", "Charging = 0", SemanticKind::Property),
+    ] {
+        let (actual, target) = target_at(marker);
+        assert_eq!(actual, kind, "{marker}");
+        assert_eq!(target.source, 0);
+        assert_eq!(
+            target.span.start as usize,
+            declarations_src.find(declaration).unwrap(),
+            "{marker}"
+        );
+    }
+    assert_eq!(
+        target_at("Charging;").1.documentation.as_deref(),
+        Some("The current **power**.")
+    );
+    assert_eq!(
+        target_at("Mode Current").1.documentation.as_deref(),
+        Some("Battery modes.")
+    );
+}
+
+#[test]
+fn written_type_identity_respects_arity_and_rejects_duplicate_declarations() {
+    let left = declarations(
+        "Left.ys",
+        "class UniqueContainer {} class UniqueAmbiguous {}",
+        Env::default(),
+    );
+    let right = declarations(
+        "Right.ys",
+        "class UniqueContainer<T> {} class UniqueAmbiguous {}",
+        Env::default(),
+    );
+    let text = "UniqueContainer Plain(UniqueContainer input) => input;\nUniqueContainer<i32> Generic(UniqueContainer<i32> input) => input;\nUniqueAmbiguous Ambiguous(UniqueAmbiguous input) => input;";
+    let tokens = semantic_tokens(
+        "Use.ys",
+        text,
+        Env {
+            others: &[&left, &right],
+            ..Env::default()
+        },
+    );
+    for (marker, expected) in [
+        ("UniqueContainer Plain", Some(0)),
+        ("UniqueContainer<i32> Generic", Some(1)),
+        ("UniqueAmbiguous Ambiguous", None),
+    ] {
+        let start = text.find(marker).unwrap() as u32;
+        let token = tokens.iter().find(|t| t.span.start == start).unwrap();
+        assert_eq!(
+            token.project_definition.as_ref().map(|d| d.source),
+            expected,
+            "{marker}"
+        );
+        assert!(token.definition.is_none());
+    }
+}
+
+#[test]
+fn inherited_members_and_local_shadowing_do_not_merge_identity() {
+    let source = "class BaseGauge { public i32 Level = 0; }\nclass FuelGauge : BaseGauge { public i32 Read(i32 Level) => Level + this.Level; }\nclass OtherGauge { public i32 Level = 1; }";
+    let sibling = declarations("Gauges.ys", source, Env::default());
+    let usage =
+        "i32 Fuel(FuelGauge gauge) => gauge.Level;\ni32 Other(OtherGauge gauge) => gauge.Level;";
+    let tokens = semantic_tokens(
+        "Use.ys",
+        usage,
+        Env {
+            others: &[&sibling],
+            ..Env::default()
+        },
+    );
+    let meanings: Vec<_> = tokens
+        .iter()
+        .filter(|t| t.kind == SemanticKind::Property)
+        .map(|t| t.project_definition.as_ref().unwrap().span.start as usize)
+        .collect();
+    assert_eq!(
+        meanings,
+        vec![
+            source.find("Level = 0").unwrap(),
+            source.find("Level = 1").unwrap()
+        ]
+    );
+    let local = semantic_tokens("Gauges.ys", source, Env::default());
+    let at = |offset: usize| {
+        local
+            .iter()
+            .find(|t| t.span.start as usize == offset)
+            .unwrap()
+    };
+    let parameter = source.find("Level +").unwrap();
+    assert_eq!(
+        at(parameter).definition,
+        Some(at(source.find("Level)").unwrap()).span)
+    );
+    let field = source.find("this.Level").unwrap() + "this.".len();
+    assert_eq!(
+        at(field).definition,
+        Some(at(source.find("Level = 0").unwrap()).span)
+    );
+}

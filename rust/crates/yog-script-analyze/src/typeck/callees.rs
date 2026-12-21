@@ -70,6 +70,14 @@ impl Checker<'_, '_, '_> {
                 {
                     self.types
                         .mark(name.span, crate::SemanticKind::EnumVariant, &name.text);
+                    if let Type::Own(_, args) = &on_type
+                        && self
+                            .own
+                            .named(of)
+                            .is_some_and(|(key, _)| key.arity == args.len())
+                    {
+                        self.mark_case_definition(&on_type, &name.text, name.span);
+                    }
                     self.report.error(
                         yog_ids::script_problem::TYPE_MISMATCH,
                         name.span,
@@ -86,6 +94,14 @@ impl Checker<'_, '_, '_> {
             made => {
                 self.types
                     .mark(name.span, crate::SemanticKind::EnumVariant, &name.text);
+                if let Type::Own(_, args) = &on_type
+                    && self
+                        .own
+                        .named(of)
+                        .is_some_and(|(key, _)| key.arity == args.len())
+                {
+                    self.mark_case_definition(&on_type, &name.text, name.span);
+                }
                 made
             }
         }

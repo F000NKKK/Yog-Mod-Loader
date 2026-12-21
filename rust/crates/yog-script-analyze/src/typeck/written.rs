@@ -57,6 +57,12 @@ impl Checker<'_, '_, '_> {
                         _ => crate::SemanticKind::Type,
                     };
                     self.types.mark(name.span, kind, &name.text);
+                    if let Type::Own(resolved, args) = &typed
+                        && let Some((target, origin)) = self.own.declaration(resolved, args.len())
+                    {
+                        self.types
+                            .mark_symbol_definition(name.span, target, origin, kind);
+                    }
                 }
                 self.type_meets(&typed, t.span);
                 typed

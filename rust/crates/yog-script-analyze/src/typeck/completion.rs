@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use super::{Allowed, Checker, Editor, Type, check_with_editor};
 use crate::ast::{Decl, DeclKind, File, Modifier, Name};
 use crate::completion::{CompletionDeclaration, MemberProbe, PROBE_NAME};
-use crate::semantic::MethodSource;
+use crate::semantic::SymbolSource;
 use crate::{CompletionName, Env, SemanticKind, token::Span};
 
 pub(crate) fn complete_members(
@@ -40,7 +40,7 @@ pub(super) struct DeclaredMember {
 }
 
 impl DeclaredMember {
-    pub(super) fn from_decl(decl: &Decl, origin: Option<MethodSource>) -> Option<Self> {
+    pub(super) fn from_decl(decl: &Decl, origin: Option<SymbolSource>) -> Option<Self> {
         let (name, kind) = match &decl.kind {
             DeclKind::Method(m) if m.explicit.is_none() => (&m.name, SemanticKind::Method),
             DeclKind::Field(f) if decl.has(Modifier::Const) => (&f.name, SemanticKind::Constant),
@@ -64,8 +64,8 @@ impl DeclaredMember {
             declaration: match (&decl.kind, origin) {
                 (DeclKind::Method(method), Some(origin)) => Some(CompletionDeclaration {
                     source: match origin {
-                        MethodSource::Current => None,
-                        MethodSource::Other(index) => Some(index),
+                        SymbolSource::Current => None,
+                        SymbolSource::Other(index) => Some(index),
                     },
                     header: method.signature,
                     name: method.name.span,

@@ -15,7 +15,7 @@ pub(super) struct Context {
     pub bound: Bound,
     pub ns: Vec<String>,
     pub usings: Option<Vec<Vec<String>>>,
-    pub method_origin: Option<crate::semantic::MethodSource>,
+    pub method_origin: Option<crate::semantic::SymbolSource>,
 }
 
 impl Checker<'_, '_, '_> {

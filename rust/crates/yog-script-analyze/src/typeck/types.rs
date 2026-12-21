@@ -15,7 +15,7 @@ pub struct Types {
     types: HashMap<usize, Type>,
     /// Only requested by an editor, never allocated during normal builds.
     semantic: Option<crate::semantic::Marks>,
-    call_definitions: Option<crate::semantic::CallDefinitions>,
+    symbol_definitions: Option<crate::semantic::SymbolDefinitions>,
     /// The operators a type declares that expressions are (`a + b`, `-a`,
     /// `(Energy)n`), by expression.
     operators: HashMap<usize, OperatorUse>,
@@ -115,7 +115,7 @@ impl Types {
     pub(super) fn with_semantics(enabled: bool) -> Self {
         Self {
             semantic: enabled.then(Vec::new),
-            call_definitions: enabled.then(Vec::new),
+            symbol_definitions: enabled.then(Vec::new),
             ..Self::default()
         }
     }
@@ -135,18 +135,28 @@ impl Types {
         }
     }
 
-    pub(crate) fn call_definitions(&self) -> &[crate::semantic::CallDefinition] {
-        self.call_definitions.as_deref().unwrap_or_default()
+    pub(crate) fn symbol_definitions(&self) -> &[crate::semantic::SymbolDefinition] {
+        self.symbol_definitions.as_deref().unwrap_or_default()
     }
 
     pub(super) fn mark_call_definition(
         &mut self,
         call: crate::token::Span,
         method: &crate::ast::Name,
-        origin: crate::semantic::MethodSource,
+        origin: crate::semantic::SymbolSource,
     ) {
-        if let Some(definitions) = &mut self.call_definitions {
-            definitions.push((call, method.span, method.text.clone(), origin));
+        self.mark_symbol_definition(call, method, origin, crate::SemanticKind::Method);
+    }
+
+    pub(super) fn mark_symbol_definition(
+        &mut self,
+        at: crate::token::Span,
+        name: &crate::ast::Name,
+        origin: crate::semantic::SymbolSource,
+        kind: crate::SemanticKind,
+    ) {
+        if let Some(definitions) = &mut self.symbol_definitions {
+            definitions.push((at, name.span, name.text.clone(), origin, kind));
         }
     }
 

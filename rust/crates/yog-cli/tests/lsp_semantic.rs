@@ -299,10 +299,14 @@ fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagn
     let library = Url::from_file_path(&library_path).unwrap();
     let caller = Url::from_file_path(dir.join("src/Caller.ys")).unwrap();
     let disk_path = dir.join("src/Disk.ys");
-    std::fs::write(&disk_path, "using Example; i32 Disk() => Reader.Read(7);").unwrap();
+    std::fs::write(
+        &disk_path,
+        "using Example; i32 Disk() => Reader.Read(7);\ni32 Stored() => Reader.Level;",
+    )
+    .unwrap();
     let disk = Url::from_file_path(&disk_path).unwrap();
-    let source = "namespace Example; public class Reader {\n    /// First **overload**.\n    public static i32 Read(i32 value) => value;\n    /// Second overload.\n    public static i32 Read(i32 a, i32 b) => a+b;\n}";
-    let call = "using Example; i32 Use() => Reader.Read(3);\ni32 Again() => Reader.Read(5);\ni32 Pair() => Reader.Read(3, 4);";
+    let source = "namespace Example; public class Reader {\n    /// First **overload**.\n    public static i32 Read(i32 value) => value;\n    /// Second overload.\n    public static i32 Read(i32 a, i32 b) => a+b;\n    /// Stored level.\n    public static i32 Level = 0;\n}";
+    let call = "using Example; i32 Use() => Reader.Read(3);\ni32 Again() => Reader.Read(5);\ni32 Pair() => Reader.Read(3, 4);\ni32 Stored() => Reader.Level;";
     let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
         .arg("lsp")
         .stdin(Stdio::piped())
@@ -450,6 +454,60 @@ fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagn
                 .all(|h| h["uri"] != json!(caller) || h["range"]["start"]["line"] != 2)
         );
     }
+    // Type and method share the same receiver expression, but reference
+    // queries must follow their independent declaration identities.
+    let type_pos = call.find("Reader.Read").unwrap();
+    let type_definition = ask(
+        &mut input,
+        &mut output,
+        65,
+        "textDocument/definition",
+        type_pos,
+    );
+    assert_eq!(type_definition["uri"], json!(library));
+    assert_eq!(
+        type_definition["range"]["start"]["character"],
+        source.find("Reader {").unwrap()
+    );
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":66,"method":"textDocument/references","params":{
+        "textDocument":{"uri":caller},"position":{"line":0,"character":type_pos},"context":{"includeDeclaration":true}
+    }})).unwrap();
+    let refs = reply(&mut output);
+    assert_eq!(refs["result"].as_array().unwrap().len(), 7);
+    let property = call.lines().nth(3).unwrap().find("Level").unwrap();
+    for (id, method) in [
+        (69, "textDocument/definition"),
+        (70, "textDocument/hover"),
+        (71, "textDocument/references"),
+    ] {
+        write_frame(&mut input, &json!({"jsonrpc":"2.0","id":id,"method":method,"params":{
+            "textDocument":{"uri":caller},"position":{"line":3,"character":property},"context":{"includeDeclaration":true}
+        }})).unwrap();
+        let response = reply(&mut output);
+        assert_eq!(response["id"], id);
+        let result = &response["result"];
+        match method {
+            "textDocument/definition" => {
+                assert_eq!(result["uri"], json!(library));
+                assert_eq!(result["range"]["start"]["line"], 6);
+            }
+            "textDocument/hover" => assert!(
+                result["contents"]["value"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Stored level.")
+            ),
+            _ => {
+                let locations = result.as_array().unwrap();
+                assert_eq!(locations.len(), 3);
+                assert!(
+                    locations
+                        .iter()
+                        .any(|location| location["uri"] == json!(disk))
+                );
+            }
+        }
+    }
     let signatures = ask(
         &mut input,
         &mut output,
@@ -570,6 +628,17 @@ fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagn
     );
     assert!(marks.contains(&(0, "Reader".into(), "enum".into())));
     assert!(marks.contains(&(0, "Read".into(), "enumMember".into())));
+    let case = ask(&mut input, &mut output, 67, "textDocument/definition", pos);
+    assert_eq!(case["uri"], json!(library));
+    assert_eq!(
+        case["range"]["start"]["character"],
+        "namespace Example; public enum Reader { ".len()
+    );
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":68,"method":"textDocument/references","params":{
+        "textDocument":{"uri":caller},"position":{"line":0,"character":pos},"context":{"includeDeclaration":true}
+    }})).unwrap();
+    let refs = reply(&mut output);
+    assert_eq!(refs["result"].as_array().unwrap().len(), 5);
     send(
         &mut input,
         "textDocument/didChange",

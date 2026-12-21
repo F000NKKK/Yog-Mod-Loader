@@ -231,12 +231,12 @@ fn check_with_editor<'d>(
     for (index, decls) in others.iter().enumerate() {
         own.extensions(
             decls,
-            editor.then_some(crate::semantic::MethodSource::Other(index)),
+            editor.then_some(crate::semantic::SymbolSource::Other(index)),
         );
     }
     own.extensions(
         &file.decls,
-        editor.then_some(crate::semantic::MethodSource::Current),
+        editor.then_some(crate::semantic::SymbolSource::Current),
     );
     let mut c = Checker {
         report,

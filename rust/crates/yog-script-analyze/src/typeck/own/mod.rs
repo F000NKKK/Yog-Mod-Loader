@@ -11,7 +11,7 @@ mod threads;
 
 use std::collections::HashMap;
 
-use crate::semantic::MethodSource;
+use crate::semantic::SymbolSource;
 
 use crate::ast::{self, Method};
 
@@ -43,7 +43,7 @@ impl TypeKey {
 }
 
 impl OwnType {
-    pub(super) fn method_origin(&self, name: &str, index: usize) -> Option<MethodSource> {
+    pub(super) fn method_origin(&self, name: &str, index: usize) -> Option<SymbolSource> {
         self.method_origins.get(name)?.get(index).copied().flatten()
     }
 
@@ -57,9 +57,14 @@ impl OwnType {
 /// A declared type's members, still as written (typed when looked up).
 #[derive(Default)]
 pub(crate) struct OwnType {
+    // A unique source declaration. Merged/repeated declarations have no single destination.
+    declaration: Option<(ast::Name, SymbolSource, Vec<String>)>,
+    pub(super) case_definitions: Option<HashMap<String, ast::Name>>,
+    pub(super) value_definitions: HashMap<String, Option<(ast::Name, SymbolSource)>>,
+
     pub values: HashMap<String, ast::Type>,
     pub methods: HashMap<String, Vec<Method>>,
-    method_origins: HashMap<String, Vec<Option<MethodSource>>>,
+    method_origins: HashMap<String, Vec<Option<SymbolSource>>>,
     /// The components an object of it has (`has Charge(…)`), by name.
     pub components: Vec<String>,
     pub completion: Option<Vec<super::completion::DeclaredMember>>,
@@ -156,7 +161,7 @@ pub(crate) struct OwnTypes {
     pub extended: HashMap<String, OwnType>,
     /// Extension methods (`static R F(this T x, …)`), by name: each with
     /// the type declaring it.
-    pub extension_methods: HashMap<String, Vec<(TypeKey, Method, Option<MethodSource>)>>,
+    pub extension_methods: HashMap<String, Vec<(TypeKey, Method, Option<SymbolSource>)>>,
     /// Each type's namespace (`namespace A.B;`), by its name.
     pub namespaces: HashMap<String, Vec<String>>,
     /// The `using`s of the file each type is declared in: what its
@@ -169,14 +174,26 @@ pub(crate) struct OwnTypes {
     /// Collecting another source of the project: its types only.
     types_only: bool,
     foreign_file_prefixes: Option<HashMap<String, usize>>,
-    current_origin: Option<MethodSource>,
+    current_origin: Option<SymbolSource>,
     collect_completion: bool,
 }
 
 impl OwnTypes {
-    pub(super) fn file_method_origin(&self, name: &str, index: usize) -> Option<MethodSource> {
+    pub(super) fn file_method_origin(&self, name: &str, index: usize) -> Option<SymbolSource> {
         let prefixes = self.foreign_file_prefixes.as_ref()?;
-        (index >= prefixes.get(name).copied().unwrap_or_default()).then_some(MethodSource::Current)
+        (index >= prefixes.get(name).copied().unwrap_or_default()).then_some(SymbolSource::Current)
+    }
+
+    pub(super) fn declaration(
+        &self,
+        name: &str,
+        arity: usize,
+    ) -> Option<(&ast::Name, SymbolSource)> {
+        let own = self.get(name, arity)?;
+        let (declaration, origin, namespace) = own.declaration.as_ref()?;
+        // The current type model keys names/arity, not namespace; never navigate
+        // to an unrelated namespace if its collection entry was overwritten.
+        (self.namespaces.get(name)? == namespace).then_some((declaration, *origin))
     }
 
     /// The type `name` of `arity` type parameters.

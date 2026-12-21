@@ -118,8 +118,15 @@ fn search(
     }) else {
         return Vec::new();
     };
-    // Only selected methods currently carry cross-source definition links.
-    let project_wide = hit.kind == SemanticKind::Method;
+    // Only kinds with project-resolved identities may cross documents.
+    let project_wide = matches!(
+        hit.kind,
+        SemanticKind::Method
+            | SemanticKind::Type
+            | SemanticKind::Enum
+            | SemanticKind::EnumVariant
+            | SemanticKind::Property
+    );
     let mut matches = Vec::new();
     if include_declaration {
         matches.push(target);

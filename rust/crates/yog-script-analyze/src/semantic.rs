@@ -60,7 +60,7 @@ pub struct SemanticToken {
 
 pub(crate) type Marks = Vec<(Span, SemanticKind, String)>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MethodSource {
+pub(crate) enum SymbolSource {
     Current,
     Other(usize),
 }
@@ -76,8 +76,8 @@ pub struct ProjectDefinition {
     pub documentation: Option<String>,
 }
 
-pub(crate) type CallDefinition = (Span, Span, String, MethodSource);
-pub(crate) type CallDefinitions = Vec<CallDefinition>;
+pub(crate) type SymbolDefinition = (Span, Span, String, SymbolSource, SemanticKind);
+pub(crate) type SymbolDefinitions = Vec<SymbolDefinition>;
 
 /// Checks the source in its project and returns source-ordered symbol ranges.
 /// Incomplete code still gets names the resolver can identify. Unresolved
@@ -149,30 +149,30 @@ pub fn check_with_semantics(
     for (span, kind, spelling) in checked.types.semantic_marks().iter() {
         add(*span, *kind, spelling, None, false);
     }
-    add_call_definitions(
+    add_symbol_definitions(
         source,
         env.others,
-        checked.types.call_definitions(),
+        checked.types.symbol_definitions(),
         &mut tokens,
     );
     add_documentation(source, &checked.file.decls, &mut tokens);
     (checked.problems, tokens.into_values().collect())
 }
 
-fn add_call_definitions(
+fn add_symbol_definitions(
     source: &str,
     others: &[&[Decl]],
-    definitions: &[CallDefinition],
+    definitions: &[SymbolDefinition],
     tokens: &mut BTreeMap<(u32, u32), SemanticToken>,
 ) {
     // Different macro expansions can share an editor span. Suppress conflicting targets.
     let mut calls = BTreeMap::new();
-    for (span, target, spelling, origin) in definitions {
+    for (span, target, spelling, origin, kind) in definitions {
         if written_name(source, *span, spelling)
-            && (*origin != MethodSource::Current
+            && (*origin != SymbolSource::Current
                 || (span != target && written_name(source, *target, spelling)))
         {
-            let resolved = (*target, spelling.as_str(), *origin);
+            let resolved = (*target, spelling.as_str(), *origin, *kind);
             calls
                 .entry((span.start, span.end))
                 .and_modify(|previous| {
@@ -185,26 +185,30 @@ fn add_call_definitions(
     }
     let mut sibling_docs = HashMap::new();
     for ((start, end), target) in calls {
-        let Some((span, spelling, origin)) = target else {
+        let Some((span, spelling, origin, kind)) = target else {
             continue;
         };
         let item = tokens.entry((start, end)).or_insert(SemanticToken {
             span: Span { start, end },
-            kind: SemanticKind::Method,
+            kind,
             is_declaration: false,
             definition: None,
             project_definition: None,
             documentation: None,
             signature: None,
         });
-        item.kind = SemanticKind::Method;
+        item.kind = kind;
         match origin {
-            MethodSource::Current => item.definition = Some(span),
-            MethodSource::Other(source) => {
+            SymbolSource::Current => {
+                item.definition = Some(span);
+                item.project_definition = None;
+            }
+            SymbolSource::Other(source) => {
+                item.definition = None;
                 let details = others.get(source).and_then(|decls| {
                     sibling_docs
                         .entry(source)
-                        .or_insert_with(|| method_docs(decls))
+                        .or_insert_with(|| declaration_docs(decls))
                         .get(&(span.start, span.end, spelling))
                         .copied()
                         .flatten()
@@ -214,23 +218,39 @@ fn add_call_definitions(
                     span,
                     spelling: spelling.to_owned(),
                     documentation: details.and_then(|(_, doc)| markdown(doc)),
-                    signature: details.map(|(signature, _)| signature),
+                    signature: details.and_then(|(signature, _)| signature),
                 })
             }
         }
     }
 }
 
-type MethodDocs<'a> = BTreeMap<(u32, u32, &'a str), Option<(Span, &'a [String])>>;
+type DeclarationDocs<'a> = BTreeMap<(u32, u32, &'a str), Option<(Option<Span>, &'a [String])>>;
 
-fn method_docs(declarations: &[Decl]) -> MethodDocs<'_> {
+fn declaration_docs(declarations: &[Decl]) -> DeclarationDocs<'_> {
     let mut docs = BTreeMap::new();
+    fn add<'a>(
+        docs: &mut DeclarationDocs<'a>,
+        name: &'a Name,
+        signature: Option<Span>,
+        doc: &'a [String],
+    ) {
+        docs.entry((name.span.start, name.span.end, name.text.as_str()))
+            .and_modify(|previous| *previous = None)
+            .or_insert(Some((signature, doc)));
+    }
     for declaration in walk_declarations(declarations) {
-        if let DeclKind::Method(method) = &declaration.kind {
-            let name = &method.name;
-            docs.entry((name.span.start, name.span.end, name.text.as_str()))
-                .and_modify(|previous| *previous = None)
-                .or_insert(Some((method.signature, declaration.doc.as_slice())));
+        if let Some((name, _)) = documentation_name(&declaration.kind) {
+            let signature = match &declaration.kind {
+                DeclKind::Method(method) => Some(method.signature),
+                _ => None,
+            };
+            add(&mut docs, name, signature, declaration.doc.as_slice());
+        }
+        if let DeclKind::Enum { variants, .. } = &declaration.kind {
+            for variant in variants {
+                add(&mut docs, &variant.name, None, variant.doc.as_slice());
+            }
         }
     }
     docs

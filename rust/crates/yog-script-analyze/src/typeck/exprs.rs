@@ -173,6 +173,14 @@ impl Checker<'_, '_, '_> {
                 crate::SemanticKind::Type
             };
             self.types.mark(span, kind, spelling);
+            // The bare name is visited before explicit generic arguments.
+            // Only a unique arity can be linked here without guessing.
+            if self.own.all().filter(|(key, _)| key.name == *name).count() == 1
+                && let Some((target, origin)) = self.own.declaration(name, args.len())
+            {
+                self.types
+                    .mark_symbol_definition(span, target, origin, kind);
+            }
         }
     }
 
@@ -181,7 +189,7 @@ impl Checker<'_, '_, '_> {
             return t.clone();
         }
         if let Some(this) = self.this.clone() {
-            let t = self.own_member(&this, name);
+            let t = self.own_member_at(&this, name, Some(at));
             if t.known() {
                 return t;
             }
