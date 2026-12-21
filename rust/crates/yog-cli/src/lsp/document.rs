@@ -2,7 +2,10 @@
 
 use std::path::Path;
 
-use lsp_types::{Hover, HoverContents, Location, MarkupContent, MarkupKind, Position, Range, Url};
+use lsp_types::{
+    DocumentHighlight, Hover, HoverContents, Location, MarkupContent, MarkupKind, Position, Range,
+    Url,
+};
 use yog_script_analyze::SemanticToken;
 
 use crate::script::ScriptLocation;
@@ -48,6 +51,15 @@ pub(super) fn definition(
     opened: &crate::script::OpenSources<'_>,
 ) -> Option<Location> {
     let (hit, project, _) = symbol(uri, text, position, opened)?;
+    target_location(uri, text, &hit, project.as_ref())
+}
+
+fn target_location(
+    uri: &Url,
+    text: &str,
+    hit: &SemanticToken,
+    project: Option<&ScriptLocation>,
+) -> Option<Location> {
     if let Some(target) = hit.definition {
         return Some(Location::new(
             uri.clone(),
@@ -64,6 +76,76 @@ pub(super) fn definition(
             Position::new(start.line, project.end_column.checked_sub(1)?),
         ),
     ))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeclarationIdentity<'a> {
+    Local(yog_script_analyze::token::Span),
+    External(&'a str, u32, u32, u32),
+}
+
+fn identity<'a>(
+    name: &SemanticToken,
+    project: Option<&'a ScriptLocation>,
+) -> Option<DeclarationIdentity<'a>> {
+    if let Some(span) = name.definition {
+        return Some(DeclarationIdentity::Local(span));
+    }
+    let project = project?;
+    Some(DeclarationIdentity::External(
+        &project.path,
+        project.line,
+        project.column,
+        project.end_column,
+    ))
+}
+
+/// Only highlight names pointing at the exact same resolved declaration.
+/// The declaration itself is included when that target lies in this file.
+/// Unresolved names and coincidentally identical spellings are not matches.
+pub(super) fn highlights(
+    uri: &Url,
+    text: &str,
+    position: Position,
+    opened: &crate::script::OpenSources<'_>,
+) -> Option<Vec<DocumentHighlight>> {
+    let path = uri.to_file_path().ok()?;
+    let cursor = offset(text, position)?;
+    let (_, names) = crate::script::highlight_text(path.to_str()?, text, opened);
+    let Some((hit, project)) = names
+        .iter()
+        .find(|(name, _)| (name.span.start as usize..name.span.end as usize).contains(&cursor))
+    else {
+        return Some(Vec::new());
+    };
+    let target = identity(hit, project.as_ref()).or_else(|| {
+        // A written declaration with no outgoing definition link can be
+        // identified by an incoming resolved reference, not its spelling.
+        let local = DeclarationIdentity::Local(hit.span);
+        names
+            .iter()
+            .any(|(name, external)| identity(name, external.as_ref()) == Some(local))
+            .then_some(local)
+    });
+    let Some(target) = target else {
+        return Some(Vec::new());
+    };
+    Some(
+        names
+            .iter()
+            .filter_map(|(name, external)| {
+                let is_declaration = target == DeclarationIdentity::Local(name.span);
+                let is_reference = identity(name, external.as_ref()) == Some(target);
+                if !is_declaration && !is_reference {
+                    return None;
+                }
+                Some(DocumentHighlight {
+                    range: range(text, name.span.start, name.span.end)?,
+                    kind: None,
+                })
+            })
+            .collect(),
+    )
 }
 
 fn symbol(
@@ -122,6 +204,39 @@ fn position(text: &str, offset: u32) -> Option<Position> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn highlights_follow_resolved_bindings_not_spelling() {
+        let uri =
+            Url::from_file_path(std::env::temp_dir().join("not-written-highlight.ys")).unwrap();
+        let text = "i32 One(i32 value) => value;\ni32 Two(i32 value) => value;";
+        let first = highlights(&uri, text, Position::new(0, 12), &[]).unwrap();
+        assert_eq!(first.len(), 2);
+        assert!(first.iter().all(|item| item.range.start.line == 0));
+        let second = highlights(&uri, text, Position::new(1, 23), &[]).unwrap();
+        assert_eq!(second.len(), 2);
+        assert!(second.iter().all(|item| item.range.start.line == 1));
+        assert!(
+            highlights(&uri, text, Position::new(0, 19), &[])
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn highlights_distinguish_overload_targets() {
+        let uri =
+            Url::from_file_path(std::env::temp_dir().join("not-written-overloads.ys")).unwrap();
+        let text = "i32 Add(i32 a) => a;\ni32 Add(i32 a, i32 b) => a+b;\ni32 One() => Add(1);\ni32 Two() => Add(2, 3);";
+        let result = highlights(&uri, text, Position::new(2, 14), &[]).unwrap();
+        assert_eq!(
+            result
+                .iter()
+                .map(|item| item.range.start.line)
+                .collect::<Vec<_>>(),
+            vec![0, 2]
+        );
+    }
 
     #[test]
     fn positions_reject_surrogate_halves_and_the_carriage_return() {

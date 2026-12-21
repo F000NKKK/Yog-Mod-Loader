@@ -32,6 +32,7 @@ const i32 Limit = 42;"#;
     let response = reply(&mut output);
     let caps = &response["result"]["capabilities"];
     assert_eq!(caps["positionEncoding"], "utf-16");
+    assert_eq!(caps["documentHighlightProvider"], true);
     assert_eq!(
         caps["signatureHelpProvider"]["triggerCharacters"],
         json!(["(", ","])
@@ -81,6 +82,20 @@ const i32 Limit = 42;"#;
         .encode_utf16()
         .count();
     let at = json!({"textDocument":document(),"position":{"line":5,"character":column}});
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":60,"method":"textDocument/documentHighlight","params":at}),
+    )
+    .unwrap();
+    let highlights = reply(&mut output);
+    assert_eq!(highlights["id"], 60);
+    assert_eq!(
+        highlights["result"],
+        json!([
+            {"range":{"start":{"line":3,"character":22},"end":{"line":3,"character":26}}},
+            {"range":{"start":{"line":5,"character":column},"end":{"line":5,"character":column+4}}}
+        ])
+    );
     for (id, method) in [(4, "textDocument/hover"), (5, "textDocument/definition")] {
         write_frame(
             &mut input,
@@ -283,7 +298,7 @@ fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagn
     let library = Url::from_file_path(&library_path).unwrap();
     let caller = Url::from_file_path(dir.join("src/Caller.ys")).unwrap();
     let source = "namespace Example; public class Reader {\n    /// First **overload**.\n    public static i32 Read(i32 value) => value;\n    /// Second overload.\n    public static i32 Read(i32 a, i32 b) => a+b;\n}";
-    let call = "using Example; i32 Use() => Reader.Read(3);";
+    let call = "using Example; i32 Use() => Reader.Read(3);\ni32 Again() => Reader.Read(5);\ni32 Pair() => Reader.Read(3, 4);";
     let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
         .arg("lsp")
         .stdin(Stdio::piped())
@@ -382,6 +397,22 @@ fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagn
     assert_eq!(
         definition["range"],
         json!({"start":{"line":2,"character":22},"end":{"line":2,"character":26}})
+    );
+    let highlights = ask(
+        &mut input,
+        &mut output,
+        61,
+        "textDocument/documentHighlight",
+        pos,
+    );
+    assert_eq!(
+        highlights
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["range"]["start"]["line"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        vec![0, 1]
     );
     let signatures = ask(
         &mut input,
