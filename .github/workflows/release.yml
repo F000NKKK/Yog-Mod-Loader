@@ -55,6 +55,10 @@ jobs:
           curl -sSfL "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
           cargo install --locked cargo-zigbuild --version "$ZIGBUILD_VERSION"
+          # Drop rustc's ignored -Wl,-O1 flag for Zig's linker, not its warnings.
+          echo "YOG_REAL_ZIG=$RUNNER_TEMP/zig-x86_64-linux-${ZIG_VERSION}/zig" >> "$GITHUB_ENV"
+          echo "CARGO_ZIGBUILD_ZIG_PATH=$GITHUB_WORKSPACE/scripts/zig-linker.py" >> "$GITHUB_ENV"
+          python3 scripts/test-zig-linker.py
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -66,7 +70,11 @@ jobs:
           YOG_REQUIRE_ALL_TARGETS: "1"
         run: |
           set -euo pipefail
-          ./build.sh runtime
+          ./build.sh runtime 2>&1 | tee "$RUNNER_TEMP/yog-runtime-build.log"
+          if grep -Fq "ignoring deprecated linker optimization setting" "$RUNNER_TEMP/yog-runtime-build.log"; then
+            echo "Deprecated Zig linker flag reached a runtime build" >&2
+            exit 1
+          fi
           test "$(find fabric/src/main/resources/natives -type f | wc -l)" -eq 5
 
       - uses: actions/upload-artifact@v7
