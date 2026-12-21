@@ -18,6 +18,7 @@ pub(super) fn expand(
     text: &str,
     procs: &dyn ProcMacros,
     report: &mut Report<'_>,
+    mut symbols: Option<&mut super::Symbols>,
 ) -> Vec<Token> {
     let mut made = 0;
     let mut i = 0;
@@ -25,7 +26,13 @@ pub(super) fn expand(
         if let Some(name) = call_at(&tokens, i) {
             let (args, end) = tree_at(&tokens, i + 2);
             let at = tokens[i].span;
-            match procs.call(&name, inside(&args, text)) {
+            let result = procs.call(&name, inside(&args, text));
+            if result.is_some()
+                && let Some(symbols) = symbols.as_deref_mut()
+            {
+                super::intelligence::procedural(symbols, &name, at);
+            }
+            match result {
                 Some(Ok(code)) => {
                     tokens.splice(i..end, read(&code, at, report));
                     made += 1;
@@ -56,7 +63,13 @@ pub(super) fn expand(
             );
             let mut added = Vec::new();
             for (name, at) in names {
-                match procs.derive(&name, item) {
+                let result = procs.derive(&name, item);
+                if result.is_some()
+                    && let Some(symbols) = symbols.as_deref_mut()
+                {
+                    super::intelligence::procedural(symbols, &name, at);
+                }
+                match result {
                     Some(Ok(code)) => added.extend(read(&code, at, report)),
                     Some(Err(why)) => report.error(
                         script_problem::MACRO,

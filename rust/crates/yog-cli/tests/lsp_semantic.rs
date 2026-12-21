@@ -872,3 +872,93 @@ mod FabricationFeedback {
     input.flush().unwrap();
     assert!(process.wait().unwrap().success());
 }
+
+#[test]
+fn stdio_macros_use_server_legend_and_keep_authored_ranges_after_expansion() {
+    let source = r#"/// Squares its argument.
+macro Square { ($x:expr) => { $x * $x }; }
+i32 Use() => Square!(3);
+i32 Debug() => dbg!(4);
+i32 Bad() => missing!(1);
+"#;
+    let uri = file_uri(std::env::temp_dir().join("macro-lsp.ys")).unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+    )
+    .unwrap();
+    let initialized = reply(&mut output);
+    let legend =
+        initialized["result"]["capabilities"]["semanticTokensProvider"]["legend"]["tokenTypes"]
+            .as_array()
+            .unwrap();
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+    )
+    .unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}})).unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":uri}}})).unwrap();
+    let result: SemanticTokens =
+        serde_json::from_value(reply(&mut output)["result"].clone()).unwrap();
+    let marks = decode_marks(source, &result, legend);
+    let macros: Vec<_> = marks
+        .iter()
+        .filter(|(_, _, kind)| kind == "macro")
+        .collect();
+    assert_eq!(macros.len(), 3, "{marks:?}");
+    assert!(marks.contains(&(1, "Square".into(), "macro".into())));
+    assert!(marks.contains(&(2, "Square".into(), "macro".into())));
+    assert!(marks.contains(&(3, "dbg".into(), "macro".into())));
+    let mut request = |id, method, line, character| {
+        write_frame(&mut input,&json!({"jsonrpc":"2.0","id":id,"method":method,"params":{"textDocument":{"uri":uri},"position":{"line":line,"character":character}}})).unwrap();
+        reply(&mut output)["result"].clone()
+    };
+    let hover = request(3, "textDocument/hover", 2, 14);
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("Squares its argument.")
+    );
+    let goto = request(4, "textDocument/definition", 2, 14);
+    assert_eq!(goto["range"]["start"], json!({"line":1,"character":6}));
+    let builtin = request(5, "textDocument/hover", 3, 16);
+    assert!(
+        builtin["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("Logs a value")
+    );
+    assert!(request(6, "textDocument/definition", 3, 16).is_null());
+    let completion = request(7, "textDocument/completion", 2, 15);
+    assert!(
+        completion
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["label"] == "Square" && item["detail"] == "macro Square"),
+        "{completion}"
+    );
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":8,"method":"shutdown"}),
+    )
+    .unwrap();
+    assert_eq!(reply(&mut output)["id"], 8);
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"exit","params":null}),
+    )
+    .unwrap();
+    input.flush().unwrap();
+    assert!(process.wait().unwrap().success());
+}

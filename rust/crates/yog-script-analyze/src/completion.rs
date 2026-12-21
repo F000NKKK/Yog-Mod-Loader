@@ -169,6 +169,53 @@ pub fn complete_locals(path: &str, source: &str, offset: usize) -> Option<Comple
     })
 }
 
+/// Completes macro names at a lexical expression site or in an existing
+/// macro invocation. The compiler's own declaration table supplies names.
+#[must_use]
+pub fn complete_expressions(
+    path: &str,
+    source: &str,
+    offset: usize,
+    env: Env<'_>,
+) -> Option<Completion> {
+    let site = Site::at(source, offset)?;
+    if site.member {
+        return None;
+    }
+    let mut result = complete_locals(path, source, offset);
+    let mut report = yog_analysis::Report::new(path, source);
+    let mc = env
+        .game
+        .map_or(crate::versions::newest(), |index| index.mc.as_str());
+    let text = crate::preprocessed(source, mc, crate::is_nanites(path), &mut report);
+    let mut tokens = crate::lexer::lex(&text, &mut report);
+    let existing = crate::macros::macro_name_at(&tokens, site.range);
+    if result.is_none() && !existing {
+        return None;
+    }
+    let names = crate::macros::complete(
+        &mut tokens,
+        &site.prefix,
+        site.verbatim,
+        existing,
+        &mut report,
+    );
+    if existing {
+        result = Some(Completion {
+            range: site.range,
+            names: Vec::new(),
+        });
+    }
+    let result = result.as_mut()?;
+    result.names.extend(names);
+    result.names.sort_by(|a, b| a.spelling.cmp(&b.spelling));
+    result.names.truncate(128);
+    Some(Completion {
+        range: result.range,
+        names: std::mem::take(&mut result.names),
+    })
+}
+
 fn original_span(span: Span, replaced: Span, probe_end: u32, length_delta: i64) -> Option<Span> {
     if span.end <= replaced.start {
         return Some(span);

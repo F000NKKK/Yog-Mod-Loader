@@ -9,6 +9,7 @@ mod calls;
 mod fragment;
 mod generated;
 mod includes;
+mod intelligence;
 mod matcher;
 mod procs;
 mod rules;
@@ -20,7 +21,9 @@ use std::collections::HashMap;
 use yog_ids::script_problem;
 
 use crate::source::token::{Punct, Tok, Token};
+use crate::token::Span;
 use crate::words::r#macro;
+pub(crate) use intelligence::{Symbols, complete, macro_name_at};
 use rules::Macro;
 use tree::{Tree, closer, tree_at};
 use yog_analysis::Report;
@@ -41,15 +44,26 @@ pub(crate) fn expand(
     (text, source): (&str, &str),
     (procs, files): (Option<&dyn ProcMacros>, Option<&dyn ModFiles>),
     report: &mut Report<'_>,
+    mut symbols: Option<&mut Symbols>,
 ) -> Vec<Token> {
     let eof = tokens.pop();
-    let macros = take_macros(&mut tokens, report);
+    let macros = take_macros(&mut tokens, report, symbols.as_deref_mut());
+    if let Some(symbols) = symbols.as_deref_mut() {
+        intelligence::collect_calls(&tokens, &macros, symbols);
+        for declared in macros.values() {
+            for rule in &declared.rules.rules {
+                let mut body = Vec::new();
+                tree::flatten(&rule.body, &mut body);
+                intelligence::collect_calls(&body, &macros, symbols);
+            }
+        }
+    }
     if !macros.is_empty() {
         tokens = expand_calls(tokens, &macros, report);
     }
     tokens = generated::expand(tokens, text, report);
     if let Some(procs) = procs {
-        tokens = calls::expand(tokens, text, procs, report);
+        tokens = calls::expand(tokens, text, procs, report, symbols);
     }
     if let Some(files) = files {
         tokens = includes::expand(tokens, (source, files), report);
@@ -59,7 +73,17 @@ pub(crate) fn expand(
 }
 
 /// Takes every `macro Name { … }` out of `tokens`: the macros by name.
-fn take_macros(tokens: &mut Vec<Token>, report: &mut Report<'_>) -> HashMap<String, Macro> {
+struct Declared {
+    rules: Macro,
+    name: Span,
+    documentation: Option<String>,
+}
+
+fn take_macros(
+    tokens: &mut Vec<Token>,
+    report: &mut Report<'_>,
+    mut symbols: Option<&mut Symbols>,
+) -> HashMap<String, Declared> {
     let mut macros = HashMap::new();
     let mut i = 0;
     while i < tokens.len() {
@@ -76,10 +100,35 @@ fn take_macros(tokens: &mut Vec<Token>, report: &mut Report<'_>) -> HashMap<Stri
             continue;
         };
         let (body, end) = tree_at(tokens, i + 2);
-        if let Tree::Group { inner, .. } = &body {
-            macros.insert(name, rules::read(inner, tokens[i].span, report));
+        let mut start = i;
+        while start > 0 && matches!(tokens[start - 1].tok, Tok::Doc(_)) {
+            start -= 1;
         }
-        tokens.drain(i..end);
+        if let Tree::Group { inner, .. } = &body {
+            let documentation = if symbols.is_some() {
+                let doc: Vec<_> = tokens[start..i]
+                    .iter()
+                    .filter_map(|t| match &t.tok {
+                        Tok::Doc(text) => Some(text.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                crate::semantic::markdown(&doc)
+            } else {
+                None
+            };
+            let declared = Declared {
+                rules: rules::read(inner, tokens[i].span, report),
+                name: tokens[i + 1].span,
+                documentation,
+            };
+            if let Some(symbols) = symbols.as_deref_mut() {
+                intelligence::declared(symbols, &name, &declared);
+            }
+            macros.insert(name, declared);
+        }
+        tokens.drain(start..end);
+        i = start;
     }
     macros
 }
@@ -87,7 +136,7 @@ fn take_macros(tokens: &mut Vec<Token>, report: &mut Report<'_>) -> HashMap<Stri
 /// Each `Name!( … )` of a declared macro replaced by its expansion.
 fn expand_calls(
     mut tokens: Vec<Token>,
-    macros: &HashMap<String, Macro>,
+    macros: &HashMap<String, Declared>,
     report: &mut Report<'_>,
 ) -> Vec<Token> {
     let mut made = 0;
@@ -111,7 +160,7 @@ fn expand_calls(
             );
             break;
         }
-        let Some(written) = expansion(m, &inner, at, made, report) else {
+        let Some(written) = expansion(&m.rules, &inner, at, made, report) else {
             i = end;
             continue;
         };
@@ -124,8 +173,8 @@ fn expand_calls(
 fn call_at<'m>(
     tokens: &[Token],
     i: usize,
-    macros: &'m HashMap<String, Macro>,
-) -> Option<&'m Macro> {
+    macros: &'m HashMap<String, Declared>,
+) -> Option<&'m Declared> {
     let Tok::Ident(name) = &tokens[i].tok else {
         return None;
     };

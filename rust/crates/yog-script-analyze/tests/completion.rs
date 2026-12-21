@@ -315,3 +315,29 @@ fn attributes_complete_from_resolved_types_and_recover_missing_bracket() {
     let text = format!("{prefix}0];");
     assert!(complete_members_in("array.ys", &text, prefix.len(), Env::default()).is_none());
 }
+
+#[test]
+fn macro_completion_uses_scope_and_exact_invocation_edit() {
+    use yog_script_analyze::{Env, SemanticKind, complete_expressions};
+    for (tail, expected) in [("Sq;", "Square!"), ("Sq!(2);", "Square")] {
+        let source = format!(
+            "/// Macro docs.\nmacro Square {{ ($x:expr) => {{ $x * $x }}; }}\ni32 F() => {tail}"
+        );
+        let at = source.rfind("Sq").unwrap() + 2;
+        let result = complete_expressions("macro.ys", &source, at, Env::default()).unwrap();
+        let candidate = result
+            .names
+            .iter()
+            .find(|n| n.spelling == expected)
+            .unwrap();
+        assert_eq!(candidate.kind, SemanticKind::Macro);
+        assert_eq!(candidate.documentation.as_deref(), Some("Macro docs."));
+        assert_eq!(
+            &source[result.range.start as usize..result.range.end as usize],
+            "Sq"
+        );
+    }
+    let source = r#"string F() => """dbg!(3)""";"#;
+    let at = source.find("dbg").unwrap() + 2;
+    assert!(complete_expressions("macro.ys", source, at, Env::default()).is_none());
+}

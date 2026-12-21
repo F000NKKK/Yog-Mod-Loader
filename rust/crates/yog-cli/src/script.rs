@@ -173,8 +173,11 @@ pub(crate) fn complete(
     offset: usize,
     opened: &OpenSources<'_>,
 ) -> Option<yog_script_analyze::Completion> {
-    complete_members(path, text, offset, opened)
-        .or_else(|| yog_script_analyze::complete_locals(path, text, offset))
+    complete_members(path, text, offset, opened).or_else(|| {
+        in_script_scope(path, opened, |env, _| {
+            yog_script_analyze::complete_expressions(path, text, offset, env)
+        })
+    })
 }
 
 /// Type-aware member completion in the same project context as diagnostics.

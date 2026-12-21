@@ -41,8 +41,8 @@ pub mod yog;
 
 mod completion;
 pub use completion::{
-    Completion, CompletionDeclaration, CompletionName, complete_locals, complete_members_in,
-    is_member_completion,
+    Completion, CompletionDeclaration, CompletionName, complete_expressions, complete_locals,
+    complete_members_in, is_member_completion,
 };
 
 mod signature;
@@ -79,6 +79,7 @@ pub struct Checked {
     pub problems: Vec<Diagnostic>,
     /// Each expression's type (none when the source had errors before types).
     pub types: Types,
+    macro_symbols: macros::Symbols,
 }
 
 /// The source `src` of the file `name` read; patches are allowed when it's
@@ -155,7 +156,14 @@ fn check_source(name: &str, src: &str, env: Env<'_>, collect_semantics: bool) ->
     let mut report = yog_analysis::Report::new(name, src);
     // A `.yns` is read as the version whose classes it's checked with.
     let mc = game.map_or(versions::newest(), |g| g.mc.as_str());
-    let file = read(name, src, (mc, env), &mut report);
+    let mut macro_symbols = Vec::new();
+    let file = read_with_macros(
+        name,
+        src,
+        (mc, env),
+        &mut report,
+        collect_semantics.then_some(&mut macro_symbols),
+    );
     let symbols = resolve::resolve(&file, &mut report, collect_semantics);
     let game = game.filter(|_| is_nanites(name));
     // Types are checked in what reads and resolves cleanly: a broken tree
@@ -181,6 +189,7 @@ fn check_source(name: &str, src: &str, env: Env<'_>, collect_semantics: bool) ->
         symbols,
         problems: report.out,
         types,
+        macro_symbols,
     }
 }
 
@@ -191,8 +200,18 @@ fn read(
     (mc, env): (&str, Env<'_>),
     report: &mut yog_analysis::Report<'_>,
 ) -> ast::File {
+    read_with_macros(name, src, (mc, env), report, None)
+}
+
+fn read_with_macros(
+    name: &str,
+    src: &str,
+    (mc, env): (&str, Env<'_>),
+    report: &mut yog_analysis::Report<'_>,
+    macro_symbols: Option<&mut macros::Symbols>,
+) -> ast::File {
     let nanites = is_nanites(name);
-    let tokens = source_tokens(name, src, (mc, env), report);
+    let tokens = source_tokens_with_macros(name, src, (mc, env), report, macro_symbols);
     let file = parser::Parser::new(&tokens, report, nanites).file();
     check_targets(&file, nanites, report);
     file
@@ -204,12 +223,23 @@ fn source_tokens(
     (mc, env): (&str, Env<'_>),
     report: &mut yog_analysis::Report<'_>,
 ) -> Vec<token::Token> {
+    source_tokens_with_macros(name, src, (mc, env), report, None)
+}
+
+fn source_tokens_with_macros(
+    name: &str,
+    src: &str,
+    (mc, env): (&str, Env<'_>),
+    report: &mut yog_analysis::Report<'_>,
+    macro_symbols: Option<&mut macros::Symbols>,
+) -> Vec<token::Token> {
     let text = preprocessed(src, mc, is_nanites(name), report);
     macros::expand(
         lexer::lex(&text, report),
         (&text, name),
         (env.macros, env.files),
         report,
+        macro_symbols,
     )
 }
 

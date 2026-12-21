@@ -602,3 +602,49 @@ class Invalid {}
     );
     assert!(token("Plain").is_none());
 }
+
+#[test]
+fn macro_tokens_keep_authored_definitions_calls_and_builtin_docs_after_expansion() {
+    use yog_script_analyze::{Env, SemanticKind, check_with_semantics};
+    let text = r#"/// The real square.
+macro Square { ($x:expr) => { $x * $x }; }
+macro Wrap { ($x:expr) => { Square!($x) }; }
+i32 Use() => Square!(3);
+i32 Nested() => Wrap!(Square!(2));
+i32 BuiltIn() => dbg!(3);
+string Literal() => """Square!(3) dbg!(3)""";
+// Square!(3) dbg!(3)
+i32 Unknown() => missing!(3);
+"#;
+    let (diagnostics, tokens) = check_with_semantics("macro.ys", text, Env::default());
+    let macros: Vec<_> = tokens
+        .iter()
+        .filter(|t| t.kind == SemanticKind::Macro)
+        .map(|t| (&text[t.span.start as usize..t.span.end as usize], t))
+        .collect();
+    assert_eq!(
+        macros.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+        [
+            "Square", "Wrap", "Square", "Square", "Wrap", "Square", "dbg"
+        ]
+    );
+    let square = macros[0].1;
+    assert!(square.is_declaration);
+    assert_eq!(square.documentation.as_deref(), Some("The real square."));
+    for (_, token) in macros
+        .iter()
+        .filter(|(name, token)| *name == "Square" && !token.is_declaration)
+    {
+        assert_eq!(token.definition, Some(square.span));
+    }
+    let builtin = macros.last().unwrap().1;
+    assert!(
+        builtin
+            .documentation
+            .as_ref()
+            .unwrap()
+            .contains("Logs a value")
+    );
+    assert!(builtin.definition.is_none());
+    assert!(diagnostics.iter().any(|d| d.is_error()));
+}

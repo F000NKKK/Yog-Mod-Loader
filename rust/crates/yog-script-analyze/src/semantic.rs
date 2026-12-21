@@ -22,6 +22,7 @@ pub enum SemanticKind {
     Constant,
     Lifetime,
     Decorator,
+    Macro,
 }
 
 impl SemanticKind {
@@ -38,6 +39,7 @@ impl SemanticKind {
             Self::Constant => "constant",
             Self::Lifetime => "lifetime",
             Self::Decorator => "decorator",
+            Self::Macro => "macro",
         }
     }
 }
@@ -164,6 +166,12 @@ pub fn check_with_semantics(
         {
             token.documentation = documentation.clone();
             token.signature = Some(signature.clone());
+        }
+    }
+    for (spelling, token) in checked.macro_symbols {
+        if written_name(source, token.span, &spelling) {
+            // Expansion-generated identifiers do not replace the authored macro token.
+            tokens.insert((token.span.start, token.span.end), token);
         }
     }
     (checked.problems, tokens.into_values().collect())

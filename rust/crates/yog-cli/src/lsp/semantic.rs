@@ -14,6 +14,7 @@ pub(super) const LEGEND: &[&str] = &[
     "lifetime",
     "constant",
     "decorator",
+    "macro",
 ];
 pub(super) const MODIFIERS: &[&str] = &["readonly", "declaration"];
 
@@ -29,6 +30,7 @@ fn category(kind: SemanticKind) -> (u32, u32) {
         SemanticKind::Constant => (8, 1),
         SemanticKind::Lifetime => (7, 0),
         SemanticKind::Decorator => (9, 0),
+        SemanticKind::Macro => (10, 0),
     }
 }
 
