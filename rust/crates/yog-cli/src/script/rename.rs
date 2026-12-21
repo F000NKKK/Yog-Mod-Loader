@@ -198,7 +198,6 @@ fn eligible_member(decls: &[Decl], span: Span, kind: SemanticKind, scope: Member
             (kind == SemanticKind::Type
                 && name.span == span
                 && matches!(word.text.as_str(), "class" | "struct")
-                && header.generics.is_empty()
                 && decl.attributes.is_empty()
                 && !decl.has(Modifier::Partial))
                 || eligible_member(

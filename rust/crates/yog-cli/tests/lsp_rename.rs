@@ -724,3 +724,74 @@ fn struct_rename_preserves_written_and_constructor_types() {
     );
     client.close();
 }
+
+#[test]
+fn generic_type_rename_keeps_other_arities_and_updates_constructor_names() {
+    let project = Project::new("generic-type");
+    project.write(
+        "Plain.ys",
+        "namespace Example; public class Selector { public static i32 Read() => 0; }",
+    );
+    project.write("Generic.ys", "namespace Example; public class Selector<T> { public Selector(T value) {} public static i32 Read() => 1; }");
+    project.write(
+        "Pair.ys",
+        "namespace Example; public class Selector<T,U> { public static i32 Read() => 2; }",
+    );
+    let usage = "using Example; Selector<i32> Make() => new Selector<i32>(3); i32 Plain() => Selector.Read(); i32 Generic() => Selector<i32>.Read(); i32 Pair() => Selector<i32,string>.Read();";
+    let caller = project.write("Caller.ys", usage);
+    project.write(
+        "Conflict.ys",
+        "namespace Example; public class Occupied<T> {}",
+    );
+    let mut client = Client::at_path(true, usage, &caller);
+    let cursor = u32::try_from(usage.find("Selector<i32>.Read").unwrap()).unwrap();
+    let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+    assert_eq!(prepare["result"]["placeholder"], "Selector", "{prepare}");
+    let rejected = client.rename(0, cursor, "Occupied");
+    assert_eq!(rejected["error"]["code"], -32803);
+    let result = client.rename(0, cursor, "GenericSelector");
+    let changes = result["result"]["documentChanges"]
+        .as_array()
+        .unwrap_or_else(|| panic!("checked generic type edit: {result}"));
+    assert_eq!(changes.len(), 2, "{result}");
+    assert_eq!(
+        changes
+            .iter()
+            .map(|change| change["edits"].as_array().unwrap().len())
+            .sum::<usize>(),
+        5
+    );
+    assert!(changes.iter().all(|change| {
+        let uri = change["textDocument"]["uri"].as_str().unwrap();
+        !uri.ends_with("/Plain.ys") && !uri.ends_with("/Pair.ys")
+    }));
+    client.close();
+}
+
+#[test]
+fn generic_struct_rename_keeps_nested_arguments_intact() {
+    let project = Project::new("generic-struct");
+    project.write(
+        "Slot.ys",
+        "namespace Example; public struct Slot<T> { public T Value; }",
+    );
+    let usage = "using Example; Slot<Slot<i32>> Read(Slot<Slot<i32>> value) => value;";
+    let caller = project.write("Caller.ys", usage);
+    let mut client = Client::at_path(true, usage, &caller);
+    let cursor = u32::try_from(usage.find("Slot<Slot").unwrap()).unwrap();
+    let reserved = client.rename(0, cursor, "Cell");
+    assert_eq!(reserved["error"]["code"], -32803);
+    let result = client.rename(0, cursor, "MeasurementSlot");
+    let changes = result["result"]["documentChanges"]
+        .as_array()
+        .unwrap_or_else(|| panic!("checked generic struct edit: {result}"));
+    assert_eq!(changes.len(), 2);
+    assert_eq!(
+        changes
+            .iter()
+            .map(|change| change["edits"].as_array().unwrap().len())
+            .sum::<usize>(),
+        5
+    );
+    client.close();
+}
