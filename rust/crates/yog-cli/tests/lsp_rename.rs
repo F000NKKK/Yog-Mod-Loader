@@ -1,4 +1,4 @@
-//! F2 refactoring through the real stdio server takes only resolved local edits.
+//! F2 refactoring through the real stdio server takes only resolved edits.
 
 use std::{
     io::BufReader,
@@ -18,9 +18,15 @@ struct Client {
 
 impl Client {
     fn new(versioned: bool, text: &str) -> Self {
-        let uri = url::Url::from_file_path(std::env::temp_dir().join("not-written-rename.ys"))
-            .unwrap()
-            .to_string();
+        Self::at_path(
+            versioned,
+            text,
+            &std::env::temp_dir().join("not-written-rename.ys"),
+        )
+    }
+
+    fn at_path(versioned: bool, text: &str, path: &std::path::Path) -> Self {
+        let uri = url::Url::from_file_path(path).unwrap().to_string();
         let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
             .arg("lsp")
             .stdin(Stdio::piped())
@@ -125,5 +131,172 @@ fn collisions_and_named_parameters_do_not_return_a_partial_edit() {
         .unwrap();
     assert_eq!(edits.len(), 2);
     assert!(edits.iter().all(|edit| edit["newText"] == "safe"));
+    client.close();
+}
+
+struct Project(std::path::PathBuf);
+
+impl Project {
+    fn new(label: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("yog-rename-{label}-{}", std::process::id()));
+        std::fs::create_dir_all(path.join("src")).unwrap();
+        std::fs::write(path.join("yog.toml"), "").unwrap();
+        Self(path)
+    }
+    fn write(&self, name: &str, text: &str) -> std::path::PathBuf {
+        let path = self.0.join("src").join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn project_rename_preserves_overloads_and_closed_file_versions() {
+    let project = Project::new("overload");
+    let library = project.write("Reader.ys", "namespace Example; public class Reader { public static i32 Read(i32 value) => value; public static i32 Read(i32 a, i32 b) => a+b; public static i32 Other(i32 value) => value; }");
+    let source = "using Example; i32 Use() => Reader.Read(3);";
+    let caller = project.write(
+        "Caller.ys",
+        "using Example; i32 Use() => Reader.Read(3, 4);",
+    );
+    let disk = project.write(
+        "Disk.ys",
+        "using Example; i32 Disk() => Reader.Read(7); i32 Pair() => Reader.Read(3, 4);",
+    );
+    let mut client = Client::at_path(true, source, &caller);
+    let pos = u32::try_from(source.find("Read(").unwrap()).unwrap();
+    let prepare = client.request("textDocument/prepareRename", client.at(0, pos));
+    assert_eq!(prepare["result"]["placeholder"], "Read", "{prepare}");
+    let rejected = client.rename(0, pos, "Other");
+    assert_eq!(rejected["error"]["code"], -32803);
+    let response = client.rename(0, pos, "Measure");
+    let changes = response["result"]["documentChanges"]
+        .as_array()
+        .expect("project workspace edit");
+    assert_eq!(changes.len(), 3, "{response}");
+    for change in changes {
+        let uri = change["textDocument"]["uri"].as_str().unwrap();
+        let edits = change["edits"].as_array().unwrap();
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0]["newText"], "Measure");
+        assert_eq!(
+            change["textDocument"]["version"],
+            if uri == client.uri {
+                json!(1)
+            } else {
+                Value::Null
+            }
+        );
+    }
+    assert!(std::fs::read_to_string(library).unwrap().contains("Read("));
+    assert!(
+        std::fs::read_to_string(disk)
+            .unwrap()
+            .contains("Reader.Read(7)")
+    );
+    client.close();
+}
+
+fn caller_source(i: usize, calls: usize) -> String {
+    format!(
+        "using Example; i32 Use{i}() => {};",
+        vec!["Reader.Read(1)"; calls].join(" + ")
+    )
+}
+
+#[test]
+fn project_rename_handles_two_hundred_references_across_thirty_files() {
+    let project = Project::new("scale");
+    project.write(
+        "Reader.ys",
+        "namespace Example; public class Reader { public static i32 Read(i32 value) => value; }",
+    );
+    for i in 0..29 {
+        project.write(
+            &format!("Caller{i:02}.ys"),
+            &caller_source(i, if i == 28 { 4 } else { 7 }),
+        );
+    }
+    let source = caller_source(0, 7);
+    let caller = project.0.join("src/Caller00.ys");
+    let mut client = Client::at_path(true, &source, &caller);
+    let pos = u32::try_from(source.find("Read(").unwrap()).unwrap();
+    let response = client.rename(0, pos, "Measure");
+    let changes = response["result"]["documentChanges"]
+        .as_array()
+        .expect("project workspace edit");
+    assert_eq!(changes.len(), 30);
+    assert_eq!(
+        changes
+            .iter()
+            .map(|change| change["edits"].as_array().unwrap().len())
+            .sum::<usize>(),
+        201
+    );
+    assert!(
+        changes
+            .iter()
+            .flat_map(|change| change["edits"].as_array().unwrap())
+            .all(|edit| edit["newText"] == "Measure")
+    );
+    apply_test_edits(&mut client, changes);
+    let params = json!({"textDocument":{"uri":client.uri},"position":{"line":0,"character":pos},"context":{"includeDeclaration":true}});
+    let references = client.request("textDocument/references", params);
+    assert_eq!(references["result"].as_array().unwrap().len(), 201);
+    client.close();
+}
+
+fn apply_test_edits(client: &mut Client, changes: &[Value]) {
+    // All scale fixtures are single-line ASCII. Apply exactly the ranges
+    // produced on the wire, leaving the active editor unsaved.
+    for change in changes {
+        let uri = change["textDocument"]["uri"].as_str().unwrap();
+        let path = url::Url::parse(uri).unwrap().to_file_path().unwrap();
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        for edit in change["edits"].as_array().unwrap().iter().rev() {
+            let start = &edit["range"]["start"];
+            let end = &edit["range"]["end"];
+            assert_eq!(start["line"], 0);
+            assert_eq!(end["line"], 0);
+            let from = usize::try_from(start["character"].as_u64().unwrap()).unwrap();
+            let to = usize::try_from(end["character"].as_u64().unwrap()).unwrap();
+            assert_eq!(&text[from..to], "Read");
+            text.replace_range(from..to, edit["newText"].as_str().unwrap());
+        }
+        if uri == client.uri {
+            client.notify(
+                "textDocument/didChange",
+                json!({"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":text}]}),
+            );
+        } else {
+            std::fs::write(path, text).unwrap();
+        }
+    }
+}
+
+#[test]
+fn generated_reference_prevents_a_partial_project_edit() {
+    let project = Project::new("generated");
+    let source =
+        "namespace Example; public class Reader { public static i32 Read(i32 value) => value; }";
+    let library = project.write("Reader.ys", source);
+    let generated = project.0.join(yog_ids::project::GENERATED);
+    std::fs::create_dir_all(&generated).unwrap();
+    std::fs::write(
+        generated.join("Generated.ys"),
+        "using Example; i32 Generated() => Reader.Read(3);",
+    )
+    .unwrap();
+    let mut client = Client::at_path(true, source, &library);
+    let pos = u32::try_from(source.find("Read(").unwrap()).unwrap();
+    let response = client.rename(0, pos, "Measure");
+    assert_eq!(response["error"]["code"], -32803);
+    assert!(response.get("result").is_none());
     client.close();
 }

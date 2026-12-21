@@ -8,13 +8,13 @@ use super::{
     OpenSources, ScriptLocation, ScriptLocations, ScriptProject, mod_root, project_sources,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Identity {
-    source: usize,
-    span: Span,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Identity {
+    pub(super) source: usize,
+    pub(super) span: Span,
 }
 
-fn target_of(
+pub(super) fn target_of(
     source: usize,
     token: &SemanticToken,
     sources: &[(String, String)],
@@ -36,7 +36,7 @@ fn target_of(
     })
 }
 
-fn hit_at(tokens: &[SemanticToken], offset: usize) -> Option<&SemanticToken> {
+pub(super) fn hit_at(tokens: &[SemanticToken], offset: usize) -> Option<&SemanticToken> {
     tokens
         .iter()
         .find(|t| (t.span.start as usize..t.span.end as usize).contains(&offset))

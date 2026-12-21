@@ -10,7 +10,7 @@ The analyzer also exposes inferred local types for LSP inlay hints, using its ch
 
 `document_outline` exposes authored declarations, including macro declarations before expansion, with nested symbols and exact source ranges. It works without successful type checking.
 
-Standard LSP `textDocument/prepareRename` and `textDocument/rename` support authored local bindings in checked Yog Script. The analyzer rechecks the entire binding graph after the proposed edit, refusing captures, ambiguous expansions and invalid identifiers. Named callable parameters, members and Nanite patch operands are not yet refactorable.
+Standard LSP `textDocument/prepareRename` and `textDocument/rename` support authored local bindings in checked Yog Script. The analyzer rechecks the entire binding graph after the proposed edit, refusing captures, ambiguous expansions and invalid identifiers. The CLI also supports ordinary static methods and top-level functions across a complete checked mod snapshot; overloads, unsaved buffers and closed files retain exact declaration identities. Generated files are never edited. Named callable parameters, other members and Nanite patch operands are not yet refactorable.
 
 Requires Rust 1.100.0.
 

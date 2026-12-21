@@ -51,7 +51,7 @@ pub fn rename_local(
     new_name: &str,
     env: Env<'_>,
 ) -> Result<Vec<Span>, RenameError> {
-    let canonical = identifier(new_name).ok_or(RenameError::InvalidName)?;
+    let canonical = rename_identifier(new_name).ok_or(RenameError::InvalidName)?;
     let plan = prepare(name, source, offset, env).ok_or(RenameError::Unsupported)?;
     let mut rewritten = source.to_owned();
     for span in plan.spans.iter().rev() {
@@ -66,7 +66,9 @@ pub fn rename_local(
     Ok(plan.spans)
 }
 
-fn identifier(text: &str) -> Option<String> {
+/// The canonical spelling of one complete, non-discard identifier.
+#[must_use]
+pub fn rename_identifier(text: &str) -> Option<String> {
     let mut report = yog_analysis::Report::new("rename.ys", text);
     let tokens = crate::lexer::lex(text, &mut report);
     let [
@@ -114,7 +116,7 @@ fn prepare(name: &str, source: &str, offset: usize, env: Env<'_>) -> Option<Prep
     spans.dedup();
     if spans.windows(2).any(|pair| pair[0].end > pair[1].start)
         || overlaps_other(&symbols, id, &spans)
-        || !authored(name, source, &def.name, &spans)
+        || !authored_rename_spans(name, source, &def.name, &spans)
     {
         return None;
     }
@@ -149,7 +151,9 @@ fn overlaps_other(symbols: &Symbols, id: usize, spans: &[Span]) -> bool {
         .any(|(span, other)| other != id && spans.contains(&span))
 }
 
-fn authored(name: &str, source: &str, spelling: &str, spans: &[Span]) -> bool {
+/// Ensure every proposed edit names an exact authored identifier token.
+#[must_use]
+pub fn authored_rename_spans(name: &str, source: &str, spelling: &str, spans: &[Span]) -> bool {
     let mut report = yog_analysis::Report::new(name, source);
     let tokens = crate::lexer::lex(source, &mut report);
     spans
@@ -181,20 +185,21 @@ fn same_resolution(plan: &Prepared, changed: &Symbols, name: &str, width: usize)
             .all(|(id, (old, new))| {
                 old.kind == new.kind
                     && new.name == if id == plan.id { name } else { &old.name }
-                    && mapped_span(old.span, &plan.spans, width) == Some(new.span)
+                    && remap_rename_span(old.span, &plan.spans, width) == Some(new.span)
             })
         && previous
             .refs
             .iter()
             .zip(&changed.refs)
             .all(|((old, a), (new, b))| {
-                a == b && mapped_span(*old, &plan.spans, width) == Some(*new)
+                a == b && remap_rename_span(*old, &plan.spans, width) == Some(*new)
             })
 }
 
-/// Map both boundaries across the edits. A position strictly within a
+/// Map both boundaries across sorted, nonoverlapping edits. A position strictly within a
 /// replacement has no unambiguous counterpart.
-fn mapped_span(span: Span, edits: &[Span], width: usize) -> Option<Span> {
+#[must_use]
+pub fn remap_rename_span(span: Span, edits: &[Span], width: usize) -> Option<Span> {
     let map = |position: u32| {
         let mut mapped = position as usize;
         for edit in edits {

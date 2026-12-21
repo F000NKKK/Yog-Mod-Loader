@@ -4,8 +4,10 @@
 
 pub mod jvm;
 mod references;
+mod rename;
 mod targets;
 pub(crate) use references::{reference_counts, references};
+pub(crate) use rename::{ProjectEdit, prepare_project_rename, rename_project};
 pub use targets::validate_targets;
 
 use std::path::{Path, PathBuf};

@@ -1,0 +1,359 @@
+//! Project-wide renames operate on a complete, immutable source snapshot.
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+use yog_script_analyze::{
+    RenameError, SemanticKind, SemanticToken,
+    ast::{Decl, DeclKind, Modifier},
+    authored_rename_spans, remap_rename_span, rename_identifier,
+    token::Span,
+};
+
+use super::{
+    OpenSources, ScriptProject, mod_root,
+    references::{Identity, hit_at, target_of},
+};
+
+type Sources = Vec<(String, String)>;
+
+pub(crate) struct ProjectEdit {
+    pub(crate) path: PathBuf,
+    pub(crate) text: String,
+    pub(crate) spans: Vec<Span>,
+}
+
+struct Snapshot {
+    root: PathBuf,
+    sources: Sources,
+    selected: usize,
+}
+
+impl Snapshot {
+    fn read(path: &Path, text: &str, opened: &OpenSources<'_>) -> Option<Self> {
+        if path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+        {
+            return None;
+        }
+        let root = mod_root(path)?.to_path_buf();
+        let authored = root.join(super::SOURCES);
+        let generated = root.join(yog_ids::project::GENERATED);
+        let mut files = BTreeMap::new();
+        read_folder(&authored, &root, &mut files).ok()?;
+        match std::fs::symlink_metadata(&generated) {
+            Ok(_) => read_folder(&generated, &root, &mut files).ok()?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return None,
+        }
+        for (file, buffer) in opened {
+            if yog_ids::Format::of_path(file) == Some(yog_ids::Format::Script)
+                && mod_root(file) == Some(root.as_path())
+                && (file.starts_with(&authored) || file.starts_with(&generated))
+            {
+                if file
+                    .components()
+                    .any(|part| matches!(part, std::path::Component::ParentDir))
+                {
+                    return None;
+                }
+                files.insert(crate::shown_path(&root, file), (*buffer).to_owned());
+            }
+        }
+        if !path.starts_with(&authored)
+            || yog_ids::Format::of_path(path) != Some(yog_ids::Format::Script)
+        {
+            return None;
+        }
+        let current = crate::shown_path(&root, path);
+        files.insert(current.clone(), text.to_owned());
+        let sources: Sources = files.into_iter().collect();
+        let selected = sources.iter().position(|(name, _)| *name == current)?;
+        Some(Self {
+            root,
+            sources,
+            selected,
+        })
+    }
+}
+
+/// A refactor must not silently skip an unreadable source or follow a
+/// symlink outside the mod, unlike best-effort highlighting.
+fn read_folder(
+    folder: &Path,
+    root: &Path,
+    files: &mut BTreeMap<String, String>,
+) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(folder)?.file_type().is_symlink() {
+        return Err(std::io::Error::other("Symlink in refactoring scope"));
+    }
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let path = entry.path();
+        let ty = entry.file_type()?;
+        if ty.is_symlink() {
+            return Err(std::io::Error::other("Symlink in refactoring scope"));
+        }
+        if ty.is_dir() {
+            read_folder(&path, root, files)?;
+        } else if ty.is_file() && yog_ids::Format::of_path(&path) == Some(yog_ids::Format::Script) {
+            if mod_root(&path) != Some(root) {
+                return Err(std::io::Error::other("Nested mod in refactoring scope"));
+            }
+            files.insert(
+                crate::shown_path(root, &path),
+                std::fs::read_to_string(path)?,
+            );
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Edge {
+    span: Span,
+    kind: SemanticKind,
+    declaration: bool,
+    target: Option<Identity>,
+}
+
+fn graph(
+    root: &Path,
+    sources: &Sources,
+    project: &ScriptProject,
+) -> Option<Vec<Vec<SemanticToken>>> {
+    sources
+        .iter()
+        .map(|(name, text)| {
+            let path = root.join(name);
+            let (diagnostics, tokens) = project.highlight(path.to_str()?, name, text);
+            (!diagnostics.iter().any(yog_data::Diagnostic::is_error)).then_some(tokens)
+        })
+        .collect()
+}
+
+fn edges(source: usize, tokens: &[SemanticToken], sources: &Sources) -> Vec<Edge> {
+    tokens
+        .iter()
+        .map(|token| Edge {
+            span: token.span,
+            kind: token.kind,
+            declaration: token.is_declaration,
+            target: target_of(source, token, sources),
+        })
+        .collect()
+}
+
+fn eligible_method(decls: &[Decl], span: Span, static_container: bool) -> bool {
+    decls.iter().any(|decl| match &decl.kind {
+        DeclKind::Namespace {
+            body: Some(body), ..
+        } => eligible_method(body, span, false),
+        DeclKind::Type { body, .. } | DeclKind::Mod { body, .. } => {
+            eligible_method(body, span, true)
+        }
+        DeclKind::Method(method) => {
+            method.name.span == span
+                && method.body.is_some()
+                && method.explicit.is_none()
+                && (!static_container || decl.has(Modifier::Static))
+                && decl.attributes.is_empty()
+                && ![
+                    Modifier::Extern,
+                    Modifier::Partial,
+                    Modifier::Virtual,
+                    Modifier::Override,
+                    Modifier::Abstract,
+                    Modifier::New,
+                ]
+                .iter()
+                .any(|modifier| decl.has(*modifier))
+        }
+        _ => false,
+    })
+}
+
+fn candidate(
+    snapshot: &Snapshot,
+    project: &ScriptProject,
+    cursor: usize,
+) -> Option<(Span, Identity, String)> {
+    let (name, text) = &snapshot.sources[snapshot.selected];
+    let (diagnostics, tokens) = project.highlight(snapshot.root.join(name).to_str()?, name, text);
+    if diagnostics.iter().any(yog_data::Diagnostic::is_error) {
+        return None;
+    }
+    let hit = hit_at(&tokens, cursor)?;
+    if hit.kind != SemanticKind::Method {
+        return None;
+    }
+    let target = target_of(snapshot.selected, hit, &snapshot.sources).or_else(|| {
+        hit.is_declaration.then_some(Identity {
+            source: snapshot.selected,
+            span: hit.span,
+        })
+    })?;
+    if !eligible_method(&project.decls[target.source].1, target.span, false) {
+        return None;
+    }
+    let (target_name, target_text) = &snapshot.sources[target.source];
+    if !snapshot
+        .root
+        .join(target_name)
+        .starts_with(snapshot.root.join(super::SOURCES))
+    {
+        return None;
+    }
+    let spelling =
+        rename_identifier(target_text.get(target.span.start as usize..target.span.end as usize)?)?;
+    if !authored_rename_spans(name, text, &spelling, &[hit.span])
+        || !authored_rename_spans(target_name, target_text, &spelling, &[target.span])
+    {
+        return None;
+    }
+    Some((hit.span, target, spelling))
+}
+
+struct Plan {
+    snapshot: Snapshot,
+    graph: Vec<Vec<Edge>>,
+    edits: Vec<Vec<Span>>,
+}
+
+impl Plan {
+    fn prepare(path: &str, text: &str, cursor: usize, opened: &OpenSources<'_>) -> Option<Self> {
+        let snapshot = Snapshot::read(Path::new(path), text, opened)?;
+        let project = ScriptProject::from_sources(&snapshot.root, &snapshot.sources);
+        let (_, target, spelling) = candidate(&snapshot, &project, cursor)?;
+        let tokens = graph(&snapshot.root, &snapshot.sources, &project)?;
+        let graph: Vec<_> = tokens
+            .iter()
+            .enumerate()
+            .map(|(i, tokens)| edges(i, tokens, &snapshot.sources))
+            .collect();
+        let edits = edit_ranges(&snapshot, &graph, target, &spelling)?;
+        Some(Self {
+            snapshot,
+            graph,
+            edits,
+        })
+    }
+
+    fn rename(self, new_name: &str) -> Result<Vec<ProjectEdit>, RenameError> {
+        let mut changed = self.snapshot.sources.clone();
+        let mut result = Vec::new();
+        for ((name, text), spans) in changed.iter_mut().zip(&self.edits) {
+            if spans.is_empty() {
+                continue;
+            }
+            result.push(ProjectEdit {
+                path: self.snapshot.root.join(name),
+                text: text.clone(),
+                spans: spans.clone(),
+            });
+            for span in spans.iter().rev() {
+                text.replace_range(span.start as usize..span.end as usize, new_name);
+            }
+        }
+        let rebuilt = ScriptProject::from_sources(&self.snapshot.root, &changed);
+        let tokens =
+            graph(&self.snapshot.root, &changed, &rebuilt).ok_or(RenameError::ChangesResolution)?;
+        if !self.same_graph(&changed, &tokens, new_name.len()) {
+            return Err(RenameError::ChangesResolution);
+        }
+        Ok(result)
+    }
+
+    fn same_graph(&self, changed: &Sources, tokens: &[Vec<SemanticToken>], width: usize) -> bool {
+        self.graph.iter().enumerate().all(|(i, before)| {
+            let after = edges(i, &tokens[i], changed);
+            before.len() == after.len()
+                && before.iter().zip(after).all(|(old, new)| {
+                    let target = match old.target {
+                        Some(target) => {
+                            let Some(span) =
+                                remap_rename_span(target.span, &self.edits[target.source], width)
+                            else {
+                                return false;
+                            };
+                            Some(Identity {
+                                source: target.source,
+                                span,
+                            })
+                        }
+                        None => None,
+                    };
+                    remap_rename_span(old.span, &self.edits[i], width) == Some(new.span)
+                        && old.kind == new.kind
+                        && old.declaration == new.declaration
+                        && target == new.target
+                })
+        })
+    }
+}
+
+fn edit_ranges(
+    snapshot: &Snapshot,
+    graph: &[Vec<Edge>],
+    target: Identity,
+    spelling: &str,
+) -> Option<Vec<Vec<Span>>> {
+    graph
+        .iter()
+        .enumerate()
+        .map(|(i, edges)| {
+            let (name, text) = &snapshot.sources[i];
+            let mut spans: Vec<_> = edges
+                .iter()
+                .filter(|edge| {
+                    edge.target == Some(target)
+                        || (i == target.source && edge.declaration && edge.span == target.span)
+                })
+                .map(|edge| edge.span)
+                .collect();
+            spans.sort_by_key(|span| (span.start, span.end));
+            spans.dedup();
+            if spans.is_empty() {
+                return Some(spans);
+            }
+            if !snapshot
+                .root
+                .join(name)
+                .starts_with(snapshot.root.join(super::SOURCES))
+                || spans.windows(2).any(|pair| pair[0].end > pair[1].start)
+                || !authored_rename_spans(name, text, spelling, &spans)
+                || (i == target.source && !spans.contains(&target.span))
+            {
+                return None;
+            }
+            Some(spans)
+        })
+        .collect()
+}
+
+pub(crate) fn prepare_project_rename(
+    path: &str,
+    text: &str,
+    cursor: usize,
+    opened: &OpenSources<'_>,
+) -> Option<Span> {
+    let snapshot = Snapshot::read(Path::new(path), text, opened)?;
+    let project = ScriptProject::from_sources(&snapshot.root, &snapshot.sources);
+    Some(candidate(&snapshot, &project, cursor)?.0)
+}
+
+pub(crate) fn rename_project(
+    path: &str,
+    text: &str,
+    cursor: usize,
+    name: &str,
+    opened: &OpenSources<'_>,
+) -> Result<Vec<ProjectEdit>, RenameError> {
+    rename_identifier(name).ok_or(RenameError::InvalidName)?;
+    Plan::prepare(path, text, cursor, opened)
+        .ok_or(RenameError::Unsupported)?
+        .rename(name)
+}

@@ -54,7 +54,10 @@ pub use inlay::{
 };
 
 mod rename;
-pub use rename::{RenameError, prepare_local_rename, rename_local};
+pub use rename::{
+    RenameError, authored_rename_spans, prepare_local_rename, remap_rename_span, rename_identifier,
+    rename_local,
+};
 
 mod outline;
 pub use outline::{OutlineKind, OutlineSymbol, document_outline};

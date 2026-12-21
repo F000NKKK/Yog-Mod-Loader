@@ -10,7 +10,7 @@ yog 命令创建项目、检查及构建 Rust/YS 模组、生成资源并打包 
 
 标准 `textDocument/documentSymbol` 请求返回当前打开文档的声明树，包括源代码中编写的宏。未支持层级符号的客户端会收到带容器名称的扁平列表。
 
-标准 LSP `textDocument/prepareRename` 和 `textDocument/rename` 支持已检查的 Yog Script 源码中的局部绑定。分析器在建议修改后重新检查绑定图，拒绝名称捕获、不明确的宏展开和无效标识符。命名参数、类型成员及 Nanite 补丁操作数暂不支持重命名。
+标准 LSP `textDocument/prepareRename` 和 `textDocument/rename` 支持已检查的 Yog Script 源码中的局部绑定。分析器在建议修改后重新检查绑定图，拒绝名称捕获、不明确的宏展开和无效标识符。CLI 还支持在完整的已检查模组快照中重命名普通静态方法和顶层函数，精确保留重载、未保存缓冲区及已关闭文件中的声明身份。生成的文件不会被编辑。命名参数、其他类型成员及 Nanite 补丁操作数暂不支持重命名。
 
 要求 Rust 1.100.0。
 

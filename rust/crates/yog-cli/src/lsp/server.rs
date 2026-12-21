@@ -286,7 +286,7 @@ impl Session {
                 rename::edit(
                     &uri,
                     &doc.text,
-                    doc.version,
+                    |uri| self.documents.get(uri).map(|doc| doc.version),
                     position.position,
                     &request.new_name,
                     &opened,
