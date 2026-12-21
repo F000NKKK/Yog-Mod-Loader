@@ -1,9 +1,13 @@
 use std::io::{BufReader, Write};
 use std::process::{Command, Stdio};
 
-use lsp_types::{SemanticTokens, Url};
+use lsp_types::{SemanticTokens, Uri};
 use serde_json::{Value, json};
 use substrate_framing::{read_frame, write_frame};
+
+fn file_uri(path: impl AsRef<std::path::Path>) -> Option<Uri> {
+    url::Url::from_file_path(path).ok()?.as_str().parse().ok()
+}
 
 #[test]
 fn stdio_colors_unsaved_script_and_updates_exact_utf16_ranges() {
@@ -15,7 +19,7 @@ class Reader {
 }
 i32 Use() { string s = "💡"; return Reader.Read(3); }
 const i32 Limit = 42;"#;
-    let uri = Url::from_file_path(std::env::temp_dir().join("not-written # семантика.ys")).unwrap();
+    let uri = file_uri(std::env::temp_dir().join("not-written # семантика.ys")).unwrap();
     let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
         .arg("lsp")
         .stdin(Stdio::piped())
@@ -296,15 +300,15 @@ fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagn
         "namespace Example; public class Reader { public static i32 Old() => 0; }",
     )
     .unwrap();
-    let library = Url::from_file_path(&library_path).unwrap();
-    let caller = Url::from_file_path(dir.join("src/Caller.ys")).unwrap();
+    let library = file_uri(&library_path).unwrap();
+    let caller = file_uri(dir.join("src/Caller.ys")).unwrap();
     let disk_path = dir.join("src/Disk.ys");
     std::fs::write(
         &disk_path,
         "using Example; i32 Disk() => Reader.Read(7);\ni32 Stored() => Reader.Level;",
     )
     .unwrap();
-    let disk = Url::from_file_path(&disk_path).unwrap();
+    let disk = file_uri(&disk_path).unwrap();
     let source = "namespace Example; public class Reader {\n    /// First **overload**.\n    public static i32 Read(i32 value) => value;\n    /// Second overload.\n    public static i32 Read(i32 a, i32 b) => a+b;\n    /// Stored level.\n    public static i32 Level = 0;\n}";
     let call = "using Example; i32 Use() => Reader.Read(3);\ni32 Again() => Reader.Read(5);\ni32 Pair() => Reader.Read(3, 4);\ni32 Stored() => Reader.Level;";
     let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
@@ -709,7 +713,7 @@ fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagn
 
 #[test]
 fn stdio_inlay_hints_preserve_utf16_and_visible_range() {
-    let uri = Url::from_file_path(std::env::temp_dir().join("not-written-inlay.ys")).unwrap();
+    let uri = file_uri(std::env::temp_dir().join("not-written-inlay.ys")).unwrap();
     let text = "i32 Read(i32 count) => count;\ni32 Use() { string s = \"💡\"; let inferred = Read(3); return inferred; }";
     let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
         .arg("lsp")

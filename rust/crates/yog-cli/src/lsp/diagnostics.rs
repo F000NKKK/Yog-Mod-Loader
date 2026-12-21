@@ -1,17 +1,17 @@
 //! Diagnostics use the same source coordinates as the semantic analyzer.
 
 use lsp_types::{
-    Diagnostic, DiagnosticSeverity, NumberOrString, Position, PublishDiagnosticsParams, Range, Url,
+    Diagnostic, DiagnosticSeverity, NumberOrString, Position, PublishDiagnosticsParams, Range, Uri,
 };
 use yog_data::Severity;
 
 pub(super) fn analyze(
-    uri: &Url,
+    uri: &Uri,
     text: &str,
     version: i32,
     project: Option<&crate::script::ScriptProject>,
 ) -> Option<PublishDiagnosticsParams> {
-    let source = uri.to_file_path().ok()?;
+    let source = super::uri::file_path(uri)?;
     let problems = crate::script::diagnostic_text(source.to_str()?, text, project);
     let diagnostics = problems
         .into_iter()

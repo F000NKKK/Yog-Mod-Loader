@@ -1,16 +1,16 @@
 //! Standard LSP inlay hints; the typed analyzer owns their contents.
 
-use lsp_types::{InlayHint, InlayHintKind, InlayHintLabel, Range, Url};
+use lsp_types::{InlayHint, InlayHintKind, InlayHintLabel, Range, Uri};
 
 use super::document;
 
 pub(super) fn hints(
-    uri: &Url,
+    uri: &Uri,
     text: &str,
     visible: Range,
     opened: &crate::script::OpenSources<'_>,
 ) -> Option<Vec<InlayHint>> {
-    let path = uri.to_file_path().ok()?;
+    let path = super::uri::file_path(uri)?;
     let from = document::offset(text, visible.start)?;
     let to = document::offset(text, visible.end)?;
     if from > to {

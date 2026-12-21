@@ -1,19 +1,19 @@
 //! Translate analyzer parameter ranges to LSP's UTF-16 signature offsets.
 
 use lsp_types::{
-    ParameterInformation, ParameterLabel, Position, SignatureHelp, SignatureInformation, Url,
+    ParameterInformation, ParameterLabel, Position, SignatureHelp, SignatureInformation, Uri,
 };
 
 use super::document;
 
 pub(super) fn help(
-    uri: &Url,
+    uri: &Uri,
     text: &str,
     position: Position,
     offsets: bool,
     opened: &crate::script::OpenSources<'_>,
 ) -> Option<SignatureHelp> {
-    let path = uri.to_file_path().ok()?;
+    let path = super::uri::file_path(uri)?;
     let cursor = document::offset(text, position)?;
     let result = crate::script::signature_help(path.to_str()?, text, cursor, opened)?;
     let signatures = result

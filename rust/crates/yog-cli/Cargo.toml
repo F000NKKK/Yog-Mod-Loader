@@ -44,6 +44,7 @@ ureq = { workspace = true }
 yog-event = { workspace = true }
 serde_json = { workspace = true }
 lsp-types = "0.97.0"
+url = "2.5.9" # filesystem conversion for LSP Uri
 substrate-framing = { workspace = true }
 base64 = { workspace = true }
 # Image sources (`item:`, `sprite:`, ...) checked in .yui files.

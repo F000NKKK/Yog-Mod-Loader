@@ -6,7 +6,7 @@ use lsp_types::{
     CodeLensParams, CompletionParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, DocumentHighlightParams, GotoDefinitionParams, HoverParams,
     InlayHintParams, PublishDiagnosticsParams, ReferenceParams, SemanticTokensParams,
-    SignatureHelpParams, Url,
+    SignatureHelpParams, Uri,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -20,7 +20,7 @@ struct OpenDocument {
 }
 #[derive(Default)]
 struct Session {
-    documents: HashMap<Url, OpenDocument>,
+    documents: HashMap<Uri, OpenDocument>,
     initialized: bool,
     shutdown: bool,
     signature_label_offsets: bool,
@@ -35,14 +35,14 @@ impl Session {
         let mut sources: Vec<_> = self
             .documents
             .iter()
-            .filter_map(|(uri, doc)| Some((uri.to_file_path().ok()?, doc.text.as_str())))
+            .filter_map(|(uri, doc)| Some((super::uri::file_path(uri)?, doc.text.as_str())))
             .collect();
         sources.sort_by(|(a, _), (b, _)| a.cmp(b));
         sources
     }
 
-    fn diagnostics_for(&self, changed: &Url) -> Vec<PublishDiagnosticsParams> {
-        let path = changed.to_file_path().ok();
+    fn diagnostics_for(&self, changed: &Uri) -> Vec<PublishDiagnosticsParams> {
+        let path = super::uri::file_path(changed);
         let root = path.as_deref().and_then(crate::script::mod_root);
         let opened = self.opened_sources();
         let project = root.map(|root| crate::script::ScriptProject::with_opened(root, &opened));
@@ -52,8 +52,7 @@ impl Session {
             .filter(|(uri, _)| {
                 *uri == changed
                     || root.is_some_and(|root| {
-                        uri.to_file_path()
-                            .ok()
+                        super::uri::file_path(uri)
                             .as_deref()
                             .and_then(crate::script::mod_root)
                             == Some(root)
@@ -255,7 +254,7 @@ impl Session {
                 let request = decode::<SemanticTokensParams>(params)?;
                 let uri = request.text_document.uri;
                 let tokens = self.documents.get(&uri).and_then(|doc| {
-                    let path = uri.to_file_path().ok()?;
+                    let path = super::uri::file_path(&uri)?;
                     Some(semantic::tokens(path.to_str()?, &doc.text, &opened))
                 });
                 Ok(json!(tokens))
