@@ -26,6 +26,7 @@ pub(super) fn items(
             .enumerate()
             .map(|(index, name)| CompletionItem {
                 kind: Some(kind(name.kind)),
+                data: semantic_type(name.kind),
                 sort_text: Some(format!("{index:010}")),
                 text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(
                     range,
@@ -65,4 +66,18 @@ fn kind(kind: SemanticKind) -> CompletionItemKind {
         SemanticKind::Lifetime | SemanticKind::TypeParameter => CompletionItemKind::TYPE_PARAMETER,
         SemanticKind::Macro => CompletionItemKind::FUNCTION,
     }
+}
+
+/// LSP has no completion category for macros, attributes, or lifetimes.
+/// Supply the same explicit semantic role as the tokens in opaque item data;
+/// ordinary clients can continue to use the standard CompletionItemKind.
+fn semantic_type(kind: SemanticKind) -> Option<serde_json::Value> {
+    let role = match kind {
+        SemanticKind::Macro => "macro",
+        SemanticKind::Decorator => "decorator",
+        SemanticKind::Lifetime => "lifetime",
+        SemanticKind::TypeParameter => "typeParameter",
+        _ => return None,
+    };
+    Some(serde_json::json!({ "semanticTokenType": role }))
 }

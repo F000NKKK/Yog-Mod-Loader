@@ -945,7 +945,9 @@ i32 Bad() => missing!(1);
             .as_array()
             .unwrap()
             .iter()
-            .any(|item| item["label"] == "Square" && item["detail"] == "macro Square"),
+            .any(|item| item["label"] == "Square"
+                && item["detail"] == "macro Square"
+                && item["data"]["semanticTokenType"] == "macro"),
         "{completion}"
     );
     write_frame(
