@@ -508,6 +508,20 @@ fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagn
             }
         }
     }
+    // One CodeLens request contains zero and nonzero declaration counts,
+    // from disk and both unsaved buffers, excluding the declaration itself.
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":72,"method":"textDocument/codeLens","params":{"textDocument":{"uri":library}}})).unwrap();
+    let result = reply(&mut output);
+    assert_eq!(result["id"], 72);
+    let lenses = result["result"].as_array().unwrap();
+    for (line, count) in [(0, 6), (2, 3), (4, 1), (6, 2)] {
+        let lens = lenses
+            .iter()
+            .find(|l| l["range"]["start"]["line"] == line)
+            .unwrap();
+        assert_eq!(lens["command"]["command"], "substrate.findReferences");
+        assert_eq!(lens["command"]["arguments"], json!([count]), "{lens:?}");
+    }
     let signatures = ask(
         &mut input,
         &mut output,

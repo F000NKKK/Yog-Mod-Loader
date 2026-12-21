@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use lsp_types::{
-    DocumentHighlight, Hover, HoverContents, Location, MarkupContent, MarkupKind, Position, Range,
-    Url,
+    CodeLens, Command, DocumentHighlight, Hover, HoverContents, Location, MarkupContent,
+    MarkupKind, Position, Range, Url,
 };
 use yog_script_analyze::SemanticToken;
 
@@ -142,6 +142,30 @@ pub(super) fn highlights(
                 Some(DocumentHighlight {
                     range: range(text, name.span.start, name.span.end)?,
                     kind: None,
+                })
+            })
+            .collect(),
+    )
+}
+
+pub(super) fn code_lenses(
+    uri: &Url,
+    text: &str,
+    opened: &crate::script::OpenSources<'_>,
+) -> Option<Vec<CodeLens>> {
+    let path = uri.to_file_path().ok()?;
+    Some(
+        crate::script::reference_counts(path.to_str()?, text, opened)
+            .into_iter()
+            .filter_map(|(span, count)| {
+                Some(CodeLens {
+                    range: range(text, span.start, span.end)?,
+                    command: Some(Command {
+                        title: format!("References: {count}"),
+                        command: "substrate.findReferences".to_owned(),
+                        arguments: Some(vec![serde_json::json!(count)]),
+                    }),
+                    data: None,
                 })
             })
             .collect(),

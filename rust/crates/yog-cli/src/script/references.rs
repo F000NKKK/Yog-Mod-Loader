@@ -54,15 +54,7 @@ pub(crate) fn references(
     opened: &OpenSources<'_>,
 ) -> Vec<ScriptLocation> {
     if let Some(root) = mod_root(Path::new(path)) {
-        let relative = crate::shown_path(root, Path::new(path));
-        let mut sources = project_sources(root, opened);
-        let source = if let Some(index) = sources.iter().position(|(name, _)| *name == relative) {
-            sources[index].1 = text.to_owned();
-            index
-        } else {
-            sources.push((relative, text.to_owned()));
-            sources.len() - 1
-        };
+        let (sources, source) = project_snapshot(root, path, text, opened);
         let project = ScriptProject::from_sources(root, &sources);
         let mut locations = std::collections::HashMap::new();
         search(
@@ -98,6 +90,97 @@ pub(crate) fn references(
     }
 }
 
+fn project_snapshot(
+    root: &Path,
+    path: &str,
+    text: &str,
+    opened: &OpenSources<'_>,
+) -> (Vec<(String, String)>, usize) {
+    let relative = crate::shown_path(root, Path::new(path));
+    let mut sources = project_sources(root, opened);
+    let source = if let Some(index) = sources.iter().position(|(name, _)| *name == relative) {
+        sources[index].1 = text.to_owned();
+        index
+    } else {
+        sources.push((relative, text.to_owned()));
+        sources.len() - 1
+    };
+    (sources, source)
+}
+
+fn project_symbol(kind: SemanticKind) -> bool {
+    matches!(
+        kind,
+        SemanticKind::Method
+            | SemanticKind::Type
+            | SemanticKind::Enum
+            | SemanticKind::EnumVariant
+            | SemanticKind::Property
+    )
+}
+
+/// CodeLens counts every eligible declaration with a single project scan.
+/// Unlike repeatedly calling references per declaration, this is linear in
+/// the number of source checks. The declaration itself is excluded.
+pub(crate) fn reference_counts(
+    path: &str,
+    text: &str,
+    opened: &OpenSources<'_>,
+) -> Vec<(Span, usize)> {
+    if let Some(root) = mod_root(Path::new(path)) {
+        let (sources, source) = project_snapshot(root, path, text, opened);
+        let project = ScriptProject::from_sources(root, &sources);
+        count(&sources, source, |i| {
+            let path = root.join(&sources[i].0);
+            project
+                .highlight(&path.to_string_lossy(), &sources[i].0, &sources[i].1)
+                .1
+        })
+    } else {
+        let sources = vec![(path.to_owned(), text.to_owned())];
+        count(&sources, 0, |_| {
+            yog_script_analyze::semantic_tokens(path, text, Env::default())
+        })
+    }
+}
+
+fn count(
+    sources: &[(String, String)],
+    source: usize,
+    analyze: impl Fn(usize) -> Vec<SemanticToken>,
+) -> Vec<(Span, usize)> {
+    let current = analyze(source);
+    let mut counts: std::collections::BTreeMap<(u32, u32), usize> = current
+        .iter()
+        .filter(|t| t.is_declaration && project_symbol(t.kind))
+        .map(|t| ((t.span.start, t.span.end), 0))
+        .collect();
+    if counts.is_empty() {
+        return Vec::new();
+    }
+    for i in 0..sources.len() {
+        let elsewhere;
+        let tokens = if i == source {
+            &current
+        } else {
+            elsewhere = analyze(i);
+            &elsewhere
+        };
+        for token in tokens {
+            if let Some(target) = target_of(i, token, sources)
+                && target.source == source
+                && let Some(n) = counts.get_mut(&(target.span.start, target.span.end))
+            {
+                *n += 1;
+            }
+        }
+    }
+    counts
+        .into_iter()
+        .map(|((start, end), count)| (Span { start, end }, count))
+        .collect()
+}
+
 fn search(
     sources: &[(String, String)],
     source: usize,
@@ -119,14 +202,7 @@ fn search(
         return Vec::new();
     };
     // Only kinds with project-resolved identities may cross documents.
-    let project_wide = matches!(
-        hit.kind,
-        SemanticKind::Method
-            | SemanticKind::Type
-            | SemanticKind::Enum
-            | SemanticKind::EnumVariant
-            | SemanticKind::Property
-    );
+    let project_wide = project_symbol(hit.kind);
     let mut matches = Vec::new();
     if include_declaration {
         matches.push(target);

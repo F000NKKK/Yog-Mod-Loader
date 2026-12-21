@@ -476,3 +476,76 @@ fn inherited_members_and_local_shadowing_do_not_merge_identity() {
         Some(at(source.find("Level = 0").unwrap()).span)
     );
 }
+
+#[test]
+fn explicit_static_receivers_select_their_exact_generic_arity() {
+    let source = "namespace Example;\nclass Selector { public static i32 Read() => 0; }\nclass Selector<T> { public static i32 Read() => 1; }";
+    let sibling = declarations("Types.ys", source, Env::default());
+    let usage = "using Example;\ni32 Plain() => Selector.Read();\ni32 Generic() => Selector<i32>.Read();\ni32 Qualified() => Example.Selector<i32>.Read();\ni32 Broken() => Selector<i32, i32>.Read();";
+    let (diagnostics, tokens) = yog_script_analyze::check_with_semantics(
+        "Use.ys",
+        usage,
+        Env {
+            others: &[&sibling],
+            ..Env::default()
+        },
+    );
+    let target_at = |offset: usize| {
+        tokens
+            .iter()
+            .find(|t| t.span.start as usize == offset)
+            .and_then(|t| t.project_definition.as_ref())
+    };
+    let plain = source.find("Selector {").unwrap();
+    let generic = source.find("Selector<T>").unwrap();
+    for (marker, expected) in [
+        ("Selector.Read", plain),
+        ("Selector<i32>.Read", generic),
+        ("Example.Selector<i32>.Read", generic),
+    ] {
+        let at = usage.find(marker).unwrap()
+            + if marker.starts_with("Example.") {
+                "Example.".len()
+            } else {
+                0
+            };
+        assert_eq!(
+            target_at(at).unwrap().span.start as usize,
+            expected,
+            "{marker}"
+        );
+    }
+    let bad = usage.find("Selector<i32, i32>").unwrap();
+    assert!(target_at(bad).is_none());
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("2 type arguments")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn generic_only_enum_receiver_is_an_enum_not_a_class() {
+    let sibling = declarations(
+        "Types.ys",
+        "enum Choice<T> { Nothing, Some(T Value) }",
+        Env::default(),
+    );
+    let usage = "Choice<i32> Value() => Choice<i32>.Nothing;";
+    let tokens = semantic_tokens(
+        "Use.ys",
+        usage,
+        Env {
+            others: &[&sibling],
+            ..Env::default()
+        },
+    );
+    let receiver = usage.rfind("Choice").unwrap();
+    let token = tokens
+        .iter()
+        .find(|t| t.span.start as usize == receiver)
+        .unwrap();
+    assert_eq!(token.kind, SemanticKind::Enum);
+    assert!(token.project_definition.is_some());
+}

@@ -12,7 +12,14 @@ use yog_script_ids::units::{BLOCK_SUFFIX, SECOND_SUFFIXES, TICK_SUFFIX};
 
 impl Checker<'_, '_, '_> {
     pub(super) fn expr(&mut self, e: &Expr) -> Type {
+        self.checked_expr(e, true)
+    }
+
+    fn checked_expr(&mut self, e: &Expr, mark_static: bool) -> Type {
         let t = self.expr_kind(e);
+        if mark_static && self.types.collects_semantics() {
+            self.mark_static_type(&t, e);
+        }
         self.types.set(e, t.clone());
         t
     }
@@ -121,9 +128,6 @@ impl Checker<'_, '_, '_> {
             self.types.set_bounded(expr, bound);
         }
         let t = self.member(&on, &name.text, safe, name.span);
-        if matches!(on, Type::Namespace(_)) {
-            self.mark_static_type(&t, name.span, &name.text);
-        }
         // `a.B` known not null where a condition proved it.
         let path = super::nulls::path_of(expr).map(|p| super::nulls::member_path(&p, &name.text));
         if !safe && path.is_some_and(|p| self.is_narrowed(&p, 0)) {
@@ -150,7 +154,6 @@ impl Checker<'_, '_, '_> {
             return t;
         }
         let t = self.name(name, e.span);
-        self.mark_static_type(&t, e.span, name);
         self.member_read(name, &t, e.span);
         // A member by its name alone: known not null as a local is.
         if self.is_narrowed(name, 0) {
@@ -159,28 +162,35 @@ impl Checker<'_, '_, '_> {
         t
     }
 
-    fn mark_static_type(&mut self, ty: &Type, span: Span, spelling: &str) {
-        if self.types.collects_semantics()
-            && let Type::Static(name, args) = ty
+    /// Record the receiver only after its explicit type arguments are bound.
+    /// A bare receiver uses precisely the same arity as member lookup.
+    fn mark_static_type(&mut self, ty: &Type, expr: &Expr) {
+        let Type::Static(name, args) = ty else { return };
+        let (receiver, explicit) = match &expr.kind {
+            ExprKind::TypeArgs { expr, .. } => (&**expr, true),
+            _ => (expr, false),
+        };
+        let (span, spelling) = match &receiver.kind {
+            ExprKind::Ident(spelling) => (receiver.span, spelling.as_str()),
+            ExprKind::Member { name, .. } => (name.span, name.text.as_str()),
+            _ => return,
+        };
+        let selected = if explicit {
+            self.own.get(name, args.len()).map(|own| (args.len(), own))
+        } else {
+            self.own.named(name).map(|(key, own)| (key.arity, own))
+        };
+        let kind = if selected.is_some_and(|(_, own)| own.is_enum) {
+            crate::SemanticKind::Enum
+        } else {
+            crate::SemanticKind::Type
+        };
+        self.types.mark(span, kind, spelling);
+        if let Some((arity, _)) = selected
+            && let Some((target, origin)) = self.own.declaration(name, arity)
         {
-            let kind = if self
-                .own
-                .get(name, args.len())
-                .is_some_and(|own| own.is_enum)
-            {
-                crate::SemanticKind::Enum
-            } else {
-                crate::SemanticKind::Type
-            };
-            self.types.mark(span, kind, spelling);
-            // The bare name is visited before explicit generic arguments.
-            // Only a unique arity can be linked here without guessing.
-            if self.own.all().filter(|(key, _)| key.name == *name).count() == 1
-                && let Some((target, origin)) = self.own.declaration(name, args.len())
-            {
-                self.types
-                    .mark_symbol_definition(span, target, origin, kind);
-            }
+            self.types
+                .mark_symbol_definition(span, target, origin, kind);
         }
     }
 
@@ -508,8 +518,21 @@ impl Checker<'_, '_, '_> {
     /// generic method's name before its call is the call's (`calls.rs`).
     fn type_args_expr(&mut self, expr: &Expr, args: &[crate::ast::Type]) -> Type {
         let typed: Vec<Type> = args.iter().map(|t| self.type_of(t)).collect();
-        match self.expr(expr) {
-            Type::Static(name, _) => Type::Static(name, typed),
+        // The intermediate receiver is not a second symbol occurrence: its
+        // actual identity depends on these arguments. Its operands still
+        // collect their own semantics normally.
+        match self.checked_expr(expr, false) {
+            Type::Static(name, _) => {
+                if self.own.has(&name) && self.own.get(&name, typed.len()).is_none() {
+                    self.report.error(
+                        script_problem::UNKNOWN_TYPE,
+                        expr.span,
+                        format!("no type `{name}` with {} type arguments", typed.len()),
+                    );
+                    return Type::Unknown;
+                }
+                Type::Static(name, typed)
+            }
             other => other,
         }
     }

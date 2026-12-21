@@ -3,7 +3,7 @@
 use std::{collections::HashMap, io, path::PathBuf};
 
 use lsp_types::{
-    CompletionParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
+    CodeLensParams, CompletionParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, DocumentHighlightParams, GotoDefinitionParams, HoverParams,
     PublishDiagnosticsParams, ReferenceParams, SemanticTokensParams, SignatureHelpParams, Url,
 };
@@ -140,6 +140,7 @@ impl Session {
                 "definitionProvider": true,
                 "documentHighlightProvider": true,
                 "referencesProvider": true,
+                "codeLensProvider": {"resolveProvider": false},
                 "signatureHelpProvider": {"triggerCharacters":["(", ","], "retriggerCharacters":[")"]},
                 "completionProvider": {"triggerCharacters":["."],"completionItem":{"labelDetailsSupport":true}},
                 "semanticTokensProvider": {
@@ -198,6 +199,13 @@ impl Session {
                 let uri = request.text_document.uri;
                 Ok(json!(self.documents.get(&uri).and_then(|doc| {
                     document::definition(&uri, &doc.text, request.position, &opened)
+                })))
+            }
+            "textDocument/codeLens" => {
+                let request = decode::<CodeLensParams>(params)?;
+                let uri = request.text_document.uri;
+                Ok(json!(self.documents.get(&uri).and_then(|doc| {
+                    document::code_lenses(&uri, &doc.text, &opened)
                 })))
             }
             "textDocument/references" => {

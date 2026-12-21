@@ -5,7 +5,7 @@
 pub mod jvm;
 mod references;
 mod targets;
-pub(crate) use references::references;
+pub(crate) use references::{reference_counts, references};
 pub use targets::validate_targets;
 
 use std::path::{Path, PathBuf};
