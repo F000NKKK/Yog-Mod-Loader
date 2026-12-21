@@ -1,0 +1,379 @@
+//! Document structure from the compiler's declaration tree and authored macros.
+
+use crate::{
+    Env,
+    ast::{Decl, DeclKind, Modifier, Name},
+    macros::Symbols,
+    semantic::{method_signature, written_name},
+    token::Span,
+    versions,
+};
+
+/// Categories of declarations, independent of any editor protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutlineKind {
+    Namespace,
+    Module,
+    Class,
+    Struct,
+    Interface,
+    Enum,
+    EnumMember,
+    Function,
+    Method,
+    Constructor,
+    Field,
+    Property,
+    Constant,
+    Event,
+    Alias,
+    Macro,
+}
+
+/// A named declaration's source range and exact name, with nested declarations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlineSymbol {
+    pub name: String,
+    pub kind: OutlineKind,
+    pub span: Span,
+    pub selection: Span,
+    pub detail: Option<String>,
+    pub children: Vec<Self>,
+}
+
+/// The authored outline of one source, without making type checking a
+/// prerequisite. Macro names come from the compiler before expansion.
+#[must_use]
+pub fn document_outline(name: &str, source: &str) -> Vec<OutlineSymbol> {
+    let mut report = yog_analysis::Report::new(name, source);
+    let mut macros = Symbols::new();
+    let file = crate::read_with_macros(
+        name,
+        source,
+        (versions::newest(), Env::default()),
+        &mut report,
+        Some(&mut macros),
+    );
+    let mut symbols = declarations(source, &file.decls, false, source.len() as u32);
+    for authored in macros {
+        if let Some(span) = authored.declaration_span
+            && let Some(mut symbol) = named(
+                source,
+                &Name {
+                    text: authored.spelling,
+                    span: authored.token.span,
+                },
+                OutlineKind::Macro,
+                span,
+            )
+        {
+            symbol.detail = authored.token.signature;
+            insert(&mut symbols, symbol);
+        }
+    }
+    sort(&mut symbols);
+    symbols
+}
+
+fn declarations(source: &str, decls: &[Decl], member: bool, end: u32) -> Vec<OutlineSymbol> {
+    let mut symbols = Vec::new();
+    for (index, decl) in decls.iter().enumerate() {
+        if let DeclKind::Namespace { path, body: None } = &decl.kind {
+            // A file-scoped namespace owns the remaining declarations.
+            let span = Span {
+                start: decl.span.start,
+                end,
+            };
+            if let Some(mut symbol) = namespace(source, path, span) {
+                symbol.children = declarations(source, &decls[index + 1..], false, end);
+                symbols.push(symbol);
+                break;
+            }
+        }
+        if let Some(symbol) = declaration(source, decl, member) {
+            symbols.push(symbol);
+        }
+    }
+    symbols
+}
+
+fn declaration(source: &str, decl: &Decl, member: bool) -> Option<OutlineSymbol> {
+    let span = decl.span;
+    let (name, kind, body) = match &decl.kind {
+        DeclKind::Namespace {
+            path,
+            body: Some(body),
+        } => {
+            let mut symbol = namespace(source, path, span)?;
+            symbol.children = declarations(source, body, false, span.end);
+            return Some(symbol);
+        }
+        DeclKind::Mod { name, body } => (name, OutlineKind::Module, body.as_slice()),
+        DeclKind::Type {
+            word,
+            name,
+            value,
+            body,
+            ..
+        } => {
+            let kind = if word.text == crate::words::interface::WORD.text {
+                OutlineKind::Interface
+            } else if *value {
+                OutlineKind::Struct
+            } else {
+                OutlineKind::Class
+            };
+            (name, kind, body.as_slice())
+        }
+        DeclKind::Enum {
+            name,
+            variants,
+            body,
+            ..
+        } => {
+            let mut symbol = named(source, name, OutlineKind::Enum, span)?;
+            symbol.children = variants
+                .iter()
+                .filter_map(|variant| {
+                    named(source, &variant.name, OutlineKind::EnumMember, variant.span)
+                })
+                .collect();
+            symbol
+                .children
+                .extend(declarations(source, body, true, span.end));
+            return Some(symbol);
+        }
+        DeclKind::Content { name, body, .. } | DeclKind::Screen { name, body, .. } => {
+            (name, OutlineKind::Class, body.as_slice())
+        }
+        DeclKind::Component { name, body, .. } => (name, OutlineKind::Struct, body.as_slice()),
+        DeclKind::Method(method) => {
+            let kind = if member {
+                OutlineKind::Method
+            } else {
+                OutlineKind::Function
+            };
+            let mut symbol = named(source, &method.name, kind, span)?;
+            symbol.detail = method_signature(source, method.signature, method.name.span);
+            return Some(symbol);
+        }
+        DeclKind::Delegate(method) => {
+            let mut symbol = named(source, &method.name, OutlineKind::Alias, span)?;
+            symbol.detail = method_signature(source, method.signature, method.name.span);
+            return Some(symbol);
+        }
+        DeclKind::Command {
+            name,
+            name_span,
+            body,
+        } => {
+            let mut item = symbol(source, name.clone(), OutlineKind::Module, span, *name_span)?;
+            item.detail = Some(crate::words::command::WORD.text.to_owned());
+            item.children = declarations(source, body, true, span.end);
+            return Some(item);
+        }
+        DeclKind::Test {
+            name, name_span, ..
+        } => {
+            let mut item = symbol(
+                source,
+                name.clone(),
+                OutlineKind::Function,
+                span,
+                *name_span,
+            )?;
+            item.detail = Some(crate::words::test::WORD.text.to_owned());
+            return Some(item);
+        }
+        DeclKind::Indexer(indexer) => {
+            let name = Name {
+                text: crate::words::this::WORD.text.to_owned(),
+                span: indexer.name_span,
+            };
+            return named(source, &name, OutlineKind::Property, span);
+        }
+        DeclKind::Operator(operator) => {
+            let selection = operator.method.name.span;
+            let name = source.get(selection.start as usize..selection.end as usize)?;
+            return symbol(
+                source,
+                format!("{} {name}", crate::words::operator::WORD.text),
+                OutlineKind::Method,
+                span,
+                selection,
+            );
+        }
+        DeclKind::Extend { ty, body, .. } => {
+            let name = source.get(ty.span.start as usize..ty.span.end as usize)?;
+            let mut item = symbol(source, name.to_owned(), OutlineKind::Class, span, ty.span)?;
+            item.detail = Some(crate::words::extend::WORD.text.to_owned());
+            item.children = declarations(source, body, true, span.end);
+            return Some(item);
+        }
+        DeclKind::Patch(patch) => {
+            let selection = patch.target.span;
+            let name = source.get(selection.start as usize..selection.end as usize)?;
+            let mut item = symbol(source, name.to_owned(), OutlineKind::Class, span, selection)?;
+            item.detail = Some(crate::words::patch::WORD.text.to_owned());
+            item.children = patch
+                .items
+                .iter()
+                .filter_map(|member| match member {
+                    crate::ast::PatchItem::Add(decl) => declaration(source, decl, true),
+                    _ => None,
+                })
+                .collect();
+            return Some(item);
+        }
+        DeclKind::Ctor(ctor) => (&ctor.name, OutlineKind::Constructor, &[][..]),
+        DeclKind::Field(field) => {
+            let kind = if decl.has(Modifier::Const) {
+                OutlineKind::Constant
+            } else {
+                OutlineKind::Field
+            };
+            (&field.name, kind, &[][..])
+        }
+        DeclKind::Property { name, .. } => (name, OutlineKind::Property, &[][..]),
+        DeclKind::Prop(prop) => (&prop.name, OutlineKind::Property, &[][..]),
+        DeclKind::Event { name, .. } => (name, OutlineKind::Event, &[][..]),
+        DeclKind::Alias { name, .. } | DeclKind::Unit { name, .. } => {
+            (name, OutlineKind::Alias, &[][..])
+        }
+        DeclKind::System { name, .. } => (name, OutlineKind::Function, &[][..]),
+        _ => return None,
+    };
+    let mut symbol = named(source, name, kind, span)?;
+    symbol.children = declarations(source, body, true, span.end);
+    Some(symbol)
+}
+
+fn namespace(source: &str, path: &[Name], span: Span) -> Option<OutlineSymbol> {
+    if path
+        .iter()
+        .any(|name| !written_name(source, name.span, &name.text))
+    {
+        return None;
+    }
+    let selection = path.first()?.span.to(path.last()?.span);
+    let name = path
+        .iter()
+        .map(|name| name.text.as_str())
+        .collect::<Vec<_>>()
+        .join(".");
+    symbol(source, name, OutlineKind::Namespace, span, selection)
+}
+
+fn named(source: &str, name: &Name, kind: OutlineKind, span: Span) -> Option<OutlineSymbol> {
+    if !written_name(source, name.span, &name.text) {
+        return None;
+    }
+    symbol(source, name.text.clone(), kind, span, name.span)
+}
+
+fn symbol(
+    source: &str,
+    name: String,
+    kind: OutlineKind,
+    span: Span,
+    selection: Span,
+) -> Option<OutlineSymbol> {
+    if name.trim().is_empty()
+        || span.start > selection.start
+        || span.end < selection.end
+        || selection.start >= selection.end
+        || source.get(span.start as usize..span.end as usize).is_none()
+        || source
+            .get(selection.start as usize..selection.end as usize)
+            .is_none()
+    {
+        return None;
+    }
+    Some(OutlineSymbol {
+        name,
+        kind,
+        span,
+        selection,
+        detail: None,
+        children: Vec::new(),
+    })
+}
+
+fn insert(symbols: &mut Vec<OutlineSymbol>, symbol: OutlineSymbol) {
+    // Declarations removed by macro expansion still belong to their authored
+    // enclosing namespace/type; their source range identifies that parent.
+    if let Some(parent) = symbols
+        .iter_mut()
+        .find(|node| node.span.start < symbol.span.start && node.span.end >= symbol.span.end)
+    {
+        insert(&mut parent.children, symbol);
+    } else {
+        symbols.push(symbol);
+    }
+}
+
+fn sort(symbols: &mut Vec<OutlineSymbol>) {
+    symbols.sort_by_key(|symbol| (symbol.span.start, symbol.selection.start));
+    symbols.dedup_by_key(|symbol| (symbol.selection.start, symbol.selection.end));
+    for symbol in symbols {
+        symbol.children.retain(|child| {
+            child.span.start >= symbol.span.start && child.span.end <= symbol.span.end
+        });
+        sort(&mut symbol.children);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text_at(source: &str, span: Span) -> &str {
+        &source[span.start as usize..span.end as usize]
+    }
+
+    #[test]
+    fn native_declaration_ranges_cover_authored_names_and_bodies() {
+        let source = concat!(
+            "namespace Demo {\n",
+            "enum Mode { Idle, Ready(i32 Count) }\n",
+            "command \"ping\" { server void Go(Sender source) {} }\n",
+            "test \"works 💡\" {}\n",
+            "class Reader { i32 this[i32 idx] { get => idx; } }\n",
+            "}\n",
+        );
+        let outline = document_outline("demo.ys", source);
+        let children = &outline[0].children;
+        assert_eq!(
+            children
+                .iter()
+                .map(|symbol| symbol.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Mode", "ping", "works 💡", "Reader"]
+        );
+        let variant = &children[0].children[1];
+        assert_eq!(text_at(source, variant.span), "Ready(i32 Count)");
+        assert_eq!(text_at(source, variant.selection), "Ready");
+        assert_eq!(text_at(source, children[1].selection), "\"ping\"");
+        assert_eq!(children[1].children[0].name, "Go");
+        assert_eq!(text_at(source, children[2].selection), "\"works 💡\"");
+        assert_eq!(text_at(source, children[3].children[0].selection), "this");
+    }
+
+    #[test]
+    fn outline_omits_synthetic_expansion_names_and_retains_complete_declarations() {
+        let source =
+            "macro Make { () => { class Phantom {} }; }\nMake!()\nclass Real {}\nclass Broken {";
+        let symbols = document_outline("demo.ys", source);
+        assert_eq!(
+            symbols
+                .iter()
+                .map(|symbol| symbol.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Make", "Real"]
+        );
+        assert_eq!(
+            text_at(source, symbols[0].span),
+            "macro Make { () => { class Phantom {} }; }"
+        );
+    }
+}

@@ -17,6 +17,8 @@ pub struct Indexer {
     pub params: Vec<Param>,
     pub accessors: Vec<Accessor>,
     pub span: Span,
+    /// The authored `this` token.
+    pub name_span: Span,
     /// Its `get` and its `set` as methods, made once: what's checked and
     /// compiled is these (one tree, so what's found of it is found once).
     get: Option<Box<Method>>,
@@ -31,12 +33,19 @@ pub fn accessor_name(word: &str) -> String {
 impl Indexer {
     /// Indexer `ty this[params] { accessors }` (at `span`), its accessors
     /// made methods.
-    pub fn new(ty: Type, params: Vec<Param>, accessors: Vec<Accessor>, span: Span) -> Self {
+    pub fn new(
+        ty: Type,
+        params: Vec<Param>,
+        accessors: Vec<Accessor>,
+        span: Span,
+        name_span: Span,
+    ) -> Self {
         let mut ix = Indexer {
             ty,
             params,
             accessors,
             span,
+            name_span,
             get: None,
             set: None,
         };

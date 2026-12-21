@@ -9,7 +9,14 @@ use crate::{
     token::{Punct, Span, Tok, Token},
 };
 
-pub(crate) type Symbols = Vec<(String, SemanticToken)>;
+pub(crate) type Symbols = Vec<MacroSymbol>;
+
+#[derive(Debug)]
+pub(crate) struct MacroSymbol {
+    pub(crate) spelling: String,
+    pub(crate) token: SemanticToken,
+    pub(crate) declaration_span: Option<Span>,
+}
 
 fn add(
     symbols: &mut Symbols,
@@ -19,10 +26,11 @@ fn add(
     definition: Option<Span>,
     documentation: Option<String>,
     signature: Option<String>,
+    declaration_span: Option<Span>,
 ) {
-    symbols.push((
-        spelling.to_owned(),
-        SemanticToken {
+    symbols.push(MacroSymbol {
+        spelling: spelling.to_owned(),
+        token: SemanticToken {
             span,
             kind: SemanticKind::Macro,
             is_declaration: declaration,
@@ -31,7 +39,8 @@ fn add(
             documentation,
             signature,
         },
-    ));
+        declaration_span,
+    });
 }
 
 pub(super) fn declared(symbols: &mut Symbols, name: &str, declared: &Declared) {
@@ -43,6 +52,7 @@ pub(super) fn declared(symbols: &mut Symbols, name: &str, declared: &Declared) {
         None,
         declared.documentation.clone(),
         Some(format!("macro {name}")),
+        Some(declared.span),
     );
 }
 
@@ -55,6 +65,7 @@ pub(super) fn procedural(symbols: &mut Symbols, name: &str, span: Span) {
         None,
         None,
         Some(format!("{name}!")),
+        None,
     );
 }
 
@@ -80,6 +91,7 @@ pub(super) fn collect_calls(
                 Some(declared.name),
                 declared.documentation.clone(),
                 Some(format!("macro {name}")),
+                None,
             );
         } else if let Some(built) = builtin::named(name)
             && let (Some(bang), Some(open)) = (tokens.get(i + 1), tokens.get(i + 2))
@@ -96,6 +108,7 @@ pub(super) fn collect_calls(
                 None,
                 Some(built.doc.to_owned()),
                 Some(format!("{name}!")),
+                None,
             );
         }
     }

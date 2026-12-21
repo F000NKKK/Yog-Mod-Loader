@@ -179,10 +179,14 @@ pub enum DeclKind {
     },
     Command {
         name: String,
+        /// The authored name literal.
+        name_span: Span,
         body: Vec<Decl>,
     },
     Test {
         name: String,
+        /// The authored name literal.
+        name_span: Span,
         body: Block,
     },
     Patch(Patch),
@@ -275,6 +279,8 @@ pub struct Param {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Variant {
+    /// The complete written enum case, including its documentation.
+    pub span: Span,
     /// Its `///` lines.
     pub doc: Vec<String>,
     pub name: Name,

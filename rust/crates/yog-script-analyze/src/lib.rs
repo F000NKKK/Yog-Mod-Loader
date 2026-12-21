@@ -53,6 +53,9 @@ pub use inlay::{
     InferredTypeHint, InlayHints, ParameterNameHint, inferred_type_hints, inlay_hints,
 };
 
+mod outline;
+pub use outline::{OutlineKind, OutlineSymbol, document_outline};
+
 mod semantic;
 pub use semantic::{
     ProjectDefinition, SemanticKind, SemanticToken, check_with_semantics, method_signature,

@@ -4,6 +4,7 @@ mod completion;
 mod diagnostics;
 mod document;
 mod inlay;
+mod outline;
 mod semantic;
 mod server;
 mod signature;

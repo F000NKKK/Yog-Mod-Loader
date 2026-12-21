@@ -291,12 +291,15 @@ impl Parser<'_, '_, '_> {
 
     /// `this[Type name, …] { get; set; }`, after the indexer's type.
     fn indexer(&mut self, ty: Type) -> PResult<DeclKind> {
+        let name_span = self.span();
         self.need_word(&this::WORD)?;
         let start = ty.span;
         let params = self.index_params()?;
         let accessors = self.accessors()?;
         let span = start.to(self.prev());
-        Ok(DeclKind::Indexer(Indexer::new(ty, params, accessors, span)))
+        Ok(DeclKind::Indexer(Indexer::new(
+            ty, params, accessors, span, name_span,
+        )))
     }
 
     /// `{ get; set { … } }` and maybe `= value;`.

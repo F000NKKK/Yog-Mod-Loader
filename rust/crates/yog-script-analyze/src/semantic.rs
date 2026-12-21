@@ -168,8 +168,9 @@ pub fn check_with_semantics(
             token.signature = Some(signature.clone());
         }
     }
-    for (spelling, token) in checked.macro_symbols {
-        if written_name(source, token.span, &spelling) {
+    for symbol in checked.macro_symbols {
+        let token = symbol.token;
+        if written_name(source, token.span, &symbol.spelling) {
             // Expansion-generated identifiers do not replace the authored macro token.
             tokens.insert((token.span.start, token.span.end), token);
         }

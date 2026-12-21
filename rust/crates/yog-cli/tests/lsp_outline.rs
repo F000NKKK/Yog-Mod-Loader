@@ -1,0 +1,106 @@
+//! Document outline is based on the open buffer, not the file on disk.
+
+use std::{
+    io::BufReader,
+    process::{Command, Stdio},
+};
+
+use serde_json::{Value, json};
+use substrate_framing::{read_frame, write_frame};
+
+const SOURCE: &str = "namespace Example;\n/// Square.\nmacro Square { ($x:expr) => { $x * $x }; }\nenum Mode { Idle, Busy }\nclass Reader {\n    const i32 Limit = 42;\n    static i32 Read(i32 value) => Square!(value);\n}\ni32 Use() => Reader.Read(3);";
+
+#[test]
+fn stdio_outline_uses_nested_authored_symbols_and_refreshes() {
+    let (initial, changed) = outlines(true);
+    let namespace = &initial[0];
+    assert_eq!(namespace["name"], "Example");
+    assert_eq!(namespace["kind"], 3);
+    let children = namespace["children"].as_array().unwrap();
+    assert_eq!(
+        children
+            .iter()
+            .map(|s| s["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["Square", "Mode", "Reader", "Use"]
+    );
+    assert_eq!(
+        children[0]["selectionRange"],
+        json!({"start":{"line":2,"character":6},"end":{"line":2,"character":12}})
+    );
+    assert_eq!(children[1]["children"][1]["name"], "Busy");
+    assert_eq!(children[1]["children"][1]["kind"], 22);
+    assert_eq!(children[2]["children"][0]["kind"], 14);
+    assert_eq!(children[2]["children"][1]["name"], "Read");
+    assert_eq!(children[2]["children"][1]["kind"], 6);
+    assert_eq!(
+        children[2]["children"][1]["selectionRange"]["start"],
+        json!({"line":6,"character":15})
+    );
+    assert_eq!(children[2]["range"]["end"], json!({"line":7,"character":1}));
+    assert_eq!(changed[0]["children"][0]["name"], "Fresh");
+}
+
+#[test]
+fn clients_without_hierarchy_receive_flat_symbols() {
+    let (initial, _) = outlines(false);
+    let read = initial
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "Read")
+        .unwrap();
+    assert_eq!(read["containerName"], "Reader");
+    assert!(read["location"]["uri"].is_string());
+    assert_eq!(
+        read["location"]["range"]["start"],
+        json!({"line":6,"character":15})
+    );
+}
+
+fn outlines(hierarchy: bool) -> (Value, Value) {
+    let uri =
+        url::Url::from_file_path(std::env::temp_dir().join("not-written-outline.ys")).unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"textDocument":{"documentSymbol":{"hierarchicalDocumentSymbolSupport":hierarchy}}}}})).unwrap();
+    assert_eq!(
+        reply(&mut output)["result"]["capabilities"]["documentSymbolProvider"],
+        true
+    );
+    write_frame(&mut input,&json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri.as_str(),"languageId":"yog-script","version":1,"text":SOURCE}}})).unwrap();
+    let ask = |input: &mut _, output: &mut _, id: u32| {
+        write_frame(input,&json!({"jsonrpc":"2.0","id":id,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":uri.as_str()}}})).unwrap();
+        let response = reply(output);
+        assert_eq!(response["id"], id);
+        response["result"].clone()
+    };
+    let initial = ask(&mut input, &mut output, 2);
+    write_frame(&mut input,&json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri.as_str(),"version":2},"contentChanges":[{"text":"namespace Example;\nclass Fresh {}"}]}})).unwrap();
+    let changed = ask(&mut input, &mut output, 3);
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":4,"method":"shutdown"}),
+    )
+    .unwrap();
+    assert_eq!(reply(&mut output)["id"], 4);
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"exit"})).unwrap();
+    assert!(process.wait().unwrap().success());
+    (initial, changed)
+}
+
+fn reply(output: &mut impl std::io::BufRead) -> Value {
+    loop {
+        let message = read_frame(output).unwrap().unwrap();
+        if message.get("id").is_some() {
+            return message;
+        }
+        assert_eq!(message["method"], "textDocument/publishDiagnostics");
+    }
+}

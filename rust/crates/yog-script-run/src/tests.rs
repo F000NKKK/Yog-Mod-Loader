@@ -23,7 +23,7 @@ pub fn run_tests(program: &Program<'_>, decls: &[Decl]) -> Vec<TestRun> {
 fn collect(program: &Program<'_>, decls: &[Decl], out: &mut Vec<TestRun>) {
     for d in decls {
         match &d.kind {
-            DeclKind::Test { name, body } => out.push(TestRun {
+            DeclKind::Test { name, body, .. } => out.push(TestRun {
                 name: name.clone(),
                 outcome: Interp::new(program).run_block(body),
             }),

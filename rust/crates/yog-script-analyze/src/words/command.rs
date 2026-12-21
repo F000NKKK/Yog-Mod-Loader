@@ -19,6 +19,7 @@ fn starts(p: &Parser) -> bool {
 
 fn parse(p: &mut Parser) -> PResult<DeclKind> {
     p.bump();
+    let name_span = p.span();
     let name = p.plain_string("a command's name")?;
-    Ok(DeclKind::Command { name, body: p.body()? })
+    Ok(DeclKind::Command { name, name_span, body: p.body()? })
 }

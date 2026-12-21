@@ -4,15 +4,15 @@ use std::{collections::HashMap, io, path::PathBuf};
 
 use lsp_types::{
     CodeLensParams, CompletionParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DocumentHighlightParams, GotoDefinitionParams, HoverParams,
-    InlayHintParams, PublishDiagnosticsParams, ReferenceParams, SemanticTokensParams,
+    DidOpenTextDocumentParams, DocumentHighlightParams, DocumentSymbolParams, GotoDefinitionParams,
+    HoverParams, InlayHintParams, PublishDiagnosticsParams, ReferenceParams, SemanticTokensParams,
     SignatureHelpParams, Uri,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use substrate_framing::{read_frame, write_frame};
 
-use super::{completion, diagnostics, document, inlay, semantic, signature};
+use super::{completion, diagnostics, document, inlay, outline, semantic, signature};
 
 struct OpenDocument {
     text: String,
@@ -25,6 +25,7 @@ struct Session {
     shutdown: bool,
     signature_label_offsets: bool,
     completion_label_details: bool,
+    hierarchical_symbols: bool,
     semantic_refresh: bool,
     inlay_refresh: bool,
     code_lens_refresh: bool,
@@ -139,6 +140,12 @@ impl Session {
                 .pointer("/capabilities/textDocument/completion/completionItem/labelDetailsSupport")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            self.hierarchical_symbols = params
+                .pointer(
+                    "/capabilities/textDocument/documentSymbol/hierarchicalDocumentSymbolSupport",
+                )
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             self.semantic_refresh = params
                 .pointer("/capabilities/workspace/semanticTokens/refreshSupport")
                 .and_then(Value::as_bool)
@@ -156,6 +163,7 @@ impl Session {
                 "textDocumentSync": { "openClose": true, "change": 1 },
                 "hoverProvider": true,
                 "definitionProvider": true,
+                "documentSymbolProvider": true,
                 "documentHighlightProvider": true,
                 "referencesProvider": true,
                 "codeLensProvider": {"resolveProvider": false},
@@ -218,6 +226,13 @@ impl Session {
                 let uri = request.text_document.uri;
                 Ok(json!(self.documents.get(&uri).and_then(|doc| {
                     document::definition(&uri, &doc.text, request.position, &opened)
+                })))
+            }
+            "textDocument/documentSymbol" => {
+                let request = decode::<DocumentSymbolParams>(params)?;
+                let uri = request.text_document.uri;
+                Ok(json!(self.documents.get(&uri).and_then(|doc| {
+                    outline::symbols(&uri, &doc.text, self.hierarchical_symbols)
                 })))
             }
             "textDocument/inlayHint" => {

@@ -8,6 +8,8 @@ Yog Script (`.ys`) and Yog Nanite Script (`.yns`): the language a Yog mod is wri
 
 The analyzer also exposes inferred local types for LSP inlay hints, using its checked bindings rather than editor-side inference. It also exposes parameter names from resolved overloads and constructors in the same project-aware analysis pass.
 
+`document_outline` exposes authored declarations, including macro declarations before expansion, with nested symbols and exact source ranges. It works without successful type checking.
+
 Requires Rust 1.100.0.
 
 Internal loader/tooling component. For an ordinary Rust mod, use [yog-api](https://crates.io/crates/yog-api).

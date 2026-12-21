@@ -14,6 +14,7 @@ pub static WORD: Word = Word {
 
 fn parse(p: &mut Parser) -> PResult<DeclKind> {
     p.bump();
+    let name_span = p.span();
     let name = p.plain_string("a test's name")?;
-    Ok(DeclKind::Test { name, body: p.block()? })
+    Ok(DeclKind::Test { name, name_span, body: p.block()? })
 }

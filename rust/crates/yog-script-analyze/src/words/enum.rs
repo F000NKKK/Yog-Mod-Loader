@@ -38,6 +38,7 @@ fn parse(p: &mut Parser) -> PResult<DeclKind> {
 
 /// `Idle`, `Charging(i32 Rate)`, `Wood = 1`, its `///` lines before it.
 fn variant(p: &mut Parser) -> PResult<Variant> {
+    let start = p.span();
     let mut doc = Vec::new();
     while let Tok::Doc(line) = p.tok() {
         doc.push(line.clone());
@@ -46,5 +47,5 @@ fn variant(p: &mut Parser) -> PResult<Variant> {
     let name = p.name("a case")?;
     let fields = if p.at(Punct::LParen) { p.params()? } else { Vec::new() };
     let value = if p.eat(Punct::Eq) { Some(p.expr()?) } else { None };
-    Ok(Variant { doc, name, fields, value })
+    Ok(Variant { span: start.to(p.prev()), doc, name, fields, value })
 }

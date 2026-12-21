@@ -76,6 +76,7 @@ pub(crate) fn expand(
 struct Declared {
     rules: Macro,
     name: Span,
+    span: Span,
     documentation: Option<String>,
 }
 
@@ -120,6 +121,7 @@ fn take_macros(
             let declared = Declared {
                 rules: rules::read(inner, tokens[i].span, report),
                 name: tokens[i + 1].span,
+                span: tokens[start].span.to(tokens[end - 1].span),
                 documentation,
             };
             if let Some(symbols) = symbols.as_deref_mut() {
