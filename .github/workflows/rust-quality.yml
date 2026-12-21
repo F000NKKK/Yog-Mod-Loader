@@ -10,6 +10,15 @@ on:
       - "docs/releases/**"
       - "scripts/check-rust.sh"
       - ".github/workflows/rust-quality.yml"
+  pull_request:
+    branches: [master]
+    paths:
+      - "rust/**"
+      - "rust-toolchain.toml"
+      - "version.properties"
+      - "docs/releases/**"
+      - "scripts/check-rust.sh"
+      - ".github/workflows/rust-quality.yml"
   workflow_dispatch:
 
 # Superseded branch candidates must not occupy release verification runners.
