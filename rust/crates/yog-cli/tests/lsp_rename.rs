@@ -295,6 +295,8 @@ fn generated_reference_prevents_a_partial_project_edit() {
     .unwrap();
     let mut client = Client::at_path(true, source, &library);
     let pos = u32::try_from(source.find("Read(").unwrap()).unwrap();
+    let prepare = client.request("textDocument/prepareRename", client.at(0, pos));
+    assert!(prepare["result"].is_null(), "{prepare}");
     let response = client.rename(0, pos, "Measure");
     assert_eq!(response["error"]["code"], -32803);
     assert!(response.get("result").is_none());
@@ -336,5 +338,49 @@ fn project_parameter_rename_updates_named_call_labels_and_the_method_body() {
             .unwrap()
             .ends_with("/Other.ys")
     }));
+    client.close();
+}
+
+#[test]
+fn prepare_checks_unsaved_siblings_before_offering_project_rename() {
+    let project = Project::new("broken-sibling");
+    let source =
+        "namespace Example; public class Reader { public static i32 Read(i32 value) => value; }";
+    let library = project.write("Reader.ys", source);
+    let sibling = project.write(
+        "Sibling.ys",
+        "using Example; i32 Use() => Reader.Read(value: 3);",
+    );
+    let mut client = Client::at_path(true, source, &library);
+    let cursor = u32::try_from(source.find("value").unwrap()).unwrap();
+    let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+    assert_eq!(prepare["result"]["placeholder"], "value", "{prepare}");
+    let sibling_uri = url::Url::from_file_path(sibling).unwrap().to_string();
+    client.notify("textDocument/didOpen", json!({
+        "textDocument":{"uri":sibling_uri,"languageId":"yog-script","version":1,"text":"using Example; i32 Use() => Reader.Read(value: \"bad\");"}
+    }));
+    let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+    assert!(prepare["result"].is_null(), "{prepare}");
+    let rejected = client.rename(0, cursor, "amount");
+    assert_eq!(rejected["error"]["code"], -32803);
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument":{"uri":sibling_uri,"version":2},
+            "contentChanges":[{"text":"using Example; i32 Use() => Reader.Read(value: 4);"}]
+        }),
+    );
+    let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
+    assert_eq!(prepare["result"]["placeholder"], "value", "{prepare}");
+    let result = client.rename(0, cursor, "amount");
+    let changes = result["result"]["documentChanges"]
+        .as_array()
+        .expect("checked parameter edit");
+    assert_eq!(changes.len(), 2, "{result}");
+    assert!(
+        changes
+            .iter()
+            .any(|change| change["textDocument"] == json!({"uri":sibling_uri,"version":2}))
+    );
     client.close();
 }

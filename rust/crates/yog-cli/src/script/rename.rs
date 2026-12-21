@@ -234,10 +234,15 @@ struct Plan {
 }
 
 impl Plan {
-    fn prepare(path: &str, text: &str, cursor: usize, opened: &OpenSources<'_>) -> Option<Self> {
+    fn prepare(
+        path: &str,
+        text: &str,
+        cursor: usize,
+        opened: &OpenSources<'_>,
+    ) -> Option<(Self, Span)> {
         let snapshot = Snapshot::read(Path::new(path), text, opened)?;
         let project = ScriptProject::from_sources(&snapshot.root, &snapshot.sources);
-        let (_, target, spelling) = candidate(&snapshot, &project, cursor)?;
+        let (hit, target, spelling) = candidate(&snapshot, &project, cursor)?;
         let tokens = graph(&snapshot.root, &snapshot.sources, &project)?;
         let graph: Vec<_> = tokens
             .iter()
@@ -245,11 +250,14 @@ impl Plan {
             .map(|(i, tokens)| edges(i, tokens, &snapshot.sources))
             .collect();
         let edits = edit_ranges(&snapshot, &graph, target, &spelling)?;
-        Some(Self {
-            snapshot,
-            graph,
-            edits,
-        })
+        Some((
+            Self {
+                snapshot,
+                graph,
+                edits,
+            },
+            hit,
+        ))
     }
 
     fn rename(self, new_name: &str) -> Result<Vec<ProjectEdit>, RenameError> {
@@ -350,9 +358,7 @@ pub(crate) fn prepare_project_rename(
     cursor: usize,
     opened: &OpenSources<'_>,
 ) -> Option<Span> {
-    let snapshot = Snapshot::read(Path::new(path), text, opened)?;
-    let project = ScriptProject::from_sources(&snapshot.root, &snapshot.sources);
-    Some(candidate(&snapshot, &project, cursor)?.0)
+    Some(Plan::prepare(path, text, cursor, opened)?.1)
 }
 
 pub(crate) fn rename_project(
@@ -365,5 +371,6 @@ pub(crate) fn rename_project(
     rename_identifier(name).ok_or(RenameError::InvalidName)?;
     Plan::prepare(path, text, cursor, opened)
         .ok_or(RenameError::Unsupported)?
+        .0
         .rename(name)
 }
