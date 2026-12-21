@@ -795,3 +795,34 @@ fn generic_struct_rename_keeps_nested_arguments_intact() {
     );
     client.close();
 }
+
+#[test]
+fn macro_rename_updates_rule_calls_and_invocations_without_touching_strings() {
+    let source = "macro Square { ($x:expr) => { $x * $x }; }\nmacro Wrap { ($x:expr) => { Square!($x) }; }\ni32 A() => Square!(3);\ni32 B() => Wrap!(Square!(2));\nstring Literal() => \"Square!(3)\"; // Square!(3)";
+    let project = Project::new("macro");
+    let path = project.write("Main.ys", source);
+    project.write(
+        "Sibling.ys",
+        "macro Square { ($x:expr) => { $x }; } i32 Other() => Square!(1);",
+    );
+    let mut client = Client::at_path(true, source, &path);
+    let prepare = client.request("textDocument/prepareRename", client.at(2, 11));
+    assert_eq!(prepare["result"]["placeholder"], "Square", "{prepare}");
+    for forbidden in ["Wrap", "dbg"] {
+        let rejected = client.rename(2, 11, forbidden);
+        assert_eq!(rejected["error"]["code"], -32803);
+    }
+    let result = client.rename(2, 11, "Product");
+    let changes = result["result"]["documentChanges"]
+        .as_array()
+        .unwrap_or_else(|| panic!("macro edit: {result}"));
+    assert_eq!(changes.len(), 1);
+    let edits = changes[0]["edits"].as_array().unwrap();
+    assert_eq!(edits.len(), 4);
+    assert!(
+        edits
+            .iter()
+            .all(|edit| edit["range"]["start"]["line"].as_u64().unwrap() < 4)
+    );
+    client.close();
+}

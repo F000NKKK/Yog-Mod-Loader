@@ -227,3 +227,23 @@ fn named_arguments_in_declared_order_preserve_runtime_argument_order() {
         "i32 Pair(i32 left, i32 right) => left * 10 + right; i32 Use() => Pair(left: 3, right: 5);";
     assert_eq!(run(source, "Use", vec![]), Ok(int(35)));
 }
+
+#[test]
+fn nested_macro_rename_preserves_runtime_result() {
+    let source = "macro Square { ($x:expr) => { $x * $x }; } macro Wrap { ($x:expr) => { Square!($x) }; } i32 Use() => Wrap!(Square!(2));";
+    let at = source.find("Square").unwrap();
+    let spans = yog_script_analyze::rename_local(
+        "A.ys",
+        source,
+        at,
+        "Product",
+        yog_script_analyze::Env::default(),
+    )
+    .unwrap();
+    let mut renamed = source.to_owned();
+    for span in spans.iter().rev() {
+        renamed.replace_range(span.start as usize..span.end as usize, "Product");
+    }
+    assert_eq!(run(source, "Use", vec![]), Ok(int(16)));
+    assert_eq!(run(&renamed, "Use", vec![]), Ok(int(16)));
+}

@@ -19,7 +19,7 @@ const MACROS: &str = "macro Square {\n    ($x:expr) => { $x * $x };\n}\n\
 fn macros_expand_before_types() {
     // A fragment stays whole (`Square!(1 + 2)` is 9, a number), rules recurse.
     let ok = format!(
-        "{MACROS}i32 F() => Square!(1 + 2);\nvoid G() {{ let mut t = 1; let mut u = 2; Swap!(t, u); }}\n"
+        "{MACROS}i32 F() => Square!(1 + 2);\ni32 Recursive() => MaxOf!(1, 2, 3);\nvoid G() {{ let mut t = 1; let mut u = 2; Swap!(t, u); }}\n"
     );
     assert!(codes(&ok).is_empty(), "{:?}", codes(&ok));
     // What a macro writes is checked as code.

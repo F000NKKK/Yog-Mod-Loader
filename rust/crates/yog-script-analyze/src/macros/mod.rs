@@ -182,9 +182,12 @@ fn call_at<'m>(
     };
     let bang = tokens.get(i + 1)?;
     let open = tokens.get(i + 2)?;
+    // Transcribed rule-body tokens share the invocation span, so byte
+    // adjacency is meaningful only on authored tokens.
+    let adjacent = bang.span.start == tokens[i].span.end && open.span.start == bang.span.end;
+    let transcribed = tokens[i].span == bang.span && bang.span == open.span;
     let joined = bang.tok == Tok::Punct(Punct::Bang)
-        && bang.span.start == tokens[i].span.end
-        && open.span.start == bang.span.end
+        && (adjacent || transcribed)
         && closer(&open.tok).is_some();
     if joined { macros.get(name) } else { None }
 }

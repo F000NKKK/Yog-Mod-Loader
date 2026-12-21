@@ -36,7 +36,9 @@ struct Prepared {
 /// in other files), members and expansion-only declarations.
 #[must_use]
 pub fn prepare_local_rename(name: &str, source: &str, offset: usize, env: Env<'_>) -> Option<Span> {
-    Some(prepare(name, source, offset, env)?.hit)
+    prepare(name, source, offset, env)
+        .map(|plan| plan.hit)
+        .or_else(|| prepare_macro(name, source, offset, env).map(|plan| plan.hit))
 }
 
 /// The complete set of byte ranges to replace with `new_name`.
@@ -52,7 +54,9 @@ pub fn rename_local(
     env: Env<'_>,
 ) -> Result<Vec<Span>, RenameError> {
     let canonical = rename_identifier(new_name).ok_or(RenameError::InvalidName)?;
-    let plan = prepare(name, source, offset, env).ok_or(RenameError::Unsupported)?;
+    let Some(plan) = prepare(name, source, offset, env) else {
+        return rename_macro(name, source, offset, new_name, &canonical, env);
+    };
     let mut rewritten = source.to_owned();
     for span in plan.spans.iter().rev() {
         rewritten.replace_range(span.start as usize..span.end as usize, new_name);
@@ -64,6 +68,124 @@ pub fn rename_local(
         return Err(RenameError::ChangesResolution);
     }
     Ok(plan.spans)
+}
+
+struct MacroRename {
+    hit: Span,
+    spelling: String,
+    spans: Vec<Span>,
+}
+
+fn prepare_macro(name: &str, source: &str, offset: usize, env: Env<'_>) -> Option<MacroRename> {
+    if crate::is_nanites(name) || env.macros.is_some() || !source.is_char_boundary(offset) {
+        return None;
+    }
+    let checked = check_source(name, source, env, true);
+    if checked.problems.iter().any(yog_data::Diagnostic::is_error) {
+        return None;
+    }
+    let symbols = checked.macro_symbols;
+    let hit = symbols
+        .iter()
+        .find(|symbol| {
+            let span = symbol.token.span;
+            (span.start as usize..span.end as usize).contains(&offset)
+        })
+        .or_else(|| {
+            symbols
+                .iter()
+                .find(|symbol| symbol.token.span.end as usize == offset)
+        })?;
+    let target = if hit.token.is_declaration {
+        hit.token.span
+    } else {
+        hit.token.definition?
+    };
+    let spelling = hit.spelling.clone();
+    if symbols
+        .iter()
+        .filter(|symbol| symbol.token.is_declaration && symbol.spelling == spelling)
+        .count()
+        != 1
+    {
+        return None;
+    }
+    let mut spans: Vec<_> = symbols
+        .iter()
+        .filter(|symbol| {
+            symbol.spelling == spelling
+                && (symbol.token.span == target || symbol.token.definition == Some(target))
+        })
+        .map(|symbol| symbol.token.span)
+        .collect();
+    spans.sort_by_key(|span| (span.start, span.end));
+    spans.dedup();
+    let mut authored = authored_identifier_spans(name, source, &spelling);
+    authored.sort_by_key(|span| (span.start, span.end));
+    authored.dedup();
+    if spans != authored || !spans.contains(&hit.token.span) || !spans.contains(&target) {
+        return None;
+    }
+    Some(MacroRename {
+        hit: hit.token.span,
+        spelling,
+        spans,
+    })
+}
+
+fn rename_macro(
+    name: &str,
+    source: &str,
+    offset: usize,
+    new_name: &str,
+    canonical: &str,
+    env: Env<'_>,
+) -> Result<Vec<Span>, RenameError> {
+    let plan = prepare_macro(name, source, offset, env).ok_or(RenameError::Unsupported)?;
+    if canonical != plan.spelling
+        && (crate::macros::builtin::named(canonical).is_some()
+            || !authored_identifier_spans(name, source, canonical).is_empty())
+    {
+        return Err(RenameError::ChangesResolution);
+    }
+    let mut rewritten = source.to_owned();
+    for span in plan.spans.iter().rev() {
+        rewritten.replace_range(span.start as usize..span.end as usize, new_name);
+    }
+    let checked = check_source(name, &rewritten, env, true);
+    let before = expanded_shape(name, source, env).ok_or(RenameError::ChangesResolution)?;
+    if checked.problems.iter().any(yog_data::Diagnostic::is_error)
+        || Some(before) != expanded_shape(name, &rewritten, env)
+    {
+        return Err(RenameError::ChangesResolution);
+    }
+    Ok(plan.spans)
+}
+
+/// Compare the compiler's actual expansion, excluding source coordinates.
+/// Hygiene names, literals, token order and nested interpolations remain.
+fn expanded_shape(name: &str, source: &str, env: Env<'_>) -> Option<Vec<Token>> {
+    let mut report = yog_analysis::Report::new(name, source);
+    let mut tokens =
+        crate::source_tokens(name, source, (crate::versions::newest(), env), &mut report);
+    if report.out.iter().any(yog_data::Diagnostic::is_error) {
+        return None;
+    }
+    erase_spans(&mut tokens);
+    Some(tokens)
+}
+
+fn erase_spans(tokens: &mut [Token]) {
+    for token in tokens {
+        token.span = Span::new(0, 0);
+        if let Tok::Str(parts) = &mut token.tok {
+            for part in parts {
+                if let StrPart::Expr { tokens, .. } = part {
+                    erase_spans(tokens);
+                }
+            }
+        }
+    }
 }
 
 /// The canonical spelling of one complete, non-discard identifier.
