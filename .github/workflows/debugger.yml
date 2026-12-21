@@ -8,6 +8,7 @@ on:
     paths:
       - "rust/crates/yog-debugger/**"
       - "rust/crates/yog-symbols/**"
+      - "version.properties"
       - ".github/workflows/debugger.yml"
   workflow_dispatch:
 
