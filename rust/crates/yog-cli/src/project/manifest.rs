@@ -21,8 +21,8 @@ pub const EXPORT_DEPS_SECTION: &str = "[dependencies.exports]";
 pub const DEFAULT_EDITION: &str = "2024";
 /// License of a mod, and of its exports crate, when none is given.
 pub const DEFAULT_LICENSE: &str = "MIT OR Apache-2.0";
-/// `yog-api` version when crates.io can't be asked (offline, etc.).
-const FALLBACK_API_VERSION: &str = "0.98";
+/// Compatible `yog-api` minor when crates.io can't be asked (offline, etc.).
+const FALLBACK_API_VERSION: &str = "0.110.0";
 
 /// The current directory, if it's a mod project (has a `yog.toml`).
 pub fn project_root() -> Result<PathBuf, String> {
@@ -321,22 +321,18 @@ pub fn latest_yog_api_version() -> String {
         .args(["search", rust_crate::API, "--limit", "1"])
         .output()
     {
-        Ok(out) if out.status.success() => {
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .next()
-                .and_then(|l| {
-                    let mut parts = l.split_whitespace();
-                    parts.next(); // skip crate name (e.g. "yog-api")
-                    if parts.next() == Some("=") {
-                        // skip the "=" separator
-                        parts.next().map(|v| v.trim_matches('"').to_owned())
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or_else(|| FALLBACK_API_VERSION.into())
-        }
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .next()
+            .and_then(|l| {
+                let mut parts = l.split_whitespace();
+                if parts.next() == Some(rust_crate::API) && parts.next() == Some("=") {
+                    parts.next().map(|v| v.trim_matches('"').to_owned())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| FALLBACK_API_VERSION.into()),
         _ => FALLBACK_API_VERSION.into(),
     }
 }
@@ -344,6 +340,21 @@ pub fn latest_yog_api_version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offline_api_fallback_matches_workspace_release() {
+        let api_manifest =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../yog-api/Cargo.toml");
+        if let Ok(source) = std::fs::read_to_string(api_manifest) {
+            let version = source
+                .lines()
+                .find_map(|line| line.strip_prefix("version = \""))
+                .and_then(|line| line.strip_suffix('"'))
+                .expect("workspace yog-api version");
+            let (minor, _) = version.rsplit_once('.').expect("SDK version");
+            assert_eq!(FALLBACK_API_VERSION, format!("{minor}.0"));
+        }
+    }
 
     /// Yog-VLSI's manifest, as written — what the TOML reader that replaces
     /// this one must read the same.

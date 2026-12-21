@@ -21,7 +21,7 @@
 ![Windows](https://img.shields.io/badge/Windows-x86__64-success)
 ![macOS](https://img.shields.io/badge/macOS-x86__64%20%7C%20aarch64-success)
 
-🇺🇸 **English** | 🇷🇺 [Русский](README.ru.md)
+🇺🇸 **English** | 🇷🇺 [Русский](README.ru.md) | 🇨🇳 [简体中文](README.zh-CN.md)
 
 [Overview](#-overview) • [Features](#-key-features) • [Quick Start](#-quick-start) • [Examples](#-examples) • [CLI](#-the-yog-cli) • [Architecture](#-architecture) • [Building](#-building-the-loader) • [Docs](#-documentation)
 
@@ -272,8 +272,11 @@ has the Yog loader jar installed. The log confirms it:
 > [!NOTE]
 > The runtime loads a mod built against the **same ABI major** and a minor
 > **no newer than its own**: minors only add, so older mods keep loading;
-> a major bump means rebuilding. `yog build` picks the newest `yog-api` from
-> crates.io, which matches the newest published loader.
+> a major bump means rebuilding. With no explicit version, `yog build` looks
+> up `yog-api` on crates.io (or uses its bundled fallback offline). API crates
+> may be published before the matching loader. Pin the version in
+> `[dependencies]` as `yog_api = "0.110.0"` when using a compatible runtime;
+> check the installed loader's ABI before building a mod.
 
 ### The same mod in Yog Script
 
@@ -300,6 +303,11 @@ mod Glassy {
 `yog check` reports its errors with the same diagnostics the editor shows;
 `yog build` compiles it into `scripts/<mc>/<id>.jar` inside the `.yog`, one jar
 per game version, each for that version's Java.
+
+The manifest also validates a project-wide `[script] target = "jvm"` and
+file overrides in `[script.files]`. The Rust target is reserved, but this
+release rejects it rather than silently compiling for the JVM. Full native
+Script compilation and first-party mod parity are stable 0.7 acceptance work.
 
 ## 📚 Examples
 
@@ -497,7 +505,7 @@ flowchart TB
     ys["Yog Script mod<br/>scripts/&lt;mc&gt;/&lt;id&gt;.jar in the .yog"]
     rt["yog-runtime (native library)<br/>mod loader · bus · JNI bridge"]
     host["Java host: Fabric / NeoForge / Forge<br/>(java-api + java-common + per-version Mixins)"]
-    mc["Minecraft 1.20.1 / 1.21.1 / 26.2"]
+    mc["Minecraft 1.19.2 / 1.20.1 / 1.21.1 / 26.2"]
     mod -- "C ABI (yog-abi): the bus" --> rt
     rt -- "JNI" --> host
     ys -- "java-api: YogServices / YogEvents" --> host
@@ -522,7 +530,7 @@ Generic engine infrastructure comes from Substrate: locks, DAP framing and exter
 
 ### Crates
 
-All crates are in `rust/crates/` and published on crates.io. Mods depend on
+All crates are in [`rust/crates/`](rust/crates) and released through crates.io. Each crate has English, Russian and Simplified Chinese README documentation. Mods depend on
 `yog-api` (plus `yog-kit` for view-model screens). The other API crates are
 re-exported through it.
 
@@ -535,13 +543,13 @@ re-exported through it.
 | [`yog-book`](https://crates.io/crates/yog-book) | Guide books: format and renderer | MIT/Apache |
 | `yog-core`, `yog-event`, `yog-registry`, `yog-command`, `yog-network`, `yog-storage`, `yog-config`, `yog-logging`, `yog-dimensions`, `yog-inventory`, `yog-interop` | Domain crates behind `yog-api` | MIT/Apache |
 | `yog-body`, `yog-worldgen`, `yog-mirror`, `yog-media`, `yog-font`, `yog-graphics` | Bodies and morphs, declarative terrain, shared-memory mirrors, pictures and video, fonts, shared graphics primitives | MIT/Apache |
-| [`yog-data`](https://crates.io/crates/yog-data), `yog-data-derive` | Yog Data: the data model, text and binary forms and schemas of every Yog format | MIT/Apache |
+| [`yog-data`](https://crates.io/crates/yog-data) | Yog Data: the data model, text and binary forms and schemas of every Yog format | MIT/Apache |
 | `yog-ids`, `yog-formats`, `yog-sync` | Shared names (exported to Java and TS), the source formats' schemas, poison-proof locks | MIT/Apache |
 | [`yog-abi`](https://crates.io/crates/yog-abi) | The `#[repr(C)]` contract between mods and the runtime | MIT/Apache |
 | [`yog-cli`](https://crates.io/crates/yog-cli), `yog-home` | The `yog` command; `~/.yog` and the components Yog Installer put there | MIT/Apache |
-| `yog-script-analyze` | Yog Script's lexer, parser, type and borrow checker, macros, `System` library | MIT/Apache |
+| `yog-script-analyze`, `yog-script-ids` | Yog Script's lexer, parser, type and borrow checker, macros, `System` library | MIT/Apache |
 | `yog-script`, `yog-script-build`, `yog-script-run`, `yog-script-java` | The `yog-script` tool, the compiler, the interpreter, the Java backend | AGPL |
-| `yog-codegen`, `yog-codegen-{rust,java,typescript}`, `yog-analysis` | Toolkits for the generators and analyzers | MIT/Apache |
+| `yog-codegen`, `yog-codegen-{rust,java,typescript,ys}`, `yog-analysis` | Toolkits for the generators and analyzers | MIT/Apache |
 | [`yog-runtime`](https://crates.io/crates/yog-runtime) | The engine: JNI bridge, mod loader, the bus, control channel | AGPL |
 | `yog-hot-reload`, `yog-debugger`, `yog-symbols`, `yog-mappings` | Hot reload, DAP debugger, DWARF lookups, Minecraft's name mappings | AGPL |
 
@@ -588,6 +596,7 @@ with the runtime, so build mods that use new API against the same checkout
 | `.yblock` / `.yitem` content | [Yog-IDLE/docs/blocks-items.md](https://github.com/F000NKKK/Yog-IDLE/blob/master/docs/blocks-items.md) |
 | Design notes (yog-kit, nanites, …) | [docs/design/](docs/design/) |
 | Inventory design | [rust/crates/yog-inventory/DESIGN.md](rust/crates/yog-inventory/DESIGN.md) |
+| Publishing Rust crates | [Publishing guide](rust/PUBLISHING.md) |
 | Licensing | [LICENSING.md](LICENSING.md) |
 
 ## 🌐 The Yog Ecosystem
@@ -608,8 +617,7 @@ with the runtime, so build mods that use new API against the same checkout
 
 Yog is in **active development** and nothing is API-frozen. There is no
 backward compatibility between versions: old APIs and formats are removed,
-not deprecated. The core is complete and runs on all eleven loader/version
-pairs (1.19.2 the newest to arrive), and the API surface keeps growing.
+not deprecated. The host matrix contains eleven loader/version pairs. Stable 0.7 additionally requires full first-party mod migration and runtime parity; see [validation criteria](docs/design/stable-0.7-validation.md). A green crate release does not establish gameplay parity.
 
 ## 📄 License
 

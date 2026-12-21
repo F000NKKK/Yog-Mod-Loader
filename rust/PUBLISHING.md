@@ -1,5 +1,7 @@
 # Publishing Yog crates
 
+English | [Русский](PUBLISHING.ru.md) | [简体中文](PUBLISHING.zh-CN.md)
+
 Crates are published by the repository's `publish-crates.yml` workflow
 through crates.io Trusted Publishing. No permanent registry token is stored
 in GitHub Actions.
@@ -12,8 +14,8 @@ Use the repository-pinned Rust toolchain from the `rust/` directory:
 bash release.sh --all --minor --no-publish
 ```
 
-The script updates the versions, internal dependency requirements and lockfile,
-then checks the whole workspace, formatting and strict Clippy. Review and
+The script updates the versions, internal dependency requirements, README command examples, CLI offline API fallback and lockfile,
+then checks the whole workspace, formatting and strict Clippy. It never uploads crates or creates a commit/tag, even without `--no-publish`. The legacy direct `--publish-only` mode is rejected in favor of OIDC. Review and
 commit the changes on `master`, and wait for the required native CI checks
 on that commit. Do not bump versions again when resuming an interrupted publish.
 

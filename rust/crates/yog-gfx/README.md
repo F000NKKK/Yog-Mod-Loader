@@ -1,0 +1,67 @@
+# yog-gfx
+
+**English** | [Русский](README.ru.md) | [简体中文](README.zh-CN.md)
+
+[![crates.io](https://img.shields.io/crates/v/yog-gfx.svg)](https://crates.io/crates/yog-gfx) [![docs.rs](https://docs.rs/yog-gfx/badge.svg)](https://docs.rs/yog-gfx)
+
+Yog graphics — low-level GPU pipeline access for mods.
+
+Requires Rust 1.100.0.
+
+## Dependency
+
+```sh
+cargo add yog-gfx@0.39.0
+```
+
+Ordinary mods usually only need the [yog-api](https://crates.io/crates/yog-api) facade.
+
+## Example from the API documentation
+
+```ignore
+use yog_gfx::{GfxContext, gl::{Buffer, ShaderProgram, VertexArray}};
+
+struct MyRenderer {
+    vbo: Option<Buffer>,
+    vao: Option<VertexArray>,
+    prog: Option<ShaderProgram>,
+}
+
+impl MyRenderer {
+    fn ensure_init(&mut self, ctx: &GfxContext) {
+        if self.vbo.is_some() { return; }
+        let vbo = ctx.create_buffer();
+        vbo.upload(ctx, &MY_VERTICES, false);
+        let prog = ctx.create_shader(VERT_SRC, FRAG_SRC).unwrap();
+        let vao = ctx.create_vao();
+        vao.attrib(ctx, &vbo, yog_gfx::gl::Attrib { index: 0, components: 3, dtype: yog_gfx::core::DataType::F32, normalized: false, stride: 24, offset: 0 });
+        self.vbo = Some(vbo);
+        self.vao = Some(vao);
+        self.prog = Some(prog);
+    }
+
+    fn render(&mut self, ctx: &GfxContext) {
+        self.ensure_init(ctx);
+        let vao = self.vao.as_ref().unwrap();
+        let prog = self.prog.as_ref().unwrap();
+        prog.uniform_mat4(ctx, "uViewProj", &ctx.view_proj());
+        ctx.draw_arrays(vao, prog, yog_gfx::core::DrawMode::Triangles, 0, 3);
+    }
+}
+```
+
+## Source and verification
+
+From the repository’s rust/ directory:
+
+```sh
+cargo test --locked -p yog-gfx
+```
+
+Direct workspace dependencies: [`yog-abi`](../yog-abi/README.md), [`yog-data`](../yog-data/README.md), [`yog-graphics`](../yog-graphics/README.md), [`yog-ids`](../yog-ids/README.md), [`yog-sync`](../yog-sync/README.md).
+
+Documentation: [docs.rs](https://docs.rs/yog-gfx), [Yog](../../../README.md).
+
+## License
+
+**MIT OR Apache-2.0**. [LICENSING.md](../../../LICENSING.md).

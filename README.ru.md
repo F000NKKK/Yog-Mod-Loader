@@ -21,7 +21,7 @@
 ![Windows](https://img.shields.io/badge/Windows-x86__64-success)
 ![macOS](https://img.shields.io/badge/macOS-x86__64%20%7C%20aarch64-success)
 
-🇺🇸 [English](README.md) | 🇷🇺 **Русский**
+🇺🇸 [English](README.md) | 🇷🇺 **Русский** | 🇨🇳 [简体中文](README.zh-CN.md)
 
 [Обзор](#-обзор) • [Возможности](#-ключевые-возможности) • [Быстрый старт](#-быстрый-старт) • [Примеры](#-примеры) • [CLI](#-утилита-yog) • [Архитектура](#-архитектура) • [Сборка](#-сборка-загрузчика) • [Документация](#-документация)
 
@@ -276,8 +276,10 @@ yog_api::export_mod!(MyMod);
 > Runtime загружает мод, собранный с **той же мажорной версией ABI** и
 > минорной **не новее своей**: минорные версии только добавляют, поэтому старые
 > моды продолжают грузиться, а после смены мажорной версии их нужно
-> пересобрать. `yog build` берёт свежий `yog-api` с crates.io, и он совпадает
-> со свежим опубликованным загрузчиком.
+> пересобрать. Без закреплённой версии `yog build` ищет `yog-api` на crates.io,
+> а без сети использует встроенную версию. API может публиковаться раньше
+> загрузчика. Для совместимого runtime закрепите `yog_api = "0.110.0"`
+> в `[dependencies]` manifest и проверьте ABI установленного загрузчика.
 
 ### Тот же мод на Yog Script
 
@@ -304,6 +306,8 @@ mod Glassy {
 `yog check` показывает ошибки теми же диагностиками, что и редактор;
 `yog build` компилирует скрипт в `scripts/<mc>/<id>.jar` внутри `.yog` — по
 jar на каждую версию игры, каждый под её Java.
+
+В манифесте также проверяются цель проекта `[script] target = "jvm"` и переопределения файлов в `[script.files]`. Цель Rust зарезервирована, но эта версия явно отклоняет её, не подменяя JVM-компиляцией. Полноценная нативная компиляция Script и паритет модов остаются критериями стабильной 0.7.
 
 ## 📚 Примеры
 
@@ -501,7 +505,7 @@ flowchart TB
     ys["Мод на Yog Script<br/>scripts/&lt;mc&gt;/&lt;id&gt;.jar в .yog"]
     rt["yog-runtime (нативная библиотека)<br/>загрузка модов · шина · мост JNI"]
     host["Java-хост: Fabric / NeoForge / Forge<br/>(java-api + java-common + миксины под версию)"]
-    mc["Minecraft 1.20.1 / 1.21.1 / 26.2"]
+    mc["Minecraft 1.19.2 / 1.20.1 / 1.21.1 / 26.2"]
     mod -- "C ABI (yog-abi): шина" --> rt
     rt -- "JNI" --> host
     ys -- "java-api: YogServices / YogEvents" --> host
@@ -540,13 +544,13 @@ flowchart TB
 | [`yog-book`](https://crates.io/crates/yog-book) | Книги-руководства: формат и рендерер | MIT/Apache |
 | `yog-core`, `yog-event`, `yog-registry`, `yog-command`, `yog-network`, `yog-storage`, `yog-config`, `yog-logging`, `yog-dimensions`, `yog-inventory`, `yog-interop` | Предметные крейты за `yog-api` | MIT/Apache |
 | `yog-body`, `yog-worldgen`, `yog-mirror`, `yog-media`, `yog-font`, `yog-graphics` | Тела и морфы, декларативный рельеф, зеркала в общей памяти, картинки и видео, шрифты, общие графические примитивы | MIT/Apache |
-| [`yog-data`](https://crates.io/crates/yog-data), `yog-data-derive` | Yog Data: модель данных, текстовая и бинарная формы и схемы всех форматов Yog | MIT/Apache |
+| [`yog-data`](https://crates.io/crates/yog-data) | Yog Data: модель данных, текстовая и бинарная формы и схемы всех форматов Yog | MIT/Apache |
 | `yog-ids`, `yog-formats`, `yog-sync` | Общие имена (экспортируются в Java и TS), схемы исходных форматов, блокировки, переживающие панику | MIT/Apache |
 | [`yog-abi`](https://crates.io/crates/yog-abi) | `#[repr(C)]`-контракт между модами и runtime | MIT/Apache |
 | [`yog-cli`](https://crates.io/crates/yog-cli), `yog-home` | Команда `yog`; `~/.yog` и компоненты, поставленные Yog Installer | MIT/Apache |
-| `yog-script-analyze` | Лексер, парсер, проверка типов и заимствований, макросы, библиотека `System` для Yog Script | MIT/Apache |
+| `yog-script-analyze`, `yog-script-ids` | Лексер, парсер, проверка типов и заимствований, макросы, библиотека `System` для Yog Script | MIT/Apache |
 | `yog-script`, `yog-script-build`, `yog-script-run`, `yog-script-java` | Утилита `yog-script`, компилятор, интерпретатор, бэкенд Java | AGPL |
-| `yog-codegen`, `yog-codegen-{rust,java,typescript}`, `yog-analysis` | Инструментарий для генераторов и анализаторов | MIT/Apache |
+| `yog-codegen`, `yog-codegen-{rust,java,typescript,ys}`, `yog-analysis` | Инструментарий для генераторов и анализаторов | MIT/Apache |
 | [`yog-runtime`](https://crates.io/crates/yog-runtime) | Движок: мост JNI, загрузка модов, шина, управляющий канал | AGPL |
 | `yog-hot-reload`, `yog-debugger`, `yog-symbols`, `yog-mappings` | Горячая перезагрузка, DAP-отладчик, поиск по DWARF, маппинги имён Minecraft | AGPL |
 
@@ -593,6 +597,7 @@ ABI runtime, поэтому мод, использующий новый API, с�
 | Контент `.yblock` / `.yitem` | [Yog-IDLE/docs/blocks-items.md](https://github.com/F000NKKK/Yog-IDLE/blob/master/docs/blocks-items.md) |
 | Проектные заметки (yog-kit, наниты, …) | [docs/design/](docs/design/) |
 | Устройство инвентарей | [rust/crates/yog-inventory/DESIGN.md](rust/crates/yog-inventory/DESIGN.md) |
+| Выпуск крейтов | [Руководство](rust/PUBLISHING.ru.md) |
 | Лицензирование | [LICENSING.md](LICENSING.md) |
 
 Документация в Yog-IDLE и docs.rs написана на английском.
@@ -613,10 +618,7 @@ ABI runtime, поэтому мод, использующий новый API, с�
 
 ## 🚧 Статус
 
-Yog **активно разрабатывается**, и API пока не заморожен. Обратной
-совместимости между версиями нет: старые API и форматы удаляются сразу, без
-периода устаревания. Ядро готово и работает на всех одиннадцати парах «загрузчик +
-версия» (1.19.2 — самая новая из добавленных), а API продолжает расти.
+Yog активно развивается. Мажорные изменения ABI требуют пересборки. Матрица содержит одиннадцать сочетаний загрузчика и версии игры. Стабильная 0.7 дополнительно требует перевода собственных модов с полным сохранением поведения и нативных проверок: [критерии приёмки](docs/design/stable-0.7-validation.md). Зелёная сборка крейтов не является проверкой игрового паритета.
 
 ## 📄 Лицензия
 

@@ -1,0 +1,32 @@
+# yog-cli
+
+[English](README.md) | **Русский** | [简体中文](README.zh-CN.md)
+
+[![crates.io](https://img.shields.io/crates/v/yog-cli.svg)](https://crates.io/crates/yog-cli) [![docs.rs](https://docs.rs/yog-cli/badge.svg)](https://docs.rs/yog-cli)
+
+Команда yog создаёт проекты, проверяет и собирает Rust/YS-моды, генерирует ресурсы и упаковывает .yog. Библиотека внутри крейта предназначена для CLI, тестов и бенчей, не для стабильного стороннего API.
+
+Требуется Rust 1.100.0.
+
+## Установка
+
+```sh
+cargo install --locked yog-cli --version 0.58.0
+yog --help
+```
+
+## Проверки и исходники
+
+Из каталога rust/ репозитория:
+
+```sh
+cargo test --locked -p yog-cli
+```
+
+Прямые зависимости рабочего пространства: [`yog-abi`](../yog-abi/README.ru.md), [`yog-analysis`](../yog-analysis/README.ru.md), [`yog-body`](../yog-body/README.ru.md), [`yog-book`](../yog-book/README.ru.md), [`yog-codegen`](../yog-codegen/README.ru.md), [`yog-codegen-rust`](../yog-codegen-rust/README.ru.md), [`yog-codegen-ys`](../yog-codegen-ys/README.ru.md), [`yog-data`](../yog-data/README.ru.md), [`yog-event`](../yog-event/README.ru.md), [`yog-font`](../yog-font/README.ru.md), [`yog-formats`](../yog-formats/README.ru.md), [`yog-gfx`](../yog-gfx/README.ru.md), [`yog-graphics`](../yog-graphics/README.ru.md), [`yog-home`](../yog-home/README.ru.md), [`yog-hot-reload`](../yog-hot-reload/README.ru.md), [`yog-ids`](../yog-ids/README.ru.md), [`yog-logging`](../yog-logging/README.ru.md), [`yog-mappings`](../yog-mappings/README.ru.md), [`yog-media`](../yog-media/README.ru.md), [`yog-registry`](../yog-registry/README.ru.md), [`yog-script-analyze`](../yog-script-analyze/README.ru.md), [`yog-script-build`](../yog-script-build/README.ru.md), [`yog-sync`](../yog-sync/README.ru.md), [`yog-ui`](../yog-ui/README.ru.md), [`yog-worldgen`](../yog-worldgen/README.ru.md).
+
+Документация: [docs.rs](https://docs.rs/yog-cli), [Yog](../../../README.ru.md).
+
+## Лицензия
+
+**MIT OR Apache-2.0**. [LICENSING.md](../../../LICENSING.md).

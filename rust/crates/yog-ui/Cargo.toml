@@ -1,4 +1,6 @@
 [package]
+readme = "README.md"
+repository = { workspace = true }
 name = "yog-ui"
 version = "0.54.0"
 edition = { workspace = true }

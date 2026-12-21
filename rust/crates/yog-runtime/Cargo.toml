@@ -1,10 +1,12 @@
 [package]
+readme = "README.md"
+repository = { workspace = true }
 name = "yog-runtime"
 version = "0.116.0"
 edition = { workspace = true }
 rust-version = { workspace = true }
 license = { workspace = true }
-description = "Yog runtime — native library bridging the Fabric host to Rust mods via JNI."
+description = "Yog runtime — native library bridging the Fabric, Forge and NeoForge hosts to Rust mods via JNI."
 
 [lib]
 # cdylib produces libyog_runtime.so / .dylib / yog_runtime.dll, loaded by the

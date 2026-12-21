@@ -408,7 +408,7 @@ Styles are inlined at codegen. Explicit attributes override the style. `based_on
 
 ## 6. Resources: `.yres` (resx-like, typed)
 
-**Implemented separately; the authoritative spec is [`Yog-IDLE/docs/yres.md`](../../../Yog-IDLE/docs/yres.md).** This section only summarizes what yog-kit relies on.
+**Implemented separately; the authoritative spec is [`Yog-IDLE/docs/yres.md`](https://github.com/F000NKKK/Yog-IDLE/blob/master/docs/yres.md).** This section only summarizes what yog-kit relies on.
 
 **Files:** `resources/**/<Set>.yres` (neutral culture = `en_us`) plus culture variants `<Set>.<locale>.yres` (e.g. `Strings.ru_ru.yres`; texts only). `Set` is an identifier, unique in the mod, and becomes the accessor type name.
 

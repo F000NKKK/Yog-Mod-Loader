@@ -1,0 +1,33 @@
+# 发布 Yog crates
+
+[English](PUBLISHING.md) | [Русский](PUBLISHING.ru.md) | 简体中文
+
+GitHub Actions 的 publish-crates.yml 通过 crates.io Trusted Publishing 发布 crates，不存放永久 registry token。
+
+## 准备发布
+
+在 rust/ 目录使用固定的 Rust 1.100.0：
+
+```sh
+bash release.sh --all --minor --no-publish
+```
+
+脚本更新版本、内部依赖版本要求、README 命令示例、lockfile 及 CLI 的离线 yog-api 版本，然后执行 check、fmt 和严格 Clippy。脚本不会上传 crates，也不会创建 commit 或 tag，即使未指定 --no-publish。旧的 --publish-only 模式被拒绝。审查变更后提交到 master，等待对应 commit 的原生 CI 检查成功。恢复中断的发布时不要再次升级版本。
+
+## 发布
+
+在 **Publish Rust crates** workflow 中输入完整已审查 SHA 和空格分隔的显式 crate 列表。保持 publish 未勾选可进行 dry run。Workflow 先验证包产物，再请求临时凭证。
+
+自动化也可提交仅修改 rust/release-request.json 的 commit，其父 commit 为已审查的发布版本：
+
+```json
+{
+  "expected_sha": "<full parent commit SHA>",
+  "packages": ["yog-abi", "yog-core"],
+  "publish": true
+}
+```
+
+此为格式示例，而非发布计划。选择全部已变更 crates 及必要的 workspace 依赖。普通源码提交不会触发发布。
+
+Substrate 的共享发布器检查 sparse index 中的精确版本，遵守 registry 的 Retry-After 等待时间，恢复时跳过已发布版本，不会静默重试编译失败。成功后验证预期版本，并更新使用方的 registry 依赖和 lockfile。不要使用此前仅用于配置 Trusted Publishing 的一次性 token。

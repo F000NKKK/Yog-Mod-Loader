@@ -76,6 +76,7 @@ members = [
 [workspace.package]
 edition = "2024"
 rust-version = "1.100.0"
+repository = "https://github.com/F000NKKK/Yog-Mod-Loader"
 authors = ["F000NK, Yog Team, Voluntas Progressus"]
 # Default for the protected engine (runtime + host). The mod-author-facing
 # `yog-api` overrides this with a permissive license so the

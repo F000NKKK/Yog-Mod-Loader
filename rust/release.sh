@@ -1,19 +1,11 @@
 #!/usr/bin/env bash
-# release.sh — bump, publish, и обновить ссылки (корневой [workspace.dependencies] и Yog-IDLE).
-# Использование: ./release.sh <crate-name> --patch|--minor|--major [--dry-run] [--no-publish] [--no-cascade]
-#                ./release.sh <crate-name> --publish-only
-#                ./release.sh --all --minor|--major [--dry-run] [--no-publish]
-#
-# При --minor/--major все зависимые крейты воркспейса тоже бампятся (минор) и
-# публикуются следом в порядке зависимостей — иначе на crates.io остаются
-# версии, собранные против старого минора (в 0.x каждый минор несовместим),
-# и verify следующего крейта падает на «two different versions of crate».
-#
-# Примеры:
-#   ./release.sh yog-abi --minor          # каскад: abi → gfx → ui → ... → runtime
-#   ./release.sh yog-book --patch         # patch: только ссылки, каскада нет
-#   ./release.sh yog-api --publish-only   # только публикация текущей версии
-#   ./release.sh --all --minor            # все публикуемые крейты, каждый один раз
+# release.sh — prepare one or all crate versions and their dependency references.
+# Publication is exclusively the reviewed publish-crates.yml workflow (OIDC).
+# Usage: ./release.sh <crate-name> --patch|--minor|--major [--dry-run] [--no-cascade]
+#        ./release.sh --all --minor|--major [--dry-run]
+# --no-publish is accepted explicitly for the documented preparation command.
+# Minor/major changes cascade to dependent crates; patch bumps only references.
+# The resulting working-tree changes and lockfile must be reviewed before CI.
 
 set -euo pipefail
 
@@ -39,9 +31,9 @@ usage() {
     echo "  --minor          0.9.3 → 0.10.0 (обновит ссылки и каскадно сбампит зависимые крейты)"
     echo "  --major          0.9.3 → 1.0.0  (аналогично)"
     echo "  --dry-run        только показать, что изменится"
-    echo "  --no-publish     сбампить и обновить ссылки без публикации"
+    echo "  --no-publish     явно указать подготовку (публикация только через OIDC)"
     echo "  --no-cascade     не трогать зависимые крейты (как раньше)"
-    echo "  --publish-only   только опубликовать текущую версию крейта"
+    echo "  Публикация: GitHub Actions → Publish Rust crates (см. PUBLISHING.md)"
     echo "  --all            вместо одного крейта — все публикуемые крейты воркспейса"
     exit 1
 }
@@ -49,8 +41,6 @@ usage() {
 CRATE=""
 BUMP=""
 DRY_RUN=false
-NO_PUBLISH=false
-PUBLISH_ONLY=false
 CASCADE=true
 ALL=false
 
@@ -58,8 +48,8 @@ for arg in "$@"; do
     case "$arg" in
         --patch|--minor|--major) BUMP="$arg" ;;
         --dry-run)      DRY_RUN=true ;;
-        --no-publish)   NO_PUBLISH=true ;;
-        --publish-only) PUBLISH_ONLY=true ;;
+        --no-publish)   : ;;
+        --publish-only) die "Публикация перенесена в GitHub Actions Trusted Publishing; см. PUBLISHING.md" ;;
         --no-cascade)   CASCADE=false ;;
         --all)          ALL=true ;;
         --*) die "Неизвестный флаг: $arg"; ;;
@@ -72,12 +62,11 @@ done
 
 if $ALL; then
     [[ -n "$CRATE" ]] && die "--all не принимает имя крейта"
-    $PUBLISH_ONLY && die "--all не сочетается с --publish-only"
     [[ "$BUMP" == "--patch" ]] && die "--all бампит минор или мажор: изменились зависимости"
     CRATE="--all"
 fi
 [[ -z "$CRATE" ]] && { echo "Не указано имя крейта."; usage; }
-if ! $PUBLISH_ONLY && [[ -z "$BUMP" ]]; then
+if [[ -z "$BUMP" ]]; then
     echo "Не указан тип бампа."; usage
 fi
 # patch-бамп совместим — зависимые пересобирать не нужно
@@ -90,62 +79,6 @@ crate_version() {
 }
 
 $ALL || [[ -f "$(crate_toml "$CRATE")" ]] || die "Крейт не найден: $(crate_toml "$CRATE")"
-
-# ── Публикация с ретраями ─────────────────────────────────────────────────────
-# Без фиксированного ожидания индексации: cargo сам ждёт появления крейта в
-# индексе после аплоада, а если следующий publish всё же не резолвит только
-# что изданную зависимость — ретраим: 1 попытка + 3 ретрая раз в 5 сек.
-publish_with_retry() {
-    local crate="$1" ver="$2"
-    local attempt=0 max=4 out rc
-    while true; do
-        attempt=$((attempt + 1))
-        info "Публикую $crate v$ver на crates.io (попытка $attempt/$max)..."
-        set +e
-        out=$(cargo publish -p "$crate" 2>&1); rc=$?
-        set -e
-        if [[ $rc -eq 0 ]]; then
-            ok "Опубликовано: $crate v$ver"
-            return 0
-        fi
-        if echo "$out" | grep -qiE "already uploaded|already exists on crates.io"; then
-            warn "$crate v$ver уже на crates.io — пропускаю"
-            return 0
-        fi
-        if [[ $attempt -ge $max ]]; then
-            echo "$out" | tail -40
-            die "Публикация $crate v$ver не удалась после $max попыток"
-        fi
-        echo "$out" | tail -5
-        warn "Не удалось (rc=$rc) — ретрай через 5 сек..."
-        sleep 5
-    done
-}
-
-# ── --publish-only: публикуем как есть, без бампа ─────────────────────────────
-if $PUBLISH_ONLY; then
-    CURRENT="$(crate_version "$CRATE")"
-    echo ""
-    echo -e "${BOLD}Крейт:${RESET}   $CRATE"
-    echo -e "${BOLD}Версия:${RESET}  ${GREEN}$CURRENT${RESET} (без изменений)"
-    echo -e "${BOLD}Режим:${RESET}   --publish-only"
-    echo ""
-    info "cargo check -p $CRATE ..."
-    cargo check --offline -p "$CRATE" 2>&1 | tail -3
-    ok "check пройден"
-    echo ""
-    if $DRY_RUN; then
-        dryrun "cargo publish -p $CRATE"
-    elif $NO_PUBLISH; then
-        warn "--no-publish: пропускаю cargo publish"
-    else
-        publish_with_retry "$CRATE" "$CURRENT"
-    fi
-    echo ""
-    echo -e "${GREEN}${BOLD}Готово!${RESET} $CRATE v$CURRENT"
-    echo ""
-    exit 0
-fi
 
 # ── Ссылки на версию крейта ───────────────────────────────────────────────────
 # Версии внутренних крейтов живут в одном месте — корневом
@@ -230,6 +163,10 @@ for toml in glob.glob(os.path.join(ws, "crates", "*", "Cargo.toml")):
     ds = set(re.findall(r'^(yog-[a-z0-9_-]+) *=', text, re.M)) - {name}
     deps[name] = ds
     publishable[name] = not re.search(r'^publish *= *false', text, re.M)
+# The CLI embeds an SDK minor for offline builds, even though it does
+# not link yog-api. Treat that semantic dependency as a release edge.
+if "yog-cli" in deps and "yog-api" in deps:
+    deps["yog-cli"].add("yog-api")
 if root not in deps and root != "--all":
     sys.exit(f"crate {root} not found in workspace")
 # Транзитивные зависимые от root
@@ -274,7 +211,7 @@ echo ""
 echo -e "${BOLD}Крейт:${RESET}    $CRATE ($BUMP)"
 if [[ "$PLAN" != "$CRATE" ]]; then
     echo -e "${BOLD}Каскад:${RESET}   $PLAN"
-    echo -e "          (зависимые бампятся минором и публикуются следом)"
+    echo -e "          (зависимые бампятся минором; порядок готов для OIDC)"
 fi
 echo ""
 
@@ -288,6 +225,14 @@ for c in $PLAN; do
     fi
 done
 
+# Keep documentation examples and the offline API fallback aligned with the manifests.
+if $DRY_RUN; then
+    dryrun "python3 scripts/sync-release-docs.py"
+else
+    python3 scripts/sync-release-docs.py
+    python3 scripts/sync-release-docs.py --check
+fi
+
 # ── Шаг 2: один общий check по воркспейсу ────────────────────────────────────
 echo ""
 info "cargo check, fmt и Clippy всех крейтов ..."
@@ -300,32 +245,15 @@ else
     ok "check, fmt и Clippy пройдены"
 fi
 
-# ── Шаг 3: коммит бампов ──────────────────────────────────────────────────────
-# cargo publish не берёт незакоммиченное: версии и ссылки уходят коммитом.
-if ! $DRY_RUN && ! $NO_PUBLISH; then
-    git -C "$WS" add Cargo.toml Cargo.lock crates/*/Cargo.toml
-    git -C "$WS" commit -q -m "chore(release): $(for c in $PLAN; do printf '%s %s, ' "$c" "${NEW_VERSIONS[$c]}"; done | sed 's/, $//')"
-    ok "бампы закоммичены"
-fi
-
-# ── Шаг 4: публикация цепочки ─────────────────────────────────────────────────
-echo ""
-if $NO_PUBLISH; then
-    warn "--no-publish: пропускаю cargo publish"
-elif $DRY_RUN; then
-    for c in $PLAN; do dryrun "cargo publish -p $c   # v${NEW_VERSIONS[$c]}"; done
-else
-    for c in $PLAN; do
-        publish_with_retry "$c" "${NEW_VERSIONS[$c]}"
-    done
-fi
+# The script does not create commits, tags, or upload crates. Review the
+# working tree, commit it, and wait for CI before requesting OIDC publication.
 
 # ── Итог ──────────────────────────────────────────────────────────────────────
 echo ""
 if $DRY_RUN; then
     echo -e "${YELLOW}[dry-run]${RESET} Ничего не изменено. Убери --dry-run для реального запуска."
 else
-    echo -e "${GREEN}${BOLD}Готово!${RESET}"
+    echo -e "${GREEN}${BOLD}Версии подготовлены. Публикация только после CI: см. PUBLISHING.md.${RESET}"
     for c in $PLAN; do
         echo -e "  $c → ${NEW_VERSIONS[$c]}  https://crates.io/crates/$c/${NEW_VERSIONS[$c]}"
     done

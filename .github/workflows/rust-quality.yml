@@ -32,6 +32,9 @@ jobs:
       - name: Windows host toolchain (GNU)
         if: runner.os == 'Windows'
         run: rustup set default-host x86_64-pc-windows-gnu
+      - name: README versions and offline API fallback
+        if: matrix.os == 'ubuntu-24.04'
+        run: python3 scripts/sync-release-docs.py --check
       - name: Exact toolchain and every crate
         run: |
           set -euo pipefail

@@ -1,0 +1,27 @@
+# yog-script-build
+
+**English** | [Русский](README.ru.md) | [简体中文](README.zh-CN.md)
+
+[![crates.io](https://img.shields.io/crates/v/yog-script-build.svg)](https://crates.io/crates/yog-script-build) [![docs.rs](https://docs.rs/yog-script-build/badge.svg)](https://docs.rs/yog-script-build)
+
+Yog Script's compiler: a source checked (`check_source` — read, its names resolved, its types checked; with the generator, compiled). A `.ys` reaches Yog only; a `.yns` reaches the game too, and is checked on every version it targets against that version's class index (`index`, built from the game's jars, read with `classfile`). It knows sources, not projects: the Yog CLI hands it a mod's, the `yog-script` tool any.
+
+Requires Rust 1.100.0.
+
+Internal loader/tooling component. For an ordinary Rust mod, use [yog-api](https://crates.io/crates/yog-api).
+
+## Source and verification
+
+From the repository’s rust/ directory:
+
+```sh
+cargo test --locked -p yog-script-build
+```
+
+Direct workspace dependencies: [`yog-data`](../yog-data/README.md), [`yog-home`](../yog-home/README.md), [`yog-ids`](../yog-ids/README.md), [`yog-mappings`](../yog-mappings/README.md), [`yog-script-analyze`](../yog-script-analyze/README.md), [`yog-script-ids`](../yog-script-ids/README.md), [`yog-script-java`](../yog-script-java/README.md), [`yog-script-run`](../yog-script-run/README.md).
+
+Documentation: [docs.rs](https://docs.rs/yog-script-build), [Yog](../../../README.md), [design/ys.md](../../../docs/design/ys.md).
+
+## License
+
+**AGPL-3.0-only**. [LICENSING.md](../../../LICENSING.md).

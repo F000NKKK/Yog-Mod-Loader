@@ -92,6 +92,7 @@ jobs:
       - name: Validate explicit package selection
         run: |
           set -euo pipefail
+          python3 scripts/sync-release-docs.py --check
           if [[ ! -f Cargo.lock ]]; then cargo generate-lockfile; fi
           cargo metadata --locked --no-deps --format-version 1 > "$RUNNER_TEMP/crates-metadata.json"
           python3 - <<'PY'

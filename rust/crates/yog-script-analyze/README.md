@@ -1,0 +1,27 @@
+# yog-script-analyze
+
+**English** | [Русский](README.ru.md) | [简体中文](README.zh-CN.md)
+
+[![crates.io](https://img.shields.io/crates/v/yog-script-analyze.svg)](https://crates.io/crates/yog-script-analyze) [![docs.rs](https://docs.rs/yog-script-analyze/badge.svg)](https://docs.rs/yog-script-analyze)
+
+Yog Script (`.ys`) and Yog Nanite Script (`.yns`): the language a Yog mod is written in (`docs/design/ys.md`, `docs/design/ys-grammar.md`). This crate reads a source into its syntax tree, resolves its names and says what's wrong with it, as Diagnostics placed in the source.
+
+Requires Rust 1.100.0.
+
+Internal loader/tooling component. For an ordinary Rust mod, use [yog-api](https://crates.io/crates/yog-api).
+
+## Source and verification
+
+From the repository’s rust/ directory:
+
+```sh
+cargo test --locked -p yog-script-analyze
+```
+
+Direct workspace dependencies: [`yog-analysis`](../yog-analysis/README.md), [`yog-codegen`](../yog-codegen/README.md), [`yog-data`](../yog-data/README.md), [`yog-event`](../yog-event/README.md), [`yog-home`](../yog-home/README.md), [`yog-ids`](../yog-ids/README.md), [`yog-script-ids`](../yog-script-ids/README.md), [`yog-sync`](../yog-sync/README.md).
+
+Documentation: [docs.rs](https://docs.rs/yog-script-analyze), [Yog](../../../README.md), [design/ys.md](../../../docs/design/ys.md).
+
+## License
+
+**MIT OR Apache-2.0**. [LICENSING.md](../../../LICENSING.md).
