@@ -90,6 +90,50 @@ pub fn type_implementations(
         .collect()
 }
 
+/// Revalidate an authored virtual/interface contract before project-wide rename.
+/// Unlike implementation navigation, ambiguity or missing family members fail closed.
+#[must_use]
+pub fn method_rename_family(
+    name: &str,
+    text: &str,
+    offset: usize,
+    env: Env<'_>,
+) -> Option<Vec<TypeDefinition>> {
+    let checked = crate::check_source_for(
+        name, text, env, true, Some(crate::Navigation::MethodFamily(offset)),
+    );
+    if checked.problems.iter().any(yog_data::Diagnostic::is_error) {
+        return None;
+    }
+    checked.types.method_family
+}
+
+/// A first conservative rename slice excludes raw expansion and directive
+/// inputs; those need a separate expansion identity proof.
+#[must_use]
+pub fn method_family_source_safe(name: &str, source: &str) -> bool {
+    if crate::is_nanites(name)
+        || yog_analysis::preprocess::preprocess(source, &Default::default()).directives
+    {
+        return false;
+    }
+    let mut report = yog_analysis::Report::new(name, source);
+    let tokens = crate::lexer::lex(source, &mut report);
+    !report.out.iter().any(yog_data::Diagnostic::is_error) && family_tokens_safe(&tokens)
+}
+
+fn family_tokens_safe(tokens: &[crate::token::Token]) -> bool {
+    use crate::token::{Punct, StrPart, Tok};
+    !tokens.iter().any(|token| match &token.tok {
+        Tok::Keyword(word) => **word == crate::words::r#macro::WORD,
+        Tok::Str(parts) => parts.iter().any(|part| matches!(part, StrPart::Expr { tokens, .. } if !family_tokens_safe(tokens))),
+        _ => false,
+    }) && !tokens.windows(2).any(|pair| {
+        (matches!(pair[0].tok, Tok::Ident(_) | Tok::Keyword(_)) && matches!(pair[1].tok, Tok::Punct(Punct::Bang)))
+        || (matches!(pair[0].tok, Tok::Punct(Punct::LBracket)) && matches!(pair[1].tok, Tok::Ident(_)))
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HierarchyNode {
     pub declaration: TypeDefinition,

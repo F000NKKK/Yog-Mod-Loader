@@ -79,7 +79,7 @@ pub use outline::{OutlineKind, OutlineSymbol, document_outline, hierarchy_outlin
 mod semantic;
 pub use semantic::{
     HierarchyNode, ProjectDefinition, SemanticKind, SemanticToken, TypeDefinition, TypeHierarchy,
-    check_with_semantics, method_signature, semantic_tokens, type_definition, type_hierarchy,
+    check_with_semantics, method_family_source_safe, method_rename_family, method_signature, semantic_tokens, type_definition, type_hierarchy,
     type_implementations,
 };
 
@@ -183,6 +183,7 @@ fn check_source(name: &str, src: &str, env: Env<'_>, collect_semantics: bool) ->
 pub(crate) enum Navigation {
     Implementations(usize),
     Hierarchy(usize),
+    MethodFamily(usize),
 }
 
 fn check_source_for(

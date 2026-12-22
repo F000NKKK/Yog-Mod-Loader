@@ -298,6 +298,9 @@ fn check_with_editor<'d>(
                     .method_implementations(source, offset, &file.decls, others)
                     .unwrap_or_else(|| c.type_implementations(source, offset));
             }
+            crate::Navigation::MethodFamily(offset) => {
+                c.types.method_family = c.method_family(source, offset, &file.decls, others);
+            }
             crate::Navigation::Hierarchy(offset) => {
                 // Sibling aliases aren't retained in declaration context yet.
                 let aliases = std::iter::once(file.decls.as_slice())

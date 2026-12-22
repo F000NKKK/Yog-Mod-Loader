@@ -597,4 +597,156 @@ impl Checker<'_, '_, '_> {
         out.dedup();
         Some(out)
     }
+
+    pub(super) fn method_family(
+        &mut self,
+        source: &str,
+        offset: usize,
+        current: &[Decl],
+        others: &[&[Decl]],
+    ) -> Option<Vec<TypeDefinition>> {
+        let mut index = Members::new();
+        self.collect_implementation_members(current, SymbolSource::Current, &mut index);
+        for (i, decls) in others.iter().enumerate() {
+            self.collect_implementation_members(decls, SymbolSource::Other(i), &mut index);
+        }
+        let mut seen = HashSet::new();
+        let _ = distinct_types(&crate::system::DECLS, &mut seen);
+        if std::iter::once(current).chain(others.iter().copied()).any(|decls| {
+            !super::names::Directives::collect(decls).aliases.is_empty() || !distinct_types(decls, &mut seen)
+        }) {
+            return None;
+        }
+        let mut selected = index.values().flatten().filter(|member| {
+            let name = &member.method.name;
+            member.origin == SymbolSource::Current
+                && (name.span.start as usize..name.span.end as usize).contains(&offset)
+                && written_name(source, name.span, &name.text)
+        });
+        let wanted = selected.next()?;
+        if selected.next().is_some() {
+            return None;
+        }
+        let members: Vec<_> = index.values().flatten().filter(|member| {
+            member.method.name.text == wanted.method.name.text && !member.decl.has(Modifier::Static)
+        }).collect();
+        let start = members.iter().position(|m| m.same(wanted))?;
+        let links = self.family_links(&index, &members)?;
+        self.family_component(&index, &members, &links, start)
+    }
+
+    fn family_links(
+        &mut self,
+        index: &Members<'_>,
+        members: &[&Member<'_>],
+    ) -> Option<Vec<Vec<usize>>> {
+        let mut links = vec![Vec::new(); members.len()];
+        for (a, member) in members.iter().enumerate() {
+            if member.owner.arity != 0
+                || !member.method.generics.is_empty()
+                || !member.decl.attributes.is_empty()
+                || member.decl.has(Modifier::Extern)
+                || member.decl.has(Modifier::Partial)
+                || self.implementation_signature(member, &[]).is_none()
+            {
+                return None;
+            }
+            if member.decl.has(Modifier::Override) {
+                let mut linked = false;
+                for (b, base) in members.iter().enumerate() {
+                    if a != b && self.overrides_slot(index, member, &[*base], None) {
+                        links[a].push(b);
+                        links[b].push(a);
+                        linked = true;
+                    }
+                }
+                if !linked {
+                    return None;
+                }
+            }
+            if self.implementation_interface(&member.owner) {
+                for b in self.family_interface_links(index, members, member)? {
+                    links[a].push(b);
+                    links[b].push(a);
+                }
+            }
+        }
+        Some(links)
+    }
+
+    fn family_interface_links(
+        &mut self,
+        index: &Members<'_>,
+        members: &[&Member<'_>],
+        member: &Member<'_>,
+    ) -> Option<Vec<usize>> {
+        let mut out = Vec::new();
+        for owner in index.keys() {
+            if self.implementation_interface(owner) { continue; }
+            let chain = self.implementation_class_chain((owner.clone(), owner_args(owner)))?;
+            for (i, introduced) in chain.iter().enumerate() {
+                let slots = self.introduced_interfaces(introduced, &member.owner)?;
+                for args in slots {
+                    if !args.is_empty() {
+                        return None;
+                    }
+                    let slot = self.interface_slot(index, &chain[i..], member, &args)?;
+                    out.push(members.iter().position(|m| m.same(slot))?);
+                }
+            }
+        }
+        Some(out)
+    }
+
+    fn family_safe_ancestry(&self, index: &Members<'_>, owner: &TypeKey) -> Option<()> {
+        let mut bases = vec![(owner.clone(), Vec::new())];
+        let mut seen = HashSet::new();
+        while let Some(instance) = bases.pop() {
+            if !seen.insert(instance.0.clone()) {
+                continue;
+            }
+            if !index.contains_key(&instance.0) || instance.0.arity != 0 {
+                return None;
+            }
+            bases.extend(self.implementation_bases(&instance)?);
+        }
+        Some(())
+    }
+
+    fn family_component(
+        &self,
+        index: &Members<'_>,
+        members: &[&Member<'_>],
+        links: &[Vec<usize>],
+        start: usize,
+    ) -> Option<Vec<TypeDefinition>> {
+        let mut pending = vec![start];
+        let mut visited = HashSet::new();
+        let mut out = Vec::new();
+        while let Some(at) = pending.pop() {
+            if !visited.insert(at) {
+                continue;
+            }
+            let member = members[at];
+            self.family_safe_ancestry(index, &member.owner)?;
+            out.push(member.location());
+            pending.extend(links[at].iter().copied());
+        }
+        let m = members[start];
+        if out.len() == 1 && !m.virtual_slot() && !self.implementation_interface(&m.owner) {
+            return None;
+        }
+        let owners: HashSet<_> = visited.iter().map(|at| &members[*at].owner).collect();
+        // Non-class authored declarations are not indexed as method slots.
+        for (key, _) in self.own.all() {
+            if !index.contains_key(key)
+                && self.own.declaration(&key.name, key.arity).is_some()
+                && self.lineage_of(&key.name, &owner_args(key)).iter().any(|(base, _)| owners.contains(base))
+            {
+                return None;
+            }
+        }
+        out.sort_by_key(|target| (target.source, target.span.start, target.span.end));
+        Some(out)
+    }
 }

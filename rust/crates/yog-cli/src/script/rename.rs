@@ -303,11 +303,46 @@ fn eligible_field(decl: &Decl, field: &yog_script_analyze::ast::Field, scope: Me
         })
 }
 
+/// All contract slots must be authored and within the immutable project snapshot.
+fn family(snapshot: &Snapshot, project: &ScriptProject, target: Identity) -> Option<Vec<Identity>> {
+    if snapshot.sources.iter().any(|(name, text)| {
+        !snapshot.root.join(name).starts_with(snapshot.root.join(super::SOURCES))
+            || !yog_script_analyze::method_family_source_safe(name, text)
+    }) {
+        return None;
+    }
+    let (name, text) = snapshot.sources.get(target.source)?;
+    let others = project.other_declarations(name);
+    let result = yog_script_analyze::method_rename_family(
+        name, text, target.span.start as usize,
+        yog_script_analyze::Env { files: Some(&project.files), to_server: project.to_server, others: &others, ..Default::default() },
+    )?;
+    let mut members = Vec::new();
+    for item in result {
+        let source = item.source.map_or(target.source, |i| i + usize::from(i >= target.source));
+        let (path, text) = snapshot.sources.get(source)?;
+        if !authored_rename_spans(path, text, &item.spelling, &[item.span]) {
+            return None;
+        }
+        members.push(Identity { source, span: item.span });
+    }
+    members.sort_by_key(|i| (i.source, i.span.start, i.span.end));
+    members.dedup();
+    members.contains(&target).then_some(members)
+}
+
+struct Candidate {
+    hit: Span,
+    target: Identity,
+    spelling: String,
+    family: Option<Vec<Identity>>,
+}
+
 fn candidate(
     snapshot: &Snapshot,
     project: &ScriptProject,
     cursor: usize,
-) -> Option<(Span, Identity, String)> {
+) -> Option<Candidate> {
     let (name, text) = &snapshot.sources[snapshot.selected];
     let (diagnostics, tokens) = project.highlight(snapshot.root.join(name).to_str()?, name, text);
     if diagnostics.iter().any(yog_data::Diagnostic::is_error) {
@@ -331,7 +366,8 @@ fn candidate(
             span: hit.span,
         })
     })?;
-    if !eligible_member(
+    let family = (hit.kind == SemanticKind::Method).then(|| family(snapshot, project, target)).flatten();
+    if family.is_none() && !eligible_member(
         &project.decls[target.source].1,
         target.span,
         hit.kind,
@@ -354,7 +390,7 @@ fn candidate(
     {
         return None;
     }
-    Some((hit.span, target, spelling))
+    Some(Candidate { hit: hit.span, target, spelling, family })
 }
 
 struct Plan {
@@ -362,6 +398,7 @@ struct Plan {
     graph: Vec<Vec<Edge>>,
     edits: Vec<Vec<Span>>,
     strict_names: bool,
+    family: Option<(Identity, Vec<Identity>)>,
 }
 
 impl Plan {
@@ -373,14 +410,14 @@ impl Plan {
     ) -> Option<(Self, Span)> {
         let snapshot = Snapshot::read(Path::new(path), text, opened)?;
         let project = ScriptProject::from_sources(&snapshot.root, &snapshot.sources);
-        let (hit, target, spelling) = candidate(&snapshot, &project, cursor)?;
+        let Candidate { hit, target, spelling, family } = candidate(&snapshot, &project, cursor)?;
         let tokens = graph(&snapshot.root, &snapshot.sources, &project)?;
         let graph: Vec<_> = tokens
             .iter()
             .enumerate()
             .map(|(i, tokens)| edges(i, tokens, &snapshot.sources))
             .collect();
-        let strict_names = tokens[target.source].iter().any(|token| {
+        let strict_names = family.is_some() || tokens[target.source].iter().any(|token| {
             token.span == target.span
                 && matches!(
                     token.kind,
@@ -390,13 +427,15 @@ impl Plan {
         if strict_names && !all_names_resolved(&snapshot.sources, &graph, &spelling) {
             return None;
         }
-        let edits = edit_ranges(&snapshot, &graph, target, &spelling)?;
+        let targets = family.as_deref().unwrap_or(std::slice::from_ref(&target));
+        let edits = edit_ranges(&snapshot, &graph, targets, &spelling)?;
         Some((
             Self {
                 snapshot,
                 graph,
                 edits,
                 strict_names,
+                family: family.map(|members| (target, members)),
             },
             hit,
         ))
@@ -430,10 +469,21 @@ impl Plan {
         let rebuilt = ScriptProject::from_sources(&self.snapshot.root, &changed);
         let tokens =
             graph(&self.snapshot.root, &changed, &rebuilt).ok_or(RenameError::ChangesResolution)?;
-        if !self.same_graph(&changed, &tokens, new_name.len()) {
+        if !self.same_graph(&changed, &tokens, new_name.len()) || !self.same_family(&changed, &rebuilt, new_name.len()) {
             return Err(RenameError::ChangesResolution);
         }
         Ok(result)
+    }
+
+    fn same_family(&self, changed: &Sources, project: &ScriptProject, width: usize) -> bool {
+        let Some((target, members)) = &self.family else { return true; };
+        let mapped = |id: &Identity| -> Option<Identity> {
+            Some(Identity { source: id.source, span: remap_rename_span(id.span, &self.edits[id.source], width)? })
+        };
+        let Some(target) = mapped(target) else { return false; };
+        let Some(expected): Option<Vec<_>> = members.iter().map(mapped).collect() else { return false; };
+        let snapshot = Snapshot { root: self.snapshot.root.clone(), selected: self.snapshot.selected, sources: changed.clone() };
+        family(&snapshot, project, target) == Some(expected)
     }
 
     fn same_graph(&self, changed: &Sources, tokens: &[Vec<SemanticToken>], width: usize) -> bool {
@@ -481,7 +531,7 @@ fn all_names_resolved(sources: &Sources, graph: &[Vec<Edge>], spelling: &str) ->
 fn edit_ranges(
     snapshot: &Snapshot,
     graph: &[Vec<Edge>],
-    target: Identity,
+    targets: &[Identity],
     spelling: &str,
 ) -> Option<Vec<Vec<Span>>> {
     graph
@@ -492,13 +542,16 @@ fn edit_ranges(
             let mut spans: Vec<_> = edges
                 .iter()
                 .filter(|edge| {
-                    edge.target == Some(target)
-                        || (i == target.source && edge.declaration && edge.span == target.span)
+                    targets.iter().any(|target| edge.target == Some(*target)
+                        || (i == target.source && edge.declaration && edge.span == target.span))
                 })
                 .map(|edge| edge.span)
                 .collect();
             spans.sort_by_key(|span| (span.start, span.end));
             spans.dedup();
+            if targets.iter().any(|target| i == target.source && !spans.contains(&target.span)) {
+                return None;
+            }
             if spans.is_empty() {
                 return Some(spans);
             }
@@ -508,7 +561,6 @@ fn edit_ranges(
                 .starts_with(snapshot.root.join(super::SOURCES))
                 || spans.windows(2).any(|pair| pair[0].end > pair[1].start)
                 || !authored_rename_spans(name, text, spelling, &spans)
-                || (i == target.source && !spans.contains(&target.span))
             {
                 return None;
             }
