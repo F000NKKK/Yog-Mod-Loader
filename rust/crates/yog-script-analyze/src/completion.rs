@@ -80,6 +80,48 @@ impl CompletionName {
                 .map(str::to_owned)
         });
     }
+
+    /// Argument names from the exact authored header of a selected callable.
+    /// Complex calling conventions still use ordinary name completion.
+    #[must_use]
+    pub fn call_parameters(&self) -> Option<Vec<String>> {
+        if self.kind != SemanticKind::Method || self.declaration.is_none() {
+            return None;
+        }
+        let header = self.detail.as_deref()?;
+        if header.contains(['!', '#']) {
+            return None;
+        }
+        let text = format!("{header};");
+        let parsed = crate::parse("completion.ys", &text);
+        if parsed.problems.iter().any(|problem| problem.is_error()) {
+            return None;
+        }
+        let [decl] = parsed.file.decls.as_slice() else { return None; };
+        let crate::ast::DeclKind::Method(method) = &decl.kind else { return None; };
+        let spelling = self.spelling.strip_prefix('@').unwrap_or(&self.spelling);
+        if method.name.text != spelling || method.explicit.is_some()
+            || !method.generics.is_empty() || !method.constraints.is_empty()
+            || method.requires.is_some() || method.body.is_some()
+        {
+            return None;
+        }
+        let mut seen = HashSet::new();
+        method.params.iter().map(|param| {
+            if param.extension || param.params || param.pass.is_some()
+                || param.lifetime.is_some() || param.default.is_some()
+            {
+                return None;
+            }
+            let written = text.get(param.name.span.start as usize..param.name.span.end as usize)?;
+            if crate::rename_identifier(written).as_deref() != Some(param.name.text.as_str())
+                || !seen.insert(param.name.text.as_str())
+            {
+                return None;
+            }
+            Some(written.to_owned())
+        }).collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,6 +188,13 @@ impl Site {
         u32::try_from(text.len()).ok()?;
         Some((text, Span::new(start, probe_end)))
     }
+}
+
+/// A nonempty, unqualified authored name with room for a separate using edit.
+pub(crate) fn import_site(source: &str, offset: usize) -> Option<(Span, String)> {
+    let site = Site::at(source, offset)?;
+    (!site.member && !site.verbatim && !site.prefix.is_empty() && site.range.start > 0)
+        .then_some((site.range, site.prefix))
 }
 
 /// A cheap route check; the actual completion still requires a parsed member.

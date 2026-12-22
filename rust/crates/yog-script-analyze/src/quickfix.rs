@@ -1,8 +1,10 @@
 //! Conservative compiler-checked quick fixes for authored Yog Script.
 
+use std::collections::BTreeMap;
+
 use crate::ast::{Decl, DeclKind, Modifier, Name};
 use crate::token::{Punct, Span, StrPart, Tok, Token};
-use crate::{Env, SemanticToken, check_with_semantics};
+use crate::{Env, SemanticKind, SemanticToken, check_with_semantics};
 use yog_analysis::Report;
 use yog_data::{Diagnostic, LineCol};
 use yog_ids::script_problem;
@@ -12,6 +14,68 @@ use yog_ids::script_problem;
 pub struct ImportFix {
     pub title: String,
     pub insertion: String,
+}
+
+/// Eager, same-document text edits for a verified type import completion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportCompletion {
+    pub range: Span,
+    pub spelling: String,
+    pub kind: SemanticKind,
+    pub fix: ImportFix,
+}
+
+/// Expand the incomplete name in scratch, then require exactly the same
+/// compiler proof as the unknown-type quick fix. No edits to sibling files.
+#[must_use]
+pub fn complete_imports(
+    name: &str,
+    text: &str,
+    offset: usize,
+    env: Env<'_>,
+    siblings: &[&str],
+) -> Vec<ImportCompletion> {
+    if crate::is_nanites(name) || env.macros.is_some() || env.others.len() != siblings.len() {
+        return Vec::new();
+    }
+    let Some((range, prefix)) = crate::completion::import_site(text, offset) else {
+        return Vec::new();
+    };
+    if unresolved_identifier(name, text, range).is_none() {
+        return Vec::new();
+    }
+    let (problems, _) = check_with_semantics(name, text, env);
+    if !problems.iter().any(|problem| matches_unknown_type(problem, text, range)) {
+        return Vec::new();
+    }
+    let mut names = BTreeMap::new();
+    for (decls, source) in env.others.iter().zip(siblings) {
+        import_names(source, decls, &prefix, &mut names);
+    }
+    // Each admitted row requires two full compiler checks. Bound the work
+    // for a single interactive request, with deterministic prefix ordering.
+    names.into_iter().take(16).filter_map(|(spelling, kind)| {
+        let completed = format!("{}{}{}", &text[..range.start as usize], spelling, &text[range.end as usize..]);
+        let _: u32 = completed.len().try_into().ok()?;
+        let full = Span::new(range.start as usize, range.start as usize + spelling.len());
+        let fix = missing_import(name, &completed, full, env, siblings)?;
+        Some(ImportCompletion {range, spelling, kind, fix})
+    }).collect()
+}
+
+fn import_names(text: &str, decls: &[Decl], prefix: &str, names: &mut BTreeMap<String, SemanticKind>) {
+    for decl in decls {
+        if let DeclKind::Namespace { body: Some(body), .. } = &decl.kind {
+            import_names(text, body, prefix, names);
+        } else if let Some(name) = candidate_name(decl)
+            && name.text.starts_with(prefix)
+            && !crate::spelling::is_keyword(&name.text)
+            && authored_name(text, name) == Some(name.text.as_str())
+        {
+            let kind = if matches!(decl.kind, DeclKind::Enum { .. }) { SemanticKind::Enum } else { SemanticKind::Type };
+            names.insert(name.text.clone(), kind);
+        }
+    }
 }
 
 /// Import a unique authored non-generic public type in another project source.

@@ -63,7 +63,7 @@ pub use inlay::{
 };
 
 mod quickfix;
-pub use quickfix::{ImportFix, missing_import};
+pub use quickfix::{ImportCompletion, ImportFix, complete_imports, missing_import};
 
 mod variable_refactor;
 pub use variable_refactor::{VariableRefactor, VariableRefactorKind, variable_refactors};

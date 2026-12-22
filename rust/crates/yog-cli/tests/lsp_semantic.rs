@@ -1037,3 +1037,111 @@ fn local_function_completion_and_signature_use_the_lexical_declaration() {
     write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"exit"})).unwrap();
     assert!(process.wait().unwrap().success());
 }
+
+struct CompletionClient {
+    process: std::process::Child,
+    input: std::process::ChildStdin,
+    output: BufReader<std::process::ChildStdout>,
+    id: u64,
+}
+
+impl CompletionClient {
+    fn start(snippets: bool) -> Self {
+        let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
+            .arg("lsp").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let input = process.stdin.take().unwrap();
+        let output = BufReader::new(process.stdout.take().unwrap());
+        let mut client = Self { process, input, output, id: 0 };
+        client.request("initialize", json!({"capabilities":{"textDocument":{"completion":{"completionItem":{"snippetSupport":snippets}}}}}));
+        client
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        self.id += 1;
+        write_frame(&mut self.input, &json!({"jsonrpc":"2.0","id":self.id,"method":method,"params":params})).unwrap();
+        loop {
+            let response = read_frame(&mut self.output).unwrap().unwrap();
+            if response["id"] == self.id {
+                assert!(response.get("error").is_none(), "{response}");
+                return response["result"].clone();
+            }
+        }
+    }
+
+    fn notify(&mut self, method: &str, params: Value) {
+        write_frame(&mut self.input, &json!({"jsonrpc":"2.0","method":method,"params":params})).unwrap();
+    }
+
+    fn open(&mut self, uri: &Uri, text: &str) {
+        self.notify("textDocument/didOpen", json!({"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":text}}));
+    }
+
+    fn completion(&mut self, uri: &Uri, source: &str, line: usize, prefix: &str) -> Value {
+        let line_text = source.lines().nth(line).unwrap();
+        let end = line_text.find(prefix).unwrap() + prefix.len();
+        let character = line_text[..end].encode_utf16().count();
+        self.request("textDocument/completion", json!({"textDocument":{"uri":uri},"position":{"line":line,"character":character}}))
+    }
+
+    fn close(mut self) {
+        self.request("shutdown", Value::Null);
+        self.notify("exit", Value::Null);
+        assert!(self.process.wait().unwrap().success());
+    }
+}
+
+fn completion_row<'a>(items: &'a Value, label: &str) -> &'a Value {
+    items.as_array().unwrap_or_else(|| panic!("missing completion list: {items}")).iter()
+        .find(|item| item["label"] == label).unwrap_or_else(|| panic!("{label}: {items}"))
+}
+
+#[test]
+fn stdio_callable_completion_snippets_and_plain_fallback() {
+    let source = concat!(
+        "class Reader { public static i32 Read(i32 left, i32 right) => left + right; public static i32 Over(i32 one) => one; public static i32 Over(i32 a, i32 b) => a+b; public static i32 Optional(i32 value = 1) => value; }\n",
+        "i32 Use() => Reader.Re;\n",
+        "i32 Existing() => Reader.Read(3, 4);\n",
+        "i32 Overloaded() => Reader.Ov;\n",
+        "i32 WithDefault() => Reader.Opt;",
+    );
+    let uri = file_uri(std::env::temp_dir().join("member-completion-snippet.ys")).unwrap();
+    for enabled in [true, false] {
+        let mut client = CompletionClient::start(enabled);
+        client.open(&uri, source);
+        let options = client.completion(&uri, source, 1, "Reader.Re");
+        let item = completion_row(&options, "Read");
+        assert_eq!(item["textEdit"]["newText"], if enabled { "Read(${1:left}, ${2:right})$0" } else { "Read" });
+        assert_eq!(item["insertTextFormat"], if enabled { json!(2) } else { Value::Null });
+        let existing = client.completion(&uri, source, 2, "Reader.Re");
+        assert_eq!(completion_row(&existing, "Read")["textEdit"]["newText"], "Read");
+        let overloaded = client.completion(&uri, source, 3, "Reader.Ov");
+        let rows: Vec<_> = overloaded.as_array().unwrap().iter().filter(|row| row["label"] == "Over").collect();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row["textEdit"]["newText"] == "Over"));
+        let optional = client.completion(&uri, source, 4, "Reader.Opt");
+        assert_eq!(completion_row(&optional, "Optional")["textEdit"]["newText"], "Optional");
+        client.close();
+    }
+}
+
+#[test]
+fn stdio_type_auto_import_is_eager_and_rejects_duplicate_declarations() {
+    let root = std::env::temp_dir().join(format!("yog-completion-import-{}", std::process::id()));
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(root.join("yog.toml"), "").unwrap();
+    std::fs::write(src.join("Reader.ys"), "namespace Storage; public class ImportProbe {}").unwrap();
+    let uri = file_uri(src.join("Caller.ys")).unwrap();
+    let source = "void Use(Imp value) { let x = move value; }";
+    let mut client = CompletionClient::start(true);
+    client.open(&uri, source);
+    let options = client.completion(&uri, source, 0, "Imp");
+    let item = completion_row(&options, "ImportProbe");
+    assert_eq!(item["textEdit"], json!({"range":{"start":{"line":0,"character":9},"end":{"line":0,"character":12}},"newText":"ImportProbe"}));
+    assert_eq!(item["additionalTextEdits"], json!([{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"using Storage;\n"}]));
+    std::fs::write(src.join("Duplicate.ys"), "namespace Other; public class ImportProbe {}").unwrap();
+    let ambiguous = client.completion(&uri, source, 0, "Imp");
+    assert!(ambiguous.as_array().is_none_or(|items| items.iter().all(|item| item["label"] != "ImportProbe")));
+    client.close();
+    std::fs::remove_dir_all(&root).unwrap();
+}

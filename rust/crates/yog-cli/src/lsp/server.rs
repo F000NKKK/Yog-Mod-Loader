@@ -30,6 +30,7 @@ struct Session {
     shutdown: bool,
     signature_label_offsets: bool,
     completion_label_details: bool,
+    completion_snippets: bool,
     hierarchical_symbols: bool,
     versioned_edits: bool,
     semantic_refresh: bool,
@@ -149,6 +150,10 @@ impl Session {
                 .pointer("/capabilities/textDocument/completion/completionItem/labelDetailsSupport")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            self.completion_snippets = params
+                .pointer("/capabilities/textDocument/completion/completionItem/snippetSupport")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             self.hierarchical_symbols = params
                 .pointer(
                     "/capabilities/textDocument/documentSymbol/hierarchicalDocumentSymbolSupport",
@@ -219,7 +224,10 @@ impl Session {
                         &uri,
                         &doc.text,
                         request.position,
-                        self.completion_label_details,
+                        completion::Capabilities {
+                            label_details: self.completion_label_details,
+                            snippets: self.completion_snippets,
+                        },
                         &opened,
                     )
                 })))

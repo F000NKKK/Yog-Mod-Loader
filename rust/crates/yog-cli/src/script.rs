@@ -259,6 +259,17 @@ fn in_script_scope<T>(
     )
 }
 
+pub(crate) fn complete_imports(
+    path: &str,
+    text: &str,
+    offset: usize,
+    opened: &OpenSources<'_>,
+) -> Vec<yog_script_analyze::ImportCompletion> {
+    in_script_scope(path, opened, |env, siblings| {
+        yog_script_analyze::complete_imports(path, text, offset, env, siblings)
+    })
+}
+
 pub(crate) fn missing_import(
     path: &str,
     text: &str,
