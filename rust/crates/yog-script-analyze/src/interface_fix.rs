@@ -422,7 +422,6 @@ fn same_inserted_bindings(
     }) && after.next().is_none()
 }
 
-
 /// An authored insertion at a byte boundary in the original document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceInsertion {
@@ -444,7 +443,9 @@ fn selected_class(decls: &[Decl], selection: Span) -> Option<&Decl> {
         }
         match &decl.kind {
             DeclKind::Type { word, .. } if word.text == "class" => return Some(decl),
-            DeclKind::Namespace { body: Some(body), .. } => {
+            DeclKind::Namespace {
+                body: Some(body), ..
+            } => {
                 if let Some(found) = selected_class(body, selection) {
                     return Some(found);
                 }
@@ -456,7 +457,9 @@ fn selected_class(decls: &[Decl], selection: Span) -> Option<&Decl> {
 }
 
 fn system_uses(decls: &[Decl], name: &str) -> bool {
-    decls.iter().any(|d| member_name(d) == Some(name) || system_uses(d.kind.members(), name))
+    decls
+        .iter()
+        .any(|d| member_name(d) == Some(name) || system_uses(d.kind.members(), name))
 }
 
 struct ExtractedMethod {
@@ -469,18 +472,26 @@ fn extracted_methods(body: &[Decl]) -> Option<Vec<ExtractedMethod>> {
     let mut seen: Vec<Stub> = Vec::new();
     let mut methods = Vec::new();
     for decl in body {
-        let DeclKind::Method(method) = &decl.kind else { continue };
+        let DeclKind::Method(method) = &decl.kind else {
+            continue;
+        };
         if !decl.has(Modifier::Public) || decl.has(Modifier::Static) {
             continue;
         }
-        if method.body.is_none() || !decl.attributes.is_empty()
-            || decl.modifiers.iter().any(|m| !matches!(m, Modifier::Public | Modifier::Virtual))
+        if method.body.is_none()
+            || !decl.attributes.is_empty()
+            || decl
+                .modifiers
+                .iter()
+                .any(|m| !matches!(m, Modifier::Public | Modifier::Virtual))
         {
             return None;
         }
         let item = stub(method)?;
         if object_collision(&crate::system::DECLS, &item.name)
-            || seen.iter().any(|s| s.name == item.name && s.params == item.params)
+            || seen
+                .iter()
+                .any(|s| s.name == item.name && s.params == item.params)
         {
             return None;
         }
@@ -494,13 +505,21 @@ fn extracted_methods(body: &[Decl]) -> Option<Vec<ExtractedMethod>> {
     (!methods.is_empty()).then_some(methods)
 }
 
-fn extracted_text(text: &str, class: &Decl, interface: &str, methods: &[ExtractedMethod]) -> Option<String> {
+fn extracted_text(
+    text: &str,
+    class: &Decl,
+    interface: &str,
+    methods: &[ExtractedMethod],
+) -> Option<String> {
     let tail = text.get(class.span.end as usize..)?.split('\n').next()?;
     if !tail.trim().is_empty() {
         return None;
     }
     let prefix = text.get(..class.span.start as usize)?.rsplit('\n').next()?;
-    let indent: String = prefix.chars().take_while(|c| matches!(c, ' ' | '\t')).collect();
+    let indent: String = prefix
+        .chars()
+        .take_while(|c| matches!(c, ' ' | '\t'))
+        .collect();
     let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let access = if class.has(Modifier::Public) {
         "public "
@@ -531,7 +550,10 @@ pub fn remap_interface_span(span: Span, edits: &[InterfaceInsertion]) -> Option<
         }
         shift = shift.checked_add(u32::try_from(edit.text.len()).ok()?)?;
     }
-    Some(Span { start: span.start.checked_add(shift)?, end: span.end.checked_add(shift)? })
+    Some(Span {
+        start: span.start.checked_add(shift)?,
+        end: span.end.checked_add(shift)?,
+    })
 }
 
 fn inserted_ranges(edits: &[InterfaceInsertion]) -> Option<Vec<Span>> {
@@ -540,20 +562,35 @@ fn inserted_ranges(edits: &[InterfaceInsertion]) -> Option<Vec<Span>> {
     for edit in edits {
         let start = edit.at.checked_add(shift)?;
         let width = u32::try_from(edit.text.len()).ok()?;
-        ranges.push(Span { start, end: start.checked_add(width)? });
+        ranges.push(Span {
+            start,
+            end: start.checked_add(width)?,
+        });
         shift = shift.checked_add(width)?;
     }
     Some(ranges)
 }
 
-fn unchanged_after_insert(before: &[SemanticToken], after: &[SemanticToken], edits: &[InterfaceInsertion]) -> bool {
-    let Some(ranges) = inserted_ranges(edits) else { return false };
-    let mut after = after.iter().filter(|t| !ranges.iter().any(|r| r.start <= t.span.start && t.span.end <= r.end));
+fn unchanged_after_insert(
+    before: &[SemanticToken],
+    after: &[SemanticToken],
+    edits: &[InterfaceInsertion],
+) -> bool {
+    let Some(ranges) = inserted_ranges(edits) else {
+        return false;
+    };
+    let mut after = after.iter().filter(|t| {
+        !ranges
+            .iter()
+            .any(|r| r.start <= t.span.start && t.span.end <= r.end)
+    });
     before.iter().all(|old| {
         after.next().is_some_and(|new| {
             let definition = match old.definition {
                 Some(span) => {
-                    let Some(span) = remap_interface_span(span, edits) else { return false };
+                    let Some(span) = remap_interface_span(span, edits) else {
+                        return false;
+                    };
                     Some(span)
                 }
                 None => None,
@@ -568,12 +605,18 @@ fn unchanged_after_insert(before: &[SemanticToken], after: &[SemanticToken], edi
 }
 
 fn extractable_class(name: &str, text: &str, env: Env<'_>, class: &Decl) -> Option<Span> {
-    let DeclKind::Type { name: class_name, .. } = &class.kind else { return None };
+    let DeclKind::Type {
+        name: class_name, ..
+    } = &class.kind
+    else {
+        return None;
+    };
     let hierarchy = crate::type_hierarchy(name, text, class_name.span.start as usize, env)?;
     (hierarchy.target.declaration.span == class_name.span
         && hierarchy.target.declaration.source.is_none()
         && hierarchy.supertypes.is_empty()
-        && hierarchy.subtypes.is_empty()).then_some(class_name.span)
+        && hierarchy.subtypes.is_empty())
+    .then_some(class_name.span)
 }
 
 fn fresh_interface(name: &str, text: &str, siblings: &[&str], class_name: Span) -> Option<String> {
@@ -582,7 +625,9 @@ fn fresh_interface(name: &str, text: &str, siblings: &[&str], class_name: Span) 
     if crate::rename_identifier(&interface).as_deref() != Some(interface.as_str())
         || system_uses(&crate::system::DECLS, &interface)
         || !crate::authored_identifier_spans(name, text, &interface).is_empty()
-        || siblings.iter().any(|s| !crate::authored_identifier_spans("sibling.ys", s, &interface).is_empty())
+        || siblings
+            .iter()
+            .any(|s| !crate::authored_identifier_spans("sibling.ys", s, &interface).is_empty())
     {
         return None;
     }
@@ -592,11 +637,20 @@ fn fresh_interface(name: &str, text: &str, siblings: &[&str], class_name: Span) 
 /// Extract a same-file interface from a directly authored class without
 /// existing bases or descendants. Every contract and prior binding is checked.
 #[must_use]
-pub fn extract_interface(name: &str, text: &str, selection: Span, env: Env<'_>, siblings: &[&str]) -> Option<ExtractInterface> {
+pub fn extract_interface(
+    name: &str,
+    text: &str,
+    selection: Span,
+    env: Env<'_>,
+    siblings: &[&str],
+) -> Option<ExtractInterface> {
     text.get(selection.start as usize..selection.end as usize)?;
-    if env.others.len() != siblings.len() || env.macros.is_some()
+    if env.others.len() != siblings.len()
+        || env.macros.is_some()
         || !crate::method_family_source_safe(name, text)
-        || siblings.iter().any(|s| !crate::method_family_source_safe("sibling.ys", s))
+        || siblings
+            .iter()
+            .any(|s| !crate::method_family_source_safe("sibling.ys", s))
     {
         return None;
     }
@@ -613,8 +667,14 @@ pub fn extract_interface(name: &str, text: &str, selection: Span, env: Env<'_>, 
     let interface = fresh_interface(name, text, siblings, class_name)?;
     let methods = extracted_methods(body)?;
     let edits = vec![
-        InterfaceInsertion { at: class_name.end, text: format!(" : {interface}") },
-        InterfaceInsertion { at: class.span.end, text: extracted_text(text, class, &interface, &methods)? },
+        InterfaceInsertion {
+            at: class_name.end,
+            text: format!(" : {interface}"),
+        },
+        InterfaceInsertion {
+            at: class.span.end,
+            text: extracted_text(text, class, &interface, &methods)?,
+        },
     ];
     verify_extraction(name, text, env, &edits, &interface, &methods)?;
     Some(ExtractInterface {
@@ -623,7 +683,14 @@ pub fn extract_interface(name: &str, text: &str, selection: Span, env: Env<'_>, 
     })
 }
 
-fn verify_extraction(name: &str, text: &str, env: Env<'_>, edits: &[InterfaceInsertion], interface: &str, methods: &[ExtractedMethod]) -> Option<()> {
+fn verify_extraction(
+    name: &str,
+    text: &str,
+    env: Env<'_>,
+    edits: &[InterfaceInsertion],
+    interface: &str,
+    methods: &[ExtractedMethod],
+) -> Option<()> {
     let mut changed = text.to_owned();
     for edit in edits.iter().rev() {
         changed.insert_str(edit.at as usize, &edit.text);
@@ -631,31 +698,51 @@ fn verify_extraction(name: &str, text: &str, env: Env<'_>, edits: &[InterfaceIns
     let _: u32 = changed.len().try_into().ok()?;
     let (_, before) = check_with_semantics(name, text, env);
     let (problems, after) = check_with_semantics(name, &changed, env);
-    if problems.iter().any(Diagnostic::is_error) || !unchanged_after_insert(&before, &after, edits) {
+    if problems.iter().any(Diagnostic::is_error) || !unchanged_after_insert(&before, &after, edits)
+    {
         return None;
     }
     verify_extracted_contract(name, &changed, env, edits, interface, methods)
 }
 
-fn verify_extracted_contract(name: &str, changed: &str, env: Env<'_>, edits: &[InterfaceInsertion], interface: &str, methods: &[ExtractedMethod]) -> Option<()> {
+fn verify_extracted_contract(
+    name: &str,
+    changed: &str,
+    env: Env<'_>,
+    edits: &[InterfaceInsertion],
+    interface: &str,
+    methods: &[ExtractedMethod],
+) -> Option<()> {
     let [base, decl]: [Span; 2] = inserted_ranges(edits)?.try_into().ok()?;
     let target = crate::type_definition(name, changed, base.start as usize + " : ".len(), env)?;
-    if target.source.is_some() || target.spelling != interface || target.span.start < decl.start || target.span.end > decl.end {
+    if target.source.is_some()
+        || target.spelling != interface
+        || target.span.start < decl.start
+        || target.span.end > decl.end
+    {
         return None;
     }
     let checked = crate::check_source(name, changed, env, true);
-    let contract = interface_contract(find_nominal(&checked.file.decls, target.span, "interface")?)?;
+    let contract =
+        interface_contract(find_nominal(&checked.file.decls, target.span, "interface")?)?;
     if contract.len() != methods.len() {
         return None;
     }
     for (decl, old) in contract.iter().zip(methods) {
-        let DeclKind::Method(method) = &decl.kind else { return None };
+        let DeclKind::Method(method) = &decl.kind else {
+            return None;
+        };
         if stub(method)?.signature != old.signature || method.body.is_some() {
             return None;
         }
         let expected = remap_interface_span(old.name_span, edits)?;
-        let targets = crate::type_implementations(name, changed, method.name.span.start as usize, env);
-        if targets.len() != 1 || targets[0].source.is_some() || targets[0].span != expected || targets[0].spelling != old.spelling {
+        let targets =
+            crate::type_implementations(name, changed, method.name.span.start as usize, env);
+        if targets.len() != 1
+            || targets[0].source.is_some()
+            || targets[0].span != expected
+            || targets[0].spelling != old.spelling
+        {
             return None;
         }
     }
@@ -687,17 +774,29 @@ mod tests {
     fn extracts_authored_instance_overloads() {
         let source = "public class ExtractProbe { public i32 Measure(i32 value) => value; public i32 Measure(string value) => 0; private i32 Hidden() => 5; public static i32 Utility() => 6; }\r\n";
         let at = source.find("ExtractProbe").unwrap();
-        let fix = extract_interface("a.ys", source, Span::new(at, at), Env::default(), &[]).expect("checked interface extraction");
+        let fix = extract_interface("a.ys", source, Span::new(at, at), Env::default(), &[])
+            .expect("checked interface extraction");
         assert_eq!(fix.edits.len(), 2);
         assert_eq!(fix.edits[0].text, " : IExtractProbe");
-        assert_eq!(fix.edits[1].text, "\r\n\r\npublic interface IExtractProbe {\r\n    i32 Measure(i32 value);\r\n    i32 Measure(string value);\r\n}");
+        assert_eq!(
+            fix.edits[1].text,
+            "\r\n\r\npublic interface IExtractProbe {\r\n    i32 Measure(i32 value);\r\n    i32 Measure(string value);\r\n}"
+        );
         let mut changed = source.to_owned();
         for edit in fix.edits.iter().rev() {
             changed.insert_str(edit.at as usize, &edit.text);
         }
-        assert!(!crate::check("a.ys", &changed).problems.iter().any(Diagnostic::is_error));
+        assert!(
+            !crate::check("a.ys", &changed)
+                .problems
+                .iter()
+                .any(Diagnostic::is_error)
+        );
         let body = source.find("Hidden").unwrap();
-        assert_eq!(extract_interface("a.ys", source, Span::new(body, body), Env::default(), &[]), Some(fix));
+        assert_eq!(
+            extract_interface("a.ys", source, Span::new(body, body), Env::default(), &[]),
+            Some(fix)
+        );
     }
 
     #[test]
@@ -712,7 +811,10 @@ mod tests {
             "interface Base {}\nclass Probe : Base { public i32 Measure() => 1; }",
         ] {
             let at = source.find("class Probe").unwrap() + "class ".len();
-            assert!(extract_interface("a.ys", source, Span::new(at, at), Env::default(), &[]).is_none(), "{source}");
+            assert!(
+                extract_interface("a.ys", source, Span::new(at, at), Env::default(), &[]).is_none(),
+                "{source}"
+            );
         }
     }
 

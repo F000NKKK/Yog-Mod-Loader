@@ -697,7 +697,9 @@ pub(super) fn project_extract_interface(
     let fix = yog_script_analyze::extract_interface(name, text, selection, env, &siblings)?;
     let mut changed = snapshot.sources.clone();
     for edit in fix.edits.iter().rev() {
-        changed[snapshot.selected].1.insert_str(edit.at as usize, &edit.text);
+        changed[snapshot.selected]
+            .1
+            .insert_str(edit.at as usize, &edit.text);
     }
     let rebuilt = ScriptProject::from_sources(&snapshot.root, &changed);
     if !unchanged_siblings(&snapshot, &project, &changed, &rebuilt, |span| {
