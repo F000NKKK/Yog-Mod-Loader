@@ -91,6 +91,7 @@ source = { kind = "adoptium", major = 25 }
 
 [[component]]
 id = "yog.symbols.runtime"
+parallel_versions = true
 name = "Yog runtime debug symbols"
 description = "The loader runtime's debug info, split from its release: crash reports and the debugger read its code by file and line."
 group = "sdk"
@@ -99,6 +100,7 @@ source = { kind = "github", repo = "F000NKKK/Yog-Mod-Loader", assets = { "linux-
 
 [[component]]
 id = "yog.sdk.loader"
+parallel_versions = true
 name = "Yog Mod Loader SDK"
 description = "A release of the loader, its every loader and Minecraft version: the games yog run starts."
 group = "sdk"
