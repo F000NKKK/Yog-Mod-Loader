@@ -34,7 +34,7 @@ pub fn missing_import(
     if !errors
         .next()
         .is_some_and(|error| matches_unknown_type(error, text, diagnostic))
-        || errors.next().is_some()
+        || errors.any(|error| !matches_unknown_type(error, text, diagnostic))
     {
         return None;
     }
@@ -74,7 +74,9 @@ fn unresolved_identifier(name: &str, text: &str, at: Span) -> Option<String> {
     }
     tokens
         .iter()
-        .any(|token| token.span == at && matches!(&token.tok, Tok::Ident(name) if name == &spelling))
+        .any(|token| {
+            token.span == at && matches!(&token.tok, Tok::Ident(name) if name == &spelling)
+        })
         .then_some(spelling)
 }
 
@@ -205,15 +207,18 @@ fn same_bindings(
     let mut after = after
         .iter()
         .filter(|token| token.span.start >= shift && token.span != shifted(diagnostic, shift));
-    let agrees = before.iter().filter(|token| token.span != diagnostic).all(|old| {
-        after.next().is_some_and(|new| {
-            shifted(old.span, shift) == new.span
-                && old.kind == new.kind
-                && old.is_declaration == new.is_declaration
-                && old.definition.map(|span| shifted(span, shift)) == new.definition
-                && old.project_definition == new.project_definition
-        })
-    });
+    let agrees = before
+        .iter()
+        .filter(|token| token.span != diagnostic)
+        .all(|old| {
+            after.next().is_some_and(|new| {
+                shifted(old.span, shift) == new.span
+                    && old.kind == new.kind
+                    && old.is_declaration == new.is_declaration
+                    && old.definition.map(|span| shifted(span, shift)) == new.definition
+                    && old.project_definition == new.project_definition
+            })
+        });
     agrees && after.next().is_none()
 }
 
@@ -245,7 +250,18 @@ mod tests {
     #[test]
     fn imports_one_public_sibling_type_and_keeps_crlf() {
         let text = "// original\r\nvoid Use(ImportProbe value) { let x = value; }";
-        let fix = propose(text, &[READER]).unwrap();
+        let fix = propose(text, &[READER]).unwrap_or_else(|| {
+            let declarations = crate::declarations("other.ys", READER, Env::default());
+            let others = [declarations.as_slice()];
+            let env = Env {
+                others: &others,
+                ..Env::default()
+            };
+            let before = check_with_semantics("probe.ys", text, env);
+            let changed = format!("using Storage;\r\n{text}");
+            let after = check_with_semantics("probe.ys", &changed, env);
+            panic!("before: {before:?}; after: {after:?}");
+        });
         assert_eq!(fix.insertion, "using Storage;\r\n");
     }
 

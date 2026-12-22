@@ -14,7 +14,9 @@ pub(super) fn actions(
     opened: &crate::script::OpenSources<'_>,
 ) -> Vec<Value> {
     if request.context.only.as_ref().is_some_and(|kinds| {
-        !kinds.iter().any(|kind| matches!(kind.as_str(), "" | "quickfix"))
+        !kinds
+            .iter()
+            .any(|kind| matches!(kind.as_str(), "" | "quickfix"))
     }) {
         return Vec::new();
     }

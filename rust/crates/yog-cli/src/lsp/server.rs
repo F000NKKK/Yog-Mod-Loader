@@ -272,7 +272,13 @@ impl Session {
                 let request = decode::<lsp_types::CodeActionParams>(params)?;
                 let uri = &request.text_document.uri;
                 Ok(json!(self.documents.get(uri).map(|doc| {
-                    code_action::actions(&request, &doc.text, doc.version, self.versioned_edits, &opened)
+                    code_action::actions(
+                        &request,
+                        &doc.text,
+                        doc.version,
+                        self.versioned_edits,
+                        &opened,
+                    )
                 })))
             }
             "workspace/symbol" => {
