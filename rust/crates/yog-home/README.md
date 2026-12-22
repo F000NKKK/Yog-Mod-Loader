@@ -10,6 +10,8 @@ Requires Rust 1.100.0.
 
 Internal loader/tooling component. For an ordinary Rust mod, use [yog-api](https://crates.io/crates/yog-api).
 
+Hosts can scope component resolution with `Home::components_for_product` or `Resolver::for_product`. The Installer-owned `component-ownership.toml` pins exact versions; when multiple are selected, the newest selected installed version wins. Missing pinned versions do not select an unpinned receipt. CLI processes inherit `YOG_PRODUCT_ID`; user overrides in `local.toml` still take priority.
+
 ## Source and verification
 
 From the repository’s rust/ directory:

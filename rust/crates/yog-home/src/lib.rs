@@ -14,6 +14,7 @@
 
 pub mod components;
 pub mod local;
+pub mod profile;
 pub mod targets;
 pub mod version;
 
@@ -128,6 +129,26 @@ impl Home {
     /// What Yog Installer installed; nothing when it hasn't run.
     pub fn components(&self) -> Result<components::Components, String> {
         components::Components::read(&self.components_file())
+    }
+
+    /// The Installer's persisted pins for this product.
+    pub fn profile(&self, product: &str) -> Result<profile::Profile, String> {
+        profile::Profile::read(&self.root.join(profile::FILE), product)
+    }
+
+    /// The installed components available to a particular product. The
+    /// inventory itself stays unchanged for installer discovery and repair.
+    pub fn components_for_product(&self, product: &str) -> Result<components::Components, String> {
+        let profile = self.profile(product)?;
+        Ok(profile.restrict(self.components()?))
+    }
+
+    /// The component view for CLI processes inherited from their host product.
+    pub fn active_components(&self) -> Result<components::Components, String> {
+        match std::env::var(profile::PRODUCT_ENV) {
+            Ok(product) if !product.is_empty() => self.components_for_product(&product),
+            _ => self.components(),
+        }
     }
 
     /// `path` from a file in the home: `~/` is the user's home, a relative path is the home's.

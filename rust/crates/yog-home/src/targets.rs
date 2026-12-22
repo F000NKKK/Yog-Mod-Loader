@@ -97,11 +97,20 @@ impl Resolver {
         Ok(Self {
             local_file: home.local_file(),
             local: home.local()?,
-            components: home.components()?,
+            components: home.active_components()?,
         })
     }
 
-    /// The loader SDK: the local patch's checkout, else the newest installed.
+    /// The run-target view for a host product, without changing its process environment.
+    pub fn for_product(home: &Home, product: &str) -> Result<Self, String> {
+        Ok(Self {
+            local_file: home.local_file(),
+            local: home.local()?,
+            components: home.components_for_product(product)?,
+        })
+    }
+
+    /// The loader SDK: the local patch's checkout, else the newest selected installed.
     pub fn loader_sdk(&self) -> Option<PathBuf> {
         self.local.loader_sdk.clone().or_else(|| {
             self.components
@@ -110,7 +119,7 @@ impl Resolver {
         })
     }
 
-    /// Java `major`'s JDK: the local patch's, else the newest installed (none: the SDK finds one).
+    /// Java `major`'s JDK: the local patch's, else the newest selected installed (none: the SDK finds one).
     pub fn jdk(&self, major: u32) -> Option<PathBuf> {
         self.local.jdk(major).map(Path::to_path_buf).or_else(|| {
             self.components
@@ -305,6 +314,54 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("yog-home-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn product_resolver_uses_pins_but_local_checkout_still_wins() {
+        let root = temp("profile-targets");
+        let home = Home::at(root.clone());
+        let inventory = Components {
+            installed: ["1.0.0", "2.0.0"]
+                .into_iter()
+                .flat_map(|version| {
+                    [
+                        components::id::LOADER_SDK.to_owned(),
+                        components::id::jdk(21),
+                    ]
+                    .into_iter()
+                    .map(|id| components::Installed {
+                        path: root.join(&id).join(version),
+                        id,
+                        version: version.into(),
+                    })
+                    .collect::<Vec<_>>()
+                })
+                .collect(),
+        };
+        inventory.write(&home.components_file()).unwrap();
+        write(
+            &root.join(crate::profile::FILE),
+            &format!(
+                "[selections.stable.versions]\n{:?} = [\"1.0.0\"]\n{:?} = [\"1.0.0\"]\n",
+                components::id::LOADER_SDK,
+                components::id::jdk(21),
+            ),
+        );
+        let resolver = Resolver::for_product(&home, "stable").unwrap();
+        assert_eq!(
+            resolver.loader_sdk(),
+            Some(root.join(components::id::LOADER_SDK).join("1.0.0"))
+        );
+        assert_eq!(
+            resolver.jdk(21),
+            Some(root.join(components::id::jdk(21)).join("1.0.0"))
+        );
+        write(&home.local_file(), "[sdk]\nloader = \"checkout\"\n");
+        assert_eq!(
+            Resolver::for_product(&home, "stable").unwrap().loader_sdk(),
+            Some(root.join("checkout"))
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

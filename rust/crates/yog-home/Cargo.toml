@@ -24,3 +24,6 @@ semver = { workspace = true }
 # The user's home folder.
 dirs = { workspace = true }
 
+# The Installer owns the product selection receipt; only read its version pins.
+serde = { workspace = true }
+toml = { workspace = true, features = ["std", "parse", "serde"] }

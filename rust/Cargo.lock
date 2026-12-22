@@ -2664,7 +2664,9 @@ version = "0.11.0"
 dependencies = [
  "dirs",
  "semver",
+ "serde",
  "substrate-data",
+ "toml",
  "yog-data",
  "yog-ids",
  "yog-logging",
