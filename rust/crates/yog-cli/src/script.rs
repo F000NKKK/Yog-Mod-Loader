@@ -272,6 +272,19 @@ pub(crate) fn generate_interface(
     }
 }
 
+pub(crate) fn pull_member_up(
+    path: &str,
+    text: &str,
+    selection: yog_script_analyze::token::Span,
+    opened: &OpenSources<'_>,
+) -> Option<yog_script_analyze::InterfaceFix> {
+    if mod_root(Path::new(path)).is_some() {
+        rename::project_pull_member_up(path, text, selection, opened)
+    } else {
+        yog_script_analyze::pull_member_up(path,text,selection,Default::default(),&[])
+    }
+}
+
 pub(crate) fn extract_interface(
     path: &str,
     text: &str,

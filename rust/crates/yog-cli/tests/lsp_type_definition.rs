@@ -177,7 +177,8 @@ fn quickfix_imports_a_unique_type_from_a_closed_file() {
             "refactor.extract",
             "refactor.inline",
             "refactor.extract.function",
-            "refactor.extract.interface"
+            "refactor.extract.interface",
+            "refactor.rewrite.pullMemberUp"
         ])
     );
     write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri.as_str(),"languageId":"yog-script","version":1,"text":text}}})).unwrap();

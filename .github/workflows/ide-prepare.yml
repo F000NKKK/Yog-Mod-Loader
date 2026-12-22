@@ -69,6 +69,7 @@ jobs:
           cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test lsp_call_hierarchy
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyze variable_refactor::tests
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyze interface_fix::tests
+          cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyze pull_member::tests
           cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test lsp_variable_refactor
           cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test lsp_rename
           cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test lsp_semantic

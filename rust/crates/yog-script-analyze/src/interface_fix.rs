@@ -15,7 +15,7 @@ pub struct InterfaceFix {
     pub insertion: String,
 }
 
-fn class_contract(class: &Decl) -> Option<(&crate::ast::TypeHeader, &[Decl])> {
+pub(crate) fn class_contract(class: &Decl) -> Option<(&crate::ast::TypeHeader, &[Decl])> {
     let DeclKind::Type { header, body, .. } = &class.kind else {
         return None;
     };
@@ -34,7 +34,7 @@ fn class_contract(class: &Decl) -> Option<(&crate::ast::TypeHeader, &[Decl])> {
     Some((header, body))
 }
 
-fn interface_contract(interface: &Decl) -> Option<&[Decl]> {
+pub(crate) fn interface_contract(interface: &Decl) -> Option<&[Decl]> {
     let DeclKind::Type { header, body, .. } = &interface.kind else {
         return None;
     };
@@ -119,7 +119,7 @@ fn verify_insertion(name: &str, text: &str, env: Env<'_>, at: u32, insertion: &s
     Some(())
 }
 
-fn interface_target(
+pub(crate) fn interface_target(
     name: &str,
     text: &str,
     header: &crate::ast::TypeHeader,
@@ -138,7 +138,7 @@ fn interface_target(
     crate::type_definition(name, text, written.span.start as usize, env)
 }
 
-fn find_nominal<'a>(decls: &'a [Decl], span: Span, word: &str) -> Option<&'a Decl> {
+pub(crate) fn find_nominal<'a>(decls: &'a [Decl], span: Span, word: &str) -> Option<&'a Decl> {
     for decl in decls {
         match &decl.kind {
             DeclKind::Type { word: w, name, .. } if w.text == word && name.span == span => {
@@ -199,14 +199,14 @@ fn primitive(ty: &crate::ast::Type) -> Option<(&str, Type)> {
     }
     Some((&name.text, crate::typeck::builtin_type(&name.text)?))
 }
-struct Stub {
-    name: String,
-    params: Vec<Type>,
-    result: Type,
+pub(crate) struct Stub {
+    pub(crate) name: String,
+    pub(crate) params: Vec<Type>,
+    pub(crate) result: Type,
     code: String,
-    signature: String,
+    pub(crate) signature: String,
 }
-fn stub(method: &crate::ast::Method) -> Option<Stub> {
+pub(crate) fn stub(method: &crate::ast::Method) -> Option<Stub> {
     if !method.generics.is_empty()
         || !method.constraints.is_empty()
         || method.requires.is_some()
@@ -248,7 +248,7 @@ fn stub(method: &crate::ast::Method) -> Option<Stub> {
         signature,
     })
 }
-fn member_name(decl: &Decl) -> Option<&str> {
+pub(crate) fn member_name(decl: &Decl) -> Option<&str> {
     match &decl.kind {
         DeclKind::Method(m) => Some(&m.name.text),
         DeclKind::Field(f) => Some(&f.name.text),
@@ -260,7 +260,7 @@ fn member_name(decl: &Decl) -> Option<&str> {
         _ => None,
     }
 }
-fn object_collision(decls: &[Decl], wanted: &str) -> bool {
+pub(crate) fn object_collision(decls: &[Decl], wanted: &str) -> bool {
     decls.iter().any(|decl| match &decl.kind {
         DeclKind::Type { name, body, .. } if name.text == "Object" => body
             .iter()
@@ -337,7 +337,7 @@ fn missing_methods(class: &[Decl], contract: &[Decl]) -> Option<Vec<String>> {
     }
     Some(missing)
 }
-fn class_insertion(
+pub(crate) fn class_insertion(
     name: &str,
     text: &str,
     class: &Decl,
@@ -378,7 +378,7 @@ fn class_insertion(
         insertion,
     ))
 }
-fn same_inserted_bindings(
+pub(crate) fn same_inserted_bindings(
     before: &[SemanticToken],
     after: &[SemanticToken],
     at: u32,

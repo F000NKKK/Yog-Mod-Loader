@@ -67,6 +67,8 @@ pub use interface_fix::{
     ExtractInterface, InterfaceFix, InterfaceInsertion, extract_interface, generate_interface,
     remap_interface_span,
 };
+mod pull_member;
+pub use pull_member::pull_member_up;
 mod quickfix;
 pub use quickfix::{ImportCompletion, ImportFix, complete_imports, missing_import};
 
