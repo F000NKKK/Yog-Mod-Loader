@@ -161,8 +161,12 @@ mod tests {
         assert!(type_definition("probe.ys", text, primitive, Env::default()).is_none());
     }
     fn implementation_offsets(source: &str, at: &str) -> Vec<usize> {
+        let parsed = crate::parse("probe.ys", source);
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
         type_implementations("probe.ys", source, source.find(at).unwrap(), Env::default())
-            .into_iter().map(|target| target.span.start as usize).collect()
+            .into_iter()
+            .map(|target| target.span.start as usize)
+            .collect()
     }
 
     #[test]
@@ -176,9 +180,14 @@ mod tests {
             "i32 Use(NavigationContract<i32> target) => target.Read(7);\n"
         );
         let one = source.find("Read(i32 value) => value").unwrap();
-        assert_eq!(implementation_offsets(source, "Read(T value)"), [
-            one, source.find("Read(X value)").unwrap(), source.find("Read(string value) => value").unwrap()
-        ]);
+        assert_eq!(
+            implementation_offsets(source, "Read(T value)"),
+            [
+                one,
+                source.find("Read(X value)").unwrap(),
+                source.find("Read(string value) => value").unwrap()
+            ]
+        );
         assert_eq!(implementation_offsets(source, "Read(7)"), [one]);
     }
 
@@ -188,15 +197,24 @@ mod tests {
             "class NavigationBase { public virtual i32 Read(i32 value) => 0; public virtual i32 Read(string value) => 1; }\n",
             "class NavigationMiddle : NavigationBase { public override i32 Read(i32 value) => 2; public override i32 Read(string value) => 3; }\n",
             "class NavigationLeaf : NavigationMiddle { public override i32 Read(i32 value) => 4; }\n",
-            "class NavigationHidden : NavigationBase { public new virtual i32 Read(i32 value) => 5; }\n",
+            "class NavigationHidden : NavigationBase { public virtual new i32 Read(i32 value) => 5; }\n",
             "class NavigationOther : NavigationHidden { public override i32 Read(i32 value) => 6; }\n",
             "i32 Use(NavigationBase target) => target.Read(7);\n",
             "i32 Invalid(NavigationBase target) => target.Read(true);\n"
         );
-        let expected = [source.find("Read(i32 value) => 0").unwrap(), source.find("Read(i32 value) => 4").unwrap()];
-        assert_eq!(implementation_offsets(source, "Read(i32 value) => 0"), expected);
+        let expected = [
+            source.find("Read(i32 value) => 2").unwrap(),
+            source.find("Read(i32 value) => 4").unwrap(),
+        ];
+        assert_eq!(
+            implementation_offsets(source, "Read(i32 value) => 0"),
+            expected
+        );
         assert_eq!(implementation_offsets(source, "Read(7)"), expected);
-        assert_eq!(implementation_offsets(source, "Read(string value) => 1"), [source.find("Read(string value) => 3").unwrap()]);
+        assert_eq!(
+            implementation_offsets(source, "Read(string value) => 1"),
+            [source.find("Read(string value) => 3").unwrap()]
+        );
         assert!(implementation_offsets(source, "Read(true)").is_empty());
     }
 
@@ -207,10 +225,16 @@ mod tests {
             "class NavigationBase { public virtual i32 Read() => 1; }\n",
             "class NavigationIntroducer : NavigationBase, NavigationReader {}\n",
             "class NavigationOverride : NavigationIntroducer { public override i32 Read() => 2; }\n",
-            "class NavigationHidden : NavigationIntroducer { public new virtual i32 Read() => 3; }\n",
+            "class NavigationHidden : NavigationIntroducer { public virtual new i32 Read() => 3; }\n",
             "class NavigationElsewhere : NavigationBase { public override i32 Read() => 4; }\n"
         );
-        assert_eq!(implementation_offsets(source, "Read();"), [source.find("Read() => 1").unwrap(), source.find("Read() => 2").unwrap()]);
+        assert_eq!(
+            implementation_offsets(source, "Read();"),
+            [
+                source.find("Read() => 1").unwrap(),
+                source.find("Read() => 2").unwrap()
+            ]
+        );
     }
 
     #[test]
@@ -218,10 +242,20 @@ mod tests {
         let base = "interface NavigationReader { i32 Read(i32 value); }";
         let sibling = "class NavigationCounter : NavigationReader { public i32 Read(i32 value) => value; public i32 Read(string value) => 0; }";
         let other = crate::declarations("Closed.ys", sibling, Env::default());
-        let target = type_implementations("Open.ys", base, base.find("Read").unwrap(), Env { others: &[&other], ..Env::default() });
+        let target = type_implementations(
+            "Open.ys",
+            base,
+            base.find("Read(i32").unwrap(),
+            Env {
+                others: &[&other],
+                ..Env::default()
+            },
+        );
         assert_eq!(target.len(), 1);
         assert_eq!(target[0].source, Some(0));
-        assert_eq!(target[0].span.start as usize, sibling.find("Read(i32").unwrap());
+        assert_eq!(
+            target[0].span.start as usize,
+            sibling.find("Read(i32").unwrap()
+        );
     }
-
 }
