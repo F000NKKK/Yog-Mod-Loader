@@ -41,9 +41,10 @@ struct Session {
 }
 
 impl Session {
-    fn opened_sources(documents: &HashMap<Uri, OpenDocument>) -> Vec<(PathBuf, &str)> {
+    fn opened_sources<'a>(
+        documents: impl Iterator<Item = (&'a Uri, &'a OpenDocument)>,
+    ) -> Vec<(PathBuf, &'a str)> {
         let mut sources: Vec<_> = documents
-            .iter()
             .filter_map(|(uri, doc)| Some((super::uri::file_path(uri)?, doc.text.as_str())))
             .collect();
         sources.sort_by(|(a, _), (b, _)| a.cmp(b));
@@ -53,7 +54,7 @@ impl Session {
     fn diagnostics_for(&self, changed: &Uri) -> Vec<PublishDiagnosticsParams> {
         let path = super::uri::file_path(changed);
         let root = path.as_deref().and_then(crate::script::mod_root);
-        let opened = Self::opened_sources(&self.documents);
+        let opened = Self::opened_sources(self.documents.iter());
         let project = root.map(|root| crate::script::ScriptProject::with_opened(root, &opened));
         let mut documents: Vec<_> = self
             .documents
@@ -204,7 +205,7 @@ impl Session {
         if self.shutdown || method == "initialize" {
             return Err((-32600, "Invalid request in this session state".into()));
         }
-        let opened = Self::opened_sources(&self.documents);
+        let opened = Self::opened_sources(self.documents.iter());
         match method {
             "shutdown" => {
                 self.shutdown = true;
