@@ -31,7 +31,7 @@ pub(crate) struct ScriptProject {
 
 pub(crate) type OpenSources<'a> = [(PathBuf, &'a str)];
 
-fn project_sources(root: &Path, opened: &OpenSources<'_>) -> Vec<(String, String)> {
+pub(crate) fn project_sources(root: &Path, opened: &OpenSources<'_>) -> Vec<(String, String)> {
     let mut sources = jvm::sources(root).unwrap_or_default();
     for (path, text) in opened {
         if Format::of_path(path) != Some(Format::Script)

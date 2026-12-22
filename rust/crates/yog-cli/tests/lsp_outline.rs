@@ -178,3 +178,71 @@ fn reply(output: &mut impl std::io::BufRead) -> Value {
         assert_eq!(message["method"], "textDocument/publishDiagnostics");
     }
 }
+
+#[test]
+fn workspace_symbols_include_closed_files_and_unsaved_overlays() {
+    let root = std::env::temp_dir().join(format!("yog-symbols-{}", std::process::id()));
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(root.join("yog.toml"), "").unwrap();
+    std::fs::write(src.join("Closed.ys"), "class ClosedReader {}").unwrap();
+    let open = src.join("Open.ys");
+    std::fs::write(&open, "class StaleReader {}").unwrap();
+    let uri = url::Url::from_file_path(&open).unwrap();
+    let workspace_uri = url::Url::from_directory_path(&root).unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":workspace_uri.as_str(),"capabilities":{}}})).unwrap();
+    assert_eq!(
+        reply(&mut output)["result"]["capabilities"]["workspaceSymbolProvider"],
+        true
+    );
+    let initial = search(&mut input, &mut output, 2, "closedreader");
+    assert_eq!(initial.as_array().unwrap().len(), 1);
+    assert_eq!(initial[0]["name"], "ClosedReader");
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri.as_str(),"languageId":"yog-script","version":1,"text":"class FreshReader { i32 Read() => 3; }"}}})).unwrap();
+    let fresh = search(&mut input, &mut output, 3, "FreshReader.Read");
+    assert_eq!(fresh.as_array().unwrap().len(), 1);
+    assert_eq!(fresh[0]["name"], "Read");
+    assert_eq!(fresh[0]["containerName"], "FreshReader");
+    assert_eq!(fresh[0]["location"]["uri"], uri.as_str());
+    assert_eq!(
+        fresh[0]["location"]["range"]["start"],
+        json!({"line":0,"character":24})
+    );
+    assert!(
+        search(&mut input, &mut output, 4, "StaleReader")
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let closed = search(&mut input, &mut output, 5, "clsrdr");
+    assert_eq!(closed[0]["name"], "ClosedReader");
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":6,"method":"shutdown"}),
+    )
+    .unwrap();
+    assert_eq!(reply(&mut output)["id"], 6);
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"exit"})).unwrap();
+    assert!(process.wait().unwrap().success());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+fn search(
+    input: &mut impl std::io::Write,
+    output: &mut impl std::io::BufRead,
+    id: u32,
+    query: &str,
+) -> Value {
+    write_frame(input, &json!({"jsonrpc":"2.0","id":id,"method":"workspace/symbol","params":{"query":query}})).unwrap();
+    let response = reply(output);
+    assert_eq!(response["id"], id);
+    response["result"].clone()
+}

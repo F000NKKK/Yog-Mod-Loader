@@ -15,10 +15,14 @@ pub(super) fn symbols(uri: &Uri, text: &str, hierarchy: bool) -> Option<Value> {
                 .collect::<Vec<_>>()
         ))
     } else {
-        let mut flat = Vec::new();
-        flatten(uri, text, &symbols, None, &mut flat);
-        Some(json!(flat))
+        Some(json!(flat_symbols(uri, text, &symbols)))
     }
+}
+
+pub(super) fn flat_symbols(uri: &Uri, text: &str, symbols: &[OutlineSymbol]) -> Vec<Value> {
+    let mut flat = Vec::new();
+    flatten(uri, text, symbols, None, &mut flat);
+    flat
 }
 
 fn nested(text: &str, symbol: &OutlineSymbol) -> Option<Value> {

@@ -7,12 +7,15 @@ use lsp_types::{
     DidOpenTextDocumentParams, DocumentHighlightParams, DocumentSymbolParams, GotoDefinitionParams,
     HoverParams, InlayHintParams, PublishDiagnosticsParams, ReferenceParams, RenameParams,
     SemanticTokensParams, SignatureHelpParams, TextDocumentPositionParams, Uri,
+    WorkspaceSymbolParams,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use substrate_framing::{read_frame, write_frame};
 
-use super::{completion, diagnostics, document, inlay, outline, rename, semantic, signature};
+use super::{
+    completion, diagnostics, document, inlay, outline, rename, semantic, signature, workspace,
+};
 
 struct OpenDocument {
     text: String,
@@ -21,6 +24,7 @@ struct OpenDocument {
 #[derive(Default)]
 struct Session {
     documents: HashMap<Uri, OpenDocument>,
+    workspace_roots: Vec<PathBuf>,
     initialized: bool,
     shutdown: bool,
     signature_label_offsets: bool,
@@ -134,6 +138,7 @@ impl Session {
     fn request(&mut self, method: &str, params: Value) -> Result<Value, (i32, String)> {
         if method == "initialize" && !self.initialized {
             self.initialized = true;
+            self.workspace_roots = workspace::roots(&params);
             self.signature_label_offsets = params.pointer(
                 "/capabilities/textDocument/signatureHelp/signatureInformation/parameterInformation/labelOffsetSupport",
             ).and_then(Value::as_bool).unwrap_or(false);
@@ -169,6 +174,7 @@ impl Session {
                 "hoverProvider": true,
                 "definitionProvider": true,
                 "documentSymbolProvider": true,
+                "workspaceSymbolProvider": true,
                 "documentHighlightProvider": true,
                 "referencesProvider": true,
                 "renameProvider": {"prepareProvider": true},
@@ -233,6 +239,14 @@ impl Session {
                 Ok(json!(self.documents.get(&uri).and_then(|doc| {
                     document::definition(&uri, &doc.text, request.position, &opened)
                 })))
+            }
+            "workspace/symbol" => {
+                let request = decode::<WorkspaceSymbolParams>(params)?;
+                Ok(json!(workspace::symbols(
+                    &self.workspace_roots,
+                    &opened,
+                    &request.query
+                )))
             }
             "textDocument/documentSymbol" => {
                 let request = decode::<DocumentSymbolParams>(params)?;

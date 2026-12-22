@@ -10,5 +10,6 @@ mod semantic;
 mod server;
 mod signature;
 mod uri;
+mod workspace;
 
 pub use server::run;

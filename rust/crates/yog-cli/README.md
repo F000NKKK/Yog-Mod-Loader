@@ -6,6 +6,8 @@
 
 The command-line tool that scaffolds, checks, builds and packages mods. Its library is an implementation detail for the binary, tests and benchmarks, not a stable external API.
 
+Development (after 0.59.0): standard `workspace/symbol` searches declarations in open buffers and closed Yog project files, using the analyzer's authored outline and case-insensitive fuzzy matching.
+
 `yog lsp` provides standard LSP inlay hints for inferred types and resolved parameter names, without editor-specific inference.
 
 The standard `textDocument/documentSymbol` request returns the current open document’s declaration tree, including authored macros and local functions nested under their nearest named declarations, including inside lambdas. Clients without hierarchical symbol support receive flat symbols with container names.
