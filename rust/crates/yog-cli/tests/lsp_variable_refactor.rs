@@ -504,7 +504,10 @@ fn stdio_moves_independent_implementation_into_only_base_class() {
         "    public i32 Count => 3;\n"
     );
     let dependent = json!({"textDocument":{"uri":uri},"range":{"start":{"line":6,"character":15},"end":{"line":6,"character":24}},"context":{"diagnostics":[],"only":[kind]}});
-    assert_eq!(client.request("textDocument/codeAction", dependent), json!([]));
+    assert_eq!(
+        client.request("textDocument/codeAction", dependent),
+        json!([])
+    );
     std::fs::write(&sibling, "class Other : Base {}").unwrap();
     assert_eq!(client.request("textDocument/codeAction", params), json!([]));
     client.close();
