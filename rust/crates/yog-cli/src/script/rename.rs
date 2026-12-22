@@ -881,7 +881,9 @@ fn top_level_class(snapshot: &Snapshot, end: u32) -> bool {
     let Some((_, decls)) = project.decls.iter().find(|(p, _)| p == name) else {
         return false;
     };
-    !decls.iter().any(|d| matches!(&d.kind, DeclKind::Namespace { .. }))
+    !decls
+        .iter()
+        .any(|d| matches!(&d.kind, DeclKind::Namespace { .. }))
         && decls.iter().any(|d| {
             d.span.end == end
                 && matches!(&d.kind, DeclKind::Type { word, .. } if word.text == "class")
@@ -889,11 +891,16 @@ fn top_level_class(snapshot: &Snapshot, end: u32) -> bool {
 }
 
 fn plain_nominal(decl: &Decl) -> Option<&str> {
-    let DeclKind::Type { word, name, header, .. } = &decl.kind else {
+    let DeclKind::Type {
+        word, name, header, ..
+    } = &decl.kind
+    else {
         return None;
     };
-    (matches!(word.text.as_str(), "class" | "struct" | "record" | "interface")
-        && decl.attributes.is_empty()
+    (matches!(
+        word.text.as_str(),
+        "class" | "struct" | "record" | "interface"
+    ) && decl.attributes.is_empty()
         && !decl.has(Modifier::Partial)
         && header.has.is_empty())
     .then_some(name.text.as_str())
@@ -919,7 +926,10 @@ fn declaration_line_span(text: &str, decl: &Decl) -> Option<Span> {
             break;
         }
     }
-    let last = text.get(end..)?.find('\n').map_or(text.len(), |i| end + i + 1);
+    let last = text
+        .get(end..)?
+        .find('\n')
+        .map_or(text.len(), |i| end + i + 1);
     if !text.get(end..last)?.trim().is_empty() {
         return None;
     }
@@ -936,7 +946,10 @@ pub(super) fn project_move_type_file(
 ) -> Option<FileRefactor> {
     let snapshot = Snapshot::read(Path::new(path), text, opened)?;
     if snapshot.sources.iter().any(|(name, source)| {
-        !snapshot.root.join(name).starts_with(snapshot.root.join(super::SOURCES))
+        !snapshot
+            .root
+            .join(name)
+            .starts_with(snapshot.root.join(super::SOURCES))
             || !yog_script_analyze::method_family_source_safe(name, source)
     }) {
         return None;
@@ -944,15 +957,24 @@ pub(super) fn project_move_type_file(
     let project = ScriptProject::from_sources(&snapshot.root, &snapshot.sources);
     let name = &snapshot.sources[snapshot.selected].0;
     let (_, decls) = project.decls.iter().find(|(p, _)| p == name)?;
-    if decls.iter().any(|d| matches!(&d.kind, DeclKind::Namespace { .. } | DeclKind::Using { .. } | DeclKind::Alias { .. })) {
+    if decls.iter().any(|d| {
+        matches!(
+            &d.kind,
+            DeclKind::Namespace { .. } | DeclKind::Using { .. } | DeclKind::Alias { .. }
+        )
+    }) {
         return None;
     }
-    let decl = decls.iter().find(|d| d.span.start <= selection.start && selection.end <= d.span.end)?;
+    let decl = decls
+        .iter()
+        .find(|d| d.span.start <= selection.start && selection.end <= d.span.end)?;
     let target = vacant_sibling(path, plain_nominal(decl)?, opened)?;
     let span = declaration_line_span(text, decl)?;
     let content = text.get(span.start as usize..span.end as usize)?.to_owned();
     let mut after = snapshot.sources.clone();
-    after[snapshot.selected].1.replace_range(span.start as usize..span.end as usize, "");
+    after[snapshot.selected]
+        .1
+        .replace_range(span.start as usize..span.end as usize, "");
     after.push((crate::shown_path(&snapshot.root, &target), content.clone()));
     let relocation = Relocation {
         source: snapshot.selected,
@@ -961,7 +983,12 @@ pub(super) fn project_move_type_file(
         prefix: 0,
     };
     relocation.verify(&snapshot.root, &snapshot.sources, &after)?;
-    Some(FileRefactor { path: target, content, span, replacement: String::new() })
+    Some(FileRefactor {
+        path: target,
+        content,
+        span,
+        replacement: String::new(),
+    })
 }
 
 fn vacant_sibling(path: &str, name: &str, opened: &OpenSources<'_>) -> Option<PathBuf> {

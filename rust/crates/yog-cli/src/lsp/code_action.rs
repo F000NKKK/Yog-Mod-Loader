@@ -87,7 +87,12 @@ fn nominal_refactors(
         if file_requested
             && let Some(file) = crate::script::extract_interface_file(path, text, opened, &fix)
             && let Some(action) = file_action(
-                request, text, version, file, "Extract interface to", "refactor.extract.interfaceFile",
+                request,
+                text,
+                version,
+                file,
+                "Extract interface to",
+                "refactor.extract.interfaceFile",
             )
         {
             fixes.push(action);
@@ -102,7 +107,12 @@ fn nominal_refactors(
         && wants(request, "refactor.extract.moveType")
         && let Some(file) = crate::script::move_type_file(path, text, selection, opened)
         && let Some(action) = file_action(
-            request, text, version, file, "Move type to", "refactor.extract.moveType",
+            request,
+            text,
+            version,
+            file,
+            "Move type to",
+            "refactor.extract.moveType",
         )
     {
         fixes.push(action);

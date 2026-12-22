@@ -415,7 +415,10 @@ fn stdio_moves_top_level_type_preserving_closed_references() {
     assert!(!target.exists());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
     std::fs::write(&target, "// keep me").unwrap();
-    assert_eq!(actions(&mut client, &uri, &source, "MoveProbe", kind), json!([]));
+    assert_eq!(
+        actions(&mut client, &uri, &source, "MoveProbe", kind),
+        json!([])
+    );
     client.close();
     let _ = std::fs::remove_dir_all(root);
 }
