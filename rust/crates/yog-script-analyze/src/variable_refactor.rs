@@ -221,38 +221,79 @@ impl<'a> Context<'a> {
         }
     }
 
-    fn extract_method(&self, decl: &'a Decl, method: &'a crate::ast::Method, stmts: &'a [Stmt], plans: &mut Vec<Plan<'a>>) {
+    fn extract_method(
+        &self,
+        decl: &'a Decl,
+        method: &'a crate::ast::Method,
+        stmts: &'a [Stmt],
+        plans: &mut Vec<Plan<'a>>,
+    ) {
         use crate::ast::Modifier;
-        if self.selection.start == self.selection.end || !decl.attributes.is_empty()
-            || decl.modifiers.iter().any(|m| !matches!(m, Modifier::Public | Modifier::Private | Modifier::Internal | Modifier::Static))
-            || !method.generics.is_empty() || !method.constraints.is_empty() || method.requires.is_some() || method.explicit.is_some() {
+        if self.selection.start == self.selection.end
+            || !decl.attributes.is_empty()
+            || decl.modifiers.iter().any(|m| {
+                !matches!(
+                    m,
+                    Modifier::Public | Modifier::Private | Modifier::Internal | Modifier::Static
+                )
+            })
+            || !method.generics.is_empty()
+            || !method.constraints.is_empty()
+            || method.requires.is_some()
+            || method.explicit.is_some()
+        {
             return;
         }
         for stmt in stmts {
-            let Stmt::Return(Some(value), keyword) = stmt else { continue };
-            if self.selection == value.span && !matches!(value.kind, ExprKind::Ident(_))
-                && let Some(plan) = self.method_plan(method, value, *keyword) { plans.push(plan); }
+            let Stmt::Return(Some(value), keyword) = stmt else {
+                continue;
+            };
+            if self.selection == value.span
+                && !matches!(value.kind, ExprKind::Ident(_))
+                && let Some(plan) = self.method_plan(method, value, *keyword)
+            {
+                plans.push(plan);
+            }
         }
     }
 
-    fn method_plan(&self, method: &crate::ast::Method, value: &'a Expr, keyword: Span) -> Option<Plan<'a>> {
+    fn method_plan(
+        &self,
+        method: &crate::ast::Method,
+        value: &'a Expr,
+        keyword: Span,
+    ) -> Option<Plan<'a>> {
         let ty = self.checked.types.of(value)?.clone();
         let ret = scalar_name(&ty)?;
-        if !pure_scalar(value, &self.checked.types) { return None; }
+        if !pure_scalar(value, &self.checked.types) {
+            return None;
+        }
         let captures = capture_params(value, method, self.checked, self.text)?;
         let span = self.return_span(value, keyword)?;
         let start = span.start as usize;
-        let expr = self.text.get(value.span.start as usize..value.span.end as usize)?;
+        let expr = self
+            .text
+            .get(value.span.start as usize..value.span.end as usize)?;
         let mut replacement = format!("{ret} {}(", self.method_name);
-        let declaration = Span::new(start + ret.len() + 1, start + ret.len() + 1 + self.method_name.len());
+        let declaration = Span::new(
+            start + ret.len() + 1,
+            start + ret.len() + 1 + self.method_name.len(),
+        );
         let mut mapped = Vec::new();
         for (index, (name, outer, ty)) in captures.iter().enumerate() {
-            if index != 0 { replacement.push_str(", "); }
+            if index != 0 {
+                replacement.push_str(", ");
+            }
             replacement.push_str(scalar_name(ty)?);
             replacement.push(' ');
             let at = start + replacement.len();
             replacement.push_str(name);
-            mapped.push(Capture { outer: *outer, declaration: Span::new(at, at + name.len()), argument: Span::new(at, at), ty: ty.clone() });
+            mapped.push(Capture {
+                outer: *outer,
+                declaration: Span::new(at, at + name.len()),
+                argument: Span::new(at, at),
+                ty: ty.clone(),
+            });
         }
         replacement.push_str(") { return ");
         let moved = start + replacement.len();
@@ -265,14 +306,33 @@ impl<'a> Context<'a> {
         replacement.push_str(&self.method_name);
         replacement.push('(');
         for (index, ((name, _, _), capture)) in captures.iter().zip(&mut mapped).enumerate() {
-            if index != 0 { replacement.push_str(", "); }
+            if index != 0 {
+                replacement.push_str(", ");
+            }
             let at = start + replacement.len();
             replacement.push_str(name);
             capture.argument = Span::new(at, at + name.len());
         }
         replacement.push_str(");");
         self.checked_length(span, &replacement)?;
-        Some(Plan { action: VariableRefactor { kind: VariableRefactorKind::ExtractMethod, title: "Extract method".into(), span, replacement }, old_expr: value, new_expr: Span::new(moved,moved+expr.len()), removed: None, added: None, helper: Some(Helper { declaration, usage, captures: mapped, ty }) })
+        Some(Plan {
+            action: VariableRefactor {
+                kind: VariableRefactorKind::ExtractMethod,
+                title: "Extract method".into(),
+                span,
+                replacement,
+            },
+            old_expr: value,
+            new_expr: Span::new(moved, moved + expr.len()),
+            removed: None,
+            added: None,
+            helper: Some(Helper {
+                declaration,
+                usage,
+                captures: mapped,
+                ty,
+            }),
+        })
     }
 
     fn selected(&self, span: Span) -> bool {
@@ -450,14 +510,26 @@ fn only_use(checked: &Checked, spans: LocalSpans) -> bool {
 
 fn scalar_name(ty: &Type) -> Option<&'static str> {
     Some(match ty {
-        Type::I8 => "i8", Type::I16 => "i16", Type::I32 => "i32", Type::I64 => "i64",
-        Type::U8 => "u8", Type::U16 => "u16", Type::U32 => "u32", Type::U64 => "u64",
-        Type::F32 => "f32", Type::F64 => "f64", Type::Char => "char", Type::Bool => "bool", _ => return None,
+        Type::I8 => "i8",
+        Type::I16 => "i16",
+        Type::I32 => "i32",
+        Type::I64 => "i64",
+        Type::U8 => "u8",
+        Type::U16 => "u16",
+        Type::U32 => "u32",
+        Type::U64 => "u64",
+        Type::F32 => "f32",
+        Type::F64 => "f64",
+        Type::Char => "char",
+        Type::Bool => "bool",
+        _ => return None,
     })
 }
 
 fn contains_call(expr: &Expr) -> bool {
-    if matches!(expr.kind, ExprKind::Call { .. }) { return true; }
+    if matches!(expr.kind, ExprKind::Call { .. }) {
+        return true;
+    }
     let mut found = false;
     expr.each_child(|child| found |= contains_call(child));
     found
@@ -467,19 +539,40 @@ fn pure_scalar(expr: &Expr, types: &Types) -> bool {
     !contains_call(expr) && movable(expr, types)
 }
 
-fn capture_params(value: &Expr, method: &crate::ast::Method, checked: &Checked, text: &str) -> Option<Vec<(String, Span, Type)>> {
+fn capture_params(
+    value: &Expr,
+    method: &crate::ast::Method,
+    checked: &Checked,
+    text: &str,
+) -> Option<Vec<(String, Span, Type)>> {
     let mut captures = Vec::new();
     let mut stack = vec![value];
     while let Some(expr) = stack.pop() {
         if let ExprKind::Ident(name) = &expr.kind {
             let target = exact_ref(checked, expr.span)?;
-            let param = method.params.iter().find(|p| p.name.span == target.span && p.name.text == *name)?;
-            if target.kind != DefKind::Param || param.pass.is_some() || param.extension || param.params || param.lifetime.is_some()
-                || text.get(expr.span.start as usize..expr.span.end as usize)? != name.as_str() { return None; }
+            let param = method
+                .params
+                .iter()
+                .find(|p| p.name.span == target.span && p.name.text == *name)?;
+            if target.kind != DefKind::Param
+                || param.pass.is_some()
+                || param.extension
+                || param.params
+                || param.lifetime.is_some()
+                || text.get(expr.span.start as usize..expr.span.end as usize)? != name.as_str()
+            {
+                return None;
+            }
             let ty = checked.types.of(expr)?.clone();
-            if let Some((_, _, previous)) = captures.iter().find(|(_, span, _)| *span == target.span) {
-                if previous != &ty { return None; }
-            } else { captures.push((name.clone(), target.span, ty)); }
+            if let Some((_, _, previous)) =
+                captures.iter().find(|(_, span, _)| *span == target.span)
+            {
+                if previous != &ty {
+                    return None;
+                }
+            } else {
+                captures.push((name.clone(), target.span, ty));
+            }
         }
         expr.each_child(|child| stack.push(child));
     }
@@ -489,9 +582,11 @@ fn capture_params(value: &Expr, method: &crate::ast::Method, checked: &Checked, 
 }
 
 fn exact_ref(checked: &Checked, span: Span) -> Option<&crate::resolve::Def> {
-    let mut refs = checked.symbols.refs.iter().filter(|(at,_)| *at == span);
+    let mut refs = checked.symbols.refs.iter().filter(|(at, _)| *at == span);
     let (_, id) = refs.next()?;
-    if refs.next().is_some() { return None; }
+    if refs.next().is_some() {
+        return None;
+    }
     checked.symbols.defs.get(*id)
 }
 
@@ -619,36 +714,97 @@ fn moved_in_block<'a>(stmts: &'a [Stmt], checked: &Checked, plan: &Plan<'_>) -> 
     })
 }
 
-fn helper_moved<'a>(stmts: &'a [Stmt], checked: &Checked, moved: Span, helper: &Helper) -> Option<&'a Expr> {
+fn helper_moved<'a>(
+    stmts: &'a [Stmt],
+    checked: &Checked,
+    moved: Span,
+    helper: &Helper,
+) -> Option<&'a Expr> {
     stmts.windows(2).find_map(|pair| {
-        let [Stmt::Function(declaration), Stmt::Return(Some(call), _)] = pair else { return None };
-        let DeclKind::Method(method) = &declaration.kind else { return None };
-        let Some(MethodBody::Block(block)) = &method.body else { return None };
-        let [Stmt::Return(Some(value), _)] = block.stmts.as_slice() else { return None };
-        let ExprKind::Call{callee,args} = &call.kind else { return None };
-        if method.name.span != helper.declaration || callee.span != helper.usage || value.span != moved
-            || method.params.len() != helper.captures.len() || args.len() != helper.captures.len()
-            || !plain_scalar(call, &checked.types) || checked.types.of(call) != Some(&helper.ty)
-            || !pure_scalar(value,&checked.types) || !verified_helper_call(checked, call, helper) { return None; }
-        for ((param,arg), capture) in method.params.iter().zip(args).zip(&helper.captures) {
-            if param.name.span != capture.declaration || arg.value.span != capture.argument
-                || arg.pass.is_some() || arg.name.is_some() || !plain_scalar(&arg.value,&checked.types)
+        let [Stmt::Function(declaration), Stmt::Return(Some(call), _)] = pair else {
+            return None;
+        };
+        let DeclKind::Method(method) = &declaration.kind else {
+            return None;
+        };
+        let Some(MethodBody::Block(block)) = &method.body else {
+            return None;
+        };
+        let [Stmt::Return(Some(value), _)] = block.stmts.as_slice() else {
+            return None;
+        };
+        let ExprKind::Call { callee, args } = &call.kind else {
+            return None;
+        };
+        if method.name.span != helper.declaration
+            || callee.span != helper.usage
+            || value.span != moved
+            || method.params.len() != helper.captures.len()
+            || args.len() != helper.captures.len()
+            || !plain_scalar(call, &checked.types)
+            || checked.types.of(call) != Some(&helper.ty)
+            || !pure_scalar(value, &checked.types)
+            || !verified_helper_call(checked, call, helper)
+        {
+            return None;
+        }
+        for ((param, arg), capture) in method.params.iter().zip(args).zip(&helper.captures) {
+            if param.name.span != capture.declaration
+                || arg.value.span != capture.argument
+                || arg.pass.is_some()
+                || arg.name.is_some()
+                || !plain_scalar(&arg.value, &checked.types)
                 || checked.types.of(&arg.value) != Some(&capture.ty)
-                || exact_ref(checked,arg.value.span).is_none_or(|def| def.span != capture.outer || def.kind != DefKind::Param)
-                || !checked.symbols.defs.iter().any(|def| def.span == capture.declaration && def.kind == DefKind::Param) { return None; }
+                || exact_ref(checked, arg.value.span)
+                    .is_none_or(|def| def.span != capture.outer || def.kind != DefKind::Param)
+                || !checked
+                    .symbols
+                    .defs
+                    .iter()
+                    .any(|def| def.span == capture.declaration && def.kind == DefKind::Param)
+            {
+                return None;
+            }
         }
         Some(value)
     })
 }
 
 fn verified_helper_call(checked: &Checked, call: &Expr, helper: &Helper) -> bool {
-    let Some(method) = checked.types.method(call) else { return false; };
-    if method.ret != helper.ty || method.taken.len() != helper.captures.len()
-        || !method.taken.iter().zip(&helper.captures).all(|(ty,c)| ty == &c.ty) { return false; }
-    let Some(def) = exact_ref(checked, helper.usage) else { return false; };
-    def.span == helper.declaration && def.kind == DefKind::Method
-        && checked.types.applicable_calls().iter().any(|(at,target,_,origin,_)| *at == helper.usage && *target == helper.declaration && *origin == SymbolSource::Current)
-        && checked.symbols.local_functions.iter().any(|&id| checked.symbols.defs.get(id).is_some_and(|d| d.span == helper.declaration))
+    let Some(method) = checked.types.method(call) else {
+        return false;
+    };
+    if method.ret != helper.ty
+        || method.taken.len() != helper.captures.len()
+        || !method
+            .taken
+            .iter()
+            .zip(&helper.captures)
+            .all(|(ty, c)| ty == &c.ty)
+    {
+        return false;
+    }
+    let Some(def) = exact_ref(checked, helper.usage) else {
+        return false;
+    };
+    def.span == helper.declaration
+        && def.kind == DefKind::Method
+        && checked
+            .types
+            .applicable_calls()
+            .iter()
+            .any(|(at, target, _, origin, _)| {
+                *at == helper.usage
+                    && *target == helper.declaration
+                    && *origin == SymbolSource::Current
+            })
+        && checked.symbols.local_functions.iter().any(|&id| {
+            checked
+                .symbols
+                .defs
+                .get(id)
+                .is_some_and(|d| d.span == helper.declaration)
+        })
 }
 
 fn same_expression(old: &Expr, new: &Expr, before: &Types, after: &Types) -> bool {
@@ -682,14 +838,26 @@ impl Plan<'_> {
     fn omitted(&self, span: Span, original: bool) -> bool {
         let local = if original { self.removed } else { self.added };
         local.is_some_and(|local| local.includes(span))
-            || !original && self.helper.as_ref().is_some_and(|h| span == h.declaration || span == h.usage || h.captures.iter().any(|c| span == c.declaration || span == c.argument))
+            || !original
+                && self.helper.as_ref().is_some_and(|h| {
+                    span == h.declaration
+                        || span == h.usage
+                        || h.captures
+                            .iter()
+                            .any(|c| span == c.declaration || span == c.argument)
+                })
     }
 
     fn target(&self, span: Span, original: bool) -> Option<Span> {
-        if !original && let Some(h) = &self.helper && let Some(c) = h.captures.iter().find(|c| c.declaration == span) {
+        if !original
+            && let Some(h) = &self.helper
+            && let Some(c) = h.captures.iter().find(|c| c.declaration == span)
+        {
             return Some(c.outer);
         }
-        if self.omitted(span, original) { return None; }
+        if self.omitted(span, original) {
+            return None;
+        }
         self.remap(span, original)
     }
 
@@ -930,19 +1098,33 @@ mod tests {
 
     #[test]
     fn extract_method_explicit_params_and_fresh_name() {
-        let text="i32 Extracted() => 5; i32 Use(i32 value, i32 second) { return second + value + value; }";
-        let fix=action(text,"second + value + value",VariableRefactorKind::ExtractMethod).unwrap();
-        assert_eq!(rewritten(text,&fix),"i32 Extracted() => 5; i32 Use(i32 value, i32 second) { i32 Extracted2(i32 value, i32 second) { return second + value + value; } return Extracted2(value, second); }");
+        let text = "i32 Extracted() => 5; i32 Use(i32 value, i32 second) { return second + value + value; }";
+        let fix = action(
+            text,
+            "second + value + value",
+            VariableRefactorKind::ExtractMethod,
+        )
+        .unwrap();
+        assert_eq!(
+            rewritten(text, &fix),
+            "i32 Extracted() => 5; i32 Use(i32 value, i32 second) { i32 Extracted2(i32 value, i32 second) { return second + value + value; } return Extracted2(value, second); }"
+        );
     }
 
     #[test]
     fn method_extraction_rejects_side_effects_and_local_capture() {
-        for (text,selected) in [
-            ("i32 Read(i32 value) => value; i32 Use(i32 value) { return Read(value); }","Read(value)"),
-            ("i32 Use(i32 value) { let other = 1; return other + value; }","other + value"),
-            ("i32 Use(bool b) { if (b) return 2; return 3; }","2"),
+        for (text, selected) in [
+            (
+                "i32 Read(i32 value) => value; i32 Use(i32 value) { return Read(value); }",
+                "Read(value)",
+            ),
+            (
+                "i32 Use(i32 value) { let other = 1; return other + value; }",
+                "other + value",
+            ),
+            ("i32 Use(bool b) { if (b) return 2; return 3; }", "2"),
         ] {
-            assert!(action(text,selected,VariableRefactorKind::ExtractMethod).is_none());
+            assert!(action(text, selected, VariableRefactorKind::ExtractMethod).is_none());
         }
     }
 }

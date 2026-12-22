@@ -106,7 +106,15 @@ fn stdio_extract_inline_and_action_kind_filter() {
         json!({"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":SOURCE}}),
     );
     let result = actions(&mut client, &uri, SOURCE, "value + 1", "refactor.extract");
-    let result = Value::Array(result.as_array().unwrap().iter().filter(|row| row["title"] == "Extract variable").cloned().collect());
+    let result = Value::Array(
+        result
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["title"] == "Extract variable")
+            .cloned()
+            .collect(),
+    );
     verify(
         &result,
         &uri,
@@ -139,19 +147,46 @@ fn stdio_extract_inline_and_action_kind_filter() {
 
 #[test]
 fn stdio_extract_method_with_explicit_scalar_parameter() {
-    let path=std::env::temp_dir().join(format!("yog-method-action-{}.ys",std::process::id()));
-    let uri=url::Url::from_file_path(path).unwrap().to_string();
-    let mut client=Client::start();
-    client.notify("textDocument/didOpen",json!({"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":SOURCE}}));
-    let result=actions(&mut client,&uri,SOURCE,"value + 1","refactor.extract.function");
-    verify(&result,&uri,"refactor.extract.function",1,selection(SOURCE,"return value + 1;"),"i32 Extracted(i32 value) { return value + 1; } return Extracted(value);");
-    let changed="i32 Use(i32 value) { /* 💡 */ i32 Extracted(i32 value) { return value + 1; } return Extracted(value); }";
-    client.notify("textDocument/didChange",json!({"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":changed}]}));
-    let definition=client.request("textDocument/definition",json!({"textDocument":{"uri":uri},"position":selection(changed,"Extracted")["start"]}));
-    let start = changed[..changed.find("Extracted").unwrap()].encode_utf16().count();
+    let path = std::env::temp_dir().join(format!("yog-method-action-{}.ys", std::process::id()));
+    let uri = url::Url::from_file_path(path).unwrap().to_string();
+    let mut client = Client::start();
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":SOURCE}}),
+    );
+    let result = actions(
+        &mut client,
+        &uri,
+        SOURCE,
+        "value + 1",
+        "refactor.extract.function",
+    );
+    verify(
+        &result,
+        &uri,
+        "refactor.extract.function",
+        1,
+        selection(SOURCE, "return value + 1;"),
+        "i32 Extracted(i32 value) { return value + 1; } return Extracted(value);",
+    );
+    let changed = "i32 Use(i32 value) { /* 💡 */ i32 Extracted(i32 value) { return value + 1; } return Extracted(value); }";
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":changed}]}),
+    );
+    let definition = client.request(
+        "textDocument/definition",
+        json!({"textDocument":{"uri":uri},"position":selection(changed,"Extracted")["start"]}),
+    );
+    let start = changed[..changed.find("Extracted").unwrap()]
+        .encode_utf16()
+        .count();
     let expected = json!({"start":{"line":0,"character":start},"end":{"line":0,"character":start+"Extracted".len()}});
-    let target = definition.as_array().and_then(|items| items.first()).unwrap_or(&definition);
-    assert_eq!(target["uri"],uri,"{definition}");
-    assert_eq!(target["range"],expected,"{definition}");
+    let target = definition
+        .as_array()
+        .and_then(|items| items.first())
+        .unwrap_or(&definition);
+    assert_eq!(target["uri"], uri, "{definition}");
+    assert_eq!(target["range"], expected, "{definition}");
     client.close();
 }
