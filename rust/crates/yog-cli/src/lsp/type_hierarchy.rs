@@ -1,8 +1,8 @@
 //! LSP type hierarchy with opaque, session-local item identity.
+use crate::script::{HierarchyLocation, HierarchySnapshot, OpenSources};
 use lsp_types::{Position, SymbolKind, Uri};
 use serde_json::{Value, json};
 use yog_script_analyze::OutlineKind;
-use crate::script::{HierarchyLocation, HierarchySnapshot, OpenSources};
 
 #[derive(Default)]
 pub(super) struct State {
@@ -15,43 +15,86 @@ struct Active {
 }
 
 impl State {
-    pub(super) fn prepare(&mut self, uri: &Uri, text: &str, position: Position, opened: &OpenSources<'_>) -> Option<Vec<Value>> {
+    pub(super) fn prepare(
+        &mut self,
+        uri: &Uri,
+        text: &str,
+        position: Position,
+        opened: &OpenSources<'_>,
+    ) -> Option<Vec<Value>> {
         self.active = None;
         self.generation = self.generation.checked_add(1)?;
         let path = super::uri::file_path(uri)?;
         let offset = super::document::offset(text, position)?;
         let snapshot = HierarchySnapshot::capture(&path, opened)?;
-        if snapshot.text(&snapshot.current)? != text { return None; }
+        if snapshot.text(&snapshot.current)? != text {
+            return None;
+        }
         let query = snapshot.query(&snapshot.current, offset)?;
-        if !snapshot.unchanged(opened) { return None; }
-        let mut active = Active { snapshot, items: Vec::new() };
+        if !snapshot.unchanged(opened) {
+            return None;
+        }
+        let mut active = Active {
+            snapshot,
+            items: Vec::new(),
+        };
         let item = active.register(query.target, self.generation)?;
         self.active = Some(active);
         Some(vec![item])
     }
 
-    pub(super) fn expand(&mut self, item: &Value, parents: bool, opened: &OpenSources<'_>) -> Option<Vec<Value>> {
+    pub(super) fn expand(
+        &mut self,
+        item: &Value,
+        parents: bool,
+        opened: &OpenSources<'_>,
+    ) -> Option<Vec<Value>> {
         let active = self.active.as_mut()?;
-        if item.pointer("/data/generation")?.as_str()? != self.generation.to_string() { return None; }
+        if item.pointer("/data/generation")?.as_str()? != self.generation.to_string() {
+            return None;
+        }
         let id = usize::try_from(item.pointer("/data/id")?.as_u64()?).ok()?;
         let location = active.items.get(id)?.clone();
         let expected = active.item(&location, id, self.generation)?;
         // Clients may omit optional presentation fields, but cannot replace
         // the immutable semantic identity or range associated with this token.
-        if ["name", "kind", "uri", "range", "selectionRange"].iter().any(|key| item.get(*key) != expected.get(*key))
-            || !active.snapshot.unchanged(opened) { return None; }
-        let graph = active.snapshot.query(&location.source, location.selection.start as usize)?;
-        if graph.target != location || !active.snapshot.unchanged(opened) { return None; }
-        let next = if parents { graph.supertypes } else { graph.subtypes };
-        Some(next.into_iter().filter_map(|location| active.register(location, self.generation)).collect())
+        if ["name", "kind", "uri", "range", "selectionRange"]
+            .iter()
+            .any(|key| item.get(*key) != expected.get(*key))
+            || !active.snapshot.unchanged(opened)
+        {
+            return None;
+        }
+        let graph = active
+            .snapshot
+            .query(&location.source, location.selection.start as usize)?;
+        if graph.target != location || !active.snapshot.unchanged(opened) {
+            return None;
+        }
+        let next = if parents {
+            graph.supertypes
+        } else {
+            graph.subtypes
+        };
+        Some(
+            next.into_iter()
+                .filter_map(|location| active.register(location, self.generation))
+                .collect(),
+        )
     }
 }
 
 impl Active {
     fn register(&mut self, location: HierarchyLocation, generation: u64) -> Option<Value> {
-        let id = self.items.iter().position(|old| *old == location).unwrap_or(self.items.len());
+        let id = self
+            .items
+            .iter()
+            .position(|old| *old == location)
+            .unwrap_or(self.items.len());
         let item = self.item(&location, id, generation)?;
-        if id == self.items.len() { self.items.push(location); }
+        if id == self.items.len() {
+            self.items.push(location);
+        }
         Some(item)
     }
 
@@ -71,7 +114,9 @@ impl Active {
             "selectionRange": super::document::range(text, location.selection.start, location.selection.end)?,
             "data": { "generation": generation.to_string(), "id": id },
         });
-        if location.arity != 0 { item["detail"] = json!(format!("arity {}", location.arity)); }
+        if location.arity != 0 {
+            item["detail"] = json!(format!("arity {}", location.arity));
+        }
         Some(item)
     }
 }

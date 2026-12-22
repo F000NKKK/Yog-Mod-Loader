@@ -2,16 +2,16 @@
 //! compiler (`yog-script-build`), what's wrong reported at its file, line
 //! and column; errors stop the build.
 
-pub mod jvm;
 pub(crate) mod call_hierarchy;
+pub mod jvm;
 mod references;
 mod rename;
 mod targets;
 mod type_hierarchy;
-pub(crate) use type_hierarchy::{HierarchyLocation, HierarchySnapshot};
 pub(crate) use references::{reference_counts, references};
 pub(crate) use rename::{ProjectEdit, prepare_project_rename, rename_project};
 pub use targets::validate_targets;
+pub(crate) use type_hierarchy::{HierarchyLocation, HierarchySnapshot};
 
 use std::path::{Path, PathBuf};
 

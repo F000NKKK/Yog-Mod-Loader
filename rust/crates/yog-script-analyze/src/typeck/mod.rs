@@ -294,14 +294,18 @@ fn check_with_editor<'d>(
     if let Some((source, query)) = implementation {
         match query {
             crate::Navigation::Implementations(offset) => {
-                c.types.implementations = c.method_implementations(source, offset, &file.decls, others)
+                c.types.implementations = c
+                    .method_implementations(source, offset, &file.decls, others)
                     .unwrap_or_else(|| c.type_implementations(source, offset));
             }
             crate::Navigation::Hierarchy(offset) => {
                 // Sibling aliases aren't retained in declaration context yet.
-                let aliases = std::iter::once(file.decls.as_slice()).chain(others.iter().copied())
+                let aliases = std::iter::once(file.decls.as_slice())
+                    .chain(others.iter().copied())
                     .any(|decls| !names::Directives::collect(decls).aliases.is_empty());
-                if !aliases { c.types.hierarchy = c.type_hierarchy(source, offset); }
+                if !aliases {
+                    c.types.hierarchy = c.type_hierarchy(source, offset);
+                }
             }
         }
     }

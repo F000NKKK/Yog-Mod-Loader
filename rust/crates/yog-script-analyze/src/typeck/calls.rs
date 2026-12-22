@@ -205,7 +205,8 @@ impl Checker<'_, '_, '_> {
                     self.capture_implementation_call(m, context, span, given);
                 }
                 if let (Some(span), Some(origin)) = (name_span, context.method_origin) {
-                    self.types.mark_applicable_call_definition(span, &m.name, origin);
+                    self.types
+                        .mark_applicable_call_definition(span, &m.name, origin);
                 }
                 self.capture_parameter_hints(
                     &m.params,

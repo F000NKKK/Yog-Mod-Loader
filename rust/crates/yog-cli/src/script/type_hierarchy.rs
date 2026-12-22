@@ -37,9 +37,13 @@ impl HierarchySnapshot {
             let mut sources = project_sources(root, opened);
             sources.sort_by(|(left, _), (right, _)| left.cmp(right));
             if sources.windows(2).any(|pair| pair[0].0 == pair[1].0)
-                || sources.iter().any(|(name, _)| !normal_relative(Path::new(name)))
+                || sources
+                    .iter()
+                    .any(|(name, _)| !normal_relative(Path::new(name)))
                 || !sources.iter().any(|(name, _)| *name == current)
-            { return None; }
+            {
+                return None;
+            }
             let manifest = std::fs::read(root.join(crate::project::manifest::MANIFEST)).ok()?;
             (current, sources, Some(manifest))
         } else {
@@ -47,7 +51,13 @@ impl HierarchySnapshot {
             let current = anchor.to_str()?.to_owned();
             (current.clone(), vec![(current, (*text).to_owned())], None)
         };
-        Some(Self { anchor: anchor.to_path_buf(), root: root.map(Path::to_path_buf), manifest, current, sources })
+        Some(Self {
+            anchor: anchor.to_path_buf(),
+            root: root.map(Path::to_path_buf),
+            manifest,
+            current,
+            sources,
+        })
     }
 
     pub(crate) fn unchanged(&self, opened: &OpenSources<'_>) -> bool {
@@ -55,14 +65,19 @@ impl HierarchySnapshot {
     }
 
     pub(crate) fn text(&self, name: &str) -> Option<&str> {
-        self.sources.iter().find(|(source, _)| source == name).map(|(_, text)| text.as_str())
+        self.sources
+            .iter()
+            .find(|(source, _)| source == name)
+            .map(|(_, text)| text.as_str())
     }
 
     pub(crate) fn path(&self, name: &str) -> Option<PathBuf> {
         self.text(name)?;
         if let Some(root) = &self.root {
             normal_relative(Path::new(name)).then(|| root.join(name))
-        } else { (name == self.current).then(|| self.anchor.clone()) }
+        } else {
+            (name == self.current).then(|| self.anchor.clone())
+        }
     }
 
     pub(crate) fn query(&self, name: &str, offset: usize) -> Option<LocatedHierarchy> {
@@ -70,10 +85,20 @@ impl HierarchySnapshot {
         let graph = if let Some(root) = &self.root {
             let project = ScriptProject::from_sources(root, &self.sources);
             let others = project.other_declarations(name);
-            yog_script_analyze::type_hierarchy(name, text, offset, Env {
-                files: Some(&project.files), to_server: project.to_server, others: &others, ..Env::default()
-            })?
-        } else { yog_script_analyze::type_hierarchy(name, text, offset, Env::default())? };
+            yog_script_analyze::type_hierarchy(
+                name,
+                text,
+                offset,
+                Env {
+                    files: Some(&project.files),
+                    to_server: project.to_server,
+                    others: &others,
+                    ..Env::default()
+                },
+            )?
+        } else {
+            yog_script_analyze::type_hierarchy(name, text, offset, Env::default())?
+        };
         let locate = |node: HierarchyNode| self.locate(name, node);
         Some(LocatedHierarchy {
             target: locate(graph.target)?,
@@ -85,17 +110,38 @@ impl HierarchySnapshot {
     fn locate(&self, current: &str, node: HierarchyNode) -> Option<HierarchyLocation> {
         let declaration = node.declaration;
         let source = if let Some(index) = declaration.source {
-            self.sources.iter().filter(|(name, _)| name != current).nth(index)?.0.as_str()
-        } else { current };
-        if self.root.is_some() && !Path::new(source).starts_with(super::SOURCES) { return None; }
-        let outline = yog_script_analyze::hierarchy_outline(source, self.text(source)?, declaration.span, &declaration.spelling)?;
+            self.sources
+                .iter()
+                .filter(|(name, _)| name != current)
+                .nth(index)?
+                .0
+                .as_str()
+        } else {
+            current
+        };
+        if self.root.is_some() && !Path::new(source).starts_with(super::SOURCES) {
+            return None;
+        }
+        let outline = yog_script_analyze::hierarchy_outline(
+            source,
+            self.text(source)?,
+            declaration.span,
+            &declaration.spelling,
+        )?;
         Some(HierarchyLocation {
-            source: source.to_owned(), name: outline.name, arity: node.arity, kind: outline.kind,
-            span: outline.span, selection: outline.selection,
+            source: source.to_owned(),
+            name: outline.name,
+            arity: node.arity,
+            kind: outline.kind,
+            span: outline.span,
+            selection: outline.selection,
         })
     }
 }
 
 fn normal_relative(path: &Path) -> bool {
-    !path.as_os_str().is_empty() && path.components().all(|part| matches!(part, Component::Normal(_)))
+    !path.as_os_str().is_empty()
+        && path
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
 }

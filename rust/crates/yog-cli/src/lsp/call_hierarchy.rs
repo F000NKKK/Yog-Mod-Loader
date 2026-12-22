@@ -9,7 +9,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::document::{offset, range};
-use crate::script::{OpenSources, call_hierarchy::{self, CallNode}};
+use crate::script::{
+    OpenSources,
+    call_hierarchy::{self, CallNode},
+};
 
 #[derive(Default)]
 pub(super) struct Registry {
@@ -83,11 +86,18 @@ fn matches_requested(node: &CallNode, requested: &IncomingItem) -> bool {
     super::uri::file_uri(&node.path).as_ref() == Some(&requested.uri)
         && call.name == requested.name
         && range(&node.text, call.span.start, call.span.end) == Some(requested.range)
-        && range(&node.text, call.selection.start, call.selection.end) == Some(requested.selection_range)
+        && range(&node.text, call.selection.start, call.selection.end)
+            == Some(requested.selection_range)
 }
 
 impl Registry {
-    pub(super) fn prepare(&self, uri: &Uri, text: &str, position: Position, opened: &OpenSources<'_>) -> Option<Vec<Value>> {
+    pub(super) fn prepare(
+        &self,
+        uri: &Uri,
+        text: &str,
+        position: Position,
+        opened: &OpenSources<'_>,
+    ) -> Option<Vec<Value>> {
         let mut handles = self.handles.borrow_mut();
         handles.clear_generation();
         let path = super::uri::file_path(uri)?;
@@ -95,20 +105,49 @@ impl Registry {
         Some(vec![handles.register(target)?])
     }
 
-    pub(super) fn relations(&self, request: RelationsParams, incoming: bool, opened: &OpenSources<'_>) -> Option<Vec<Value>> {
+    pub(super) fn relations(
+        &self,
+        request: RelationsParams,
+        incoming: bool,
+        opened: &OpenSources<'_>,
+    ) -> Option<Vec<Value>> {
         let requested = request.item;
         let mut handles = self.handles.borrow_mut();
         let id = requested.data.handle.parse::<u64>().ok()?;
         let node = handles.by_id.get(&id)?.clone();
-        if !matches_requested(&node, &requested) { return None; }
+        if !matches_requested(&node, &requested) {
+            return None;
+        }
         // Only a previously-issued trusted path can be read; current source
         // and manifest must exactly match the snapshot shared by all handles.
-        let found = call_hierarchy::related(&node.path, node.callable.selection, &node.snapshot, incoming, opened)?;
-        found.relations.into_iter().map(|relation| {
-            let source = if incoming { &relation.node.text } else { &found.origin.text };
-            let ranges = relation.sites.into_iter().map(|span| range(source, span.start, span.end)).collect::<Option<Vec<_>>>()?;
-            let other = handles.register(relation.node)?;
-            Some(if incoming { json!({"from":other,"fromRanges":ranges}) } else { json!({"to":other,"fromRanges":ranges}) })
-        }).collect()
+        let found = call_hierarchy::related(
+            &node.path,
+            node.callable.selection,
+            &node.snapshot,
+            incoming,
+            opened,
+        )?;
+        found
+            .relations
+            .into_iter()
+            .map(|relation| {
+                let source = if incoming {
+                    &relation.node.text
+                } else {
+                    &found.origin.text
+                };
+                let ranges = relation
+                    .sites
+                    .into_iter()
+                    .map(|span| range(source, span.start, span.end))
+                    .collect::<Option<Vec<_>>>()?;
+                let other = handles.register(relation.node)?;
+                Some(if incoming {
+                    json!({"from":other,"fromRanges":ranges})
+                } else {
+                    json!({"to":other,"fromRanges":ranges})
+                })
+            })
+            .collect()
     }
 }

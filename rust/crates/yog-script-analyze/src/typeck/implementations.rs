@@ -47,7 +47,12 @@ impl Checker<'_, '_, '_> {
         })
     }
 
-    fn implementation_target(&self, source: &str, offset: usize, declaration_hierarchy: bool) -> Option<TypeKey> {
+    fn implementation_target(
+        &self,
+        source: &str,
+        offset: usize,
+        declaration_hierarchy: bool,
+    ) -> Option<TypeKey> {
         let contains = |span: Span, spelling: &str| {
             (span.start as usize..span.end as usize).contains(&offset)
                 && written_name(source, span, spelling)
@@ -89,14 +94,25 @@ impl Checker<'_, '_, '_> {
         selected
     }
     fn nominal_parents(&self, key: &TypeKey) -> Vec<TypeKey> {
-        if self.own.declaration(&key.name, key.arity).is_none() { return Vec::new(); }
+        if self.own.declaration(&key.name, key.arity).is_none() {
+            return Vec::new();
+        }
         let mut seen = HashSet::new();
-        self.bases.get(key).into_iter().flatten().filter_map(|base| {
-            let Type::Own(name, args) = base else { return None };
-            let parent = TypeKey::new(name, args.len());
-            (parent != *key && self.own.declaration(name, args.len()).is_some()
-                && seen.insert(parent.clone())).then_some(parent)
-        }).collect()
+        self.bases
+            .get(key)
+            .into_iter()
+            .flatten()
+            .filter_map(|base| {
+                let Type::Own(name, args) = base else {
+                    return None;
+                };
+                let parent = TypeKey::new(name, args.len());
+                (parent != *key
+                    && self.own.declaration(name, args.len()).is_some()
+                    && seen.insert(parent.clone()))
+                .then_some(parent)
+            })
+            .collect()
     }
 
     fn nominal_children(&self) -> HashMap<TypeKey, Vec<TypeKey>> {
@@ -113,7 +129,10 @@ impl Checker<'_, '_, '_> {
         let (name, origin) = self.own.declaration(&key.name, key.arity)?;
         Some(HierarchyNode {
             declaration: TypeDefinition {
-                source: match origin { SymbolSource::Current => None, SymbolSource::Other(index) => Some(index) },
+                source: match origin {
+                    SymbolSource::Current => None,
+                    SymbolSource::Other(index) => Some(index),
+                },
                 span: name.span,
                 spelling: name.text.clone(),
             },
@@ -124,8 +143,17 @@ impl Checker<'_, '_, '_> {
     pub(super) fn type_hierarchy(&self, source: &str, offset: usize) -> Option<TypeHierarchy> {
         let target = self.implementation_target(source, offset, true)?;
         let nodes = |keys: &[TypeKey]| {
-            let mut out: Vec<_> = keys.iter().filter_map(|key| self.hierarchy_node(key)).collect();
-            out.sort_by_key(|node| (node.declaration.source, node.declaration.span.start, node.declaration.span.end));
+            let mut out: Vec<_> = keys
+                .iter()
+                .filter_map(|key| self.hierarchy_node(key))
+                .collect();
+            out.sort_by_key(|node| {
+                (
+                    node.declaration.source,
+                    node.declaration.span.start,
+                    node.declaration.span.end,
+                )
+            });
             out
         };
         let children = self.nominal_children();
@@ -135,5 +163,4 @@ impl Checker<'_, '_, '_> {
             subtypes: nodes(children.get(&target).map_or(&[], Vec::as_slice)),
         })
     }
-
 }

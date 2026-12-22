@@ -63,8 +63,14 @@ pub fn checked_calls(name: &str, source: &str, env: Env<'_>) -> CallDocument {
         document: CallDocument::default(),
     };
     collector.decls(&checked.file.decls, false);
-    collector.document.callables.sort_by_key(|item| (item.selection.start, item.selection.end));
-    collector.document.calls.sort_by_key(|item| (item.caller.start, item.span.start, item.span.end));
+    collector
+        .document
+        .callables
+        .sort_by_key(|item| (item.selection.start, item.selection.end));
+    collector
+        .document
+        .calls
+        .sort_by_key(|item| (item.caller.start, item.span.start, item.span.end));
     collector.document.calls.dedup();
     collector.document
 }
@@ -85,9 +91,14 @@ fn marks(source: &str, types: &Types) -> Marks {
             selection: *selection,
             spelling: spelling.clone(),
         };
-        result.entry((site.start, site.end)).and_modify(|previous| {
-            if previous.as_ref() != Some(&target) { *previous = None; }
-        }).or_insert(Some(target));
+        result
+            .entry((site.start, site.end))
+            .and_modify(|previous| {
+                if previous.as_ref() != Some(&target) {
+                    *previous = None;
+                }
+            })
+            .or_insert(Some(target));
     }
     result
 }
@@ -105,7 +116,9 @@ impl Collector<'_> {
         for decl in decls {
             match &decl.kind {
                 DeclKind::Method(method) => self.method(decl.span, method, member),
-                DeclKind::Namespace { body: Some(body), .. } => self.decls(body, false),
+                DeclKind::Namespace {
+                    body: Some(body), ..
+                } => self.decls(body, false),
                 _ => self.decls(decl.kind.members(), true),
             }
         }
@@ -116,7 +129,10 @@ impl Collector<'_> {
         if !written_name(self.source, selection, &method.name.text)
             || selection.start < span.start
             || selection.end > span.end
-            || self.source.get(span.start as usize..span.end as usize).is_none()
+            || self
+                .source
+                .get(span.start as usize..span.end as usize)
+                .is_none()
         {
             return;
         }
@@ -145,7 +161,9 @@ impl Collector<'_> {
                 self.method(decl.span, method, false);
             }
         } else {
-            for inner in stmt.inner() { self.locals(inner); }
+            for inner in stmt.inner() {
+                self.locals(inner);
+            }
         }
     }
 
@@ -171,7 +189,9 @@ impl Collector<'_> {
             _ => return None,
         };
         let target = self.marks.get(&(span.start, span.end))?.as_ref()?;
-        let after = self.tokens.partition_point(|token| token.span.start < callee.span.end);
+        let after = self
+            .tokens
+            .partition_point(|token| token.span.start < callee.span.end);
         let opening = self.tokens.get(after)?;
         // The delimiter must be authored after the written callee, within the
         // call's range. This also suppresses synthetic generated invocations.
@@ -181,7 +201,11 @@ impl Collector<'_> {
         {
             return None;
         }
-        Some(CallSite { caller, target: target.clone(), span })
+        Some(CallSite {
+            caller,
+            target: target.clone(),
+            span,
+        })
     }
 }
 
@@ -201,8 +225,14 @@ mod tests {
         let graph = checked_calls("probe.ys", text, Env::default());
         assert_eq!(graph.callables.len(), 5);
         assert_eq!(graph.calls.len(), 2);
-        assert_eq!(graph.calls[0].target.selection, graph.callables[0].selection);
-        assert_eq!(graph.calls[1].target.selection, graph.callables[1].selection);
+        assert_eq!(
+            graph.calls[0].target.selection,
+            graph.callables[0].selection
+        );
+        assert_eq!(
+            graph.calls[1].target.selection,
+            graph.callables[1].selection
+        );
     }
 
     #[test]
@@ -212,19 +242,36 @@ mod tests {
         assert_eq!(graph.callables.len(), 3);
         assert_eq!(graph.calls.len(), 2);
         assert_eq!(graph.calls[0].caller, graph.callables[1].selection);
-        assert_eq!(graph.calls[0].target.selection, graph.callables[2].selection);
+        assert_eq!(
+            graph.calls[0].target.selection,
+            graph.callables[2].selection
+        );
         assert_eq!(graph.calls[1].caller, graph.callables[2].selection);
-        assert_eq!(graph.calls[1].target.selection, graph.callables[0].selection);
+        assert_eq!(
+            graph.calls[1].target.selection,
+            graph.callables[0].selection
+        );
     }
 
     #[test]
     fn external_overload_is_exact_and_failed_source_has_no_edges() {
-        let other = crate::declarations("other.ys", "class Reader { public static i32 Read(i32 value) => value; public static i32 Read(i32 a, i32 b) => a+b; }", Env::default());
-        let env = Env { others: &[&other], ..Env::default() };
+        let other = crate::declarations(
+            "other.ys",
+            "class Reader { public static i32 Read(i32 value) => value; public static i32 Read(i32 a, i32 b) => a+b; }",
+            Env::default(),
+        );
+        let env = Env {
+            others: &[&other],
+            ..Env::default()
+        };
         let source = "i32 Use() => Reader.Read(3);";
         let graph = checked_calls("probe.ys", source, env);
         assert_eq!(graph.calls.len(), 1);
         assert_eq!(graph.calls[0].target.source, Some(0));
-        assert!(checked_calls("probe.ys", "i32 Use() => Reader.Read(true);", env).calls.is_empty());
+        assert!(
+            checked_calls("probe.ys", "i32 Use() => Reader.Read(true);", env)
+                .calls
+                .is_empty()
+        );
     }
 }

@@ -247,8 +247,18 @@ fn reply(output: &mut impl std::io::BufRead) -> Value {
     }
 }
 
-fn hierarchy_call(input: &mut impl std::io::Write, output: &mut impl std::io::BufRead, id: u32, method: &str, params: Value) -> Value {
-    write_frame(input, &json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})).unwrap();
+fn hierarchy_call(
+    input: &mut impl std::io::Write,
+    output: &mut impl std::io::BufRead,
+    id: u32,
+    method: &str,
+    params: Value,
+) -> Value {
+    write_frame(
+        input,
+        &json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
+    )
+    .unwrap();
     let result = reply(output);
     assert_eq!(result["id"], id);
     result["result"].clone()
@@ -263,48 +273,138 @@ fn type_hierarchy_uses_immediate_closed_edges_and_rejects_stale_items() {
     let base = src.join("Base.ys");
     let mid = src.join("Mid.ys");
     let leaf = src.join("Leaf.ys");
-    std::fs::write(&base, "interface NavigationRoot<T> {}\ninterface NavigationRoot {}").unwrap();
+    std::fs::write(
+        &base,
+        "interface NavigationRoot<T> {}\ninterface NavigationRoot {}",
+    )
+    .unwrap();
     std::fs::write(&mid, "class NavigationMid : NavigationRoot<i32> {}").unwrap();
-    std::fs::write(&leaf, "class NavigationLeaf : NavigationMid {}\nclass NavigationOther : NavigationRoot {}").unwrap();
+    std::fs::write(
+        &leaf,
+        "class NavigationLeaf : NavigationMid {}\nclass NavigationOther : NavigationRoot {}",
+    )
+    .unwrap();
     let open = url::Url::from_file_path(src.join("Use.ys")).unwrap();
     let base_uri = url::Url::from_file_path(&base).unwrap();
     let mid_uri = url::Url::from_file_path(&mid).unwrap();
     let text = "void Use(NavigationRoot<i32> value) {}";
     let params = json!({"textDocument":{"uri":open.as_str()},"position":{"line":0,"character":text.find("NavigationRoot").unwrap()}});
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog")).arg("lsp").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
     let mut input = process.stdin.take().unwrap();
     let mut output = BufReader::new(process.stdout.take().unwrap());
-    let initialized = hierarchy_call(&mut input, &mut output, 1, "initialize", json!({"capabilities":{}}));
+    let initialized = hierarchy_call(
+        &mut input,
+        &mut output,
+        1,
+        "initialize",
+        json!({"capabilities":{}}),
+    );
     assert_eq!(initialized["capabilities"]["typeHierarchyProvider"], true);
     write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":open.as_str(),"languageId":"yog-script","version":1,"text":text}}})).unwrap();
-    let prepared = hierarchy_call(&mut input,&mut output,2,"textDocument/prepareTypeHierarchy",params.clone());
+    let prepared = hierarchy_call(
+        &mut input,
+        &mut output,
+        2,
+        "textDocument/prepareTypeHierarchy",
+        params.clone(),
+    );
     assert_eq!(prepared.as_array().unwrap().len(), 1);
     let item = prepared[0].clone();
     assert_eq!(item["uri"], base_uri.as_str());
-    assert_eq!(item["selectionRange"]["start"], json!({"line":0,"character":10}));
+    assert_eq!(
+        item["selectionRange"]["start"],
+        json!({"line":0,"character":10})
+    );
     assert_eq!(item["kind"], 11);
-    let children = hierarchy_call(&mut input,&mut output,3,"typeHierarchy/subtypes",json!({"item":item}));
+    let children = hierarchy_call(
+        &mut input,
+        &mut output,
+        3,
+        "typeHierarchy/subtypes",
+        json!({"item":item}),
+    );
     assert_eq!(children.as_array().unwrap().len(), 1);
     assert_eq!(children[0]["name"], "NavigationMid");
     assert_eq!(children[0]["uri"], mid_uri.as_str());
-    let grandchild = hierarchy_call(&mut input,&mut output,4,"typeHierarchy/subtypes",json!({"item":children[0]}));
+    let grandchild = hierarchy_call(
+        &mut input,
+        &mut output,
+        4,
+        "typeHierarchy/subtypes",
+        json!({"item":children[0]}),
+    );
     assert_eq!(grandchild.as_array().unwrap().len(), 1);
     assert_eq!(grandchild[0]["name"], "NavigationLeaf");
-    let parents = hierarchy_call(&mut input,&mut output,5,"typeHierarchy/supertypes",json!({"item":children[0]}));
+    let parents = hierarchy_call(
+        &mut input,
+        &mut output,
+        5,
+        "typeHierarchy/supertypes",
+        json!({"item":children[0]}),
+    );
     assert_eq!(parents, json!([item.clone()]));
-    let mut forged = item.clone(); forged["name"] = json!("NavigationOther");
-    assert!(hierarchy_call(&mut input,&mut output,6,"typeHierarchy/subtypes",json!({"item":forged})).is_null());
+    let mut forged = item.clone();
+    forged["name"] = json!("NavigationOther");
+    assert!(
+        hierarchy_call(
+            &mut input,
+            &mut output,
+            6,
+            "typeHierarchy/subtypes",
+            json!({"item":forged})
+        )
+        .is_null()
+    );
     write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":mid_uri.as_str(),"languageId":"yog-script","version":1,"text":"class NavigationOverlay : NavigationRoot<i32> {}"}}})).unwrap();
-    assert!(hierarchy_call(&mut input,&mut output,7,"typeHierarchy/subtypes",json!({"item":item})).is_null());
-    let fresh = hierarchy_call(&mut input,&mut output,8,"textDocument/prepareTypeHierarchy",params);
-    let current = hierarchy_call(&mut input,&mut output,9,"typeHierarchy/subtypes",json!({"item":fresh[0]}));
+    assert!(
+        hierarchy_call(
+            &mut input,
+            &mut output,
+            7,
+            "typeHierarchy/subtypes",
+            json!({"item":item})
+        )
+        .is_null()
+    );
+    let fresh = hierarchy_call(
+        &mut input,
+        &mut output,
+        8,
+        "textDocument/prepareTypeHierarchy",
+        params,
+    );
+    let current = hierarchy_call(
+        &mut input,
+        &mut output,
+        9,
+        "typeHierarchy/subtypes",
+        json!({"item":fresh[0]}),
+    );
     assert_eq!(current.as_array().unwrap().len(), 1);
     assert_eq!(current[0]["name"], "NavigationOverlay");
     std::fs::write(&leaf, "class NavigationNewLeaf : NavigationOverlay {}").unwrap();
-    assert!(hierarchy_call(&mut input,&mut output,10,"typeHierarchy/subtypes",json!({"item":current[0]})).is_null());
-    write_frame(&mut input,&json!({"jsonrpc":"2.0","id":11,"method":"shutdown"})).unwrap();
-    assert_eq!(reply(&mut output)["id"],11);
-    write_frame(&mut input,&json!({"jsonrpc":"2.0","method":"exit"})).unwrap();
+    assert!(
+        hierarchy_call(
+            &mut input,
+            &mut output,
+            10,
+            "typeHierarchy/subtypes",
+            json!({"item":current[0]})
+        )
+        .is_null()
+    );
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":11,"method":"shutdown"}),
+    )
+    .unwrap();
+    assert_eq!(reply(&mut output)["id"], 11);
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"exit"})).unwrap();
     assert!(process.wait().unwrap().success());
     std::fs::remove_dir_all(&root).unwrap();
 }

@@ -174,10 +174,23 @@ impl Types {
         }
     }
 
-    pub(crate) fn applicable_calls(&self) -> &[crate::semantic::SymbolDefinition] { self.applicable_calls.as_deref().unwrap_or_default() }
-    pub(super) fn mark_applicable_call_definition(&mut self, span: crate::token::Span, method: &crate::ast::Name, origin: crate::semantic::SymbolSource) {
+    pub(crate) fn applicable_calls(&self) -> &[crate::semantic::SymbolDefinition] {
+        self.applicable_calls.as_deref().unwrap_or_default()
+    }
+    pub(super) fn mark_applicable_call_definition(
+        &mut self,
+        span: crate::token::Span,
+        method: &crate::ast::Name,
+        origin: crate::semantic::SymbolSource,
+    ) {
         if let Some(calls) = &mut self.applicable_calls {
-            calls.push((span, method.span, method.text.clone(), origin, crate::SemanticKind::Method));
+            calls.push((
+                span,
+                method.span,
+                method.text.clone(),
+                origin,
+                crate::SemanticKind::Method,
+            ));
         }
     }
 

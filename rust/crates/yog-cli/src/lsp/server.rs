@@ -267,20 +267,36 @@ impl Session {
             "textDocument/prepareCallHierarchy" => {
                 let request = decode::<TextDocumentPositionParams>(params)?;
                 let uri = request.text_document.uri;
-                Ok(json!(self.documents.get(&uri).and_then(|doc| self.call_hierarchy.prepare(&uri, &doc.text, request.position, &opened))))
+                Ok(json!(self.documents.get(&uri).and_then(|doc| {
+                    self.call_hierarchy
+                        .prepare(&uri, &doc.text, request.position, &opened)
+                })))
             }
             "callHierarchy/incomingCalls" | "callHierarchy/outgoingCalls" => {
                 let request = decode::<super::call_hierarchy::RelationsParams>(params)?;
-                Ok(json!(self.call_hierarchy.relations(request, method == "callHierarchy/incomingCalls", &opened)))
+                Ok(json!(self.call_hierarchy.relations(
+                    request,
+                    method == "callHierarchy/incomingCalls",
+                    &opened
+                )))
             }
             "textDocument/prepareTypeHierarchy" => {
                 let request = decode::<TextDocumentPositionParams>(params)?;
                 let uri = request.text_document.uri;
-                Ok(json!(self.documents.get(&uri).and_then(|doc| self.type_hierarchy.prepare(&uri, &doc.text, request.position, &opened))))
+                Ok(json!(self.documents.get(&uri).and_then(|doc| {
+                    self.type_hierarchy
+                        .prepare(&uri, &doc.text, request.position, &opened)
+                })))
             }
             "typeHierarchy/supertypes" | "typeHierarchy/subtypes" => {
-                let item = params.get("item").ok_or((-32602, "Missing hierarchy item".to_owned()))?;
-                Ok(json!(self.type_hierarchy.expand(item, method == "typeHierarchy/supertypes", &opened)))
+                let item = params
+                    .get("item")
+                    .ok_or((-32602, "Missing hierarchy item".to_owned()))?;
+                Ok(json!(self.type_hierarchy.expand(
+                    item,
+                    method == "typeHierarchy/supertypes",
+                    &opened
+                )))
             }
             "textDocument/foldingRange" => {
                 let request = decode::<lsp_types::FoldingRangeParams>(params)?;
