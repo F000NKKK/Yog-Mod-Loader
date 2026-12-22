@@ -94,7 +94,13 @@ mod tests {
             (text.find("two)").unwrap(), two),
             (text.rfind("two;").unwrap(), two),
         ] {
-            let target = type_definition("probe.ys", text, cursor, Env::default()).unwrap();
+            let target = type_definition("probe.ys", text, cursor, Env::default()).unwrap_or_else(|| {
+                let checked = check_source("probe.ys", text, Env::default(), true);
+                panic!(
+                    "missing target at {cursor} expecting offset {expected}; marks: {:?}; diagnostics: {:?}",
+                    checked.types.type_definitions(), checked.problems
+                )
+            });
             assert_eq!(target.span.start as usize, expected);
         }
         let primitive = text.find("i32").unwrap();
