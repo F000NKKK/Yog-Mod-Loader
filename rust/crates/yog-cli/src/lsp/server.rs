@@ -33,6 +33,7 @@ struct Session {
     completion_snippets: bool,
     hierarchical_symbols: bool,
     versioned_edits: bool,
+    resource_create: bool,
     semantic_refresh: bool,
     inlay_refresh: bool,
     code_lens_refresh: bool,
@@ -164,6 +165,11 @@ impl Session {
                 .pointer("/capabilities/workspace/workspaceEdit/documentChanges")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            self.resource_create = self.versioned_edits
+                && params
+                    .pointer("/capabilities/workspace/workspaceEdit/resourceOperations")
+                    .and_then(Value::as_array)
+                    .is_some_and(|operations| operations.iter().any(|op| op == "create"));
             self.semantic_refresh = params
                 .pointer("/capabilities/workspace/semanticTokens/refreshSupport")
                 .and_then(Value::as_bool)
@@ -185,7 +191,7 @@ impl Session {
                 "implementationProvider": true,
                 "typeHierarchyProvider": true,
                 "callHierarchyProvider": true,
-                "codeActionProvider": { "codeActionKinds": ["quickfix", "refactor.extract", "refactor.inline", "refactor.extract.function", "refactor.extract.interface", "refactor.rewrite.pullMemberUp"] },
+                "codeActionProvider": { "codeActionKinds": ["quickfix", "refactor.extract", "refactor.inline", "refactor.extract.function", "refactor.extract.interface", "refactor.extract.interfaceFile", "refactor.rewrite.pullMemberUp"] },
                 "foldingRangeProvider": true,
                 "documentFormattingProvider": true,
                 "documentRangeFormattingProvider": true,
@@ -325,6 +331,7 @@ impl Session {
                         &doc.text,
                         doc.version,
                         self.versioned_edits,
+                        self.resource_create,
                         &opened,
                     )
                 })))

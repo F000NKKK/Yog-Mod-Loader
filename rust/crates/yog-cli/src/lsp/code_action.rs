@@ -11,6 +11,7 @@ pub(super) fn actions(
     text: &str,
     version: i32,
     versioned: bool,
+    resource_create: bool,
     opened: &crate::script::OpenSources<'_>,
 ) -> Vec<Value> {
     let Some(path) = super::uri::file_path(&request.text_document.uri) else {
@@ -47,7 +48,7 @@ pub(super) fn actions(
         }
     }
     fixes.extend(nominal_refactors(
-        request, text, version, versioned, path, opened,
+        request, text, version, versioned, resource_create, path, opened,
     ));
     fixes
 }
@@ -57,6 +58,7 @@ fn nominal_refactors(
     text: &str,
     version: i32,
     versioned: bool,
+    resource_create: bool,
     path: &str,
     opened: &crate::script::OpenSources<'_>,
 ) -> Vec<Value> {
@@ -71,11 +73,22 @@ fn nominal_refactors(
     }
     let selection = Span::new(left, right);
     let mut fixes = Vec::new();
-    if wants(request, "refactor.extract.interface")
+    let file_requested = resource_create && wants(request, "refactor.extract.interfaceFile");
+    let inline_requested = wants(request, "refactor.extract.interface");
+    if (file_requested || inline_requested)
         && let Some(fix) = crate::script::extract_interface(path, text, selection, opened)
-        && let Some(action) = extract_interface_action(request, text, version, versioned, fix)
     {
-        fixes.push(action);
+        if file_requested
+            && let Some(file) = crate::script::extract_interface_file(path, text, opened, &fix)
+            && let Some(action) = interface_file_action(request, text, version, file)
+        {
+            fixes.push(action);
+        }
+        if inline_requested
+            && let Some(action) = extract_interface_action(request, text, version, versioned, fix)
+        {
+            fixes.push(action);
+        }
     }
     if wants(request, "refactor.rewrite.pullMemberUp")
         && let Some(fix) = crate::script::pull_member_up(path, text, selection, opened)
@@ -84,6 +97,30 @@ fn nominal_refactors(
         fixes.push(action);
     }
     fixes
+}
+
+fn interface_file_action(
+    request: &CodeActionParams,
+    text: &str,
+    version: i32,
+    fix: crate::script::InterfaceFile,
+) -> Option<Value> {
+    let uri = request.text_document.uri.as_str();
+    let target = super::uri::file_uri(&fix.path)?;
+    let target = target.as_str();
+    let filename = fix.path.file_name()?.to_str()?;
+    let range = super::document::range(text, fix.insertion.at, fix.insertion.at)?;
+    Some(json!({
+        "title":format!("Extract interface to {filename}"),
+        "kind":"refactor.extract.interfaceFile",
+        "edit":{"documentChanges":[
+            {"kind":"create","uri":target},
+            {"textDocument":{"uri":target,"version":null},"edits":[
+                {"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":fix.content}
+            ]},
+            {"textDocument":{"uri":uri,"version":version},"edits":[{"range":range,"newText":fix.insertion.text}]}
+        ]}
+    }))
 }
 
 fn pull_member_action(

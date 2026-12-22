@@ -178,6 +178,7 @@ fn quickfix_imports_a_unique_type_from_a_closed_file() {
             "refactor.inline",
             "refactor.extract.function",
             "refactor.extract.interface",
+            "refactor.extract.interfaceFile",
             "refactor.rewrite.pullMemberUp"
         ])
     );

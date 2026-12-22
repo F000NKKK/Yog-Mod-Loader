@@ -748,6 +748,135 @@ pub(super) fn project_extract_interface(
     Some(fix)
 }
 
+
+pub(crate) struct InterfaceFile {
+    pub(crate) path: PathBuf,
+    pub(crate) content: String,
+    pub(crate) insertion: yog_script_analyze::InterfaceInsertion,
+}
+
+struct Relocation {
+    source: usize,
+    destination: usize,
+    removed: Span,
+    prefix: u32,
+}
+
+impl Relocation {
+    fn map(&self, id: Identity) -> Option<Identity> {
+        if id.source != self.source || id.span.end <= self.removed.start {
+            return Some(id);
+        }
+        if id.span.start >= self.removed.end {
+            let width = self.removed.end - self.removed.start;
+            return Some(Identity {
+                source: id.source,
+                span: Span { start: id.span.start - width, end: id.span.end - width },
+            });
+        }
+        let start = self.removed.start.checked_add(self.prefix)?;
+        if id.span.start < start || id.span.end > self.removed.end {
+            return None;
+        }
+        Some(Identity {
+            source: self.destination,
+            span: Span { start: id.span.start - start, end: id.span.end - start },
+        })
+    }
+
+    fn verify(
+        &self,
+        root: &Path,
+        before: &Sources,
+        after: &Sources,
+    ) -> Option<()> {
+        let old_project = ScriptProject::from_sources(root, before);
+        let new_project = ScriptProject::from_sources(root, after);
+        let old = graph(root, before, &old_project)?;
+        let new = graph(root, after, &new_project)?;
+        let mut expected = vec![Vec::new(); after.len()];
+        for (i, tokens) in old.iter().enumerate() {
+            for mut edge in edges(i, tokens, before) {
+                let mapped = self.map(Identity { source: i, span: edge.span })?;
+                edge.span = mapped.span;
+                if let Some(target) = edge.target {
+                    edge.target = Some(self.map(target)?);
+                }
+                expected.get_mut(mapped.source)?.push(edge);
+            }
+        }
+        for (i, tokens) in new.iter().enumerate() {
+            let mut actual = edges(i, tokens, after);
+            actual.sort_by_key(|e| (e.span.start, e.span.end));
+            expected[i].sort_by_key(|e| (e.span.start, e.span.end));
+            if actual != expected[i] {
+                return None;
+            }
+        }
+        Some(())
+    }
+}
+
+/// Move the already compiler-verified interface to its own sibling file.
+/// Only top-level types qualify; the complete binding graph must survive.
+pub(super) fn project_extract_interface_file(
+    path: &str,
+    text: &str,
+    opened: &OpenSources<'_>,
+    fix: &yog_script_analyze::ExtractInterface,
+) -> Option<InterfaceFile> {
+    let snapshot = Snapshot::read(Path::new(path), text, opened)?;
+    let [base, declaration] = fix.edits.as_slice() else {
+        return None;
+    };
+    let project = ScriptProject::from_sources(&snapshot.root, &snapshot.sources);
+    let name = &snapshot.sources[snapshot.selected].0;
+    let (_, decls) = project.decls.iter().find(|(p, _)| p == name)?;
+    let top_level = decls.iter().any(|d| {
+        d.span.end == declaration.at
+            && matches!(&d.kind, DeclKind::Type { word, .. } if word.text == "class")
+    });
+    if !top_level || decls.iter().any(|d| matches!(&d.kind, DeclKind::Namespace { .. })) {
+        return None;
+    }
+    let interface = base.text.strip_prefix(" : ")?;
+    let target = vacant_sibling(path, interface, opened)?;
+    let mut before = snapshot.sources.clone();
+    for edit in fix.edits.iter().rev() {
+        before[snapshot.selected].1.insert_str(edit.at as usize, &edit.text);
+    }
+    let start = declaration.at.checked_add(u32::try_from(base.text.len()).ok()?)?;
+    let end = start.checked_add(u32::try_from(declaration.text.len()).ok()?)?;
+    let declaration_text = declaration.text.trim_start_matches(['\r', '\n']);
+    let prefix = u32::try_from(declaration.text.len() - declaration_text.len()).ok()?;
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let content = format!("{declaration_text}{newline}");
+    let relocation = Relocation {
+        source: snapshot.selected,
+        destination: before.len(),
+        removed: Span { start, end },
+        prefix,
+    };
+    let mut after = snapshot.sources.clone();
+    after[snapshot.selected].1.insert_str(base.at as usize, &base.text);
+    after.push((crate::shown_path(&snapshot.root, &target), content.clone()));
+    relocation.verify(&snapshot.root, &before, &after)?;
+    Some(InterfaceFile { path: target, content, insertion: base.clone() })
+}
+
+fn vacant_sibling(path: &str, name: &str, opened: &OpenSources<'_>) -> Option<PathBuf> {
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    let target = Path::new(path).parent()?.join(format!("{name}.ys"));
+    if !matches!(std::fs::symlink_metadata(&target), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        || opened.iter().any(|(file, _)| file == &target)
+    {
+        return None;
+    }
+    Some(target)
+}
+
 fn shifted_insertion(span: Span, at: u32, width: u32) -> Option<Span> {
     if span.end <= at {
         Some(span)
