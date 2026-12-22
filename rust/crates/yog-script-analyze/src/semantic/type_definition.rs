@@ -81,26 +81,27 @@ mod tests {
     #[test]
     fn exact_generic_arity_and_written_parameter_types() {
         let text = concat!(
-            "class Cell<T> {}\nclass Cell<T,U> {}\n",
-            "void Use(Cell<i32> one, Cell<i32,i32> two) { let a = one; let b = two; }"
+            "class NavigationProbe<T> {}\nclass NavigationProbe<T,U> {}\n",
+            "void Use(NavigationProbe<i32> one, NavigationProbe<i32,i32> two) { let a = one; let b = two; }"
         );
-        let one = text.find("Cell<T>").unwrap();
-        let two = text.find("Cell<T,U>").unwrap();
+        let one = text.find("NavigationProbe<T>").unwrap();
+        let two = text.find("NavigationProbe<T,U>").unwrap();
         for (cursor, expected) in [
-            (text.find("Cell<i32>").unwrap(), one),
+            (text.find("NavigationProbe<i32>").unwrap(), one),
             (text.find("one,").unwrap(), one),
             (text.rfind("one;").unwrap(), one),
-            (text.find("Cell<i32,i32>").unwrap(), two),
+            (text.find("NavigationProbe<i32,i32>").unwrap(), two),
             (text.find("two)").unwrap(), two),
             (text.rfind("two;").unwrap(), two),
         ] {
-            let target = type_definition("probe.ys", text, cursor, Env::default()).unwrap_or_else(|| {
-                let checked = check_source("probe.ys", text, Env::default(), true);
-                panic!(
-                    "missing target at {cursor} expecting offset {expected}; marks: {:?}; diagnostics: {:?}",
-                    checked.types.type_definitions(), checked.problems
-                )
-            });
+            let target = type_definition("probe.ys", text, cursor, Env::default())
+                .unwrap_or_else(|| {
+                    let checked = check_source("probe.ys", text, Env::default(), true);
+                    panic!(
+                        "missing target at {cursor} expecting offset {expected}; marks: {:?}; diagnostics: {:?}",
+                        checked.types.type_definitions(), checked.problems
+                    )
+                });
             assert_eq!(target.span.start as usize, expected);
         }
         let primitive = text.find("i32").unwrap();
