@@ -65,6 +65,8 @@ pub use inlay::{
 mod quickfix;
 pub use quickfix::{ImportFix, missing_import};
 
+mod variable_refactor;
+pub use variable_refactor::{VariableRefactor, VariableRefactorKind, variable_refactors};
 mod rename;
 pub use rename::{
     RenameError, authored_identifier_spans, authored_rename_spans, prepare_local_rename,

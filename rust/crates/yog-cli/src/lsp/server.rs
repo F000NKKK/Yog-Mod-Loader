@@ -180,7 +180,7 @@ impl Session {
                 "implementationProvider": true,
                 "typeHierarchyProvider": true,
                 "callHierarchyProvider": true,
-                "codeActionProvider": { "codeActionKinds": ["quickfix"] },
+                "codeActionProvider": { "codeActionKinds": ["quickfix", "refactor.extract", "refactor.inline"] },
                 "foldingRangeProvider": true,
                 "documentFormattingProvider": true,
                 "documentRangeFormattingProvider": true,
