@@ -1,5 +1,6 @@
 //! Standard Language Server Protocol adapter for the Yog Script analyzer.
 
+mod code_action;
 mod completion;
 mod diagnostics;
 mod document;

@@ -56,6 +56,9 @@ pub use inlay::{
     InferredTypeHint, InlayHints, ParameterNameHint, inferred_type_hints, inlay_hints,
 };
 
+mod quickfix;
+pub use quickfix::{ImportFix, missing_import};
+
 mod rename;
 pub use rename::{
     RenameError, authored_identifier_spans, authored_rename_spans, prepare_local_rename,

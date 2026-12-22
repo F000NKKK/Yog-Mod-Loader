@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 use substrate_framing::{read_frame, write_frame};
 
 use super::{
-    completion, diagnostics, document, inlay, outline, rename, semantic, signature, workspace,
+    code_action, completion, diagnostics, document, inlay, outline, rename, semantic, signature,
+    workspace,
 };
 
 struct OpenDocument {
@@ -175,6 +176,7 @@ impl Session {
                 "definitionProvider": true,
                 "typeDefinitionProvider": true,
                 "implementationProvider": true,
+                "codeActionProvider": { "codeActionKinds": ["quickfix"] },
                 "foldingRangeProvider": true,
                 "documentSymbolProvider": true,
                 "workspaceSymbolProvider": true,
@@ -265,6 +267,13 @@ impl Session {
                         .get(&uri)
                         .map(|doc| { document::folding_ranges(&doc.text) })
                 ))
+            }
+            "textDocument/codeAction" => {
+                let request = decode::<lsp_types::CodeActionParams>(params)?;
+                let uri = &request.text_document.uri;
+                Ok(json!(self.documents.get(uri).map(|doc| {
+                    code_action::actions(&request, &doc.text, doc.version, self.versioned_edits, &opened)
+                })))
             }
             "workspace/symbol" => {
                 let request = decode::<WorkspaceSymbolParams>(params)?;

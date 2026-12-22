@@ -147,6 +147,55 @@ fn folding_uses_current_document_ranges() {
     assert!(process.wait().unwrap().success());
 }
 
+#[test]
+fn quickfix_imports_a_unique_type_from_a_closed_file() {
+    let root = std::env::temp_dir().join(format!("yog-quickfix-{}", std::process::id()));
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(root.join("yog.toml"), "").unwrap();
+    std::fs::write(
+        src.join("Reader.ys"),
+        "namespace Storage; public class ImportProbe {}",
+    )
+    .unwrap();
+    let uri = url::Url::from_file_path(src.join("Use.ys")).unwrap();
+    let text = "void Use(ImportProbe value) {}";
+    let at = text.find("ImportProbe").unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"workspace":{"workspaceEdit":{"documentChanges":true}}}}})).unwrap();
+    assert_eq!(
+        reply(&mut output)["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"],
+        json!(["quickfix"])
+    );
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri.as_str(),"languageId":"yog-script","version":1,"text":text}}})).unwrap();
+    let notification = read_frame(&mut output).unwrap().unwrap();
+    assert_eq!(notification["method"], "textDocument/publishDiagnostics");
+    let range = json!({"start":{"line":0,"character":at},"end":{"line":0,"character":at+"ImportProbe".len()}});
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/codeAction","params":{"textDocument":{"uri":uri.as_str()},"range":range,"context":{"diagnostics":notification["params"]["diagnostics"],"only":["quickfix"]}}})).unwrap();
+    let result = reply(&mut output)["result"].clone();
+    assert_eq!(result.as_array().unwrap().len(), 1, "{notification}");
+    assert_eq!(result[0]["kind"], "quickfix");
+    let change = &result[0]["edit"]["documentChanges"][0];
+    assert_eq!(change["textDocument"]["version"], 1);
+    assert_eq!(change["edits"][0]["newText"], "using Storage;\n");
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":3,"method":"shutdown"}),
+    )
+    .unwrap();
+    assert_eq!(reply(&mut output)["id"], 3);
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"exit"})).unwrap();
+    assert!(process.wait().unwrap().success());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 fn reply(output: &mut impl std::io::BufRead) -> Value {
     loop {
         let message = read_frame(output).unwrap().unwrap();

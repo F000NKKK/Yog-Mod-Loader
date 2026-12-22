@@ -256,6 +256,17 @@ fn in_script_scope<T>(
     )
 }
 
+pub(crate) fn missing_import(
+    path: &str,
+    text: &str,
+    diagnostic: yog_script_analyze::token::Span,
+    opened: &OpenSources<'_>,
+) -> Option<yog_script_analyze::ImportFix> {
+    in_script_scope(path, opened, |env, siblings| {
+        yog_script_analyze::missing_import(path, text, diagnostic, env, siblings)
+    })
+}
+
 /// Run lexical refactoring with the same project context as diagnostics.
 pub(crate) fn with_refactor_env<T>(
     path: &str,
