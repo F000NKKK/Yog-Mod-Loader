@@ -90,7 +90,9 @@ impl Checker<'_, '_, '_> {
             let declaration = origin == SymbolSource::Current && contains(name.span, &name.text);
             let reference = key.arity == 0
                 && mark.is_some_and(|mark| {
-                    mark.origin == origin && mark.target == name.span && mark.target_name == name.text
+                    mark.origin == origin
+                        && mark.target == name.span
+                        && mark.target_name == name.text
                 });
             if declaration || reference {
                 if selected.is_some() {

@@ -81,6 +81,23 @@ pub(super) fn type_implementations(
     )
 }
 
+pub(super) fn folding_ranges(text: &str) -> Vec<lsp_types::FoldingRange> {
+    yog_script_analyze::folding_ranges("editor.ys", text)
+        .into_iter()
+        .filter_map(|span| {
+            let at = range(text, span.start, span.end)?;
+            Some(lsp_types::FoldingRange {
+                start_line: at.start.line,
+                start_character: Some(at.start.character),
+                end_line: at.end.line,
+                end_character: Some(at.end.character),
+                kind: None,
+                collapsed_text: None,
+            })
+        })
+        .collect()
+}
+
 fn script_location(target: &ScriptLocation) -> Option<Location> {
     let uri = super::uri::file_uri(Path::new(&target.path))?;
     let start = Position::new(target.line.checked_sub(1)?, target.column.checked_sub(1)?);

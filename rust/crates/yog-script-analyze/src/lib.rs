@@ -48,6 +48,9 @@ pub use completion::{
 mod signature;
 pub use signature::{CallSignature, SignatureHelp, signature_help};
 
+mod folding;
+pub use folding::folding_ranges;
+
 mod inlay;
 pub use inlay::{
     InferredTypeHint, InlayHints, ParameterNameHint, inferred_type_hints, inlay_hints,

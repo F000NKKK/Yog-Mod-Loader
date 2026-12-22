@@ -104,6 +104,48 @@ fn implementations_resolve_transitive_closed_file_from_unsaved_declaration() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+#[test]
+fn folding_uses_current_document_ranges() {
+    let uri = url::Url::from_file_path(std::env::temp_dir().join("not-written-folding.ys")).unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+    )
+    .unwrap();
+    assert_eq!(
+        reply(&mut output)["result"]["capabilities"]["foldingRangeProvider"],
+        true
+    );
+    let text = "class Probe {\n string Text = \"{{}}\";\n}";
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri.as_str(),"languageId":"yog-script","version":1,"text":text}}})).unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/foldingRange","params":{"textDocument":{"uri":uri.as_str()}}})).unwrap();
+    let result = reply(&mut output)["result"].clone();
+    assert_eq!(result.as_array().unwrap().len(), 1);
+    assert_eq!(result[0]["startLine"], 0);
+    assert_eq!(result[0]["startCharacter"], 13);
+    assert_eq!(result[0]["endLine"], 2);
+    assert_eq!(result[0]["endCharacter"], 0);
+    write_frame(&mut input,&json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri.as_str(),"version":2},"contentChanges":[{"text":"class Probe {}"}]}})).unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":3,"method":"textDocument/foldingRange","params":{"textDocument":{"uri":uri.as_str()}}})).unwrap();
+    assert_eq!(reply(&mut output)["result"], json!([]));
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":4,"method":"shutdown"}),
+    )
+    .unwrap();
+    assert_eq!(reply(&mut output)["id"], 4);
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"exit"})).unwrap();
+    assert!(process.wait().unwrap().success());
+}
+
 fn reply(output: &mut impl std::io::BufRead) -> Value {
     loop {
         let message = read_frame(output).unwrap().unwrap();

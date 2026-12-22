@@ -175,6 +175,7 @@ impl Session {
                 "definitionProvider": true,
                 "typeDefinitionProvider": true,
                 "implementationProvider": true,
+                "foldingRangeProvider": true,
                 "documentSymbolProvider": true,
                 "workspaceSymbolProvider": true,
                 "documentHighlightProvider": true,
@@ -254,6 +255,13 @@ impl Session {
                 let uri = request.text_document.uri;
                 Ok(json!(self.documents.get(&uri).and_then(|doc| {
                     document::type_implementations(&uri, &doc.text, request.position, &opened)
+                })))
+            }
+            "textDocument/foldingRange" => {
+                let request = decode::<lsp_types::FoldingRangeParams>(params)?;
+                let uri = request.text_document.uri;
+                Ok(json!(self.documents.get(&uri).map(|doc| {
+                    document::folding_ranges(&doc.text)
                 })))
             }
             "workspace/symbol" => {
