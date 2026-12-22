@@ -1,4 +1,4 @@
-pub use type_definition::{TypeDefinition, type_definition};//! Source ranges for semantic highlighting. The editor chooses the colors.
+//! Source ranges for semantic highlighting. The editor chooses the colors.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -9,8 +9,8 @@ use crate::{Env, check_source};
 
 mod recovery;
 mod type_definition;
-
 pub(crate) use type_definition::TypeDefinitionMark;
+pub use type_definition::{TypeDefinition, type_definition};
 
 /// A symbol category determined by the source resolver or type checker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
