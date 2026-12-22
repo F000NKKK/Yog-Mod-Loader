@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # release.sh — prepare one or all crate versions and their dependency references.
 # Publication is exclusively the reviewed publish-crates.yml workflow (OIDC).
-# Usage: ./release.sh <crate-name> --patch|--minor|--major [--dry-run] [--no-cascade]
+# Usage: ./release.sh <crate-name> [<crate-name> ...] --patch|--minor|--major [--dry-run] [--no-cascade]
 #        ./release.sh --all --minor|--major [--dry-run]
 # --no-publish is accepted explicitly for the documented preparation command.
 # Minor/major changes cascade to dependent crates; patch bumps only references.
@@ -25,7 +25,7 @@ dryrun()  { echo -e "${YELLOW}[dry-run]${RESET} $*"; }
 
 # ── Аргументы ─────────────────────────────────────────────────────────────────
 usage() {
-    echo -e "${BOLD}Использование:${RESET} $0 <crate-name> --patch|--minor|--major [--dry-run] [--no-publish] [--no-cascade]"
+    echo -e "${BOLD}Использование:${RESET} $0 <crate-name> [<crate-name> ...] --patch|--minor|--major [--dry-run] [--no-publish] [--no-cascade]"
     echo ""
     echo "  --patch          0.9.3 → 0.9.4  (ссылки пинятся новой версией, каскада нет)"
     echo "  --minor          0.9.3 → 0.10.0 (обновит ссылки и каскадно сбампит зависимые крейты)"
@@ -34,11 +34,12 @@ usage() {
     echo "  --no-publish     явно указать подготовку (публикация только через OIDC)"
     echo "  --no-cascade     не трогать зависимые крейты (как раньше)"
     echo "  Публикация: GitHub Actions → Publish Rust crates (см. PUBLISHING.md)"
-    echo "  --all            вместо одного крейта — все публикуемые крейты воркспейса"
+    echo "  --all            вместо списка крейтов — все публикуемые крейты воркспейса"
     exit 1
 }
 
-CRATE=""
+declare -a ROOTS=()
+declare -A ROOT_SET=()
 BUMP=""
 DRY_RUN=false
 CASCADE=true
@@ -54,18 +55,22 @@ for arg in "$@"; do
         --all)          ALL=true ;;
         --*) die "Неизвестный флаг: $arg"; ;;
         *)
-            if [[ -z "$CRATE" ]]; then CRATE="$arg"
-            else die "Лишний аргумент: $arg"; fi
+            [[ "$arg" =~ ^yog-[a-z0-9_-]+$ ]] || die "Некорректное имя крейта: $arg"
+            if [[ ! -v ROOT_SET[$arg] ]]; then
+                ROOTS+=("$arg")
+                ROOT_SET[$arg]=1
+            fi
             ;;
     esac
 done
 
 if $ALL; then
-    [[ -n "$CRATE" ]] && die "--all не принимает имя крейта"
+    (( ${#ROOTS[@]} == 0 )) || die "--all не принимает имя крейта"
     [[ "$BUMP" == "--patch" ]] && die "--all бампит минор или мажор: изменились зависимости"
-    CRATE="--all"
 fi
-[[ -z "$CRATE" ]] && { echo "Не указано имя крейта."; usage; }
+if ! $ALL && (( ${#ROOTS[@]} == 0 )); then
+    echo "Не указано имя крейта."; usage
+fi
 if [[ -z "$BUMP" ]]; then
     echo "Не указан тип бампа."; usage
 fi
@@ -78,7 +83,9 @@ crate_version() {
     grep -m1 '^version *= *"' "$(crate_toml "$1")" | sed 's/.*"\([^"]*\)".*/\1/'
 }
 
-$ALL || [[ -f "$(crate_toml "$CRATE")" ]] || die "Крейт не найден: $(crate_toml "$CRATE")"
+for root in "${ROOTS[@]}"; do
+    [[ -f "$(crate_toml "$root")" ]] || die "Крейт не найден: $(crate_toml "$root")"
+done
 
 # ── Ссылки на версию крейта ───────────────────────────────────────────────────
 # Версии внутренних крейтов живут в одном месте — корневом
@@ -146,12 +153,13 @@ bump_crate() {
 }
 
 # ── Каскад: зависимые крейты в порядке публикации ─────────────────────────────
-# Печатает "<crate> <crate> ..." — сам корень + все транзитивные зависимые,
+# Печатает "<crate> <crate> ..." — все корни + транзитивные зависимые,
 # топологически (зависимости раньше зависящих).
 cascade_order() {
-    python3 - "$WS" "$CRATE" <<'PY'
+    python3 - "$WS" "$ALL" "$CASCADE" "${ROOTS[@]}" <<'PY'
 import sys, re, glob, os
-ws, root = sys.argv[1], sys.argv[2]
+ws, all_flag, cascade = sys.argv[1:4]
+roots = set(sys.argv[4:])
 deps = {}
 publishable = {}
 for toml in glob.glob(os.path.join(ws, "crates", "*", "Cargo.toml")):
@@ -167,23 +175,19 @@ for toml in glob.glob(os.path.join(ws, "crates", "*", "Cargo.toml")):
 # not link yog-api. Treat that semantic dependency as a release edge.
 if "yog-cli" in deps and "yog-api" in deps:
     deps["yog-cli"].add("yog-api")
-if root not in deps and root != "--all":
-    sys.exit(f"crate {root} not found in workspace")
-# Транзитивные зависимые от root
-dependents = set()
-changed = True
-while changed:
-    changed = False
-    for c, ds in deps.items():
-        if c == root or c in dependents:
-            continue
-        if root in ds or (ds & dependents):
-            dependents.add(c)
-            changed = True
-# Топологический порядок внутри {root} ∪ dependents
-sel = dependents | {root}
-if root == "--all":
+if missing := roots - deps.keys():
+    sys.exit(f"crates not found in workspace: {sorted(missing)}")
+sel = set(roots)
+if all_flag == "true":
     sel = {c for c, t in publishable.items() if t}
+elif cascade == "true":
+    # Union of all transitive dependents: every selected crate appears once.
+    changed = True
+    while changed:
+        expanded = sel | {c for c, ds in deps.items() if ds & sel}
+        changed = expanded != sel
+        sel = expanded
+# Топологический порядок внутри выбранного множества
 order, placed = [], set()
 while len(order) < len(sel):
     progressed = False
@@ -201,24 +205,20 @@ PY
 }
 
 # ── Составляем план ───────────────────────────────────────────────────────────
-if $CASCADE || $ALL; then
-    PLAN="$(cascade_order)" || die "не удалось построить каскад"
-else
-    PLAN="$CRATE"
-fi
+PLAN="$(cascade_order)" || die "не удалось построить каскад"
 
 echo ""
-echo -e "${BOLD}Крейт:${RESET}    $CRATE ($BUMP)"
-if [[ "$PLAN" != "$CRATE" ]]; then
-    echo -e "${BOLD}Каскад:${RESET}   $PLAN"
-    echo -e "          (зависимые бампятся минором; порядок готов для OIDC)"
+echo -e "${BOLD}Крейты:${RESET}    ${ROOTS[*]:---all} ($BUMP)"
+echo -e "${BOLD}План:${RESET}      $PLAN"
+if $CASCADE; then
+    echo -e "          (зависимые бампятся минором; каждый крейт один раз)"
 fi
 echo ""
 
 # ── Шаг 1: бампы + обновление ссылок, в порядке зависимостей ──────────────────
 declare -A NEW_VERSIONS
 for c in $PLAN; do
-    if [[ "$c" == "$CRATE" ]] || $ALL; then
+    if $ALL || [[ -v ROOT_SET[$c] ]]; then
         NEW_VERSIONS[$c]="$(bump_crate "$c" "$BUMP" | tail -1)"
     else
         NEW_VERSIONS[$c]="$(bump_crate "$c" --minor | tail -1)"

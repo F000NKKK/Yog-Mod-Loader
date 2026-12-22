@@ -12,6 +12,14 @@ GitHub Actions 的 publish-crates.yml 通过 crates.io Trusted Publishing 发布
 bash release.sh --all --minor --no-publish
 ```
 
+若只发布部分 crate，请在同一命令中传入所有已修改的根 crate：
+
+```sh
+bash release.sh yog-script-analyze yog-cli --minor --dry-run
+```
+
+计划按依赖顺序合并其传递依赖方，每个 crate 仅升级一次。移除 `--dry-run` 并添加 `--no-publish` 以准备待审核的变更。
+
 脚本更新版本、内部依赖版本要求、README 命令示例、lockfile 及 CLI 的离线 yog-api 版本，然后执行 check、fmt 和严格 Clippy。脚本不会上传 crates，也不会创建 commit 或 tag，即使未指定 --no-publish。旧的 --publish-only 模式被拒绝。审查变更后提交到 master，等待对应 commit 的原生 CI 检查成功。恢复中断的发布时不要再次升级版本。
 
 ## 发布

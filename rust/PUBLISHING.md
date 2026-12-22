@@ -14,6 +14,14 @@ Use the repository-pinned Rust toolchain from the `rust/` directory:
 bash release.sh --all --minor --no-publish
 ```
 
+For a targeted release, pass all changed roots in one command:
+
+```sh
+bash release.sh yog-script-analyze yog-cli --minor --dry-run
+```
+
+The plan includes the union of their transitive dependents in dependency order, bumping each crate only once. Remove `--dry-run` and add `--no-publish` to prepare the reviewed changes.
+
 The script updates the versions, internal dependency requirements, README command examples, CLI offline API fallback and lockfile,
 then checks the whole workspace, formatting and strict Clippy. It never uploads crates or creates a commit/tag, even without `--no-publish`. The legacy direct `--publish-only` mode is rejected in favor of OIDC. Review and
 commit the changes on `master`, and wait for the required native CI checks
