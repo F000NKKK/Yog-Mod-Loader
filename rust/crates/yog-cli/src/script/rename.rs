@@ -623,47 +623,104 @@ pub(super) fn project_interface_fix(
     opened: &OpenSources<'_>,
 ) -> Option<yog_script_analyze::InterfaceFix> {
     let snapshot = Snapshot::read(Path::new(path), text, opened)?;
-    if snapshot.sources.iter().any(|(name,_)| !snapshot.root.join(name).starts_with(snapshot.root.join(super::SOURCES))) {
+    if snapshot.sources.iter().any(|(name, _)| {
+        !snapshot
+            .root
+            .join(name)
+            .starts_with(snapshot.root.join(super::SOURCES))
+    }) {
         return None;
     }
-    let project = ScriptProject::from_sources(&snapshot.root,&snapshot.sources);
+    let project = ScriptProject::from_sources(&snapshot.root, &snapshot.sources);
     let name = &snapshot.sources[snapshot.selected].0;
     let others = project.other_declarations(name);
-    let siblings: Vec<_> = snapshot.sources.iter().enumerate().filter(|(i,_)| *i != snapshot.selected).map(|(_, (_, text))| text.as_str()).collect();
-    let env = yog_script_analyze::Env { files:Some(&project.files),to_server:project.to_server,others:&others,..Default::default() };
-    let fix = yog_script_analyze::generate_interface(name,text,diagnostic,env,&siblings)?;
-    let mut changed=snapshot.sources.clone();
-    changed[snapshot.selected].1.insert_str(fix.at as usize,&fix.insertion);
-    let rebuilt=ScriptProject::from_sources(&snapshot.root,&changed);
-    if !unchanged_siblings(&snapshot,&project,&changed,&rebuilt,fix.at,u32::try_from(fix.insertion.len()).ok()?) {
+    let siblings: Vec<_> = snapshot
+        .sources
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != snapshot.selected)
+        .map(|(_, (_, text))| text.as_str())
+        .collect();
+    let env = yog_script_analyze::Env {
+        files: Some(&project.files),
+        to_server: project.to_server,
+        others: &others,
+        ..Default::default()
+    };
+    let fix = yog_script_analyze::generate_interface(name, text, diagnostic, env, &siblings)?;
+    let mut changed = snapshot.sources.clone();
+    changed[snapshot.selected]
+        .1
+        .insert_str(fix.at as usize, &fix.insertion);
+    let rebuilt = ScriptProject::from_sources(&snapshot.root, &changed);
+    if !unchanged_siblings(
+        &snapshot,
+        &project,
+        &changed,
+        &rebuilt,
+        fix.at,
+        u32::try_from(fix.insertion.len()).ok()?,
+    ) {
         return None;
     }
     Some(fix)
 }
 
-fn shifted_insertion(span:Span,at:u32,width:u32)->Option<Span>{
-    if span.end<=at {Some(span)}
-    else if span.start>=at {Some(Span{start:span.start.checked_add(width)?,end:span.end.checked_add(width)?})}
-    else {None}
+fn shifted_insertion(span: Span, at: u32, width: u32) -> Option<Span> {
+    if span.end <= at {
+        Some(span)
+    } else if span.start >= at {
+        Some(Span {
+            start: span.start.checked_add(width)?,
+            end: span.end.checked_add(width)?,
+        })
+    } else {
+        None
+    }
 }
 
-fn unchanged_siblings(snapshot:&Snapshot,before:&ScriptProject,changed:&Sources,after:&ScriptProject,at:u32,width:u32)->bool {
-    snapshot.sources.iter().enumerate().filter(|(i,_)| *i != snapshot.selected).all(|(i,(name,text))|{
-        let path=snapshot.root.join(name);
-        let Some(path)=path.to_str() else {return false;};
-        let (old_problems,old_tokens)=before.highlight(path,name,text);
-        let (new_problems,new_tokens)=after.highlight(path,name,text);
-        if old_problems.iter().chain(&new_problems).any(yog_data::Diagnostic::is_error){return false;}
-        let old=edges(i,&old_tokens,&snapshot.sources);
-        let new=edges(i,&new_tokens,changed);
-        old.len()==new.len()&&old.into_iter().zip(new).all(|(mut a,b)| {
-            if let Some(target)=a.target.as_mut() && target.source==snapshot.selected {
-                let Some(span)=shifted_insertion(target.span,at,width) else {return false;};
-                target.span=span;
+fn unchanged_siblings(
+    snapshot: &Snapshot,
+    before: &ScriptProject,
+    changed: &Sources,
+    after: &ScriptProject,
+    at: u32,
+    width: u32,
+) -> bool {
+    snapshot
+        .sources
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != snapshot.selected)
+        .all(|(i, (name, text))| {
+            let path = snapshot.root.join(name);
+            let Some(path) = path.to_str() else {
+                return false;
+            };
+            let (old_problems, old_tokens) = before.highlight(path, name, text);
+            let (new_problems, new_tokens) = after.highlight(path, name, text);
+            if old_problems
+                .iter()
+                .chain(&new_problems)
+                .any(yog_data::Diagnostic::is_error)
+            {
+                return false;
             }
-            a==b
+            let old = edges(i, &old_tokens, &snapshot.sources);
+            let new = edges(i, &new_tokens, changed);
+            old.len() == new.len()
+                && old.into_iter().zip(new).all(|(mut a, b)| {
+                    if let Some(target) = a.target.as_mut()
+                        && target.source == snapshot.selected
+                    {
+                        let Some(span) = shifted_insertion(target.span, at, width) else {
+                            return false;
+                        };
+                        target.span = span;
+                    }
+                    a == b
+                })
         })
-    })
 }
 
 pub(crate) fn prepare_project_rename(

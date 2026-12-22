@@ -274,27 +274,8 @@ impl<'a> Context<'a> {
         let expr = self
             .text
             .get(value.span.start as usize..value.span.end as usize)?;
-        let mut replacement = format!("{ret} {}(", self.method_name);
-        let declaration = Span::new(
-            start + ret.len() + 1,
-            start + ret.len() + 1 + self.method_name.len(),
-        );
-        let mut mapped = Vec::new();
-        for (index, (name, outer, ty)) in captures.iter().enumerate() {
-            if index != 0 {
-                replacement.push_str(", ");
-            }
-            replacement.push_str(scalar_name(ty)?);
-            replacement.push(' ');
-            let at = start + replacement.len();
-            replacement.push_str(name);
-            mapped.push(Capture {
-                outer: *outer,
-                declaration: Span::new(at, at + name.len()),
-                argument: Span::new(at, at),
-                ty: ty.clone(),
-            });
-        }
+        let (mut replacement, mut mapped, declaration) =
+            helper_parameters(start, ret, &self.method_name, &captures)?;
         replacement.push_str(") { return ");
         let moved = start + replacement.len();
         replacement.push_str(expr);
@@ -305,15 +286,7 @@ impl<'a> Context<'a> {
         let usage = Span::new(at, at + self.method_name.len());
         replacement.push_str(&self.method_name);
         replacement.push('(');
-        for (index, ((name, _, _), capture)) in captures.iter().zip(&mut mapped).enumerate() {
-            if index != 0 {
-                replacement.push_str(", ");
-            }
-            let at = start + replacement.len();
-            replacement.push_str(name);
-            capture.argument = Span::new(at, at + name.len());
-        }
-        replacement.push_str(");");
+        helper_arguments(start, &captures, &mut mapped, &mut replacement);
         self.checked_length(span, &replacement)?;
         Some(Plan {
             action: VariableRefactor {
@@ -506,6 +479,53 @@ fn only_use(checked: &Checked, spans: LocalSpans) -> bool {
     };
     let mut refs = symbols.refs.iter().filter(|(_, target)| *target == id);
     refs.next().is_some_and(|(span, _)| *span == spans.usage) && refs.next().is_none()
+}
+
+fn helper_parameters(
+    start: usize,
+    ret: &str,
+    method_name: &str,
+    captures: &[(String, Span, Type)],
+) -> Option<(String, Vec<Capture>, Span)> {
+    let mut replacement = format!("{ret} {method_name}(");
+    let declaration = Span::new(
+        start + ret.len() + 1,
+        start + ret.len() + 1 + method_name.len(),
+    );
+    let mut mapped = Vec::new();
+    for (index, (name, outer, ty)) in captures.iter().enumerate() {
+        if index != 0 {
+            replacement.push_str(", ");
+        }
+        replacement.push_str(scalar_name(ty)?);
+        replacement.push(' ');
+        let at = start + replacement.len();
+        replacement.push_str(name);
+        mapped.push(Capture {
+            outer: *outer,
+            declaration: Span::new(at, at + name.len()),
+            argument: Span::new(at, at),
+            ty: ty.clone(),
+        });
+    }
+    Some((replacement, mapped, declaration))
+}
+
+fn helper_arguments(
+    start: usize,
+    captures: &[(String, Span, Type)],
+    mapped: &mut [Capture],
+    replacement: &mut String,
+) {
+    for (index, ((name, _, _), capture)) in captures.iter().zip(mapped).enumerate() {
+        if index != 0 {
+            replacement.push_str(", ");
+        }
+        let at = start + replacement.len();
+        replacement.push_str(name);
+        capture.argument = Span::new(at, at + name.len());
+    }
+    replacement.push_str(");");
 }
 
 fn scalar_name(ty: &Type) -> Option<&'static str> {

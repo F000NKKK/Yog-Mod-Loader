@@ -260,12 +260,15 @@ fn in_script_scope<T>(
 }
 
 pub(crate) fn generate_interface(
-    path:&str,text:&str,diagnostic:yog_script_analyze::token::Span,opened:&OpenSources<'_>,
-)->Option<yog_script_analyze::InterfaceFix>{
-    if mod_root(Path::new(path)).is_some(){
-        rename::project_interface_fix(path,text,diagnostic,opened)
-    }else{
-        yog_script_analyze::generate_interface(path,text,diagnostic,Default::default(),&[])
+    path: &str,
+    text: &str,
+    diagnostic: yog_script_analyze::token::Span,
+    opened: &OpenSources<'_>,
+) -> Option<yog_script_analyze::InterfaceFix> {
+    if mod_root(Path::new(path)).is_some() {
+        rename::project_interface_fix(path, text, diagnostic, opened)
+    } else {
+        yog_script_analyze::generate_interface(path, text, diagnostic, Default::default(), &[])
     }
 }
 

@@ -192,22 +192,62 @@ fn stdio_extract_method_with_explicit_scalar_parameter() {
 }
 
 #[test]
-fn stdio_generates_exact_missing_interface_methods_from_closed_source(){
- let root=std::env::temp_dir().join(format!("yog-interface-action-{}",std::process::id()));
- std::fs::create_dir_all(root.join("src")).unwrap(); std::fs::write(root.join("yog.toml"),"").unwrap();
- std::fs::write(root.join("src/Contract.ys"),"interface ActionContract { i32 Measure(i32 value); i32 Measure(string value); void Stop(); }").unwrap();
- let path=root.join("src/Impl.ys"); let source="class ActionImpl : ActionContract {\r\n}\r\n"; std::fs::write(&path,source).unwrap();
- let uri=url::Url::from_file_path(&path).unwrap().to_string();let mut client=Client::start();
- client.notify("textDocument/didOpen",json!({"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}));
- let message=read_frame(&mut client.output).unwrap().unwrap(); assert_eq!(message["method"],"textDocument/publishDiagnostics","{message}");
- let diagnostics=message["params"]["diagnostics"].clone(); assert!(!diagnostics.as_array().unwrap().is_empty(),"{message}");
- let request=json!({"textDocument":{"uri":uri},"range":selection(source,"ActionImpl"),"context":{"diagnostics":diagnostics,"only":["quickfix"]}});
- let result=client.request("textDocument/codeAction",request.clone()); assert_eq!(result.as_array().unwrap().len(),1,"{result}");
- let replacement="    public i32 Measure(i32 value) => todo!();\r\n    public i32 Measure(string value) => todo!();\r\n    public void Stop() => todo!();\r\n";
- verify(&result,&uri,"quickfix",1,json!({"start":{"line":1,"character":0},"end":{"line":1,"character":0}}),replacement);
- let changed=source.replacen('}',&format!("{replacement}}}"),1);
- client.notify("textDocument/didChange",json!({"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":changed}]}));
- let message=read_frame(&mut client.output).unwrap().unwrap(); assert_eq!(message["method"],"textDocument/publishDiagnostics");assert!(message["params"]["diagnostics"].as_array().unwrap().iter().all(|d|d["severity"]!=1),"{message}");
- assert!(client.request("textDocument/codeAction",request).as_array().unwrap().is_empty());
- assert_eq!(std::fs::read_to_string(path).unwrap(),source);client.close();let _=std::fs::remove_dir_all(root);
+fn stdio_generates_exact_missing_interface_methods_from_closed_source() {
+    let root = std::env::temp_dir().join(format!("yog-interface-action-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("yog.toml"), "").unwrap();
+    std::fs::write(root.join("src/Contract.ys"),"interface ActionContract { i32 Measure(i32 value); i32 Measure(string value); void Stop(); }").unwrap();
+    let path = root.join("src/Impl.ys");
+    let source = "class ActionImpl : ActionContract {\r\n}\r\n";
+    std::fs::write(&path, source).unwrap();
+    let uri = url::Url::from_file_path(&path).unwrap().to_string();
+    let mut client = Client::start();
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}),
+    );
+    let message = read_frame(&mut client.output).unwrap().unwrap();
+    assert_eq!(
+        message["method"], "textDocument/publishDiagnostics",
+        "{message}"
+    );
+    let diagnostics = message["params"]["diagnostics"].clone();
+    assert!(!diagnostics.as_array().unwrap().is_empty(), "{message}");
+    let request = json!({"textDocument":{"uri":uri},"range":selection(source,"ActionImpl"),"context":{"diagnostics":diagnostics,"only":["quickfix"]}});
+    let result = client.request("textDocument/codeAction", request.clone());
+    assert_eq!(result.as_array().unwrap().len(), 1, "{result}");
+    let replacement = "    public i32 Measure(i32 value) => todo!();\r\n    public i32 Measure(string value) => todo!();\r\n    public void Stop() => todo!();\r\n";
+    verify(
+        &result,
+        &uri,
+        "quickfix",
+        1,
+        json!({"start":{"line":1,"character":0},"end":{"line":1,"character":0}}),
+        replacement,
+    );
+    let changed = source.replacen('}', &format!("{replacement}}}"), 1);
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":changed}]}),
+    );
+    let message = read_frame(&mut client.output).unwrap().unwrap();
+    assert_eq!(message["method"], "textDocument/publishDiagnostics");
+    assert!(
+        message["params"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|d| d["severity"] != 1),
+        "{message}"
+    );
+    assert!(
+        client
+            .request("textDocument/codeAction", request)
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+    client.close();
+    let _ = std::fs::remove_dir_all(root);
 }
