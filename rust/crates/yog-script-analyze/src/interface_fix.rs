@@ -170,7 +170,7 @@ fn matches_inherit(error: &Diagnostic, text: &str, at: Span) -> bool {
         && error.end_col == Some(end.col)
 }
 
-fn primitive(ty: &crate::ast::Type) -> Option<(&str, Type)> {
+pub(crate) fn primitive(ty: &crate::ast::Type) -> Option<(&str, Type)> {
     let crate::ast::TypeKind::Path { path, args } = &ty.kind else {
         return None;
     };

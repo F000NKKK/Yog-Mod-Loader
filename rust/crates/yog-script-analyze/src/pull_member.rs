@@ -184,7 +184,9 @@ pub fn pull_member_up(
     if checked.problems.iter().any(yog_data::Diagnostic::is_error) {
         return None;
     }
-    let expected = expected_contract(name, text, selection, env, siblings, &checked.file.decls)?;
+    let Some(expected) = expected_contract(name, text, selection, env, siblings, &checked.file.decls) else {
+        return crate::pull_property::pull_property(name, text, selection, env, &checked.file.decls);
+    };
     let interface = find_nominal(&checked.file.decls, expected.target.span, "interface")?;
     let (at, insertion) =
         class_insertion(name, text, interface, std::slice::from_ref(&expected.code))?;

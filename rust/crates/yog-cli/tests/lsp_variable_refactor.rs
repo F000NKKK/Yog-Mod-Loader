@@ -422,3 +422,32 @@ fn stdio_moves_top_level_type_preserving_closed_references() {
     client.close();
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn stdio_pulls_exact_property_contract_only() {
+    let root = std::env::temp_dir().join(format!("yog-pull-property-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("yog.toml"), "").unwrap();
+    let path = root.join("src/Contract.ys");
+    let sibling = root.join("src/Second.ys");
+    let source = "interface Contract {} class Reader : Contract { public i32 Count { get; set; } }";
+    std::fs::write(&path, source).unwrap();
+    std::fs::write(&sibling, "class Second : Contract { public i32 Count { get; set; } }").unwrap();
+    let uri = url::Url::from_file_path(&path).unwrap().to_string();
+    let mut client = Client::start();
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}),
+    );
+    let kind = "refactor.rewrite.pullMemberUp";
+    let result = actions(&mut client, &uri, source, "Count", kind);
+    assert_eq!(result.as_array().unwrap().len(), 1, "{result}");
+    assert_eq!(result[0]["title"], "Pull property up to Contract");
+    let edit = &result[0]["edit"]["documentChanges"][0]["edits"][0];
+    assert_eq!(edit["newText"], "\n    i32 Count { get; set; }\n");
+    std::fs::write(&sibling, "class Second : Contract { public i64 Count { get; set; } }").unwrap();
+    assert_eq!(actions(&mut client, &uri, source, "Count", kind), json!([]));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+    client.close();
+    let _ = std::fs::remove_dir_all(root);
+}
