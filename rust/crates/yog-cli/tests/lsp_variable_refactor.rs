@@ -251,3 +251,38 @@ fn stdio_generates_exact_missing_interface_methods_from_closed_source() {
     client.close();
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn stdio_extract_interface_keeps_closed_sibling_bindings_and_uses_buffer() {
+    let root = std::env::temp_dir().join(format!("yog-extract-interface-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("yog.toml"), "").unwrap();
+    let path = root.join("src/Probe.ys");
+    let source = "public class ExtractExample { public i32 Measure(i32 value) => value; public i32 Measure(string value) => 0; private i32 Hidden() => 5; }";
+    std::fs::write(&path, "public class ExtractExample {}").unwrap();
+    std::fs::write(root.join("src/Use.ys"), "i32 Use(ExtractExample example) => example.Measure(7);").unwrap();
+    let uri = url::Url::from_file_path(&path).unwrap().to_string();
+    let mut client = Client::start();
+    client.notify("textDocument/didOpen", json!({"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}));
+    let result = actions(&mut client, &uri, source, "ExtractExample", "refactor.extract.interface");
+    let action = result.as_array().unwrap();
+    assert_eq!(action.len(), 1, "{result}");
+    assert_eq!(action[0]["kind"], "refactor.extract.interface");
+    let change = &action[0]["edit"]["documentChanges"][0];
+    assert_eq!(change["textDocument"], json!({"uri":uri,"version":1}));
+    let edits = change["edits"].as_array().unwrap();
+    assert_eq!(edits.len(), 2);
+    assert_eq!(edits[0]["newText"], " : IExtractExample");
+    assert_eq!(edits[1]["newText"], "\n\npublic interface IExtractExample {\n    i32 Measure(i32 value);\n    i32 Measure(string value);\n}");
+    let mut changed = source.to_owned();
+    for edit in edits.iter().rev() {
+        let at = usize::try_from(edit["range"]["start"]["character"].as_u64().unwrap()).unwrap();
+        changed.insert_str(at, edit["newText"].as_str().unwrap());
+    }
+    client.notify("textDocument/didChange", json!({"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":changed}]}));
+    let result = actions(&mut client, &uri, source, "ExtractExample", "refactor.extract.interface");
+    assert!(result.as_array().unwrap().is_empty(), "{result}");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "public class ExtractExample {}");
+    client.close();
+    let _ = std::fs::remove_dir_all(root);
+}

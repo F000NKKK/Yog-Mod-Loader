@@ -63,7 +63,10 @@ pub use inlay::{
 };
 
 mod interface_fix;
-pub use interface_fix::{InterfaceFix, generate_interface};
+pub use interface_fix::{
+    ExtractInterface, InterfaceFix, InterfaceInsertion, extract_interface, generate_interface,
+    remap_interface_span,
+};
 mod quickfix;
 pub use quickfix::{ImportCompletion, ImportFix, complete_imports, missing_import};
 

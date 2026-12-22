@@ -46,7 +46,37 @@ pub(super) fn actions(
             );
         }
     }
+    if wants(request, "refactor.extract.interface")
+        && let (Some(left), Some(right)) = (
+            offset(text, request.range.start),
+            offset(text, request.range.end),
+        )
+        && left <= right
+        && let Some(fix) = crate::script::extract_interface(path, text, Span::new(left, right), opened)
+        && let Some(action) = extract_interface_action(request, text, version, versioned, fix)
+    {
+        fixes.push(action);
+    }
     fixes
+}
+
+fn extract_interface_action(
+    request: &CodeActionParams,
+    text: &str,
+    version: i32,
+    versioned: bool,
+    fix: yog_script_analyze::ExtractInterface,
+) -> Option<Value> {
+    let uri = request.text_document.uri.as_str();
+    let edits = fix.edits.into_iter().map(|edit| {
+        Some(json!({"range":super::document::range(text,edit.at,edit.at)?,"newText":edit.text}))
+    }).collect::<Option<Vec<_>>>()?;
+    let changes = if versioned {
+        json!({"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":edits}]})
+    } else {
+        json!({"changes":{ (uri):edits }})
+    };
+    Some(json!({"title":fix.title,"kind":"refactor.extract.interface","edit":changes}))
 }
 
 fn quick_fixes(

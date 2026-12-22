@@ -653,14 +653,56 @@ pub(super) fn project_interface_fix(
         .1
         .insert_str(fix.at as usize, &fix.insertion);
     let rebuilt = ScriptProject::from_sources(&snapshot.root, &changed);
-    if !unchanged_siblings(
-        &snapshot,
-        &project,
-        &changed,
-        &rebuilt,
-        fix.at,
-        u32::try_from(fix.insertion.len()).ok()?,
-    ) {
+    let width = u32::try_from(fix.insertion.len()).ok()?;
+    if !unchanged_siblings(&snapshot, &project, &changed, &rebuilt, |span| {
+        shifted_insertion(span, fix.at, width)
+    }) {
+        return None;
+    }
+    Some(fix)
+}
+
+/// Extract an interface only while all other project bindings stay unchanged.
+pub(super) fn project_extract_interface(
+    path: &str,
+    text: &str,
+    selection: Span,
+    opened: &OpenSources<'_>,
+) -> Option<yog_script_analyze::ExtractInterface> {
+    let snapshot = Snapshot::read(Path::new(path), text, opened)?;
+    if snapshot.sources.iter().any(|(name, _)| {
+        !snapshot
+            .root
+            .join(name)
+            .starts_with(snapshot.root.join(super::SOURCES))
+    }) {
+        return None;
+    }
+    let project = ScriptProject::from_sources(&snapshot.root, &snapshot.sources);
+    let name = &snapshot.sources[snapshot.selected].0;
+    let others = project.other_declarations(name);
+    let siblings: Vec<_> = snapshot
+        .sources
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != snapshot.selected)
+        .map(|(_, (_, text))| text.as_str())
+        .collect();
+    let env = yog_script_analyze::Env {
+        files: Some(&project.files),
+        to_server: project.to_server,
+        others: &others,
+        ..Default::default()
+    };
+    let fix = yog_script_analyze::extract_interface(name, text, selection, env, &siblings)?;
+    let mut changed = snapshot.sources.clone();
+    for edit in fix.edits.iter().rev() {
+        changed[snapshot.selected].1.insert_str(edit.at as usize, &edit.text);
+    }
+    let rebuilt = ScriptProject::from_sources(&snapshot.root, &changed);
+    if !unchanged_siblings(&snapshot, &project, &changed, &rebuilt, |span| {
+        yog_script_analyze::remap_interface_span(span, &fix.edits)
+    }) {
         return None;
     }
     Some(fix)
@@ -684,8 +726,7 @@ fn unchanged_siblings(
     before: &ScriptProject,
     changed: &Sources,
     after: &ScriptProject,
-    at: u32,
-    width: u32,
+    map: impl Fn(Span) -> Option<Span>,
 ) -> bool {
     snapshot
         .sources
@@ -713,7 +754,7 @@ fn unchanged_siblings(
                     if let Some(target) = a.target.as_mut()
                         && target.source == snapshot.selected
                     {
-                        let Some(span) = shifted_insertion(target.span, at, width) else {
+                        let Some(span) = map(target.span) else {
                             return false;
                         };
                         target.span = span;
