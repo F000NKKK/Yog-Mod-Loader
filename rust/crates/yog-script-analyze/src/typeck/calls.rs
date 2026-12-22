@@ -201,6 +201,9 @@ impl Checker<'_, '_, '_> {
                 && name_span.is_some()
                 && given.iter().all(Type::known)
             {
+                if !extension && let Some(span) = name_span {
+                    self.capture_implementation_call(m, context, span, given);
+                }
                 self.capture_parameter_hints(
                     &m.params,
                     args,

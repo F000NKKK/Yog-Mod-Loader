@@ -37,6 +37,7 @@ mod lineage;
 mod list_patterns;
 mod macro_calls;
 mod members;
+mod method_implementations;
 mod messages;
 mod model;
 mod mutation;
@@ -286,9 +287,12 @@ fn check_with_editor<'d>(
     c.type_bases();
     c.type_delegates();
     c.type_operators();
+    c.types.method_implementation_marks = implementation.map(|_| Vec::new());
     c.decls(&file.decls);
     if let Some((source, offset)) = implementation {
-        c.types.implementations = c.type_implementations(source, offset);
+        c.types.implementations = c
+            .method_implementations(source, offset, &file.decls, others)
+            .unwrap_or_else(|| c.type_implementations(source, offset));
     }
     if let Some(probe) = signature {
         probe.result = c.signature_probe.take().and_then(|found| found.result);
