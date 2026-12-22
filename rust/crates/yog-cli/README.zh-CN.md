@@ -22,6 +22,15 @@ yog 命令创建项目、检查及构建 Rust/YS 模组、生成资源并打包 
 
 要求 Rust 1.100.0。
 
+## 编辑器重构（开发版）
+
+标准 `textDocument/codeAction` 端点提供经过检查的局部变量和函数提取、局部变量内联、接口实现、接口提取和成员上移。项目快照包含未保存缓冲区和已关闭的手写源码；若编译器或绑定图验证失败，则不提供该操作。Extract Interface 从受支持的、具有基本类型签名的公共实例方法构建默认的 `I<ClassName>` 契约。顶层接口可以提取到新的同目录 `.ys` 文件，顶层类、结构体、record 或接口也可以在源码绑定保持不变时移动到独立文件。仅对声明了 `workspaceEdit.documentChanges` 和 `resourceOperations: ["create"]` 的客户端提供文件创建操作，绝不覆盖已有文件。
+
+Pull Members Up 在所有实现均精确匹配时，将方法契约和只读/可读写属性契约上移至同一文件中的直接接口。对于只含基本类型表达式或单一 return 的、与接收者无关的方法，以及计算型 getter，在基类恰好有一个派生类、派生类没有后代且全部源码绑定保持不变时，可以移动到同一文件中的直接基类。依赖实例的复杂方法体、partial 类型、生成的代码、不明确的重载和不受支持的命名空间/导入迁移均会被拒绝。这些是开发分支的功能，并不表示已发布的 CLI 版本已经具备这些功能。
+
+
+可选扩展 `workspace/semanticTokensPreview` 通过 `experimental.semanticTokensPreview` 声明。它使用相同的语义标记图例，分析工作区内有限的拟议文档快照，而不修改编辑器实时版本、不创建文件、不发布诊断。
+
 `yog prepare` 为 IDE 生成 `obj/Cargo.toml`、工具链配置和 Rust 绑定，不运行 Cargo，不更新依赖锁文件，不修改 VS Code 设置，也不验证 Yog Script。编辑过程中，资源、内容和界面生成会尽量继续；`yog check` 与 `yog build` 仍会拒绝错误。标准输出为清单的绝对路径；带 `--json` 时输出含 `manifestPath` 字段的对象。配置 Rust 语言服务器的关联项目时请使用此路径。依赖解析由语言服务器负责，因此它必须能够访问所需 crate 的源码。
 
 ## 安装

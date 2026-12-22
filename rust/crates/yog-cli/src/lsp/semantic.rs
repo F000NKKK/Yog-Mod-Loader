@@ -105,14 +105,19 @@ struct PreviewDocument {
 
 fn preview_path(uri: &Uri, roots: &[PathBuf]) -> Option<PathBuf> {
     let path = super::uri::file_path(uri)?;
-    if path.components().any(|part| matches!(part, Component::ParentDir | Component::CurDir))
+    if path
+        .components()
+        .any(|part| matches!(part, Component::ParentDir | Component::CurDir))
         || yog_ids::Format::of_path(&path) != Some(yog_ids::Format::Script)
     {
         return None;
     }
     let parent = path.parent()?.canonicalize().ok()?;
     if !roots.iter().any(|root| {
-        path.starts_with(root) && root.canonicalize().is_ok_and(|base| parent.starts_with(base))
+        path.starts_with(root)
+            && root
+                .canonicalize()
+                .is_ok_and(|base| parent.starts_with(base))
     }) {
         return None;
     }
@@ -130,7 +135,8 @@ pub(super) fn preview(
     opened: &crate::script::OpenSources<'_>,
 ) -> Option<Value> {
     let documents = &request.documents;
-    if documents.is_empty() || documents.len() > 128
+    if documents.is_empty()
+        || documents.len() > 128
         || documents.iter().map(|d| d.text.len()).sum::<usize>() > 8 * 1024 * 1024
     {
         return None;
@@ -144,10 +150,18 @@ pub(super) fn preview(
         }
         overlay.push((path, doc.text.as_str()));
     }
-    let mut all: Vec<_> = opened.iter().filter(|(path, _)| !paths.contains(path)).cloned().collect();
+    let mut all: Vec<_> = opened
+        .iter()
+        .filter(|(path, _)| !paths.contains(path))
+        .cloned()
+        .collect();
     all.extend(overlay.iter().cloned());
-    let result = documents.iter().zip(&overlay).map(|(doc, (path, text))| {
-        Some(json!({"uri":doc.uri,"tokens":tokens(path.to_str()?, text, &all)}))
-    }).collect::<Option<Vec<_>>>()?;
+    let result = documents
+        .iter()
+        .zip(&overlay)
+        .map(|(doc, (path, text))| {
+            Some(json!({"uri":doc.uri,"tokens":tokens(path.to_str()?, text, &all)}))
+        })
+        .collect::<Option<Vec<_>>>()?;
     Some(json!({"documents":result}))
 }

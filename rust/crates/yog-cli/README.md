@@ -22,6 +22,15 @@ Standard LSP `textDocument/prepareRename` and `textDocument/rename` support auth
 
 Requires Rust 1.100.0.
 
+## Editor refactorings (development)
+
+The standard `textDocument/codeAction` endpoint provides checked extraction of local variables and functions, inline local variables, interface implementation, interface extraction, and member pull-up. A valid project snapshot includes unsaved buffers and closed authored files; actions are refused when compiler or binding-graph verification fails. Extract Interface currently builds the default `I<ClassName>` contract from supported public instance methods with primitive signatures. A top-level interface can also be extracted into a new sibling `.ys` file, and a top-level class, structure, record or interface can be moved to its own sibling file when source bindings survive relocation. File creation is offered only to clients announcing `workspaceEdit.documentChanges` and `resourceOperations: ["create"]`; an existing file is never overwritten.
+
+Pull Members Up supports exact method and read/read-write property contracts in a direct same-file interface when all implementers match. Independent primitive expression methods and computed getters can be moved into a direct same-file base class when the base has exactly one derived class, the derived class has no descendants, and every source binding remains unchanged. Complex bodies depending on the receiver, partial types, generated code, ambiguous overloads and unsupported namespace/import relocations are intentionally refused. These are development capabilities, not a claim about an already published CLI version.
+
+
+The optional `workspace/semanticTokensPreview` extension advertises `experimental.semanticTokensPreview`. It uses the same semantic legend to analyze a bounded, workspace-local overlay of proposed documents without changing live editor versions, creating files, or broadcasting diagnostics.
+
 `yog prepare` generates `obj/Cargo.toml`, the toolchain and Rust bindings for an IDE, without running Cargo, updating the dependency lock, editing VS Code settings or validating Yog Script. Resource/content/screen generation is best-effort while editing; `yog check` and `yog build` still reject errors. Its stdout is the absolute manifest path; with `--json` it is an object containing `manifestPath`. Use that path when configuring the Rust language server's linked projects. Dependency resolution remains the language server's responsibility, so required crate sources must be available to it.
 
 ## Installation

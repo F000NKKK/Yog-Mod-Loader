@@ -1238,7 +1238,9 @@ fn stdio_semantic_preview_colors_new_interface_without_mutating_the_session() {
     let init = reply(&mut output);
     let caps = &init["result"]["capabilities"];
     assert_eq!(caps["experimental"]["semanticTokensPreview"], true);
-    let legend = caps["semanticTokensProvider"]["legend"]["tokenTypes"].as_array().unwrap();
+    let legend = caps["semanticTokensProvider"]["legend"]["tokenTypes"]
+        .as_array()
+        .unwrap();
     write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}})).unwrap();
     let original = json!({"jsonrpc":"2.0","id":2,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":uri}}});
     write_frame(&mut input, &original).unwrap();
@@ -1258,7 +1260,14 @@ fn stdio_semantic_preview_colors_new_interface_without_mutating_the_session() {
     assert_eq!(reply(&mut output)["result"], Value::Null);
     assert!(!created.exists());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
-    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":5,"method":"shutdown"})).unwrap();
+    let outside = file_uri(std::env::temp_dir().join("outside-preview.ys")).unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":6,"method":"workspace/semanticTokensPreview","params":{"documents":[{"uri":outside,"text":contract}]}})).unwrap();
+    assert_eq!(reply(&mut output)["error"]["code"], -32602);
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":5,"method":"shutdown"}),
+    )
+    .unwrap();
     assert_eq!(reply(&mut output)["id"], 5);
     write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"exit"})).unwrap();
     assert!(process.wait().unwrap().success());
