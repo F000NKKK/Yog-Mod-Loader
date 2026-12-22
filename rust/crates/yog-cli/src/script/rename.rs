@@ -1,5 +1,8 @@
 //! Project-wide renames operate on a complete, immutable source snapshot.
 
+mod base_move;
+pub(crate) use base_move::{BaseMove, pull_base_member};
+
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -791,34 +794,43 @@ impl Relocation {
     }
 
     fn verify(&self, root: &Path, before: &Sources, after: &Sources) -> Option<()> {
-        let old_project = ScriptProject::from_sources(root, before);
-        let new_project = ScriptProject::from_sources(root, after);
-        let old = graph(root, before, &old_project)?;
-        let new = graph(root, after, &new_project)?;
-        let mut expected = vec![Vec::new(); after.len()];
-        for (i, tokens) in old.iter().enumerate() {
-            for mut edge in edges(i, tokens, before) {
-                let mapped = self.map(Identity {
-                    source: i,
-                    span: edge.span,
-                })?;
-                edge.span = mapped.span;
-                if let Some(target) = edge.target {
-                    edge.target = Some(self.map(target)?);
-                }
-                expected.get_mut(mapped.source)?.push(edge);
-            }
-        }
-        for (i, tokens) in new.iter().enumerate() {
-            let mut actual = edges(i, tokens, after);
-            actual.sort_by_key(|e| (e.span.start, e.span.end));
-            expected[i].sort_by_key(|e| (e.span.start, e.span.end));
-            if actual != expected[i] {
-                return None;
-            }
-        }
-        Some(())
+        verify_mapped(root, before, after, |id| self.map(id))
     }
+}
+
+fn verify_mapped(
+    root: &Path,
+    before: &Sources,
+    after: &Sources,
+    map: impl Fn(Identity) -> Option<Identity>,
+) -> Option<()> {
+    let old_project = ScriptProject::from_sources(root, before);
+    let new_project = ScriptProject::from_sources(root, after);
+    let old = graph(root, before, &old_project)?;
+    let new = graph(root, after, &new_project)?;
+    let mut expected = vec![Vec::new(); after.len()];
+    for (i, tokens) in old.iter().enumerate() {
+        for mut edge in edges(i, tokens, before) {
+            let mapped = map(Identity {
+                source: i,
+                span: edge.span,
+            })?;
+            edge.span = mapped.span;
+            if let Some(target) = edge.target {
+                edge.target = Some(map(target)?);
+            }
+            expected.get_mut(mapped.source)?.push(edge);
+        }
+    }
+    for (i, tokens) in new.iter().enumerate() {
+        let mut actual = edges(i, tokens, after);
+        actual.sort_by_key(|e| (e.span.start, e.span.end));
+        expected[i].sort_by_key(|e| (e.span.start, e.span.end));
+        if actual != expected[i] {
+            return None;
+        }
+    }
+    Some(())
 }
 
 /// Move the already compiler-verified interface to its own sibling file.

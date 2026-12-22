@@ -117,13 +117,45 @@ fn nominal_refactors(
     {
         fixes.push(action);
     }
-    if wants(request, "refactor.rewrite.pullMemberUp")
-        && let Some(fix) = crate::script::pull_member_up(path, text, selection, opened)
-        && let Some(action) = pull_member_action(request, text, version, versioned, fix)
-    {
-        fixes.push(action);
+    if wants(request, "refactor.rewrite.pullMemberUp") {
+        fixes.extend(pull_action(request, text, version, versioned, path, selection, opened));
     }
     fixes
+}
+
+fn pull_action(
+    request: &CodeActionParams,
+    text: &str,
+    version: i32,
+    versioned: bool,
+    path: &str,
+    selection: Span,
+    opened: &crate::script::OpenSources<'_>,
+) -> Option<Value> {
+    if let Some(fix) = crate::script::pull_member_up(path, text, selection, opened) {
+        return pull_member_action(request, text, version, versioned, fix);
+    }
+    let fix = crate::script::pull_base_member(path, text, selection, opened)?;
+    base_move_action(request, text, version, versioned, fix)
+}
+
+fn base_move_action(
+    request: &CodeActionParams,
+    text: &str,
+    version: i32,
+    versioned: bool,
+    fix: crate::script::BaseMove,
+) -> Option<Value> {
+    let uri = request.text_document.uri.as_str();
+    let insert = json!({"range":super::document::range(text,fix.at,fix.at)?,"newText":fix.text});
+    let remove = json!({"range":super::document::range(text,fix.removed.start,fix.removed.end)?,"newText":""});
+    let edits = if fix.at < fix.removed.start { vec![insert, remove] } else { vec![remove, insert] };
+    let changes = if versioned {
+        json!({"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":edits}]})
+    } else {
+        json!({"changes":{(uri):edits}})
+    };
+    Some(json!({"title":fix.title,"kind":"refactor.rewrite.pullMemberUp","edit":changes}))
 }
 
 fn file_action(

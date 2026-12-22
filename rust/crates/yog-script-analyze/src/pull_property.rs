@@ -16,7 +16,14 @@ struct Contract {
 }
 
 fn contract(decl: &Decl, interface: bool) -> Option<Contract> {
-    let DeclKind::Property { ty, name, accessors, value, explicit } = &decl.kind else {
+    let DeclKind::Property {
+        ty,
+        name,
+        accessors,
+        value,
+        explicit,
+    } = &decl.kind
+    else {
         return None;
     };
     if !decl.attributes.is_empty()
@@ -56,7 +63,11 @@ fn contract(decl: &Decl, interface: bool) -> Option<Contract> {
     } else {
         format!("{word} {} {{ get; }}", name.text)
     };
-    Some(Contract { name: name.text.clone(), ty, code })
+    Some(Contract {
+        name: name.text.clone(),
+        ty,
+        code,
+    })
 }
 
 fn selected<'a>(decls: &'a [Decl], text: &str, selection: Span) -> Option<(&'a Decl, &'a Decl)> {
@@ -91,7 +102,9 @@ fn has_contract(implementer: &Decl, wanted: &Contract) -> bool {
     if header.bases.len() != 1 || body.iter().any(|d| member_name(d).is_none()) {
         return false;
     }
-    let mut members = body.iter().filter(|d| member_name(d) == Some(wanted.name.as_str()));
+    let mut members = body
+        .iter()
+        .filter(|d| member_name(d) == Some(wanted.name.as_str()));
     members.next().and_then(|d| contract(d, false)).as_ref() == Some(wanted)
         && members.next().is_none()
 }
@@ -136,7 +149,10 @@ fn all_implementers(
         let class = find_nominal(source, subtype.declaration.span, "class")?;
         if !has_contract(class, wanted)
             || has_descendant(decls, &subtype.declaration.spelling)
-            || env.others.iter().any(|file| has_descendant(file, &subtype.declaration.spelling))
+            || env
+                .others
+                .iter()
+                .any(|file| has_descendant(file, &subtype.declaration.spelling))
         {
             return None;
         }
@@ -160,11 +176,15 @@ pub(crate) fn pull_property(
     }
     let interface = find_nominal(decls, target.span, "interface")?;
     let members = interface_contract(interface)?;
-    if members.iter().any(|d| member_name(d) == Some(wanted.name.as_str())) {
+    if members
+        .iter()
+        .any(|d| member_name(d) == Some(wanted.name.as_str()))
+    {
         return None;
     }
     all_implementers(name, text, env, decls, &target, &wanted)?;
-    let (at, insertion) = class_insertion(name, text, interface, std::slice::from_ref(&wanted.code))?;
+    let (at, insertion) =
+        class_insertion(name, text, interface, std::slice::from_ref(&wanted.code))?;
     verify(name, text, env, &target, &wanted, at, &insertion)?;
     Some(InterfaceFix {
         title: format!("Pull property up to {}", target.spelling),
@@ -215,7 +235,8 @@ fn verify(
 #[cfg(test)]
 mod tests {
     use super::*;
-    const SOURCE: &str = "interface Contract {}\nclass Reader : Contract { public i32 Count { get; set; } }";
+    const SOURCE: &str =
+        "interface Contract {}\nclass Reader : Contract { public i32 Count { get; set; } }";
     fn pull(source: &str, sibling: &str) -> Option<InterfaceFix> {
         let start = source.find("Count")?;
         let declarations = crate::declarations("Closed.ys", sibling, Env::default());
@@ -224,15 +245,21 @@ mod tests {
             "Open.ys",
             source,
             Span::new(start, start + "Count".len()),
-            Env { others: &others, ..Env::default() },
+            Env {
+                others: &others,
+                ..Env::default()
+            },
             &[sibling],
         )
     }
 
     #[test]
     fn exact_property_contract_is_added_without_moving_accessors() {
-        let fix = pull(SOURCE, "class Second : Contract { public i32 Count { get; set; } }")
-            .expect("exact property contract");
+        let fix = pull(
+            SOURCE,
+            "class Second : Contract { public i32 Count { get; set; } }",
+        )
+        .expect("exact property contract");
         let mut changed = SOURCE.to_owned();
         changed.insert_str(fix.at as usize, &fix.insertion);
         assert_eq!(

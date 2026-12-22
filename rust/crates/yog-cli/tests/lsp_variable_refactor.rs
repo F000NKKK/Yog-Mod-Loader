@@ -432,7 +432,11 @@ fn stdio_pulls_exact_property_contract_only() {
     let sibling = root.join("src/Second.ys");
     let source = "interface Contract {} class Reader : Contract { public i32 Count { get; set; } }";
     std::fs::write(&path, source).unwrap();
-    std::fs::write(&sibling, "class Second : Contract { public i32 Count { get; set; } }").unwrap();
+    std::fs::write(
+        &sibling,
+        "class Second : Contract { public i32 Count { get; set; } }",
+    )
+    .unwrap();
     let uri = url::Url::from_file_path(&path).unwrap().to_string();
     let mut client = Client::start();
     client.notify(
@@ -445,9 +449,46 @@ fn stdio_pulls_exact_property_contract_only() {
     assert_eq!(result[0]["title"], "Pull property up to Contract");
     let edit = &result[0]["edit"]["documentChanges"][0]["edits"][0];
     assert_eq!(edit["newText"], "\n    i32 Count { get; set; }\n");
-    std::fs::write(&sibling, "class Second : Contract { public i64 Count { get; set; } }").unwrap();
+    std::fs::write(
+        &sibling,
+        "class Second : Contract { public i64 Count { get; set; } }",
+    )
+    .unwrap();
     assert_eq!(actions(&mut client, &uri, source, "Count", kind), json!([]));
     assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+    client.close();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn stdio_moves_independent_implementation_into_only_base_class() {
+    let root = std::env::temp_dir().join(format!("yog-pull-base-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("yog.toml"), "").unwrap();
+    let path = root.join("src/Combined.ys");
+    let sibling = root.join("src/Use.ys");
+    let source = "public class Base {\n}\npublic class Derived : Base {\n    public i32 Read(i32 value) => value + 1;\n}\n";
+    std::fs::write(&path, source).unwrap();
+    std::fs::write(&sibling, "i32 Use(Derived reader) => reader.Read(2);").unwrap();
+    let uri = url::Url::from_file_path(&path).unwrap().to_string();
+    let mut client = Client::start();
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}),
+    );
+    let kind = "refactor.rewrite.pullMemberUp";
+    let params = json!({"textDocument":{"uri":uri},"range":{"start":{"line":3,"character":15},"end":{"line":3,"character":19}},"context":{"diagnostics":[],"only":[kind]}});
+    let result = client.request("textDocument/codeAction", params.clone());
+    assert_eq!(result.as_array().unwrap().len(), 1, "{result}");
+    assert_eq!(result[0]["title"], "Pull implementation up to Base");
+    let edits = &result[0]["edit"]["documentChanges"][0]["edits"];
+    assert_eq!(edits[0]["newText"], "    public i32 Read(i32 value) => value + 1;\n");
+    assert_eq!(edits[1]["newText"], "");
+    assert_eq!(edits[0]["range"], json!({"start":{"line":1,"character":0},"end":{"line":1,"character":0}}));
+    assert_eq!(edits[1]["range"], json!({"start":{"line":3,"character":0},"end":{"line":4,"character":0}}));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    std::fs::write(&sibling, "class Other : Base {}").unwrap();
+    assert_eq!(client.request("textDocument/codeAction", params), json!([]));
     client.close();
     let _ = std::fs::remove_dir_all(root);
 }
