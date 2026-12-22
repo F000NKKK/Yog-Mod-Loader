@@ -25,7 +25,7 @@
 ## Установка
 
 ```sh
-cargo install --locked yog-cli --version 0.58.1
+cargo install --locked yog-cli --version 0.59.0
 yog --help
 ```
 

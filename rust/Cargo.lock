@@ -2451,7 +2451,7 @@ dependencies = [
 
 [[package]]
 name = "yog-cli"
-version = "0.58.1"
+version = "0.59.0"
 dependencies = [
  "base64",
  "criterion",
@@ -2526,7 +2526,7 @@ dependencies = [
 
 [[package]]
 name = "yog-codegen-ys"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "yog-codegen",
  "yog-script-analyze",
@@ -2569,7 +2569,7 @@ dependencies = [
 
 [[package]]
 name = "yog-debugger"
-version = "0.20.1"
+version = "0.21.0"
 dependencies = [
  "iced-x86",
  "libc",
@@ -2787,7 +2787,7 @@ dependencies = [
 
 [[package]]
 name = "yog-runtime"
-version = "0.116.1"
+version = "0.117.0"
 dependencies = [
  "criterion",
  "glow",
@@ -2823,7 +2823,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "substrate-data",
  "yog-data",
@@ -2836,7 +2836,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script-analyze"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "substrate-data",
  "yog-analysis",
@@ -2851,7 +2851,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script-build"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "criterion",
  "substrate-data",
@@ -2873,7 +2873,7 @@ version = "0.5.0"
 
 [[package]]
 name = "yog-script-java"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "substrate-data",
  "yog-analysis",
@@ -2887,7 +2887,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script-run"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "substrate-data",
  "yog-data",

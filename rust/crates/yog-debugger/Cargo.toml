@@ -2,7 +2,7 @@
 readme = "README.md"
 repository = { workspace = true }
 name = "yog-debugger"
-version = "0.20.1"
+version = "0.21.0"
 edition = { workspace = true }
 rust-version = { workspace = true }
 license = { workspace = true }

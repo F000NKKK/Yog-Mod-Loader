@@ -100,7 +100,7 @@ yog-codegen = { version = "0.6.0", path = "crates/yog-codegen" }
 yog-codegen-java = { version = "0.6.0", path = "crates/yog-codegen-java" }
 yog-codegen-rust = { version = "0.6.0", path = "crates/yog-codegen-rust" }
 yog-codegen-typescript = { version = "0.6.0", path = "crates/yog-codegen-typescript" }
-yog-codegen-ys = { version = "0.6.0", path = "crates/yog-codegen-ys" }
+yog-codegen-ys = { version = "0.7.0", path = "crates/yog-codegen-ys" }
 yog-command = { version = "0.9.0", path = "crates/yog-command" }
 yog-config = { version = "0.7.0", path = "crates/yog-config" }
 yog-core = { version = "0.15.0", path = "crates/yog-core" }
@@ -127,11 +127,11 @@ yog-logging = { version = "0.8.0", path = "crates/yog-logging" }
 yog-network = { version = "0.10.0", path = "crates/yog-network" }
 yog-registry = { version = "0.46.0", path = "crates/yog-registry" }
 yog-mappings = { version = "0.6.0", path = "crates/yog-mappings" }
-yog-script-analyze = { version = "0.7.1", path = "crates/yog-script-analyze" }
+yog-script-analyze = { version = "0.8.0", path = "crates/yog-script-analyze" }
 yog-script-ids = { version = "0.5.0", path = "crates/yog-script-ids" }
-yog-script-build = { version = "0.7.0", path = "crates/yog-script-build" }
-yog-script-run = { version = "0.6.0", path = "crates/yog-script-run" }
-yog-script-java = { version = "0.6.0", path = "crates/yog-script-java" }
+yog-script-build = { version = "0.8.0", path = "crates/yog-script-build" }
+yog-script-run = { version = "0.7.0", path = "crates/yog-script-run" }
+yog-script-java = { version = "0.7.0", path = "crates/yog-script-java" }
 yog-storage = { version = "0.10.0", path = "crates/yog-storage" }
 yog-symbols = { version = "0.14.1", path = "crates/yog-symbols" }
 yog-ui = { version = "0.54.0", path = "crates/yog-ui" }
