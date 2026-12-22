@@ -53,6 +53,57 @@ fn type_definition_resolves_closed_file_from_unsaved_value() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+#[test]
+fn implementations_resolve_transitive_closed_file_from_unsaved_declaration() {
+    let root = std::env::temp_dir().join(format!("yog-implementation-{}", std::process::id()));
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(root.join("yog.toml"), "").unwrap();
+    let closed = src.join("Reader.ys");
+    std::fs::write(&closed, "class Reader : Intermediate {}").unwrap();
+    std::fs::write(
+        src.join("Intermediate.ys"),
+        "abstract class Intermediate : NavigationProbe {}",
+    )
+    .unwrap();
+    let open = url::Url::from_file_path(src.join("Use.ys")).unwrap();
+    let target = url::Url::from_file_path(&closed).unwrap();
+    let text = "interface NavigationProbe {}";
+    let at = text.find("NavigationProbe").unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+    )
+    .unwrap();
+    assert_eq!(
+        reply(&mut output)["result"]["capabilities"]["implementationProvider"],
+        true
+    );
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":open.as_str(),"languageId":"yog-script","version":1,"text":text}}})).unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/implementation","params":{"textDocument":{"uri":open.as_str()},"position":{"line":0,"character":at}}})).unwrap();
+    assert_eq!(
+        reply(&mut output)["result"],
+        json!([{"uri":target.as_str(),"range":{"start":{"line":0,"character":6},"end":{"line":0,"character":12}}}])
+    );
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":3,"method":"shutdown"}),
+    )
+    .unwrap();
+    assert_eq!(reply(&mut output)["id"], 3);
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"exit"})).unwrap();
+    assert!(process.wait().unwrap().success());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 fn reply(output: &mut impl std::io::BufRead) -> Value {
     loop {
         let message = read_frame(output).unwrap().unwrap();

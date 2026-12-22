@@ -174,6 +174,7 @@ impl Session {
                 "hoverProvider": true,
                 "definitionProvider": true,
                 "typeDefinitionProvider": true,
+                "implementationProvider": true,
                 "documentSymbolProvider": true,
                 "workspaceSymbolProvider": true,
                 "documentHighlightProvider": true,
@@ -246,6 +247,13 @@ impl Session {
                 let uri = request.text_document.uri;
                 Ok(json!(self.documents.get(&uri).and_then(|doc| {
                     document::type_definition(&uri, &doc.text, request.position, &opened)
+                })))
+            }
+            "textDocument/implementation" => {
+                let request = decode::<TextDocumentPositionParams>(params)?;
+                let uri = request.text_document.uri;
+                Ok(json!(self.documents.get(&uri).and_then(|doc| {
+                    document::type_implementations(&uri, &doc.text, request.position, &opened)
                 })))
             }
             "workspace/symbol" => {

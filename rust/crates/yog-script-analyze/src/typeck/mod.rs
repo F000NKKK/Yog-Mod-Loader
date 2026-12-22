@@ -30,6 +30,7 @@ mod generics;
 mod groups;
 mod indexers;
 mod inherit;
+mod implementations;
 mod iterators;
 mod lambdas;
 mod lineage;
@@ -189,20 +190,26 @@ pub(crate) fn check<'d>(
     (index, others): (Option<&ClassIndex>, &[&'d [crate::ast::Decl]]),
     report: &mut Report<'_>,
     written_types: Option<&std::collections::HashSet<usize>>,
+    implementation: Option<(&str, usize)>,
 ) -> Types {
     check_with_editor(
         file,
         allowed,
         (index, others),
         report,
-        written_types.map_or(Editor::None, Editor::Semantics),
+        written_types.map_or(Editor::None, |written| {
+            Editor::Semantics(written, implementation)
+        }),
     )
     .0
 }
 
 enum Editor<'a> {
     None,
-    Semantics(&'a std::collections::HashSet<usize>),
+    Semantics(
+        &'a std::collections::HashSet<usize>,
+        Option<(&'a str, usize)>,
+    ),
     Completion(crate::completion::MemberProbe),
     Signature(&'a mut crate::signature::Probe),
 }
@@ -214,11 +221,11 @@ fn check_with_editor<'d>(
     report: &mut Report<'_>,
     editor: Editor<'_>,
 ) -> (Types, Option<Vec<crate::CompletionName>>) {
-    let (written_types, member_probe, signature) = match editor {
-        Editor::None => (None, None, None),
-        Editor::Semantics(written) => (Some(written), None, None),
-        Editor::Completion(probe) => (None, Some(probe), None),
-        Editor::Signature(probe) => (None, None, Some(probe)),
+    let (written_types, member_probe, signature, implementation) = match editor {
+        Editor::None => (None, None, None, None),
+        Editor::Semantics(written, query) => (Some(written), None, None, query),
+        Editor::Completion(probe) => (None, Some(probe), None, None),
+        Editor::Signature(probe) => (None, None, Some(probe), None),
     };
     let mut own = OwnTypes::collect_project(
         &crate::system::DECLS,
@@ -280,6 +287,9 @@ fn check_with_editor<'d>(
     c.type_delegates();
     c.type_operators();
     c.decls(&file.decls);
+    if let Some((source, offset)) = implementation {
+        c.types.implementations = c.type_implementations(source, offset);
+    }
     if let Some(probe) = signature {
         probe.result = c.signature_probe.take().and_then(|found| found.result);
     } else if c.member_probe.is_none() {

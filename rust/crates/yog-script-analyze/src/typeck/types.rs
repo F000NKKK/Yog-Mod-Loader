@@ -19,6 +19,7 @@ pub struct Types {
     pub(super) parameter_hints: Option<Vec<(crate::token::Span, String)>>,
     symbol_definitions: Option<crate::semantic::SymbolDefinitions>,
     type_definitions: Option<Vec<crate::semantic::TypeDefinitionMark>>,
+    pub(crate) implementations: Vec<crate::semantic::TypeDefinition>,
     attribute_details: Option<Vec<AttributeDetails>>,
     /// The operators a type declares that expressions are (`a + b`, `-a`,
     /// `(Energy)n`), by expression.

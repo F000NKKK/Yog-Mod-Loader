@@ -63,6 +63,25 @@ pub(super) fn type_definition(
     let path = super::uri::file_path(uri)?;
     let target =
         crate::script::type_definition(path.to_str()?, text, offset(text, position)?, opened)?;
+    script_location(&target)
+}
+
+pub(super) fn type_implementations(
+    uri: &Uri,
+    text: &str,
+    position: Position,
+    opened: &crate::script::OpenSources<'_>,
+) -> Option<Vec<Location>> {
+    let path = super::uri::file_path(uri)?;
+    Some(
+        crate::script::type_implementations(path.to_str()?, text, offset(text, position)?, opened)
+            .iter()
+            .filter_map(script_location)
+            .collect(),
+    )
+}
+
+fn script_location(target: &ScriptLocation) -> Option<Location> {
     let uri = super::uri::file_uri(Path::new(&target.path))?;
     let start = Position::new(target.line.checked_sub(1)?, target.column.checked_sub(1)?);
     let end = Position::new(start.line, target.end_column.checked_sub(1)?);

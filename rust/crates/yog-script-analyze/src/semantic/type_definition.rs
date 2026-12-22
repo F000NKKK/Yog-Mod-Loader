@@ -62,9 +62,61 @@ pub fn type_definition(
     selected
 }
 
+/// Concrete authored descendants of a nominal declaration, or a reference
+/// to a non-generic nominal type. Closed generic references and method
+/// overrides require substitution-aware member matching and are not guessed.
+#[must_use]
+pub fn type_implementations(
+    name: &str,
+    text: &str,
+    offset: usize,
+    env: Env<'_>,
+) -> Vec<TypeDefinition> {
+    let checked = crate::check_source_for(name, text, env, true, Some(offset));
+    checked
+        .types
+        .implementations
+        .into_iter()
+        .filter(|target| {
+            target.source.is_some() || written_name(text, target.span, &target.spelling)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn implementations_follow_checked_bases_and_exact_arity() {
+        let text = concat!(
+            "interface NavigationProbe {}\n",
+            "interface NavigationProbe<T> {}\n",
+            "abstract class Middle : NavigationProbe {}\n",
+            "class Direct : NavigationProbe {}\n",
+            "class Leaf : Middle {}\n",
+            "class Generic : NavigationProbe<i32> {}\n",
+            "class Unrelated {}\n",
+            "void Use(NavigationProbe value) {}"
+        );
+        let find = |cursor: usize| {
+            type_implementations("probe.ys", text, cursor, Env::default())
+                .into_iter()
+                .map(|target| target.spelling)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            find(text.find("NavigationProbe").unwrap()),
+            ["Direct", "Leaf"]
+        );
+        assert_eq!(find(text.find("NavigationProbe<T>").unwrap()), ["Generic"]);
+        assert_eq!(
+            find(text.rfind("NavigationProbe value").unwrap()),
+            ["Direct", "Leaf"]
+        );
+        assert!(find(text.find("NavigationProbe<i32>").unwrap()).is_empty());
+        assert!(find(text.find("Unrelated").unwrap()).is_empty());
+    }
 
     #[test]
     fn inferred_and_explicit_locals_navigate_to_the_checked_type() {

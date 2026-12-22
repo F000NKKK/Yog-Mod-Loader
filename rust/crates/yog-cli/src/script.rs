@@ -283,36 +283,63 @@ pub(crate) fn type_definition(
     offset: usize,
     opened: &OpenSources<'_>,
 ) -> Option<ScriptLocation> {
+    type_locations(path, text, opened, |env| {
+        yog_script_analyze::type_definition(path, text, offset, env)
+            .into_iter()
+            .collect()
+    })
+    .into_iter()
+    .next()
+}
+
+pub(crate) fn type_implementations(
+    path: &str,
+    text: &str,
+    offset: usize,
+    opened: &OpenSources<'_>,
+) -> Vec<ScriptLocation> {
+    type_locations(path, text, opened, |env| {
+        yog_script_analyze::type_implementations(path, text, offset, env)
+    })
+}
+
+fn type_locations(
+    path: &str,
+    text: &str,
+    opened: &OpenSources<'_>,
+    find: impl FnOnce(yog_script_analyze::Env<'_>) -> Vec<yog_script_analyze::TypeDefinition>,
+) -> Vec<ScriptLocation> {
     let source = Path::new(path);
+    let current = ScriptLocations::for_path(path.to_owned(), text);
     let Some(root) = mod_root(source) else {
-        let target = yog_script_analyze::type_definition(path, text, offset, Default::default())?;
-        return ScriptLocations::for_path(path.to_owned(), text)
-            .locate_named_span(target.span, &target.spelling);
+        return find(Default::default())
+            .into_iter()
+            .filter_map(|target| current.locate_named_span(target.span, &target.spelling))
+            .collect();
     };
     let relative = crate::shown_path(root, source);
     let sources = project_sources(root, opened);
     let project = ScriptProject::from_sources(root, &sources);
     let others = project.other_declarations(&relative);
-    let target = yog_script_analyze::type_definition(
-        path,
-        text,
-        offset,
-        yog_script_analyze::Env {
-            files: Some(&project.files),
-            to_server: project.to_server,
-            others: &others,
-            ..Default::default()
-        },
-    )?;
-    let Some(index) = target.source else {
-        return ScriptLocations::for_path(path.to_owned(), text)
-            .locate_named_span(target.span, &target.spelling);
-    };
-    let (name, source) = sources
+    let siblings: Vec<_> = sources
         .iter()
         .filter(|(name, _)| *name != relative)
-        .nth(index)?;
-    ScriptLocations::new(root, name, source)?.locate_named_span(target.span, &target.spelling)
+        .collect();
+    find(yog_script_analyze::Env {
+        files: Some(&project.files),
+        to_server: project.to_server,
+        others: &others,
+        ..Default::default()
+    })
+    .into_iter()
+    .filter_map(|target| {
+        let Some(index) = target.source else {
+            return current.locate_named_span(target.span, &target.spelling);
+        };
+        let (name, source) = siblings.get(index)?;
+        ScriptLocations::new(root, name, source)?.locate_named_span(target.span, &target.spelling)
+    })
+    .collect()
 }
 
 /// The editor's unsaved .ys text and its siblings, in one analysis.

@@ -65,7 +65,7 @@ pub use outline::{OutlineKind, OutlineSymbol, document_outline};
 mod semantic;
 pub use semantic::{
     ProjectDefinition, SemanticKind, SemanticToken, TypeDefinition, check_with_semantics,
-    method_signature, semantic_tokens, type_definition,
+    method_signature, semantic_tokens, type_definition, type_implementations,
 };
 
 use std::path::Path;
@@ -161,6 +161,16 @@ pub fn check_in(name: &str, src: &str, env: Env<'_>) -> Checked {
 }
 
 fn check_source(name: &str, src: &str, env: Env<'_>, collect_semantics: bool) -> Checked {
+    check_source_for(name, src, env, collect_semantics, None)
+}
+
+fn check_source_for(
+    name: &str,
+    src: &str,
+    env: Env<'_>,
+    collect_semantics: bool,
+    implementation: Option<usize>,
+) -> Checked {
     let game = env.game;
     let mut report = yog_analysis::Report::new(name, src);
     // A `.yns` is read as the version whose classes it's checked with.
@@ -190,6 +200,7 @@ fn check_source(name: &str, src: &str, env: Env<'_>, collect_semantics: bool) ->
             (game, env.others),
             &mut report,
             symbols.written_types.as_ref(),
+            implementation.map(|offset| (src, offset)),
         );
         borrowck::check(&file, &types, &mut report);
     }
