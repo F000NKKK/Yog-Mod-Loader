@@ -53,11 +53,10 @@ fn checked_lex(name: &str, source: &str) -> Option<Vec<Token>> {
     // Attributes and macro expansion can observe authored source text.
     // Until the project supplies a precise expansion catalog, refuse to
     // rewrite those files rather than change the generated code.
-    if tokens.iter().any(|token| {
-        matches!(&token.tok, Tok::Keyword(word) if **word == crate::words::r#macro::WORD)
-    }) || tokens.windows(2).any(|pair| {
-        matches!(pair[0].tok, Tok::Punct(Punct::LBracket))
-            && matches!(pair[1].tok, Tok::Ident(_))
+    if tokens.iter().any(
+        |token| matches!(&token.tok, Tok::Keyword(word) if **word == crate::words::r#macro::WORD),
+    ) || tokens.windows(2).any(|pair| {
+        matches!(pair[0].tok, Tok::Punct(Punct::LBracket)) && matches!(pair[1].tok, Tok::Ident(_))
     }) || tokens.windows(3).any(|part| {
         matches!(part[0].tok, Tok::Ident(_))
             && matches!(part[1].tok, Tok::Punct(Punct::Bang))
@@ -125,7 +124,10 @@ fn trivia(source: &str, span: Range<usize>, pieces: &mut Vec<Piece>) -> Option<(
         let line = trimmed.starts_with("//");
         let end = if line {
             let at = trimmed.find('\n').unwrap_or(trimmed.len());
-            pos + trimmed[..at].strip_suffix('\r').unwrap_or(&trimmed[..at]).len()
+            pos + trimmed[..at]
+                .strip_suffix('\r')
+                .unwrap_or(&trimmed[..at])
+                .len()
         } else if trimmed.starts_with("/*") {
             pos + block_comment_end(trimmed)?
         } else {
@@ -169,7 +171,11 @@ fn contains(range: &Range<usize>, from: usize, to: usize) -> bool {
 }
 
 fn render(source: &str, pieces: &[Piece], indent: &str, range: Range<usize>) -> Option<String> {
-    let newline = if source.contains("\r\n") { "\r\n" } else { "\n" };
+    let newline = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let mut out = String::new();
     let mut stack = Vec::new();
     let mut previous = None;
@@ -257,7 +263,10 @@ fn gap_style(
         return Gap::Line;
     }
     if a == Some(Punct::RBrace) && b.is_none() {
-        return if matches!(&source[next.from..next.to], "else" | "catch" | "finally" | "while") {
+        return if matches!(
+            &source[next.from..next.to],
+            "else" | "catch" | "finally" | "while"
+        ) {
             Gap::Space
         } else {
             Gap::Line
@@ -277,11 +286,18 @@ fn inline_gap(previous: &str, a: Option<Punct>, b: Option<Punct>, old: &str) -> 
         return Gap::Space;
     }
     if b == Some(LParen)
-        && matches!(previous, "if" | "while" | "for" | "foreach" | "switch" | "catch" | "return" | "yield")
+        && matches!(
+            previous,
+            "if" | "while" | "for" | "foreach" | "switch" | "catch" | "return" | "yield"
+        )
     {
         return Gap::Space;
     }
-    if old.is_empty() { Gap::Tight } else { Gap::Space }
+    if old.is_empty() {
+        Gap::Tight
+    } else {
+        Gap::Space
+    }
 }
 
 fn binary(p: Option<Punct>) -> bool {
@@ -291,8 +307,26 @@ fn binary(p: Option<Punct>) -> bool {
     };
     matches!(
         p,
-        Some(Eq | EqEq | NotEq | LtEq | GtEq | AndAnd | OrOr | PlusEq | MinusEq | StarEq | SlashEq
-            | PercentEq | AmpEq | PipeEq | CaretEq | ShlEq | NullAssign | Coalesce | FatArrow)
+        Some(
+            Eq | EqEq
+                | NotEq
+                | LtEq
+                | GtEq
+                | AndAnd
+                | OrOr
+                | PlusEq
+                | MinusEq
+                | StarEq
+                | SlashEq
+                | PercentEq
+                | AmpEq
+                | PipeEq
+                | CaretEq
+                | ShlEq
+                | NullAssign
+                | Coalesce
+                | FatArrow
+        )
     )
 }
 
@@ -309,7 +343,11 @@ fn write_gap(out: &mut String, style: Gap, old: &str, newline: &str, indent: &st
         }
         Gap::Existing => {
             for (at, _) in old.match_indices('\n') {
-                out.push_str(if old[..at].ends_with('\r') { "\r\n" } else { "\n" });
+                out.push_str(if old[..at].ends_with('\r') {
+                    "\r\n"
+                } else {
+                    "\n"
+                });
             }
             for _ in 0..depth {
                 out.push_str(indent);
@@ -324,7 +362,9 @@ fn spelling<'a>(text: &'a str, token: &Token) -> Option<&'a str> {
 
 fn unchanged_tokens(before: &str, a: &[Token], after: &str, b: &[Token]) -> bool {
     a.len() == b.len()
-        && a.iter().zip(b).all(|(x, y)| spelling(before, x) == spelling(after, y))
+        && a.iter()
+            .zip(b)
+            .all(|(x, y)| spelling(before, x) == spelling(after, y))
         && a.windows(2).zip(b.windows(2)).all(|(x, y)| {
             !sensitive(punct(&x[0]), punct(&x[1]))
                 || (x[0].span.end == x[1].span.start) == (y[0].span.end == y[1].span.start)
@@ -352,18 +392,30 @@ mod tests {
         );
         let formatted = format_source("probe.ys", text, 4, true, None).unwrap();
         assert_eq!(formatted, expected);
-        assert_eq!(format_source("probe.ys", &formatted, 4, true, None).as_deref(), Some(expected));
+        assert_eq!(
+            format_source("probe.ys", &formatted, 4, true, None).as_deref(),
+            Some(expected)
+        );
     }
 
     #[test]
     fn keeps_literals_comments_and_crlf() {
         let input = "class Probe{\r\n/// docs  \r\nstring Text=\"{{ x }}\"; // keep  \r\n/* nested /* keep */ untouched */\r\ni32 Value=1>>2;\r\n}\r\n";
         let output = format_source("probe.ys", input, 2, false, None).unwrap();
-        for unchanged in ["/// docs  \r\n", "\"{{ x }}\"", "// keep  \r\n", "/* nested /* keep */ untouched */", "1>>2"] {
+        for unchanged in [
+            "/// docs  \r\n",
+            "\"{{ x }}\"",
+            "// keep  \r\n",
+            "/* nested /* keep */ untouched */",
+            "1>>2",
+        ] {
             assert!(output.contains(unchanged), "{unchanged:?}");
         }
         assert!(output.contains("\r\n\tstring Text = "));
-        assert_eq!(format_source("probe.ys", &output, 2, false, None).as_deref(), Some(output.as_str()));
+        assert_eq!(
+            format_source("probe.ys", &output, 2, false, None).as_deref(),
+            Some(output.as_str())
+        );
     }
 
     #[test]
@@ -375,7 +427,13 @@ mod tests {
             format_source("probe.ys", input, 4, true, Some(from..to)).as_deref(),
             Some("mod Demo {\n i32 A=1;\n i32 B = 2;\n}\n")
         );
-        for unsupported in ["mod Demo {", "let x=\"unclosed;", "#if MC >= 1.21\n#endif", "[Custom] class X {}", "void F() { External!(1); }"] {
+        for unsupported in [
+            "mod Demo {",
+            "let x=\"unclosed;",
+            "#if MC >= 1.21\n#endif",
+            "[Custom] class X {}",
+            "void F() { External!(1); }",
+        ] {
             assert!(format_source("probe.ys", unsupported, 4, true, None).is_none());
         }
     }
