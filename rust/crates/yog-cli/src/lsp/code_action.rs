@@ -32,7 +32,7 @@ pub(super) fn actions(
         }
         fixes.dedup();
     }
-    if wants(request, "refactor.extract") || wants(request, "refactor.inline") {
+    if wants(request, "refactor.extract") || wants(request, "refactor.inline") || wants(request, "refactor.extract.function") {
         let Some(left) = offset(text, request.range.start) else {
             return fixes;
         };

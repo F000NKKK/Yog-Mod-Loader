@@ -172,7 +172,7 @@ fn quickfix_imports_a_unique_type_from_a_closed_file() {
     write_frame(&mut input, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"workspace":{"workspaceEdit":{"documentChanges":true}}}}})).unwrap();
     assert_eq!(
         reply(&mut output)["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"],
-        json!(["quickfix", "refactor.extract", "refactor.inline"])
+        json!(["quickfix", "refactor.extract", "refactor.inline", "refactor.extract.function"])
     );
     write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri.as_str(),"languageId":"yog-script","version":1,"text":text}}})).unwrap();
     let notification = read_frame(&mut output).unwrap().unwrap();
