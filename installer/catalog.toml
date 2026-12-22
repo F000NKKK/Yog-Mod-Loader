@@ -1,0 +1,107 @@
+# Repository-owned installer catalog fragment. Cross-repository references are resolved by the installer.
+schema = 1
+
+[[group]]
+id = "build"
+name = "Compilers, build tools and runtimes"
+
+[[group]]
+id = "java"
+name = "Java"
+
+[[group]]
+id = "sdk"
+name = "SDKs and libraries"
+
+[[component]]
+id = "rust.toolchain"
+name = "Rust toolchain"
+description = "rustc and cargo — the version the Yog crates are built with."
+group = "build"
+source = { kind = "rustup", toolchain = "1.100.0" }
+
+[[component]]
+id = "rust.analyzer"
+name = "Rust language server"
+description = "rust-analyzer provides Rust code intelligence in Yog IDLE."
+group = "build"
+requires = ["rust.toolchain"]
+source = { kind = "rust-component", toolchain = "1.100.0", component = "rust-analyzer", probe = { kind = "version", binary = "rust-analyzer", prefix = "rust-analyzer " } }
+
+[[component]]
+id = "rust.src"
+name = "Rust standard library sources"
+description = "Standard library source code for navigation and documentation."
+group = "build"
+requires = ["rust.toolchain"]
+source = { kind = "rust-component", toolchain = "1.100.0", component = "rust-src", probe = { kind = "sysroot-file", path = "lib/rustlib/src/rust/library/core/src/lib.rs" } }
+
+[[component]]
+id = "rust.targets"
+name = "Rust targets for every platform"
+description = "Linux, Windows and macOS (x86_64 and arm64): a .yog carries a library for each."
+group = "build"
+requires = ["rust.toolchain"]
+source = { kind = "rust-targets", toolchain = "1.100.0", targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-gnu", "x86_64-apple-darwin", "aarch64-apple-darwin"] }
+
+[[component]]
+id = "zig"
+name = "Zig"
+description = "The linker that builds every platform's library from one machine."
+group = "build"
+source = { kind = "zig" }
+
+[[component]]
+id = "cargo-zigbuild"
+name = "cargo-zigbuild"
+description = "cargo with zig as the linker."
+group = "build"
+requires = ["rust.toolchain"]
+source = { kind = "crate", name = "cargo-zigbuild" }
+
+[[component]]
+id = "yog.cli"
+name = "Yog CLI"
+description = "yog build, yog run, yog serve — builds a mod into a .yog and runs it."
+group = "build"
+requires = ["rust.toolchain"]
+minimum_version = "0.59.0"
+source = { kind = "crate", name = "yog-cli", executable = { name = "yog", version_prefix = "yog " } }
+
+[[component]]
+id = "yog.jdk.17"
+name = "JDK 17"
+description = "Eclipse Temurin 17 — Minecraft 1.20.1."
+group = "java"
+source = { kind = "adoptium", major = 17 }
+
+[[component]]
+id = "yog.jdk.21"
+name = "JDK 21"
+description = "Eclipse Temurin 21 — Minecraft 1.21.1."
+group = "java"
+source = { kind = "adoptium", major = 21 }
+
+[[component]]
+id = "yog.jdk.25"
+name = "JDK 25"
+description = "Eclipse Temurin 25 — Minecraft 26.x."
+group = "java"
+source = { kind = "adoptium", major = 25 }
+
+[[component]]
+id = "yog.symbols.runtime"
+name = "Yog runtime debug symbols"
+description = "The loader runtime's debug info, split from its release: crash reports and the debugger read its code by file and line."
+group = "sdk"
+# One archive holds every platform's.
+source = { kind = "github", repo = "F000NKKK/Yog-Mod-Loader", assets = { "linux-x86_64" = "yog-runtime-symbols.zip", "linux-aarch64" = "yog-runtime-symbols.zip", "windows-x86_64" = "yog-runtime-symbols.zip", "macos-x86_64" = "yog-runtime-symbols.zip", "macos-aarch64" = "yog-runtime-symbols.zip" } }
+
+[[component]]
+id = "yog.sdk.loader"
+name = "Yog Mod Loader SDK"
+description = "A release of the loader, its every loader and Minecraft version: the games yog run starts."
+group = "sdk"
+# Its dev games build the runtime for this machine from its source.
+requires = ["rust.toolchain"]
+source = { kind = "git", repo = "F000NKKK/Yog-Mod-Loader" }
