@@ -1030,23 +1030,33 @@ fn project_hierarchy_rename_follows_only_the_checked_interface_overload() {
 }
 
 #[test]
-fn pull_member_up_checks_closed_project_implementers_and_unsaved_utf16(){
-    let project=Project::new("pull-member-up");
-    let source="/* 💡 */ interface Contract {} class Reader : Contract { public i32 Read(i32 value) => value + 1; } i32 Use(Reader reader) => reader.Read(2);";
-    let path=project.write("Open.ys","interface Contract {} class Reader : Contract {}");
-    let sibling="class Second : Contract { public i32 Read(i32 value) => value * 2; }";
-    project.write("Closed.ys",sibling);
-    let mut client=Client::at_path(true,source,&path);
-    let at=source[..source.find("Read(i32").expect("method")].encode_utf16().count();
-    let close=source[..source.find('}').expect("interface end")].encode_utf16().count();
-    let params=json!({"textDocument":{"uri":client.uri},"range":{"start":{"line":0,"character":at},"end":{"line":0,"character":at+4}},"context":{"diagnostics":[],"only":["refactor.rewrite.pullMemberUp"]}});
-    let result=client.request("textDocument/codeAction",params.clone());
-    let actions=result["result"].as_array().expect("code actions");
-    assert_eq!(actions.len(),1,"{result}");
-    assert_eq!(actions[0]["kind"],"refactor.rewrite.pullMemberUp");
-    assert_eq!(actions[0]["edit"],json!({"documentChanges":[{"textDocument":{"uri":client.uri,"version":1},"edits":[{"range":{"start":{"line":0,"character":close},"end":{"line":0,"character":close}},"newText":"\n    i32 Read(i32 value);\n"}]}]}));
-    project.write("Closed.ys","class Second : Contract {}");
-    let rejected=client.request("textDocument/codeAction",params);
-    assert_eq!(rejected["result"],json!([]));
+fn pull_member_up_checks_closed_project_implementers_and_unsaved_utf16() {
+    let project = Project::new("pull-member-up");
+    let source = "/* 💡 */ interface Contract {} class Reader : Contract { public i32 Read(i32 value) => value + 1; } i32 Use(Reader reader) => reader.Read(2);";
+    let path = project.write(
+        "Open.ys",
+        "interface Contract {} class Reader : Contract {}",
+    );
+    let sibling = "class Second : Contract { public i32 Read(i32 value) => value * 2; }";
+    project.write("Closed.ys", sibling);
+    let mut client = Client::at_path(true, source, &path);
+    let at = source[..source.find("Read(i32").expect("method")]
+        .encode_utf16()
+        .count();
+    let close = source[..source.find('}').expect("interface end")]
+        .encode_utf16()
+        .count();
+    let params = json!({"textDocument":{"uri":client.uri},"range":{"start":{"line":0,"character":at},"end":{"line":0,"character":at+4}},"context":{"diagnostics":[],"only":["refactor.rewrite.pullMemberUp"]}});
+    let result = client.request("textDocument/codeAction", params.clone());
+    let actions = result["result"].as_array().expect("code actions");
+    assert_eq!(actions.len(), 1, "{result}");
+    assert_eq!(actions[0]["kind"], "refactor.rewrite.pullMemberUp");
+    assert_eq!(
+        actions[0]["edit"],
+        json!({"documentChanges":[{"textDocument":{"uri":client.uri,"version":1},"edits":[{"range":{"start":{"line":0,"character":close},"end":{"line":0,"character":close}},"newText":"\n    i32 Read(i32 value);\n"}]}]})
+    );
+    project.write("Closed.ys", "class Second : Contract {}");
+    let rejected = client.request("textDocument/codeAction", params);
+    assert_eq!(rejected["result"], json!([]));
     client.close();
 }

@@ -46,7 +46,9 @@ pub(super) fn actions(
             );
         }
     }
-    fixes.extend(nominal_refactors(request,text,version,versioned,path,opened));
+    fixes.extend(nominal_refactors(
+        request, text, version, versioned, path, opened,
+    ));
     fixes
 }
 
@@ -58,25 +60,46 @@ fn nominal_refactors(
     path: &str,
     opened: &crate::script::OpenSources<'_>,
 ) -> Vec<Value> {
-    let (Some(left),Some(right))=(offset(text,request.range.start),offset(text,request.range.end)) else {return Vec::new();};
-    if left>right{return Vec::new();}
-    let selection=Span::new(left,right);
-    let mut fixes=Vec::new();
-    if wants(request,"refactor.extract.interface")
-        && let Some(fix)=crate::script::extract_interface(path,text,selection,opened)
-        && let Some(action)=extract_interface_action(request,text,version,versioned,fix)
-    { fixes.push(action); }
-    if wants(request,"refactor.rewrite.pullMemberUp")
-        && let Some(fix)=crate::script::pull_member_up(path,text,selection,opened)
-        && let Some(action)=pull_member_action(request,text,version,versioned,fix)
-    { fixes.push(action); }
+    let (Some(left), Some(right)) = (
+        offset(text, request.range.start),
+        offset(text, request.range.end),
+    ) else {
+        return Vec::new();
+    };
+    if left > right {
+        return Vec::new();
+    }
+    let selection = Span::new(left, right);
+    let mut fixes = Vec::new();
+    if wants(request, "refactor.extract.interface")
+        && let Some(fix) = crate::script::extract_interface(path, text, selection, opened)
+        && let Some(action) = extract_interface_action(request, text, version, versioned, fix)
+    {
+        fixes.push(action);
+    }
+    if wants(request, "refactor.rewrite.pullMemberUp")
+        && let Some(fix) = crate::script::pull_member_up(path, text, selection, opened)
+        && let Some(action) = pull_member_action(request, text, version, versioned, fix)
+    {
+        fixes.push(action);
+    }
     fixes
 }
 
-fn pull_member_action(request:&CodeActionParams,text:&str,version:i32,versioned:bool,fix:yog_script_analyze::InterfaceFix)->Option<Value>{
-    let uri=request.text_document.uri.as_str();
-    let edit=json!({"range":super::document::range(text,fix.at,fix.at)?,"newText":fix.insertion});
-    let changes=if versioned {json!({"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":[edit]}]})}else{json!({"changes":{(uri):[edit]}})};
+fn pull_member_action(
+    request: &CodeActionParams,
+    text: &str,
+    version: i32,
+    versioned: bool,
+    fix: yog_script_analyze::InterfaceFix,
+) -> Option<Value> {
+    let uri = request.text_document.uri.as_str();
+    let edit = json!({"range":super::document::range(text,fix.at,fix.at)?,"newText":fix.insertion});
+    let changes = if versioned {
+        json!({"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":[edit]}]})
+    } else {
+        json!({"changes":{(uri):[edit]}})
+    };
     Some(json!({"title":fix.title,"kind":"refactor.rewrite.pullMemberUp","edit":changes}))
 }
 

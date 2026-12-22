@@ -622,12 +622,29 @@ pub(super) fn project_interface_fix(
     diagnostic: Span,
     opened: &OpenSources<'_>,
 ) -> Option<yog_script_analyze::InterfaceFix> {
-    project_interface_insert(path, text, diagnostic, opened, yog_script_analyze::generate_interface)
+    project_interface_insert(
+        path,
+        text,
+        diagnostic,
+        opened,
+        yog_script_analyze::generate_interface,
+    )
 }
 
 /// Extend a contract using the same project-wide before/after validation.
-pub(super) fn project_pull_member_up(path:&str,text:&str,selection:Span,opened:&OpenSources<'_>) -> Option<yog_script_analyze::InterfaceFix> {
-    project_interface_insert(path,text,selection,opened,yog_script_analyze::pull_member_up)
+pub(super) fn project_pull_member_up(
+    path: &str,
+    text: &str,
+    selection: Span,
+    opened: &OpenSources<'_>,
+) -> Option<yog_script_analyze::InterfaceFix> {
+    project_interface_insert(
+        path,
+        text,
+        selection,
+        opened,
+        yog_script_analyze::pull_member_up,
+    )
 }
 
 fn project_interface_insert(
@@ -635,7 +652,13 @@ fn project_interface_insert(
     text: &str,
     selection: Span,
     opened: &OpenSources<'_>,
-    plan: impl FnOnce(&str,&str,Span,yog_script_analyze::Env<'_>,&[&str])->Option<yog_script_analyze::InterfaceFix>,
+    plan: impl FnOnce(
+        &str,
+        &str,
+        Span,
+        yog_script_analyze::Env<'_>,
+        &[&str],
+    ) -> Option<yog_script_analyze::InterfaceFix>,
 ) -> Option<yog_script_analyze::InterfaceFix> {
     let snapshot = Snapshot::read(Path::new(path), text, opened)?;
     if snapshot.sources.iter().any(|(name, _)| {

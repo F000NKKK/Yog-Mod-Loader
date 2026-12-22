@@ -281,7 +281,7 @@ pub(crate) fn pull_member_up(
     if mod_root(Path::new(path)).is_some() {
         rename::project_pull_member_up(path, text, selection, opened)
     } else {
-        yog_script_analyze::pull_member_up(path,text,selection,Default::default(),&[])
+        yog_script_analyze::pull_member_up(path, text, selection, Default::default(), &[])
     }
 }
 
