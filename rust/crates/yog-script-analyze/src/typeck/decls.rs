@@ -162,6 +162,7 @@ impl Checker<'_, '_, '_> {
                 let bound = generics::params_of(&header.generics);
                 self.with_types(bound, |c| {
                     c.with_constraints(&header.constraints, |c| {
+                        c.mark_written_bases(&header.bases);
                         if let Some(this) = &own {
                             c.check_operators(this, body);
                         }
@@ -182,6 +183,18 @@ impl Checker<'_, '_, '_> {
                 });
             }
             _ => {}
+        }
+    }
+
+    // The inheritance graph uses cloned types. Editor navigation must also
+    // mark the original written AST nodes without duplicating diagnostics.
+    fn mark_written_bases(&mut self, bases: &[crate::ast::Type]) {
+        if self.written_types.is_some() {
+            self.quietly(|checker| {
+                for base in bases {
+                    checker.type_of(base);
+                }
+            });
         }
     }
 

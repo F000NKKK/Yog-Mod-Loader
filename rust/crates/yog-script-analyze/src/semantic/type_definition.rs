@@ -348,6 +348,15 @@ mod tests {
         assert_eq!(mid.supertypes[0].arity, 1);
         assert_eq!(mid.subtypes[0].declaration.spelling, "NavigationLeaf");
         let other = query("NavigationRoot {}");
+        let declared = type_hierarchy(
+            "probe.ys",
+            source,
+            source.find("NavigationRoot {}").unwrap(),
+            Env::default(),
+        )
+        .unwrap();
+        assert_eq!(other, declared);
+        assert_eq!(query("NavigationRoot<i32> {}"), generic);
         assert_eq!(other.target.arity, 0);
         assert_eq!(other.subtypes[0].declaration.spelling, "NavigationOther");
     }
