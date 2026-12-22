@@ -19,19 +19,9 @@ pub(super) fn actions(
     let Some(path) = path.to_str() else {
         return Vec::new();
     };
-    let mut fixes = Vec::new();
-    if wants(request, "quickfix") {
-        for diagnostic in &request.context.diagnostics {
-            let Some(span) = selected_unknown_type(request, text, diagnostic) else {
-                continue;
-            };
-            let Some(fix) = crate::script::missing_import(path, text, span, opened) else {
-                continue;
-            };
-            fixes.push(import_action(request, version, versioned, diagnostic, fix));
-        }
-        fixes.dedup();
-    }
+    let mut fixes = if wants(request, "quickfix") {
+        quick_fixes(request, text, version, versioned, path, opened)
+    } else { Vec::new() };
     if wants(request, "refactor.extract")
         || wants(request, "refactor.inline")
         || wants(request, "refactor.extract.function")
@@ -55,6 +45,46 @@ pub(super) fn actions(
         }
     }
     fixes
+}
+
+fn quick_fixes(
+    request: &CodeActionParams,
+    text: &str,
+    version: i32,
+    versioned: bool,
+    path: &str,
+    opened: &crate::script::OpenSources<'_>,
+) -> Vec<Value> {
+    let mut fixes = Vec::new();
+    for diagnostic in &request.context.diagnostics {
+        let action = if let Some(span) = selected_diagnostic(request,text,diagnostic,yog_ids::script_problem::UNKNOWN_TYPE) {
+            crate::script::missing_import(path,text,span,opened).map(|fix|import_action(request,version,versioned,diagnostic,fix))
+        } else if let Some(span) = selected_diagnostic(request,text,diagnostic,yog_ids::script_problem::INHERIT) {
+            crate::script::generate_interface(path,text,span,opened).and_then(|fix|interface_action(request,text,version,versioned,diagnostic,fix))
+        } else { None };
+        if let Some(action) = action && !fixes.iter().any(|old:&Value| old["title"] == action["title"] && old["edit"] == action["edit"]) {
+            fixes.push(action);
+        }
+    }
+    fixes
+}
+
+fn interface_action(
+    request:&CodeActionParams,
+    text:&str,
+    version:i32,
+    versioned:bool,
+    diagnostic:&Diagnostic,
+    fix:yog_script_analyze::InterfaceFix,
+)->Option<Value>{
+    let uri=request.text_document.uri.as_str();
+    let edit=json!({"range":super::document::range(text,fix.at,fix.at)?,"newText":fix.insertion});
+    let changes=if versioned {
+        json!({"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":[edit]}]})
+    }else{
+        json!({"changes":{ (uri):[edit] }})
+    };
+    Some(json!({"title":fix.title,"kind":"quickfix","isPreferred":true,"diagnostics":[diagnostic],"edit":changes}))
 }
 
 fn wants(request: &CodeActionParams, kind: &str) -> bool {
@@ -87,12 +117,13 @@ fn variable_action(
     Some(json!({"title":plan.title,"kind":plan.kind.name(),"edit":changes}))
 }
 
-fn selected_unknown_type(
+fn selected_diagnostic(
     request: &CodeActionParams,
     text: &str,
     diagnostic: &Diagnostic,
+    expected: &str,
 ) -> Option<Span> {
-    if !matches!(&diagnostic.code, Some(NumberOrString::String(code)) if code == yog_ids::script_problem::UNKNOWN_TYPE)
+    if !matches!(&diagnostic.code, Some(NumberOrString::String(code)) if code == expected)
     {
         return None;
     }

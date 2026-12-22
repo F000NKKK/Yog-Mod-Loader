@@ -62,6 +62,8 @@ pub use inlay::{
     InferredTypeHint, InlayHints, ParameterNameHint, inferred_type_hints, inlay_hints,
 };
 
+mod interface_fix;
+pub use interface_fix::{InterfaceFix, generate_interface};
 mod quickfix;
 pub use quickfix::{ImportCompletion, ImportFix, complete_imports, missing_import};
 
