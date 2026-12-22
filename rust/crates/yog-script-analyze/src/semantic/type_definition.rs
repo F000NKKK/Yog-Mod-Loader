@@ -73,7 +73,7 @@ pub fn type_implementations(
     offset: usize,
     env: Env<'_>,
 ) -> Vec<TypeDefinition> {
-    let checked = crate::check_source_for(name, text, env, true, Some(offset));
+    let checked = crate::check_source_for(name, text, env, true, Some(crate::Navigation::Implementations(offset)));
     checked
         .types
         .implementations
@@ -82,6 +82,36 @@ pub fn type_implementations(
             target.source.is_some() || written_name(text, target.span, &target.spelling)
         })
         .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HierarchyNode {
+    pub declaration: TypeDefinition,
+    pub arity: usize,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeHierarchy {
+    pub target: HierarchyNode,
+    pub supertypes: Vec<HierarchyNode>,
+    pub subtypes: Vec<HierarchyNode>,
+}
+/// Immediate authored inheritance edges of the selected nominal declaration.
+/// A closed generic reference identifies its declaration, not a closed-instance hierarchy.
+#[must_use]
+pub fn type_hierarchy(name: &str, text: &str, offset: usize, env: Env<'_>) -> Option<TypeHierarchy> {
+    let checked = crate::check_source_for(name, text, env, true, Some(crate::Navigation::Hierarchy(offset)));
+    let mut hierarchy = checked.types.hierarchy?;
+    let mut report = yog_analysis::Report::new(name, text);
+    let tokens = crate::lexer::lex(text, &mut report);
+    let authored = |node: &HierarchyNode| {
+        let target = &node.declaration;
+        target.source.is_some() || (written_name(text, target.span, &target.spelling)
+            && crate::outline::authored_type_name(&tokens, target.span, &target.spelling))
+    };
+    if !authored(&hierarchy.target) { return None; }
+    hierarchy.supertypes.retain(authored);
+    hierarchy.subtypes.retain(authored);
+    Some(hierarchy)
 }
 
 #[cfg(test)]
@@ -258,4 +288,38 @@ mod tests {
             sibling.find("Read(i32").unwrap()
         );
     }
+    #[test]
+    fn hierarchy_reports_only_immediate_edges_and_exact_generic_arity() {
+        let source = concat!(
+            "interface NavigationRoot<T> {}\ninterface NavigationRoot {}\n",
+            "abstract class NavigationMid : NavigationRoot<i32> {}\n",
+            "class NavigationLeaf : NavigationMid {}\n",
+            "class NavigationOther : NavigationRoot {}\n",
+            "void Use(NavigationRoot<i32> value) {}\n"
+        );
+        let query = |at: &str| type_hierarchy("probe.ys", source, source.rfind(at).unwrap(), Env::default()).unwrap();
+        let generic = query("NavigationRoot<i32> value");
+        assert_eq!(generic.target.arity, 1);
+        assert_eq!(generic.target.declaration.span.start as usize, source.find("NavigationRoot<T>").unwrap());
+        assert!(generic.supertypes.is_empty());
+        assert_eq!(generic.subtypes.iter().map(|node| node.declaration.spelling.as_str()).collect::<Vec<_>>(), ["NavigationMid"]);
+        let mid = query("NavigationMid :");
+        assert_eq!(mid.supertypes[0].arity, 1);
+        assert_eq!(mid.subtypes[0].declaration.spelling, "NavigationLeaf");
+        let other = query("NavigationRoot {}");
+        assert_eq!(other.target.arity, 0);
+        assert_eq!(other.subtypes[0].declaration.spelling, "NavigationOther");
+    }
+
+    #[test]
+    fn hierarchy_declines_ambiguous_types_and_macro_generated_names() {
+        let source = "namespace One { class NavigationDuplicate {} } namespace Two { class NavigationDuplicate {} }";
+        assert!(type_hierarchy("probe.ys", source, source.find("NavigationDuplicate").unwrap(), Env::default()).is_none());
+        let source = "macro Make { ($name:ident) => { class $name {} }; }\nMake!(NavigationGhost)";
+        let at = source.find("NavigationGhost").unwrap();
+        let span = Span::new(at, at + "NavigationGhost".len());
+        assert!(crate::hierarchy_outline("probe.ys", source, span, "NavigationGhost").is_none());
+        assert!(type_hierarchy("probe.ys", source, at, Env::default()).is_none());
+    }
+
 }

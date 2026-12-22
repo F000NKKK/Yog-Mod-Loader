@@ -69,12 +69,12 @@ pub use rename::{
 };
 
 mod outline;
-pub use outline::{OutlineKind, OutlineSymbol, document_outline};
+pub use outline::{OutlineKind, OutlineSymbol, document_outline, hierarchy_outline};
 
 mod semantic;
 pub use semantic::{
-    ProjectDefinition, SemanticKind, SemanticToken, TypeDefinition, check_with_semantics,
-    method_signature, semantic_tokens, type_definition, type_implementations,
+    HierarchyNode, ProjectDefinition, SemanticKind, SemanticToken, TypeDefinition, TypeHierarchy, check_with_semantics,
+    method_signature, semantic_tokens, type_definition, type_hierarchy, type_implementations,
 };
 
 use std::path::Path;
@@ -173,12 +173,18 @@ fn check_source(name: &str, src: &str, env: Env<'_>, collect_semantics: bool) ->
     check_source_for(name, src, env, collect_semantics, None)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Navigation {
+    Implementations(usize),
+    Hierarchy(usize),
+}
+
 fn check_source_for(
     name: &str,
     src: &str,
     env: Env<'_>,
     collect_semantics: bool,
-    implementation: Option<usize>,
+    navigation: Option<Navigation>,
 ) -> Checked {
     let game = env.game;
     let mut report = yog_analysis::Report::new(name, src);
@@ -209,7 +215,7 @@ fn check_source_for(
             (game, env.others),
             &mut report,
             symbols.written_types.as_ref(),
-            implementation.map(|offset| (src, offset)),
+            navigation.map(|query| (src, query)),
         );
         borrowck::check(&file, &types, &mut report);
     }

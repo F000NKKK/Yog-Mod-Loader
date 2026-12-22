@@ -75,6 +75,36 @@ pub fn document_outline(name: &str, source: &str) -> Vec<OutlineSymbol> {
     symbols
 }
 
+pub(crate) fn authored_type_name(tokens: &[crate::token::Token], span: Span, spelling: &str) -> bool {
+    tokens.windows(2).any(|pair| {
+        matches!(&pair[0].tok, crate::token::Tok::Keyword(word) if matches!(word.text, "class" | "struct" | "record" | "interface" | "enum" | "component"))
+            && pair[1].span == span
+            && matches!(&pair[1].tok, crate::token::Tok::Ident(name) if name == spelling)
+    })
+}
+
+/// The exact authored nominal declaration, including its whole source range.
+#[must_use]
+pub fn hierarchy_outline(name: &str, source: &str, span: Span, spelling: &str) -> Option<OutlineSymbol> {
+    let mut report = yog_analysis::Report::new(name, source);
+    let tokens = crate::lexer::lex(source, &mut report);
+    if !authored_type_name(&tokens, span, spelling) { return None; }
+    let outline = document_outline(name, source);
+    let mut matches = Vec::new();
+    collect_hierarchy_symbols(&outline, span, spelling, &mut matches);
+    let [one] = matches.as_slice() else { return None };
+    let mut found = (**one).clone();
+    found.children.clear();
+    Some(found)
+}
+
+fn collect_hierarchy_symbols<'a>(symbols: &'a [OutlineSymbol], span: Span, spelling: &str, out: &mut Vec<&'a OutlineSymbol>) {
+    for symbol in symbols {
+        if symbol.selection == span && symbol.name == spelling && matches!(symbol.kind, OutlineKind::Class | OutlineKind::Struct | OutlineKind::Interface | OutlineKind::Enum) { out.push(symbol); }
+        collect_hierarchy_symbols(&symbol.children, span, spelling, out);
+    }
+}
+
 fn declarations(source: &str, decls: &[Decl], member: bool, end: u32) -> Vec<OutlineSymbol> {
     let mut symbols = Vec::new();
     for (index, decl) in decls.iter().enumerate() {

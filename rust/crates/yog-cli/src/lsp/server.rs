@@ -36,12 +36,12 @@ struct Session {
     inlay_refresh: bool,
     code_lens_refresh: bool,
     refresh_id: u64,
+    type_hierarchy: super::type_hierarchy::State,
 }
 
 impl Session {
-    fn opened_sources(&self) -> Vec<(PathBuf, &str)> {
-        let mut sources: Vec<_> = self
-            .documents
+    fn opened_sources(documents: &HashMap<Uri, OpenDocument>) -> Vec<(PathBuf, &str)> {
+        let mut sources: Vec<_> = documents
             .iter()
             .filter_map(|(uri, doc)| Some((super::uri::file_path(uri)?, doc.text.as_str())))
             .collect();
@@ -52,7 +52,7 @@ impl Session {
     fn diagnostics_for(&self, changed: &Uri) -> Vec<PublishDiagnosticsParams> {
         let path = super::uri::file_path(changed);
         let root = path.as_deref().and_then(crate::script::mod_root);
-        let opened = self.opened_sources();
+        let opened = Self::opened_sources(&self.documents);
         let project = root.map(|root| crate::script::ScriptProject::with_opened(root, &opened));
         let mut documents: Vec<_> = self
             .documents
@@ -176,6 +176,7 @@ impl Session {
                 "definitionProvider": true,
                 "typeDefinitionProvider": true,
                 "implementationProvider": true,
+                "typeHierarchyProvider": true,
                 "codeActionProvider": { "codeActionKinds": ["quickfix"] },
                 "foldingRangeProvider": true,
                 "documentFormattingProvider": true,
@@ -201,7 +202,7 @@ impl Session {
         if self.shutdown || method == "initialize" {
             return Err((-32600, "Invalid request in this session state".into()));
         }
-        let opened = self.opened_sources();
+        let opened = Self::opened_sources(&self.documents);
         match method {
             "shutdown" => {
                 self.shutdown = true;
@@ -260,6 +261,15 @@ impl Session {
                 Ok(json!(self.documents.get(&uri).and_then(|doc| {
                     document::type_implementations(&uri, &doc.text, request.position, &opened)
                 })))
+            }
+            "textDocument/prepareTypeHierarchy" => {
+                let request = decode::<TextDocumentPositionParams>(params)?;
+                let uri = request.text_document.uri;
+                Ok(json!(self.documents.get(&uri).and_then(|doc| self.type_hierarchy.prepare(&uri, &doc.text, request.position, &opened))))
+            }
+            "typeHierarchy/supertypes" | "typeHierarchy/subtypes" => {
+                let item = params.get("item").ok_or((-32602, "Missing hierarchy item".to_owned()))?;
+                Ok(json!(self.type_hierarchy.expand(item, method == "typeHierarchy/supertypes", &opened)))
             }
             "textDocument/foldingRange" => {
                 let request = decode::<lsp_types::FoldingRangeParams>(params)?;

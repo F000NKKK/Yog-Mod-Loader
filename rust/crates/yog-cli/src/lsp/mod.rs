@@ -11,6 +11,7 @@ mod rename;
 mod semantic;
 mod server;
 mod signature;
+mod type_hierarchy;
 mod uri;
 mod workspace;
 

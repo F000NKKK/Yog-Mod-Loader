@@ -191,7 +191,7 @@ pub(crate) fn check<'d>(
     (index, others): (Option<&ClassIndex>, &[&'d [crate::ast::Decl]]),
     report: &mut Report<'_>,
     written_types: Option<&std::collections::HashSet<usize>>,
-    implementation: Option<(&str, usize)>,
+    implementation: Option<(&str, crate::Navigation)>,
 ) -> Types {
     check_with_editor(
         file,
@@ -209,7 +209,7 @@ enum Editor<'a> {
     None,
     Semantics(
         &'a std::collections::HashSet<usize>,
-        Option<(&'a str, usize)>,
+        Option<(&'a str, crate::Navigation)>,
     ),
     Completion(crate::completion::MemberProbe),
     Signature(&'a mut crate::signature::Probe),
@@ -287,12 +287,23 @@ fn check_with_editor<'d>(
     c.type_bases();
     c.type_delegates();
     c.type_operators();
-    c.types.method_implementation_marks = implementation.map(|_| Vec::new());
+    c.types.method_implementation_marks = implementation.and_then(|(_, query)| {
+        matches!(query, crate::Navigation::Implementations(_)).then(Vec::new)
+    });
     c.decls(&file.decls);
-    if let Some((source, offset)) = implementation {
-        c.types.implementations = c
-            .method_implementations(source, offset, &file.decls, others)
-            .unwrap_or_else(|| c.type_implementations(source, offset));
+    if let Some((source, query)) = implementation {
+        match query {
+            crate::Navigation::Implementations(offset) => {
+                c.types.implementations = c.method_implementations(source, offset, &file.decls, others)
+                    .unwrap_or_else(|| c.type_implementations(source, offset));
+            }
+            crate::Navigation::Hierarchy(offset) => {
+                // Sibling aliases aren't retained in declaration context yet.
+                let aliases = std::iter::once(file.decls.as_slice()).chain(others.iter().copied())
+                    .any(|decls| !names::Directives::collect(decls).aliases.is_empty());
+                if !aliases { c.types.hierarchy = c.type_hierarchy(source, offset); }
+            }
+        }
     }
     if let Some(probe) = signature {
         probe.result = c.signature_probe.take().and_then(|found| found.result);

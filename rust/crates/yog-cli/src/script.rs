@@ -6,6 +6,8 @@ pub mod jvm;
 mod references;
 mod rename;
 mod targets;
+mod type_hierarchy;
+pub(crate) use type_hierarchy::{HierarchyLocation, HierarchySnapshot};
 pub(crate) use references::{reference_counts, references};
 pub(crate) use rename::{ProjectEdit, prepare_project_rename, rename_project};
 pub use targets::validate_targets;
