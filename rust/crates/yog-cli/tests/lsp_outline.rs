@@ -241,7 +241,11 @@ fn search(
     id: u32,
     query: &str,
 ) -> Value {
-    write_frame(input, &json!({"jsonrpc":"2.0","id":id,"method":"workspace/symbol","params":{"query":query}})).unwrap();
+    write_frame(
+        input,
+        &json!({"jsonrpc":"2.0","id":id,"method":"workspace/symbol","params":{"query":query}}),
+    )
+    .unwrap();
     let response = reply(output);
     assert_eq!(response["id"], id);
     response["result"].clone()
