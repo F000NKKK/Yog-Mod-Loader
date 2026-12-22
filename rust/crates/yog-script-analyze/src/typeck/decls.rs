@@ -36,17 +36,20 @@ impl Checker<'_, '_, '_> {
         match &d.kind {
             DeclKind::Field(f) => {
                 let t = self.type_of(&f.ty);
+                self.mark_nominal_type(f.name.span, &f.name.text, &t);
                 if let Some(v) = &f.value {
                     self.within(self.this.clone(), side, None, |c| c.fits(v, &t));
                 }
             }
             DeclKind::Property {
+                name,
                 ty,
                 accessors,
                 value,
                 ..
             } => {
                 let t = self.accessors(ty, accessors, side);
+                self.mark_nominal_type(name.span, &name.text, &t);
                 if let Some(v) = value {
                     self.fits(v, &t);
                 }
@@ -254,6 +257,7 @@ impl Checker<'_, '_, '_> {
     fn params(&mut self, params: &[Param]) {
         for p in params {
             let t = self.type_of(&p.ty);
+            self.mark_nominal_type(p.name.span, &p.name.text, &t);
             if let Some(d) = &p.default {
                 self.fits(d, &t);
             }

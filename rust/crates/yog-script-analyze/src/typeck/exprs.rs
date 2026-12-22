@@ -213,17 +213,20 @@ impl Checker<'_, '_, '_> {
         if !self.types.collects_semantics() {
             return;
         }
-        let Type::Own(name, args) = ty.non_null() else { return };
+        let Type::Own(name, args) = ty.non_null() else {
+            return;
+        };
         let Some((target, origin)) = self.own.declaration(name, args.len()) else {
             return;
         };
-        self.types.mark_type_definition(crate::semantic::TypeDefinitionMark {
-            span,
-            spelling: spelling.to_owned(),
-            target: target.span,
-            target_name: target.text.clone(),
-            origin,
-        });
+        self.types
+            .mark_type_definition(crate::semantic::TypeDefinitionMark {
+                span,
+                spelling: spelling.to_owned(),
+                target: target.span,
+                target_name: target.text.clone(),
+                origin,
+            });
     }
 
     fn name(&mut self, name: &str, at: Span) -> Type {

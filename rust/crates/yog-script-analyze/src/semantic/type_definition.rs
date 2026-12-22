@@ -23,7 +23,12 @@ pub(crate) struct TypeDefinitionMark {
 /// Jump to a written, unambiguous nominal type selected by type checking
 /// rather than matching the name of the value with a type's spelling.
 #[must_use]
-pub fn type_definition(name: &str, text: &str, offset: usize, env: Env<'_>) -> Option<TypeDefinition> {
+pub fn type_definition(
+    name: &str,
+    text: &str,
+    offset: usize,
+    env: Env<'_>,
+) -> Option<TypeDefinition> {
     let checked = check_source(name, text, env, true);
     let mut selected = None;
     for mark in checked.types.type_definitions() {
@@ -46,7 +51,10 @@ pub fn type_definition(name: &str, text: &str, offset: usize, env: Env<'_>) -> O
             span: mark.target,
             spelling: mark.target_name.clone(),
         };
-        if selected.as_ref().is_some_and(|previous| previous != &target) {
+        if selected
+            .as_ref()
+            .is_some_and(|previous| previous != &target)
+        {
             return None;
         }
         selected = Some(target);
@@ -68,5 +76,28 @@ mod tests {
             assert_eq!(found.spelling, expected);
             assert_eq!(found.span.start as usize, text.find(expected).unwrap());
         }
+    }
+
+    #[test]
+    fn exact_generic_arity_and_written_parameter_types() {
+        let text = concat!(
+            "class Cell<T> {}\nclass Cell<T,U> {}\n",
+            "void Use(Cell<i32> one, Cell<i32,i32> two) { let a = one; let b = two; }"
+        );
+        let one = text.find("Cell<T>").unwrap();
+        let two = text.find("Cell<T,U>").unwrap();
+        for (cursor, expected) in [
+            (text.find("Cell<i32>").unwrap(), one),
+            (text.find("one,").unwrap(), one),
+            (text.rfind("one;").unwrap(), one),
+            (text.find("Cell<i32,i32>").unwrap(), two),
+            (text.find("two)").unwrap(), two),
+            (text.rfind("two;").unwrap(), two),
+        ] {
+            let target = type_definition("probe.ys", text, cursor, Env::default()).unwrap();
+            assert_eq!(target.span.start as usize, expected);
+        }
+        let primitive = text.find("i32").unwrap();
+        assert!(type_definition("probe.ys", text, primitive, Env::default()).is_none());
     }
 }
