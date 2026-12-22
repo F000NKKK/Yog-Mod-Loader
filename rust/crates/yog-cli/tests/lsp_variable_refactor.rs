@@ -467,7 +467,7 @@ fn stdio_moves_independent_implementation_into_only_base_class() {
     std::fs::write(root.join("yog.toml"), "").unwrap();
     let path = root.join("src/Combined.ys");
     let sibling = root.join("src/Use.ys");
-    let source = "public class Base {\n}\npublic class Derived : Base {\n    public i32 Read(i32 value) => value + 1;\n}\n";
+    let source = "public class Base {\n}\npublic class Derived : Base {\n    public i32 Read(i32 value) => value + 1;\n    public i32 Count => 3;\n    private i32 Field;\n    public i32 Dependent() => Field;\n}\n";
     std::fs::write(&path, source).unwrap();
     std::fs::write(&sibling, "i32 Use(Derived reader) => reader.Read(2);").unwrap();
     let uri = url::Url::from_file_path(&path).unwrap().to_string();
@@ -482,11 +482,29 @@ fn stdio_moves_independent_implementation_into_only_base_class() {
     assert_eq!(result.as_array().unwrap().len(), 1, "{result}");
     assert_eq!(result[0]["title"], "Pull implementation up to Base");
     let edits = &result[0]["edit"]["documentChanges"][0]["edits"];
-    assert_eq!(edits[0]["newText"], "    public i32 Read(i32 value) => value + 1;\n");
+    assert_eq!(
+        edits[0]["newText"],
+        "    public i32 Read(i32 value) => value + 1;\n"
+    );
     assert_eq!(edits[1]["newText"], "");
-    assert_eq!(edits[0]["range"], json!({"start":{"line":1,"character":0},"end":{"line":1,"character":0}}));
-    assert_eq!(edits[1]["range"], json!({"start":{"line":3,"character":0},"end":{"line":4,"character":0}}));
+    assert_eq!(
+        edits[0]["range"],
+        json!({"start":{"line":1,"character":0},"end":{"line":1,"character":0}})
+    );
+    assert_eq!(
+        edits[1]["range"],
+        json!({"start":{"line":3,"character":0},"end":{"line":4,"character":0}})
+    );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    let getter = json!({"textDocument":{"uri":uri},"range":{"start":{"line":4,"character":15},"end":{"line":4,"character":20}},"context":{"diagnostics":[],"only":[kind]}});
+    let property = client.request("textDocument/codeAction", getter);
+    assert_eq!(property.as_array().unwrap().len(), 1, "{property}");
+    assert_eq!(
+        property[0]["edit"]["documentChanges"][0]["edits"][0]["newText"],
+        "    public i32 Count => 3;\n"
+    );
+    let dependent = json!({"textDocument":{"uri":uri},"range":{"start":{"line":6,"character":15},"end":{"line":6,"character":24}},"context":{"diagnostics":[],"only":[kind]}});
+    assert_eq!(client.request("textDocument/codeAction", dependent), json!([]));
     std::fs::write(&sibling, "class Other : Base {}").unwrap();
     assert_eq!(client.request("textDocument/codeAction", params), json!([]));
     client.close();

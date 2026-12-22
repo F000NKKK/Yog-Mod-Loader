@@ -79,6 +79,48 @@ fn nominal_refactors(
     }
     let selection = Span::new(left, right);
     let mut fixes = Vec::new();
+    fixes.extend(interface_refactors(
+        request,
+        text,
+        version,
+        (versioned, resource_create),
+        path,
+        selection,
+        opened,
+    ));
+    if resource_create
+        && wants(request, "refactor.extract.moveType")
+        && let Some(file) = crate::script::move_type_file(path, text, selection, opened)
+        && let Some(action) = file_action(
+            request,
+            text,
+            version,
+            file,
+            "Move type to",
+            "refactor.extract.moveType",
+        )
+    {
+        fixes.push(action);
+    }
+    if wants(request, "refactor.rewrite.pullMemberUp") {
+        fixes.extend(pull_action(
+            request, text, version, versioned, path, selection, opened,
+        ));
+    }
+    fixes
+}
+
+fn interface_refactors(
+    request: &CodeActionParams,
+    text: &str,
+    version: i32,
+    capabilities: (bool, bool),
+    path: &str,
+    selection: Span,
+    opened: &crate::script::OpenSources<'_>,
+) -> Vec<Value> {
+    let (versioned, resource_create) = capabilities;
+    let mut fixes = Vec::new();
     let file_requested = resource_create && wants(request, "refactor.extract.interfaceFile");
     let inline_requested = wants(request, "refactor.extract.interface");
     if (file_requested || inline_requested)
@@ -102,23 +144,6 @@ fn nominal_refactors(
         {
             fixes.push(action);
         }
-    }
-    if resource_create
-        && wants(request, "refactor.extract.moveType")
-        && let Some(file) = crate::script::move_type_file(path, text, selection, opened)
-        && let Some(action) = file_action(
-            request,
-            text,
-            version,
-            file,
-            "Move type to",
-            "refactor.extract.moveType",
-        )
-    {
-        fixes.push(action);
-    }
-    if wants(request, "refactor.rewrite.pullMemberUp") {
-        fixes.extend(pull_action(request, text, version, versioned, path, selection, opened));
     }
     fixes
 }
@@ -149,7 +174,11 @@ fn base_move_action(
     let uri = request.text_document.uri.as_str();
     let insert = json!({"range":super::document::range(text,fix.at,fix.at)?,"newText":fix.text});
     let remove = json!({"range":super::document::range(text,fix.removed.start,fix.removed.end)?,"newText":""});
-    let edits = if fix.at < fix.removed.start { vec![insert, remove] } else { vec![remove, insert] };
+    let edits = if fix.at < fix.removed.start {
+        vec![insert, remove]
+    } else {
+        vec![remove, insert]
+    };
     let changes = if versioned {
         json!({"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":edits}]})
     } else {

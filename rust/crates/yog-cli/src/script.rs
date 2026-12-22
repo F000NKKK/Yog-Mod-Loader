@@ -9,7 +9,9 @@ mod rename;
 mod targets;
 mod type_hierarchy;
 pub(crate) use references::{reference_counts, references};
-pub(crate) use rename::{BaseMove, FileRefactor, ProjectEdit, prepare_project_rename, pull_base_member, rename_project};
+pub(crate) use rename::{
+    BaseMove, FileRefactor, ProjectEdit, prepare_project_rename, pull_base_member, rename_project,
+};
 pub use targets::validate_targets;
 pub(crate) use type_hierarchy::{HierarchyLocation, HierarchySnapshot};
 
