@@ -13,43 +13,74 @@ pub(super) fn actions(
     versioned: bool,
     opened: &crate::script::OpenSources<'_>,
 ) -> Vec<Value> {
-    let Some(path) = super::uri::file_path(&request.text_document.uri) else { return Vec::new() };
-    let Some(path) = path.to_str() else { return Vec::new() };
+    let Some(path) = super::uri::file_path(&request.text_document.uri) else {
+        return Vec::new();
+    };
+    let Some(path) = path.to_str() else {
+        return Vec::new();
+    };
     let mut fixes = Vec::new();
     if wants(request, "quickfix") {
         for diagnostic in &request.context.diagnostics {
-            let Some(span) = selected_unknown_type(request, text, diagnostic) else { continue };
-            let Some(fix) = crate::script::missing_import(path, text, span, opened) else { continue };
+            let Some(span) = selected_unknown_type(request, text, diagnostic) else {
+                continue;
+            };
+            let Some(fix) = crate::script::missing_import(path, text, span, opened) else {
+                continue;
+            };
             fixes.push(import_action(request, version, versioned, diagnostic, fix));
         }
         fixes.dedup();
     }
     if wants(request, "refactor.extract") || wants(request, "refactor.inline") {
-        let Some(left) = offset(text, request.range.start) else { return fixes };
-        let Some(right) = offset(text, request.range.end) else { return fixes };
+        let Some(left) = offset(text, request.range.start) else {
+            return fixes;
+        };
+        let Some(right) = offset(text, request.range.end) else {
+            return fixes;
+        };
         if left <= right {
             let plans = crate::script::with_refactor_env(path, opened, |env| {
                 yog_script_analyze::variable_refactors(path, text, Span::new(left, right), env)
             });
-            fixes.extend(plans.into_iter().filter(|plan| wants(request, plan.kind.name())).filter_map(|plan| variable_action(request, text, version, versioned, plan)));
+            fixes.extend(
+                plans
+                    .into_iter()
+                    .filter(|plan| wants(request, plan.kind.name()))
+                    .filter_map(|plan| variable_action(request, text, version, versioned, plan)),
+            );
         }
     }
     fixes
 }
 
 fn wants(request: &CodeActionParams, kind: &str) -> bool {
-    request.context.only.as_ref().is_none_or(|kinds| kinds.iter().any(|requested| {
-        let requested = requested.as_str();
-        requested.is_empty() || kind == requested || kind.strip_prefix(requested).is_some_and(|suffix| suffix.starts_with('.'))
-    }))
+    request.context.only.as_ref().is_none_or(|kinds| {
+        kinds.iter().any(|requested| {
+            let requested = requested.as_str();
+            requested.is_empty()
+                || kind == requested
+                || kind
+                    .strip_prefix(requested)
+                    .is_some_and(|suffix| suffix.starts_with('.'))
+        })
+    })
 }
 
-fn variable_action(request: &CodeActionParams, text: &str, version: i32, versioned: bool, plan: yog_script_analyze::VariableRefactor) -> Option<Value> {
+fn variable_action(
+    request: &CodeActionParams,
+    text: &str,
+    version: i32,
+    versioned: bool,
+    plan: yog_script_analyze::VariableRefactor,
+) -> Option<Value> {
     let uri = request.text_document.uri.as_str();
     let edit = json!({"range":super::document::range(text,plan.span.start,plan.span.end)?, "newText":plan.replacement});
     let changes = if versioned {
         json!({"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":[edit]}]})
-    } else { json!({"changes":{ (uri):[edit] }}) };
+    } else {
+        json!({"changes":{ (uri):[edit] }})
+    };
     Some(json!({"title":plan.title,"kind":plan.kind.name(),"edit":changes}))
 }
 

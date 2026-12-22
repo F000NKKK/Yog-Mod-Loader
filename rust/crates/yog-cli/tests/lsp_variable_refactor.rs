@@ -18,19 +18,40 @@ struct Client {
 
 impl Client {
     fn start() -> Self {
-        let mut process = Command::new(env!("CARGO_BIN_EXE_yog")).arg("lsp").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
+            .arg("lsp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
         let input = process.stdin.take().unwrap();
         let output = BufReader::new(process.stdout.take().unwrap());
-        let mut client = Self { process, input, output, id: 0 };
-        let initialized = client.request("initialize", json!({"capabilities":{"workspace":{"workspaceEdit":{"documentChanges":true}}}}));
-        let kinds = initialized["capabilities"]["codeActionProvider"]["codeActionKinds"].as_array().unwrap();
-        assert!(kinds.contains(&json!("refactor.inline")) && kinds.contains(&json!("refactor.extract")));
+        let mut client = Self {
+            process,
+            input,
+            output,
+            id: 0,
+        };
+        let initialized = client.request(
+            "initialize",
+            json!({"capabilities":{"workspace":{"workspaceEdit":{"documentChanges":true}}}}),
+        );
+        let kinds = initialized["capabilities"]["codeActionProvider"]["codeActionKinds"]
+            .as_array()
+            .unwrap();
+        assert!(
+            kinds.contains(&json!("refactor.inline")) && kinds.contains(&json!("refactor.extract"))
+        );
         client
     }
 
     fn request(&mut self, method: &str, params: Value) -> Value {
         self.id += 1;
-        write_frame(&mut self.input, &json!({"jsonrpc":"2.0","id":self.id,"method":method,"params":params})).unwrap();
+        write_frame(
+            &mut self.input,
+            &json!({"jsonrpc":"2.0","id":self.id,"method":method,"params":params}),
+        )
+        .unwrap();
         loop {
             let response = read_frame(&mut self.output).unwrap().unwrap();
             if response["id"] == self.id {
@@ -41,7 +62,11 @@ impl Client {
     }
 
     fn notify(&mut self, method: &str, params: Value) {
-        write_frame(&mut self.input, &json!({"jsonrpc":"2.0","method":method,"params":params})).unwrap();
+        write_frame(
+            &mut self.input,
+            &json!({"jsonrpc":"2.0","method":method,"params":params}),
+        )
+        .unwrap();
     }
 
     fn close(mut self) {
@@ -65,7 +90,10 @@ fn actions(client: &mut Client, uri: &str, text: &str, selected: &str, kind: &st
 fn verify(action: &Value, uri: &str, kind: &str, version: u32, range: Value, replacement: &str) {
     assert_eq!(action.as_array().unwrap().len(), 1, "{action}");
     assert_eq!(action[0]["kind"], kind);
-    assert_eq!(action[0]["edit"], json!({"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":[{"range":range,"newText":replacement}]}]}));
+    assert_eq!(
+        action[0]["edit"],
+        json!({"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":[{"range":range,"newText":replacement}]}]})
+    );
 }
 
 #[test]
@@ -73,12 +101,37 @@ fn stdio_extract_inline_and_action_kind_filter() {
     let path = std::env::temp_dir().join(format!("yog-variable-action-{}.ys", std::process::id()));
     let uri = url::Url::from_file_path(path).unwrap().to_string();
     let mut client = Client::start();
-    client.notify("textDocument/didOpen", json!({"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":SOURCE}}));
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":SOURCE}}),
+    );
     let result = actions(&mut client, &uri, SOURCE, "value + 1", "refactor.extract");
-    verify(&result, &uri, "refactor.extract", 1, selection(SOURCE,"return value + 1;"), "let result = value + 1; return result;");
-    assert!(actions(&mut client, &uri, SOURCE, "value + 1", "quickfix").as_array().unwrap().is_empty());
-    client.notify("textDocument/didChange", json!({"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":EXTRACTED}]}));
+    verify(
+        &result,
+        &uri,
+        "refactor.extract",
+        1,
+        selection(SOURCE, "return value + 1;"),
+        "let result = value + 1; return result;",
+    );
+    assert!(
+        actions(&mut client, &uri, SOURCE, "value + 1", "quickfix")
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":EXTRACTED}]}),
+    );
     let result = actions(&mut client, &uri, EXTRACTED, "result", "refactor.inline");
-    verify(&result, &uri, "refactor.inline", 2, selection(EXTRACTED,"let result = value + 1; return result;"), "return value + 1;");
+    verify(
+        &result,
+        &uri,
+        "refactor.inline",
+        2,
+        selection(EXTRACTED, "let result = value + 1; return result;"),
+        "return value + 1;",
+    );
     client.close();
 }
