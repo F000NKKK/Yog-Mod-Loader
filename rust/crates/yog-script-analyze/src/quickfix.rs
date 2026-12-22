@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn imports_one_public_sibling_type_and_keeps_crlf() {
-        let text = "// original\r\nvoid Use(ImportProbe value) { let x = value; }";
+        let text = "// original\r\nvoid Use(ImportProbe value) { let x = move value; }";
         let fix = propose(text, &[READER]).unwrap_or_else(|| {
             let declarations = crate::declarations("other.ys", READER, Env::default());
             let others = [declarations.as_slice()];
@@ -290,5 +290,6 @@ mod tests {
     fn refuses_additional_errors_and_macro_dependent_sources() {
         assert!(propose("void Use(ImportProbe value, MissingOther x) {}", &[READER]).is_none());
         assert!(propose("void Use(ImportProbe value) { dbg!(1); }", &[READER]).is_none());
+        assert!(propose("void Use(ImportProbe value) { let x = value; }", &[READER]).is_none());
     }
 }
