@@ -1211,3 +1211,56 @@ fn stdio_type_auto_import_is_eager_and_rejects_duplicate_declarations() {
     client.close();
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn stdio_semantic_preview_colors_new_interface_without_mutating_the_session() {
+    let dir = std::env::temp_dir().join(format!("yog-semantic-preview-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("yog.toml"), "").unwrap();
+    let path = dir.join("src/Reader.ys");
+    let created = dir.join("src/IReader.ys");
+    let source = "public class Reader { public i32 Measure(i32 value) => value; }";
+    let proposed = "public class Reader : IReader { public i32 Measure(i32 value) => value; }";
+    let contract = "public interface IReader {\n    i32 Measure(i32 value);\n}\n";
+    std::fs::write(&path, source).unwrap();
+    let uri = file_uri(&path).unwrap();
+    let new_uri = file_uri(&created).unwrap();
+    let root = file_uri(&dir).unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":root,"capabilities":{}}})).unwrap();
+    let init = reply(&mut output);
+    let caps = &init["result"]["capabilities"];
+    assert_eq!(caps["experimental"]["semanticTokensPreview"], true);
+    let legend = caps["semanticTokensProvider"]["legend"]["tokenTypes"].as_array().unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}})).unwrap();
+    let original = json!({"jsonrpc":"2.0","id":2,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":uri}}});
+    write_frame(&mut input, &original).unwrap();
+    let before = reply(&mut output)["result"].clone();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":3,"method":"workspace/semanticTokensPreview","params":{"documents":[{"uri":uri,"text":proposed},{"uri":new_uri,"text":contract}]}})).unwrap();
+    let preview = reply(&mut output);
+    assert_eq!(preview["id"], 3);
+    let docs = preview["result"]["documents"].as_array().unwrap();
+    let marked: SemanticTokens = serde_json::from_value(docs[1]["tokens"].clone()).unwrap();
+    let marks = decode_marks(contract, &marked, legend);
+    assert!(marks.contains(&(0, "IReader".into(), "type".into())));
+    assert!(marks.contains(&(1, "Measure".into(), "method".into())));
+    assert!(marks.contains(&(1, "value".into(), "parameter".into())));
+    write_frame(&mut input, &original).unwrap();
+    assert_eq!(reply(&mut output)["result"], before);
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":4,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":new_uri}}})).unwrap();
+    assert_eq!(reply(&mut output)["result"], Value::Null);
+    assert!(!created.exists());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":5,"method":"shutdown"})).unwrap();
+    assert_eq!(reply(&mut output)["id"], 5);
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"exit"})).unwrap();
+    assert!(process.wait().unwrap().success());
+    let _ = std::fs::remove_dir_all(dir);
+}

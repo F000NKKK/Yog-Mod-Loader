@@ -1,6 +1,11 @@
 //! LSP semantic token encoding. Token categories come from the analyzer.
 
-use lsp_types::{Position, SemanticToken, SemanticTokens};
+use std::collections::BTreeSet;
+use std::path::{Component, PathBuf};
+
+use lsp_types::{Position, SemanticToken, SemanticTokens, Uri};
+use serde::Deserialize;
+use serde_json::{Value, json};
 use yog_script_analyze::SemanticKind;
 
 pub(super) const LEGEND: &[&str] = &[
@@ -85,4 +90,64 @@ pub(super) fn tokens(
         result_id: None,
         data,
     }
+}
+
+#[derive(Deserialize)]
+pub(super) struct PreviewParams {
+    documents: Vec<PreviewDocument>,
+}
+
+#[derive(Deserialize)]
+struct PreviewDocument {
+    uri: Uri,
+    text: String,
+}
+
+fn preview_path(uri: &Uri, roots: &[PathBuf]) -> Option<PathBuf> {
+    let path = super::uri::file_path(uri)?;
+    if path.components().any(|part| matches!(part, Component::ParentDir | Component::CurDir))
+        || yog_ids::Format::of_path(&path) != Some(yog_ids::Format::Script)
+    {
+        return None;
+    }
+    let parent = path.parent()?.canonicalize().ok()?;
+    if !roots.iter().any(|root| {
+        path.starts_with(root) && root.canonicalize().is_ok_and(|base| parent.starts_with(base))
+    }) {
+        return None;
+    }
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return None;
+    }
+    Some(path)
+}
+
+/// Analyze proposed full documents in one immutable overlay. No didOpen,
+/// didChange, diagnostics publication, or filesystem mutation is performed.
+pub(super) fn preview(
+    request: &PreviewParams,
+    roots: &[PathBuf],
+    opened: &crate::script::OpenSources<'_>,
+) -> Option<Value> {
+    let documents = &request.documents;
+    if documents.is_empty() || documents.len() > 128
+        || documents.iter().map(|d| d.text.len()).sum::<usize>() > 8 * 1024 * 1024
+    {
+        return None;
+    }
+    let mut paths = BTreeSet::new();
+    let mut overlay = Vec::new();
+    for doc in documents {
+        let path = preview_path(&doc.uri, roots)?;
+        if !paths.insert(path.clone()) {
+            return None;
+        }
+        overlay.push((path, doc.text.as_str()));
+    }
+    let mut all: Vec<_> = opened.iter().filter(|(path, _)| !paths.contains(path)).cloned().collect();
+    all.extend(overlay.iter().cloned());
+    let result = documents.iter().zip(&overlay).map(|(doc, (path, text))| {
+        Some(json!({"uri":doc.uri,"tokens":tokens(path.to_str()?, text, &all)}))
+    }).collect::<Option<Vec<_>>>()?;
+    Some(json!({"documents":result}))
 }

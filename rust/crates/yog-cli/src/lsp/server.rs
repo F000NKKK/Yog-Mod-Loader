@@ -204,6 +204,7 @@ impl Session {
                 "inlayHintProvider": {"resolveProvider": false},
                 "signatureHelpProvider": {"triggerCharacters":["(", ","], "retriggerCharacters":[")"]},
                 "completionProvider": {"triggerCharacters":[".", "["],"completionItem":{"labelDetailsSupport":true}},
+                "experimental": {"semanticTokensPreview": true},
                 "semanticTokensProvider": {
                     "legend": {"tokenTypes": semantic::LEGEND, "tokenModifiers": semantic::MODIFIERS},
                     "full": true
@@ -424,6 +425,11 @@ impl Session {
                 Ok(json!(self.documents.get(&uri).and_then(|doc| {
                     document::highlights(&uri, &doc.text, request.position, &opened)
                 })))
+            }
+            "workspace/semanticTokensPreview" => {
+                let request = decode::<semantic::PreviewParams>(params)?;
+                semantic::preview(&request, &self.workspace_roots, &opened)
+                    .ok_or_else(|| (-32602, "Invalid semantic preview snapshot".into()))
             }
             "textDocument/semanticTokens/full" => {
                 let request = decode::<SemanticTokensParams>(params)?;
