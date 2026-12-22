@@ -196,6 +196,47 @@ fn quickfix_imports_a_unique_type_from_a_closed_file() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+#[test]
+fn formatting_and_range_formatting_return_only_authored_text_edits() {
+    let uri =
+        url::Url::from_file_path(std::env::temp_dir().join("not-written-formatting.ys")).unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+    )
+    .unwrap();
+    let capabilities = reply(&mut output)["result"]["capabilities"].clone();
+    assert_eq!(capabilities["documentFormattingProvider"], true);
+    assert_eq!(capabilities["documentRangeFormattingProvider"], true);
+    let text = "mod Demo {i32 X=0;}";
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri.as_str(),"languageId":"yog-script","version":1,"text":text}}})).unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/formatting","params":{"textDocument":{"uri":uri.as_str()},"options":{"tabSize":4,"insertSpaces":true}}})).unwrap();
+    let result = reply(&mut output)["result"].clone();
+    assert_eq!(result[0]["newText"], "mod Demo {\n    i32 X = 0;\n}");
+    let changed = "mod Demo {\n i32 A=1;\n i32 B=2;\n}";
+    write_frame(&mut input,&json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri.as_str(),"version":2},"contentChanges":[{"text":changed}]}})).unwrap();
+    let selected = json!({"start":{"line":2,"character":1},"end":{"line":2,"character":9}});
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":3,"method":"textDocument/rangeFormatting","params":{"textDocument":{"uri":uri.as_str()},"range":selected,"options":{"tabSize":4,"insertSpaces":true}}})).unwrap();
+    let result = reply(&mut output)["result"].clone();
+    assert_eq!(result, json!([{"range":selected,"newText":"i32 B = 2;"}]));
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":4,"method":"shutdown"}),
+    )
+    .unwrap();
+    assert_eq!(reply(&mut output)["id"], 4);
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"exit"})).unwrap();
+    assert!(process.wait().unwrap().success());
+}
+
 fn reply(output: &mut impl std::io::BufRead) -> Value {
     loop {
         let message = read_frame(output).unwrap().unwrap();

@@ -63,6 +63,7 @@ jobs:
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyze type_definition
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyze folding::tests
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyze quickfix::tests
+          cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyze format::tests
           cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test lsp_type_definition
       - name: Build exact CLI binary
         working-directory: rust

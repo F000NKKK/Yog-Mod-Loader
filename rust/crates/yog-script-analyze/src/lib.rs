@@ -51,6 +51,9 @@ pub use signature::{CallSignature, SignatureHelp, signature_help};
 mod folding;
 pub use folding::folding_ranges;
 
+mod format;
+pub use format::format_source;
+
 mod inlay;
 pub use inlay::{
     InferredTypeHint, InlayHints, ParameterNameHint, inferred_type_hints, inlay_hints,

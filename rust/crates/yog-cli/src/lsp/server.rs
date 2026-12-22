@@ -178,6 +178,8 @@ impl Session {
                 "implementationProvider": true,
                 "codeActionProvider": { "codeActionKinds": ["quickfix"] },
                 "foldingRangeProvider": true,
+                "documentFormattingProvider": true,
+                "documentRangeFormattingProvider": true,
                 "documentSymbolProvider": true,
                 "workspaceSymbolProvider": true,
                 "documentHighlightProvider": true,
@@ -279,6 +281,20 @@ impl Session {
                         self.versioned_edits,
                         &opened,
                     )
+                })))
+            }
+            "textDocument/formatting" => {
+                let request = decode::<lsp_types::DocumentFormattingParams>(params)?;
+                let uri = &request.text_document.uri;
+                Ok(json!(self.documents.get(uri).and_then(|doc| {
+                    super::formatting::edits(uri, &doc.text, &request.options, None)
+                })))
+            }
+            "textDocument/rangeFormatting" => {
+                let request = decode::<lsp_types::DocumentRangeFormattingParams>(params)?;
+                let uri = &request.text_document.uri;
+                Ok(json!(self.documents.get(uri).and_then(|doc| {
+                    super::formatting::edits(uri, &doc.text, &request.options, Some(request.range))
                 })))
             }
             "workspace/symbol" => {

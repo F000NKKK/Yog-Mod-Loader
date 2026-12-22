@@ -4,6 +4,7 @@ mod code_action;
 mod completion;
 mod diagnostics;
 mod document;
+mod formatting;
 mod inlay;
 mod outline;
 mod rename;
