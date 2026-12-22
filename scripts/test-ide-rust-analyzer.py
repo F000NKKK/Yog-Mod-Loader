@@ -7,6 +7,7 @@ from pathlib import Path
 from queue import Queue, Empty
 import subprocess
 import tempfile
+import tomllib
 from threading import Thread
 import time
 from urllib.parse import unquote, urlsplit
@@ -97,7 +98,7 @@ def location_path(location):
     return Path(unquote(parsed.path)).resolve() if parsed.scheme == "file" else None
 
 
-def wait_for_location(session, method, params, expected, line):
+def wait_for_location(session, method, params, expected, line, symbol=None):
     deadline = time.monotonic() + 180
     last = None
     while time.monotonic() < deadline:
@@ -111,6 +112,12 @@ def wait_for_location(session, method, params, expected, line):
             result = reply.get("result")
             locations = result if isinstance(result, list) else [result] if isinstance(result, dict) else []
             for location in locations:
+                if symbol is not None:
+                    if location.get("name") != symbol:
+                        continue
+                    location = location.get("location", {})
+                    if not isinstance(location, dict):
+                        continue
                 span = location.get("targetSelectionRange", location.get("range", location.get("targetRange", {})))
                 if location_path(location) == expected.resolve() and span.get("start", {}).get("line") == line:
                     return
@@ -118,7 +125,25 @@ def wait_for_location(session, method, params, expected, line):
     raise AssertionError(f"{method} did not resolve {expected}: {last}")
 
 
-def check(binary, channel, directory):
+def initialization_options(manifest, catalog):
+    if catalog is None:
+        options = {
+            "checkOnSave": False,
+            "cargo": {"buildScripts": {"enable": False}},
+            "procMacro": {"enable": False},
+            "workspace": {"symbol": {"search": {"kind": "all_symbols", "scope": "workspace"}}},
+        }
+    else:
+        with catalog.open("rb") as source:
+            options = tomllib.load(source)["language"]["rust"]["server"]["initialization_options"]
+    # This is the declarative product configuration, not a Rust-specific query suffix.
+    assert options["workspace"]["symbol"]["search"]["kind"] == "all_symbols"
+    assert options["workspace"]["symbol"]["search"]["scope"] == "workspace"
+    options["linkedProjects"] = [str(manifest)]
+    return options
+
+
+def check(binary, channel, directory, catalog=None):
     root = directory / "мод 中文 with spaces"
     (root / "src").mkdir(parents=True)
     (root / "yog.toml").write_text(MANIFEST, encoding="utf-8")
@@ -151,14 +176,10 @@ def check(binary, channel, directory):
                 "rootUri": root.as_uri(),
                 "workspaceFolders": [{"uri": root.as_uri(), "name": root.name}],
                 "capabilities": {"textDocument": {"definition": {"linkSupport": True}}},
-                "initializationOptions": {
-                    "linkedProjects": [str(manifest)],
-                    "checkOnSave": False,
-                    "cargo": {"buildScripts": {"enable": False}},
-                    "procMacro": {"enable": False},
-                },
+                "initializationOptions": initialization_options(manifest, catalog),
             })
             assert "result" in initialize, initialize
+            assert initialize["result"]["capabilities"]["workspaceSymbolProvider"], initialize
             session.notify("initialized", {})
             session.notify("textDocument/didOpen", {"textDocument": {
                 "uri": main.as_uri(), "languageId": "rust", "version": 1, "text": SOURCE,
@@ -166,6 +187,8 @@ def check(binary, channel, directory):
             position = {"line": 1, "character": SOURCE.splitlines()[1].index("answer")}
             wait_for_location(session, "textDocument/definition",
                               {"textDocument": {"uri": main.as_uri()}, "position": position}, support, 0)
+            # A member must be searchable while its source is still closed.
+            wait_for_location(session, "workspace/symbol", {"query": "answer"}, support, 0, symbol="answer")
             session.notify("textDocument/didOpen", {"textDocument": {
                 "uri": support.as_uri(), "languageId": "rust", "version": 1, "text": SUPPORT,
             }})
@@ -174,7 +197,14 @@ def check(binary, channel, directory):
                 "position": {"line": 0, "character": SUPPORT.index("answer")},
                 "context": {"includeDeclaration": False},
             }, main, 1)
-            print("rust-analyzer: cross-file definition and reverse references in generated Cargo graph")
+            session.notify("textDocument/didChange", {
+                "textDocument": {"uri": support.as_uri(), "version": 2},
+                "contentChanges": [{"text": SUPPORT + "pub fn fresh_reader() -> u32 { 99 }\n"}],
+            })
+            wait_for_location(session, "workspace/symbol", {"query": "fresh_reader"},
+                              support, 1, symbol="fresh_reader")
+            assert "fresh_reader" not in support.read_text(encoding="utf-8")
+            print("rust-analyzer: cross-file definition, reverse references and workspace symbols in closed/unsaved files")
             assert "result" in session.request("shutdown", timeout=10)
             session.notify("exit")
             process.wait(timeout=10)
@@ -192,9 +222,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("channel")
+    parser.add_argument("--catalog", type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="yog-real-rust-lsp-") as directory:
-        check(args.binary.resolve(strict=True), args.channel, Path(directory))
+        check(args.binary.resolve(strict=True), args.channel, Path(directory), args.catalog)
 
 
 if __name__ == "__main__":
