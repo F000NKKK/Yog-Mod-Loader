@@ -106,7 +106,8 @@ fn implementations_resolve_transitive_closed_file_from_unsaved_declaration() {
 
 #[test]
 fn folding_uses_current_document_ranges() {
-    let uri = url::Url::from_file_path(std::env::temp_dir().join("not-written-folding.ys")).unwrap();
+    let uri =
+        url::Url::from_file_path(std::env::temp_dir().join("not-written-folding.ys")).unwrap();
     let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
         .arg("lsp")
         .stdin(Stdio::piped())

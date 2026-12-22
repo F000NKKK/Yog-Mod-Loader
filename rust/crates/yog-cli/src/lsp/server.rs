@@ -260,9 +260,11 @@ impl Session {
             "textDocument/foldingRange" => {
                 let request = decode::<lsp_types::FoldingRangeParams>(params)?;
                 let uri = request.text_document.uri;
-                Ok(json!(self.documents.get(&uri).map(|doc| {
-                    document::folding_ranges(&doc.text)
-                })))
+                Ok(json!(
+                    self.documents
+                        .get(&uri)
+                        .map(|doc| { document::folding_ranges(&doc.text) })
+                ))
             }
             "workspace/symbol" => {
                 let request = decode::<WorkspaceSymbolParams>(params)?;
