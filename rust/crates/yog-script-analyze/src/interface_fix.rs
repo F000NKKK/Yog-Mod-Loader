@@ -105,13 +105,7 @@ pub fn generate_interface(
     })
 }
 
-fn verify_insertion(
-    name: &str,
-    text: &str,
-    env: Env<'_>,
-    at: u32,
-    insertion: &str,
-) -> Option<()> {
+fn verify_insertion(name: &str, text: &str, env: Env<'_>, at: u32, insertion: &str) -> Option<()> {
     let mut changed = text.to_owned();
     changed.insert_str(at as usize, insertion);
     let _: u32 = changed.len().try_into().ok()?;
