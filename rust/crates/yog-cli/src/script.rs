@@ -276,6 +276,45 @@ pub(crate) fn with_refactor_env<T>(
     })
 }
 
+/// Navigate using the same project snapshot as semantic analysis.
+pub(crate) fn type_definition(
+    path: &str,
+    text: &str,
+    offset: usize,
+    opened: &OpenSources<'_>,
+) -> Option<ScriptLocation> {
+    let source = Path::new(path);
+    let Some(root) = mod_root(source) else {
+        let target = yog_script_analyze::type_definition(path, text, offset, Default::default())?;
+        return ScriptLocations::for_path(path.to_owned(), text)
+            .locate_named_span(target.span, &target.spelling);
+    };
+    let relative = crate::shown_path(root, source);
+    let sources = project_sources(root, opened);
+    let project = ScriptProject::from_sources(root, &sources);
+    let others = project.other_declarations(&relative);
+    let target = yog_script_analyze::type_definition(
+        path,
+        text,
+        offset,
+        yog_script_analyze::Env {
+            files: Some(&project.files),
+            to_server: project.to_server,
+            others: &others,
+            ..Default::default()
+        },
+    )?;
+    let Some(index) = target.source else {
+        return ScriptLocations::for_path(path.to_owned(), text)
+            .locate_named_span(target.span, &target.spelling);
+    };
+    let (name, source) = sources
+        .iter()
+        .filter(|(name, _)| *name != relative)
+        .nth(index)?;
+    ScriptLocations::new(root, name, source)?.locate_named_span(target.span, &target.spelling)
+}
+
 /// The editor's unsaved .ys text and its siblings, in one analysis.
 pub(crate) fn highlight_text(path: &str, text: &str, opened: &OpenSources<'_>) -> Highlighted {
     let source = Path::new(path);
@@ -354,13 +393,19 @@ impl<'a> ScriptLocations<'a> {
     }
 
     fn locate(&self, target: &yog_script_analyze::ProjectDefinition) -> Option<ScriptLocation> {
-        let spelling = self
-            .text
-            .get(target.span.start as usize..target.span.end as usize)?;
-        if spelling != target.spelling && spelling.strip_prefix('@') != Some(&target.spelling) {
+        self.locate_named_span(target.span, &target.spelling)
+    }
+
+    fn locate_named_span(
+        &self,
+        span: yog_script_analyze::token::Span,
+        name: &str,
+    ) -> Option<ScriptLocation> {
+        let spelling = self.text.get(span.start as usize..span.end as usize)?;
+        if spelling != name && spelling.strip_prefix('@') != Some(name) {
             return None;
         }
-        self.locate_span(target.span)
+        self.locate_span(span)
     }
 
     fn locate_span(&self, span: yog_script_analyze::token::Span) -> Option<ScriptLocation> {

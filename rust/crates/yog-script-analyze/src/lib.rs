@@ -64,8 +64,8 @@ pub use outline::{OutlineKind, OutlineSymbol, document_outline};
 
 mod semantic;
 pub use semantic::{
-    ProjectDefinition, SemanticKind, SemanticToken, check_with_semantics, method_signature,
-    semantic_tokens,
+    ProjectDefinition, SemanticKind, SemanticToken, TypeDefinition, check_with_semantics,
+    method_signature, semantic_tokens, type_definition,
 };
 
 use std::path::Path;

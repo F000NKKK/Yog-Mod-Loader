@@ -18,6 +18,7 @@ pub struct Types {
     inferred_bindings: Option<Vec<(crate::token::Span, String, Type)>>,
     pub(super) parameter_hints: Option<Vec<(crate::token::Span, String)>>,
     symbol_definitions: Option<crate::semantic::SymbolDefinitions>,
+    type_definitions: Option<Vec<crate::semantic::TypeDefinitionMark>>,
     attribute_details: Option<Vec<AttributeDetails>>,
     /// The operators a type declares that expressions are (`a + b`, `-a`,
     /// `(Energy)n`), by expression.
@@ -123,6 +124,7 @@ impl Types {
             inferred_bindings: enabled.then(Vec::new),
             parameter_hints: enabled.then(Vec::new),
             symbol_definitions: enabled.then(Vec::new),
+            type_definitions: enabled.then(Vec::new),
             attribute_details: enabled.then(Vec::new),
             ..Self::default()
         }
@@ -189,6 +191,16 @@ impl Types {
     ) {
         if let Some(definitions) = &mut self.symbol_definitions {
             definitions.push((at, name.span, name.text.clone(), origin, kind));
+        }
+    }
+
+    pub(crate) fn type_definitions(&self) -> &[crate::semantic::TypeDefinitionMark] {
+        self.type_definitions.as_deref().unwrap_or_default()
+    }
+
+    pub(super) fn mark_type_definition(&mut self, mark: crate::semantic::TypeDefinitionMark) {
+        if let Some(definitions) = &mut self.type_definitions {
+            definitions.push(mark);
         }
     }
 

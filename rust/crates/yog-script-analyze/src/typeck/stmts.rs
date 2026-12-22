@@ -284,9 +284,13 @@ impl Checker<'_, '_, '_> {
 
     fn bind_binding(&mut self, b: &Binding, t: &Type, fixed: bool) {
         match (b, t) {
-            (Binding::One(n), _) => self.bind_as(&n.text, t.clone(), fixed),
+            (Binding::One(n), _) => {
+                self.mark_nominal_type(n.span, &n.text, t);
+                self.bind_as(&n.text, t.clone(), fixed);
+            }
             (Binding::Tuple(names), Type::Tuple(items, _)) if names.len() == items.len() => {
                 for (n, item) in names.iter().zip(items) {
+                    self.mark_nominal_type(n.span, &n.text, item);
                     self.types.set_binding(n, item.clone());
                     self.bind_as(&n.text, item.clone(), fixed);
                 }
@@ -297,6 +301,7 @@ impl Checker<'_, '_, '_> {
                 if self.record_params(record, args).len() == names.len() =>
             {
                 for (n, item) in names.iter().zip(self.record_params(record, args)) {
+                    self.mark_nominal_type(n.span, &n.text, &item);
                     self.types.set_binding(n, item.clone());
                     self.bind_as(&n.text, item, fixed);
                 }

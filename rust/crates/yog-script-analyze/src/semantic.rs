@@ -8,6 +8,9 @@ use crate::token::Span;
 use crate::{Env, check_source};
 
 mod recovery;
+mod type_definition;
+pub use type_definition::{TypeDefinition, type_definition};
+pub(crate) use type_definition::TypeDefinitionMark;
 
 /// A symbol category determined by the source resolver or type checker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

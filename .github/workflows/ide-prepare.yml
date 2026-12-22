@@ -5,6 +5,7 @@ on:
     branches: [master]
     paths:
       - "rust/crates/yog-cli/**"
+      - "rust/crates/yog-script-analyze/**"
       - "rust/crates/yog-ids/**"
       - "rust/crates/yog-codegen*/**"
       - "rust/Cargo.toml"
@@ -17,6 +18,7 @@ on:
     branches: [master]
     paths:
       - "rust/crates/yog-cli/**"
+      - "rust/crates/yog-script-analyze/**"
       - "rust/crates/yog-ids/**"
       - "rust/crates/yog-codegen*/**"
       - "rust/Cargo.toml"
@@ -55,6 +57,11 @@ jobs:
       - name: Offline preparation integration tests
         working-directory: rust
         run: cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test ide_prepare
+      - name: Compiler-selected Yog Script type navigation
+        working-directory: rust
+        run: |
+          cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyze type_definition
+          cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test lsp_type_definition
       - name: Build exact CLI binary
         working-directory: rust
         run: cargo +"$YOG_TEST_RUST" build --locked -p yog-cli --bin yog

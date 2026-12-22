@@ -19,6 +19,7 @@ impl Checker<'_, '_, '_> {
         let t = self.expr_kind(e);
         if mark_static && self.types.collects_semantics() {
             self.mark_static_type(&t, e);
+            self.mark_expression_type(&t, e);
         }
         self.types.set(e, t.clone());
         t
@@ -196,6 +197,33 @@ impl Checker<'_, '_, '_> {
             self.types
                 .mark_symbol_definition(span, target, origin, kind);
         }
+    }
+
+    fn mark_expression_type(&mut self, ty: &Type, expr: &Expr) {
+        match &expr.kind {
+            ExprKind::Ident(spelling) => self.mark_nominal_type(expr.span, spelling, ty),
+            ExprKind::Member { name, .. } => self.mark_nominal_type(name.span, &name.text, ty),
+            _ => {}
+        }
+    }
+
+    /// The exact declaration selected by the checked nominal type, including
+    /// its generic arity. Builtins and ambiguous declarations have no target.
+    pub(super) fn mark_nominal_type(&mut self, span: Span, spelling: &str, ty: &Type) {
+        if !self.types.collects_semantics() {
+            return;
+        }
+        let Type::Own(name, args) = ty.non_null() else { return };
+        let Some((target, origin)) = self.own.declaration(name, args.len()) else {
+            return;
+        };
+        self.types.mark_type_definition(crate::semantic::TypeDefinitionMark {
+            span,
+            spelling: spelling.to_owned(),
+            target: target.span,
+            target_name: target.text.clone(),
+            origin,
+        });
     }
 
     fn name(&mut self, name: &str, at: Span) -> Type {

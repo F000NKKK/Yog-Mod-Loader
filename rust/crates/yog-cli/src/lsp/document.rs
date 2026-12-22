@@ -54,6 +54,21 @@ pub(super) fn definition(
     target_location(uri, text, &hit, project.as_ref())
 }
 
+pub(super) fn type_definition(
+    uri: &Uri,
+    text: &str,
+    position: Position,
+    opened: &crate::script::OpenSources<'_>,
+) -> Option<Location> {
+    let path = super::uri::file_path(uri)?;
+    let target =
+        crate::script::type_definition(path.to_str()?, text, offset(text, position)?, opened)?;
+    let uri = super::uri::file_uri(Path::new(&target.path))?;
+    let start = Position::new(target.line.checked_sub(1)?, target.column.checked_sub(1)?);
+    let end = Position::new(start.line, target.end_column.checked_sub(1)?);
+    Some(Location::new(uri, Range::new(start, end)))
+}
+
 fn target_location(
     uri: &Uri,
     text: &str,

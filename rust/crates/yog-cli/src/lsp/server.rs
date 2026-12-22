@@ -173,6 +173,7 @@ impl Session {
                 "textDocumentSync": { "openClose": true, "change": 1 },
                 "hoverProvider": true,
                 "definitionProvider": true,
+                "typeDefinitionProvider": true,
                 "documentSymbolProvider": true,
                 "workspaceSymbolProvider": true,
                 "documentHighlightProvider": true,
@@ -238,6 +239,13 @@ impl Session {
                 let uri = request.text_document.uri;
                 Ok(json!(self.documents.get(&uri).and_then(|doc| {
                     document::definition(&uri, &doc.text, request.position, &opened)
+                })))
+            }
+            "textDocument/typeDefinition" => {
+                let request = decode::<TextDocumentPositionParams>(params)?;
+                let uri = request.text_document.uri;
+                Ok(json!(self.documents.get(&uri).and_then(|doc| {
+                    document::type_definition(&uri, &doc.text, request.position, &opened)
                 })))
             }
             "workspace/symbol" => {
