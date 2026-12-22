@@ -9,7 +9,7 @@ mod rename;
 mod targets;
 mod type_hierarchy;
 pub(crate) use references::{reference_counts, references};
-pub(crate) use rename::{InterfaceFile, ProjectEdit, prepare_project_rename, rename_project};
+pub(crate) use rename::{FileRefactor, ProjectEdit, prepare_project_rename, rename_project};
 pub use targets::validate_targets;
 pub(crate) use type_hierarchy::{HierarchyLocation, HierarchySnapshot};
 
@@ -303,8 +303,17 @@ pub(crate) fn extract_interface_file(
     text: &str,
     opened: &OpenSources<'_>,
     fix: &yog_script_analyze::ExtractInterface,
-) -> Option<InterfaceFile> {
+) -> Option<FileRefactor> {
     rename::project_extract_interface_file(path, text, opened, fix)
+}
+
+pub(crate) fn move_type_file(
+    path: &str,
+    text: &str,
+    selection: yog_script_analyze::token::Span,
+    opened: &OpenSources<'_>,
+) -> Option<FileRefactor> {
+    rename::project_move_type_file(path, text, selection, opened)
 }
 
 pub(crate) fn complete_imports(

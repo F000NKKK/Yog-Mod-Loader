@@ -191,7 +191,7 @@ impl Session {
                 "implementationProvider": true,
                 "typeHierarchyProvider": true,
                 "callHierarchyProvider": true,
-                "codeActionProvider": { "codeActionKinds": ["quickfix", "refactor.extract", "refactor.inline", "refactor.extract.function", "refactor.extract.interface", "refactor.extract.interfaceFile", "refactor.rewrite.pullMemberUp"] },
+                "codeActionProvider": { "codeActionKinds": ["quickfix", "refactor.extract", "refactor.inline", "refactor.extract.function", "refactor.extract.interface", "refactor.extract.interfaceFile", "refactor.extract.moveType", "refactor.rewrite.pullMemberUp"] },
                 "foldingRangeProvider": true,
                 "documentFormattingProvider": true,
                 "documentRangeFormattingProvider": true,

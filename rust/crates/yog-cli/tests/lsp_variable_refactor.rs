@@ -322,21 +322,30 @@ fn stdio_extract_interface_keeps_closed_sibling_bindings_and_uses_buffer() {
 
 #[test]
 fn stdio_extract_interface_file_requires_resource_capability_and_vacant_path() {
-    let root = std::env::temp_dir().join(format!("yog-extract-interface-file-{}", std::process::id()));
+    let root =
+        std::env::temp_dir().join(format!("yog-extract-interface-file-{}", std::process::id()));
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(root.join("yog.toml"), "").unwrap();
     let path = root.join("src/Probe.ys");
     let target = root.join("src/IFileProbe.ys");
     let source = "public class FileProbe { public i32 Measure(i32 value) => value; }";
     std::fs::write(&path, source).unwrap();
-    std::fs::write(root.join("src/Use.ys"), "i32 Use(FileProbe item) => item.Measure(1);").unwrap();
+    std::fs::write(
+        root.join("src/Use.ys"),
+        "i32 Use(FileProbe item) => item.Measure(1);",
+    )
+    .unwrap();
     let uri = url::Url::from_file_path(&path).unwrap().to_string();
     let target_uri = url::Url::from_file_path(&target).unwrap().to_string();
     let kind = "refactor.extract.interfaceFile";
-    let open = json!({"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}});
+    let open =
+        json!({"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}});
     let mut legacy = Client::start();
     legacy.notify("textDocument/didOpen", open.clone());
-    assert_eq!(actions(&mut legacy, &uri, source, "FileProbe", kind), json!([]));
+    assert_eq!(
+        actions(&mut legacy, &uri, source, "FileProbe", kind),
+        json!([])
+    );
     legacy.close();
     let mut client = Client::start_with_resource(true);
     client.notify("textDocument/didOpen", open);
@@ -345,15 +354,68 @@ fn stdio_extract_interface_file_requires_resource_capability_and_vacant_path() {
     assert_eq!(actions_found.len(), 1, "{result}");
     let changes = &actions_found[0]["edit"]["documentChanges"];
     assert_eq!(changes[0], json!({"kind":"create","uri":target_uri}));
-    assert_eq!(changes[1]["textDocument"], json!({"uri":target_uri,"version":null}));
-    assert_eq!(changes[1]["edits"][0]["newText"], "public interface IFileProbe {\n    i32 Measure(i32 value);\n}\n");
+    assert_eq!(
+        changes[1]["textDocument"],
+        json!({"uri":target_uri,"version":null})
+    );
+    assert_eq!(
+        changes[1]["edits"][0]["newText"],
+        "public interface IFileProbe {\n    i32 Measure(i32 value);\n}\n"
+    );
     assert_eq!(changes[2]["textDocument"], json!({"uri":uri,"version":1}));
     assert_eq!(changes[2]["edits"][0]["newText"], " : IFileProbe");
     assert!(!target.exists());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
     std::fs::write(&target, "// unrelated existing file").unwrap();
-    assert_eq!(actions(&mut client, &uri, source, "FileProbe", kind), json!([]));
-    assert_eq!(std::fs::read_to_string(target).unwrap(), "// unrelated existing file");
+    assert_eq!(
+        actions(&mut client, &uri, source, "FileProbe", kind),
+        json!([])
+    );
+    assert_eq!(
+        std::fs::read_to_string(target).unwrap(),
+        "// unrelated existing file"
+    );
+    client.close();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn stdio_moves_top_level_type_preserving_closed_references() {
+    let root = std::env::temp_dir().join(format!("yog-move-type-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("yog.toml"), "").unwrap();
+    let path = root.join("src/Combined.ys");
+    let target = root.join("src/MoveProbe.ys");
+    let declaration = "public class MoveProbe { public i32 Read() => 3; }\n";
+    let source = format!("{declaration}class KeepProbe {{}}\n");
+    std::fs::write(&path, &source).unwrap();
+    std::fs::write(
+        root.join("src/Use.ys"),
+        "i32 Use(MoveProbe item) => item.Read();",
+    )
+    .unwrap();
+    let uri = url::Url::from_file_path(&path).unwrap().to_string();
+    let target_uri = url::Url::from_file_path(&target).unwrap().to_string();
+    let mut client = Client::start_with_resource(true);
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}),
+    );
+    let kind = "refactor.extract.moveType";
+    let result = actions(&mut client, &uri, &source, "MoveProbe", kind);
+    assert_eq!(result.as_array().unwrap().len(), 1, "{result}");
+    let changes = &result[0]["edit"]["documentChanges"];
+    assert_eq!(changes[0], json!({"kind":"create","uri":target_uri}));
+    assert_eq!(changes[1]["edits"][0]["newText"], declaration);
+    assert_eq!(changes[2]["edits"][0]["newText"], "");
+    assert_eq!(
+        changes[2]["edits"][0]["range"],
+        json!({"start":{"line":0,"character":0},"end":{"line":1,"character":0}})
+    );
+    assert!(!target.exists());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    std::fs::write(&target, "// keep me").unwrap();
+    assert_eq!(actions(&mut client, &uri, &source, "MoveProbe", kind), json!([]));
     client.close();
     let _ = std::fs::remove_dir_all(root);
 }

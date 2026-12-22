@@ -48,7 +48,13 @@ pub(super) fn actions(
         }
     }
     fixes.extend(nominal_refactors(
-        request, text, version, versioned, resource_create, path, opened,
+        request,
+        text,
+        version,
+        versioned,
+        resource_create,
+        path,
+        opened,
     ));
     fixes
 }
@@ -80,7 +86,9 @@ fn nominal_refactors(
     {
         if file_requested
             && let Some(file) = crate::script::extract_interface_file(path, text, opened, &fix)
-            && let Some(action) = interface_file_action(request, text, version, file)
+            && let Some(action) = file_action(
+                request, text, version, file, "Extract interface to", "refactor.extract.interfaceFile",
+            )
         {
             fixes.push(action);
         }
@@ -89,6 +97,15 @@ fn nominal_refactors(
         {
             fixes.push(action);
         }
+    }
+    if resource_create
+        && wants(request, "refactor.extract.moveType")
+        && let Some(file) = crate::script::move_type_file(path, text, selection, opened)
+        && let Some(action) = file_action(
+            request, text, version, file, "Move type to", "refactor.extract.moveType",
+        )
+    {
+        fixes.push(action);
     }
     if wants(request, "refactor.rewrite.pullMemberUp")
         && let Some(fix) = crate::script::pull_member_up(path, text, selection, opened)
@@ -99,26 +116,28 @@ fn nominal_refactors(
     fixes
 }
 
-fn interface_file_action(
+fn file_action(
     request: &CodeActionParams,
     text: &str,
     version: i32,
-    fix: crate::script::InterfaceFile,
+    fix: crate::script::FileRefactor,
+    title: &str,
+    kind: &str,
 ) -> Option<Value> {
     let uri = request.text_document.uri.as_str();
     let target = super::uri::file_uri(&fix.path)?;
     let target = target.as_str();
     let filename = fix.path.file_name()?.to_str()?;
-    let range = super::document::range(text, fix.insertion.at, fix.insertion.at)?;
+    let range = super::document::range(text, fix.span.start, fix.span.end)?;
     Some(json!({
-        "title":format!("Extract interface to {filename}"),
-        "kind":"refactor.extract.interfaceFile",
+        "title":format!("{title} {filename}"),
+        "kind":kind,
         "edit":{"documentChanges":[
             {"kind":"create","uri":target},
             {"textDocument":{"uri":target,"version":null},"edits":[
                 {"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":fix.content}
             ]},
-            {"textDocument":{"uri":uri,"version":version},"edits":[{"range":range,"newText":fix.insertion.text}]}
+            {"textDocument":{"uri":uri,"version":version},"edits":[{"range":range,"newText":fix.replacement}]}
         ]}
     }))
 }

@@ -748,11 +748,11 @@ pub(super) fn project_extract_interface(
     Some(fix)
 }
 
-
-pub(crate) struct InterfaceFile {
+pub(crate) struct FileRefactor {
     pub(crate) path: PathBuf,
     pub(crate) content: String,
-    pub(crate) insertion: yog_script_analyze::InterfaceInsertion,
+    pub(crate) span: Span,
+    pub(crate) replacement: String,
 }
 
 struct Relocation {
@@ -771,7 +771,10 @@ impl Relocation {
             let width = self.removed.end - self.removed.start;
             return Some(Identity {
                 source: id.source,
-                span: Span { start: id.span.start - width, end: id.span.end - width },
+                span: Span {
+                    start: id.span.start - width,
+                    end: id.span.end - width,
+                },
             });
         }
         let start = self.removed.start.checked_add(self.prefix)?;
@@ -780,16 +783,14 @@ impl Relocation {
         }
         Some(Identity {
             source: self.destination,
-            span: Span { start: id.span.start - start, end: id.span.end - start },
+            span: Span {
+                start: id.span.start - start,
+                end: id.span.end - start,
+            },
         })
     }
 
-    fn verify(
-        &self,
-        root: &Path,
-        before: &Sources,
-        after: &Sources,
-    ) -> Option<()> {
+    fn verify(&self, root: &Path, before: &Sources, after: &Sources) -> Option<()> {
         let old_project = ScriptProject::from_sources(root, before);
         let new_project = ScriptProject::from_sources(root, after);
         let old = graph(root, before, &old_project)?;
@@ -797,7 +798,10 @@ impl Relocation {
         let mut expected = vec![Vec::new(); after.len()];
         for (i, tokens) in old.iter().enumerate() {
             for mut edge in edges(i, tokens, before) {
-                let mapped = self.map(Identity { source: i, span: edge.span })?;
+                let mapped = self.map(Identity {
+                    source: i,
+                    span: edge.span,
+                })?;
                 edge.span = mapped.span;
                 if let Some(target) = edge.target {
                     edge.target = Some(self.map(target)?);
@@ -824,28 +828,25 @@ pub(super) fn project_extract_interface_file(
     text: &str,
     opened: &OpenSources<'_>,
     fix: &yog_script_analyze::ExtractInterface,
-) -> Option<InterfaceFile> {
+) -> Option<FileRefactor> {
     let snapshot = Snapshot::read(Path::new(path), text, opened)?;
     let [base, declaration] = fix.edits.as_slice() else {
         return None;
     };
-    let project = ScriptProject::from_sources(&snapshot.root, &snapshot.sources);
-    let name = &snapshot.sources[snapshot.selected].0;
-    let (_, decls) = project.decls.iter().find(|(p, _)| p == name)?;
-    let top_level = decls.iter().any(|d| {
-        d.span.end == declaration.at
-            && matches!(&d.kind, DeclKind::Type { word, .. } if word.text == "class")
-    });
-    if !top_level || decls.iter().any(|d| matches!(&d.kind, DeclKind::Namespace { .. })) {
+    if !top_level_class(&snapshot, declaration.at) {
         return None;
     }
     let interface = base.text.strip_prefix(" : ")?;
     let target = vacant_sibling(path, interface, opened)?;
     let mut before = snapshot.sources.clone();
     for edit in fix.edits.iter().rev() {
-        before[snapshot.selected].1.insert_str(edit.at as usize, &edit.text);
+        before[snapshot.selected]
+            .1
+            .insert_str(edit.at as usize, &edit.text);
     }
-    let start = declaration.at.checked_add(u32::try_from(base.text.len()).ok()?)?;
+    let start = declaration
+        .at
+        .checked_add(u32::try_from(base.text.len()).ok()?)?;
     let end = start.checked_add(u32::try_from(declaration.text.len()).ok()?)?;
     let declaration_text = declaration.text.trim_start_matches(['\r', '\n']);
     let prefix = u32::try_from(declaration.text.len() - declaration_text.len()).ok()?;
@@ -858,10 +859,109 @@ pub(super) fn project_extract_interface_file(
         prefix,
     };
     let mut after = snapshot.sources.clone();
-    after[snapshot.selected].1.insert_str(base.at as usize, &base.text);
+    after[snapshot.selected]
+        .1
+        .insert_str(base.at as usize, &base.text);
     after.push((crate::shown_path(&snapshot.root, &target), content.clone()));
     relocation.verify(&snapshot.root, &before, &after)?;
-    Some(InterfaceFile { path: target, content, insertion: base.clone() })
+    Some(FileRefactor {
+        path: target,
+        content,
+        span: Span {
+            start: base.at,
+            end: base.at,
+        },
+        replacement: base.text.clone(),
+    })
+}
+
+fn top_level_class(snapshot: &Snapshot, end: u32) -> bool {
+    let project = ScriptProject::from_sources(&snapshot.root, &snapshot.sources);
+    let name = &snapshot.sources[snapshot.selected].0;
+    let Some((_, decls)) = project.decls.iter().find(|(p, _)| p == name) else {
+        return false;
+    };
+    !decls.iter().any(|d| matches!(&d.kind, DeclKind::Namespace { .. }))
+        && decls.iter().any(|d| {
+            d.span.end == end
+                && matches!(&d.kind, DeclKind::Type { word, .. } if word.text == "class")
+        })
+}
+
+fn plain_nominal(decl: &Decl) -> Option<&str> {
+    let DeclKind::Type { word, name, header, .. } = &decl.kind else {
+        return None;
+    };
+    (matches!(word.text.as_str(), "class" | "struct" | "record" | "interface")
+        && decl.attributes.is_empty()
+        && !decl.has(Modifier::Partial)
+        && header.has.is_empty())
+    .then_some(name.text.as_str())
+}
+
+// Include contiguous documentation, but never silently detach a comment.
+fn declaration_line_span(text: &str, decl: &Decl) -> Option<Span> {
+    let start = decl.span.start as usize;
+    let end = decl.span.end as usize;
+    let line = text.get(..start)?.rfind('\n').map_or(0, |i| i + 1);
+    if !text.get(line..start)?.trim().is_empty() {
+        return None;
+    }
+    let mut first = line;
+    while first > 0 {
+        let previous = text.get(..first - 1)?.rfind('\n').map_or(0, |i| i + 1);
+        let prefix = text.get(previous..first)?.trim();
+        if prefix.starts_with("///") {
+            first = previous;
+        } else if prefix.starts_with("//") || prefix.ends_with("*/") {
+            return None;
+        } else {
+            break;
+        }
+    }
+    let last = text.get(end..)?.find('\n').map_or(text.len(), |i| end + i + 1);
+    if !text.get(end..last)?.trim().is_empty() {
+        return None;
+    }
+    Some(Span::new(first, last))
+}
+
+/// Move an authored top-level nominal declaration without changing any
+/// resolved source edge. No imports, namespaces, partial or generated types.
+pub(super) fn project_move_type_file(
+    path: &str,
+    text: &str,
+    selection: Span,
+    opened: &OpenSources<'_>,
+) -> Option<FileRefactor> {
+    let snapshot = Snapshot::read(Path::new(path), text, opened)?;
+    if snapshot.sources.iter().any(|(name, source)| {
+        !snapshot.root.join(name).starts_with(snapshot.root.join(super::SOURCES))
+            || !yog_script_analyze::method_family_source_safe(name, source)
+    }) {
+        return None;
+    }
+    let project = ScriptProject::from_sources(&snapshot.root, &snapshot.sources);
+    let name = &snapshot.sources[snapshot.selected].0;
+    let (_, decls) = project.decls.iter().find(|(p, _)| p == name)?;
+    if decls.iter().any(|d| matches!(&d.kind, DeclKind::Namespace { .. } | DeclKind::Using { .. } | DeclKind::Alias { .. })) {
+        return None;
+    }
+    let decl = decls.iter().find(|d| d.span.start <= selection.start && selection.end <= d.span.end)?;
+    let target = vacant_sibling(path, plain_nominal(decl)?, opened)?;
+    let span = declaration_line_span(text, decl)?;
+    let content = text.get(span.start as usize..span.end as usize)?.to_owned();
+    let mut after = snapshot.sources.clone();
+    after[snapshot.selected].1.replace_range(span.start as usize..span.end as usize, "");
+    after.push((crate::shown_path(&snapshot.root, &target), content.clone()));
+    let relocation = Relocation {
+        source: snapshot.selected,
+        destination: snapshot.sources.len(),
+        removed: span,
+        prefix: 0,
+    };
+    relocation.verify(&snapshot.root, &snapshot.sources, &after)?;
+    Some(FileRefactor { path: target, content, span, replacement: String::new() })
 }
 
 fn vacant_sibling(path: &str, name: &str, opened: &OpenSources<'_>) -> Option<PathBuf> {
