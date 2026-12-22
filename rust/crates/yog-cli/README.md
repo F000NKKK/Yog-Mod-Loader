@@ -8,7 +8,7 @@ The command-line tool that scaffolds, checks, builds and packages mods. Its libr
 
 `yog lsp` provides standard LSP inlay hints for inferred types and resolved parameter names, without editor-specific inference.
 
-The standard `textDocument/documentSymbol` request returns the current open document’s declaration tree, including authored macros and local functions nested under their enclosing declarations. Clients without hierarchical symbol support receive flat symbols with container names.
+The standard `textDocument/documentSymbol` request returns the current open document’s declaration tree, including authored macros and local functions nested under their nearest named declarations, including inside lambdas. Clients without hierarchical symbol support receive flat symbols with container names.
 
 Unambiguous local functions also support F2 on declarations, recursive calls and method groups. The compiler-selected reference graph must remain unchanged; ambiguous local overload declarations are refused. Local function hover shows the authored signature and `///` documentation at declarations, recursive calls and method groups.
 

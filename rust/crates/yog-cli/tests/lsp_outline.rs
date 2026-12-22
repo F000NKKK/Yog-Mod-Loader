@@ -21,6 +21,17 @@ const SOURCE: &str = concat!(
     "    return value;\n",
     "}\n",
     "i32 Twice(i32 value) => value * 2;\n",
+    "Func<i32> Factory() => () => {\n",
+    "    i32 Compute() {\n",
+    "        Func<i32> nested = () => { i32 Leaf() => 3; return Leaf(); };\n",
+    "        return nested();\n",
+    "    }\n",
+    "    return Compute();\n",
+    "};\n",
+    "i32 Consumer() {\n",
+    "    if (true) { Func<i32> action = () => { i32 Compute() => 4; return Compute(); }; return action(); }\n",
+    "    return 0;\n",
+    "}\n",
 );
 
 #[test]
@@ -35,7 +46,9 @@ fn stdio_outline_uses_nested_authored_symbols_and_refreshes() {
             .iter()
             .map(|s| s["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["Square", "Mode", "Reader", "Use", "Outer", "Twice"]
+        [
+            "Square", "Mode", "Reader", "Use", "Outer", "Twice", "Factory", "Consumer"
+        ]
     );
     assert_eq!(
         children[0]["selectionRange"],
@@ -75,12 +88,37 @@ fn local_functions_belong_to_their_lexically_enclosing_functions() {
 }
 
 #[test]
+fn local_functions_in_lambdas_use_the_nearest_named_container() {
+    let (initial, _) = outlines(true);
+    let factory = &initial[0]["children"][6];
+    let compute = &factory["children"][0];
+    assert_eq!(factory["children"].as_array().unwrap().len(), 1);
+    assert_eq!(compute["name"], "Compute");
+    assert_eq!(compute["children"].as_array().unwrap().len(), 1);
+    assert_eq!(compute["children"][0]["name"], "Leaf");
+    let consumer = &initial[0]["children"][7];
+    assert_eq!(consumer["children"].as_array().unwrap().len(), 1);
+    assert_eq!(consumer["children"][0]["name"], "Compute");
+    assert_ne!(
+        consumer["children"][0]["selectionRange"],
+        compute["selectionRange"]
+    );
+}
+
+#[test]
 fn clients_without_hierarchy_receive_flat_symbols() {
     let (initial, _) = outlines(false);
     let symbols = initial.as_array().unwrap();
     let read = symbols.iter().find(|s| s["name"] == "Read").unwrap();
     assert_eq!(read["containerName"], "Reader");
-    for (name, container) in [("Twice", "Outer"), ("Twice", "Example"), ("Add", "Twice")] {
+    for (name, container) in [
+        ("Twice", "Outer"),
+        ("Twice", "Example"),
+        ("Add", "Twice"),
+        ("Compute", "Factory"),
+        ("Compute", "Consumer"),
+        ("Leaf", "Compute"),
+    ] {
         assert!(
             symbols
                 .iter()

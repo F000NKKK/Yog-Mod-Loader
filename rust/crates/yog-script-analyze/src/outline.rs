@@ -2,7 +2,7 @@
 
 use crate::{
     Env,
-    ast::{Block, Decl, DeclKind, MethodBody, Modifier, Name, Stmt},
+    ast::{Block, Decl, DeclKind, Expr, ExprKind, LambdaBody, MethodBody, Modifier, Name, Stmt},
     macros::Symbols,
     semantic::{method_signature, written_name},
     token::Span,
@@ -108,9 +108,19 @@ fn declaration(source: &str, decl: &Decl, member: bool) -> Option<OutlineSymbol>
         DeclKind::Test { body, .. } | DeclKind::System { body, .. } => {
             append_block(source, body, &mut symbol.children);
         }
-        DeclKind::Property { accessors, .. } => {
+        DeclKind::Property {
+            accessors, value, ..
+        } => {
             for accessor in accessors {
                 append_body(source, accessor.body.as_ref(), &mut symbol.children);
+            }
+            if let Some(expr) = value {
+                append_expression(source, expr, &mut symbol.children);
+            }
+        }
+        DeclKind::Field(field) => {
+            if let Some(expr) = &field.value {
+                append_expression(source, expr, &mut symbol.children);
             }
         }
         DeclKind::Indexer(indexer) => {
@@ -124,14 +134,41 @@ fn declaration(source: &str, decl: &Decl, member: bool) -> Option<OutlineSymbol>
 }
 
 fn append_body(source: &str, body: Option<&MethodBody>, children: &mut Vec<OutlineSymbol>) {
-    if let Some(MethodBody::Block(block)) = body {
-        append_block(source, block, children);
+    match body {
+        Some(MethodBody::Block(block)) => append_block(source, block, children),
+        Some(MethodBody::Expr(expr)) => append_expression(source, expr, children),
+        None => {}
     }
 }
 
 fn append_block(source: &str, block: &Block, children: &mut Vec<OutlineSymbol>) {
-    for statement in &block.stmts {
+    append_statements(source, &block.stmts, children);
+}
+
+fn append_statements(source: &str, statements: &[Stmt], children: &mut Vec<OutlineSymbol>) {
+    for statement in statements {
         append_locals(source, statement, children);
+        // each_expr covers nested statements but excludes local function bodies:
+        // those are visited separately under their own declaration.
+        statement.each_expr(&mut |expr| append_expression(source, expr, children));
+    }
+}
+
+fn append_expression(source: &str, expr: &Expr, children: &mut Vec<OutlineSymbol>) {
+    match &expr.kind {
+        ExprKind::Lambda {
+            body: LambdaBody::Block(statements),
+            ..
+        } => {
+            append_statements(source, statements, children);
+        }
+        ExprKind::Lambda {
+            body: LambdaBody::Expr(body),
+            ..
+        } => {
+            append_expression(source, body, children);
+        }
+        _ => expr.each_child(|child| append_expression(source, child, children)),
     }
 }
 
@@ -423,6 +460,31 @@ mod tests {
             assert_eq!(text_at(source, local.selection), name);
         }
         assert_eq!(members.len(), 2);
+    }
+
+    #[test]
+    fn lambda_locals_in_initializers_belong_to_field_and_property() {
+        let source = concat!(
+            "using System;\n",
+            "class Reader {\n",
+            "    Func<i32> Field = () => { i32 Make() => 3; return Make(); };\n",
+            "    Func<i32> Property => () => { i32 Make() => 4; return Make(); };\n",
+            "}\n",
+        );
+        let outline = document_outline("demo.ys", source);
+        let members = &outline[0].children;
+        assert_eq!(members.len(), 2);
+        for (member, name) in members.iter().zip(["Field", "Property"]) {
+            assert_eq!(member.name, name);
+            assert_eq!(member.children.len(), 1);
+            let local = &member.children[0];
+            assert_eq!(local.kind, OutlineKind::Function);
+            assert_eq!(text_at(source, local.selection), "Make");
+        }
+        assert_ne!(
+            members[0].children[0].selection,
+            members[1].children[0].selection
+        );
     }
 
     #[test]
