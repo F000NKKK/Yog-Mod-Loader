@@ -447,7 +447,9 @@ fn instance_rename_follows_interface_dispatch() {
     let prepare = client.request("textDocument/prepareRename", client.at(0, cursor));
     assert_eq!(prepare["result"]["placeholder"], "Read", "{prepare}");
     let result = client.rename(0, cursor, "Measure");
-    let edits = result["result"]["documentChanges"][0]["edits"].as_array().unwrap_or_else(|| panic!("{result}"));
+    let edits = result["result"]["documentChanges"][0]["edits"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{result}"));
     assert_eq!(edits.len(), 2);
     assert!(edits.iter().all(|edit| edit["newText"] == "Measure"));
     client.close();
@@ -993,12 +995,21 @@ i32 Outside() => Fact(5);
 #[test]
 fn project_hierarchy_rename_follows_only_the_checked_interface_overload() {
     let project = Project::new("interface-family");
-    project.write("Contract.ys", "interface RenameContract { i32 Measure(i32 value); i32 Measure(string value); }");
+    project.write(
+        "Contract.ys",
+        "interface RenameContract { i32 Measure(i32 value); i32 Measure(string value); }",
+    );
     project.write("Base.ys", "class RenameBase : RenameContract { public virtual i32 Measure(i32 value) => value; public i32 Measure(string value) => 0; public i32 Taken(i32 value) => value; }");
-    project.write("Derived.ys", "class RenameDerived : RenameBase { public override i32 Measure(i32 value) => value; }");
+    project.write(
+        "Derived.ys",
+        "class RenameDerived : RenameBase { public override i32 Measure(i32 value) => value; }",
+    );
     project.write("Explicit.ys", "class RenameExplicit : RenameContract { i32 RenameContract.Measure(i32 value) => value; public i32 Measure(string value) => 0; }");
     let source = "i32 Use(RenameContract value) => value.Measure(7); i32 Pair(RenameContract value) => value.Measure(\"x\");";
-    let path = project.write("Use.ys", "i32 Use(RenameContract value) => value.Measure(8);");
+    let path = project.write(
+        "Use.ys",
+        "i32 Use(RenameContract value) => value.Measure(8);",
+    );
     let mut client = Client::at_path(true, source, &path);
     let at = u32::try_from(source.find("Measure(7)").unwrap()).unwrap();
     let prepare = client.request("textDocument/prepareRename", client.at(0, at));
@@ -1006,7 +1017,9 @@ fn project_hierarchy_rename_follows_only_the_checked_interface_overload() {
     let rejected = client.rename(0, at, "Taken");
     assert_eq!(rejected["error"]["code"], -32803);
     let result = client.rename(0, at, "Evaluate");
-    let changes = result["result"]["documentChanges"].as_array().unwrap_or_else(|| panic!("{result}"));
+    let changes = result["result"]["documentChanges"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{result}"));
     assert_eq!(changes.len(), 5, "{result}");
     for change in changes {
         let edits = change["edits"].as_array().unwrap();

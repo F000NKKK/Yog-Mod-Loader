@@ -75,7 +75,6 @@ fn is_closer(p: Punct) -> bool {
     matches!(p, Punct::RBrace | Punct::RParen | Punct::RBracket)
 }
 
-
 /// Match the compiler's take_macros declaration shape, not spelling guesses.
 fn local_declaration(tokens: &[Token]) -> bool {
     let [keyword, name, body] = tokens else {
@@ -130,7 +129,9 @@ fn add_protected(ranges: &mut Vec<Range<usize>>, span: Range<usize>) {
 fn possible_attribute(tokens: &[Token], i: usize, local: bool) -> bool {
     punct(&tokens[i]) == Some(Punct::LBracket)
         && (local
-            || tokens.get(i + 1).is_some_and(|next| matches!(next.tok, Tok::Ident(_))))
+            || tokens
+                .get(i + 1)
+                .is_some_and(|next| matches!(next.tok, Tok::Ident(_))))
 }
 
 /// The compiler strips local macro definitions before expansion. An invocation
@@ -269,7 +270,9 @@ fn editable_gap(
         *protected = rest;
     }
     contains(range, from, to)
-        && !protected.first().is_some_and(|span| span.start < to && from < span.end)
+        && !protected
+            .first()
+            .is_some_and(|span| span.start < to && from < span.end)
 }
 
 fn render(
@@ -554,23 +557,41 @@ mod tests {
         for (input, expected) in [(macro_text, macro_expected), (call_text, call_expected)] {
             let output = format_source("probe.ys", input, 4, true, None).unwrap();
             assert_eq!(output, expected);
-            assert_eq!(format_source("probe.ys", &output, 4, true, None).as_deref(), Some(expected));
+            assert_eq!(
+                format_source("probe.ys", &output, 4, true, None).as_deref(),
+                Some(expected)
+            );
         }
     }
 
     #[test]
     fn local_shadowed_builtin_and_external_suffix_remain_exact() {
         for (input, opaque) in [
-            ("void F(){i32 X=1;External!( 1,  2 );i32 Z=3;}\n", "External!( 1,  2 );i32 Z=3;}\n"),
-            ("macro dbg { ($x:expr)=> { $x }; }\nvoid F(){i32 X=1;dbg!( 1 );i32 Z=3;}\n", "dbg!( 1 );i32 Z=3;}\n"),
-            ("void F(){i32 X=1;dbg!( External!(  1 ) );i32 Z=3;}\n", "dbg!( External!(  1 ) );i32 Z=3;}\n"),
+            (
+                "void F(){i32 X=1;External!( 1,  2 );i32 Z=3;}\n",
+                "External!( 1,  2 );i32 Z=3;}\n",
+            ),
+            (
+                "macro dbg { ($x:expr)=> { $x }; }\nvoid F(){i32 X=1;dbg!( 1 );i32 Z=3;}\n",
+                "dbg!( 1 );i32 Z=3;}\n",
+            ),
+            (
+                "void F(){i32 X=1;dbg!( External!(  1 ) );i32 Z=3;}\n",
+                "dbg!( External!(  1 ) );i32 Z=3;}\n",
+            ),
         ] {
             let output = format_source("probe.ys", input, 4, true, None).unwrap();
             assert!(output.contains("void F() {\n    i32 X = 1;\n    "));
             assert!(output.ends_with(opaque));
-            assert_eq!(format_source("probe.ys", &output, 4, true, None).as_deref(), Some(output.as_str()));
+            assert_eq!(
+                format_source("probe.ys", &output, 4, true, None).as_deref(),
+                Some(output.as_str())
+            );
             let from = input.rfind("i32 Z").unwrap();
-            assert_eq!(format_source("probe.ys", input, 4, true, Some(from..input.len())).as_deref(), Some(input));
+            assert_eq!(
+                format_source("probe.ys", input, 4, true, Some(from..input.len())).as_deref(),
+                Some(input)
+            );
         }
     }
 
@@ -584,7 +605,10 @@ mod tests {
             let expected = format!("mod Demo {{\n    i32 X = 0;\n}}\n{opaque}");
             let output = format_source("probe.ys", &input, 4, true, None).unwrap();
             assert_eq!(output, expected);
-            assert_eq!(format_source("probe.ys", &output, 4, true, None).as_deref(), Some(expected.as_str()));
+            assert_eq!(
+                format_source("probe.ys", &output, 4, true, None).as_deref(),
+                Some(expected.as_str())
+            );
         }
     }
 }

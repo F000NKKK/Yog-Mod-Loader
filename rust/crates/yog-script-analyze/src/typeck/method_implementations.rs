@@ -612,9 +612,13 @@ impl Checker<'_, '_, '_> {
         }
         let mut seen = HashSet::new();
         let _ = distinct_types(&crate::system::DECLS, &mut seen);
-        if std::iter::once(current).chain(others.iter().copied()).any(|decls| {
-            !super::names::Directives::collect(decls).aliases.is_empty() || !distinct_types(decls, &mut seen)
-        }) {
+        if std::iter::once(current)
+            .chain(others.iter().copied())
+            .any(|decls| {
+                !super::names::Directives::collect(decls).aliases.is_empty()
+                    || !distinct_types(decls, &mut seen)
+            })
+        {
             return None;
         }
         let mut selected = index.values().flatten().filter(|member| {
@@ -627,9 +631,14 @@ impl Checker<'_, '_, '_> {
         if selected.next().is_some() {
             return None;
         }
-        let members: Vec<_> = index.values().flatten().filter(|member| {
-            member.method.name.text == wanted.method.name.text && !member.decl.has(Modifier::Static)
-        }).collect();
+        let members: Vec<_> = index
+            .values()
+            .flatten()
+            .filter(|member| {
+                member.method.name.text == wanted.method.name.text
+                    && !member.decl.has(Modifier::Static)
+            })
+            .collect();
         let start = members.iter().position(|m| m.same(wanted))?;
         let links = self.family_links(&index, &members)?;
         self.family_component(&index, &members, &links, start)
@@ -682,7 +691,9 @@ impl Checker<'_, '_, '_> {
     ) -> Option<Vec<usize>> {
         let mut out = Vec::new();
         for owner in index.keys() {
-            if self.implementation_interface(owner) { continue; }
+            if self.implementation_interface(owner) {
+                continue;
+            }
             let chain = self.implementation_class_chain((owner.clone(), owner_args(owner)))?;
             for (i, introduced) in chain.iter().enumerate() {
                 let slots = self.introduced_interfaces(introduced, &member.owner)?;
@@ -741,7 +752,10 @@ impl Checker<'_, '_, '_> {
         for (key, _) in self.own.all() {
             if !index.contains_key(key)
                 && self.own.declaration(&key.name, key.arity).is_some()
-                && self.lineage_of(&key.name, &owner_args(key)).iter().any(|(base, _)| owners.contains(base))
+                && self
+                    .lineage_of(&key.name, &owner_args(key))
+                    .iter()
+                    .any(|(base, _)| owners.contains(base))
             {
                 return None;
             }

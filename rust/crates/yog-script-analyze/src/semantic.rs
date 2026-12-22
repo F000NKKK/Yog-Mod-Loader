@@ -11,8 +11,8 @@ mod recovery;
 mod type_definition;
 pub(crate) use type_definition::TypeDefinitionMark;
 pub use type_definition::{
-    HierarchyNode, TypeDefinition, TypeHierarchy, method_family_source_safe, method_rename_family, type_definition, type_hierarchy,
-    type_implementations,
+    HierarchyNode, TypeDefinition, TypeHierarchy, method_family_source_safe, method_rename_family,
+    type_definition, type_hierarchy, type_implementations,
 };
 
 /// A symbol category determined by the source resolver or type checker.

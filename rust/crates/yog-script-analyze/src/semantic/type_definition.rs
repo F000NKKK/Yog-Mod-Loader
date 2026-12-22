@@ -100,7 +100,11 @@ pub fn method_rename_family(
     env: Env<'_>,
 ) -> Option<Vec<TypeDefinition>> {
     let checked = crate::check_source_for(
-        name, text, env, true, Some(crate::Navigation::MethodFamily(offset)),
+        name,
+        text,
+        env,
+        true,
+        Some(crate::Navigation::MethodFamily(offset)),
     );
     if checked.problems.iter().any(yog_data::Diagnostic::is_error) {
         return None;
@@ -126,11 +130,15 @@ fn family_tokens_safe(tokens: &[crate::token::Token]) -> bool {
     use crate::token::{Punct, StrPart, Tok};
     !tokens.iter().any(|token| match &token.tok {
         Tok::Keyword(word) => **word == crate::words::r#macro::WORD,
-        Tok::Str(parts) => parts.iter().any(|part| matches!(part, StrPart::Expr { tokens, .. } if !family_tokens_safe(tokens))),
+        Tok::Str(parts) => parts.iter().any(
+            |part| matches!(part, StrPart::Expr { tokens, .. } if !family_tokens_safe(tokens)),
+        ),
         _ => false,
     }) && !tokens.windows(2).any(|pair| {
-        (matches!(pair[0].tok, Tok::Ident(_) | Tok::Keyword(_)) && matches!(pair[1].tok, Tok::Punct(Punct::Bang)))
-        || (matches!(pair[0].tok, Tok::Punct(Punct::LBracket)) && matches!(pair[1].tok, Tok::Ident(_)))
+        (matches!(pair[0].tok, Tok::Ident(_) | Tok::Keyword(_))
+            && matches!(pair[1].tok, Tok::Punct(Punct::Bang)))
+            || (matches!(pair[0].tok, Tok::Punct(Punct::LBracket))
+                && matches!(pair[1].tok, Tok::Ident(_)))
     })
 }
 

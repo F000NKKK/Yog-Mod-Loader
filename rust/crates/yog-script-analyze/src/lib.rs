@@ -79,8 +79,8 @@ pub use outline::{OutlineKind, OutlineSymbol, document_outline, hierarchy_outlin
 mod semantic;
 pub use semantic::{
     HierarchyNode, ProjectDefinition, SemanticKind, SemanticToken, TypeDefinition, TypeHierarchy,
-    check_with_semantics, method_family_source_safe, method_rename_family, method_signature, semantic_tokens, type_definition, type_hierarchy,
-    type_implementations,
+    check_with_semantics, method_family_source_safe, method_rename_family, method_signature,
+    semantic_tokens, type_definition, type_hierarchy, type_implementations,
 };
 
 use std::path::Path;
