@@ -2,7 +2,7 @@
 
 use crate::{
     Env,
-    ast::{Decl, DeclKind, Modifier, Name},
+    ast::{Block, Decl, DeclKind, MethodBody, Modifier, Name, Stmt},
     macros::Symbols,
     semantic::{method_signature, written_name},
     token::Span,
@@ -98,6 +98,54 @@ fn declarations(source: &str, decls: &[Decl], member: bool, end: u32) -> Vec<Out
 }
 
 fn declaration(source: &str, decl: &Decl, member: bool) -> Option<OutlineSymbol> {
+    let mut symbol = declaration_symbol(source, decl, member)?;
+    match &decl.kind {
+        DeclKind::Method(method) => append_body(source, method.body.as_ref(), &mut symbol.children),
+        DeclKind::Operator(operator) => {
+            append_body(source, operator.method.body.as_ref(), &mut symbol.children);
+        }
+        DeclKind::Ctor(ctor) => append_block(source, &ctor.body, &mut symbol.children),
+        DeclKind::Test { body, .. } | DeclKind::System { body, .. } => {
+            append_block(source, body, &mut symbol.children);
+        }
+        DeclKind::Property { accessors, .. } => {
+            for accessor in accessors {
+                append_body(source, accessor.body.as_ref(), &mut symbol.children);
+            }
+        }
+        DeclKind::Indexer(indexer) => {
+            for accessor in &indexer.accessors {
+                append_body(source, accessor.body.as_ref(), &mut symbol.children);
+            }
+        }
+        _ => {}
+    }
+    Some(symbol)
+}
+
+fn append_body(source: &str, body: Option<&MethodBody>, children: &mut Vec<OutlineSymbol>) {
+    if let Some(MethodBody::Block(block)) = body {
+        append_block(source, block, children);
+    }
+}
+
+fn append_block(source: &str, block: &Block, children: &mut Vec<OutlineSymbol>) {
+    for statement in &block.stmts {
+        append_locals(source, statement, children);
+    }
+}
+
+fn append_locals(source: &str, statement: &Stmt, children: &mut Vec<OutlineSymbol>) {
+    if let Stmt::Function(decl) = statement {
+        children.extend(declaration(source, decl, false));
+    } else {
+        for nested in statement.inner() {
+            append_locals(source, nested, children);
+        }
+    }
+}
+
+fn declaration_symbol(source: &str, decl: &Decl, member: bool) -> Option<OutlineSymbol> {
     let span = decl.span;
     let (name, kind, body) = match &decl.kind {
         DeclKind::Namespace {
@@ -357,6 +405,24 @@ mod tests {
         assert_eq!(children[1].children[0].name, "Go");
         assert_eq!(text_at(source, children[2].selection), "\"works 💡\"");
         assert_eq!(text_at(source, children[3].children[0].selection), "this");
+    }
+
+    #[test]
+    fn constructor_and_accessors_own_their_authored_local_functions() {
+        let source = concat!(
+            "class Reader {\n",
+            "    Reader() { void WarmUp() {} WarmUp(); }\n",
+            "    i32 Size { get { i32 Measure() => 3; return Measure(); } }\n",
+            "}\n",
+        );
+        let outline = document_outline("demo.ys", source);
+        let members = &outline[0].children;
+        for (member, name) in members.iter().zip(["WarmUp", "Measure"]) {
+            let local = &member.children[0];
+            assert_eq!(local.kind, OutlineKind::Function);
+            assert_eq!(text_at(source, local.selection), name);
+        }
+        assert_eq!(members.len(), 2);
     }
 
     #[test]

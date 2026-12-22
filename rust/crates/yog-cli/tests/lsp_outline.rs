@@ -8,7 +8,20 @@ use std::{
 use serde_json::{Value, json};
 use substrate_framing::{read_frame, write_frame};
 
-const SOURCE: &str = "namespace Example;\n/// Square.\nmacro Square { ($x:expr) => { $x * $x }; }\nenum Mode { Idle, Busy }\nclass Reader {\n    const i32 Limit = 42;\n    static i32 Read(i32 value) => Square!(value);\n}\ni32 Use() => Reader.Read(3);";
+const SOURCE: &str = concat!(
+    "namespace Example;\n/// Square.\nmacro Square { ($x:expr) => { $x * $x }; }\nenum Mode { Idle, Busy }\nclass Reader {\n    const i32 Limit = 42;\n    static i32 Read(i32 value) => Square!(value);\n}\ni32 Use() => Reader.Read(3);",
+    "\ni32 Outer(i32 value) {\n",
+    "    if (value > 0) {\n",
+    "        i32 Twice(i32 item) {\n",
+    "            i32 Add() => item + item;\n",
+    "            return Add();\n",
+    "        }\n",
+    "        return Twice(value);\n",
+    "    }\n",
+    "    return value;\n",
+    "}\n",
+    "i32 Twice(i32 value) => value * 2;\n",
+);
 
 #[test]
 fn stdio_outline_uses_nested_authored_symbols_and_refreshes() {
@@ -22,7 +35,7 @@ fn stdio_outline_uses_nested_authored_symbols_and_refreshes() {
             .iter()
             .map(|s| s["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["Square", "Mode", "Reader", "Use"]
+        ["Square", "Mode", "Reader", "Use", "Outer", "Twice"]
     );
     assert_eq!(
         children[0]["selectionRange"],
@@ -42,15 +55,38 @@ fn stdio_outline_uses_nested_authored_symbols_and_refreshes() {
 }
 
 #[test]
+fn local_functions_belong_to_their_lexically_enclosing_functions() {
+    let (initial, changed) = outlines(true);
+    let outer = &initial[0]["children"][4];
+    let twice = &outer["children"][0];
+    assert_eq!(outer["name"], "Outer");
+    assert_eq!(outer["children"].as_array().unwrap().len(), 1);
+    assert_eq!(twice["name"], "Twice");
+    assert_eq!(twice["kind"], 12);
+    assert_eq!(twice["detail"], "i32 Twice(i32 item)");
+    assert_eq!(
+        twice["selectionRange"],
+        json!({"start":{"line":11,"character":12},"end":{"line":11,"character":17}})
+    );
+    assert_eq!(twice["children"][0]["name"], "Add");
+    assert_eq!(twice["children"][0]["kind"], 12);
+    assert_eq!(initial[0]["children"][5]["name"], "Twice");
+    assert_eq!(changed[0]["children"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn clients_without_hierarchy_receive_flat_symbols() {
     let (initial, _) = outlines(false);
-    let read = initial
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["name"] == "Read")
-        .unwrap();
+    let symbols = initial.as_array().unwrap();
+    let read = symbols.iter().find(|s| s["name"] == "Read").unwrap();
     assert_eq!(read["containerName"], "Reader");
+    for (name, container) in [("Twice", "Outer"), ("Twice", "Example"), ("Add", "Twice")] {
+        assert!(
+            symbols
+                .iter()
+                .any(|entry| { entry["name"] == name && entry["containerName"] == container })
+        );
+    }
     assert!(read["location"]["uri"].is_string());
     assert_eq!(
         read["location"]["range"]["start"],
