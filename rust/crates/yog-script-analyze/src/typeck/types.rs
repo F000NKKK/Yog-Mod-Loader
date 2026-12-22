@@ -18,6 +18,7 @@ pub struct Types {
     inferred_bindings: Option<Vec<(crate::token::Span, String, Type)>>,
     pub(super) parameter_hints: Option<Vec<(crate::token::Span, String)>>,
     symbol_definitions: Option<crate::semantic::SymbolDefinitions>,
+    pub(super) applicable_calls: Option<crate::semantic::SymbolDefinitions>,
     type_definitions: Option<Vec<crate::semantic::TypeDefinitionMark>>,
     pub(crate) implementations: Vec<crate::semantic::TypeDefinition>,
     pub(crate) hierarchy: Option<crate::semantic::TypeHierarchy>,
@@ -127,6 +128,7 @@ impl Types {
             inferred_bindings: enabled.then(Vec::new),
             parameter_hints: enabled.then(Vec::new),
             symbol_definitions: enabled.then(Vec::new),
+            applicable_calls: enabled.then(Vec::new),
             type_definitions: enabled.then(Vec::new),
             attribute_details: enabled.then(Vec::new),
             ..Self::default()
@@ -169,6 +171,13 @@ impl Types {
     ) {
         if let Some(marks) = &mut self.semantic {
             marks.push((span, kind, spelling.to_owned()));
+        }
+    }
+
+    pub(crate) fn applicable_calls(&self) -> &[crate::semantic::SymbolDefinition] { self.applicable_calls.as_deref().unwrap_or_default() }
+    pub(super) fn mark_applicable_call_definition(&mut self, span: crate::token::Span, method: &crate::ast::Name, origin: crate::semantic::SymbolSource) {
+        if let Some(calls) = &mut self.applicable_calls {
+            calls.push((span, method.span, method.text.clone(), origin, crate::SemanticKind::Method));
         }
     }
 

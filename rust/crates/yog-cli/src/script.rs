@@ -3,6 +3,7 @@
 //! and column; errors stop the build.
 
 pub mod jvm;
+pub(crate) mod call_hierarchy;
 mod references;
 mod rename;
 mod targets;

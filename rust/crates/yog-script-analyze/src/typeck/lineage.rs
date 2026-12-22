@@ -79,7 +79,9 @@ impl Checker<'_, '_, '_> {
         let kept = std::mem::take(&mut self.report.out);
         let hints = self.types.parameter_hints.take();
         let implementations = self.types.method_implementation_marks.take();
+        let calls = self.types.applicable_calls.take();
         let out = f(self);
+        self.types.applicable_calls = calls;
         self.types.parameter_hints = hints;
         self.types.method_implementation_marks = implementations;
         self.report.out = kept;

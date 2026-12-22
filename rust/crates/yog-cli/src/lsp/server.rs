@@ -37,6 +37,7 @@ struct Session {
     code_lens_refresh: bool,
     refresh_id: u64,
     type_hierarchy: super::type_hierarchy::State,
+    call_hierarchy: super::call_hierarchy::Registry,
 }
 
 impl Session {
@@ -177,6 +178,7 @@ impl Session {
                 "typeDefinitionProvider": true,
                 "implementationProvider": true,
                 "typeHierarchyProvider": true,
+                "callHierarchyProvider": true,
                 "codeActionProvider": { "codeActionKinds": ["quickfix"] },
                 "foldingRangeProvider": true,
                 "documentFormattingProvider": true,
@@ -261,6 +263,15 @@ impl Session {
                 Ok(json!(self.documents.get(&uri).and_then(|doc| {
                     document::type_implementations(&uri, &doc.text, request.position, &opened)
                 })))
+            }
+            "textDocument/prepareCallHierarchy" => {
+                let request = decode::<TextDocumentPositionParams>(params)?;
+                let uri = request.text_document.uri;
+                Ok(json!(self.documents.get(&uri).and_then(|doc| self.call_hierarchy.prepare(&uri, &doc.text, request.position, &opened))))
+            }
+            "callHierarchy/incomingCalls" | "callHierarchy/outgoingCalls" => {
+                let request = decode::<super::call_hierarchy::RelationsParams>(params)?;
+                Ok(json!(self.call_hierarchy.relations(request, method == "callHierarchy/incomingCalls", &opened)))
             }
             "textDocument/prepareTypeHierarchy" => {
                 let request = decode::<TextDocumentPositionParams>(params)?;

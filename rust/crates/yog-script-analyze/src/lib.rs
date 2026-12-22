@@ -48,6 +48,9 @@ pub use completion::{
 mod signature;
 pub use signature::{CallSignature, SignatureHelp, signature_help};
 
+mod call_hierarchy;
+pub use call_hierarchy::{CallDocument, CallSite, CallTarget, Callable, checked_calls};
+
 mod folding;
 pub use folding::folding_ranges;
 
