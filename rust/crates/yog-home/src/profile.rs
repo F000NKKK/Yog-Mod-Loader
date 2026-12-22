@@ -1,11 +1,11 @@
 //! Runtime view of the Installer's per-product version selections.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::components::Components;
+use crate::components::{Components, Installed};
 
 /// Product identity inherited by CLI processes launched from an installed product.
 pub const PRODUCT_ENV: &str = "YOG_PRODUCT_ID";
@@ -16,6 +16,15 @@ pub const FILE: &str = "component-ownership.toml";
 struct Receipt {
     #[serde(default)]
     selections: BTreeMap<String, Selection>,
+    #[serde(default)]
+    external: BTreeMap<String, Vec<ExternalBinding>>,
+}
+
+#[derive(Deserialize)]
+struct ExternalBinding {
+    id: String,
+    version: String,
+    path: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -28,6 +37,7 @@ struct Selection {
 #[derive(Default)]
 pub struct Profile {
     versions: BTreeMap<String, BTreeSet<String>>,
+    external: Vec<ExternalBinding>,
 }
 
 impl Profile {
@@ -44,7 +54,8 @@ impl Profile {
             .remove(product)
             .map(|selection| selection.versions)
             .unwrap_or_default();
-        Ok(Self { versions })
+        let external = receipt.external.remove(product).unwrap_or_default();
+        Ok(Self { versions, external })
     }
 
     /// Exact selected versions, if this component has explicit pins.
@@ -59,6 +70,34 @@ impl Profile {
             self.pins(&component.id)
                 .is_none_or(|versions| versions.contains(&component.version))
         });
+        // External bindings are runtime-only; do not turn system tools into
+        // managed receipts or allow a stale binding to override an installation.
+        for binding in &self.external {
+            if !binding.path.is_absolute()
+                || !binding.path.exists()
+                || !self
+                    .pins(&binding.id)
+                    .is_some_and(|pins| pins.contains(&binding.version))
+            {
+                continue;
+            }
+            components.installed.retain(|component| {
+                component.id != binding.id
+                    || component.version != binding.version
+                    || component.path.exists()
+            });
+            if !components
+                .installed
+                .iter()
+                .any(|c| c.id == binding.id && c.version == binding.version)
+            {
+                components.installed.push(Installed {
+                    id: binding.id.clone(),
+                    version: binding.version.clone(),
+                    path: binding.path.clone(),
+                });
+            }
+        }
         components
     }
 }
@@ -67,6 +106,45 @@ impl Profile {
 mod tests {
     use super::*;
     use crate::{Home, components::Installed};
+
+    #[test]
+    fn external_paths_are_product_scoped_and_never_owned() {
+        let root = std::env::temp_dir().join(format!("yog-home-external-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let executable = root.join("system-tool");
+        std::fs::write(&executable, "tool").unwrap();
+        let home = Home::at(root.clone());
+        let inventory = Components::default();
+        inventory.write(&home.components_file()).unwrap();
+        std::fs::write(root.join(FILE), format!(
+            "[selections.stable.versions]\n'fixture.tool' = ['1.0.0']\n[[external.stable]]\nid = 'fixture.tool'\nversion = '1.0.0'\npath = {:?}\n",
+            executable.to_string_lossy()
+        )).unwrap();
+        assert_eq!(
+            home.components_for_product("stable")
+                .unwrap()
+                .newest("fixture.tool")
+                .unwrap()
+                .path,
+            executable
+        );
+        assert!(
+            home.components_for_product("nightly")
+                .unwrap()
+                .newest("fixture.tool")
+                .is_none()
+        );
+        assert_eq!(home.components().unwrap(), inventory);
+        std::fs::remove_file(executable).unwrap();
+        assert!(
+            home.components_for_product("stable")
+                .unwrap()
+                .newest("fixture.tool")
+                .is_none()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn product_profiles_resolve_independently_without_changing_inventory() {

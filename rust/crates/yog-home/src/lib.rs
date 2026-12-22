@@ -143,12 +143,17 @@ impl Home {
         Ok(profile.restrict(self.components()?))
     }
 
+    /// The active product's explicit version pins and external tool bindings.
+    pub fn active_profile(&self) -> Result<profile::Profile, String> {
+        match std::env::var(profile::PRODUCT_ENV) {
+            Ok(product) if !product.is_empty() => self.profile(&product),
+            _ => Ok(profile::Profile::default()),
+        }
+    }
+
     /// The component view for CLI processes inherited from their host product.
     pub fn active_components(&self) -> Result<components::Components, String> {
-        match std::env::var(profile::PRODUCT_ENV) {
-            Ok(product) if !product.is_empty() => self.components_for_product(&product),
-            _ => self.components(),
-        }
+        Ok(self.active_profile()?.restrict(self.components()?))
     }
 
     /// `path` from a file in the home: `~/` is the user's home, a relative path is the home's.
