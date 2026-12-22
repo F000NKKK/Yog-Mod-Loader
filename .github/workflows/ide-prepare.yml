@@ -1,0 +1,60 @@
+name: IDE preparation protocol
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "rust/crates/yog-cli/**"
+      - "rust/crates/yog-ids/**"
+      - "rust/crates/yog-codegen*/**"
+      - "rust/Cargo.toml"
+      - "rust/Cargo.lock"
+      - "rust-toolchain.toml"
+      - "scripts/test-ide-prepare.py"
+      - ".github/workflows/ide-prepare.yml"
+  pull_request:
+    branches: [master]
+    paths:
+      - "rust/crates/yog-cli/**"
+      - "rust/crates/yog-ids/**"
+      - "rust/crates/yog-codegen*/**"
+      - "rust/Cargo.toml"
+      - "rust/Cargo.lock"
+      - "rust-toolchain.toml"
+      - "scripts/test-ide-prepare.py"
+      - ".github/workflows/ide-prepare.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  editor-graph:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal
+          echo "YOG_TEST_RUST=$channel" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Offline preparation integration tests
+        working-directory: rust
+        run: cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test ide_prepare
+      - name: Build exact CLI binary
+        working-directory: rust
+        run: cargo +"$YOG_TEST_RUST" build --locked -p yog-cli --bin yog
+      - name: Check CLI contract through the editor entry point
+        run: python3 scripts/test-ide-prepare.py rust/target/debug/yog "$YOG_TEST_RUST"
