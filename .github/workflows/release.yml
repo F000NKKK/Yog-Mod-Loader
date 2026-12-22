@@ -196,6 +196,8 @@ jobs:
           [ "${#jars[@]}" -eq 11 ]
           [ -s out/yog-runtime-symbols.zip ]
           ls out
-          gh release create "$tag" "${jars[@]}" out/yog-runtime-symbols.zip \
+          test -s installer/catalog.toml
+          cp installer/catalog.toml out/installer-catalog.toml
+          gh release create "$tag" "${jars[@]}" out/yog-runtime-symbols.zip out/installer-catalog.toml \
             --verify-tag \
             --title "Yog $version" "${notes[@]}" "${pre[@]}"
