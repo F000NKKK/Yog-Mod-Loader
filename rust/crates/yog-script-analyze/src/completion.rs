@@ -97,30 +97,45 @@ impl CompletionName {
         if parsed.problems.iter().any(|problem| problem.is_error()) {
             return None;
         }
-        let [decl] = parsed.file.decls.as_slice() else { return None; };
-        let crate::ast::DeclKind::Method(method) = &decl.kind else { return None; };
+        let [decl] = parsed.file.decls.as_slice() else {
+            return None;
+        };
+        let crate::ast::DeclKind::Method(method) = &decl.kind else {
+            return None;
+        };
         let spelling = self.spelling.strip_prefix('@').unwrap_or(&self.spelling);
-        if method.name.text != spelling || method.explicit.is_some()
-            || !method.generics.is_empty() || !method.constraints.is_empty()
-            || method.requires.is_some() || method.body.is_some()
+        if method.name.text != spelling
+            || method.explicit.is_some()
+            || !method.generics.is_empty()
+            || !method.constraints.is_empty()
+            || method.requires.is_some()
+            || method.body.is_some()
         {
             return None;
         }
         let mut seen = HashSet::new();
-        method.params.iter().map(|param| {
-            if param.extension || param.params || param.pass.is_some()
-                || param.lifetime.is_some() || param.default.is_some()
-            {
-                return None;
-            }
-            let written = text.get(param.name.span.start as usize..param.name.span.end as usize)?;
-            if crate::rename_identifier(written).as_deref() != Some(param.name.text.as_str())
-                || !seen.insert(param.name.text.as_str())
-            {
-                return None;
-            }
-            Some(written.to_owned())
-        }).collect()
+        method
+            .params
+            .iter()
+            .map(|param| {
+                if param.extension
+                    || param.params
+                    || param.pass.is_some()
+                    || param.lifetime.is_some()
+                    || param.default.is_some()
+                {
+                    return None;
+                }
+                let written =
+                    text.get(param.name.span.start as usize..param.name.span.end as usize)?;
+                if crate::rename_identifier(written).as_deref() != Some(param.name.text.as_str())
+                    || !seen.insert(param.name.text.as_str())
+                {
+                    return None;
+                }
+                Some(written.to_owned())
+            })
+            .collect()
     }
 }
 

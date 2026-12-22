@@ -45,7 +45,10 @@ pub fn complete_imports(
         return Vec::new();
     }
     let (problems, _) = check_with_semantics(name, text, env);
-    if !problems.iter().any(|problem| matches_unknown_type(problem, text, range)) {
+    if !problems
+        .iter()
+        .any(|problem| matches_unknown_type(problem, text, range))
+    {
         return Vec::new();
     }
     let mut names = BTreeMap::new();
@@ -54,25 +57,51 @@ pub fn complete_imports(
     }
     // Each admitted row requires two full compiler checks. Bound the work
     // for a single interactive request, with deterministic prefix ordering.
-    names.into_iter().take(16).filter_map(|(spelling, kind)| {
-        let completed = format!("{}{}{}", &text[..range.start as usize], spelling, &text[range.end as usize..]);
-        let _: u32 = completed.len().try_into().ok()?;
-        let full = Span::new(range.start as usize, range.start as usize + spelling.len());
-        let fix = missing_import(name, &completed, full, env, siblings)?;
-        Some(ImportCompletion {range, spelling, kind, fix})
-    }).collect()
+    names
+        .into_iter()
+        .take(16)
+        .filter_map(|(spelling, kind)| {
+            let completed = format!(
+                "{}{}{}",
+                &text[..range.start as usize],
+                spelling,
+                &text[range.end as usize..]
+            );
+            let _: u32 = completed.len().try_into().ok()?;
+            let full = Span::new(range.start as usize, range.start as usize + spelling.len());
+            let fix = missing_import(name, &completed, full, env, siblings)?;
+            Some(ImportCompletion {
+                range,
+                spelling,
+                kind,
+                fix,
+            })
+        })
+        .collect()
 }
 
-fn import_names(text: &str, decls: &[Decl], prefix: &str, names: &mut BTreeMap<String, SemanticKind>) {
+fn import_names(
+    text: &str,
+    decls: &[Decl],
+    prefix: &str,
+    names: &mut BTreeMap<String, SemanticKind>,
+) {
     for decl in decls {
-        if let DeclKind::Namespace { body: Some(body), .. } = &decl.kind {
+        if let DeclKind::Namespace {
+            body: Some(body), ..
+        } = &decl.kind
+        {
             import_names(text, body, prefix, names);
         } else if let Some(name) = candidate_name(decl)
             && name.text.starts_with(prefix)
             && !crate::spelling::is_keyword(&name.text)
             && authored_name(text, name) == Some(name.text.as_str())
         {
-            let kind = if matches!(decl.kind, DeclKind::Enum { .. }) { SemanticKind::Enum } else { SemanticKind::Type };
+            let kind = if matches!(decl.kind, DeclKind::Enum { .. }) {
+                SemanticKind::Enum
+            } else {
+                SemanticKind::Type
+            };
             names.insert(name.text.clone(), kind);
         }
     }
