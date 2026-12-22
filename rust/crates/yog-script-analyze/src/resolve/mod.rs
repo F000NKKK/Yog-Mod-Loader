@@ -90,7 +90,7 @@ fn resolve_in<'r, 's>(
         scopes: vec![Scope::default()],
         symbols: Symbols {
             written_types: collect_semantics.then(Default::default),
-            local_function_docs: collect_semantics.then(Vec::new),
+            local_function_docs: (collect_semantics || completion.is_some()).then(Vec::new),
             ..Symbols::default()
         },
         cx: Context::default(),

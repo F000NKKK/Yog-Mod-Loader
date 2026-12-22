@@ -964,3 +964,76 @@ i32 Bad() => missing!(1);
     input.flush().unwrap();
     assert!(process.wait().unwrap().success());
 }
+
+#[test]
+fn local_function_completion_and_signature_use_the_lexical_declaration() {
+    let source = concat!(
+        "i32 Compute(i32 wrong) => wrong;\n",
+        "i32 Outer() {\n",
+        "    Func<i32> action = () => {\n",
+        "        /* 🧪 */ let result = CompTypo;\n",
+        "        /// Inner documentation.\n",
+        "        i32 Compute(i32 left, i32 right) => left + right;\n",
+        "        return Compute(1, 2);\n",
+        "    };\n",
+        "    return action();\n",
+        "}\n",
+    );
+    let uri = file_uri(std::env::temp_dir().join("local-completion.ys")).unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"textDocument":{"completion":{"completionItem":{"labelDetailsSupport":true}}}}}})).unwrap();
+    assert_eq!(reply(&mut output)["id"], 1);
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+    )
+    .unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}})).unwrap();
+    let mut request = |id, method, line, character| {
+        write_frame(&mut input, &json!({"jsonrpc":"2.0","id":id,"method":method,"params":{"textDocument":{"uri":uri},"position":{"line":line,"character":character}}})).unwrap();
+        reply(&mut output)["result"].clone()
+    };
+    let column = source
+        .lines()
+        .nth(3)
+        .unwrap()
+        .split("CompTypo")
+        .next()
+        .unwrap()
+        .encode_utf16()
+        .count();
+    let completion = request(2, "textDocument/completion", 3, column + 4);
+    let options = completion.as_array().unwrap();
+    let candidate = options
+        .iter()
+        .find(|item| item["label"] == "Compute")
+        .unwrap();
+    assert_eq!(candidate["detail"], "i32 Compute(i32 left, i32 right)");
+    assert_eq!(candidate["documentation"]["value"], "Inner documentation.");
+    assert_eq!(candidate["labelDetails"]["detail"], "(i32 left, i32 right)");
+    assert_eq!(
+        candidate["textEdit"]["range"],
+        json!({"start":{"line":3,"character":column},"end":{"line":3,"character":column+8}})
+    );
+    let signature = request(3, "textDocument/signatureHelp", 6, 26);
+    assert_eq!(
+        signature["signatures"][0]["label"],
+        "i32 Compute(i32 left, i32 right)"
+    );
+    assert_eq!(signature["signatures"][0]["activeParameter"], 1);
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":4,"method":"shutdown"}),
+    )
+    .unwrap();
+    assert_eq!(reply(&mut output)["id"], 4);
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"exit"})).unwrap();
+    assert!(process.wait().unwrap().success());
+}

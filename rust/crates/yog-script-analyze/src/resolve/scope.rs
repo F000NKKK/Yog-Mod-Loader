@@ -233,7 +233,7 @@ impl Resolver<'_, '_> {
     /// Collect only lexical bindings, at the exact expression probe. Never
     /// offer a member that would need a type or static-context check here.
     pub(super) fn complete_name(&mut self, name: &str, span: Span) {
-        use crate::completion::{CompletionName, PROBE_NAME};
+        use crate::completion::{CompletionDeclaration, CompletionName, PROBE_NAME};
         let Some(probe) = &mut self.completion else {
             return;
         };
@@ -261,7 +261,22 @@ impl Resolver<'_, '_> {
                 } else {
                     name.clone()
                 };
-                choices.push(CompletionName::new(spelling, kind));
+                let mut choice = CompletionName::new(spelling, kind);
+                if kind == crate::SemanticKind::Method
+                    && let Some(function) =
+                        self.symbols.local_function_docs.as_ref().and_then(|docs| {
+                            docs.iter()
+                                .find(|doc| doc.name.span == self.symbols.defs[id].span)
+                        })
+                {
+                    choice.documentation = crate::semantic::markdown(&function.doc);
+                    choice.declaration = Some(CompletionDeclaration {
+                        source: None,
+                        header: function.signature,
+                        name: function.name.span,
+                    });
+                }
+                choices.push(choice);
             }
         }
         choices.sort_unstable_by(|a, b| a.spelling.cmp(&b.spelling));

@@ -48,6 +48,22 @@ impl CompletionName {
         }
     }
 
+    /// Restore current-file declaration offsets after the editor probe.
+    fn restore_declaration(&mut self, source: &str, replaced: Span, delta: i64) -> Option<()> {
+        if let Some(decl) = self.declaration.filter(|decl| decl.source.is_none()) {
+            let probe_end = u32::try_from(i64::from(replaced.end) + delta).ok()?;
+            self.declaration = original_span(decl.header, replaced, probe_end, delta)
+                .zip(original_span(decl.name, replaced, probe_end, delta))
+                .map(|(header, name)| CompletionDeclaration {
+                    source: None,
+                    header,
+                    name,
+                });
+            self.resolve_detail(source);
+        }
+        Some(())
+    }
+
     /// Resolve an exact header against its designated source.
     pub fn resolve_detail(&mut self, source: &str) {
         let Some(decl) = self.declaration else {
@@ -157,7 +173,7 @@ fn complete_lexical(path: &str, source: &str, offset: usize) -> Option<(Completi
         (crate::versions::newest(), Env::default()),
         &mut report,
     );
-    let (names, labels_only) = crate::resolve::complete(
+    let (mut names, labels_only) = crate::resolve::complete(
         &file,
         &mut report,
         Probe {
@@ -169,6 +185,9 @@ fn complete_lexical(path: &str, source: &str, offset: usize) -> Option<(Completi
             labels_only: false,
         },
     )?;
+    for name in &mut names {
+        name.restore_declaration(source, site.range, text.len() as i64 - source.len() as i64)?;
+    }
     Some((
         Completion {
             range: site.range,
@@ -297,18 +316,8 @@ pub fn complete_members_in(
     };
     names.retain(|name| name.spelling.starts_with(&site.prefix));
     let delta = text.len() as i64 - source.len() as i64;
-    let replacement_end = u32::try_from(i64::from(site.range.end) + delta).ok()?;
     for name in &mut names {
-        if let Some(decl) = name.declaration.filter(|decl| decl.source.is_none()) {
-            name.declaration = original_span(decl.header, site.range, replacement_end, delta)
-                .zip(original_span(decl.name, site.range, replacement_end, delta))
-                .map(|(header, name)| CompletionDeclaration {
-                    source: None,
-                    header,
-                    name,
-                });
-            name.resolve_detail(source);
-        }
+        name.restore_declaration(source, site.range, delta)?;
         if site.verbatim || crate::spelling::is_keyword(&name.spelling) {
             name.spelling.insert(0, '@');
         }

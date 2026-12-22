@@ -341,3 +341,49 @@ fn macro_completion_uses_scope_and_exact_invocation_edit() {
     let at = source.find("dbg").unwrap() + 2;
     assert!(complete_expressions("macro.ys", source, at, Env::default()).is_none());
 }
+
+#[test]
+fn local_function_completion_keeps_authored_forward_signatures_and_shadowing() {
+    let source = r#"
+i32 Compute(i32 wrong) => wrong;
+i32 Outer() {
+    /// Outer docs.
+    i32 Compute(i32 value) => value;
+    Func<i32> action = () => {
+        /* 🧪 */ let result = CompTypo;
+        /// Inner docs.
+        i32 Compute(i32 left, i32 right) => left + right;
+        return Compute(1, 2);
+    };
+    return CompAgain;
+}
+"#;
+    for (marker, detail, doc, suffix) in [
+        (
+            "CompTypo",
+            "i32 Compute(i32 left, i32 right)",
+            "Inner docs.",
+            "(i32 left, i32 right)",
+        ),
+        (
+            "CompAgain",
+            "i32 Compute(i32 value)",
+            "Outer docs.",
+            "(i32 value)",
+        ),
+    ] {
+        let offset = source.find(marker).unwrap() + 4;
+        let result = complete_locals("Local.ys", source, offset).unwrap();
+        assert_eq!(names(&result), [("Compute", SemanticKind::Method)]);
+        let candidate = &result.names[0];
+        assert_eq!(candidate.detail.as_deref(), Some(detail));
+        assert_eq!(candidate.documentation.as_deref(), Some(doc));
+        assert_eq!(candidate.label_suffix.as_deref(), Some(suffix));
+        let span = candidate.declaration.unwrap().header;
+        assert_eq!(&source[span.start as usize..span.end as usize], detail);
+        assert_eq!(
+            &source[result.range.start as usize..result.range.end as usize],
+            marker
+        );
+    }
+}

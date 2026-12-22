@@ -14,8 +14,21 @@ impl Resolver<'_, '_> {
 
     pub(super) fn stmts(&mut self, stmts: &[Stmt]) {
         // A block's local functions are called anywhere in it, before them too.
-        for f in crate::ast::local_functions(stmts) {
-            self.bind(&f.name, DefKind::Method);
+        for stmt in stmts {
+            if let Stmt::Function(declaration) = stmt
+                && let crate::ast::DeclKind::Method(method) = &declaration.kind
+            {
+                self.bind(&method.name, DefKind::Method);
+                if self.completion.is_some()
+                    && let Some(docs) = &mut self.symbols.local_function_docs
+                {
+                    docs.push(LocalFunctionDoc {
+                        name: method.name.clone(),
+                        signature: method.signature,
+                        doc: declaration.doc.clone(),
+                    });
+                }
+            }
         }
         // Its labels are reached from anywhere in it, before them too.
         self.labeled(stmts, |r| {
@@ -27,7 +40,9 @@ impl Resolver<'_, '_> {
 
     fn local_function(&mut self, d: &crate::ast::Decl) {
         if let crate::ast::DeclKind::Method(m) = &d.kind {
-            if let Some(docs) = &mut self.symbols.local_function_docs {
+            if self.completion.is_none()
+                && let Some(docs) = &mut self.symbols.local_function_docs
+            {
                 docs.push(LocalFunctionDoc {
                     name: m.name.clone(),
                     signature: m.signature,
