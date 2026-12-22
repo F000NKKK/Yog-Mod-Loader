@@ -14,7 +14,8 @@ struct Piece {
 }
 
 /// Formats complete whitespace gaps inside the selected UTF-8 byte range.
-/// Declines directives and sources with potentially text-sensitive expansion.
+/// Keeps macro definitions and built-in arguments verbatim. Potential
+/// procedural expansion makes its remaining source opaque.
 #[must_use]
 pub fn format_source(
     name: &str,
@@ -29,13 +30,14 @@ pub fn format_source(
         return None;
     }
     let tokens = checked_lex(name, source)?;
+    let protected = protected_ranges(source.len(), &tokens)?;
     let pieces = source_pieces(source, &tokens)?;
     let indent = if insert_spaces {
         " ".repeat(tab_size)
     } else {
         "\t".to_owned()
     };
-    let formatted = render(source, &pieces, &indent, range)?;
+    let formatted = render(source, &pieces, &indent, range, &protected)?;
     let after = checked_lex(name, &formatted)?;
     unchanged_tokens(source, &tokens, &formatted, &after).then_some(formatted)
 }
@@ -50,22 +52,6 @@ fn checked_lex(name: &str, source: &str) -> Option<Vec<Token>> {
         return None;
     }
     tokens.pop();
-    // Attributes and macro expansion can observe authored source text.
-    // Until the project supplies a precise expansion catalog, refuse to
-    // rewrite those files rather than change the generated code.
-    if tokens.iter().any(
-        |token| matches!(&token.tok, Tok::Keyword(word) if **word == crate::words::r#macro::WORD),
-    ) || tokens.windows(2).any(|pair| {
-        matches!(pair[0].tok, Tok::Punct(Punct::LBracket)) && matches!(pair[1].tok, Tok::Ident(_))
-    }) || tokens.windows(3).any(|part| {
-        matches!(part[0].tok, Tok::Ident(_))
-            && matches!(part[1].tok, Tok::Punct(Punct::Bang))
-            && punct(&part[2]).and_then(closer).is_some()
-            && part[0].span.end == part[1].span.start
-            && part[1].span.end == part[2].span.start
-    }) {
-        return None;
-    }
     Some(tokens)
 }
 
@@ -87,6 +73,104 @@ fn closer(p: Punct) -> Option<Punct> {
 
 fn is_closer(p: Punct) -> bool {
     matches!(p, Punct::RBrace | Punct::RParen | Punct::RBracket)
+}
+
+
+/// Match the compiler's take_macros declaration shape, not spelling guesses.
+fn local_declaration(tokens: &[Token]) -> bool {
+    let [keyword, name, body] = tokens else {
+        return false;
+    };
+    matches!(&keyword.tok, Tok::Keyword(word) if **word == crate::words::r#macro::WORD)
+        && matches!(name.tok, Tok::Ident(_))
+        && punct(body) == Some(Punct::LBrace)
+}
+
+/// The open groups' closing token indices. Reject mismatched delimiters.
+fn group_ends(tokens: &[Token]) -> Option<Vec<Option<usize>>> {
+    let mut ends = vec![None; tokens.len()];
+    let mut stack = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        let Some(p) = punct(token) else { continue };
+        if let Some(close) = closer(p) {
+            stack.push((i, close));
+        } else if is_closer(p) {
+            let (open, expected) = stack.pop()?;
+            if expected != p {
+                return None;
+            }
+            ends[open] = Some(i);
+        }
+    }
+    stack.is_empty().then_some(ends)
+}
+
+fn joined_macro(tokens: &[Token], i: usize) -> Option<(&str, usize)> {
+    let [name, bang, open] = tokens.get(i..i + 3)? else {
+        return None;
+    };
+    let Tok::Ident(text) = &name.tok else {
+        return None;
+    };
+    (punct(bang) == Some(Punct::Bang)
+        && punct(open).and_then(closer).is_some()
+        && name.span.end == bang.span.start
+        && bang.span.end == open.span.start)
+        .then_some((text.as_str(), i + 2))
+}
+
+fn add_protected(ranges: &mut Vec<Range<usize>>, span: Range<usize>) {
+    if let Some(last) = ranges.last_mut().filter(|last| last.end >= span.start) {
+        last.end = last.end.max(span.end);
+    } else {
+        ranges.push(span);
+    }
+}
+
+fn possible_attribute(tokens: &[Token], i: usize, local: bool) -> bool {
+    punct(&tokens[i]) == Some(Punct::LBracket)
+        && (local
+            || tokens.get(i + 1).is_some_and(|next| matches!(next.tok, Tok::Ident(_))))
+}
+
+/// The compiler strips local macro definitions before expansion. An invocation
+/// can still transcribe arbitrary tokens, including attributes of following
+/// declarations. The project macro library may also observe raw input text.
+/// Without running user macros, only built-ins are known here. Protect a
+/// complete uncertain suffix rather than guessing its eventual expansion.
+fn protected_ranges(source_len: usize, tokens: &[Token]) -> Option<Vec<Range<usize>>> {
+    let ends = group_ends(tokens)?;
+    let local = tokens.windows(3).any(local_declaration);
+    let mut ranges = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let from = tokens[i].span.start as usize;
+        if tokens.get(i..i + 3).is_some_and(local_declaration) {
+            let last = ends[i + 2]?;
+            add_protected(&mut ranges, from..tokens[last].span.end as usize);
+            i = last + 1;
+            continue;
+        }
+        if possible_attribute(tokens, i, local) {
+            add_protected(&mut ranges, from..source_len);
+            break;
+        }
+        if let Some((name, open)) = joined_macro(tokens, i) {
+            if local
+                || punct(&tokens[open]) != Some(Punct::LParen)
+                || crate::macros::builtin::named(name).is_none()
+            {
+                add_protected(&mut ranges, from..source_len);
+                break;
+            }
+            let last = ends[open]?;
+            add_protected(&mut ranges, from..tokens[last].span.end as usize);
+            // Inspect the built-in's inner tokens too: a nested procedural
+            // invocation/attribute may expand before the built-in is parsed.
+        }
+        i += 1;
+    }
+    Some(ranges)
 }
 
 fn source_pieces(source: &str, tokens: &[Token]) -> Option<Vec<Piece>> {
@@ -170,7 +254,31 @@ fn contains(range: &Range<usize>, from: usize, to: usize) -> bool {
     range.start < range.end && range.start <= from && to <= range.end
 }
 
-fn render(source: &str, pieces: &[Piece], indent: &str, range: Range<usize>) -> Option<String> {
+/// Consume completed protected ranges once. A zero-width gap inside an
+/// opaque range is protected too; boundary gaps may still be formatted.
+fn editable_gap(
+    range: &Range<usize>,
+    protected: &mut &[Range<usize>],
+    from: usize,
+    to: usize,
+) -> bool {
+    while let Some((head, rest)) = (*protected).split_first() {
+        if head.end > from {
+            break;
+        }
+        *protected = rest;
+    }
+    contains(range, from, to)
+        && !protected.first().is_some_and(|span| span.start < to && from < span.end)
+}
+
+fn render(
+    source: &str,
+    pieces: &[Piece],
+    indent: &str,
+    range: Range<usize>,
+    mut protected: &[Range<usize>],
+) -> Option<String> {
     let newline = if source.contains("\r\n") {
         "\r\n"
     } else {
@@ -188,7 +296,7 @@ fn render(source: &str, pieces: &[Piece], indent: &str, range: Range<usize>) -> 
             return None;
         }
         let gap = &source[end..piece.from];
-        if contains(&range, end, piece.from) {
+        if editable_gap(&range, &mut protected, end, piece.from) {
             let style = gap_style(source, previous, piece, gap, &stack);
             write_gap(&mut out, style, gap, newline, indent, stack.len());
         } else {
@@ -205,7 +313,7 @@ fn render(source: &str, pieces: &[Piece], indent: &str, range: Range<usize>) -> 
         return None;
     }
     let rest = &source[end..];
-    if contains(&range, end, source.len()) {
+    if editable_gap(&range, &mut protected, end, source.len()) {
         write_gap(&mut out, Gap::Existing, rest, newline, indent, 0);
     } else {
         out.push_str(rest);
@@ -431,10 +539,52 @@ mod tests {
             "mod Demo {",
             "let x=\"unclosed;",
             "#if MC >= 1.21\n#endif",
-            "[Custom] class X {}",
-            "void F() { External!(1); }",
+            "let s=\"\"\"\n#if X\n#endif\n\"\"\";",
         ] {
             assert!(format_source("probe.ys", unsupported, 4, true, None).is_none());
+        }
+    }
+
+    #[test]
+    fn builtin_call_and_unused_macro_definition_are_opaque() {
+        let macro_text = "macro Hold { ($x:expr)=> { $x }; }\nmod Demo {i32 X=0;}\n";
+        let macro_expected = "macro Hold { ($x:expr)=> { $x }; }\nmod Demo {\n    i32 X = 0;\n}\n";
+        let call_text = "void F(){let x=dbg!( 1 + 2 );i32 X=2;}\n";
+        let call_expected = "void F() {\n    let x = dbg!( 1 + 2 );\n    i32 X = 2;\n}\n";
+        for (input, expected) in [(macro_text, macro_expected), (call_text, call_expected)] {
+            let output = format_source("probe.ys", input, 4, true, None).unwrap();
+            assert_eq!(output, expected);
+            assert_eq!(format_source("probe.ys", &output, 4, true, None).as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn local_shadowed_builtin_and_external_suffix_remain_exact() {
+        for (input, opaque) in [
+            ("void F(){i32 X=1;External!( 1,  2 );i32 Z=3;}\n", "External!( 1,  2 );i32 Z=3;}\n"),
+            ("macro dbg { ($x:expr)=> { $x }; }\nvoid F(){i32 X=1;dbg!( 1 );i32 Z=3;}\n", "dbg!( 1 );i32 Z=3;}\n"),
+            ("void F(){i32 X=1;dbg!( External!(  1 ) );i32 Z=3;}\n", "dbg!( External!(  1 ) );i32 Z=3;}\n"),
+        ] {
+            let output = format_source("probe.ys", input, 4, true, None).unwrap();
+            assert!(output.contains("void F() {\n    i32 X = 1;\n    "));
+            assert!(output.ends_with(opaque));
+            assert_eq!(format_source("probe.ys", &output, 4, true, None).as_deref(), Some(output.as_str()));
+            let from = input.rfind("i32 Z").unwrap();
+            assert_eq!(format_source("probe.ys", input, 4, true, Some(from..input.len())).as_deref(), Some(input));
+        }
+    }
+
+    #[test]
+    fn attributed_suffix_including_removed_macro_is_exact() {
+        for opaque in [
+            "[Custom( 1 )] class X {i32 Y=2;}\n",
+            "[Custom] macro M { ($x:expr)=> { $x }; } class X {i32 Y=2;}\n",
+        ] {
+            let input = format!("mod Demo {{i32 X=0;}}\n{opaque}");
+            let expected = format!("mod Demo {{\n    i32 X = 0;\n}}\n{opaque}");
+            let output = format_source("probe.ys", &input, 4, true, None).unwrap();
+            assert_eq!(output, expected);
+            assert_eq!(format_source("probe.ys", &output, 4, true, None).as_deref(), Some(expected.as_str()));
         }
     }
 }
