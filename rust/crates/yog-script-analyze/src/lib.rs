@@ -55,7 +55,9 @@ mod folding;
 pub use folding::folding_ranges;
 
 mod format;
-pub use format::{format_source, formatting_brace_range};
+pub use format::{
+    format_source, format_source_with_attributes, formatting_brace_range, has_procedural_markers,
+};
 
 mod inlay;
 pub use inlay::{
@@ -70,6 +72,8 @@ pub use interface_fix::{
 mod pull_member;
 mod pull_property;
 pub use pull_member::pull_member_up;
+mod organize_imports;
+pub use organize_imports::unused_usings;
 mod quickfix;
 pub use quickfix::{ImportCompletion, ImportFix, complete_imports, missing_import};
 

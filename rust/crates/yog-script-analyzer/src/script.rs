@@ -126,6 +126,33 @@ impl ScriptProject {
         value.get_or_init(check).clone()
     }
 
+    /// The JVM mod builder has no external procedural macro library. Only
+    /// consider actual resolver-proven ordinary attribute spans, and remain
+    /// conservative if this source set declares a procedural macro marker.
+    #[cfg(feature = "lsp")]
+    pub(crate) fn formatting_attributes(
+        &self,
+        path: &str,
+        relative: &str,
+        text: &str,
+    ) -> Vec<yog_script_analyze::token::Span> {
+        if self
+            .decls
+            .iter()
+            .any(|(_, decls)| yog_script_analyze::has_procedural_markers(decls))
+        {
+            return Vec::new();
+        }
+        self.editor_analysis(path, relative, text)
+            .tokens
+            .into_iter()
+            .filter(|token| {
+                token.kind == yog_script_analyze::SemanticKind::Decorator && !token.is_declaration
+            })
+            .map(|token| token.span)
+            .collect()
+    }
+
     /// The project of the mod at `root`.
     pub fn read(root: &Path) -> Self {
         Self::from_sources(root, &jvm::sources(root).unwrap_or_default())

@@ -205,7 +205,7 @@ impl Session {
                 "implementationProvider": true,
                 "typeHierarchyProvider": true,
                 "callHierarchyProvider": true,
-                "codeActionProvider": { "codeActionKinds": ["quickfix", "refactor.extract", "refactor.inline", "refactor.extract.function", "refactor.extract.interface", "refactor.extract.interfaceFile", "refactor.extract.moveType", "refactor.rewrite.pullMemberUp"] },
+                "codeActionProvider": { "codeActionKinds": ["source.organizeImports", "quickfix", "refactor.extract", "refactor.inline", "refactor.extract.function", "refactor.extract.interface", "refactor.extract.interfaceFile", "refactor.extract.moveType", "refactor.rewrite.pullMemberUp"] },
                 "foldingRangeProvider": true,
                 "documentFormattingProvider": true,
                 "documentRangeFormattingProvider": true,
@@ -370,14 +370,28 @@ impl Session {
                 let request = decode::<lsp_types::DocumentFormattingParams>(params)?;
                 let uri = &request.text_document.uri;
                 Ok(json!(self.documents.get(uri).and_then(|doc| {
-                    super::formatting::edits(uri, &doc.text, &request.options, None)
+                    super::formatting::edits(
+                        uri,
+                        &doc.text,
+                        &request.options,
+                        None,
+                        &opened,
+                        &self.project_cache,
+                    )
                 })))
             }
             "textDocument/rangeFormatting" => {
                 let request = decode::<lsp_types::DocumentRangeFormattingParams>(params)?;
                 let uri = &request.text_document.uri;
                 Ok(json!(self.documents.get(uri).and_then(|doc| {
-                    super::formatting::edits(uri, &doc.text, &request.options, Some(request.range))
+                    super::formatting::edits(
+                        uri,
+                        &doc.text,
+                        &request.options,
+                        Some(request.range),
+                        &opened,
+                        &self.project_cache,
+                    )
                 })))
             }
             "textDocument/onTypeFormatting" => {
@@ -390,6 +404,8 @@ impl Session {
                         &request.options,
                         request.text_document_position.position,
                         &request.ch,
+                        &opened,
+                        &self.project_cache,
                     )
                 })))
             }

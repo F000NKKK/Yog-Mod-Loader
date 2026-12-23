@@ -44,7 +44,9 @@ impl Client {
             .as_array()
             .unwrap();
         assert!(
-            kinds.contains(&json!("refactor.inline")) && kinds.contains(&json!("refactor.extract"))
+            kinds.contains(&json!("refactor.inline"))
+                && kinds.contains(&json!("refactor.extract"))
+                && kinds.contains(&json!("source.organizeImports"))
         );
         client
     }
@@ -511,4 +513,56 @@ fn stdio_moves_independent_implementation_into_only_base_class() {
     assert_eq!(client.request("textDocument/codeAction", params), json!([]));
     client.close();
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn stdio_organize_imports_preserves_required_using_and_comment() {
+    let root = std::env::temp_dir().join(format!("yog-organize-imports-{}", std::process::id()));
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(root.join("yog.toml"), "").unwrap();
+    std::fs::write(
+        src.join("Reader.ys"),
+        "namespace Storage; public class Reader {}",
+    )
+    .unwrap();
+    let uri = url::Url::from_file_path(src.join("Use.ys"))
+        .unwrap()
+        .to_string();
+    let text = "using System; // keep\r\nusing Storage;\r\nReader Read() { return new Reader(); }";
+    let mut client = Client::start();
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"languageId":"yog-script","version":4,"text":text}}),
+    );
+    let range = json!({"start":{"line":0,"character":0},"end":{"line":2,"character":38}});
+    let request = |only: Option<&str>| {
+        let context = only.map_or_else(
+            || json!({"diagnostics":[]}),
+            |kind| json!({"diagnostics":[],"only":[kind]}),
+        );
+        json!({"textDocument":{"uri":uri},"range":range,"context":context})
+    };
+    let actions = client.request(
+        "textDocument/codeAction",
+        request(Some("source.organizeImports")),
+    );
+    verify(
+        &actions,
+        &uri,
+        "source.organizeImports",
+        4,
+        json!({"start":{"line":0,"character":0},"end":{"line":0,"character":13}}),
+        "",
+    );
+    let ordinary = client.request("textDocument/codeAction", request(None));
+    assert!(!ordinary.to_string().contains("source.organizeImports"));
+    client.notify("textDocument/didChange", json!({"textDocument":{"uri":uri,"version":5},"contentChanges":[{"text":"using System; class Broken {"}]}));
+    let unsafe_actions = client.request(
+        "textDocument/codeAction",
+        request(Some("source.organizeImports")),
+    );
+    assert_eq!(unsafe_actions, json!([]));
+    client.close();
+    std::fs::remove_dir_all(root).unwrap();
 }

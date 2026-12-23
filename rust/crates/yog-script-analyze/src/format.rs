@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::token::{Punct, Tok, Token};
+use crate::token::{Punct, Span, Tok, Token};
 
 #[derive(Clone, Copy)]
 struct Piece {
@@ -24,13 +24,28 @@ pub fn format_source(
     insert_spaces: bool,
     range: Option<Range<usize>>,
 ) -> Option<String> {
+    format_source_with_attributes(name, source, tab_size, insert_spaces, range, &[])
+}
+
+/// As [`format_source`], but a caller that knows the build has no procedural
+/// macro library may supply exact resolver-proven ordinary attribute names.
+/// Their arguments stay opaque, not the following ordinary declaration.
+#[must_use]
+pub fn format_source_with_attributes(
+    name: &str,
+    source: &str,
+    tab_size: usize,
+    insert_spaces: bool,
+    range: Option<Range<usize>>,
+    ordinary: &[Span],
+) -> Option<String> {
     let range = range.unwrap_or(0..source.len());
     source.get(range.clone())?;
     if !(1..=32).contains(&tab_size) {
         return None;
     }
     let tokens = checked_lex(name, source)?;
-    let protected = protected_ranges(source.len(), &tokens)?;
+    let protected = protected_ranges(source.len(), &tokens, ordinary)?;
     let pieces = source_pieces(source, &tokens)?;
     let indent = if insert_spaces {
         " ".repeat(tab_size)
@@ -53,6 +68,21 @@ pub fn formatting_brace_range(name: &str, source: &str, after: usize) -> Option<
     let ends = group_ends(&tokens)?;
     let start = ends.iter().position(|index| *index == Some(end))?;
     Some(tokens[start].span.start as usize..after)
+}
+
+/// The procedural macro metadata defined by the language. A project with any
+/// matching authored marker must retain conservative formatting.
+#[must_use]
+pub fn has_procedural_markers(decls: &[crate::ast::Decl]) -> bool {
+    use yog_script_ids::system::{DERIVE_MACRO, MACRO, PROC_MACRO};
+    decls.iter().any(|decl| {
+        decl.attributes.iter().any(|attribute| {
+            attribute
+                .path
+                .last()
+                .is_some_and(|name| matches!(name.text.as_str(), MACRO | PROC_MACRO | DERIVE_MACRO))
+        }) || has_procedural_markers(decl.kind.members())
+    })
 }
 
 fn checked_lex(name: &str, source: &str) -> Option<Vec<Token>> {
@@ -147,12 +177,35 @@ fn possible_attribute(tokens: &[Token], i: usize, local: bool) -> bool {
                 .is_some_and(|next| matches!(next.tok, Tok::Ident(_))))
 }
 
+/// Check the final authored identifier of a simple or qualified attribute
+/// path, never an identifier inside an argument expression.
+fn resolved_attribute(tokens: &[Token], ordinary: &[Span]) -> bool {
+    let Some(first) = tokens
+        .first()
+        .filter(|token| matches!(token.tok, Tok::Ident(_)))
+    else {
+        return false;
+    };
+    let mut last = first;
+    for pair in tokens[1..].as_chunks::<2>().0 {
+        if punct(&pair[0]) != Some(Punct::Dot) || !matches!(pair[1].tok, Tok::Ident(_)) {
+            break;
+        }
+        last = &pair[1];
+    }
+    ordinary.contains(&last.span)
+}
+
 /// The compiler strips local macro definitions before expansion. An invocation
 /// can still transcribe arbitrary tokens, including attributes of following
 /// declarations. The project macro library may also observe raw input text.
 /// Without running user macros, only built-ins are known here. Protect a
 /// complete uncertain suffix rather than guessing its eventual expansion.
-fn protected_ranges(source_len: usize, tokens: &[Token]) -> Option<Vec<Range<usize>>> {
+fn protected_ranges(
+    source_len: usize,
+    tokens: &[Token],
+    ordinary: &[Span],
+) -> Option<Vec<Range<usize>>> {
     let ends = group_ends(tokens)?;
     let local = tokens.windows(3).any(local_declaration);
     let mut ranges = Vec::new();
@@ -166,8 +219,16 @@ fn protected_ranges(source_len: usize, tokens: &[Token]) -> Option<Vec<Range<usi
             continue;
         }
         if possible_attribute(tokens, i, local) {
-            add_protected(&mut ranges, from..source_len);
-            break;
+            let last = ends[i]?;
+            if local || !resolved_attribute(&tokens[i + 1..last], ordinary) {
+                add_protected(&mut ranges, from..source_len);
+                break;
+            }
+            // An ordinary attribute's exact arguments stay untouched, but
+            // its following class/method/property body is not macro input.
+            add_protected(&mut ranges, from..tokens[last].span.end as usize);
+            i = last + 1;
+            continue;
         }
         if let Some((name, open)) = joined_macro(tokens, i) {
             if local

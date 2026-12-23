@@ -25,6 +25,13 @@ pub(super) fn actions(
     } else {
         Vec::new()
     };
+    // Source actions are opt-in. Avoid full-document checks on every
+    // ordinary lightbulb request.
+    if request.context.only.is_some() && wants(request, "source.organizeImports") {
+        fixes.extend(organize_imports(
+            request, text, version, versioned, path, opened,
+        ));
+    }
     if wants(request, "refactor.extract")
         || wants(request, "refactor.inline")
         || wants(request, "refactor.extract.function")
@@ -57,6 +64,35 @@ pub(super) fn actions(
         opened,
     ));
     fixes
+}
+
+fn organize_imports(
+    request: &CodeActionParams,
+    text: &str,
+    version: i32,
+    versioned: bool,
+    path: &str,
+    opened: &crate::script::OpenSources<'_>,
+) -> Option<Value> {
+    let spans = crate::script::with_refactor_env(path, opened, |env| {
+        yog_script_analyze::unused_usings(path, text, env)
+    });
+    let edits = spans
+        .into_iter()
+        .map(|span| {
+            Some(json!({"range":super::document::range(text, span.start, span.end)?, "newText":""}))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if edits.is_empty() {
+        return None;
+    }
+    let uri = request.text_document.uri.as_str();
+    let edit = if versioned {
+        json!({"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":edits}]})
+    } else {
+        json!({"changes":{(uri):edits}})
+    };
+    Some(json!({"title":"Remove unused usings","kind":"source.organizeImports","edit":edit}))
 }
 
 fn nominal_refactors(
