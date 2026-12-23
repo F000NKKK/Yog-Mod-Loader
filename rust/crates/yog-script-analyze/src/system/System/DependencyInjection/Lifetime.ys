@@ -1,0 +1,4 @@
+namespace System.DependencyInjection;
+
+/// The owner which retains a service activation.
+public enum Lifetime { Transient, Scoped, Singleton }

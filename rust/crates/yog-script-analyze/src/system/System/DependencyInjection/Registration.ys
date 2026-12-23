@@ -1,0 +1,9 @@
+namespace System.DependencyInjection;
+
+/// An erased factory descriptor used only by the composition infrastructure.
+internal readonly sealed class Registration(Type service, Lifetime lifetime, Type[] dependencies, Func<Scope, object> factory) {
+    internal Type Service => service;
+    internal Lifetime Lifetime => lifetime;
+    internal Type[] Dependencies => dependencies;
+    internal readonly object Create(Scope scope) => factory(scope);
+}

@@ -1,0 +1,50 @@
+namespace System.DependencyInjection;
+
+using System.Collections.Generic;
+using System.Threading;
+
+/// A validated registration graph with singleton ownership.
+public readonly sealed class Container {
+    private readonly Lock<Dictionary<Type, Registration>> _registrations;
+    private readonly Lock<Dictionary<Type, Once<object>>> _singletons;
+
+    internal Container(Dictionary<Type, Registration> registrations) {
+        GraphValidation.Validate(registrations);
+        let mut singletons = new Dictionary<Type, Once<object>>();
+        foreach (let entry in registrations) {
+            if (entry.Value.Lifetime == Lifetime.Singleton) {
+                singletons.Add(entry.Key, new Once<object>());
+            }
+        }
+        _singletons = new Lock<Dictionary<Type, Once<object>>>(move singletons);
+        _registrations = new Lock<Dictionary<Type, Registration>>(move registrations);
+    }
+
+    public readonly Scope CreateScope() => new Scope(this);
+
+    internal readonly Registration Registration(Type key) {
+        lock (_registrations, ref let entries) {
+            let entry = entries.TryGetValue(key);
+            if (entry == null) { panic!("missing service " + key.Name); }
+            return entry;
+        }
+    }
+
+    internal readonly Once<object> SingletonSlot(Type key) {
+        lock (_singletons, ref let slots) {
+            return slots[key];
+        }
+    }
+
+    internal readonly Dictionary<Type, Once<object>> CreateScopedSlots() {
+        let mut scoped = new Dictionary<Type, Once<object>>();
+        lock (_registrations, ref let entries) {
+            foreach (let entry in entries) {
+                if (entry.Value.Lifetime == Lifetime.Scoped) {
+                    scoped.Add(entry.Key, new Once<object>());
+                }
+            }
+        }
+        return scoped;
+    }
+}

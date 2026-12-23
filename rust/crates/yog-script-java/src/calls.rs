@@ -495,7 +495,17 @@ impl Gen<'_> {
                     String::new()
                 }
             },
-            _ => format!("{target}.{n}({a})"),
+            _ => {
+                // A compiled generic instance method may be reified only by
+                // a System.Type argument; Java cannot infer T from that.
+                let witness = used
+                    .as_ref()
+                    .filter(|method| {
+                        self.takes_types(method) && crate::reified::names_parameter(&method.ret)
+                    })
+                    .map_or_else(String::new, |_| self.type_witness(e));
+                format!("{target}.{witness}{n}({a})")
+            }
         }
     }
 

@@ -1,0 +1,15 @@
+namespace System.DependencyInjection;
+
+/// A typed declaration of what a factory receives.
+public readonly sealed class Dependency<T> {
+    private readonly Type[] _keys;
+    private readonly Func<Scope, T> _activate;
+
+    internal Dependency(Type[] keys, Func<Scope, T> activate) {
+        _keys = move keys;
+        _activate = activate;
+    }
+
+    internal Type[] Keys => _keys;
+    internal readonly T Activate(Scope scope) => _activate(scope);
+}

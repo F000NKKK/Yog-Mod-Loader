@@ -1,0 +1,31 @@
+namespace System.DependencyInjection;
+
+using System.Collections.Generic;
+
+/// Explicit factory registration at a composition root.
+public sealed class ContainerBuilder {
+    private readonly Dictionary<Type, Registration> _registrations = new Dictionary<Type, Registration>();
+
+    public void Register<T>(Lifetime lifetime, Func<Shared<T>> factory) {
+        Add(new Registration(typeof(T), lifetime, new Type[] {}, scope => factory()));
+    }
+
+    public void Register<T, TInput>(Lifetime lifetime, Dependency<TInput> dependencies, Func<TInput, Shared<T>> factory) {
+        Add(new Registration(typeof(T), lifetime, dependencies.Keys, scope => factory(dependencies.Activate(scope))));
+    }
+
+    private void Add(Registration registration) {
+        if (_registrations.ContainsKey(registration.Service)) {
+            panic!("duplicate service " + registration.Service.Name);
+        }
+        _registrations.Add(registration.Service, registration);
+    }
+
+    public Container Build() {
+        let mut registrations = new Dictionary<Type, Registration>();
+        foreach (let entry in _registrations) {
+            registrations.Add(entry.Key, entry.Value);
+        }
+        return new Container(move registrations);
+    }
+}

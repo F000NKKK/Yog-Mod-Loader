@@ -1,0 +1,42 @@
+namespace System.DependencyInjection;
+
+using System.Collections.Generic;
+using System.Threading;
+
+/// A scope's cache of activations. Returned Shared handles remain explicit owners.
+public readonly sealed class Scope : IDisposable {
+    private readonly Container _root;
+    private readonly Lock<Dictionary<Type, Once<object>>?> _scoped;
+
+    internal Scope(Container root) {
+        _root = root;
+        _scoped = new Lock<Dictionary<Type, Once<object>>?>(root.CreateScopedSlots());
+    }
+
+    public readonly Shared<T> Resolve<T>() {
+        let key = typeof(T);
+        let entry = _root.Registration(key);
+        let slot = ScopedSlot(key, entry.Lifetime);
+        if (entry.Lifetime == Lifetime.Transient) {
+            return (Shared<T>)entry.Create(this);
+        }
+        if (entry.Lifetime == Lifetime.Singleton) {
+            return (Shared<T>)_root.SingletonSlot(key).GetOrInit(() => entry.Create(this));
+        }
+        if (slot == null) { panic!("missing scoped slot " + key.Name); }
+        return (Shared<T>)slot.GetOrInit(() => entry.Create(this));
+    }
+
+    private readonly Once<object>? ScopedSlot(Type key, Lifetime lifetime) {
+        lock (_scoped, ref let slots) {
+            if (slots == null) { panic!("scope is disposed"); }
+            return lifetime == Lifetime.Scoped ? slots[key] : null;
+        }
+    }
+
+    public void Dispose() {
+        lock (_scoped, ref let slots) {
+            slots = null;
+        }
+    }
+}

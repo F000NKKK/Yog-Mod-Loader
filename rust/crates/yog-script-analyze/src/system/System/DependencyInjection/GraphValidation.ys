@@ -1,0 +1,49 @@
+namespace System.DependencyInjection;
+
+using System.Collections.Generic;
+
+/// Validates all declared graph edges before any activation.
+internal static class GraphValidation {
+    internal static void Validate(in Dictionary<Type, Registration> entries) {
+        foreach (let pair in entries) {
+            foreach (let dependency in pair.Value.Dependencies) {
+                if (!entries.ContainsKey(dependency)) {
+                    panic!("missing service " + dependency.Name + " required by " + pair.Key.Name);
+                }
+            }
+        }
+        let mut done = new HashSet<Type>();
+        let mut active = new HashSet<Type>();
+        let mut order = new List<Type>();
+        foreach (let pair in entries) {
+            Visit(entries, pair.Key, ref active, ref done, ref order);
+        }
+        CaptiveDependencies(entries, order);
+    }
+
+    private static void Visit(in Dictionary<Type, Registration> entries, Type service, ref HashSet<Type> active, ref HashSet<Type> done, ref List<Type> order) {
+        if (done.Contains(service)) { return; }
+        if (!active.Add(service)) { panic!("dependency cycle at " + service.Name); }
+        foreach (let dependency in entries[service].Dependencies) {
+            Visit(entries, dependency, ref active, ref done, ref order);
+        }
+        active.Remove(service);
+        done.Add(service);
+        order.Add(service);
+    }
+
+    private static void CaptiveDependencies(in Dictionary<Type, Registration> entries, in List<Type> order) {
+        let mut scoped = new Dictionary<Type, bool>();
+        foreach (let service in order) {
+            let entry = entries[service];
+            let mut captures = entry.Lifetime == Lifetime.Scoped;
+            foreach (let dependency in entry.Dependencies) {
+                captures = captures || scoped[dependency];
+            }
+            if (captures && entry.Lifetime == Lifetime.Singleton) {
+                panic!("singleton captures scoped dependency: " + service.Name);
+            }
+            scoped.Add(service, captures);
+        }
+    }
+}

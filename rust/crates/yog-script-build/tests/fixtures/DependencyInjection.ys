@@ -1,0 +1,115 @@
+using System.DependencyInjection;
+
+public readonly interface IClock {
+    readonly i32 Ticks();
+}
+
+public readonly sealed class FixedClock : IClock {
+    public readonly i32 Ticks() => 42;
+}
+
+public readonly sealed class WorkbenchViewModel(Shared<IClock> clock) {
+    public Shared<IClock> Clock => clock;
+    public readonly i32 Calculate() => clock.Value.Ticks() * 2;
+}
+
+public readonly sealed class TransientProbe {}
+public readonly sealed class MissingProbe {}
+public readonly sealed class CycleProbe {}
+public readonly sealed class IntermediateProbe {}
+public readonly sealed class PairedProbe(Shared<IClock> clock, Shared<TransientProbe> transient) {
+    public readonly i32 Calculate() => clock.Value.Ticks();
+}
+
+public static class Probe {
+    public static bool Lifetimes() {
+        let mut builder = new ContainerBuilder();
+        builder.Register<IClock>(Lifetime.Singleton, () => new Shared<IClock>(new FixedClock()));
+        builder.Register<WorkbenchViewModel, Shared<IClock>>(
+            Lifetime.Scoped, Dependencies.Of<IClock>(),
+            clock => new Shared<WorkbenchViewModel>(new WorkbenchViewModel(clock)));
+        builder.Register<TransientProbe>(Lifetime.Transient, () => new Shared<TransientProbe>(new TransientProbe()));
+        let root = builder.Build();
+        let first = root.CreateScope();
+        let second = root.CreateScope();
+        let model = first.Resolve<WorkbenchViewModel>();
+        let same = first.Resolve<WorkbenchViewModel>();
+        let other = second.Resolve<WorkbenchViewModel>();
+        let singleton = Shared<IClock>.Same(model.Value.Clock, other.Value.Clock);
+        let scoped = Shared<WorkbenchViewModel>.Same(model, same) && !Shared<WorkbenchViewModel>.Same(model, other);
+        let transient = !Shared<TransientProbe>.Same(first.Resolve<TransientProbe>(), first.Resolve<TransientProbe>());
+        return singleton && scoped && transient && model.Value.Calculate() == 84;
+    }
+
+    public static void Missing() {
+        let mut builder = new ContainerBuilder();
+        builder.Register<CycleProbe, Shared<MissingProbe>>(
+            Lifetime.Transient, Dependencies.Of<MissingProbe>(), dependency => new Shared<CycleProbe>(new CycleProbe()));
+        builder.Build();
+    }
+
+    public static void Duplicate() {
+        let mut builder = new ContainerBuilder();
+        builder.Register<TransientProbe>(Lifetime.Transient, () => new Shared<TransientProbe>(new TransientProbe()));
+        builder.Register<TransientProbe>(Lifetime.Singleton, () => new Shared<TransientProbe>(new TransientProbe()));
+    }
+
+    public static void Cycle() {
+        let mut builder = new ContainerBuilder();
+        builder.Register<CycleProbe, Shared<IntermediateProbe>>(
+            Lifetime.Transient, Dependencies.Of<IntermediateProbe>(), dependency => new Shared<CycleProbe>(new CycleProbe()));
+        builder.Register<IntermediateProbe, Shared<CycleProbe>>(
+            Lifetime.Scoped, Dependencies.Of<CycleProbe>(), dependency => new Shared<IntermediateProbe>(new IntermediateProbe()));
+        builder.Build();
+    }
+
+    public static void Captive() {
+        let mut builder = new ContainerBuilder();
+        builder.Register<CycleProbe, Shared<IntermediateProbe>>(
+            Lifetime.Singleton, Dependencies.Of<IntermediateProbe>(), dependency => new Shared<CycleProbe>(new CycleProbe()));
+        builder.Register<IntermediateProbe, Shared<TransientProbe>>(
+            Lifetime.Transient, Dependencies.Of<TransientProbe>(), dependency => new Shared<IntermediateProbe>(new IntermediateProbe()));
+        builder.Register<TransientProbe>(Lifetime.Scoped, () => new Shared<TransientProbe>(new TransientProbe()));
+        builder.Build();
+    }
+
+    public static bool Paired() {
+        let mut builder = new ContainerBuilder();
+        builder.Register<IClock>(Lifetime.Singleton, () => new Shared<IClock>(new FixedClock()));
+        builder.Register<TransientProbe>(Lifetime.Transient, () => new Shared<TransientProbe>(new TransientProbe()));
+        builder.Register<PairedProbe, (Shared<IClock>, Shared<TransientProbe>)>(Lifetime.Scoped,
+            Dependencies.Pair(Dependencies.Of<IClock>(), Dependencies.Of<TransientProbe>()),
+            pair => new Shared<PairedProbe>(new PairedProbe(pair.Item1, pair.Item2)));
+        let scope = builder.Build().CreateScope();
+        return scope.Resolve<PairedProbe>().Value.Calculate() == 42;
+    }
+
+    public static void Disposed() {
+        let mut builder = new ContainerBuilder();
+        builder.Register<TransientProbe>(Lifetime.Singleton, () => new Shared<TransientProbe>(new TransientProbe()));
+        let mut scope = builder.Build().CreateScope();
+        scope.Dispose();
+        scope.Resolve<TransientProbe>();
+    }
+
+    public static bool Isolated() {
+        let mut builder = new ContainerBuilder();
+        builder.Register<TransientProbe>(Lifetime.Singleton, () => new Shared<TransientProbe>(new TransientProbe()));
+        let first = builder.Build().CreateScope();
+        let second = builder.Build().CreateScope();
+        return !Shared<TransientProbe>.Same(first.Resolve<TransientProbe>(), second.Resolve<TransientProbe>());
+    }
+
+    public static bool ClosedGenerics() {
+        let mut builder = new ContainerBuilder();
+        builder.Register<List<i32>>(Lifetime.Singleton, () => new Shared<List<i32>>(new List<i32>()));
+        builder.Register<List<string>>(Lifetime.Singleton, () => new Shared<List<string>>(new List<string>()));
+        let root = builder.Build();
+        let first = root.CreateScope();
+        let second = root.CreateScope();
+        let numbers = first.Resolve<List<i32>>();
+        let names = first.Resolve<List<string>>();
+        return Shared<List<i32>>.Same(numbers, second.Resolve<List<i32>>())
+            && Shared<List<string>>.Same(names, second.Resolve<List<string>>());
+    }
+}
