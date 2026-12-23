@@ -89,6 +89,7 @@ pub(super) fn generate_impl(
     let Root { id, vm, create } = read_root(root)?;
     let frame = yui::screen_frame(root)?;
     let mut g = VmGen::new(format!("{name}.yui"), mod_id, yui::screen_theme(root)?);
+    g.script_bridge = !update_prefix.is_empty();
     for c in root
         .children
         .iter()

@@ -87,28 +87,12 @@ fn typed_script_generated_from_bindings_checks_in_project() {
 
 #[test]
 fn jvm_snapshot_and_events_share_a_single_typed_frame() {
-    use std::{path::PathBuf, process::Command};
+    use std::process::Command;
     use yog_script_build::{JvmBuild, build_jar};
 
-    let jar = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../java-api/build/libs/yog-java-api.jar");
-    let classpath: Vec<_> = if let Some(paths) = std::env::var_os("YOG_YUI_TEST_CLASSPATH") {
-        std::env::split_paths(&paths).collect()
-    } else if jar.is_file() {
-        vec![jar]
-    } else {
-        assert!(
-            std::env::var_os("YOG_REQUIRE_JVM_TESTS").is_none(),
-            "build the Java API before running JVM tests"
-        );
-        eprintln!("SKIPPED: Java API not built");
+    let Some((jdk, classpath)) = jvm_inputs() else {
         return;
     };
-    let jdk = PathBuf::from(
-        std::env::var_os("YOG_TEST_JDK")
-            .or_else(|| std::env::var_os("JAVA_HOME"))
-            .expect("JAVA_HOME for YUI JVM test"),
-    );
     let work = std::env::temp_dir().join(format!("yog-yui-jvm-{}", std::process::id()));
     std::fs::create_dir_all(&work).unwrap();
     let jar = work.join("view.jar");
@@ -244,4 +228,28 @@ fn project_generation_registers_script_views_and_prunes_stale_companions() {
     assert!(!script_path.exists());
     assert!(!output.join("Views/Workbench.g.rs").exists());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+pub(super) fn jvm_inputs() -> Option<(std::path::PathBuf, Vec<std::path::PathBuf>)> {
+    use std::path::PathBuf;
+    let jar = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../java-api/build/libs/yog-java-api.jar");
+    let classpath: Vec<_> = if let Some(paths) = std::env::var_os("YOG_YUI_TEST_CLASSPATH") {
+        std::env::split_paths(&paths).collect()
+    } else if jar.is_file() {
+        vec![jar]
+    } else {
+        assert!(
+            std::env::var_os("YOG_REQUIRE_JVM_TESTS").is_none(),
+            "build the Java API before running JVM tests"
+        );
+        eprintln!("SKIPPED: Java API not built");
+        return None;
+    };
+    let jdk = PathBuf::from(
+        std::env::var_os("YOG_TEST_JDK")
+            .or_else(|| std::env::var_os("JAVA_HOME"))
+            .expect("JAVA_HOME for YUI JVM test"),
+    );
+    Some((jdk, classpath))
 }

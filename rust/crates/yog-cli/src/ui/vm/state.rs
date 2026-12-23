@@ -48,6 +48,7 @@ impl Ctx {
 /// Everything a view-model screen's code is made of so far.
 pub(super) struct VmGen<'a> {
     pub(super) file: String,
+    pub(super) script_bridge: bool,
     pub(super) mod_id: Option<&'a str>,
     /// `<Screen theme>`: element defaults under its own attributes and styles.
     pub(super) theme: Option<yog_ui::theme::Theme>,
@@ -87,6 +88,7 @@ impl<'a> VmGen<'a> {
     ) -> Self {
         VmGen {
             file,
+            script_bridge: false,
             mod_id,
             theme,
             resources: HashMap::new(),

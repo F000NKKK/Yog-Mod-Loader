@@ -6,11 +6,16 @@
 use std::fmt::Write as _;
 
 use super::binding::{Binding, Mode, parse_binding};
-use super::expr::{Ex, Head, VM};
+use super::expr::{Ex, Scope};
 use super::target::{Target, target};
 use crate::ui::yui::{Element, err};
 use yog_data::Diagnostic;
 use yog_ids::{yui_attr as at, yui_vm as v};
+
+mod expression;
+mod list;
+use expression::script_expr;
+use list::ListProjection;
 
 pub(crate) const LANGUAGE: &str = "x:Language";
 pub(crate) const YOG_SCRIPT: &str = "YogScript";
@@ -26,17 +31,53 @@ pub(crate) struct GeneratedScript {
 
 #[derive(Default)]
 struct Bridge {
-    properties: Vec<(&'static str, &'static str, String)>,
+    module: String,
+    properties: Vec<Property>,
     events: Vec<Event>,
+    lists: Vec<ListProjection>,
+}
+
+struct Property {
+    rust: String,
+    script: String,
+    expression: String,
+}
+
+impl Property {
+    fn new(rust: impl Into<String>, script: impl Into<String>, expression: String) -> Self {
+        Self {
+            rust: rust.into(),
+            script: script.into(),
+            expression,
+        }
+    }
 }
 
 struct Event {
     statement: String,
-    takes_text: bool,
+    input: EventInput,
+}
+
+#[derive(Clone, Copy)]
+enum EventInput {
+    Empty,
+    Text,
+    Row(usize),
 }
 
 impl Bridge {
     fn rewrite(&mut self, el: &mut Element) -> Result<(), Diagnostic> {
+        if list::is_list(&el.name) {
+            return self.rewrite_list(el);
+        }
+        self.rewrite_attributes(el)?;
+        for child in &mut el.children {
+            self.rewrite(child)?;
+        }
+        Ok(())
+    }
+
+    fn rewrite_attributes(&mut self, el: &mut Element) -> Result<(), Diagnostic> {
         let context = Element {
             name: el.name.clone(),
             line: el.line,
@@ -49,9 +90,6 @@ impl Bridge {
                 *value = self.binding(&context, key, &binding)?;
             }
         }
-        for child in &mut el.children {
-            self.rewrite(child)?;
-        }
         Ok(())
     }
 
@@ -62,32 +100,17 @@ impl Bridge {
         binding: &Binding,
     ) -> Result<String, Diagnostic> {
         let expr = binding.expr().ok_or("expected a Yog Script expression")?;
-        let expression = script_expr(expr)?;
+        let expression = script_expr(expr, Scope::Screen)?;
         if binding.fallback.is_some() {
             return err(el, "Yog Script binding Fallback is not supported yet");
         }
         if key == v::COMMAND {
             return self.command(el, binding, expression);
         }
-        let kind = if el.name == yog_ids::yui::TOGGLE_BUTTON {
-            yog_ids::yui::BUTTON
-        } else {
-            &el.name
-        };
-        let (rust, script) = match target(kind, key) {
-            Some(Target::Text | Target::TextBox | Target::Placeholder | Target::Tooltip) => {
-                ("String", "string")
-            }
-            Some(Target::Enabled | Target::Visible | Target::Checked) => ("bool", "bool"),
-            _ => {
-                return err(
-                    el,
-                    format!("{key}: this Yog Script binding target is not supported yet"),
-                );
-            }
-        };
+        let (rust, script) = target_types(el, key)?;
         let index = self.properties.len();
-        self.properties.push((rust, script, expression.clone()));
+        self.properties
+            .push(Property::new(rust, script, expression.clone()));
         if binding.mode == Mode::TwoWay || binding.bind_back.is_some() {
             let event = self.text_event(el, key, binding, expression)?;
             return Ok(format!(
@@ -109,7 +132,7 @@ impl Bridge {
         let index = self.events.len() + 1;
         self.events.push(Event {
             statement: format!("{expression};"),
-            takes_text: false,
+            input: EventInput::Empty,
         });
         Ok(format!("{{x:Bind dispatch_{index}()}}"))
     }
@@ -132,21 +155,70 @@ impl Bridge {
         };
         self.events.push(Event {
             statement,
-            takes_text: true,
+            input: EventInput::Text,
         });
         Ok(index)
+    }
+
+    fn action_lists(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.lists.len()).filter(|list| {
+            self.events
+                .iter()
+                .any(|event| matches!(event.input, EventInput::Row(n) if n == *list))
+        })
+    }
+
+    fn update_prefix(&self) -> String {
+        let mut out = String::from(
+            "        let Some(snapshot) = vm.invoke(0, String::new()) else { return };\n        if !snapshot.present { return }\n",
+        );
+        for list in self.action_lists() {
+            let property = self.lists[list].property_index();
+            let _ = writeln!(
+                out,
+                "        vm.list_keys_{list}.replace(snapshot.binding_{property}.iter().map(|row| row.key.clone()).collect());"
+            );
+        }
+        out.push_str("        let vm = &snapshot;\n        let _ = vm;\n");
+        out
     }
 
     fn rust_source(&self, id: &str, service: &str) -> String {
         let mut out = String::new();
         out.push_str("#[derive(::yog_api::Schema)]\n#[data(crate = \"::yog_api::yog_data\")]\nstruct ScriptSnapshot {\n    present: bool,\n");
-        for (index, (rust, _, _)) in self.properties.iter().enumerate() {
-            let _ = writeln!(out, "    binding_{index}: {rust},");
+        for (index, property) in self.properties.iter().enumerate() {
+            let _ = writeln!(out, "    binding_{index}: {},", property.rust);
         }
         out.push_str("}\n#[derive(::yog_api::Schema)]\n#[data(crate = \"::yog_api::yog_data\")]\nstruct ScriptRequest { operation: i32, text: String }\n\n");
-        out.push_str(
-            "#[derive(Default)]\npub(super) struct ScriptViewModel;\nimpl ::yog_kit::ViewModel for ScriptViewModel {}\nimpl ScriptViewModel {\n",
-        );
+        self.rust_proxy(&mut out, id, service);
+        for list in &self.lists {
+            out.push_str(&list.rust_source());
+        }
+        if self.lists.iter().any(|list| list.has_selection()) {
+            out.push_str(list::RUST_SELECTION);
+        }
+        out
+    }
+
+    fn rust_proxy(&self, out: &mut String, id: &str, service: &str) {
+        out.push_str("#[derive(Default)]\npub(super) struct ScriptViewModel");
+        if self
+            .events
+            .iter()
+            .any(|e| matches!(e.input, EventInput::Row(_)))
+        {
+            out.push_str(" {\n");
+            for list in self.action_lists() {
+                let _ = writeln!(
+                    out,
+                    "    list_keys_{list}: ::std::cell::RefCell<Vec<String>>,"
+                );
+            }
+            out.push_str("}\n");
+        } else {
+            out.push_str(";\n");
+        }
+        out.push_str("impl ::yog_kit::ViewModel for ScriptViewModel {}\nimpl ScriptViewModel {\n");
         let _ = writeln!(
             out,
             "    fn invoke(&self, operation: i32, text: String) -> Option<ScriptSnapshot> {{\n        ::yog_api::call_export({id:?}, {service:?}, &ScriptRequest {{ operation, text }})\n    }}"
@@ -154,31 +226,49 @@ impl Bridge {
         for (i, event) in self.events.iter().enumerate() {
             let index = i + 1;
             // Each event is generated from a typed command or text assignment.
-            if event.takes_text {
-                let _ = writeln!(
-                    out,
-                    "    fn set_{index}(&mut self, text: String) {{ let _ = self.invoke({index}, text); }}"
-                );
-            } else {
-                let _ = writeln!(
-                    out,
-                    "    fn dispatch_{index}(&mut self) {{ let _ = self.invoke({index}, String::new()); }}"
-                );
+            match event.input {
+                EventInput::Text => {
+                    let _ = writeln!(
+                        out,
+                        "    fn set_{index}(&mut self, text: String) {{ let _ = self.invoke({index}, text); }}"
+                    );
+                }
+                EventInput::Empty => {
+                    let _ = writeln!(
+                        out,
+                        "    fn dispatch_{index}(&mut self) {{ let _ = self.invoke({index}, String::new()); }}"
+                    );
+                }
+                EventInput::Row(list) => {
+                    let _ = writeln!(
+                        out,
+                        "    fn dispatch_list_{index}(&mut self, index: u32) {{\n        let keys = self.list_keys_{list}.borrow();\n        let Some(key) = keys.get(index as usize) else {{ return }};\n        if keys.iter().filter(|candidate| *candidate == key).count() != 1 {{ return }}\n        let _ = self.invoke({index}, key.clone());\n    }}"
+                    );
+                }
             }
         }
         out.push_str("}\n\n");
-        out
     }
 
-    fn script_source(&self, module: &str, address: &str, host: &str) -> String {
-        let mut out = format!(
-            "// Generated by yog build. Do not edit.\nusing Yog.Native;\nmod {module} {{\n"
+    fn script_source(&self, module: &str, address: &str, host: &str, vm: &str) -> String {
+        let mut out = String::from(
+            "// Generated by yog build. Do not edit.\nusing Yog.Native;\nusing System.Collections.Generic;\n",
         );
+        for list in &self.lists {
+            out.push_str(&list.script_record());
+        }
+        let _ = writeln!(out, "mod {module} {{");
+        for list in &self.lists {
+            out.push_str(&list.script_source(vm));
+        }
+        if self.lists.iter().any(|list| list.has_selection()) {
+            out.push_str(list::SCRIPT_SELECTION);
+        }
         let fields = self
             .properties
             .iter()
             .enumerate()
-            .map(|(i, (_, script, _))| format!(", {script} Binding{i}"))
+            .map(|(i, p)| format!(", {} Binding{i}", p.script))
             .collect::<String>();
         let _ = writeln!(
             out,
@@ -195,7 +285,7 @@ impl Bridge {
         let args = self
             .properties
             .iter()
-            .map(|(_, _, expr)| format!(", {expr}"))
+            .map(|p| format!(", {}", p.expression))
             .collect::<String>();
         let _ = writeln!(out, "        return new Snapshot(true{args});\n    }}\n}}");
         out
@@ -236,13 +326,16 @@ pub(crate) fn generate(
     rewritten
         .attrs
         .retain(|(key, _)| !matches!(key.as_str(), LANGUAGE | at::X_VIEW_MODEL | at::X_CREATE));
-    let mut bridge = Bridge::default();
+    let mut bridge = Bridge {
+        module: module.clone(),
+        ..Bridge::default()
+    };
     bridge.rewrite(&mut rewritten)?;
     rewritten
         .attrs
         .push((at::X_VIEW_MODEL.into(), PROXY.into()));
-    let prefix = "        let Some(snapshot) = vm.invoke(0, String::new()) else { return };\n        if !snapshot.present { return }\n        let vm = &snapshot;\n        let _ = vm;\n";
-    let (mut rust, warnings) = super::generate_impl(&rewritten, name, Some(id), prefix)?;
+    let prefix = bridge.update_prefix();
+    let (mut rust, warnings) = super::generate_impl(&rewritten, name, Some(id), &prefix)?;
     rust.push_str(&bridge.rust_source(id, &service));
     let export = module.to_ascii_lowercase();
     let _ = writeln!(
@@ -250,7 +343,7 @@ pub(crate) fn generate(
         "#[::yog_api::yog_export]\npub fn {export}_open() -> bool {{ open(); true }}\n#[::yog_api::yog_export]\npub fn {export}_close() -> bool {{ close(); true }}"
     );
     let host = format!("{}ViewHost", yog_codegen::pascal(name));
-    let mut script = bridge.script_source(&module, &format!("{id}:{service}"), &host);
+    let mut script = bridge.script_source(&module, &format!("{id}:{service}"), &host, vm);
     let _ = writeln!(
         script,
         "public static class {host} {{\n    public static readonly {vm} Model = {create};\n    [Service({:?})]\n    public static extern bool Open();\n    [Service({:?})]\n    public static extern bool Close();\n}}",
@@ -264,43 +357,28 @@ pub(crate) fn generate(
     })
 }
 
-fn script_args(args: &Option<Vec<Ex>>) -> Result<String, Diagnostic> {
-    args.as_ref().map_or_else(
-        || Ok(String::new()),
-        |args| {
-            let parts = args
-                .iter()
-                .map(script_expr)
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(format!("({})", parts.join(", ")))
-        },
-    )
+fn target_types(el: &Element, key: &str) -> Result<(&'static str, &'static str), Diagnostic> {
+    let kind = if el.name == yog_ids::yui::TOGGLE_BUTTON {
+        yog_ids::yui::BUTTON
+    } else {
+        &el.name
+    };
+    if crate::ui::yui::is_custom_component(kind) && !crate::ui::yui::is_common_attr(key) {
+        return Ok(("String", "string"));
+    }
+    match target(kind, key) {
+        Some(Target::Text | Target::TextBox | Target::Placeholder | Target::Tooltip) => {
+            Ok(("String", "string"))
+        }
+        Some(Target::Enabled | Target::Visible | Target::Checked) => Ok(("bool", "bool")),
+        _ => err(
+            el,
+            format!("{key}: this Yog Script binding target is not supported yet"),
+        ),
+    }
 }
 
-fn script_expr(expr: &Ex) -> Result<String, Diagnostic> {
-    Ok(match expr {
-        Ex::Not(inner) => format!("!{}", script_expr(inner)?),
-        Ex::Cmp(left, operator, right) => {
-            format!("{} {operator} {}", script_expr(left)?, script_expr(right)?)
-        }
-        Ex::Post(head, segments) => {
-            let mut out = match head {
-                Head::Lit(literal) => literal.clone(),
-                Head::Paren(inner) => format!("({})", script_expr(inner)?),
-                Head::Type(..) => {
-                    return Err("use Yog Script member expressions, not Rust type paths".into());
-                }
-                Head::Ident(name, args) if name == VM => format!("{name}{}", script_args(args)?),
-                Head::Ident(name, args) => format!("vm.{name}{}", script_args(args)?),
-            };
-            for segment in segments {
-                let sep = if segment.opt { "?." } else { "." };
-                let _ = write!(out, "{sep}{}{}", segment.name, script_args(&segment.args)?);
-            }
-            out
-        }
-    })
-}
-
+#[cfg(test)]
+mod list_tests;
 #[cfg(test)]
 mod tests;

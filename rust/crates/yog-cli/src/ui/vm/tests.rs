@@ -227,11 +227,12 @@ fn component_properties() {
         </Column>"##)
     .unwrap();
     for want in [
-        "__props |= self.b0.set(::yog_kit::bind::text(&(vm.hp)));",
-        "__props |= self.b1.set(::yog_kit::bind::text(&(vm.color())));",
-        r#"::yog_api::ui::component::build("StatBar", &[("label", "HP"), ("value", &**self.b0.get()), ("fill", &**self.b1.get())])"#,
+        "let __prop_b0 = ::yog_kit::bind::text(&(vm.hp));",
+        "__props |= self.b0.set(__prop_b0.clone());",
+        "let __prop_b1 = ::yog_kit::bind::text(&(vm.color()));",
+        r#"::yog_api::ui::component::build("StatBar", &[("label", "HP"), ("value", &*__prop_b0), ("fill", &*__prop_b1)])"#,
         "u.relayout(); self.b2.reset();",
-        r#"::yog_api::ui::component::build("Pill", &[("text", &**inst."#,
+        r#"::yog_api::ui::component::build("Pill", &[("text", &*__prop_"#,
     ] {
         assert!(code.contains(want), "missing {want}\n{code}");
     }

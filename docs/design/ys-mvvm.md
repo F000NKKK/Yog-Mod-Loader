@@ -73,8 +73,18 @@ two-way assignment and `BindBack`. Static markup and localization keep
 using the existing native generator. The JVM bridge checks authored
 expressions against the actual view-model type at script compilation.
 
-Yog Script component binding expressions, item templates/lists, dynamic
-paint/size bindings and explicit binding fallback are not implemented yet.
+ListView and ItemsControl project their entire item collection and template
+bindings into typed row records in that same snapshot. Native ItemsHost keeps
+row instances by key; expose a stable model key for commands and selection.
+The command uses the rendered key, not the current index, and is ignored
+when the key has disappeared or is ambiguous. A selection is a nullable
+string key and may write back via a property or BindBack. Existing reusable
+components also accept string-valued properties from the script snapshot,
+both directly and inside item templates.
+
+Yog Script-authored component expressions, ContentPresenter, nested lists,
+two-way row fields, dynamic paint/size bindings and explicit binding fallback
+are not implemented yet.
 Unsupported targets fail rather than treating script syntax as Rust. The
 native Rust script compilation target is separate and not enabled by this
 feature.

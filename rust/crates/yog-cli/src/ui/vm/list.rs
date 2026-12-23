@@ -255,6 +255,17 @@ impl VmGen<'_> {
             }
             WriteBack::OneWay => return Ok(()),
         };
+        if self.script_bridge {
+            let method = b
+                .bind_back
+                .as_deref()
+                .ok_or("script selection needs a generated command")?;
+            self.dispatch.push((
+                format!("::yog_kit::ViewEvent::Action(::yog_api::ui::Action {{ owner: {owner}, slot: ::yog_kit::items::SELECT, index }})\n            | ::yog_kit::ViewEvent::Select {{ list: {owner}, index }}"),
+                format!("vm.{method}(index);"),
+            ));
+            return Ok(());
+        }
         let (items, key) = (&src.items, &src.key);
         self.dispatch.push((
             format!("::yog_kit::ViewEvent::Action(::yog_api::ui::Action {{ owner: {owner}, slot: ::yog_kit::items::SELECT, index }})\n            | ::yog_kit::ViewEvent::Select {{ list: {owner}, index }}"),
@@ -297,14 +308,15 @@ impl VmGen<'_> {
             };
             let slot = self.slot(ctx, "String");
             let f = format!("{}{slot}", ctx.fields);
+            let local = format!("__prop_{slot}");
             let _ = write!(
                 sets,
-                "        // @yui {}:{} {key}=\"{}\"\n        __props |= {f}.set({value});\n",
+                "        // @yui {}:{} {key}=\"{}\"\n        let {local} = {value};\n        __props |= {f}.set({local}.clone());\n",
                 self.file,
                 el.line,
                 b.raw.replace('\n', " ")
             );
-            inst.attrs.push((key, format!("{RAW_VALUE}*{f}.get()")));
+            inst.attrs.push((key, format!("{RAW_VALUE}{local}")));
         }
         let (expr, _) = yui::static_widget(&inst, false, 2, self.mod_id)?;
         let marker = format!("\u{1}resets{}\u{1}", self.n_slots);

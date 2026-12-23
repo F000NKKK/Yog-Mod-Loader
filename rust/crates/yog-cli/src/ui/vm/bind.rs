@@ -104,6 +104,10 @@ impl VmGen<'_> {
                 "{};",
                 e.emit(Scope::Screen, true).map_err(|m| m.at_line(line))?
             )),
+            (Scope::Template, Some(_)) if self.script_bridge => Ok(format!(
+                "{};",
+                e.emit(Scope::Template, true).map_err(|m| m.at_line(line))?
+            )),
             (Scope::Template, Some(items)) => template_command(el, e, items),
         }
     }
