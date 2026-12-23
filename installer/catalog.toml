@@ -18,6 +18,8 @@ localized = { "ru" = { name = "Пакеты SDK и библиотеки" }, "zh-
 
 [[component]]
 id = "rust.toolchain"
+parallel_versions = true
+supported_toolchains = ["1.99.0"]
 name = "Rust toolchain"
 localized = { "ru" = { name = "Набор инструментов Rust", description = "rustc и cargo — версия, которой собираются крейты Yog." }, "zh-CN" = { name = "Rust 工具链", description = "用于构建 Yog 的 Rust 软件包的 rustc 和 Cargo 版本。" } }
 description = "rustc and cargo — the version the Yog crates are built with."
@@ -26,6 +28,7 @@ source = { kind = "rustup", toolchain = "1.100.0" }
 
 [[component]]
 id = "rust.analyzer"
+parallel_versions = true
 name = "Rust language server"
 localized = { "ru" = { name = "Языковой сервер Rust", description = "rust-analyzer обеспечивает анализ кода Rust в Yog IDLE." }, "zh-CN" = { name = "Rust 语言服务器", description = "rust-analyzer 为 Yog IDLE 提供 Rust 智能代码分析。" } }
 description = "rust-analyzer provides Rust code intelligence in Yog IDLE."
@@ -35,6 +38,7 @@ source = { kind = "rust-component", toolchain = "1.100.0", component = "rust-ana
 
 [[component]]
 id = "rust.src"
+parallel_versions = true
 name = "Rust standard library sources"
 localized = { "ru" = { name = "Исходники стандартной библиотеки Rust", description = "Исходный код стандартной библиотеки для переходов и документации." }, "zh-CN" = { name = "Rust 标准库源码", description = "用于代码导航和文档的标准库源码。" } }
 description = "Standard library source code for navigation and documentation."
@@ -44,6 +48,7 @@ source = { kind = "rust-component", toolchain = "1.100.0", component = "rust-src
 
 [[component]]
 id = "rust.targets"
+parallel_versions = true
 name = "Rust targets for every platform"
 localized = { "ru" = { name = "Целевые платформы Rust для всех систем", description = "Linux, Windows и macOS (x86_64 и arm64): .yog содержит библиотеку для каждой." }, "zh-CN" = { name = "适用于各平台的 Rust 编译目标", description = "一个 .yog 文件包含适用于 Linux、Windows 和 macOS 的各平台库，覆盖 x86_64 和 arm64 架构。" } }
 description = "Linux, Windows and macOS (x86_64 and arm64): a .yog carries a library for each."
@@ -61,15 +66,17 @@ source = { kind = "zig" }
 
 [[component]]
 id = "cargo-zigbuild"
+parallel_versions = true
 name = "cargo-zigbuild"
 localized = { "ru" = { name = "cargo-zigbuild", description = "cargo с zig в качестве компоновщика." }, "zh-CN" = { name = "cargo-zigbuild", description = "使用 Zig 充当链接器的 Cargo。" } }
 description = "cargo with zig as the linker."
 group = "build"
 requires = ["rust.toolchain"]
-source = { kind = "crate", name = "cargo-zigbuild" }
+source = { kind = "crate", name = "cargo-zigbuild", executable = { name = "cargo-zigbuild", version_prefix = "cargo-zigbuild " } }
 
 [[component]]
 id = "yog.cli"
+parallel_versions = true
 name = "Yog CLI"
 localized = { "ru" = { name = "Yog CLI", description = "yog build, yog run, yog serve — собирает мод в .yog и запускает его." }, "zh-CN" = { name = "Yog CLI", description = "使用 yog build、yog run 和 yog serve 将模组构建为 .yog 文件并运行。" } }
 description = "yog build, yog run, yog serve — builds a mod into a .yog and runs it."
@@ -80,6 +87,7 @@ source = { kind = "crate", name = "yog-cli", executable = { name = "yog", versio
 
 [[component]]
 id = "yog.jdk.17"
+parallel_versions = true
 name = "JDK 17"
 localized = { "ru" = { name = "JDK 17", description = "Eclipse Temurin 17 — Minecraft 1.20.1." }, "zh-CN" = { name = "JDK 17", description = "Eclipse Temurin 17（适用于 Minecraft 1.20.1）。" } }
 description = "Eclipse Temurin 17 — Minecraft 1.20.1."
@@ -88,6 +96,7 @@ source = { kind = "adoptium", major = 17 }
 
 [[component]]
 id = "yog.jdk.21"
+parallel_versions = true
 name = "JDK 21"
 localized = { "ru" = { name = "JDK 21", description = "Eclipse Temurin 21 — Minecraft 1.21.1." }, "zh-CN" = { name = "JDK 21", description = "Eclipse Temurin 21（适用于 Minecraft 1.21.1）。" } }
 description = "Eclipse Temurin 21 — Minecraft 1.21.1."
@@ -96,6 +105,7 @@ source = { kind = "adoptium", major = 21 }
 
 [[component]]
 id = "yog.jdk.25"
+parallel_versions = true
 name = "JDK 25"
 localized = { "ru" = { name = "JDK 25", description = "Eclipse Temurin 25 — Minecraft 26.x." }, "zh-CN" = { name = "JDK 25", description = "Eclipse Temurin 25（适用于 Minecraft 26.x）。" } }
 description = "Eclipse Temurin 25 — Minecraft 26.x."
