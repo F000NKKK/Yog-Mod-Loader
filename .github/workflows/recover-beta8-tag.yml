@@ -1,0 +1,29 @@
+name: Recover reviewed beta.8 tag only
+
+on:
+  push:
+    branches: [master]
+    paths: [binary-tag-recovery-request.json]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: loader-binary-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Validate exact approved publication and create only its tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/test-recover-beta8-tag.py
+          python3 scripts/recover-beta8-tag.py
