@@ -37,6 +37,7 @@ members = [
     "crates/yog-mirror",
     # locks that outlive a panic
     "crates/yog-sync",
+    "crates/yog-di",
     "crates/yog-storage",
     "crates/yog-config",
     # facade mod authors depend on

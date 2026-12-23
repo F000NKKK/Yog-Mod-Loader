@@ -1,0 +1,13 @@
+[package]
+name = "yog-di"
+version = "0.1.0"
+description = "Typed, scope-owned dependency injection for Rust composition roots."
+readme = "README.md"
+repository = { workspace = true }
+edition = { workspace = true }
+rust-version = { workspace = true }
+authors = { workspace = true }
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+yog-sync = { workspace = true }

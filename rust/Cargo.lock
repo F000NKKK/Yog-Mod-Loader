@@ -2584,6 +2584,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "yog-di"
+version = "0.1.0"
+dependencies = [
+ "yog-sync",
+]
+
+[[package]]
 name = "yog-dimensions"
 version = "0.22.0"
 dependencies = [

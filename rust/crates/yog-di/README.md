@@ -1,0 +1,60 @@
+# yog-di
+
+A typed dependency-injection container for Rust composition roots.
+
+A service is a concrete type or trait object, registered exactly once. A factory
+declares its dependency types and receives their typed handles, not the
+container. The graph is validated before any factory runs. Resolve at the edge
+of an application, inject what was resolved into constructors, and call the
+objects themselves afterwards.
+
+```rust
+use yog_di::{Arc, ContainerBuilder, Lifetime, dependency};
+
+trait Clock: Send + Sync {
+    fn ticks(&self) -> u64;
+}
+
+struct FixedClock;
+impl Clock for FixedClock {
+    fn ticks(&self) -> u64 { 42 }
+}
+
+struct Application {
+    clock: Arc<dyn Clock>,
+}
+
+fn main() -> Result<(), yog_di::Error> {
+    let mut builder = ContainerBuilder::new();
+    builder.register::<dyn Clock, _, _>(
+        Lifetime::Singleton, (), |()| Arc::new(FixedClock),
+    )?;
+    builder.register::<Application, _, _>(
+        Lifetime::Scoped, dependency::<dyn Clock>(),
+        |clock| Arc::new(Application { clock }),
+    )?;
+    let container = builder.build()?;
+    let scope = container.scope();
+    let app = scope.resolve::<Application>()?;
+    assert_eq!(app.clock.ticks(), 42);
+    Ok(())
+}
+```
+
+Nested dependency pairs support any number of dependencies, e.g.
+`(dependency::<A>(), (dependency::<B>(), dependency::<C>()))`.
+`try_register` supports fallible activation; failures are not cached.
+
+- **Transient:** each resolve constructs a new service handle.
+- **Scoped:** one service for the lifetime of a particular scope.
+- **Singleton:** shared by scopes that belong to one container, not process-wide.
+
+Cycles, missing registrations, duplicates and a singleton that depends on a
+scoped service (including indirectly) are errors. Scopes release their cached
+handles with consumers before dependencies. All returned handles follow normal
+`Arc` ownership: retaining a handle beyond a scope deliberately keeps the
+service alive.
+
+This crate does not extend the Yog ABI, replace the service bus, or transfer
+Rust/JVM objects across language boundaries. The container has no global
+registry and performs no lookup in a service's own methods.
