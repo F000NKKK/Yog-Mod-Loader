@@ -1,6 +1,7 @@
 //! Runtime view of the Installer's per-product version selections.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -20,7 +21,7 @@ struct Receipt {
     external: BTreeMap<String, Vec<ExternalBinding>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Hash)]
 struct ExternalBinding {
     id: String,
     version: String,
@@ -56,6 +57,19 @@ impl Profile {
             .unwrap_or_default();
         let external = receipt.external.remove(product).unwrap_or_default();
         Ok(Self { versions, external })
+    }
+
+    /// Process-local comparison key for checking whether a product's selected
+    /// tools changed. Other products' selections do not affect it.
+    pub fn revision(&self) -> u64 {
+        let mut hash = DefaultHasher::new();
+        self.versions.hash(&mut hash);
+        self.external.hash(&mut hash);
+        hash.finish()
+    }
+
+    pub fn has_pins(&self) -> bool {
+        !self.versions.is_empty()
     }
 
     /// Exact selected versions, if this component has explicit pins.
@@ -198,6 +212,9 @@ checked = []
 "#,
         )
         .unwrap();
+        let stable = home.profile("editor.stable").unwrap().revision();
+        assert_eq!(stable, home.profile("editor.stable").unwrap().revision());
+        assert_ne!(stable, home.profile("editor.nightly").unwrap().revision());
         let profile = home.profile("editor.stable").unwrap();
         assert!(profile.require_version("some.sdk", "1.0.0").is_ok());
         assert!(profile.require_version("some.sdk", "3.0.0").is_err());
