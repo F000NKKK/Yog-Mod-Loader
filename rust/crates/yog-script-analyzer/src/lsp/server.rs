@@ -209,6 +209,7 @@ impl Session {
                 "foldingRangeProvider": true,
                 "documentFormattingProvider": true,
                 "documentRangeFormattingProvider": true,
+                "documentOnTypeFormattingProvider": {"firstTriggerCharacter": "}"},
                 "documentSymbolProvider": true,
                 "workspaceSymbolProvider": true,
                 "documentHighlightProvider": true,
@@ -377,6 +378,19 @@ impl Session {
                 let uri = &request.text_document.uri;
                 Ok(json!(self.documents.get(uri).and_then(|doc| {
                     super::formatting::edits(uri, &doc.text, &request.options, Some(request.range))
+                })))
+            }
+            "textDocument/onTypeFormatting" => {
+                let request = decode::<lsp_types::DocumentOnTypeFormattingParams>(params)?;
+                let uri = &request.text_document_position.text_document.uri;
+                Ok(json!(self.documents.get(uri).and_then(|doc| {
+                    super::formatting::on_type(
+                        uri,
+                        &doc.text,
+                        &request.options,
+                        request.text_document_position.position,
+                        &request.ch,
+                    )
                 })))
             }
             "workspace/symbol" => {

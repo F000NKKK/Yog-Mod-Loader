@@ -55,7 +55,7 @@ mod folding;
 pub use folding::folding_ranges;
 
 mod format;
-pub use format::format_source;
+pub use format::{format_source, formatting_brace_range};
 
 mod inlay;
 pub use inlay::{

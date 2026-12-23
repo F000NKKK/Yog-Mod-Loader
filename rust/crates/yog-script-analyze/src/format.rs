@@ -42,6 +42,19 @@ pub fn format_source(
     unchanged_tokens(source, &tokens, &formatted, &after).then_some(formatted)
 }
 
+/// The exact brace block ending at the newly typed token, not a string or
+/// comment delimiter. The edit range never includes surrounding sibling code.
+#[must_use]
+pub fn formatting_brace_range(name: &str, source: &str, after: usize) -> Option<Range<usize>> {
+    let tokens = checked_lex(name, source)?;
+    let end = tokens.iter().position(|token| {
+        token.span.end as usize == after && punct(token) == Some(Punct::RBrace)
+    })?;
+    let ends = group_ends(&tokens)?;
+    let start = ends.iter().position(|index| *index == Some(end))?;
+    Some(tokens[start].span.start as usize..after)
+}
+
 fn checked_lex(name: &str, source: &str) -> Option<Vec<Token>> {
     if yog_analysis::preprocess::preprocess(source, &Default::default()).directives {
         return None;

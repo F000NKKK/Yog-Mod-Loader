@@ -1,6 +1,6 @@
 //! LSP text edits from the language formatter.
 
-use lsp_types::{FormattingOptions, Range, TextEdit, Uri};
+use lsp_types::{FormattingOptions, Position, Range, TextEdit, Uri};
 
 use super::document::{offset, range};
 
@@ -36,4 +36,26 @@ pub(super) fn edits(
         range(text, u32::try_from(from).ok()?, u32::try_from(to).ok()?)?,
         replacement.to_owned(),
     )])
+}
+
+/// LSP on-type formatting is intentionally limited to a typed closing brace.
+pub(super) fn on_type(
+    uri: &Uri,
+    text: &str,
+    options: &FormattingOptions,
+    position: Position,
+    trigger: &str,
+) -> Option<Vec<TextEdit>> {
+    if trigger != "}" {
+        return None;
+    }
+    let path = super::uri::file_path(uri)?;
+    let after = offset(text, position)?;
+    let matched = yog_script_analyze::formatting_brace_range(path.to_str()?, text, after)?;
+    let selection = range(
+        text,
+        matched.start.try_into().ok()?,
+        matched.end.try_into().ok()?,
+    )?;
+    edits(uri, text, options, Some(selection))
 }
