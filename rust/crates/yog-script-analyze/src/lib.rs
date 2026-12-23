@@ -73,7 +73,7 @@ mod pull_member;
 mod pull_property;
 pub use pull_member::pull_member_up;
 mod organize_imports;
-pub use organize_imports::unused_usings;
+pub use organize_imports::{unused_usings, unused_usings_with_attributes};
 mod quickfix;
 pub use quickfix::{ImportCompletion, ImportFix, complete_imports, missing_import};
 

@@ -12,13 +12,25 @@ use yog_data::Diagnostic;
 /// macros and commented/multiline directives are not guessed at.
 #[must_use]
 pub fn unused_usings(name: &str, text: &str, env: Env<'_>) -> Vec<Span> {
+    unused_usings_with_attributes(name, text, env, &[])
+}
+
+/// The same compiler proof, with exact ordinary attribute name spans from a
+/// build known not to load procedural macros. Unknown attributes stay opaque.
+#[must_use]
+pub fn unused_usings_with_attributes(
+    name: &str,
+    text: &str,
+    env: Env<'_>,
+    ordinary: &[Span],
+) -> Vec<Span> {
     if crate::is_nanites(name) || env.macros.is_some() {
         return Vec::new();
     }
     let mut report = Report::new(name, text);
     let lexed = crate::lexer::lex(text, &mut report);
     if report.out.iter().any(Diagnostic::is_error)
-        || unsafe_macro_syntax(&lexed)
+        || unsafe_macro_syntax(&lexed, ordinary)
         || !lexed
             .iter()
             .any(|token| matches!(&token.tok, Tok::Keyword(word) if word.text == "using"))
@@ -124,12 +136,12 @@ fn directive(decl: &Decl, text: &str) -> Option<Span> {
     .then_some(decl.span)
 }
 
-fn unsafe_macro_syntax(tokens: &[Token]) -> bool {
+fn unsafe_macro_syntax(tokens: &[Token], ordinary: &[Span]) -> bool {
     tokens.iter().any(|token| match &token.tok {
         Tok::Keyword(word) => word.text == "macro",
         Tok::Punct(Punct::Hash | Punct::Dollar) => true,
         Tok::Str(parts) => parts.iter().any(|part| match part {
-            StrPart::Expr { tokens, .. } => unsafe_macro_syntax(tokens),
+            StrPart::Expr { tokens, .. } => unsafe_macro_syntax(tokens, &[]),
             StrPart::Text(_) => false,
         }),
         _ => false,
@@ -145,8 +157,10 @@ fn unsafe_macro_syntax(tokens: &[Token]) -> bool {
                 open.tok,
                 Tok::Punct(Punct::LParen | Punct::LBrace | Punct::LBracket)
             )
-    }) || tokens.windows(2).any(|pair| {
-        matches!(pair[0].tok, Tok::Punct(Punct::LBracket)) && matches!(pair[1].tok, Tok::Ident(_))
+    }) || tokens.windows(2).enumerate().any(|(index, pair)| {
+        matches!(pair[0].tok, Tok::Punct(Punct::LBracket))
+            && matches!(pair[1].tok, Tok::Ident(_))
+            && !crate::format::resolved_attribute(&tokens[index + 1..], ordinary)
     })
 }
 

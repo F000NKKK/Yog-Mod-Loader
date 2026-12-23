@@ -179,7 +179,7 @@ fn possible_attribute(tokens: &[Token], i: usize, local: bool) -> bool {
 
 /// Check the final authored identifier of a simple or qualified attribute
 /// path, never an identifier inside an argument expression.
-fn resolved_attribute(tokens: &[Token], ordinary: &[Span]) -> bool {
+pub(crate) fn resolved_attribute(tokens: &[Token], ordinary: &[Span]) -> bool {
     let Some(first) = tokens
         .first()
         .filter(|token| matches!(token.tok, Tok::Ident(_)))

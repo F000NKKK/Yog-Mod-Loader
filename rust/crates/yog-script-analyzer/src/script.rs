@@ -517,25 +517,36 @@ pub(crate) fn with_refactor_env<T>(
 /// Project-wide source cleanup reuses the synchronized immutable snapshot.
 /// Each candidate still runs its own compiler proof against these declarations.
 #[cfg(feature = "lsp")]
-pub(crate) fn with_cleanup_env<T>(
+pub(crate) fn unused_usings(
     path: &str,
+    text: &str,
     opened: &OpenSources<'_>,
     cache: &ProjectCache,
-    action: impl FnOnce(yog_script_analyze::Env<'_>) -> T,
-) -> T {
+) -> Vec<yog_script_analyze::token::Span> {
     let source = Path::new(path);
     let Some(root) = mod_root(source) else {
-        return action(yog_script_analyze::Env::default());
+        return yog_script_analyze::unused_usings(path, text, Default::default());
     };
-    let snapshot = cache.snapshot(root, opened, None);
+    let relative = crate::shown_path(root, source);
+    let snapshot = cache.snapshot(root, opened, Some((&relative, text)));
     let project = &snapshot.project;
-    let others = project.other_declarations(&crate::shown_path(root, source));
-    action(yog_script_analyze::Env {
-        files: Some(&project.files),
-        to_server: project.to_server,
-        others: &others,
-        ..Default::default()
-    })
+    let others = project.other_declarations(&relative);
+    let ordinary = if text.contains('[') {
+        project.formatting_attributes(path, &relative, text)
+    } else {
+        Vec::new()
+    };
+    yog_script_analyze::unused_usings_with_attributes(
+        path,
+        text,
+        yog_script_analyze::Env {
+            files: Some(&project.files),
+            to_server: project.to_server,
+            others: &others,
+            ..Default::default()
+        },
+        &ordinary,
+    )
 }
 
 /// Navigate using the same project snapshot as semantic analysis.

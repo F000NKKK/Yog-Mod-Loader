@@ -566,3 +566,63 @@ fn stdio_organize_imports_preserves_required_using_and_comment() {
     client.close();
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn stdio_cleanup_keeps_attribute_namespace_and_refuses_unknown_macro() {
+    let root = std::env::temp_dir().join(format!("yog-attr-imports-{}", std::process::id()));
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(root.join("yog.toml"), "").unwrap();
+    let uri = url::Url::from_file_path(src.join("FabricationFeedback.ys"))
+        .unwrap()
+        .to_string();
+    let text = concat!(
+        "using System; // keep\nusing Yog.Native;\n",
+        "mod FabricationFeedback {\n",
+        "    [Service(\"yog:sound/play_to_player\")]\n",
+        "    static extern bool PlayToPlayer(string player, string sound, f32 volume, f32 pitch);\n",
+        "    [Provide(\"yog-vlsi:fabrication_feedback\")]\n",
+        "    static bool Play(string player) {\n",
+        "        return PlayToPlayer(player, \"yog-vlsi:fabricate\", 1.0f32, 1.0f32);\n",
+        "    }\n}",
+    );
+    let mut client = Client::start();
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":text}}),
+    );
+    let request = json!({"textDocument":{"uri":uri},"range":{"start":{"line":0,"character":0},"end":{"line":9,"character":1}},"context":{"diagnostics":[],"only":["source.organizeImports"]}});
+    let actions = client.request("textDocument/codeAction", request.clone());
+    verify(
+        &actions,
+        &uri,
+        "source.organizeImports",
+        1,
+        json!({"start":{"line":0,"character":0},"end":{"line":0,"character":13}}),
+        "",
+    );
+    let unknown = text.replace("Provide(", "Missing(");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":unknown}]}),
+    );
+    assert_eq!(
+        client.request("textDocument/codeAction", request.clone()),
+        json!([])
+    );
+    std::fs::write(
+        src.join("UnknownMacro.ys"),
+        "[Macro] class Meta : Attribute {}\n",
+    )
+    .unwrap();
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument":{"uri":uri,"version":3},"contentChanges":[{"text":text}]}),
+    );
+    assert_eq!(
+        client.request("textDocument/codeAction", request),
+        json!([])
+    );
+    client.close();
+    std::fs::remove_dir_all(root).unwrap();
+}

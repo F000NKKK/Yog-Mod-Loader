@@ -76,9 +76,7 @@ fn organize_imports(
     opened: &crate::script::OpenSources<'_>,
     cache: &crate::script::ProjectCache,
 ) -> Option<Value> {
-    let spans = crate::script::with_cleanup_env(path, opened, cache, |env| {
-        yog_script_analyze::unused_usings(path, text, env)
-    });
+    let spans = crate::script::unused_usings(path, text, opened, cache);
     let edits = spans
         .into_iter()
         .map(|span| {
