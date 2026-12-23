@@ -2,6 +2,7 @@
 """Validate the immutable, already-tested loader binary release selection."""
 
 import json
+import importlib.util
 import os
 import re
 import subprocess
@@ -17,7 +18,7 @@ def require(condition, message):
 
 
 def parse_request(request):
-    require(set(request) == {"expected_sha", "source_sha", "version", "run_id", "publish"}, "Unexpected release request fields")
+    require(set(request) in ({"expected_sha", "source_sha", "version", "run_id", "publish"}, {"expected_sha", "source_sha", "version", "run_id", "publish", "arm_equivalence"}), "Unexpected release request fields")
     for key in ("expected_sha", "source_sha"):
         require(isinstance(request[key], str) and re.fullmatch(r"[0-9a-f]{40}", request[key]), f"Invalid {key}")
     require(isinstance(request["version"], str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?", request["version"]), "Invalid release version")
@@ -53,7 +54,12 @@ def verify(request, repo, git_read=git, api=gh_api):
     parent = request["expected_sha"]
     require(git_read("rev-parse", "HEAD^") == parent, "Request parent is not the reviewed master")
     require(git_read("diff", "--name-only", "HEAD^", "HEAD").splitlines() == [REQUEST_PATH], "Only the binary release request may change")
-    if source != parent:
+    if "arm_equivalence" in request:
+        spec = importlib.util.spec_from_file_location("arm_fallback", Path(__file__).with_name("verify-debugger-arm-fallback.py"))
+        fallback = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fallback)
+        fallback.verify(request, repo, git_read, api, validate_run)
+    elif source != parent:
         require(git_read("rev-parse", parent + "^") == source, "Source is not the reviewed parent")
         require(git_read("diff", "--name-only", source, parent).splitlines() == ["rust/release-request.json"], "Only a crate release request may follow the reviewed source")
         crate_runs = api(f"repos/{repo}/actions/runs?head_sha={parent}&event=push&per_page=100")["workflow_runs"]
@@ -63,7 +69,7 @@ def verify(request, repo, git_read=git, api=gh_api):
     require(bool(git_read("show", f"{source}:docs/releases/{version}.md")), "Missing release notes")
     validate_run(api(f"repos/{repo}/actions/runs/{request['run_id']}"), source, ".github/workflows/release.yml")
     runs = api(f"repos/{repo}/actions/runs?head_sha={source}&event=push&per_page=100")["workflow_runs"]
-    for path in (".github/workflows/rust-quality.yml", ".github/workflows/debugger.yml"):
+    for path in (".github/workflows/rust-quality.yml",) if "arm_equivalence" in request else (".github/workflows/rust-quality.yml", ".github/workflows/debugger.yml"):
         require_workflow(runs, source, path)
 
 

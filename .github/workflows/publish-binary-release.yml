@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 3
+          fetch-depth: 0
           persist-credentials: false
       - id: request
         name: Validate reviewed commit and successful CI
@@ -31,6 +31,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          python3 scripts/test-binary-release-request.py
+          python3 scripts/test-debugger-arm-fallback.py
           python3 scripts/verify-binary-release-request.py
 
   publish:
