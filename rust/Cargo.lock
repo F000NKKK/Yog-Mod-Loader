@@ -2838,7 +2838,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script-analyze"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "substrate-data",
  "yog-analysis",
