@@ -13,14 +13,43 @@ use yog_script_ids::system::{LOGGER_MESSAGE, SERVICE};
 /// The class every attribute class inherits.
 use yog_script_ids::system::ATTRIBUTE;
 
+enum AttributeCheck {
+    Full,
+    Header,
+}
+
 impl Checker<'_, '_, '_> {
-    pub(super) fn attributes(&mut self, attributes: &[Attribute]) {
-        for a in attributes {
-            self.attribute(a);
+    /// Recover only authored attribute headers in the parser's remaining
+    /// declarations. Unrelated broken bodies do not erase resolved metadata.
+    pub(super) fn attribute_headers(&mut self, declarations: &[ast::Decl]) {
+        for declaration in declarations {
+            for attribute in &declaration.attributes {
+                self.attribute(attribute, AttributeCheck::Header);
+            }
+            if let ast::DeclKind::Namespace { path, body } = &declaration.kind {
+                let path: Vec<_> = path.iter().map(|name| name.text.clone()).collect();
+                match body {
+                    None => self.ns = [self.ns.clone(), path].concat(),
+                    Some(body) => {
+                        let inner = [self.ns.clone(), path].concat();
+                        let outer = std::mem::replace(&mut self.ns, inner);
+                        self.attribute_headers(body);
+                        self.ns = outer;
+                    }
+                }
+            } else {
+                self.attribute_headers(declaration.kind.members());
+            }
         }
     }
 
-    fn attribute(&mut self, a: &Attribute) {
+    pub(super) fn attributes(&mut self, attributes: &[Attribute]) {
+        for a in attributes {
+            self.attribute(a, AttributeCheck::Full);
+        }
+    }
+
+    fn attribute(&mut self, a: &Attribute, mode: AttributeCheck) {
         let (Some(first), Some(last)) = (a.path.first(), a.path.last()) else {
             return;
         };
@@ -96,6 +125,9 @@ impl Checker<'_, '_, '_> {
                     std::iter::once((class.clone(), params.as_slice(), &sig)),
                 );
             }
+        }
+        if matches!(mode, AttributeCheck::Header) {
+            return;
         }
         // `[Derive(Clone)]` names macros, not values: a class without a
         // constructor takes what its macro reads.

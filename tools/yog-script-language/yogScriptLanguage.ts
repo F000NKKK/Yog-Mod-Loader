@@ -1,5 +1,5 @@
 import { StreamLanguage, type StringStream } from "@codemirror/language";
-import { scriptKeywords, scriptTypes } from "./words.generated";
+import { scriptControlKeywords, scriptKeywords, scriptTypes } from "./words.generated";
 
 /** A lexical editor mode, not a second compiler. Open constructs survive incomplete edits. */
 type Frame =
@@ -79,6 +79,7 @@ function code(stream: StringStream, state: State): string | null {
       // User identifiers have no syntactic color. Only the language server can
       // decide whether a name is a type, member, or variable.
       if (scriptTypes.has(word)) return "typeName";
+      if (scriptControlKeywords.has(word)) return "controlKeyword";
       return scriptKeywords.has(word) ? "keyword" : null;
     }
     const char = stream.next();

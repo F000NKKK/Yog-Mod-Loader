@@ -49,6 +49,8 @@ pub enum Role {
     Modifier(Modifier),
     /// A built-in type (`i32`, `string`, `void`).
     BuiltinType,
+    /// A reserved word controlling execution or branching (editor lexical role).
+    ControlFlow,
     /// Starts an item of a patch (`before`, `add`, …).
     PatchItem {
         parse: fn(&mut Parser) -> PResult<PatchItem>,

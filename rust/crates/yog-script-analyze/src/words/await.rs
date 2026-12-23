@@ -8,7 +8,7 @@ pub static WORD: Word = Word {
     text: "await",
     doc: "Waits for a task in an `async` method, the game going on meanwhile: `await Task.Delay(5s);`.",
     reserved: true,
-    roles: &[Role::Prefix { starts: None, parse }],
+    roles: &[Role::ControlFlow, Role::Prefix { starts: None, parse }],
 };
 
 fn parse(p: &mut Parser) -> PResult<Expr> {

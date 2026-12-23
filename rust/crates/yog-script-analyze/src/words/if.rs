@@ -9,7 +9,7 @@ pub static WORD: Word = Word {
     doc: "Runs a statement when a condition holds, else another: `if (Level.IsDay) Charge(); else { … }`. \
           A value is `c ? a : b`.",
     reserved: true,
-    roles: &[Role::Stmt { parse }],
+    roles: &[Role::ControlFlow, Role::Stmt { parse }],
 };
 
 fn parse(p: &mut Parser) -> PResult<Stmt> {

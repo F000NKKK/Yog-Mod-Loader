@@ -9,7 +9,7 @@ pub static WORD: Word = Word {
     text: "for",
     doc: "A counted loop: `for (let mut i = 0; i < 4; i += 1) { … }`. Over items, `foreach`.",
     reserved: true,
-    roles: &[Role::Stmt { parse }],
+    roles: &[Role::ControlFlow, Role::Stmt { parse }],
 };
 
 fn parse(p: &mut Parser) -> PResult<Stmt> {

@@ -8,7 +8,7 @@ pub static WORD: Word = Word {
     text: "while",
     doc: "Runs a statement again while a condition holds: `while (queue.Count > 0) { … }`.",
     reserved: true,
-    roles: &[Role::Stmt { parse }],
+    roles: &[Role::ControlFlow, Role::Stmt { parse }],
 };
 
 fn parse(p: &mut Parser) -> PResult<Stmt> {

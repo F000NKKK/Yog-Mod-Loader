@@ -9,7 +9,7 @@ pub static WORD: Word = Word {
     doc: "Goes on from a label of its block or one around it (`goto retry;` to `retry:`), or, in a `switch`, \
           from another section: `goto case 2;`, `goto default;` (C#'s).",
     reserved: true,
-    roles: &[Role::Stmt { parse }],
+    roles: &[Role::ControlFlow, Role::Stmt { parse }],
 };
 
 fn parse(p: &mut Parser) -> PResult<Stmt> {

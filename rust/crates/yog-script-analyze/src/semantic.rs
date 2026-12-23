@@ -121,6 +121,24 @@ pub fn check_with_semantics(
             checked = recovered;
         }
     }
+    if !checked.types.collects_semantics()
+        && let Some(written) = checked.symbols.written_types.as_ref()
+    {
+        let nanites = crate::is_nanites(name);
+        let allowed = crate::typeck::Allowed {
+            nanites,
+            to_server: env.to_server,
+            content: env.content.map(<[_]>::to_vec),
+        };
+        let mut recovery_report = yog_analysis::Report::new(name, source);
+        checked.types = crate::typeck::attribute_semantics(
+            &checked.file,
+            allowed,
+            (env.game.filter(|_| nanites), env.others),
+            &mut recovery_report,
+            written,
+        );
+    }
     let mut tokens = BTreeMap::new();
     let mut add = |span: Span,
                    kind: SemanticKind,

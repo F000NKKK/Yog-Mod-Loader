@@ -205,7 +205,27 @@ pub(crate) fn check<'d>(
     .0
 }
 
+/// Recover proven attribute metadata from parsed declaration headers only.
+/// Never walk a malformed method body or add its speculative diagnostics.
+pub(crate) fn attribute_semantics<'d>(
+    file: &'d File,
+    allowed: Allowed,
+    (index, others): (Option<&ClassIndex>, &[&'d [crate::ast::Decl]]),
+    report: &mut Report<'_>,
+    written: &std::collections::HashSet<usize>,
+) -> Types {
+    check_with_editor(
+        file,
+        allowed,
+        (index, others),
+        report,
+        Editor::AttributeRecovery(written),
+    )
+    .0
+}
+
 enum Editor<'a> {
+    AttributeRecovery(&'a std::collections::HashSet<usize>),
     None,
     Semantics(
         &'a std::collections::HashSet<usize>,
@@ -222,7 +242,9 @@ fn check_with_editor<'d>(
     report: &mut Report<'_>,
     editor: Editor<'_>,
 ) -> (Types, Option<Vec<crate::CompletionName>>) {
+    let recover_attributes = matches!(&editor, Editor::AttributeRecovery(_));
     let (written_types, member_probe, signature, implementation) = match editor {
+        Editor::AttributeRecovery(written) => (Some(written), None, None, None),
         Editor::None => (None, None, None, None),
         Editor::Semantics(written, query) => (Some(written), None, None, query),
         Editor::Completion(probe) => (None, Some(probe), None, None),
@@ -284,6 +306,10 @@ fn check_with_editor<'d>(
             result: None,
         }),
     };
+    if recover_attributes {
+        c.attribute_headers(&file.decls);
+        return (c.types, None);
+    }
     c.type_bases();
     c.type_delegates();
     c.type_operators();

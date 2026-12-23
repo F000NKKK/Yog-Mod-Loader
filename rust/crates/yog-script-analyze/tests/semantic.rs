@@ -724,3 +724,47 @@ fn goto_completion_offers_only_labels_in_reach() {
     assert_eq!(result.names[0].spelling, "target");
     assert_eq!(result.names[0].kind, SemanticKind::Label);
 }
+
+#[test]
+fn attributes_survive_a_separate_broken_body_without_inventing_targets() {
+    let sibling = "namespace Project;\n/// Custom marker docs.\nclass Marker : Attribute {}";
+    let other = declarations("marker.ys", sibling, Env::default());
+    let source = r#"using Project;
+namespace Project.Work {
+    [Marker]
+    class Marked {}
+    [Project.Marker]
+    class Qualified {}
+    [NotAnAttribute]
+    class Invalid {}
+    class NotAnAttribute {}
+    bool Broken() { break; return true; }
+}"#;
+    let (diagnostics, tokens) = yog_script_analyze::check_with_semantics(
+        "broken.ys",
+        source,
+        Env {
+            others: &[&other],
+            ..Env::default()
+        },
+    );
+    assert!(!diagnostics.is_empty());
+    let decorators: Vec<_> = tokens
+        .iter()
+        .filter(|token| token.kind == SemanticKind::Decorator)
+        .collect();
+    assert_eq!(decorators.len(), 2, "{decorators:?}");
+    for token in decorators {
+        assert_eq!(
+            &source[token.span.start as usize..token.span.end as usize],
+            "Marker"
+        );
+        assert_eq!(token.documentation.as_deref(), Some("Custom marker docs."));
+        let target = token.project_definition.as_ref().unwrap();
+        assert_eq!(target.source, 0);
+        assert_eq!(
+            &sibling[target.span.start as usize..target.span.end as usize],
+            "Marker"
+        );
+    }
+}

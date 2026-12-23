@@ -8,7 +8,7 @@ pub static WORD: Word = Word {
     text: "break",
     doc: "Leaves the loop it's in.",
     reserved: true,
-    roles: &[Role::Stmt { parse }],
+    roles: &[Role::ControlFlow, Role::Stmt { parse }],
 };
 
 fn parse(p: &mut Parser) -> PResult<Stmt> {

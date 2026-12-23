@@ -8,7 +8,7 @@ pub static WORD: Word = Word {
     text: "return",
     doc: "Ends the method, with a value when it gives one: `return Left <= 0t;`.",
     reserved: true,
-    roles: &[Role::Stmt { parse }],
+    roles: &[Role::ControlFlow, Role::Stmt { parse }],
 };
 
 fn parse(p: &mut Parser) -> PResult<Stmt> {

@@ -10,7 +10,7 @@ pub static WORD: Word = Word {
     doc: "Runs a statement once per item: `foreach (let battery in Inventory) Charge.Push(battery.Charge);`, \
           `foreach (let (key, value) in scores) { … }`; `let mut` lends each item to be changed.",
     reserved: true,
-    roles: &[Role::Stmt { parse }],
+    roles: &[Role::ControlFlow, Role::Stmt { parse }],
 };
 
 fn parse(p: &mut Parser) -> PResult<Stmt> {

@@ -6,5 +6,5 @@ pub static WORD: Word = Word {
     text: "else",
     doc: "The other branch: `if (c) … else …`, `version (…) { … } else { … }`.",
     reserved: true,
-    roles: &[Role::Part],
+    roles: &[Role::ControlFlow, Role::Part],
 };

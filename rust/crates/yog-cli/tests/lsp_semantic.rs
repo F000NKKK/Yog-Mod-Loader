@@ -858,6 +858,34 @@ mod FabricationFeedback {
         signature["signatures"][0]["label"],
         "Service(string address)"
     );
+    let broken = format!("{source}\nstatic bool Broken() {{ break; return true; }}");
+    write_frame(&mut input,&json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":broken}]}})).unwrap();
+    write_frame(&mut input,&json!({"jsonrpc":"2.0","id":90,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":uri}}})).unwrap();
+    let result: SemanticTokens =
+        serde_json::from_value(reply(&mut output)["result"].clone()).unwrap();
+    let marks = decode_marks(&broken, &result, legend);
+    assert!(
+        marks.contains(&(7, "Marker".into(), "decorator".into())),
+        "{marks:?}"
+    );
+    assert!(
+        marks.contains(&(4, "Service".into(), "decorator".into())),
+        "{marks:?}"
+    );
+    write_frame(&mut input,&json!({"jsonrpc":"2.0","id":91,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":7,"character":6}}})).unwrap();
+    let hover = reply(&mut output);
+    assert!(
+        hover["result"]["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("A local test marker")
+    );
+    write_frame(&mut input,&json!({"jsonrpc":"2.0","id":92,"method":"textDocument/definition","params":{"textDocument":{"uri":uri},"position":{"line":7,"character":6}}})).unwrap();
+    assert_eq!(
+        reply(&mut output)["result"]["range"]["start"],
+        json!({"line":2,"character":6})
+    );
+
     write_frame(
         &mut input,
         &json!({"jsonrpc":"2.0","id":9,"method":"shutdown"}),

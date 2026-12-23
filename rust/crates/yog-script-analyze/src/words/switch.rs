@@ -12,7 +12,7 @@ pub static WORD: Word = Word {
           As a statement, C#'s: `switch (n) { case 1: … break; case 2: case 3: … break; default: … break; }`, \
           a section's `break` leaving the switch.",
     reserved: true,
-    roles: &[Role::Infix { level: Level::Switch, parse }, Role::Stmt { parse: statement }],
+    roles: &[Role::ControlFlow, Role::Infix { level: Level::Switch, parse }, Role::Stmt { parse: statement }],
 };
 
 fn parse(p: &mut Parser, left: Expr) -> PResult<Expr> {

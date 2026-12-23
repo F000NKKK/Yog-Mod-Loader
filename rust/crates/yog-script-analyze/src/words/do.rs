@@ -8,7 +8,7 @@ pub static WORD: Word = Word {
     text: "do",
     doc: "Runs a statement once, then again while a condition holds: `do { … } while (more);`.",
     reserved: true,
-    roles: &[Role::Stmt { parse }],
+    roles: &[Role::ControlFlow, Role::Stmt { parse }],
 };
 
 fn parse(p: &mut Parser) -> PResult<Stmt> {
