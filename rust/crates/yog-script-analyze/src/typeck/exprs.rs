@@ -149,6 +149,9 @@ impl Checker<'_, '_, '_> {
 
     /// Name `e`: a local's (marked so), a member's, a type's.
     fn ident(&mut self, e: &Expr, name: &str) -> Type {
+        if self.capture_unqualified_completion(name, e.span) {
+            return Type::Unknown;
+        }
         if let Some(depth) = self.scopes.iter().rposition(|s| s.contains_key(name)) {
             self.types.set_local(e);
             let mut t = self.scopes[depth][name].ty.clone();

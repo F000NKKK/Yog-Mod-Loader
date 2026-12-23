@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::{Allowed, Checker, Editor, Type, check_with_editor};
 use crate::ast::{Decl, DeclKind, File, Modifier, Name};
-use crate::completion::{CompletionDeclaration, MemberProbe, PROBE_NAME};
+use crate::completion::{CompletionDeclaration, MemberProbe, PROBE_NAME, ProbeMode};
 use crate::semantic::SymbolSource;
 use crate::{CompletionName, Env, SemanticKind, token::Span};
 
@@ -13,6 +13,7 @@ pub(crate) fn complete_members(
     env: Env<'_>,
     report: &mut yog_analysis::Report<'_>,
     span: Span,
+    mode: ProbeMode,
 ) -> Option<Vec<CompletionName>> {
     check_with_editor(
         file,
@@ -23,7 +24,12 @@ pub(crate) fn complete_members(
         },
         (None, env.others),
         report,
-        Editor::Completion(MemberProbe { span, result: None }),
+        Editor::Completion(MemberProbe {
+            span,
+            mode,
+            static_context: false,
+            result: None,
+        }),
     )
     .1
 }
@@ -96,7 +102,7 @@ impl Checker<'_, '_, '_> {
             || !self
                 .member_probe
                 .as_ref()
-                .is_some_and(|p| p.span == last.span)
+                .is_some_and(|p| p.mode == ProbeMode::Member && p.span == last.span)
         {
             return false;
         }
@@ -141,7 +147,7 @@ impl Checker<'_, '_, '_> {
             || !self
                 .member_probe
                 .as_ref()
-                .is_some_and(|probe| name.span == probe.span)
+                .is_some_and(|probe| probe.mode == ProbeMode::Member && name.span == probe.span)
         {
             return false;
         }
@@ -151,8 +157,8 @@ impl Checker<'_, '_, '_> {
             Type::Yog(name) => surface.complete_group(name, |methods| {
                 self.to_server || !super::surface::requires_to_server(methods)
             }),
-            Type::Namespace(name) if super::names::yog_ns() == [name.as_str()] => {
-                Some(surface.complete_root())
+            Type::Namespace(name) => {
+                Some(self.namespace_completion(&super::names::split(name), true))
             }
             other => self.declared_members(other),
         };
@@ -162,7 +168,7 @@ impl Checker<'_, '_, '_> {
         true
     }
 
-    fn declared_members(&self, receiver: &Type) -> Option<Vec<CompletionName>> {
+    pub(super) fn declared_members(&self, receiver: &Type) -> Option<Vec<CompletionName>> {
         let (on, statics) = match receiver {
             Type::Static(name, args) => (self.statics_type(name, args), true),
             Type::Own(..) => (receiver.clone(), false),

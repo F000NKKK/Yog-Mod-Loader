@@ -28,6 +28,18 @@ impl Checker<'_, '_, '_> {
     }
 
     pub(super) fn decl(&mut self, d: &Decl) {
+        let previous = self.member_probe.as_ref().map(|p| p.static_context);
+        if let Some(probe) = &mut self.member_probe {
+            probe.static_context =
+                probe.static_context || d.has(Modifier::Static) || d.has(Modifier::Const);
+        }
+        self.decl_inner(d);
+        if let (Some(probe), Some(previous)) = (&mut self.member_probe, previous) {
+            probe.static_context = previous;
+        }
+    }
+
+    fn decl_inner(&mut self, d: &Decl) {
         self.attributes(&d.attributes);
         self.extern_has_service(d);
         self.partial_generated(d);
@@ -101,6 +113,7 @@ impl Checker<'_, '_, '_> {
                 let target = self.type_of(&p.target);
                 self.within(Some(target), side, None, |c| c.patch(&p.items));
             }
+            DeclKind::Using { path, statics, .. } => self.capture_using_completion(path, *statics),
             DeclKind::Namespace { path, body } => {
                 let path: Vec<String> = path.iter().map(|n| n.text.clone()).collect();
                 match body {

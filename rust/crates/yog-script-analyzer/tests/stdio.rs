@@ -76,3 +76,71 @@ fn direct_stdio_preserves_protocol_and_unsaved_document_analysis() {
     input.flush().unwrap();
     assert!(child.wait().unwrap().success());
 }
+
+#[test]
+fn direct_stdio_completes_unqualified_view_model_members_while_typing() {
+    let uri =
+        url::Url::from_file_path(std::env::temp_dir().join("analyzer-completion-view-model.ys"))
+            .unwrap()
+            .to_string();
+    let mut child = Command::new(ANALYZER)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+    )
+    .unwrap();
+    response(&mut output, 1);
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+    )
+    .unwrap();
+    let prefix = "class PortViewModel { public string Label; void Open() { ";
+    for (version, partial) in [(1, "l"), (2, "la"), (3, "lab")] {
+        let source = format!("{prefix}{partial}; }} }}");
+        if version == 1 {
+            write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"yog-script","version":version,"text":source}}})).unwrap();
+        } else {
+            write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":source}]}})).unwrap();
+        }
+        let id = version + 1;
+        write_frame(&mut input, &json!({"jsonrpc":"2.0","id":id,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":0,"character":prefix.len()+partial.len()}}})).unwrap();
+        let result = response(&mut output, id);
+        let items = result
+            .as_array()
+            .or_else(|| result.get("items").and_then(Value::as_array))
+            .unwrap();
+        let item = items
+            .iter()
+            .find(|item| item["label"] == "Label")
+            .unwrap_or_else(|| panic!("{result}"));
+        assert_eq!(item["textEdit"]["newText"], "Label");
+        assert_eq!(
+            item["textEdit"]["range"]["start"]["character"],
+            prefix.len()
+        );
+        assert_eq!(
+            item["textEdit"]["range"]["end"]["character"],
+            prefix.len() + partial.len()
+        );
+    }
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":5,"method":"shutdown","params":null}),
+    )
+    .unwrap();
+    assert!(response(&mut output, 5).is_null());
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"exit","params":null}),
+    )
+    .unwrap();
+    input.flush().unwrap();
+    assert!(child.wait().unwrap().success());
+}

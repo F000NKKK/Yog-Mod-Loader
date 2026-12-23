@@ -237,12 +237,23 @@ fn complete_lexical(path: &str, source: &str, offset: usize) -> Option<(Completi
         (crate::versions::newest(), Env::default()),
         &mut report,
     );
+    lexical_from(&file, &mut report, &site, span, source, text.len())
+}
+
+fn lexical_from(
+    file: &crate::ast::File,
+    report: &mut yog_analysis::Report<'_>,
+    site: &Site,
+    span: Span,
+    source: &str,
+    text_len: usize,
+) -> Option<(Completion, bool)> {
     let (mut names, labels_only) = crate::resolve::complete(
-        &file,
-        &mut report,
+        file,
+        report,
         Probe {
             span,
-            prefix: site.prefix,
+            prefix: site.prefix.clone(),
             verbatim: site.verbatim,
             locals: HashSet::new(),
             result: None,
@@ -250,7 +261,7 @@ fn complete_lexical(path: &str, source: &str, offset: usize) -> Option<(Completi
         },
     )?;
     for name in &mut names {
-        name.restore_declaration(source, site.range, text.len() as i64 - source.len() as i64)?;
+        name.restore_declaration(source, site.range, text_len as i64 - source.len() as i64)?;
     }
     Some((
         Completion {
@@ -261,8 +272,8 @@ fn complete_lexical(path: &str, source: &str, offset: usize) -> Option<(Completi
     ))
 }
 
-/// Completes macro names at a lexical expression site or in an existing
-/// macro invocation. The compiler's own declaration table supplies names.
+/// Completes lexical names, implicit receiver members, types, namespaces
+/// and macros using parsed declarations and the exact editor probe.
 #[must_use]
 pub fn complete_expressions(
     path: &str,
@@ -274,12 +285,59 @@ pub fn complete_expressions(
     if site.member {
         return None;
     }
-    let lexical = complete_lexical(path, source, offset);
+    let (scratch, span) = site.edit(source)?;
+    let mut scratch_report = yog_analysis::Report::new(path, &scratch);
+    let file = crate::read(
+        path,
+        &scratch,
+        (crate::versions::newest(), env),
+        &mut scratch_report,
+    );
+    let lexical = lexical_from(
+        &file,
+        &mut scratch_report,
+        &site,
+        span,
+        source,
+        scratch.len(),
+    );
+    let expression_site = lexical.is_some();
     let mut result = match lexical {
         Some((completion, true)) => return Some(completion),
         Some((completion, false)) => Some(completion),
         None => None,
     };
+    if let Some(mut typed) = crate::typeck::complete_members(
+        &file,
+        env,
+        &mut scratch_report,
+        span,
+        ProbeMode::Unqualified,
+    ) {
+        typed.retain(|name| prefix_matches(&name.spelling, &site.prefix));
+        for name in &mut typed {
+            name.restore_declaration(
+                source,
+                site.range,
+                scratch.len() as i64 - source.len() as i64,
+            )?;
+            escape_candidate(name, &site);
+        }
+        let completion = result.get_or_insert_with(|| Completion {
+            range: site.range,
+            names: Vec::new(),
+        });
+        let lexical: HashSet<String> = completion
+            .names
+            .iter()
+            .map(|name| name.spelling.clone())
+            .collect();
+        completion.names.extend(
+            typed
+                .into_iter()
+                .filter(|name| !lexical.contains(&name.spelling)),
+        );
+    }
     let mut report = yog_analysis::Report::new(path, source);
     let mc = env
         .game
@@ -287,8 +345,11 @@ pub fn complete_expressions(
     let text = crate::preprocessed(source, mc, crate::is_nanites(path), &mut report);
     let mut tokens = crate::lexer::lex(&text, &mut report);
     let existing = crate::macros::macro_name_at(&tokens, site.range);
-    if result.is_none() && !existing {
-        return None;
+    if !existing && !expression_site {
+        let mut completion = result?;
+        sort_matches(&mut completion.names, &site.prefix);
+        completion.names.truncate(128);
+        return Some(completion);
     }
     let names = crate::macros::complete(
         &mut tokens,
@@ -305,7 +366,7 @@ pub fn complete_expressions(
     }
     let result = result.as_mut()?;
     result.names.extend(names);
-    result.names.sort_by(|a, b| a.spelling.cmp(&b.spelling));
+    sort_matches(&mut result.names, &site.prefix);
     result.names.truncate(128);
     Some(Completion {
         range: result.range,
@@ -326,9 +387,42 @@ fn original_span(span: Span, replaced: Span, probe_end: u32, length_delta: i64) 
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProbeMode {
+    Unqualified,
+    Member,
+}
+
 pub(crate) struct MemberProbe {
     pub(crate) span: Span,
+    pub(crate) mode: ProbeMode,
+    pub(crate) static_context: bool,
     pub(crate) result: Option<Vec<CompletionName>>,
+}
+
+pub(crate) fn prefix_matches(name: &str, prefix: &str) -> bool {
+    name.starts_with(prefix)
+        || name
+            .get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+}
+
+fn sort_matches(names: &mut [CompletionName], prefix: &str) {
+    names.sort_by(|a, b| {
+        let rank =
+            |name: &CompletionName| !name.spelling.trim_start_matches('@').starts_with(prefix);
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| a.spelling.cmp(&b.spelling))
+    });
+}
+
+fn escape_candidate(name: &mut CompletionName, site: &Site) {
+    if !name.spelling.starts_with('@')
+        && (site.verbatim || crate::spelling::is_keyword(&name.spelling))
+    {
+        name.spelling.insert(0, '@');
+    }
 }
 
 /// Completes members of resolved receivers and declaration attributes, including
@@ -352,7 +446,7 @@ pub fn complete_members_in(
     let query = |text: &str| {
         let mut report = yog_analysis::Report::new(path, text);
         let file = crate::read(path, text, (crate::versions::newest(), env), &mut report);
-        crate::typeck::complete_members(&file, env, &mut report, span)
+        crate::typeck::complete_members(&file, env, &mut report, span, ProbeMode::Member)
     };
     let mut names = if let Some(names) = query(&text) {
         names
@@ -378,15 +472,13 @@ pub fn complete_members_in(
         text = repair;
         names
     };
-    names.retain(|name| name.spelling.starts_with(&site.prefix));
+    names.retain(|name| prefix_matches(&name.spelling, &site.prefix));
     let delta = text.len() as i64 - source.len() as i64;
     for name in &mut names {
         name.restore_declaration(source, site.range, delta)?;
-        if site.verbatim || crate::spelling::is_keyword(&name.spelling) {
-            name.spelling.insert(0, '@');
-        }
+        escape_candidate(name, &site);
     }
-    names.sort_by(|a, b| a.spelling.cmp(&b.spelling));
+    sort_matches(&mut names, &site.prefix);
     names.truncate(128);
     Some(Completion {
         range: site.range,

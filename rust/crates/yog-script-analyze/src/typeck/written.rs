@@ -30,6 +30,9 @@ impl Checker<'_, '_, '_> {
             // `A & B`: an object with both; checked as the first.
             TypeKind::Both(all) => all.first().map_or(Type::Unknown, |t| self.type_of(t)),
             TypeKind::Path { path, args } => {
+                if self.capture_type_completion(path) {
+                    return Type::Unknown;
+                }
                 let args: Vec<Type> = args.iter().map(|a| self.type_of(a)).collect();
                 let typed = match path.as_slice() {
                     [one] => self.named(&one.text, args, t.span),

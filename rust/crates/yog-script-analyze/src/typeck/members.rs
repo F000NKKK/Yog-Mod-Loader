@@ -333,6 +333,11 @@ impl Checker<'_, '_, '_> {
 
     /// What `callee` calls.
     pub(super) fn callee(&mut self, callee: &Expr) -> Callee {
+        if let ExprKind::Ident(name) = &callee.kind
+            && self.capture_unqualified_completion(name, callee.span)
+        {
+            return Callee::Unknown;
+        }
         match &callee.kind {
             // A delegate called: `handler(x)`.
             ExprKind::Ident(name) if self.delegate(name).is_some() => {

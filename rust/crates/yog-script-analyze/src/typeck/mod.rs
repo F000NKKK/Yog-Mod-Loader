@@ -16,6 +16,7 @@ mod calls;
 mod collections;
 pub mod commands;
 mod completion;
+mod completion_names;
 mod constraints;
 mod content;
 mod content_ids;

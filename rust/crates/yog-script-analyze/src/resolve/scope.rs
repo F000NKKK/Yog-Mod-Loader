@@ -244,7 +244,7 @@ impl Resolver<'_, '_> {
         let mut choices = Vec::new();
         for scope in self.scopes.iter().rev() {
             for (name, &id) in &scope.names {
-                if !seen.insert(name) || !name.starts_with(&probe.prefix) {
+                if !seen.insert(name) || !crate::completion::prefix_matches(name, &probe.prefix) {
                     continue;
                 }
                 let kind = match self.symbols.defs[id].kind {
@@ -279,7 +279,17 @@ impl Resolver<'_, '_> {
                 choices.push(choice);
             }
         }
-        choices.sort_unstable_by(|a, b| a.spelling.cmp(&b.spelling));
+        choices.sort_unstable_by(|a, b| {
+            let rank = |name: &CompletionName| {
+                !name
+                    .spelling
+                    .trim_start_matches('@')
+                    .starts_with(&probe.prefix)
+            };
+            rank(a)
+                .cmp(&rank(b))
+                .then_with(|| a.spelling.cmp(&b.spelling))
+        });
         choices.truncate(128);
         probe.result = Some(choices);
     }
