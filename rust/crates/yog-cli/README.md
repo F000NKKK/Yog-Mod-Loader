@@ -15,7 +15,7 @@ Use `yog --help` to discover commands, `yog check` to validate a project, and `y
 ## Installation
 
 ```sh
-cargo install --locked yog-cli --version 0.60.0
+cargo install --locked yog-cli --version 0.61.0
 yog --help
 ```
 
