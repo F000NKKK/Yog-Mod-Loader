@@ -11,6 +11,7 @@ on:
       - "rust/Cargo.toml"
       - "rust/Cargo.lock"
       - "rust-toolchain.toml"
+      - "installer/**"
       - "scripts/test-ide-prepare.py"
       - "scripts/test-ide-rust-analyzer.py"
       - ".github/workflows/ide-prepare.yml"
@@ -24,6 +25,7 @@ on:
       - "rust/Cargo.toml"
       - "rust/Cargo.lock"
       - "rust-toolchain.toml"
+      - "installer/**"
       - "scripts/test-ide-prepare.py"
       - "scripts/test-ide-rust-analyzer.py"
       - ".github/workflows/ide-prepare.yml"
@@ -44,6 +46,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Validate release compatibility descriptor
+        run: |
+          python3 -m unittest discover -s installer -p 'test_*.py'
+          python3 installer/release_requirements.py "$RUNNER_TEMP/yog-release.json"
       - name: Pinned Rust toolchain
         run: |
           set -euo pipefail

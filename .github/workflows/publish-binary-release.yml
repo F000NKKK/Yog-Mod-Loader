@@ -75,11 +75,12 @@ jobs:
           target=(--target "$SOURCE_SHA"); [[ -n "$existing" ]] && target=(--verify-tag)
           test -s installer/catalog.toml
           cp installer/catalog.toml out/installer-catalog.toml
-          gh release create "$RELEASE_VERSION" "${jars[@]}" out/yog-runtime-symbols.zip out/installer-catalog.toml \
+          python3 installer/release_requirements.py out/yog-release.json
+          gh release create "$RELEASE_VERSION" "${jars[@]}" out/yog-runtime-symbols.zip out/installer-catalog.toml out/yog-release.json \
             "${target[@]}" --draft --title "Yog $RELEASE_VERSION" --notes-file "$notes" "${pre[@]}"
           gh release view "$RELEASE_VERSION" --json isDraft,assets > release.json
-          expected="$(printf '%s\n' "${jars[@]}" out/yog-runtime-symbols.zip out/installer-catalog.toml | xargs -n1 basename | sort)"
+          expected="$(printf '%s\n' "${jars[@]}" out/yog-runtime-symbols.zip out/installer-catalog.toml out/yog-release.json | xargs -n1 basename | sort)"
           actual="$(jq -er '.assets[] | select(.size > 0) | .name' release.json | sort)"
-          jq -e '.isDraft and (.assets | length == 13)' release.json >/dev/null
+          jq -e '.isDraft and (.assets | length == 14)' release.json >/dev/null
           [[ "$actual" == "$expected" ]]
           gh release edit "$RELEASE_VERSION" --draft=false
