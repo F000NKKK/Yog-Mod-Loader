@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{generate_with, parse_xml};
+use super::{parse_xml, screen::generate_sources};
 use yog_data::Diagnostic;
 
 /// Where generated screen code goes, under the project root.
@@ -52,6 +52,14 @@ pub fn generated_path(root: &Path, name: &str) -> PathBuf {
 /// Rust files, and what a generated one's name ends with.
 const RS: &str = "rs";
 const GENERATED_EXT: &str = ".g.rs";
+pub(crate) const SCRIPT_EXT: &str = ".yui.g.ys";
+
+fn generated_script_path(root: &Path, name: &str) -> PathBuf {
+    root.join(GENERATED_DIR).join(format!(
+        "{}{SCRIPT_EXT}",
+        crate::ui::vm::script::module_name(name)
+    ))
+}
 
 /// Generates `obj/generated/<name>.g.rs` for one `.yui` file of the
 /// project at `root` — only rewritten when the output changed, so cargo
@@ -81,8 +89,14 @@ pub fn generate_file(root: &Path, yui: &Path) -> Result<(PathBuf, Vec<Diagnostic
     } else {
         Vec::new()
     };
-    let (code, warnings) =
-        generate_with(&src, &name, mod_id.as_deref(), &layouts).map_err(screen)?;
+    let (code, script, warnings) =
+        generate_sources(&src, &name, mod_id.as_deref(), &layouts).map_err(screen)?;
+    let script_path = generated_script_path(root, &name);
+    if let Some(script) = script {
+        crate::write_if_changed(&script_path, &script)?;
+    } else {
+        crate::files::remove(&script_path);
+    }
     let out = generated_path(root, &name);
     crate::write_if_changed(&out, &code)?;
     Ok((out, warnings.into_iter().map(screen).collect()))
@@ -145,6 +159,10 @@ fn generate_project(root: &Path, mode: FailureMode) -> Result<Generated, Diagnos
         }
         match generate_file(root, file) {
             Ok((out, found)) => {
+                let script = generated_script_path(root, &include_name(root, file));
+                if script.is_file() {
+                    wanted.push(script);
+                }
                 wanted.push(out);
                 warnings.extend(found);
             }
@@ -182,6 +200,11 @@ fn prune_stale(root: &Path, wanted: &[PathBuf]) {
         .parent()
         .map(|d| d.join(crate::content::GENERATED_PARTS_DIR))
         .unwrap_or_default();
+    for stale in yog_analysis::files::with_ext(&root.join(GENERATED_DIR), &["ys"]) {
+        if stale.to_string_lossy().ends_with(SCRIPT_EXT) && !wanted.contains(&stale) {
+            crate::files::remove(&stale);
+        }
+    }
     for stale in yog_analysis::files::with_ext(&root.join(GENERATED_DIR), &[RS]) {
         if stale.to_string_lossy().ends_with(GENERATED_EXT)
             && !wanted.contains(&stale)

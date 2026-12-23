@@ -50,6 +50,7 @@ pub(crate) fn prepare() -> Result<Prepared, String> {
     // mod's sources.
     content::write_source(&root, &content)?;
     // Yog Script: read and resolved, its errors stop the build.
+    generate_screens(&root)?;
     yog_cli::script::check(&root, &content.ids)?;
     script_lib::write(&root, content.source.is_some())?;
     let build_dir = write_build_dir(&root, &meta)?;
@@ -90,6 +91,12 @@ fn write_build_dir(root: &Path, meta: &YogToml) -> Result<PathBuf, String> {
     let benches = bench::discover(root).map_err(diagnostics::reported)?;
     bench::write_sources(root, &benches)?;
     let build_dir = write_cargo_graph(root, meta, &benches)?;
+    configure_editor(root).map_err(|e| format!("configuring .vscode/settings.json: {e}"))?;
+    Ok(build_dir)
+}
+
+/// Generate bindings before checking the script sources and Cargo graph.
+fn generate_screens(root: &Path) -> Result<(), String> {
     let yui::Generated { screens, warnings } =
         yui::generate_all(root).map_err(diagnostics::reported)?;
     warn_all(&warnings);
@@ -99,8 +106,7 @@ fn write_build_dir(root: &Path, meta: &YogToml) -> Result<PathBuf, String> {
             yui::GENERATED_DIR
         );
     }
-    configure_editor(root).map_err(|e| format!("configuring .vscode/settings.json: {e}"))?;
-    Ok(build_dir)
+    Ok(())
 }
 
 /// The generated Cargo graph is independent of build validation and lock

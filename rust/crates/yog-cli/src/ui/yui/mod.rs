@@ -30,11 +30,10 @@ mod screen;
 mod values;
 mod widget;
 
-pub(crate) use files::include_name;
 pub use files::{GENERATED_DIR, Generated, generate_all, generate_editor};
+pub(crate) use files::{SCRIPT_EXT, include_name};
 pub use files::{find_yui_files, generate_file, project_root};
 pub use screen::generate_for;
-pub(crate) use screen::generate_with;
 pub use values::{HEX_MARK, color, const_name, set_resource_refs, text_expr};
 pub use yog_formats::yui::{Element, parse as parse_xml};
 

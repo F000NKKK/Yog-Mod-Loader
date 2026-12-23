@@ -108,24 +108,56 @@ pub(crate) fn generate_with(
     mod_id: Option<&str>,
     layouts: &[yog_formats::book::layout::RecipeLayout],
 ) -> Result<(String, Vec<Diagnostic>), Diagnostic> {
+    let (rust, _, warnings) = generate_sources(src, name, mod_id, layouts)?;
+    Ok((rust, warnings))
+}
+
+pub(crate) fn generate_sources(
+    src: &str,
+    name: &str,
+    mod_id: Option<&str>,
+    layouts: &[yog_formats::book::layout::RecipeLayout],
+) -> Result<(String, Option<String>, Vec<Diagnostic>), Diagnostic> {
+    use crate::ui::vm::script;
     let mut root = parse_xml(src)?;
+    let language = root.attr(script::LANGUAGE).unwrap_or(script::RUST);
+    let is_script = match language {
+        script::RUST => false,
+        script::YOG_SCRIPT => true,
+        other => {
+            return super::err(
+                &root,
+                format!("unknown x:Language {other:?}; use Rust or YogScript"),
+            );
+        }
+    };
+    root.attrs.retain(|(key, _)| key != script::LANGUAGE);
     // A book's kind of page or a recipe layout isn't code: the build reads it as data.
     if crate::ui::book_page::is_book_ui(&root) {
-        return Ok((String::new(), Vec::new()));
+        return Ok((String::new(), None, Vec::new()));
     }
     crate::ui::recipe_area::expand(&mut root, layouts, mod_id.unwrap_or(yog_ids::ns::MINECRAFT))?;
     crate::ui::grid::normalize(&mut root)?;
     if root.name == yog_ids::yui::COMPONENT {
-        return crate::ui::component::generate(&root, name, mod_id);
+        if is_script {
+            return super::err(&root, "Yog Script component bindings are not supported yet");
+        }
+        let (code, warnings) = crate::ui::component::generate(&root, name, mod_id)?;
+        return Ok((code, None, warnings));
+    }
+    if is_script {
+        let generated = script::generate(&root, name, mod_id)?;
+        return Ok((generated.rust, Some(generated.script), generated.warnings));
     }
     if root.attr(at::X_VIEW_MODEL).is_some() {
-        return crate::ui::vm::generate(&root, name, mod_id);
+        let (code, warnings) = crate::ui::vm::generate(&root, name, mod_id)?;
+        return Ok((code, None, warnings));
     }
     if let Some(theme) = screen_theme(&root)? {
         apply_theme(&mut root, &theme);
     }
     // Plain screens have nothing to warn about (yet); view-model screens do.
-    Ok((screen_code(&root, name, mod_id)?, Vec::new()))
+    Ok((screen_code(&root, name, mod_id)?, None, Vec::new()))
 }
 
 /// Where the screen's content goes on a `screen_w` × `screen_h` GUI, as the

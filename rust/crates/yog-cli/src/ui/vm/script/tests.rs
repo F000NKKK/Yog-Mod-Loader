@@ -1,0 +1,246 @@
+use super::*;
+use yog_script_analyze::{Env, declarations};
+
+const SCREEN: &str = r#"<Screen id="demo:workbench" x:Language="YogScript" x:ViewModel="WorkbenchViewModel">
+  <Label text="{x:Bind Text}" visible="{x:Bind Visible}"/>
+  <TextBox text="{x:Bind Text, Mode=TwoWay}"/>
+  <Button enabled="{x:Bind Enabled}" command="{x:Bind Submit()}"/>
+</Screen>"#;
+
+const VM_SOURCE: &str = r#"
+public class WorkbenchViewModel {
+    public string Text = "initial";
+    public bool Visible = true;
+    public bool Enabled = true;
+    public void Submit() {
+        Text = Text + "!";
+        Enabled = false;
+        Visible = false;
+    }
+}
+"#;
+
+#[test]
+fn language_selector_preserves_legacy_rust() {
+    let source = r#"<Screen id="demo:workbench" x:ViewModel="WorkbenchViewModel"><Label text="{x:Bind Text}"/></Screen>"#;
+    let explicit = source.replace("<Screen ", "<Screen x:Language=\"Rust\" ");
+    let old = crate::ui::yui::generate_for(source, "Workbench", Some("demo"))
+        .unwrap()
+        .0;
+    let selected = crate::ui::yui::generate_for(&explicit, "Workbench", Some("demo"))
+        .unwrap()
+        .0;
+    assert_eq!(old, selected);
+    let unknown = source.replace("<Screen ", "<Screen x:Language=\"Unknown\" ");
+    assert!(
+        crate::ui::yui::generate_for(&unknown, "Workbench", Some("demo"))
+            .unwrap_err()
+            .to_string()
+            .contains("unknown x:Language")
+    );
+}
+
+fn generated() -> GeneratedScript {
+    let root = crate::ui::yui::parse_xml(SCREEN).unwrap();
+    generate(&root, "Workbench", Some("demo")).unwrap()
+}
+
+#[test]
+fn typed_script_generated_from_bindings_checks_in_project() {
+    let generated = generated();
+    let vm = declarations("WorkbenchViewModel.ys", VM_SOURCE, Env::default());
+    let others = [&vm[..]];
+    let checked = yog_script_analyze::check_in(
+        "Bridge.ys",
+        &generated.script,
+        Env {
+            others: &others,
+            ..Env::default()
+        },
+    );
+    assert!(
+        !checked.problems.iter().any(Diagnostic::is_error),
+        "{:#?}\n{}",
+        checked.problems,
+        generated.script
+    );
+    assert!(
+        generated
+            .rust
+            .contains("let Some(snapshot) = vm.invoke(0, String::new())")
+    );
+    assert!(generated.rust.contains("::yog_kit::ViewEvent::TextChanged"));
+    assert!(generated.rust.contains("vm.set_1(text)"));
+    assert!(generated.rust.contains("vm.dispatch_2()"));
+    assert!(
+        generated
+            .rust
+            .contains("::yog_kit::bind::flag(vm.binding_1)")
+    );
+    assert_eq!(generated.rust.matches("::yog_api::call_export").count(), 1);
+    assert!(
+        syn::parse_file(&generated.rust).is_ok(),
+        "{}",
+        generated.rust
+    );
+}
+
+#[test]
+fn jvm_snapshot_and_events_share_a_single_typed_frame() {
+    use std::{path::PathBuf, process::Command};
+    use yog_script_build::{JvmBuild, build_jar};
+
+    let jar = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../java-api/build/libs/yog-java-api.jar");
+    let classpath: Vec<_> = if let Some(paths) = std::env::var_os("YOG_YUI_TEST_CLASSPATH") {
+        std::env::split_paths(&paths).collect()
+    } else if jar.is_file() {
+        vec![jar]
+    } else {
+        assert!(
+            std::env::var_os("YOG_REQUIRE_JVM_TESTS").is_none(),
+            "build the Java API before running JVM tests"
+        );
+        eprintln!("SKIPPED: Java API not built");
+        return;
+    };
+    let jdk = PathBuf::from(
+        std::env::var_os("YOG_TEST_JDK")
+            .or_else(|| std::env::var_os("JAVA_HOME"))
+            .expect("JAVA_HOME for YUI JVM test"),
+    );
+    let work = std::env::temp_dir().join(format!("yog-yui-jvm-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let jar = work.join("view.jar");
+    let generated = generated();
+    let sources = [
+        ("Bridge.ys".into(), generated.script.clone()),
+        ("WorkbenchViewModel.ys".into(), VM_SOURCE.into()),
+        ("Workbench.ys".into(), "public static class Workbench { public static bool Open() => WorkbenchViewHost.Open(); public static bool Close() => WorkbenchViewHost.Close(); }".into()),
+    ];
+    let javac = jdk.join("bin").join("javac");
+    let build = JvmBuild {
+        javac: &javac,
+        release: 21,
+        classpath: &classpath,
+        package: "t",
+        work: &work,
+        to_server: false,
+        files: None,
+        mod_id: "demo",
+        content: &[],
+    };
+    build_jar(&sources, &build, &jar).unwrap_or_else(|d| panic!("{d:#?}"));
+    let main = work.join("Main.java");
+    #[derive(yog_data::Schema)]
+    struct Request {
+        operation: i32,
+        text: String,
+    }
+    use yog_event::Message;
+    let input = Request {
+        operation: 1,
+        text: "typed".into(),
+    }
+    .to_bytes();
+    let request = input.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let module = module_name("Workbench");
+    let source = format!(
+        r#"
+public class Main {{
+    public static void main(String[] args) throws Exception {{
+        var method = t.BridgeScript.{module}.class.getDeclaredMethod("Bindings", int.class, String.class);
+        method.setAccessible(true);
+        var first = (t.BridgeScript.{module}.Snapshot)method.invoke(null, 0, "");
+        var request = dev.yog.api.YogBus.fromBytes(java.util.HexFormat.of().parseHex("{request}"),
+             t.BridgeScript.{module}.BindingsRequest.class);
+        var change = (t.BridgeScript.{module}.Snapshot)method.invoke(null, request.operation(), request.text());
+        var click = (t.BridgeScript.{module}.Snapshot)method.invoke(null, 2, "");
+        if (!first.binding_0().equals("initial") || !first.binding_1() || !first.binding_3())
+            throw new AssertionError(first);
+        if (!change.binding_0().equals("typed") || !change.binding_2().equals("typed"))
+            throw new AssertionError(change);
+        if (!click.binding_0().equals("typed!") || click.binding_1() || click.binding_3())
+            throw new AssertionError(click);
+        System.out.println(java.util.HexFormat.of().formatHex(dev.yog.api.YogBus.bytes(click)));
+    }}
+}}
+"#
+    );
+    std::fs::write(&main, source).unwrap();
+    let cp = std::env::join_paths(classpath.iter().chain([&jar])).unwrap();
+    let output = Command::new(jdk.join("bin").join("java"))
+        .args(["--class-path"])
+        .arg(cp)
+        .arg(main)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let hex = String::from_utf8(output.stdout).unwrap();
+    let bytes = hex
+        .trim()
+        .as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| u8::from_str_radix(std::str::from_utf8(p).unwrap(), 16).unwrap())
+        .collect::<Vec<_>>();
+    #[derive(yog_data::Schema)]
+    struct Snapshot {
+        present: bool,
+        label: String,
+        visible: bool,
+        text: String,
+        enabled: bool,
+    }
+    let read = Snapshot::from_bytes(&bytes).expect("Java's typed record must decode in Rust");
+    assert!(read.present);
+    assert_eq!(read.label, "typed!");
+    assert_eq!(read.text, "typed!");
+    assert!(!read.visible && !read.enabled);
+    let _ = std::fs::remove_dir_all(work);
+}
+
+#[test]
+fn native_generated_fixture_matches() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../yog-kit/tests/fixtures");
+    let file = dir.join("script_workbench.g.rs");
+    let code = generated().rust;
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        std::fs::write(&file, &code).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(file).unwrap(), code);
+}
+
+#[test]
+fn project_generation_registers_script_views_and_prunes_stale_companions() {
+    let dir = std::env::temp_dir().join(format!("yog-yui-script-project-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src/Views")).unwrap();
+    std::fs::write(dir.join("yog.toml"), "[mod]\nid='demo'\n").unwrap();
+    let screen = dir.join("src/Views/Workbench.yui");
+    std::fs::write(&screen, SCREEN).unwrap();
+    std::fs::write(dir.join("src/WorkbenchViewModel.ys"), VM_SOURCE).unwrap();
+    let generated = crate::ui::yui::generate_all(&dir).unwrap();
+    assert_eq!(generated.screens, 1);
+    let output = dir.join(yog_ids::project::GENERATED);
+    let script_path = output.join(format!(
+        "{}{}",
+        module_name("Views/Workbench"),
+        crate::ui::yui::SCRIPT_EXT
+    ));
+    assert!(script_path.is_file());
+    assert!(output.join("Views/Workbench.g.rs").is_file());
+    crate::project::script_lib::write(&dir, false).unwrap();
+    let native = std::fs::read_to_string(crate::project::script_lib::root_file(&dir)).unwrap();
+    assert!(native.contains("Views/Workbench.g.rs"));
+    assert!(native.contains("::register(registry)"));
+    std::fs::remove_file(screen).unwrap();
+    crate::ui::yui::generate_all(&dir).unwrap();
+    assert!(!script_path.exists());
+    assert!(!output.join("Views/Workbench.g.rs").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}

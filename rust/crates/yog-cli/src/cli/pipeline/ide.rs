@@ -26,10 +26,10 @@ pub(crate) fn prepare() -> Result<PathBuf, String> {
     let build_dir = write_cargo_graph(&root, &meta, &benches)?;
     restore_lock(&root, &build_dir)?;
     generate_content(&root, &meta, &refs);
+    generate_screens(&root, &refs);
     if let Err(error) = script_lib::write(&root, root.join(content::GENERATED_FILE).is_file()) {
         partial("script root", error);
     }
-    generate_screens(&root, &refs);
     Ok(build_dir.join("Cargo.toml"))
 }
 

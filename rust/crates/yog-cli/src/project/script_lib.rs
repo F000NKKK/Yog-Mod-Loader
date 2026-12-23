@@ -1,7 +1,8 @@
 //! The crate root `yog build` writes for a mod without Rust of its own
 //! (`src/lib.rs`): its code is Yog Script, and the native it still has
-//! registers what the content files say.
+//! registers its content and generated Yog Script views.
 
+use std::fmt::Write as _;
 use std::path::Path;
 
 use yog_codegen::{Header, Regenerate};
@@ -45,7 +46,7 @@ pub fn write(root: &Path, content: bool) -> Result<(), String> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    crate::write_if_changed(&file, source(content))
+    crate::write_if_changed(&file, source(content, &script_views(root)))
 }
 
 /// `generated`: [`yog_ids::project::GENERATED`] under `obj/`.
@@ -58,13 +59,48 @@ fn generated_dir() -> &'static str {
         })
 }
 
-/// The root's code: the mod, registering nothing itself — its content
-/// (`yog_api::content!()`) registers when there is any.
-fn source(content: bool) -> String {
+/// Generated native adapters available for the authored Yog Script views.
+fn script_views(root: &Path) -> Vec<String> {
+    crate::ui::yui::find_yui_files(&root.join(SOURCES_DIR))
+        .iter()
+        .filter_map(|path| {
+            let text = std::fs::read_to_string(path).ok()?;
+            let element = crate::ui::yui::parse_xml(&text).ok()?;
+            let name = crate::ui::yui::include_name(root, path);
+            let adapter = root
+                .join(yog_ids::project::GENERATED)
+                .join(format!("{name}.g.rs"));
+            (adapter.is_file()
+                && element.name == yog_ids::yui::SCREEN
+                && element.attr(crate::ui::vm::script::LANGUAGE)
+                    == Some(crate::ui::vm::script::YOG_SCRIPT))
+            .then_some(name)
+        })
+        .collect()
+}
+
+fn source(content: bool, views: &[String]) -> String {
     let mut code = HEADER.comment::<Rust>();
     code.push_str("//! The mod's native: its code is Yog Script.\n\n");
     if content {
         code.push_str("yog_api::content!();\n\n");
+    }
+    if !views.is_empty() {
+        for view in views {
+            let module = crate::ui::vm::script::module_name(view).to_ascii_lowercase();
+            let _ = writeln!(
+                code,
+                "mod {module} {{ include!({:?}); }}",
+                format!("{view}.g.rs")
+            );
+        }
+        code.push_str("pub struct ScriptMod;\n\nimpl yog_api::Mod for ScriptMod {\n    fn register(registry: &mut yog_api::Registry) {\n");
+        for view in views {
+            let module = crate::ui::vm::script::module_name(view).to_ascii_lowercase();
+            let _ = writeln!(code, "        {module}::register(registry);");
+        }
+        code.push_str("    }\n}\n\nyog_api::export_mod!(ScriptMod);\n");
+        return code;
     }
     code.push_str(
         "/// The mod: what it registers is its content's.\npub struct ScriptMod;\n\nimpl yog_api::Mod for ScriptMod {\n    fn register(_registry: &mut yog_api::Registry) {}\n}\n\nyog_api::export_mod!(ScriptMod);\n",

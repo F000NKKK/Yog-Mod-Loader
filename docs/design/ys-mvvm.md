@@ -1,0 +1,80 @@
+# Yog Script-authored MVVM screens
+
+The XML declaration, native widget tree, layout, drawing and input remain
+unchanged. The root's `x:Language` selects the authored expression language,
+not the script compilation target. Omit it or use `Rust` to retain the
+existing Rust generator. Explicit `YogScript` selects the JVM binding bridge.
+
+For example, place these authored files under `src/Views/`:
+
+**Workbench.yui**
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<Screen id="demo:workbench" x:Language="YogScript"
+        x:ViewModel="WorkbenchViewModel" width="176" height="166">
+    <Column gap="4">
+        <Label text="{x:Bind Text}" visible="{x:Bind Visible}"/>
+        <TextBox text="{x:Bind Text, Mode=TwoWay}"/>
+        <Button text="Submit" enabled="{x:Bind Enabled}"
+                command="{x:Bind Submit()}"/>
+    </Column>
+</Screen>
+```
+
+**WorkbenchViewModel.ys**
+
+```csharp
+public class WorkbenchViewModel {
+    public string Text = "";
+    public bool Visible = true;
+    public bool Enabled = true;
+
+    public void Submit() {
+        Text = Text + "!";
+        Enabled = false;
+    }
+}
+```
+
+**Workbench.ys**
+
+```csharp
+public static class Workbench {
+    public static bool Open() => ViewsWorkbenchViewHost.Open();
+    public static bool Close() => ViewsWorkbenchViewHost.Close();
+}
+```
+
+The generated host class name is the PascalCase project-relative view path
+(without `src/` and its extension) followed by `ViewHost`. Keep view paths
+and resulting class names unique. Use one authored class per source and
+put authored `test "…"` blocks in a separate test source.
+
+Use the SDK-compatible `yog-kit` dependency in the mod's `yog.toml`, as for
+Rust MVVM. A script-only mod gets a generated native crate root that registers
+its script-backed screens. A mixed Rust/Script mod uses the existing
+`ui_include!`/registration convention for each generated view.
+
+## Compiled boundary
+
+The generator produces both the native `obj/generated/Views/Workbench.g.rs`
+and a generated script companion in `obj/generated/`. Neither is authored
+or committed. The companion owns the typed view model and evaluates a single
+typed snapshot containing the current properties. Its command and text-change
+handler mutates the model on the JVM. One existing Yog bus call crosses the
+runtime boundary to obtain a snapshot, or dispatch a user action; the Rust
+adapter compares fields via the existing `Slot` updates. There are no
+individual property or widget JNI calls.
+
+The implemented script binding targets are string text, placeholder and
+tooltip, and boolean enabled, visible and checked. TextBox text supports
+two-way assignment and `BindBack`. Static markup and localization keep
+using the existing native generator. The JVM bridge checks authored
+expressions against the actual view-model type at script compilation.
+
+Yog Script component binding expressions, item templates/lists, dynamic
+paint/size bindings and explicit binding fallback are not implemented yet.
+Unsupported targets fail rather than treating script syntax as Rust. The
+native Rust script compilation target is separate and not enabled by this
+feature.

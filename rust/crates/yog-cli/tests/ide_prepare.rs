@@ -199,3 +199,26 @@ fn script_only_project_has_an_offline_graph_without_a_lock_or_editor_files() {
     assert!(!root.join("yog.lock").exists());
     assert!(!root.join(".vscode").exists());
 }
+
+#[test]
+fn script_screen_generates_both_languages_through_the_cli() {
+    let project = Project::new("script-screen");
+    let screen = project.0.join("src/Workbench.yui");
+    std::fs::write(&screen, r#"<Screen id="ide-probe:workbench" x:Language="YogScript" x:ViewModel="WorkbenchViewModel"><TextBox text="{x:Bind Text, Mode=TwoWay}"/></Screen>"#).unwrap();
+    std::fs::write(
+        project.0.join("src/WorkbenchViewModel.ys"),
+        "public class WorkbenchViewModel { public string Text = \"Hello\"; }",
+    )
+    .unwrap();
+    assert_ok(&project.command(&["ui", "gen"]));
+    assert_ok(&project.command(&["prepare"]));
+    let generated = project.0.join(yog_ids::project::GENERATED);
+    let native = std::fs::read_to_string(generated.join("Workbench.g.rs")).unwrap();
+    let script =
+        std::fs::read_to_string(generated.join("GeneratedYui576f726b62656e6368.yui.g.ys")).unwrap();
+    let root = std::fs::read_to_string(generated.join("mod.g.rs")).unwrap();
+    assert!(native.contains("::yog_api::call_export"));
+    assert!(script.contains("vm.Text = text;"));
+    assert!(root.contains("Workbench.g.rs"));
+    assert!(root.contains("::register(registry)"));
+}

@@ -576,6 +576,11 @@ pub fn check(root: &Path, content: &[(String, String)]) -> Result<(), String> {
     let files: Vec<_> = [Format::Script, Format::Nanites]
         .into_iter()
         .flat_map(|format| crate::files::of(&dir, format))
+        .chain(
+            crate::files::of(&root.join(yog_ids::project::GENERATED), Format::Script)
+                .into_iter()
+                .filter(|file| file.to_string_lossy().ends_with(crate::ui::yui::SCRIPT_EXT)),
+        )
         .collect();
     if files.is_empty() {
         return Ok(());
