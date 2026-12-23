@@ -7,7 +7,12 @@ name: Release
 
 on:
   push:
+    branches: [master]
     tags: ["[0-9]+.[0-9]+.[0-9]+*"]
+    paths:
+      - "version.properties"
+      - "docs/releases/**"
+      - ".github/workflows/release.yml"
   workflow_dispatch:
 
 # Each version tag is independent. User-triggered release runs are not cancelled.

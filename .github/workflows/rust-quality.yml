@@ -8,6 +8,7 @@ on:
       - "rust-toolchain.toml"
       - "version.properties"
       - "docs/releases/**"
+      - ".github/workflows/release.yml"
       - "scripts/check-rust.sh"
       - ".github/workflows/rust-quality.yml"
   pull_request:
@@ -17,6 +18,7 @@ on:
       - "rust-toolchain.toml"
       - "version.properties"
       - "docs/releases/**"
+      - ".github/workflows/release.yml"
       - "scripts/check-rust.sh"
       - ".github/workflows/rust-quality.yml"
   workflow_dispatch:

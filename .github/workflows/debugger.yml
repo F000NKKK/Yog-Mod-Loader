@@ -10,6 +10,7 @@ on:
       - "rust/crates/yog-symbols/**"
       - "version.properties"
       - "docs/releases/**"
+      - ".github/workflows/release.yml"
       - ".github/workflows/debugger.yml"
   pull_request:
     branches: [master]
@@ -18,6 +19,7 @@ on:
       - "rust/crates/yog-symbols/**"
       - "version.properties"
       - "docs/releases/**"
+      - ".github/workflows/release.yml"
       - ".github/workflows/debugger.yml"
   workflow_dispatch:
 
