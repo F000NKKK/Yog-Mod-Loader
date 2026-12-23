@@ -363,6 +363,7 @@ impl Session {
                         self.versioned_edits,
                         self.resource_create,
                         &opened,
+                        &self.project_cache,
                     )
                 })))
             }

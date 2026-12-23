@@ -169,6 +169,7 @@ fn quickfix_imports_a_unique_type_from_a_closed_file() {
     assert_eq!(
         reply(&mut output)["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"],
         json!([
+            "source.organizeImports",
             "quickfix",
             "refactor.extract",
             "refactor.inline",

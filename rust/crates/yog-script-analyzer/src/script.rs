@@ -514,6 +514,30 @@ pub(crate) fn with_refactor_env<T>(
     })
 }
 
+/// Project-wide source cleanup reuses the synchronized immutable snapshot.
+/// Each candidate still runs its own compiler proof against these declarations.
+#[cfg(feature = "lsp")]
+pub(crate) fn with_cleanup_env<T>(
+    path: &str,
+    opened: &OpenSources<'_>,
+    cache: &ProjectCache,
+    action: impl FnOnce(yog_script_analyze::Env<'_>) -> T,
+) -> T {
+    let source = Path::new(path);
+    let Some(root) = mod_root(source) else {
+        return action(yog_script_analyze::Env::default());
+    };
+    let snapshot = cache.snapshot(root, opened, None);
+    let project = &snapshot.project;
+    let others = project.other_declarations(&crate::shown_path(root, source));
+    action(yog_script_analyze::Env {
+        files: Some(&project.files),
+        to_server: project.to_server,
+        others: &others,
+        ..Default::default()
+    })
+}
+
 /// Navigate using the same project snapshot as semantic analysis.
 #[cfg(feature = "lsp")]
 pub(crate) fn type_definition(

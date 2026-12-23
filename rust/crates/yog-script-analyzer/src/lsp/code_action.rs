@@ -13,6 +13,7 @@ pub(super) fn actions(
     versioned: bool,
     resource_create: bool,
     opened: &crate::script::OpenSources<'_>,
+    cache: &crate::script::ProjectCache,
 ) -> Vec<Value> {
     let Some(path) = super::uri::file_path(&request.text_document.uri) else {
         return Vec::new();
@@ -29,7 +30,7 @@ pub(super) fn actions(
     // ordinary lightbulb request.
     if request.context.only.is_some() && wants(request, "source.organizeImports") {
         fixes.extend(organize_imports(
-            request, text, version, versioned, path, opened,
+            request, text, version, versioned, path, opened, cache,
         ));
     }
     if wants(request, "refactor.extract")
@@ -73,8 +74,9 @@ fn organize_imports(
     versioned: bool,
     path: &str,
     opened: &crate::script::OpenSources<'_>,
+    cache: &crate::script::ProjectCache,
 ) -> Option<Value> {
-    let spans = crate::script::with_refactor_env(path, opened, |env| {
+    let spans = crate::script::with_cleanup_env(path, opened, cache, |env| {
         yog_script_analyze::unused_usings(path, text, env)
     });
     let edits = spans
