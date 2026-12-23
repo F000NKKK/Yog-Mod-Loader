@@ -24,8 +24,7 @@ struct Client {
 
 impl Client {
     fn start() -> Self {
-        let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-            .arg("lsp")
+        let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

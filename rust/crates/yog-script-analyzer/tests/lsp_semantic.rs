@@ -20,8 +20,7 @@ class Reader {
 i32 Use() { string s = "💡"; return Reader.Read(3); }
 const i32 Limit = 42;"#;
     let uri = file_uri(std::env::temp_dir().join("not-written # семантика.ys")).unwrap();
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-        .arg("lsp")
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -34,6 +33,10 @@ const i32 Limit = 42;"#;
     )
     .unwrap();
     let response = reply(&mut output);
+    assert_eq!(
+        response["result"]["serverInfo"]["version"],
+        env!("CARGO_PKG_VERSION")
+    );
     let caps = &response["result"]["capabilities"];
     assert_eq!(caps["positionEncoding"], "utf-16");
     assert_eq!(caps["documentHighlightProvider"], true);
@@ -311,8 +314,7 @@ fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagn
     let disk = file_uri(&disk_path).unwrap();
     let source = "namespace Example; public class Reader {\n    /// First **overload**.\n    public static i32 Read(i32 value) => value;\n    /// Second overload.\n    public static i32 Read(i32 a, i32 b) => a+b;\n    /// Stored level.\n    public static i32 Level = 0;\n}";
     let call = "using Example; i32 Use() => Reader.Read(3);\ni32 Again() => Reader.Read(5);\ni32 Pair() => Reader.Read(3, 4);\ni32 Stored() => Reader.Level;";
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-        .arg("lsp")
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -681,17 +683,18 @@ fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagn
         "textDocument/didClose",
         json!({"textDocument":{"uri":library}}),
     );
+    // Clearing the just-closed document is immediate; the surviving caller
+    // is rechecked in the background, before the workspace refresh.
     let closed = read_frame(&mut output).unwrap().unwrap();
-    assert_eq!(closed["params"]["uri"], json!(caller));
+    assert_eq!(closed["params"]["uri"], json!(library));
+    assert_eq!(closed["params"]["diagnostics"], json!([]));
+    let caller_diagnostics = read_frame(&mut output).unwrap().unwrap();
+    assert_eq!(caller_diagnostics["params"]["uri"], json!(caller));
     assert!(
-        !closed["params"]["diagnostics"]
+        !caller_diagnostics["params"]["diagnostics"]
             .as_array()
             .unwrap()
             .is_empty()
-    );
-    assert_eq!(
-        read_frame(&mut output).unwrap().unwrap()["params"]["uri"],
-        json!(library)
     );
     let refresh = read_frame(&mut output).unwrap().unwrap();
     assert_eq!(refresh["method"], "workspace/semanticTokens/refresh");
@@ -715,8 +718,7 @@ fn stdio_sibling_overlays_share_completion_hover_definition_signatures_and_diagn
 fn stdio_inlay_hints_preserve_utf16_and_visible_range() {
     let uri = file_uri(std::env::temp_dir().join("not-written-inlay.ys")).unwrap();
     let text = "i32 Read(i32 count) => count;\ni32 Use() { string s = \"💡\"; let inferred = Read(3); return inferred; }";
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-        .arg("lsp")
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -788,8 +790,7 @@ mod FabricationFeedback {
     static bool Play(string player) => PlayToPlayer(player);
 }"#;
     let uri = file_uri(std::env::temp_dir().join("attribute-lsp.ys")).unwrap();
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-        .arg("lsp")
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -910,8 +911,7 @@ i32 Debug() => dbg!(4);
 i32 Bad() => missing!(1);
 "#;
     let uri = file_uri(std::env::temp_dir().join("macro-lsp.ys")).unwrap();
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-        .arg("lsp")
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -1008,8 +1008,7 @@ fn local_function_completion_and_signature_use_the_lexical_declaration() {
         "}\n",
     );
     let uri = file_uri(std::env::temp_dir().join("local-completion.ys")).unwrap();
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-        .arg("lsp")
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -1075,8 +1074,7 @@ struct CompletionClient {
 
 impl CompletionClient {
     fn start(snippets: bool) -> Self {
-        let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-            .arg("lsp")
+        let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -1254,8 +1252,7 @@ fn stdio_semantic_preview_colors_new_interface_without_mutating_the_session() {
     let uri = file_uri(&path).unwrap();
     let new_uri = file_uri(&created).unwrap();
     let root = file_uri(&dir).unwrap();
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-        .arg("lsp")
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

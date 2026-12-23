@@ -12,10 +12,11 @@ pub(super) fn help(
     position: Position,
     offsets: bool,
     opened: &crate::script::OpenSources<'_>,
+    cache: Option<&crate::script::ProjectCache>,
 ) -> Option<SignatureHelp> {
     let path = super::uri::file_path(uri)?;
     let cursor = document::offset(text, position)?;
-    let result = crate::script::signature_help(path.to_str()?, text, cursor, opened)?;
+    let result = crate::script::signature_help(path.to_str()?, text, cursor, opened, cache)?;
     let signatures = result
         .signatures
         .into_iter()

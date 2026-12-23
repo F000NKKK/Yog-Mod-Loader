@@ -8,7 +8,7 @@ The command-line tool that scaffolds, checks, builds and packages mods. Its libr
 
 Requires Rust 1.100.0.
 
-Use `yog --help` to discover commands, `yog check` to validate a project, and `yog build` to compile and package a mod. IDEs use `yog prepare` for the generated Cargo manifest and `yog lsp` for the Yog Script language server. See the [language server and editor integration reference](LSP.md) for supported operations, protocol details and safety constraints.
+Use `yog --help` to discover commands, `yog check` to validate a project, and `yog build` to compile and package a mod. IDEs use `yog prepare` for the generated Cargo manifest and `yog-script-analyzer` for the independent Yog Script language server. See the [language server and editor integration reference](LSP.md) for supported operations, protocol details and safety constraints.
 
 [Changelog](CHANGELOG.md).
 

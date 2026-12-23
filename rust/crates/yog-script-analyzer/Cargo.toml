@@ -1,0 +1,33 @@
+[package]
+name = "yog-script-analyzer"
+version = "0.1.0"
+edition = { workspace = true }
+rust-version = { workspace = true }
+repository = { workspace = true }
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+description = "Standalone Yog Script language server and project-aware editor analysis"
+
+[features]
+default = ["lsp"]
+lsp = ["dep:lsp-types", "dep:serde", "dep:serde_json", "dep:substrate-framing", "dep:url", "dep:yog-logging"]
+
+[[bin]]
+name = "yog-script-analyzer"
+path = "src/main.rs"
+required-features = ["lsp"]
+
+[dependencies]
+yog-analysis = { workspace = true }
+yog-data = { workspace = true, features = ["toml"] }
+yog-formats = { workspace = true }
+yog-ids = { workspace = true }
+yog-logging = { workspace = true, optional = true }
+yog-script-analyze = { workspace = true }
+yog-script-build = { workspace = true }
+substrate-data = { workspace = true }
+substrate-framing = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+lsp-types = { version = "0.97.0", optional = true }
+url = { version = "2.5.9", optional = true }

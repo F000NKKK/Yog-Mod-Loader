@@ -19,8 +19,7 @@ fn type_definition_resolves_closed_file_from_unsaved_value() {
     let target = url::Url::from_file_path(&closed).unwrap();
     let text = "Reader Use() { let reader = new Reader(); return reader; }";
     let at = text.rfind("reader").unwrap();
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-        .arg("lsp")
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -70,8 +69,7 @@ fn implementations_resolve_transitive_closed_file_from_unsaved_declaration() {
     let target = url::Url::from_file_path(&closed).unwrap();
     let text = "interface NavigationProbe {}";
     let at = text.find("NavigationProbe").unwrap();
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-        .arg("lsp")
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -108,8 +106,7 @@ fn implementations_resolve_transitive_closed_file_from_unsaved_declaration() {
 fn folding_uses_current_document_ranges() {
     let uri =
         url::Url::from_file_path(std::env::temp_dir().join("not-written-folding.ys")).unwrap();
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-        .arg("lsp")
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -161,8 +158,7 @@ fn quickfix_imports_a_unique_type_from_a_closed_file() {
     let uri = url::Url::from_file_path(src.join("Use.ys")).unwrap();
     let text = "void Use(ImportProbe value) {}";
     let at = text.find("ImportProbe").unwrap();
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-        .arg("lsp")
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -209,8 +205,7 @@ fn quickfix_imports_a_unique_type_from_a_closed_file() {
 fn formatting_and_range_formatting_return_only_authored_text_edits() {
     let uri =
         url::Url::from_file_path(std::env::temp_dir().join("not-written-formatting.ys")).unwrap();
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-        .arg("lsp")
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -298,8 +293,7 @@ fn type_hierarchy_uses_immediate_closed_edges_and_rejects_stale_items() {
     let mid_uri = url::Url::from_file_path(&mid).unwrap();
     let text = "void Use(NavigationRoot<i32> value) {}";
     let params = json!({"textDocument":{"uri":open.as_str()},"position":{"line":0,"character":text.find("NavigationRoot").unwrap()}});
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-        .arg("lsp")
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

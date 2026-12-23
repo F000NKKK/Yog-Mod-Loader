@@ -9,6 +9,7 @@ pub(super) fn hints(
     text: &str,
     visible: Range,
     opened: &crate::script::OpenSources<'_>,
+    cache: Option<&crate::script::ProjectCache>,
 ) -> Option<Vec<InlayHint>> {
     let path = super::uri::file_path(uri)?;
     let from = document::offset(text, visible.start)?;
@@ -16,7 +17,7 @@ pub(super) fn hints(
     if from > to {
         return None;
     }
-    let hints = crate::script::inlay_hints(path.to_str()?, text, opened);
+    let hints = crate::script::inlay_hints(path.to_str()?, text, opened, cache);
     let at = |offset: u32, label: String, kind: InlayHintKind, padding_right| {
         if (offset as usize) < from || (offset as usize) > to {
             return None;

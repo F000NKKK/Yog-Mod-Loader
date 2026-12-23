@@ -68,7 +68,7 @@ pub struct ParameterNameHint {
 }
 
 /// Both kinds of hints, computed with one project-aware type-check pass.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InlayHints {
     pub types: Vec<InferredTypeHint>,
     pub parameters: Vec<ParameterNameHint>,
@@ -78,8 +78,12 @@ pub struct InlayHints {
 #[must_use]
 pub fn inlay_hints(name: &str, source: &str, env: Env<'_>) -> InlayHints {
     let checked = check_source(name, source, env, true);
+    from_types(source, &checked.types)
+}
+
+pub(crate) fn from_types(source: &str, types: &crate::typeck::Types) -> InlayHints {
     let mut parameters = BTreeMap::<u32, Option<(Span, String)>>::new();
-    for (span, name) in checked.types.parameter_hints() {
+    for (span, name) in types.parameter_hints() {
         if source
             .get(span.start as usize..span.end as usize)
             .is_none_or(str::is_empty)
@@ -99,7 +103,7 @@ pub fn inlay_hints(name: &str, source: &str, env: Env<'_>) -> InlayHints {
             .or_insert_with(|| Some((*span, name.clone())));
     }
     InlayHints {
-        types: collect_types(source, &checked.types),
+        types: collect_types(source, types),
         parameters: parameters
             .into_values()
             .flatten()

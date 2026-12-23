@@ -29,6 +29,8 @@ yog-mappings = { workspace = true }
 yog-script-build = { workspace = true }
 # Its sources read for their declarations: a mod's sources are one project.
 yog-script-analyze = { workspace = true }
+# Shared project analysis; the CLI does not link the LSP transport.
+yog-script-analyzer = { workspace = true }
 # The content's Yog Script (`yog-content.g.ys`), as the Rust is written.
 yog-codegen-ys = { workspace = true }
 # `yog control`: the running game's control channel.
@@ -43,9 +45,6 @@ ureq = { workspace = true }
 # The mapping table's types (what the hosts read).
 yog-event = { workspace = true }
 serde_json = { workspace = true }
-lsp-types = "0.97.0"
-url = "2.5.9" # filesystem conversion for LSP Uri
-substrate-framing = { workspace = true }
 base64 = { workspace = true }
 # Image sources (`item:`, `sprite:`, ...) checked in .yui files.
 yog-gfx = { workspace = true }

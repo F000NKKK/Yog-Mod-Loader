@@ -109,6 +109,21 @@ pub fn check_with_semantics(
     source: &str,
     env: Env<'_>,
 ) -> (Vec<yog_data::Diagnostic>, Vec<SemanticToken>) {
+    let analysis = editor_analysis(name, source, env);
+    (analysis.diagnostics, analysis.tokens)
+}
+
+/// All editor facts from one checked immutable source snapshot.
+#[derive(Debug, Clone)]
+pub struct EditorAnalysis {
+    pub diagnostics: Vec<yog_data::Diagnostic>,
+    pub tokens: Vec<SemanticToken>,
+    pub hints: crate::InlayHints,
+}
+
+/// Compute diagnostics, tokens and inlay hints in a single checker pass.
+#[must_use]
+pub fn editor_analysis(name: &str, source: &str, env: Env<'_>) -> EditorAnalysis {
     let mut checked = check_source(name, source, env, true);
     if !checked.types.collects_semantics()
         && let Some(scratch) = recovery::without_dangling_members(name, source)
@@ -221,7 +236,11 @@ pub fn check_with_semantics(
             tokens.insert((token.span.start, token.span.end), token);
         }
     }
-    (checked.problems, tokens.into_values().collect())
+    EditorAnalysis {
+        diagnostics: checked.problems,
+        tokens: tokens.into_values().collect(),
+        hints: crate::inlay::from_types(source, &checked.types),
+    }
 }
 
 fn add_symbol_definitions(

@@ -872,7 +872,7 @@ different dialect of `.ys`.
 
 ### Parameter information in editors
 
-`yog lsp` serves standard `textDocument/signatureHelp` over stdio. The
+`yog-script-analyzer` serves standard `textDocument/signatureHelp` over stdio. The
 parser finds the innermost source call and counts only that call's argument
 separators. The type checker supplies project method candidates and uses the
 already written argument prefix to choose one. A missing closing parenthesis

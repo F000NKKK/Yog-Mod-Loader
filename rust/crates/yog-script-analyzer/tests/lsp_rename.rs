@@ -28,8 +28,7 @@ impl Client {
 
     fn at_path(versioned: bool, text: &str, path: &std::path::Path) -> Self {
         let uri = url::Url::from_file_path(path).unwrap().to_string();
-        let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-            .arg("lsp")
+        let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

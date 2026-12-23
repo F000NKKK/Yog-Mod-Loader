@@ -8,7 +8,7 @@ yog 命令创建项目、检查及构建 Rust/YS 模组、生成资源并打包 
 
 要求 Rust 1.100.0。
 
-使用 `yog --help` 查看命令，`yog check` 检查项目，`yog build` 编译并打包模组。IDE 通过 `yog prepare` 生成 Cargo 清单，通过 `yog lsp` 启动 Yog Script 语言服务器。有关协议、支持的操作和安全限制，请参阅[编辑器集成参考](LSP.zh-CN.md)。
+使用 `yog --help` 查看命令，`yog check` 检查项目，`yog build` 编译并打包模组。IDE 通过 `yog prepare` 生成 Cargo 清单，通过 `yog-script-analyzer` 启动独立的 Yog Script 语言服务器。有关协议、支持的操作和安全限制，请参阅[编辑器集成参考](LSP.zh-CN.md)。
 
 [更新日志](CHANGELOG.zh-CN.md).
 

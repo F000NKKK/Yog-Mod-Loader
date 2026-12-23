@@ -4,9 +4,7 @@ use std::path::Path;
 
 use yog_script_analyze::{Env, SemanticKind, SemanticToken, token::Span};
 
-use super::{
-    OpenSources, ScriptLocation, ScriptLocations, ScriptProject, mod_root, project_sources,
-};
+use super::{OpenSources, ProjectCache, ScriptLocation, ScriptLocations, cache, mod_root};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Identity {
@@ -52,13 +50,19 @@ pub(crate) fn references(
     offset: usize,
     include_declaration: bool,
     opened: &OpenSources<'_>,
+    cached: Option<&ProjectCache>,
 ) -> Vec<ScriptLocation> {
     if let Some(root) = mod_root(Path::new(path)) {
-        let (sources, source) = project_snapshot(root, path, text, opened);
-        let project = ScriptProject::from_sources(root, &sources);
+        let relative = crate::shown_path(root, Path::new(path));
+        let snapshot = cache::snapshot(root, opened, Some((&relative, text)), cached);
+        let sources = &snapshot.sources;
+        let Some(source) = sources.iter().position(|(name, _)| *name == relative) else {
+            return Vec::new();
+        };
+        let project = &snapshot.project;
         let mut locations = std::collections::HashMap::new();
         search(
-            &sources,
+            sources,
             source,
             offset,
             include_declaration,
@@ -90,24 +94,6 @@ pub(crate) fn references(
     }
 }
 
-fn project_snapshot(
-    root: &Path,
-    path: &str,
-    text: &str,
-    opened: &OpenSources<'_>,
-) -> (Vec<(String, String)>, usize) {
-    let relative = crate::shown_path(root, Path::new(path));
-    let mut sources = project_sources(root, opened);
-    let source = if let Some(index) = sources.iter().position(|(name, _)| *name == relative) {
-        sources[index].1 = text.to_owned();
-        index
-    } else {
-        sources.push((relative, text.to_owned()));
-        sources.len() - 1
-    };
-    (sources, source)
-}
-
 fn project_symbol(kind: SemanticKind) -> bool {
     matches!(
         kind,
@@ -128,11 +114,18 @@ pub(crate) fn reference_counts(
     path: &str,
     text: &str,
     opened: &OpenSources<'_>,
+    cached: Option<&ProjectCache>,
+    cancelled: &dyn Fn() -> bool,
 ) -> Vec<(Span, usize)> {
     if let Some(root) = mod_root(Path::new(path)) {
-        let (sources, source) = project_snapshot(root, path, text, opened);
-        let project = ScriptProject::from_sources(root, &sources);
-        count(&sources, source, |i| {
+        let relative = crate::shown_path(root, Path::new(path));
+        let snapshot = cache::snapshot(root, opened, Some((&relative, text)), cached);
+        let sources = &snapshot.sources;
+        let Some(source) = sources.iter().position(|(name, _)| *name == relative) else {
+            return Vec::new();
+        };
+        let project = &snapshot.project;
+        count(sources, source, cancelled, |i| {
             let path = root.join(&sources[i].0);
             project
                 .highlight(&path.to_string_lossy(), &sources[i].0, &sources[i].1)
@@ -140,7 +133,7 @@ pub(crate) fn reference_counts(
         })
     } else {
         let sources = vec![(path.to_owned(), text.to_owned())];
-        count(&sources, 0, |_| {
+        count(&sources, 0, cancelled, |_| {
             yog_script_analyze::semantic_tokens(path, text, Env::default())
         })
     }
@@ -149,8 +142,12 @@ pub(crate) fn reference_counts(
 fn count(
     sources: &[(String, String)],
     source: usize,
+    cancelled: &dyn Fn() -> bool,
     analyze: impl Fn(usize) -> Vec<SemanticToken>,
 ) -> Vec<(Span, usize)> {
+    if cancelled() {
+        return Vec::new();
+    }
     let current = analyze(source);
     let mut counts: std::collections::BTreeMap<(u32, u32), usize> = current
         .iter()
@@ -165,6 +162,9 @@ fn count(
         return Vec::new();
     }
     for i in 0..sources.len() {
+        if cancelled() {
+            return Vec::new();
+        }
         let elsewhere;
         let tokens = if i == source {
             &current
@@ -253,11 +253,11 @@ mod tests {
     fn lexical_references_do_not_merge_same_named_parameters() {
         let path = std::env::temp_dir().join("not-written-reference.ys");
         let text = "i32 One(i32 value) => value;\ni32 Two(i32 value) => value;";
-        let first = references(path.to_str().unwrap(), text, 13, true, &[]);
+        let first = references(path.to_str().unwrap(), text, 13, true, &[], None);
         assert_eq!(first.len(), 2);
         assert!(first.iter().all(|r| r.line == 1));
         assert_eq!(
-            references(path.to_str().unwrap(), text, 13, false, &[]).len(),
+            references(path.to_str().unwrap(), text, 13, false, &[], None).len(),
             1
         );
     }
@@ -269,9 +269,12 @@ mod tests {
         let text = "macro Twice { ($x:expr) => { $x + $x }; }\ni32 A() => Twice!(1);\ni32 B() => Twice!(2);";
         let declaration = text.find("Twice").unwrap();
         let call = text.rfind("Twice").unwrap();
-        assert_eq!(references(path, text, call, false, &[]).len(), 2);
-        assert_eq!(references(path, text, declaration, true, &[]).len(), 3);
-        let counts = reference_counts(path, text, &[]);
+        assert_eq!(references(path, text, call, false, &[], None).len(), 2);
+        assert_eq!(
+            references(path, text, declaration, true, &[], None).len(),
+            3
+        );
+        let counts = reference_counts(path, text, &[], None, &|| false);
         assert!(
             counts
                 .iter()
@@ -285,8 +288,11 @@ mod tests {
         let path = path.to_str().unwrap();
         let text = "i32 Unused() => 0;\ni32 Broken() => Missing;";
         let declaration = text.find("Unused").unwrap();
-        assert_eq!(references(path, text, declaration, true, &[]).len(), 1);
-        assert!(references(path, text, declaration, false, &[]).is_empty());
-        assert!(references(path, text, text.find("Missing").unwrap(), true, &[]).is_empty());
+        assert_eq!(
+            references(path, text, declaration, true, &[], None).len(),
+            1
+        );
+        assert!(references(path, text, declaration, false, &[], None).is_empty());
+        assert!(references(path, text, text.find("Missing").unwrap(), true, &[], None).is_empty());
     }
 }

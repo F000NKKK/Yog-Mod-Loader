@@ -2,7 +2,7 @@
   "name": "@yog/script-language",
   "version": "0.1.0",
   "private": true,
-  "description": "Offline lexical grammar for Yog Script editors; semantic features come from yog lsp.",
+  "description": "Offline lexical grammar for Yog Script editors; semantic features come from yog-script-analyzer.",
   "type": "module",
   "exports": "./yogScriptLanguage.ts",
   "peerDependencies": {

@@ -135,8 +135,7 @@ fn clients_without_hierarchy_receive_flat_symbols() {
 fn outlines(hierarchy: bool) -> (Value, Value) {
     let uri =
         url::Url::from_file_path(std::env::temp_dir().join("not-written-outline.ys")).unwrap();
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-        .arg("lsp")
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -190,8 +189,7 @@ fn workspace_symbols_include_closed_files_and_unsaved_overlays() {
     std::fs::write(&open, "class StaleReader {}").unwrap();
     let uri = url::Url::from_file_path(&open).unwrap();
     let workspace_uri = url::Url::from_directory_path(&root).unwrap();
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-        .arg("lsp")
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

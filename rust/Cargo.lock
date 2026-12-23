@@ -2459,18 +2459,15 @@ dependencies = [
  "fontdue",
  "ignore",
  "libloading",
- "lsp-types",
  "png",
  "proc-macro2",
  "quick-xml",
  "serde",
  "serde_json",
  "substrate-data",
- "substrate-framing",
  "syn 3.0.10",
  "toml",
  "ureq",
- "url",
  "yog-abi",
  "yog-analysis",
  "yog-body",
@@ -2492,6 +2489,7 @@ dependencies = [
  "yog-media",
  "yog-registry",
  "yog-script-analyze",
+ "yog-script-analyzer",
  "yog-script-build",
  "yog-sync",
  "yog-ui",
@@ -2856,6 +2854,25 @@ dependencies = [
  "yog-ids",
  "yog-script-ids",
  "yog-sync",
+]
+
+[[package]]
+name = "yog-script-analyzer"
+version = "0.1.0"
+dependencies = [
+ "lsp-types",
+ "serde",
+ "serde_json",
+ "substrate-data",
+ "substrate-framing",
+ "url",
+ "yog-analysis",
+ "yog-data",
+ "yog-formats",
+ "yog-ids",
+ "yog-logging",
+ "yog-script-analyze",
+ "yog-script-build",
 ]
 
 [[package]]

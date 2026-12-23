@@ -22,11 +22,12 @@ pub(super) fn items(
     position: Position,
     capabilities: Capabilities,
     opened: &crate::script::OpenSources<'_>,
+    cache: Option<&crate::script::ProjectCache>,
 ) -> Option<Vec<CompletionItem>> {
     let path = super::uri::file_path(uri)?;
     let path = path.to_str()?;
     let offset = document::offset(text, position)?;
-    let result = crate::script::complete(path, text, offset, opened);
+    let result = crate::script::complete_cached(path, text, offset, opened, cache);
     let had_result = result.is_some();
     if let Some(result) = result
         && !result.names.is_empty()

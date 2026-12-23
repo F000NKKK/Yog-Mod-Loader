@@ -103,7 +103,7 @@ impl Snapshot {
         if let Some(text) = text {
             sources[current].1 = text.to_owned();
         }
-        let manifest_path = root.join(crate::project::manifest::MANIFEST);
+        let manifest_path = root.join(yog_ids::file::MANIFEST);
         let manifest = std::fs::read(&manifest_path).ok()?;
         let project = ScriptProject::from_sources(root, &sources);
         let documents: Vec<_> = sources

@@ -1,6 +1,7 @@
 //! A single stdio client owns a session and its unsaved file contents.
 
-use std::{collections::HashMap, io, path::PathBuf};
+use std::{collections::HashMap, io, path::PathBuf, sync::Arc};
+mod background;
 
 use lsp_types::{
     CodeLensParams, CompletionParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
@@ -11,19 +12,21 @@ use lsp_types::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use substrate_framing::{read_frame, write_frame};
 
 use super::{
     code_action, completion, diagnostics, document, inlay, outline, rename, semantic, signature,
     workspace,
 };
 
+#[derive(Clone)]
 struct OpenDocument {
-    text: String,
+    text: Arc<str>,
     version: i32,
 }
 #[derive(Default)]
 struct Session {
+    project_cache: std::sync::Arc<crate::script::ProjectCache>,
+    background_cancel: Option<background::Cancellation>,
     documents: HashMap<Uri, OpenDocument>,
     workspace_roots: Vec<PathBuf>,
     initialized: bool,
@@ -47,51 +50,66 @@ impl Session {
         documents: impl Iterator<Item = (&'a Uri, &'a OpenDocument)>,
     ) -> Vec<(PathBuf, &'a str)> {
         let mut sources: Vec<_> = documents
-            .filter_map(|(uri, doc)| Some((super::uri::file_path(uri)?, doc.text.as_str())))
+            .filter_map(|(uri, doc)| Some((super::uri::file_path(uri)?, doc.text.as_ref())))
             .collect();
         sources.sort_by(|(a, _), (b, _)| a.cmp(b));
         sources
     }
 
-    fn diagnostics_for(&self, changed: &Uri) -> Vec<PublishDiagnosticsParams> {
-        let path = super::uri::file_path(changed);
-        let root = path.as_deref().and_then(crate::script::mod_root);
-        let opened = Self::opened_sources(self.documents.iter());
-        let project = root.map(|root| crate::script::ScriptProject::with_opened(root, &opened));
-        let mut documents: Vec<_> = self
-            .documents
-            .iter()
-            .filter(|(uri, _)| {
-                *uri == changed
-                    || root.is_some_and(|root| {
-                        super::uri::file_path(uri)
-                            .as_deref()
-                            .and_then(crate::script::mod_root)
-                            == Some(root)
-                    })
-            })
-            .collect();
-        documents.sort_by(|(a, _), (b, _)| a.as_str().cmp(b.as_str()));
-        documents
-            .into_iter()
-            .filter_map(|(uri, doc)| {
-                diagnostics::analyze(uri, &doc.text, doc.version, project.as_ref())
-            })
-            .collect()
+    fn snapshot(&self) -> Self {
+        Self {
+            documents: self.documents.clone(),
+            workspace_roots: self.workspace_roots.clone(),
+            initialized: self.initialized,
+            hierarchical_symbols: self.hierarchical_symbols,
+            project_cache: Arc::clone(&self.project_cache),
+            ..Self::default()
+        }
     }
 
-    fn notify(&mut self, method: &str, params: Value) -> Option<Vec<PublishDiagnosticsParams>> {
+    fn diagnostics_for(&self, cancelled: impl Fn() -> bool) -> Vec<PublishDiagnosticsParams> {
+        let opened = Self::opened_sources(self.documents.iter());
+        let mut documents: Vec<_> = self.documents.iter().collect();
+        documents.sort_by(|(a, _), (b, _)| a.as_str().cmp(b.as_str()));
+        let mut projects = HashMap::new();
+        let mut result = Vec::new();
+        for (uri, doc) in documents {
+            if cancelled() {
+                break;
+            }
+            let path = super::uri::file_path(uri);
+            let root = path.as_deref().and_then(crate::script::mod_root);
+            let project = root.map(|root| {
+                projects
+                    .entry(root.to_owned())
+                    .or_insert_with(|| self.project_cache.snapshot(root, &opened, None))
+            });
+            if let Some(params) = diagnostics::analyze(
+                uri,
+                &doc.text,
+                doc.version,
+                project.map(|snapshot| &snapshot.project),
+            ) {
+                result.push(params);
+            }
+        }
+        result
+    }
+
+    /// Update the synchronized buffer immediately. Diagnostics are deliberately
+    /// separate worker jobs: typing and formatting never wait for them.
+    fn notify(&mut self, method: &str, params: Value) -> Option<(Uri, bool)> {
         if !self.initialized || self.shutdown {
             return None;
         }
-        let (changed, closed) = match method {
+        let changed = match method {
             "textDocument/didOpen" => {
                 let DidOpenTextDocumentParams { text_document } = decode(params).ok()?;
                 let uri = text_document.uri;
                 self.documents.insert(
                     uri.clone(),
                     OpenDocument {
-                        text: text_document.text,
+                        text: Arc::from(text_document.text),
                         version: text_document.version,
                     },
                 );
@@ -104,7 +122,7 @@ impl Session {
                 if last.range.is_some() || change.text_document.version <= current.version {
                     return None;
                 }
-                current.text = last.text;
+                current.text = Arc::from(last.text);
                 current.version = change.text_document.version;
                 (change.text_document.uri, false)
             }
@@ -115,11 +133,7 @@ impl Session {
             }
             _ => return None,
         };
-        let mut result = self.diagnostics_for(&changed);
-        if closed {
-            result.push(PublishDiagnosticsParams::new(changed, vec![], None));
-        }
-        Some(result)
+        Some(changed)
     }
 
     fn refresh_requests(&mut self, affected: usize) -> Vec<Value> {
@@ -236,6 +250,7 @@ impl Session {
                             snippets: self.completion_snippets,
                         },
                         &opened,
+                        Some(&self.project_cache),
                     )
                 })))
             }
@@ -249,6 +264,7 @@ impl Session {
                         request.position,
                         self.signature_label_offsets,
                         &opened,
+                        Some(&self.project_cache),
                     )
                 })))
             }
@@ -256,14 +272,26 @@ impl Session {
                 let request = decode::<HoverParams>(params)?.text_document_position_params;
                 let uri = request.text_document.uri;
                 Ok(json!(self.documents.get(&uri).and_then(|doc| {
-                    document::hover(&uri, &doc.text, request.position, &opened)
+                    document::hover(
+                        &uri,
+                        &doc.text,
+                        request.position,
+                        &opened,
+                        Some(&self.project_cache),
+                    )
                 })))
             }
             "textDocument/definition" => {
                 let request = decode::<GotoDefinitionParams>(params)?.text_document_position_params;
                 let uri = request.text_document.uri;
                 Ok(json!(self.documents.get(&uri).and_then(|doc| {
-                    document::definition(&uri, &doc.text, request.position, &opened)
+                    document::definition(
+                        &uri,
+                        &doc.text,
+                        request.position,
+                        &opened,
+                        Some(&self.project_cache),
+                    )
                 })))
             }
             "textDocument/typeDefinition" => {
@@ -370,14 +398,30 @@ impl Session {
                 let request = decode::<InlayHintParams>(params)?;
                 let uri = request.text_document.uri;
                 Ok(json!(self.documents.get(&uri).and_then(|doc| {
-                    inlay::hints(&uri, &doc.text, request.range, &opened)
+                    inlay::hints(
+                        &uri,
+                        &doc.text,
+                        request.range,
+                        &opened,
+                        Some(&self.project_cache),
+                    )
                 })))
             }
             "textDocument/codeLens" => {
                 let request = decode::<CodeLensParams>(params)?;
                 let uri = request.text_document.uri;
                 Ok(json!(self.documents.get(&uri).and_then(|doc| {
-                    document::code_lenses(&uri, &doc.text, &opened)
+                    document::code_lenses(
+                        &uri,
+                        &doc.text,
+                        &opened,
+                        Some(&self.project_cache),
+                        || {
+                            self.background_cancel
+                                .as_ref()
+                                .is_some_and(background::Cancellation::cancelled)
+                        },
+                    )
                 })))
             }
             "textDocument/references" => {
@@ -391,6 +435,7 @@ impl Session {
                         position.position,
                         request.context.include_declaration,
                         &opened,
+                        Some(&self.project_cache),
                     )
                 })))
             }
@@ -423,7 +468,13 @@ impl Session {
                     decode::<DocumentHighlightParams>(params)?.text_document_position_params;
                 let uri = request.text_document.uri;
                 Ok(json!(self.documents.get(&uri).and_then(|doc| {
-                    document::highlights(&uri, &doc.text, request.position, &opened)
+                    document::highlights(
+                        &uri,
+                        &doc.text,
+                        request.position,
+                        &opened,
+                        Some(&self.project_cache),
+                    )
                 })))
             }
             "workspace/semanticTokensPreview" => {
@@ -436,7 +487,12 @@ impl Session {
                 let uri = request.text_document.uri;
                 let tokens = self.documents.get(&uri).and_then(|doc| {
                     let path = super::uri::file_path(&uri)?;
-                    Some(semantic::tokens(path.to_str()?, &doc.text, &opened))
+                    Some(semantic::tokens(
+                        path.to_str()?,
+                        &doc.text,
+                        &opened,
+                        Some(&self.project_cache),
+                    ))
                 });
                 Ok(json!(tokens))
             }
@@ -455,46 +511,7 @@ fn decode<T: DeserializeOwned>(params: Value) -> Result<T, (i32, String)> {
 ///
 /// The framed input or output failed, or the client exited without shutdown.
 pub fn run() -> io::Result<()> {
-    serve(io::stdin().lock(), io::stdout().lock())
-}
-
-fn serve(mut input: impl io::BufRead, mut output: impl io::Write) -> io::Result<()> {
-    let mut session = Session::default();
-    while let Some(mut message) = read_frame(&mut input)? {
-        let params = message["params"].take();
-        let Some(method) = message["method"].as_str() else {
-            continue;
-        };
-        if let Some(id) = message.get("id") {
-            let response = match session.request(method, params) {
-                Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-                Err((code, message)) => {
-                    json!({"jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message }})
-                }
-            };
-            write_frame(&mut output, &response)?;
-        } else if method == "exit" {
-            return if session.shutdown {
-                Ok(())
-            } else {
-                Err(io::Error::other("LSP exit before shutdown"))
-            };
-        } else if let Some(params) = session.notify(method, params) {
-            let affected = params.len();
-            for params in params {
-                write_frame(
-                    &mut output,
-                    &json!({
-                        "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": params
-                    }),
-                )?;
-            }
-            for refresh in session.refresh_requests(affected) {
-                write_frame(&mut output, &refresh)?;
-            }
-        }
-    }
-    Ok(())
+    background::run()
 }
 
 #[cfg(test)]

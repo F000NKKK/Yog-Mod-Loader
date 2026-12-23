@@ -47,8 +47,9 @@ pub(super) fn tokens(
     path: &str,
     text: &str,
     opened: &crate::script::OpenSources<'_>,
+    cache: Option<&crate::script::ProjectCache>,
 ) -> SemanticTokens {
-    let (_, names) = crate::script::highlight_text(path, text, opened);
+    let (_, names) = crate::script::highlight_text_cached(path, text, opened, cache);
     let mut previous = Position::default();
     let mut remaining = text;
     let mut consumed = 0;
@@ -160,7 +161,7 @@ pub(super) fn preview(
         .iter()
         .zip(&overlay)
         .map(|(doc, (path, text))| {
-            Some(json!({"uri":doc.uri,"tokens":tokens(path.to_str()?, text, &all)}))
+            Some(json!({"uri":doc.uri,"tokens":tokens(path.to_str()?, text, &all,None)}))
         })
         .collect::<Option<Vec<_>>>()?;
     Some(json!({"documents":result}))

@@ -5,7 +5,7 @@ The repository's licensing split is expressed in each crate's Cargo manifest. Th
 ## Current crate licenses
 
 - **AGPL-3.0-only:** yog-runtime, yog-hot-reload, yog-debugger, yog-symbols, yog-mappings, yog-script, yog-script-build, yog-script-java, yog-script-run.
-- **MIT OR Apache-2.0:** the remaining 37 Rust crates in this workspace, including yog-api, yog-cli, yog-kit, yog-script-analyze and yog-script-ids.
+- **MIT OR Apache-2.0:** the remaining Rust crates in this workspace, including yog-api, yog-cli, yog-kit, yog-script-analyze, yog-script-analyzer and yog-script-ids.
 
 This documents the current manifests, rather than changing the project's licenses.
 

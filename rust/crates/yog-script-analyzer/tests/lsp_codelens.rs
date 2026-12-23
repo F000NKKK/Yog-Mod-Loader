@@ -15,8 +15,7 @@ fn sibling_edits_refresh_reference_lenses() {
     std::fs::write(dir.join("yog.toml"), "").unwrap();
     let library = url::Url::from_file_path(dir.join("src/Library.ys")).unwrap();
     let caller = url::Url::from_file_path(dir.join("src/Caller.ys")).unwrap();
-    let mut process = Command::new(env!("CARGO_BIN_EXE_yog"))
-        .arg("lsp")
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

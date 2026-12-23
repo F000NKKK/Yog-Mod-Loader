@@ -6,6 +6,7 @@ on:
     paths:
       - "rust/crates/yog-cli/**"
       - "rust/crates/yog-script-analyze/**"
+      - "rust/crates/yog-script-analyzer/**"
       - "rust/crates/yog-ids/**"
       - "rust/crates/yog-codegen*/**"
       - "rust/Cargo.toml"
@@ -20,6 +21,7 @@ on:
     paths:
       - "rust/crates/yog-cli/**"
       - "rust/crates/yog-script-analyze/**"
+      - "rust/crates/yog-script-analyzer/**"
       - "rust/crates/yog-ids/**"
       - "rust/crates/yog-codegen*/**"
       - "rust/Cargo.toml"
@@ -66,19 +68,21 @@ jobs:
       - name: Compiler-selected Yog Script type navigation
         working-directory: rust
         run: |
+          cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test no_lsp_command
+          cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyzer --test stdio
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyze type_definition
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyze folding::tests
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyze quickfix::tests
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyze format::tests
-          cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test lsp_type_definition
+          cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyzer --test lsp_type_definition
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyze call_hierarchy
-          cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test lsp_call_hierarchy
+          cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyzer --test lsp_call_hierarchy
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyze variable_refactor::tests
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyze interface_fix::tests
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyze pull_member::tests
-          cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test lsp_variable_refactor
-          cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test lsp_rename
-          cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test lsp_semantic
+          cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyzer --test lsp_variable_refactor
+          cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyzer --test lsp_rename
+          cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyzer --test lsp_semantic
       - name: Build exact CLI binary
         working-directory: rust
         run: cargo +"$YOG_TEST_RUST" build --locked -p yog-cli --bin yog

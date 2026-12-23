@@ -44,7 +44,7 @@ impl HierarchySnapshot {
             {
                 return None;
             }
-            let manifest = std::fs::read(root.join(crate::project::manifest::MANIFEST)).ok()?;
+            let manifest = std::fs::read(root.join(yog_ids::file::MANIFEST)).ok()?;
             (current, sources, Some(manifest))
         } else {
             let (_, text) = opened.iter().find(|(path, _)| path == anchor)?;

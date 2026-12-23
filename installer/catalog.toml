@@ -86,6 +86,17 @@ minimum_version = "0.59.0"
 source = { kind = "crate", name = "yog-cli", executable = { name = "yog", version_prefix = "yog " } }
 
 [[component]]
+id = "yog.script.analyzer"
+parallel_versions = true
+name = "Yog Script Analyzer"
+localized = { "ru" = { name = "Языковой сервер Yog Script", description = "Самостоятельный сервер анализа, подсказок, навигации и форматирования Yog Script." }, "zh-CN" = { name = "Yog Script 语言服务器", description = "独立的 Yog Script 代码分析、补全、导航和格式化服务器。" } }
+description = "Standalone language server for Yog Script analysis, completion, navigation and formatting."
+group = "build"
+requires = ["rust.toolchain"]
+minimum_version = "0.1.0"
+source = { kind = "crate", name = "yog-script-analyzer", executable = { name = "yog-script-analyzer", version_prefix = "yog-script-analyzer " } }
+
+[[component]]
 id = "yog.jdk.17"
 parallel_versions = true
 name = "JDK 17"

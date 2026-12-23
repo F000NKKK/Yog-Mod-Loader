@@ -15,8 +15,9 @@ pub(super) fn hover(
     text: &str,
     position: Position,
     opened: &crate::script::OpenSources<'_>,
+    cache: Option<&crate::script::ProjectCache>,
 ) -> Option<Hover> {
-    let (hit, _, local) = symbol(uri, text, position, opened)?;
+    let (hit, _, local) = symbol(uri, text, position, opened, cache)?;
     let own = hit.documentation.as_ref();
     let docs = own.or_else(|| local.as_ref()?.documentation.as_ref());
     let signature = hit
@@ -49,8 +50,9 @@ pub(super) fn definition(
     text: &str,
     position: Position,
     opened: &crate::script::OpenSources<'_>,
+    cache: Option<&crate::script::ProjectCache>,
 ) -> Option<Location> {
-    let (hit, project, _) = symbol(uri, text, position, opened)?;
+    let (hit, project, _) = symbol(uri, text, position, opened, cache)?;
     target_location(uri, text, &hit, project.as_ref())
 }
 
@@ -159,10 +161,11 @@ pub(super) fn highlights(
     text: &str,
     position: Position,
     opened: &crate::script::OpenSources<'_>,
+    cache: Option<&crate::script::ProjectCache>,
 ) -> Option<Vec<DocumentHighlight>> {
     let path = super::uri::file_path(uri)?;
     let cursor = offset(text, position)?;
-    let (_, names) = crate::script::highlight_text(path.to_str()?, text, opened);
+    let (_, names) = crate::script::highlight_text_cached(path.to_str()?, text, opened, cache);
     let Some((hit, project)) = names
         .iter()
         .find(|(name, _)| (name.span.start as usize..name.span.end as usize).contains(&cursor))
@@ -203,10 +206,12 @@ pub(super) fn code_lenses(
     uri: &Uri,
     text: &str,
     opened: &crate::script::OpenSources<'_>,
+    cache: Option<&crate::script::ProjectCache>,
+    cancelled: impl Fn() -> bool,
 ) -> Option<Vec<CodeLens>> {
     let path = super::uri::file_path(uri)?;
     Some(
-        crate::script::reference_counts(path.to_str()?, text, opened)
+        crate::script::reference_counts(path.to_str()?, text, opened, cache, &cancelled)
             .into_iter()
             .filter_map(|(span, count)| {
                 Some(CodeLens {
@@ -229,24 +234,32 @@ pub(super) fn references(
     position: Position,
     include_declaration: bool,
     opened: &crate::script::OpenSources<'_>,
+    cache: Option<&crate::script::ProjectCache>,
 ) -> Option<Vec<Location>> {
     let path = super::uri::file_path(uri)?;
     let offset = offset(text, position)?;
     Some(
-        crate::script::references(path.to_str()?, text, offset, include_declaration, opened)
-            .into_iter()
-            .filter_map(|item| {
-                let uri = super::uri::file_uri(Path::new(&item.path))?;
-                let start = Position::new(item.line.checked_sub(1)?, item.column.checked_sub(1)?);
-                Some(Location::new(
-                    uri,
-                    Range::new(
-                        start,
-                        Position::new(start.line, item.end_column.checked_sub(1)?),
-                    ),
-                ))
-            })
-            .collect(),
+        crate::script::references(
+            path.to_str()?,
+            text,
+            offset,
+            include_declaration,
+            opened,
+            cache,
+        )
+        .into_iter()
+        .filter_map(|item| {
+            let uri = super::uri::file_uri(Path::new(&item.path))?;
+            let start = Position::new(item.line.checked_sub(1)?, item.column.checked_sub(1)?);
+            Some(Location::new(
+                uri,
+                Range::new(
+                    start,
+                    Position::new(start.line, item.end_column.checked_sub(1)?),
+                ),
+            ))
+        })
+        .collect(),
     )
 }
 
@@ -255,10 +268,11 @@ fn symbol(
     text: &str,
     position: Position,
     opened: &crate::script::OpenSources<'_>,
+    cache: Option<&crate::script::ProjectCache>,
 ) -> Option<(SemanticToken, Option<ScriptLocation>, Option<SemanticToken>)> {
     let path = super::uri::file_path(uri)?;
     let offset = offset(text, position)?;
-    let (_, mut names) = crate::script::highlight_text(path.to_str()?, text, opened);
+    let (_, mut names) = crate::script::highlight_text_cached(path.to_str()?, text, opened, cache);
     let at = names.iter().position(|(name, _)| {
         (name.span.start as usize..name.span.end as usize).contains(&offset)
     })?;
@@ -312,14 +326,14 @@ mod tests {
         let uri = crate::lsp::uri::file_uri(std::env::temp_dir().join("not-written-highlight.ys"))
             .unwrap();
         let text = "i32 One(i32 value) => value;\ni32 Two(i32 value) => value;";
-        let first = highlights(&uri, text, Position::new(0, 12), &[]).unwrap();
+        let first = highlights(&uri, text, Position::new(0, 12), &[], None).unwrap();
         assert_eq!(first.len(), 2);
         assert!(first.iter().all(|item| item.range.start.line == 0));
-        let second = highlights(&uri, text, Position::new(1, 23), &[]).unwrap();
+        let second = highlights(&uri, text, Position::new(1, 23), &[], None).unwrap();
         assert_eq!(second.len(), 2);
         assert!(second.iter().all(|item| item.range.start.line == 1));
         assert!(
-            highlights(&uri, text, Position::new(0, 19), &[])
+            highlights(&uri, text, Position::new(0, 19), &[], None)
                 .unwrap()
                 .is_empty()
         );
@@ -330,7 +344,7 @@ mod tests {
         let uri = crate::lsp::uri::file_uri(std::env::temp_dir().join("not-written-overloads.ys"))
             .unwrap();
         let text = "i32 Add(i32 a) => a;\ni32 Add(i32 a, i32 b) => a+b;\ni32 One() => Add(1);\ni32 Two() => Add(2, 3);";
-        let result = highlights(&uri, text, Position::new(2, 14), &[]).unwrap();
+        let result = highlights(&uri, text, Position::new(2, 14), &[], None).unwrap();
         assert_eq!(
             result
                 .iter()

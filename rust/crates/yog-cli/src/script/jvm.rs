@@ -5,11 +5,11 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use yog_ids::Format;
 use yog_script_build::{JvmBuild, build_jar};
 
 use crate::diagnostics;
-use crate::project::manifest::{SOURCES_DIR, YogToml};
+use crate::project::manifest::YogToml;
+use yog_script_analyzer::script::jvm::sources;
 
 /// What a mod's compiled Yog Script's package starts with: `yogscript.<mod>`.
 use yog_ids::script_jvm::PACKAGE_ROOT;
@@ -81,21 +81,6 @@ pub fn jars(
         yog_logging::info!("scripts for {mc} (Java {java})");
     }
     Ok(out)
-}
-
-/// The mod's `.ys` sources (name, text), those the build generates
-/// (`obj/generated/**`: the content's ids, the resources) among them. A
-/// `.yns` (nanites) isn't built for the JVM this way.
-pub(crate) fn sources(root: &Path) -> Result<Vec<(String, String)>, String> {
-    let generated = crate::files::of(&root.join(yog_ids::project::GENERATED), Format::Script);
-    crate::files::of(&root.join(SOURCES_DIR), Format::Script)
-        .into_iter()
-        .chain(generated)
-        .map(|f| {
-            let text = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
-            Ok((crate::shown_path(root, &f), text))
-        })
-        .collect()
 }
 
 /// The game versions the SDK's loaders run, each with its Java.
