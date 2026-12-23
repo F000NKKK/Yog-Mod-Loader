@@ -116,7 +116,7 @@ fn jvm_snapshot_and_events_share_a_single_typed_frame() {
     let sources = [
         ("Bridge.ys".into(), generated.script.clone()),
         ("WorkbenchViewModel.ys".into(), VM_SOURCE.into()),
-        ("Workbench.ys".into(), "public static class Workbench { public static bool Open() => WorkbenchViewHost.Open(); public static bool Close() => WorkbenchViewHost.Close(); }".into()),
+        ("Workbench.ys".into(), "public static class Workbench { public static bool Open() => WorkbenchViewHost.Open(); public static bool Close() => WorkbenchViewHost.Close(); public static void Load(string text) { let mut vm = WorkbenchViewHost.Model; vm.Text = text; } }".into()),
     ];
     let javac = jdk.join("bin").join("javac");
     let build = JvmBuild {
@@ -151,16 +151,17 @@ public class Main {{
     public static void main(String[] args) throws Exception {{
         var method = t.BridgeScript.{module}.class.getDeclaredMethod("Bindings", int.class, String.class);
         method.setAccessible(true);
+        t.WorkbenchScript.Workbench.Load("initial");
         var first = (t.BridgeScript.{module}.Snapshot)method.invoke(null, 0, "");
         var request = dev.yog.api.YogBus.fromBytes(java.util.HexFormat.of().parseHex("{request}"),
              t.BridgeScript.{module}.BindingsRequest.class);
         var change = (t.BridgeScript.{module}.Snapshot)method.invoke(null, request.operation(), request.text());
         var click = (t.BridgeScript.{module}.Snapshot)method.invoke(null, 2, "");
-        if (!first.binding_0().equals("initial") || !first.binding_1() || !first.binding_3())
+        if (!first.Binding0().equals("initial") || !first.Binding1() || !first.Binding3())
             throw new AssertionError(first);
-        if (!change.binding_0().equals("typed") || !change.binding_2().equals("typed"))
+        if (!change.Binding0().equals("typed") || !change.Binding2().equals("typed"))
             throw new AssertionError(change);
-        if (!click.binding_0().equals("typed!") || click.binding_1() || click.binding_3())
+        if (!click.Binding0().equals("typed!") || click.Binding1() || click.Binding3())
             throw new AssertionError(click);
         System.out.println(java.util.HexFormat.of().formatHex(dev.yog.api.YogBus.bytes(click)));
     }}
