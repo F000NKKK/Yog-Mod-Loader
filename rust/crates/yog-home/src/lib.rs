@@ -13,6 +13,7 @@
 //!   version, the same for every mod.
 
 pub mod components;
+mod jdk;
 pub mod local;
 pub mod profile;
 pub mod targets;

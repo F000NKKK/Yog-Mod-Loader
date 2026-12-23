@@ -27,7 +27,7 @@ pub(crate) fn run_target(id: &str, symbols: Symbols, dev: bool) -> Result<(), St
     let root = project_root()?;
     let resolver = yog_home::targets::Resolver::new(&yog_home::Home::locate()?)?;
     let target = resolver.target(id)?;
-    let plan = resolver.plan(&target);
+    let plan = resolver.plan(&target)?;
 
     // It's played here: this machine's platform is all it needs.
     let (meta, artifact) = build(symbols, dev, super::pipeline::Platforms::Host)?;

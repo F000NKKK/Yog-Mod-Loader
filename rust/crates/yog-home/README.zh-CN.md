@@ -12,6 +12,8 @@ Yog 主目录（~/.yog 或 YOG_HOME），Installer 在 components.ydata 中记�
 
 宿主可通过 `Home::components_for_product` 或 `Resolver::for_product` 限定组件版本。Installer 的 `component-ownership.toml` 固定版本；多个已选版本中使用最新已安装版本。缺失的固定版本不会替换为未选版本。CLI 继承 `YOG_PRODUCT_ID`，而 `local.toml` 中的用户覆盖仍优先。
 
+外部工具与托管安装分开记录。固定的 JDK 必须匹配所需版本且包含 Java 工具，缺失或变更时不会回退到 PATH。CLI 保持 mod ABI 所需的编译器，并拒绝未包含该版本的产品配置。
+
 ## 检查和源代码
 
 在仓库 rust/ 目录：

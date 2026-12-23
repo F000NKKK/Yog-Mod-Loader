@@ -12,7 +12,6 @@ pub(crate) mod targets;
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use yog_cli::project::bench;
 use yog_cli::project::manifest::YogToml;
@@ -23,7 +22,10 @@ use prepare::{Prepared, prepare};
 use yog_ids::platform::{self, Platform};
 
 use symbols::Symbols;
-use targets::{Builder, install_targets, installed_targets, lib_filename, selected_targets};
+use targets::{
+    Builder, cargo_command, install_targets, installed_targets, lib_filename,
+    require_profile_zigbuild, selected_targets,
+};
 
 /// `yog check` — `cargo check` of the mod for the host platform, after the
 /// same generation `yog build` does; nothing is packaged. Quick feedback
@@ -32,7 +34,7 @@ pub(crate) fn check() -> Result<(), String> {
     let Prepared {
         root, build_dir, ..
     } = prepare()?;
-    let mut cmd = Command::new("cargo");
+    let mut cmd = cargo_command();
     cmd.current_dir(&build_dir)
         .env("CARGO_TARGET_DIR", root.join(yog_ids::project::TARGET))
         .arg("check");
@@ -62,7 +64,7 @@ pub(crate) fn run_benches(args: &[String]) -> Result<(), String> {
             bench::BENCH_DIR
         ));
     }
-    let status = Command::new("cargo")
+    let status = cargo_command()
         .current_dir(&build_dir)
         .env("CARGO_TARGET_DIR", root.join(yog_ids::project::TARGET))
         .args(["bench", "--benches", "--"])
@@ -87,7 +89,7 @@ pub(crate) fn designer_lib() -> Result<(), String> {
         ..
     } = prepare()?;
     let target_dir = root.join(yog_ids::project::TARGET).join("designer");
-    let mut cmd = Command::new("cargo");
+    let mut cmd = cargo_command();
     cmd.current_dir(&build_dir)
         .env("CARGO_TARGET_DIR", &target_dir)
         .args(["build", "--lib", "--color", "never"]);
@@ -126,6 +128,8 @@ pub(crate) fn build(
     dev: bool,
     platforms: Platforms,
 ) -> Result<(YogToml, PathBuf), String> {
+    targets::require_profile_toolchain()?;
+    require_profile_zigbuild()?;
     let Prepared {
         root,
         meta,

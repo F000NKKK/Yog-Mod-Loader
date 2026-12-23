@@ -10,6 +10,10 @@ pub mod id {
     pub const INSTALLER: &str = "yog.installer";
     /// A Yog Mod Loader source tree: its loaders and versions, built and run with its `build.sh`.
     pub const LOADER_SDK: &str = "yog.sdk.loader";
+    /// The Rustup compiler family for building Yog mods.
+    pub const RUST_TOOLCHAIN: &str = "rust.toolchain";
+    /// The Cargo cross-build executable.
+    pub const CARGO_ZIGBUILD: &str = "cargo-zigbuild";
     /// zig, the linker `yog build` cross-links every platform with (a folder holding `zig`).
     pub const ZIG: &str = "zig";
     /// The loader runtime's debug info, split from its release (`symbols/<platform>/<lib>.debug`).

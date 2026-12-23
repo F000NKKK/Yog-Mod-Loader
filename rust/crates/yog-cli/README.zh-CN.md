@@ -36,7 +36,7 @@ Pull Members Up 在所有实现均精确匹配时，将方法契约和只读/可
 ## 安装
 
 ```sh
-cargo install --locked yog-cli --version 0.59.0
+cargo install --locked yog-cli --version 0.60.0
 yog --help
 ```
 

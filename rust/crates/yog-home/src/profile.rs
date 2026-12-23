@@ -63,6 +63,16 @@ impl Profile {
         self.versions.get(id)
     }
 
+    /// Reject a tool version outside an explicitly selected version set.
+    pub fn require_version(&self, id: &str, version: &str) -> Result<(), String> {
+        if self.pins(id).is_some_and(|pins| !pins.contains(version)) {
+            return Err(format!(
+                "{id} {version} is not selected for this product; modify the development components in Yog Installer"
+            ));
+        }
+        Ok(())
+    }
+
     /// Keep only versions selected for this product. A missing selected version
     /// must never silently resolve to an unrelated installed version.
     pub fn restrict(&self, mut components: Components) -> Components {
@@ -188,6 +198,10 @@ checked = []
 "#,
         )
         .unwrap();
+        let profile = home.profile("editor.stable").unwrap();
+        assert!(profile.require_version("some.sdk", "1.0.0").is_ok());
+        assert!(profile.require_version("some.sdk", "3.0.0").is_err());
+        assert!(profile.require_version("unscoped", "3.0.0").is_ok());
         let scoped = |product| home.components_for_product(product).unwrap();
         assert_eq!(
             scoped("editor.stable").newest("some.sdk").unwrap().version,

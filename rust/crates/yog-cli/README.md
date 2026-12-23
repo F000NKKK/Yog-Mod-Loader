@@ -36,7 +36,7 @@ The optional `workspace/semanticTokensPreview` extension advertises `experimenta
 ## Installation
 
 ```sh
-cargo install --locked yog-cli --version 0.59.0
+cargo install --locked yog-cli --version 0.60.0
 yog --help
 ```
 

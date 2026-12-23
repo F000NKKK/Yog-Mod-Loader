@@ -76,6 +76,33 @@ fn assert_ok(output: &Output) {
 }
 
 #[test]
+fn product_profile_cannot_prepare_or_build_with_an_unselected_abi_compiler() {
+    let project = Project::new("wrong-profile");
+    let home = project.0.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join(yog_home::profile::FILE),
+        "[selections.stable.versions]\n'rust.toolchain' = ['1.99.0']\n",
+    )
+    .unwrap();
+    for args in [&["prepare", "--json"][..], &["build"][..]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_yog"))
+            .current_dir(&project.0)
+            .args(args)
+            .env(yog_ids::env::HOME, &home)
+            .env(yog_home::profile::PRODUCT_ENV, "stable")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("rust.toolchain 1.100.0 is not selected")
+        );
+        assert!(!project.0.join(yog_ids::project::OBJ).exists());
+    }
+}
+
+#[test]
 fn ide_graph_survives_broken_sources_and_preserves_existing_files() {
     let project = Project::new("broken");
     let root = &project.0;

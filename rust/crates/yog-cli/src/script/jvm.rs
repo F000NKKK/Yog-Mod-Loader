@@ -46,7 +46,7 @@ pub fn jars(
     let package = format!("{PACKAGE_ROOT}.{}", yog_ids::mod_lib_name(&meta.id));
     let mut out = Vec::new();
     for (mc, java) in versions(&resolver)? {
-        let javac = resolver.jdk(java).map_or_else(
+        let javac = resolver.jdk(java)?.map_or_else(
             || PathBuf::from(JAVAC),
             |jdk| {
                 jdk.join(JDK_BIN)

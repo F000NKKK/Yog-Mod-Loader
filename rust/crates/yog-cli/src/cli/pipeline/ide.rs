@@ -14,6 +14,7 @@ use super::steps::warn_all;
 /// incomplete resource, screen or script must not prevent opening the Rust
 /// project. The normal build/check path still validates every source.
 pub(crate) fn prepare() -> Result<PathBuf, String> {
+    super::targets::require_profile_toolchain()?;
     let root = project_root()?;
     let mut meta = read_meta(&root)?;
     meta.pin_api_for_editor(&root);

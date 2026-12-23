@@ -11,6 +11,7 @@ use crate::cli::pipeline::targets::{
 };
 
 pub(crate) fn setup() -> Result<(), String> {
+    crate::cli::pipeline::targets::require_profile_toolchain()?;
     eprintln!("==> yog setup — checking build dependencies\n");
 
     let rust_ok = check_rust();

@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use yog_cli::project::bench;
 use yog_cli::project::cargo_toml::generate_cargo_toml;
@@ -14,7 +13,7 @@ use yog_cli::{content, diagnostics, yres};
 use yog_ids::{build_problem, rust_crate};
 
 use super::steps::warn_all;
-use super::targets::generate_rust_toolchain;
+use super::targets::{cargo_command, generate_rust_toolchain, require_profile_toolchain};
 
 /// A mod project made ready for cargo: `obj/` (Cargo.toml, generated
 /// `.yui` screen code, toolchain, lock) written, translations compiled.
@@ -31,6 +30,7 @@ pub(crate) struct Prepared {
 /// regenerates `obj/` from `yog.toml` and `src/**/*.yui`, and checks
 /// the translations.
 pub(crate) fn prepare() -> Result<Prepared, String> {
+    require_profile_toolchain()?;
     let root = project_root()?;
     let mut meta = read_meta(&root).map_err(|e| diagnostics::failed(build_problem::MANIFEST, e))?;
     yog_cli::script::validate_targets(&root, &meta)
@@ -139,7 +139,7 @@ fn settle_lock(root: &Path, build_dir: &Path) -> Result<(), String> {
     } else {
         &["generate-lockfile", "-q"]
     };
-    let locked = Command::new("cargo")
+    let locked = cargo_command()
         .args(args)
         .current_dir(build_dir)
         .stdout(std::process::Stdio::null())
@@ -271,7 +271,7 @@ pub(crate) fn update_old_deps(build_dir: &Path, cargo_lock: &Path) {
         "==> updating {} (the lock pins versions older than this yog needs)",
         old.join(", ")
     );
-    let mut cmd = Command::new("cargo");
+    let mut cmd = cargo_command();
     cmd.args(["update", "-q", "--recursive"])
         .current_dir(build_dir);
     for name in &old {

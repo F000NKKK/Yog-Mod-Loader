@@ -12,6 +12,8 @@ Internal loader/tooling component. For an ordinary Rust mod, use [yog-api](https
 
 Hosts can scope component resolution with `Home::components_for_product` or `Resolver::for_product`. The Installer-owned `component-ownership.toml` pins exact versions; when multiple are selected, the newest selected installed version wins. Missing pinned versions do not select an unpinned receipt. CLI processes inherit `YOG_PRODUCT_ID`; user overrides in `local.toml` still take priority.
 
+Selected external tools are recorded separately from managed installations. A pinned JDK must still match its declared version and contain both Java executables; a missing or changed JDK is reported instead of falling back to PATH. The CLI keeps the compiler required by the mod ABI, and refuses a product profile which excludes it.
+
 ## Source and verification
 
 From the repository’s rust/ directory:

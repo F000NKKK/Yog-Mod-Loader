@@ -90,23 +90,25 @@ pub struct Resolver {
     local_file: PathBuf,
     local: Local,
     components: Components,
+    profile: crate::profile::Profile,
 }
 
 impl Resolver {
     pub fn new(home: &Home) -> Result<Self, String> {
-        Ok(Self {
-            local_file: home.local_file(),
-            local: home.local()?,
-            components: home.active_components()?,
-        })
+        Self::with_profile(home, home.active_profile()?)
     }
 
     /// The run-target view for a host product, without changing its process environment.
     pub fn for_product(home: &Home, product: &str) -> Result<Self, String> {
+        Self::with_profile(home, home.profile(product)?)
+    }
+
+    fn with_profile(home: &Home, profile: crate::profile::Profile) -> Result<Self, String> {
         Ok(Self {
             local_file: home.local_file(),
             local: home.local()?,
-            components: home.components_for_product(product)?,
+            components: profile.restrict(home.components()?),
+            profile,
         })
     }
 
@@ -119,13 +121,23 @@ impl Resolver {
         })
     }
 
-    /// Java `major`'s JDK: the local patch's, else the newest selected installed (none: the SDK finds one).
-    pub fn jdk(&self, major: u32) -> Option<PathBuf> {
-        self.local.jdk(major).map(Path::to_path_buf).or_else(|| {
-            self.components
-                .newest(&components::id::jdk(major))
-                .map(|c| c.path.clone())
-        })
+    /// Java `major`'s JDK. An explicit local override takes precedence.
+    /// If a product pins a JDK, a missing or changed path is an error instead
+    /// of an implicit request to run the system's default Java.
+    pub fn jdk(&self, major: u32) -> Result<Option<PathBuf>, String> {
+        if let Some(path) = self.local.jdk(major) {
+            return Ok(Some(path.to_path_buf()));
+        }
+        let id = components::id::jdk(major);
+        let selected = self.components.newest(&id);
+        if self.profile.pins(&id).is_some()
+            && selected.is_none_or(|c| !crate::jdk::matches(&c.path, &c.version, major))
+        {
+            return Err(format!(
+                "selected JDK {major} is missing or has changed; repair its installation"
+            ));
+        }
+        Ok(selected.map(|c| c.path.clone()))
     }
 
     /// The folders the targets are read from — the home, each loader's
@@ -157,6 +169,12 @@ impl Resolver {
     }
 
     pub fn targets(&self) -> Result<Vec<Target>, String> {
+        if self.local.loader_sdk.is_none()
+            && self.profile.pins(components::id::LOADER_SDK).is_some()
+            && self.loader_sdk().is_none_or(|path| !path.is_dir())
+        {
+            return Err("selected loader SDK is missing; repair its installation".into());
+        }
         let mut out = match self.loader_sdk() {
             Some(sdk) => loader_targets(&sdk)?,
             None => Vec::new(),
@@ -192,7 +210,7 @@ impl Resolver {
     }
 
     /// How `target` launches (a local target's relative paths are the home's).
-    pub fn plan(&self, target: &Target) -> Plan {
+    pub fn plan(&self, target: &Target) -> Result<Plan, String> {
         let mut plan = match &target.how {
             How::Loader {
                 sdk,
@@ -201,8 +219,10 @@ impl Resolver {
                 java,
             } => {
                 let mut env = Vec::new();
-                if let Some(jdk) = java.and_then(|j| self.jdk(j).map(|p| (j, p))) {
-                    env.push((yog_ids::env::java_home(jdk.0), jdk.1.display().to_string()));
+                if let Some(major) = java
+                    && let Some(jdk) = self.jdk(*major)?
+                {
+                    env.push((yog_ids::env::java_home(*major), jdk.display().to_string()));
                 }
                 Plan {
                     export_dir: Some(
@@ -234,7 +254,7 @@ impl Resolver {
         env.retain(|(k, _)| !plan.env.iter().any(|(pk, _)| pk == k));
         env.append(&mut plan.env);
         plan.env = env;
-        plan
+        Ok(plan)
     }
 }
 
@@ -320,43 +340,66 @@ mod tests {
     fn product_resolver_uses_pins_but_local_checkout_still_wins() {
         let root = temp("profile-targets");
         let home = Home::at(root.clone());
+        let sdk_id = components::id::LOADER_SDK.to_owned();
+        let jdk_id = components::id::jdk(21);
         let inventory = Components {
-            installed: ["1.0.0", "2.0.0"]
-                .into_iter()
-                .flat_map(|version| {
-                    [
-                        components::id::LOADER_SDK.to_owned(),
-                        components::id::jdk(21),
-                    ]
-                    .into_iter()
-                    .map(|id| components::Installed {
-                        path: root.join(&id).join(version),
-                        id,
-                        version: version.into(),
-                    })
-                    .collect::<Vec<_>>()
-                })
-                .collect(),
+            installed: [
+                (&sdk_id, "1.0.0"),
+                (&sdk_id, "2.0.0"),
+                (&jdk_id, "21.0.1"),
+                (&jdk_id, "21.0.2"),
+            ]
+            .into_iter()
+            .map(|(id, version)| components::Installed {
+                path: root.join(id).join(version),
+                id: id.clone(),
+                version: version.into(),
+            })
+            .collect(),
         };
         inventory.write(&home.components_file()).unwrap();
         write(
             &root.join(crate::profile::FILE),
             &format!(
-                "[selections.stable.versions]\n{:?} = [\"1.0.0\"]\n{:?} = [\"1.0.0\"]\n",
+                "[selections.stable.versions]\n{:?} = [\"1.0.0\"]\n{:?} = [\"21.0.1\"]\n",
                 components::id::LOADER_SDK,
                 components::id::jdk(21),
             ),
         );
+        let jdk = root.join(components::id::jdk(21)).join("21.0.1");
+        write(&jdk.join("release"), "JAVA_VERSION=\"21.0.1\"");
+        for program in ["java", "javac"] {
+            write(
+                &jdk.join("bin")
+                    .join(format!("{program}{}", std::env::consts::EXE_SUFFIX)),
+                "fixture",
+            );
+        }
         let resolver = Resolver::for_product(&home, "stable").unwrap();
         assert_eq!(
             resolver.loader_sdk(),
             Some(root.join(components::id::LOADER_SDK).join("1.0.0"))
         );
         assert_eq!(
-            resolver.jdk(21),
-            Some(root.join(components::id::jdk(21)).join("1.0.0"))
+            resolver.jdk(21).unwrap(),
+            Some(root.join(components::id::jdk(21)).join("21.0.1"))
         );
-        write(&home.local_file(), "[sdk]\nloader = \"checkout\"\n");
+        // A selected but changed JDK cannot silently fall back to another.
+        write(&jdk.join("release"), "JAVA_VERSION=\"21.0.2\"");
+        assert!(resolver.jdk(21).is_err());
+        assert!(resolver.targets().is_err());
+        write(
+            &home.local_file(),
+            "[sdk]\nloader = \"checkout\"\n[java]\n21 = \"local-jdk\"\n",
+        );
+        assert_eq!(
+            Resolver::for_product(&home, "stable")
+                .unwrap()
+                .jdk(21)
+                .unwrap(),
+            Some(root.join("local-jdk"))
+        );
+
         assert_eq!(
             Resolver::for_product(&home, "stable").unwrap().loader_sdk(),
             Some(root.join("checkout"))
@@ -404,7 +447,7 @@ mod tests {
             ("Fabric", Some("1.21.1"))
         );
 
-        let plan = r.plan(&targets[0]);
+        let plan = r.plan(&targets[0]).unwrap();
         assert_eq!(plan.export_dir, Some(sdk.join("fabric/run/yog-mods")));
         assert_eq!(
             plan.args,
@@ -423,7 +466,7 @@ mod tests {
             [home.root().to_path_buf(), sdk.join("fabric/versions")]
         );
 
-        let prism = r.plan(&targets[2]);
+        let prism = r.plan(&targets[2]).unwrap();
         assert_eq!(prism.export_dir, Some(home.root().join("inst/yog-mods")));
         assert!(
             r.target("forge-1.20.1")

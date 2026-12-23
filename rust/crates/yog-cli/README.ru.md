@@ -36,7 +36,7 @@ Pull Members Up переносит точные контракты методо�
 ## Установка
 
 ```sh
-cargo install --locked yog-cli --version 0.59.0
+cargo install --locked yog-cli --version 0.60.0
 yog --help
 ```
 
