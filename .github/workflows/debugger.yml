@@ -1,5 +1,6 @@
-# The native debugger and its symbols, tested on every system it drives:
-# each run spawns fixture programs, attaches to them and steps through them.
+# Run debugger fixtures on available native hosts. During the macOS runner
+# shortage, compile and link the macOS test binaries on Linux; actual Mac
+# attach/step tests are explicitly opt-in.
 name: Debugger
 
 on:
@@ -22,6 +23,12 @@ on:
       - ".github/workflows/release.yml"
       - ".github/workflows/debugger.yml"
   workflow_dispatch:
+    inputs:
+      native_macos:
+        description: Run optional native macOS debugger diagnostics
+        required: false
+        type: boolean
+        default: false
 
 # Superseded branch candidates must not occupy release verification runners.
 # A version tag is independent and is never cancelled by a branch push.
@@ -37,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest, macos-15-intel]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
@@ -78,11 +85,88 @@ jobs:
           done
           [ -z "$failed" ]
 
-      # task_for_pid needs root (or the debugger entitlement) on macOS; the
-      # fixtures are built by the toolchain's own rustc (root has no rustup).
-      - name: Test (macOS, as root)
-        if: runner.os == 'macOS'
+
+  cross-macos:
+    name: Debugger cross-link / ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-apple-darwin, aarch64-apple-darwin]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      TARGET: ${{ matrix.target }}
+      ZIG_VERSION: "0.16.0"
+      ZIGBUILD_VERSION: "0.23.0"
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Exact toolchain and cross target
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' ../rust-toolchain.toml)"
+          test -n "$channel"
+          echo "YOG_RUST_CHANNEL=$channel" >> "$GITHUB_ENV"
+          rustup toolchain install "$channel" --profile minimal
+          rustup target add "$TARGET" --toolchain "$channel"
+      - name: Zig target toolchain
+        run: |
+          set -euo pipefail
+          archive="zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          curl --retry 3 -fsSL "https://ziglang.org/download/index.json" -o "$RUNNER_TEMP/zig-index.json"
+          digest="$(jq -er --arg version "$ZIG_VERSION" '.[$version]["x86_64-linux"].shasum | select(test("^[a-f0-9]{64}$"))' "$RUNNER_TEMP/zig-index.json")"
+          curl --retry 3 -fsSL "https://ziglang.org/download/${ZIG_VERSION}/$archive" -o "$RUNNER_TEMP/$archive"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$archive" | sha256sum --check --strict
+          tar -xJf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          zig="$RUNNER_TEMP/zig-x86_64-linux-${ZIG_VERSION}"
+          echo "$zig" >> "$GITHUB_PATH"
+          cargo +"$YOG_RUST_CHANNEL" install --locked cargo-zigbuild --version "$ZIGBUILD_VERSION"
+          cargo-zigbuild --version
+          echo "YOG_REAL_ZIG=$zig/zig" >> "$GITHUB_ENV"
+          echo "CARGO_ZIGBUILD_ZIG_PATH=$GITHUB_WORKSPACE/scripts/zig-linker.py" >> "$GITHUB_ENV"
+          python3 ../scripts/test-zig-linker.py
+          if [[ "$TARGET" == *-apple-darwin ]]; then
+            bash ../scripts/prepare-zig-darwin-sdk.sh "$zig/lib" "$RUNNER_TEMP/yog-zig-darwin-sdk"
+            echo "SDKROOT=$RUNNER_TEMP/yog-zig-darwin-sdk" >> "$GITHUB_ENV"
+          fi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: debugger-${{ matrix.target }}
+      - name: Compile and link macOS debugger test executables (do not run)
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          RUSTUP_TOOLCHAIN="$YOG_RUST_CHANNEL" cargo-zigbuild test --locked --target "$TARGET" -p yog-symbols -p yog-debugger --no-run
+
+  mac-native:
+    if: github.event_name == 'workflow_dispatch' && inputs.native_macos
+    name: Optional native Mac debugger / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Rust (pinned toolchain)
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Build native debugger tests
+        run: cargo test --locked -p yog-symbols -p yog-debugger --no-run
+      - name: Native attach and step (test runner entitlement)
         timeout-minutes: 15
         run: |
           export RUSTC="$(rustup which rustc)"
-          cargo test -p yog-symbols -p yog-debugger --config "target.'cfg(target_os = \"macos\")'.runner = 'sudo -E'" -- --test-threads=1
+          cargo test --locked -p yog-symbols -p yog-debugger --config "target.'cfg(target_os = \"macos\")'.runner = 'sudo -E'" -- --test-threads=1

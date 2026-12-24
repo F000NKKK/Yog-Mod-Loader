@@ -16,6 +16,7 @@ on:
       - "scripts/prepare-zig-darwin-sdk.sh"
       - "scripts/zig-linker.py"
       - ".github/workflows/native-worker-tests.yml"
+      - ".github/workflows/debugger.yml"
       - ".github/workflows/rust-quality.yml"
   pull_request:
     branches: [master]
@@ -32,6 +33,7 @@ on:
       - "scripts/prepare-zig-darwin-sdk.sh"
       - "scripts/zig-linker.py"
       - ".github/workflows/native-worker-tests.yml"
+      - ".github/workflows/debugger.yml"
       - ".github/workflows/rust-quality.yml"
   workflow_dispatch:
 

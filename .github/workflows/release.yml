@@ -16,6 +16,7 @@ on:
       - "scripts/verify-binary-release-request.py"
       - "scripts/test-binary-release-request.py"
       - ".github/workflows/native-worker-tests.yml"
+      - ".github/workflows/debugger.yml"
       - "docs/native-build*.md"
       - "rust/PUBLISHING*.md"
   workflow_dispatch:
