@@ -1,0 +1,8 @@
+// The three values carry their immutable coordinates by value.
+public record ProjectedTriangle(ProjectedVertex A, ProjectedVertex B, ProjectedVertex C) {
+    public readonly f32 DepthSum() => A.Z + B.Z + C.Z;
+    public readonly f32 Area() =>
+        (B.X - A.X) * (C.Y - A.Y) - (B.Y - A.Y) * (C.X - A.X);
+    public readonly ProjectedVertex First() => A;
+    public readonly ProjectedVertex OffsetFirst(f32 dx, f32 dy) => A.Offset(dx, dy);
+}

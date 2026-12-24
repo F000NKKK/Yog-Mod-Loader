@@ -47,7 +47,7 @@ pub(super) fn source<'a>(
     }
     emit::ident("Ys", &name.text)?;
     let mut emitter = ClassSource::new(checked, &name.text);
-    emitter.scope.record_types.extend(records.names());
+    records.bind(&mut emitter.scope);
     emitter.scope.public_constants = Some(public_constants);
     emitter.scope.classes = Some(classes);
     emitter.collect(body)?;

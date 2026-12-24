@@ -1,0 +1,12 @@
+// Screen-space vertex with detached depth; no identity or reference payload.
+public record ProjectedVertex(f32 X, f32 Y, f32 Z) {
+    public readonly f32 DepthDelta(f32 previous) => Z - previous;
+    public readonly f32 DistanceSquared(ProjectedVertex other) =>
+        (X - other.X) * (X - other.X) + (Y - other.Y) * (Y - other.Y);
+    public readonly ProjectedVertex Offset(f32 dx, f32 dy) =>
+        new ProjectedVertex(X + dx, Y + dy, Z);
+    public readonly f32 DepthMagnitude() => (f32)Math.Sqrt((f64)(Z * Z));
+    public readonly f32 FloorX() => (f32)Math.Floor((f64)X);
+    public readonly f32 CeilingY() => (f32)Math.Ceiling((f64)Y);
+    public readonly f32 TruncatedZ() => (f32)Math.Truncate((f64)Z);
+}

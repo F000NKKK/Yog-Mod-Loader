@@ -1,0 +1,38 @@
+((java.util.function.Supplier<String>) () -> {
+    var model = new t.ProjectedSurfaceScript.ProjectedSurface();
+    java.util.function.BiPredicate<Float,Float> same=(left,right)->Float.floatToIntBits(left)==Float.floatToIntBits(right);
+    int[] state={0x7e5783d5};
+    java.util.function.Supplier<Float> next=()->{state[0]^=state[0]<<13;state[0]^=state[0]>>>17;state[0]^=state[0]<<5;return Float.intBitsToFloat(state[0]);};
+    for(int i=0;i<65536;i++) {
+        float ax=next.get(),ay=next.get(),az=next.get(),bx=next.get(),by=next.get(),bz=next.get(),cx=next.get(),cy=next.get(),cz=next.get();
+        var vertex=new t.ProjectedVertexScript.ProjectedVertex(ax,ay,az);
+        var b=new t.ProjectedVertexScript.ProjectedVertex(bx,by,bz);
+        var c=new t.ProjectedVertexScript.ProjectedVertex(cx,cy,cz);
+        var triangle=new t.ProjectedTriangleScript.ProjectedTriangle(vertex,b,c);
+        if(!same.test(triangle.Area(),(bx-ax)*(cy-ay)-(by-ay)*(cx-ax))
+            || !same.test(triangle.DepthSum(),az+bz+cz)
+            || !same.test(model.Depth(triangle),az+bz+cz)
+            || !same.test(vertex.DistanceSquared(b),(ax-bx)*(ax-bx)+(ay-by)*(ay-by))
+            || !same.test(vertex.DepthDelta(bz),az-bz)) return "geometry";
+        var moved=triangle.OffsetFirst(bx,cy);
+        if(!same.test(moved.X(),ax+bx) || !same.test(moved.Y(),ay+cy) || !same.test(moved.Z(),az)
+            || !same.test(triangle.First().X(),ax)) return "value";
+        if(!same.test(vertex.DepthMagnitude(),(float)Math.sqrt(az*az))
+            || !same.test(vertex.FloorX(),(float)Math.floor(ax))
+            || !same.test(vertex.CeilingY(),(float)Math.ceil(ay))
+            || !same.test(vertex.TruncatedZ(),(float)(az < 0 ? Math.ceil(az) : Math.floor(az)))) return "math";
+        if(!same.test(model.SquareRoot(ax),(float)Math.sqrt(ax))
+            || !same.test(model.Floor(ax),(float)Math.floor(ax))
+            || !same.test(model.Ceiling(ax),(float)Math.ceil(ax))
+            || !same.test(model.Truncate(ax),(float)(ax < 0 ? Math.ceil(ax) : Math.floor(ax)))) return "surface math";
+    }
+    for(float value:new float[]{0f,-0f,Float.MIN_VALUE,-Float.MIN_VALUE,Float.MIN_NORMAL,
+        Float.MAX_VALUE,-Float.MAX_VALUE,Float.POSITIVE_INFINITY,Float.NEGATIVE_INFINITY,Float.NaN,0.5f,-0.5f,8388607.5f}) {
+        if(!same.test(model.SquareRoot(value),(float)Math.sqrt(value))
+            || !same.test(model.Floor(value),(float)Math.floor(value))
+            || !same.test(model.Ceiling(value),(float)Math.ceil(value))
+            || !same.test(model.Truncate(value),(float)(value < 0 ? Math.ceil(value) : Math.floor(value)))) return "limits";
+    }
+    if (!same.test(model.ObservedSqrt(9f), 3f) || model.Calls()!=1 || !same.test(model.NarrowSqrt(1e60), (float)Math.sqrt(1e60))) return "effects";
+    return "PASS";
+}).get()

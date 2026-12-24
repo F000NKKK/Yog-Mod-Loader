@@ -13,6 +13,7 @@ use super::{Result, RustSource, emit};
 #[derive(Default)]
 pub(super) struct Records<'a> {
     shapes: BTreeMap<&'a str, &'a [Param]>,
+    methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
 }
 
 impl<'a> Records<'a> {
@@ -20,17 +21,31 @@ impl<'a> Records<'a> {
         let mut pending = BTreeMap::new();
         for unit in units {
             if let Some(decl) = super::single_native_type(unit)
-                && let Ok((name, params, _)) = shape(decl)
+                && let Ok((name, params, body)) = shape(decl)
             {
-                pending.insert(name, params);
+                pending.insert(name, (params, body));
             }
         }
         let mut records = Self::default();
         loop {
             let previous = records.shapes.len();
-            for (&name, &params) in &pending {
+            for (&name, &(params, body)) in &pending {
                 if params.iter().all(|p| records.declared_type(&p.ty).is_ok()) {
                     records.shapes.insert(name, params);
+                    records.methods.insert(
+                        name,
+                        body.iter()
+                            .filter_map(|member| {
+                                if let DeclKind::Method(method) = &member.kind
+                                    && member.has(Modifier::Readonly)
+                                {
+                                    Some(method.name.text.as_str())
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect(),
+                    );
                 }
             }
             if previous == records.shapes.len() {
@@ -39,8 +54,20 @@ impl<'a> Records<'a> {
         }
     }
 
-    pub(super) fn names(&self) -> impl Iterator<Item = &'a str> + '_ {
-        self.shapes.keys().copied()
+    pub(super) fn bind(&self, scope: &mut emit::Scope<'a>) {
+        scope.record_types.extend(self.shapes.keys().copied());
+        scope
+            .record_fields
+            .extend(self.shapes.iter().map(|(&name, params)| {
+                (
+                    name,
+                    params
+                        .iter()
+                        .map(|param| param.name.text.as_str())
+                        .collect(),
+                )
+            }));
+        scope.record_methods.clone_from(&self.methods);
     }
 
     fn declared_type(&self, ty: &ast::Type) -> Result<String> {
@@ -48,7 +75,7 @@ impl<'a> Records<'a> {
             TypeKind::Path { path, args } if path.len() == 1 && args.is_empty() => {
                 let name = path[0].text.as_str();
                 match name {
-                    "i32" | "i64" | "bool" => Ok(name.into()),
+                    "i32" | "i64" | "f32" | "bool" => Ok(name.into()),
                     _ if self.shapes.contains_key(name) => {
                         emit::ident("Ys", name)?;
                         Ok(format!("Ys{name}"))
@@ -64,6 +91,7 @@ impl<'a> Records<'a> {
         match ty {
             Type::I32 => Ok("i32".into()),
             Type::I64 => Ok("i64".into()),
+            Type::F32 => Ok("f32".into()),
             Type::Bool => Ok("bool".into()),
             Type::Own(name, args) if args.is_empty() && self.shapes.contains_key(name.as_str()) => {
                 Ok(format!("Ys{name}"))
@@ -84,8 +112,11 @@ impl<'a> Records<'a> {
         let mut names = BTreeSet::new();
         let mut scope = emit::Scope {
             owner: Some(name),
+            instance_receiver: true,
+            readonly_receiver: true,
             ..Default::default()
         };
+        self.bind(&mut scope);
         for part in components {
             let member = part.name.text.as_str();
             let field = emit::ident("f", member)?;
@@ -248,7 +279,11 @@ impl<'a> Records<'a> {
                     .types
                     .of(expr)
                     .ok_or("unchecked native record expression")?;
-                if !matches!(kind, Type::I32 | Type::I64 | Type::Bool) {
+                let scalar = matches!(kind, Type::I32 | Type::I64 | Type::F32 | Type::Bool);
+                let projection =
+                    matches!(expr.kind, ExprKind::Member { .. } | ExprKind::Call { .. })
+                        && scope.record_name(kind).is_some();
+                if !(scalar || projection) {
                     return Err("unsupported native record expression".into());
                 }
                 emit::expression(expr, &checked.types, scope)

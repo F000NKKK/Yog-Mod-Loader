@@ -5,7 +5,7 @@ mod linq;
 mod owned;
 pub(super) use body::Body;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use yog_script_analyze::{
     Type, Types,
@@ -88,9 +88,19 @@ pub(super) struct Scope<'a> {
     pub classes: Option<&'a PublicClassMembers<'a>>,
     pub record_parameters: Option<BTreeSet<&'a str>>,
     pub record_types: BTreeSet<&'a str>,
+    pub record_fields: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub record_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
 }
 
 impl Scope<'_> {
+    /// A positional value record emitted in this native project, not a class.
+    pub(super) fn record_name<'t>(&self, ty: &'t Type) -> Option<&'t str> {
+        let Type::Own(name, args) = ty else {
+            return None;
+        };
+        (args.is_empty() && self.record_types.contains(name.as_str())).then_some(name.as_str())
+    }
+
     pub(super) fn decl_type(&self, ty: &ast::Type) -> Result<String> {
         if let Some((_, item)) = self.collections.written(ty) {
             let item = decl_type(item)?;
@@ -331,6 +341,20 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             scope.checked_type(ty(types, e)?)?;
             Ok(format!("{}.{}()", emit(expr)?, ident("ys", &name.text)?))
         }
+        ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } if scope.record_name(ty(types, expr)?).is_some_and(|owner| {
+            scope
+                .record_fields
+                .get(owner)
+                .is_some_and(|fields| fields.contains(name.text.as_str()))
+        }) =>
+        {
+            scope.checked_type(ty(types, e)?)?;
+            Ok(format!("{}.{}()", emit(expr)?, ident("ys", &name.text)?))
+        }
         ExprKind::Conditional {
             cond,
             then,
@@ -368,6 +392,11 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             // These unchecked conversions share Java's rounding/saturation
             // rules. Checked contexts and user conversion operators are
             // refused elsewhere, rather than silently changing semantics.
+            if ty(types, e)? == &Type::F32
+                && let Some(narrowed) = narrow_float_math(expr, types, scope)
+            {
+                return narrowed;
+            }
             Ok(format!(
                 "(({}) as {})",
                 emit(expr)?,
@@ -639,13 +668,15 @@ fn call(
         })
         .collect::<Result<Vec<_>>>()?;
     let result_type = ty(types, expression_node)?;
-    if receiver.is_some_and(|expr| {
-        matches!(&expr.kind, ExprKind::Ident(owner) if owner == "Math") && !types.is_local(expr)
-    }) && args.iter().all(|arg| arg.pass.is_none())
+    if receiver.is_some_and(|expr| is_math_receiver(expr, types))
+        && args.iter().all(|arg| arg.pass.is_none())
     {
         return match (name, args, arguments.as_slice(), result_type) {
-            ("Ceiling", [arg], [value], Type::F64) if ty(types, &arg.value)? == &Type::F64 => {
-                Ok(format!("({value}).ceil()"))
+            ("Ceiling" | "Floor" | "Sqrt" | "Truncate", [arg], [value], Type::F64)
+                if ty(types, &arg.value)? == &Type::F64 =>
+            {
+                let operation = float_math_operation(name).ok_or("unsupported math operation")?;
+                Ok(format!("({value}).{operation}()"))
             }
             ("Abs", [arg], [value], Type::F32) if ty(types, &arg.value)? == &Type::F32 => {
                 Ok(format!("({value}).abs()"))
@@ -734,6 +765,16 @@ fn call(
                 }
                 format!("{}.", expression(expr, types, scope)?)
             }
+            _ if scope.record_name(ty(types, expr)?).is_some_and(|owner| {
+                method.owner.as_deref() == Some(owner)
+                    && scope
+                        .record_methods
+                        .get(owner)
+                        .is_some_and(|methods| methods.contains(name))
+            }) =>
+            {
+                format!("{}.", expression(expr, types, scope)?)
+            }
             _ if scope.borrowed_class(expr, types).is_some_and(|owner| {
                 method.owner.as_deref() == Some(owner)
                     && scope.classes.is_some_and(|classes| {
@@ -767,6 +808,66 @@ fn call(
         ident("ys", name)?,
         arguments.join(", ")
     ))
+}
+
+fn is_math_receiver(expr: &Expr, types: &Types) -> bool {
+    types.library_math()
+        && matches!(&expr.kind, ExprKind::Ident(owner) if owner == yog_script_ids::system::MATH)
+        && !types.is_local(expr)
+}
+
+fn float_math_operation(name: &str) -> Option<&'static str> {
+    match name {
+        "Ceiling" => Some("ceil"),
+        "Floor" => Some("floor"),
+        "Sqrt" => Some("sqrt"),
+        "Truncate" => Some("trunc"),
+        _ => None,
+    }
+}
+
+/// Remove an explicit f32 -> f64 -> operation -> f32 round trip only for
+/// operations with the same binary32 result. Floor/ceil/truncate are exact;
+/// for sqrt of a binary32 input, the binary64 rounding cannot cross a
+/// binary32 midpoint (whose square has at most 50 significant bits).
+fn narrow_float_math(e: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<String>> {
+    let ExprKind::Call { callee, args } = &e.kind else {
+        return None;
+    };
+    let ExprKind::Member {
+        expr,
+        name,
+        safe: false,
+    } = &callee.kind
+    else {
+        return None;
+    };
+    if !is_math_receiver(expr, types) || types.of(e)? != &Type::F64 {
+        return None;
+    }
+    let operation = float_math_operation(&name.text)?;
+    let method = types.method(e)?;
+    if method.owner.as_deref() != Some(yog_script_ids::system::MATH)
+        || method.taken != [Type::F64]
+        || method.ret != Type::F64
+    {
+        return None;
+    }
+    let [arg] = args.as_slice() else { return None };
+    if arg.name.is_some()
+        || arg.pass.is_some()
+        || types.of(&arg.value)? != &Type::F64
+        || types.conversion(&arg.value).is_some()
+    {
+        return None;
+    }
+    let ExprKind::Cast { expr: value, .. } = &arg.value.kind else {
+        return None;
+    };
+    if types.of(value)? != &Type::F32 {
+        return None;
+    }
+    Some(expression(value, types, scope).map(|value| format!("({value}).{operation}()")))
 }
 
 /// Java Math propagates either NaN, and orders -0 below +0. Rust's

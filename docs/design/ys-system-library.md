@@ -192,6 +192,49 @@ On an AMD EPYC 9V45, actual generator output compiled with Rust 1.100
 no widened f64 edge calculation, JNI call or conversion buffer. This is
 code-generation evidence, not a complete VLSI renderer benchmark.
 
+### Native binary32 value records and checked math narrowing
+
+A positional record can now carry immutable binary32 fields, including other
+supported records by value. For example, a projected screen vertex carries
+three `f32` coordinates in 12 bytes and a triangle of three vertices in 36
+bytes on the tested native target. Readonly methods can project components
+and invoke checked readonly record methods; native sealed-class methods may
+also take these values and read their components. Native code uses the same
+`YsName::new` and `ys_Name` getters/methods as integer records. No heap object,
+JNI or change to the provider ABI is required. This is not a native lowering
+of mutable `System.Numerics.Vector3` structs or record identity/equality.
+
+The compiler now lowers exact `System.Math.Sqrt`, `Floor`, `Ceiling`,
+and `Truncate` double calls using the corresponding Rust operations.
+An explicitly widened binary32 argument and explicitly narrowed result,
+such as `(f32)Math.Sqrt((f64)x)`, becomes the binary32 operation directly.
+The integer-rounding functions are exact for binary32 input; the square
+root of a binary32 number cannot double-round across a binary32 midpoint
+at binary64 precision. A genuine f64 operand is not narrowed early.
+The optimization requires the unshadowed bundled Math declaration and the
+resolved exact overload, evaluates the operand once, and preserves signed
+zeros and exceptional values (NaN payloads are not guaranteed).
+Transcendental functions and paired sine/cosine retain their existing
+unsupported native status; no approximation or fast-math is introduced.
+
+The native and real JVM fixtures use 65,536 deterministic projected triangle
+cases, special float bit patterns, nested records, offset copies, cross-class
+calls and a side-effecting operand. Native tests compile both debug and
+optimized code, verify the scalar layout, compare exact arithmetic bits
+(except NaN payloads), and reject a shadowed Math declaration. The JVM API
+and existing generated Java signatures are unchanged.
+
+The actual generator also lowers the unchanged VLSI RasterTriangle bounds
+to `f32.ceil()` instead of a double round trip. On AMD EPYC 9V45, Rust
+1.100 `-O -C target-cpu=native`, emitted scalar sqrt/floor compile to
+`vsqrtss` and `vroundss`; a slice loop uses packed `vsqrtps`.
+In two pinned local runs (1,048,576 positive finite values, 32 passes,
+median of nine alternating samples), the prior explicit f64 round trip
+and the emitted f32 path produce identical bits, 0.1565/0.1561 and
+0.1606/0.1649 ns/value. LLVM already merges both optimized loops:
+no measurable speedup is claimed. The exact lowering also works in
+unoptimized builds and does not depend on target-specific instructions.
+
 ### Native scalar dictionaries
 
 A fresh local or private owned `Dictionary<TKey, TValue>` can use unboxed

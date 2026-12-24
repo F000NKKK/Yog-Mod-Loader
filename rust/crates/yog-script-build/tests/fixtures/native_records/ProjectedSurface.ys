@@ -1,0 +1,15 @@
+public sealed class ProjectedSurface {
+    private i32 _calls = 0;
+    public i32 Calls => _calls;
+    private f32 Sample(f32 x) {
+        _calls += 1;
+        return x;
+    }
+    public f32 ObservedSqrt(f32 x) => (f32)Math.Sqrt((f64)Sample(x));
+    public readonly f32 NarrowSqrt(f64 x) => (f32)Math.Sqrt(x);
+    public readonly f32 Depth(ProjectedTriangle triangle) => triangle.DepthSum();
+    public readonly f32 SquareRoot(f32 x) => (f32)Math.Sqrt((f64)x);
+    public readonly f32 Floor(f32 x) => (f32)Math.Floor((f64)x);
+    public readonly f32 Ceiling(f32 x) => (f32)Math.Ceiling((f64)x);
+    public readonly f32 Truncate(f32 x) => (f32)Math.Truncate((f64)x);
+}

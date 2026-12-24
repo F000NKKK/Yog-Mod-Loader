@@ -298,6 +298,13 @@ fn check_with_editor<'d>(
                     .map(String::as_str)
                     .eq(yog_script_ids::system::THREADING)
             });
+    let library_math = own
+        .get(yog_script_ids::system::MATH, 0)
+        .is_some_and(|ty| ty.library)
+        && own
+            .namespaces
+            .get(yog_script_ids::system::MATH)
+            .is_some_and(|ns| ns == &[yog_script_ids::system::ROOT]);
     let mut c = Checker {
         report,
         lookup: index.map(ClassIndex::lookup),
@@ -323,6 +330,7 @@ fn check_with_editor<'d>(
             types.collections = collections;
             types.library_tasks = library_tasks;
             types.library_cancellation_token = library_cancellation_token;
+            types.library_math = library_math;
             types
         },
         written_types,

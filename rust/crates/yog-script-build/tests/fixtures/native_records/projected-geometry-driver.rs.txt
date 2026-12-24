@@ -1,0 +1,43 @@
+fn same(a: f32, b: f32) {
+    assert!(a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()), "{a:?} {b:?}");
+}
+fn main() {
+    assert_eq!(std::mem::size_of::<YsProjectedVertex>(), 12);
+    assert_eq!(std::mem::size_of::<YsProjectedTriangle>(), 36);
+    let mut model = YsProjectedSurface::new();
+    let mut state = 0x7e5783d5u32;
+    let mut next = || { state ^= state << 13; state ^= state >> 17; state ^= state << 5; f32::from_bits(state) };
+    for _ in 0..65536 {
+        let (ax, ay, az, bx, by, bz, cx, cy, cz) = (next(),next(),next(),next(),next(),next(),next(),next(),next());
+        let a = YsProjectedVertex::new(ax,ay,az);
+        let b = YsProjectedVertex::new(bx,by,bz);
+        let c = YsProjectedVertex::new(cx,cy,cz);
+        let triangle = YsProjectedTriangle::new(a,b,c);
+        same(triangle.ys_Area(), (bx-ax)*(cy-ay)-(by-ay)*(cx-ax));
+        same(triangle.ys_DepthSum(), az+bz+cz);
+        same(model.ys_Depth(triangle), az+bz+cz);
+        same(a.ys_DistanceSquared(b), (ax-bx)*(ax-bx)+(ay-by)*(ay-by));
+        same(a.ys_DepthDelta(bz), az-bz);
+        let moved = triangle.ys_OffsetFirst(bx,cy);
+        same(moved.ys_X(), ax+bx); same(moved.ys_Y(), ay+cy);
+        same(moved.ys_Z(), az); same(triangle.ys_First().ys_X(), ax);
+        same(a.ys_DepthMagnitude(), ((az*az) as f64).sqrt() as f32);
+        same(a.ys_FloorX(), (ax as f64).floor() as f32);
+        same(a.ys_CeilingY(), (ay as f64).ceil() as f32);
+        same(a.ys_TruncatedZ(), (az as f64).trunc() as f32);
+        same(model.ys_SquareRoot(ax), (ax as f64).sqrt() as f32);
+        same(model.ys_Floor(ax), (ax as f64).floor() as f32);
+        same(model.ys_Ceiling(ax), (ax as f64).ceil() as f32);
+        same(model.ys_Truncate(ax), (ax as f64).trunc() as f32);
+    }
+    same(model.ys_ObservedSqrt(9.0), 3.0);
+    assert_eq!(model.ys_Calls(),1);
+    same(model.ys_NarrowSqrt(1e60), 1e60f64.sqrt() as f32);
+    for value in [0.0,-0.0,f32::from_bits(1),-f32::from_bits(1),f32::MIN_POSITIVE,
+        f32::MAX,f32::MIN,f32::INFINITY,f32::NEG_INFINITY,f32::NAN,0.5,-0.5,8388607.5] {
+        same(model.ys_SquareRoot(value), (value as f64).sqrt() as f32);
+        same(model.ys_Floor(value), (value as f64).floor() as f32);
+        same(model.ys_Ceiling(value), (value as f64).ceil() as f32);
+        same(model.ys_Truncate(value), (value as f64).trunc() as f32);
+    }
+}
