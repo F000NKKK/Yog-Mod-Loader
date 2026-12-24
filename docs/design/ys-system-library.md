@@ -346,7 +346,7 @@ an interpreter of the nodes.
    rules (`LoggerFilterRule`, `LoggerFilterOptions`, `ProviderAlias`, the
    rule selector), `ILoggingBuilder` and its extensions, and a queued
    provider (`QueuedLoggerProvider`: entries written in order by a task
-   of its own, `FlushAsync`). Loggers, factories, providers and builders
+   of its own, `FlushAsync`). The writer lifetime follows the inner asynchronous drain, not just its scheduling task; flush after closure waits for the drain, and a terminal sink failure completes all outstanding flush/dispose tasks with that failure. Loggers, factories, providers and builders
    are `readonly interface`s: shared values, their implementations
    `readonly` (thread-safe); the builder's extensions chain as .NET's
    (`b.SetMinimumLevel(…).AddFilter(…)`), each a copy of it. Yog's provider is `Yog.GameLogProvider`

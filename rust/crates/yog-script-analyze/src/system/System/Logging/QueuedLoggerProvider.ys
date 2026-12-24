@@ -30,20 +30,50 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
 
     /// `entry` queued, its writer started the first time.
     private void Enqueue(QueuedEntry entry) {
-        Started();
-        _queue.Writer.TryWrite(new Queued(entry, null));
+        let writing = Started();
+        if (!writing.IsCompleted) {
+            _queue.Writer.TryWrite(new Queued(entry, null));
+        }
     }
 
-    /// Waits for every entry queued so far to be written.
-    public Task FlushAsync() {
-        Started();
+    /// Waits for every entry queued so far to be written, or propagates a
+    /// failed writer. After completion the drain itself is authoritative.
+    public async Task FlushAsync() {
+        let writing = Started();
         let flushed = new TaskCompletionSource();
-        _queue.Writer.TryWrite(new Queued(null, flushed));
-        return flushed.Task;
+        if (writing.IsCompleted || !_queue.Writer.TryWrite(new Queued(null, flushed))) {
+            await writing;
+            return;
+        }
+        let completed = await Task.WhenAny(flushed.Task, writing);
+        if (flushed.Task.IsCompletedSuccessfully) { return; }
+        await completed;
     }
 
     /// Its writer, started once.
-    private Task Started() => _writing.GetOrInit(() => Task.Run(() => Drain()));
+    private Task Started() => _writing.GetOrInit(() => StartDrain());
+
+    private Task StartDrain() {
+        let writing = RunDrain();
+        writing.ContinueWith(done => {
+            if (done.IsFaulted) { DiscardPending(); }
+        });
+        return writing;
+    }
+
+    /// Task.Run returns a Task<Task> for an asynchronous delegate; wait
+    /// for the inner drain, not just for scheduling it on the worker pool.
+    private async Task RunDrain() {
+        let inner = await Task.Run(() => Drain()).ConfigureAwait(false);
+        await inner.ConfigureAwait(false);
+    }
+
+    /// No more admissions after a terminal writer failure; release queued
+    /// entries. Existing flush callers are awakened by the writer task.
+    private void DiscardPending() {
+        _queue.Writer.Complete();
+        while (_queue.Reader.TryRead() != null) { }
+    }
 
     private async Task Drain() {
         await foreach (let q in _queue.Reader.ReadAllAsync()) {

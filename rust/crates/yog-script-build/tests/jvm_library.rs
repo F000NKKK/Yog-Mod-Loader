@@ -299,3 +299,53 @@ fn content_ids() {
         "minecraft:stick minecraft oak_log minecraft:oak_planks True minecraft:logs logs"
     );
 }
+
+#[test]
+fn queued_logger_flush_and_dispose_track_the_inner_drain_and_failure() {
+    let source = r#"using System.Logging;
+using System.Threading.Tasks;
+public readonly sealed class GatedSink : QueuedLoggerProvider {
+    public readonly TaskCompletionSource Entered = new TaskCompletionSource();
+    public readonly TaskCompletionSource Gate = new TaskCompletionSource();
+    protected override Task WriteAsync(QueuedEntry entry) {
+        Entered.TrySetResult();
+        return Gate.Task;
+    }
+}"#;
+    let Some(result) = support::run(
+        &[("GatedSink.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> {
+        var timeout = dev.yog.script.TimeSpan.FromSeconds(3);
+        var good = new t.GatedSinkScript.GatedSink();
+        var log = good.CreateLogger("test");
+        dev.yog.script.logging.LoggerExtensions.LogInformation(log,"event",new Object[]{});
+        if(!good.Entered.Task().Wait(timeout)) return "writer did not start";
+        var flushed = good.FlushAsync();
+        var disposing = good.DisposeAsync();
+        if(flushed.IsCompleted() || disposing.IsCompleted()) return "premature flush or dispose";
+        good.Gate.SetResult();
+        if(!flushed.Wait(timeout) || !disposing.Wait(timeout)) return "drain did not complete";
+        if(!good.FlushAsync().Wait(timeout)) return "flush after disposal hangs";
+        var bad = new t.GatedSinkScript.GatedSink();
+        var failingLog = bad.CreateLogger("test");
+        dev.yog.script.logging.LoggerExtensions.LogInformation(failingLog,"event",new Object[]{});
+        if(!bad.Entered.Task().Wait(timeout)) return "failing writer did not start";
+        var first = bad.FlushAsync();
+        var second = bad.FlushAsync();
+        if(first.IsCompleted() || second.IsCompleted()) return "premature flushing before failure";
+        bad.Gate.SetException(new dev.yog.script.Error("sink failed"));
+        for(var pending : new dev.yog.script.threading.tasks.Task[]{first, second, bad.FlushAsync(), bad.DisposeAsync()}) {
+            try {
+                pending.Wait(timeout);
+                return "failed drain did not fail its waiter";
+            } catch(RuntimeException expected) {
+                if(!pending.IsFaulted() || !String.valueOf(pending.failureOf()).contains("sink failed")) return "wrong failure";
+            }
+        }
+        return "PASS";
+    }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
