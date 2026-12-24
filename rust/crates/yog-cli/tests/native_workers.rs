@@ -9,7 +9,12 @@ struct Workspace(PathBuf);
 
 impl Workspace {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("yog-native-workers-{}", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "yog-native-workers-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         fs::create_dir(&path).unwrap();
         Self(path)
     }
@@ -78,7 +83,7 @@ fn separate_workers_generate_compile_and_link_without_regeneration() {
     let compiler = env!("CARGO_BIN_EXE_yog-compiler");
     fs::write(
         work.path("CellState.ys"),
-        include_str!("../../yog-script-build/tests/fixtures/native_records/CellState.ys"),
+        include_str!("fixtures/CellState.ys"),
     )
     .unwrap();
     let generated = success(work.run(generator, &["script", "CellState.ys"]));
@@ -114,4 +119,37 @@ fn separate_workers_generate_compile_and_link_without_regeneration() {
             .to_string_lossy()
             .starts_with(".yog-native-")
     }));
+}
+
+#[test]
+fn clean_preserves_the_project_lease_and_refuses_concurrent_builds() {
+    let work = Workspace::new();
+    fs::write(
+        work.path("yog.toml"),
+        "[mod]\nid = \"clean-probe\"\nname = \"Clean probe\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::create_dir(work.path("obj")).unwrap();
+    fs::create_dir(work.path("bin")).unwrap();
+    fs::create_dir(work.path("obj/target")).unwrap();
+    fs::write(work.path("obj/generated.rs"), "generated").unwrap();
+    fs::write(work.path("src.ys"), "source").unwrap();
+    let lease = fs::OpenOptions::new()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .open(work.path("obj/worker.lock"))
+        .unwrap();
+    lease.try_lock().unwrap();
+    let compiler = env!("CARGO_BIN_EXE_yog-compiler");
+    assert!(!work.run(compiler, &["clean"]).status.success());
+    assert!(work.path("obj/generated.rs").is_file());
+    drop(lease);
+    success(work.run(compiler, &["clean"]));
+    assert!(work.path("obj/worker.lock").is_file());
+    assert!(!work.path("obj/generated.rs").exists());
+    assert!(!work.path("bin").exists());
+    assert!(!work.path("obj/target").exists());
+    assert_eq!(fs::read_to_string(work.path("src.ys")).unwrap(), "source");
+    success(work.run(compiler, &["clean"]));
 }

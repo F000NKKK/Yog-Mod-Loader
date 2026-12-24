@@ -1,0 +1,4 @@
+// Detached state of a single changed cell; ordinary board cells live in columns.
+public record CellState(i32 Code, i32 Power, i32 Strong, i32 Weak, i32 Timer, i32 Port, i32 Watched, i32 Points) {
+    public readonly CellState WithCode(i32 code) => new CellState(code, Power, Strong, Weak, Timer, Port, Watched, Points);
+}

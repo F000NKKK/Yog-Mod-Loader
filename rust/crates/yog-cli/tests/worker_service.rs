@@ -316,7 +316,7 @@ fn supervised_profile_reuses_three_daemons_and_stops_intentionally() {
     }
     fs::write(
         dir.join("CellState.ys"),
-        include_str!("../../yog-script-build/tests/fixtures/native_records/CellState.ys"),
+        include_str!("fixtures/CellState.ys"),
     )
     .unwrap();
     let generated = run(&["generate", "script", "CellState.ys"]);

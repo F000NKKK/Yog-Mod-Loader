@@ -234,7 +234,7 @@ fn persistent_native_workers_accept_independent_generation_and_compilation_jobs(
     fs::create_dir(&dir).unwrap();
     fs::write(
         dir.join("CellState.ys"),
-        include_str!("../../yog-script-build/tests/fixtures/native_records/CellState.ys"),
+        include_str!("fixtures/CellState.ys"),
     )
     .unwrap();
     let mut generator = Channel::start(env!("CARGO_BIN_EXE_yog-generator"));

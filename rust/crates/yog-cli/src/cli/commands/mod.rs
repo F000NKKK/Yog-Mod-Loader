@@ -5,6 +5,7 @@ mod add;
 mod bench;
 mod build;
 mod check;
+mod clean_generated;
 mod compile_native;
 mod content;
 mod control;
@@ -47,6 +48,7 @@ commands!(
     compile_native,
     emit_native,
     check,
+    clean_generated,
     prepare,
     schema,
     bench,

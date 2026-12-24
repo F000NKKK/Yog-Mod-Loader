@@ -15,7 +15,7 @@ The root help lists command groups; use `yog generate --help`, `yog compile --he
 ## Installation
 
 ```sh
-cargo install --locked yog-cli --version 0.61.0
+cargo install --locked yog-cli --version 0.62.0
 yog --help
 ```
 

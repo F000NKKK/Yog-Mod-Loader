@@ -37,6 +37,7 @@ const GROUPS: &[GroupSpec] = &[
             ("build", &["build"]),
             ("native", &["compile-native"]),
             ("check", &["check"]),
+            ("clean", &["clean-generated"]),
             ("bench", &["bench"]),
             ("designer", &["designer-lib"]),
         ],
@@ -80,6 +81,9 @@ fn usage(group: &str, name: &str) -> &'static str {
             "<file.g.rs> --out <libname.rlib> --crate-name <name>    Compile generated Rust without regenerating"
         }
         ("compile", "build") => "[debug|release] [--dev]    Build and package the mod",
+        ("compile", "clean") => {
+            "    Remove generated build outputs while holding the project lease"
+        }
         ("compile", "check") => "    Check the mod for this machine",
         ("compile", "bench") => "[filter]    Run native benchmarks",
         ("compile", "designer") => "    Compile the designer library",
@@ -370,6 +374,9 @@ async fn run(role: Role, mut args: Vec<String>) -> Result<i32, String> {
             "compile" => return crate::service::control::execute(Role::Compiler, &args[2..]).await,
             _ => return local(legacy).await,
         }
+    }
+    if args.get(1).is_some_and(|word| word == "clean-generated") {
+        return Err("use yog compile clean".into());
     }
     // Existing editor calls remain operational until IDLE migrates to the
     // grouped interface. They share the implementation, not separate logic.

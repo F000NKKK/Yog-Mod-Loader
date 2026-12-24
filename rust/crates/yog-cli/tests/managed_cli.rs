@@ -72,11 +72,7 @@ fn service<'a>(status: &'a Value, name: &str) -> &'a Value {
 fn default_route_starts_once_and_does_not_require_analyzer() {
     let profile = Profile::new();
     let source = profile.root.join("CellState.ys");
-    fs::write(
-        &source,
-        include_str!("../../yog-script-build/tests/fixtures/native_records/CellState.ys"),
-    )
-    .unwrap();
+    fs::write(&source, include_str!("fixtures/CellState.ys")).unwrap();
     // Two distinct jobs, concurrently starting a fresh profile.
     fs::write(
         profile.root.join("standalone.g.rs"),

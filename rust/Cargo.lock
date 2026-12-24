@@ -2519,7 +2519,7 @@ dependencies = [
 
 [[package]]
 name = "yog-cli"
-version = "0.61.0"
+version = "0.62.0"
 dependencies = [
  "base64",
  "criterion",
@@ -2901,7 +2901,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "substrate-data",
  "yog-data",
@@ -2929,7 +2929,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script-analyzer"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "lsp-types",
  "serde",
@@ -2950,7 +2950,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script-build"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "criterion",
  "substrate-data",
