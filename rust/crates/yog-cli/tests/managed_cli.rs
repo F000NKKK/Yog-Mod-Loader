@@ -4,6 +4,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
+    time::Duration,
 };
 
 struct Profile {
@@ -37,8 +38,38 @@ impl Profile {
         command
     }
 
+    fn execute(&self, command: Command) -> Result<Output, String> {
+        let label = format!("{command:?}");
+        eprintln!("managed CLI start: {label}");
+        let mut command = tokio::process::Command::from(command);
+        command.kill_on_drop(true);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let output = runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(40), command.output()).await
+        });
+        match output {
+            Ok(Ok(output)) => {
+                eprintln!("managed CLI exit: {label}: {}", output.status);
+                Ok(output)
+            }
+            Ok(Err(error)) => Err(format!("{label}: {error}")),
+            Err(_) => {
+                let log = self
+                    .root
+                    .join("home/workers/standalone")
+                    .join(env!("CARGO_PKG_VERSION"))
+                    .join("supervisor.log");
+                let log = fs::read_to_string(log).unwrap_or_default();
+                Err(format!("{label}: timed out; supervisor log:\n{log}"))
+            }
+        }
+    }
+
     fn run(&self, cwd: &Path, args: &[&str]) -> Output {
-        self.command(cwd, args).output().unwrap()
+        self.execute(self.command(cwd, args)).unwrap()
     }
 
     fn status(&self) -> Value {
@@ -49,7 +80,9 @@ impl Profile {
 
 impl Drop for Profile {
     fn drop(&mut self) {
-        let _ = self.run(&self.root, &["services", "stop"]);
+        if let Err(error) = self.execute(self.command(&self.root, &["services", "stop"])) {
+            eprintln!("managed CLI cleanup: {error}");
+        }
         let _ = fs::remove_dir_all(&self.root);
     }
 }
@@ -128,11 +161,9 @@ fn default_route_starts_once_and_does_not_require_analyzer() {
     .unwrap();
     fs::write(workspace.join("src/lib.rs"), "pub fn value() -> u32 {42}").unwrap();
     for version in ["0.71.0", "0.72.0"] {
-        let output = profile
-            .command(&workspace, &["generate", "workspace", "--json"])
-            .env("YOG_API_VERSION", version)
-            .output()
-            .unwrap();
+        let mut command = profile.command(&workspace, &["generate", "workspace", "--json"]);
+        command.env("YOG_API_VERSION", version);
+        let output = profile.execute(command).unwrap();
         ok(output);
         let manifest = fs::read_to_string(workspace.join("obj/Cargo.toml")).unwrap();
         assert!(

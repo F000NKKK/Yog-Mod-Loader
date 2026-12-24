@@ -136,20 +136,8 @@ fn compiler_channel_rejects_generator_commands_and_wrong_versions() {
 }
 
 #[cfg(unix)]
-fn start_slow_compiler(label: &str) -> (std::path::PathBuf, Channel) {
-    use std::{
-        os::unix::fs::PermissionsExt,
-        time::{Duration, Instant},
-    };
-    let dir = std::env::temp_dir().join(format!("yog-job-{label}-{}", std::process::id()));
-    fs::create_dir_all(dir.join("src")).unwrap();
-    fs::create_dir_all(dir.join("bin")).unwrap();
-    fs::write(
-        dir.join("yog.toml"),
-        "[mod]\nid = \"cancel-probe\"\nname = \"Cancel probe\"\nversion = \"0.1.0\"\n",
-    )
-    .unwrap();
-    fs::write(dir.join("src/lib.rs"), "pub fn value() -> u32 {42}").unwrap();
+fn create_slow_cargo(dir: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
     let cargo = dir.join("bin/cargo");
     fs::write(
         &cargo,
@@ -161,9 +149,64 @@ fn start_slow_compiler(label: &str) -> (std::path::PathBuf, Channel) {
     )
     .unwrap();
     fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(windows)]
+fn create_slow_cargo(dir: &std::path::Path) {
+    // A native, isolated fixture. It spawns one actual descendant, which
+    // writes a marker only if the daemon's Job Object failed to kill it.
+    let source = dir.join("fake-cargo.rs");
+    fs::write(
+        &source,
+        r#"
+use std::{fs, path::PathBuf, process::Command, thread, time::Duration};
+fn main() {
+    let root = PathBuf::from(std::env::var_os("YOG_TEST_MARKER_ROOT").unwrap());
+    if std::env::args().nth(1).as_deref() == Some("--child") {
+        thread::sleep(Duration::from_secs(2));
+        fs::write(root.join("survived"), "").unwrap();
+    } else {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--child").spawn().unwrap();
+        fs::write(root.join("started"), "").unwrap();
+        child.wait().unwrap();
+    }
+}
+"#,
+    )
+    .unwrap();
+    let output = Command::new("rustc")
+        .arg("--edition=2024")
+        .arg("--crate-name")
+        .arg("fake_cargo")
+        .arg(&source)
+        .arg("-o")
+        .arg(dir.join("bin/cargo.exe"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn start_slow_compiler(label: &str) -> (std::path::PathBuf, Channel) {
+    use std::time::{Duration, Instant};
+    let dir = std::env::temp_dir().join(format!("yog-job-{label}-{}", std::process::id()));
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    fs::write(
+        dir.join("yog.toml"),
+        "[mod]\nid = \"cancel-probe\"\nname = \"Cancel probe\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/lib.rs"), "pub fn value() -> u32 {42}").unwrap();
+    create_slow_cargo(&dir);
     let mut command = Command::new(env!("CARGO_BIN_EXE_yog-compiler"));
     command
         .env("PATH", dir.join("bin"))
+        .env("YOG_TEST_MARKER_ROOT", &dir)
         .env_remove("YOG_PRODUCT_ID")
         .env_remove("YOG_HOME");
     let mut channel = Channel::start_command(command);
@@ -181,7 +224,6 @@ fn start_slow_compiler(label: &str) -> (std::path::PathBuf, Channel) {
     (dir, channel)
 }
 
-#[cfg(unix)]
 #[test]
 fn cancel_over_channel_stops_real_compiler_job_tree_and_keeps_daemon_alive() {
     use std::time::Duration;
@@ -213,12 +255,11 @@ fn cancel_over_channel_stops_real_compiler_job_tree_and_keeps_daemon_alive() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn abrupt_daemon_death_cancels_active_compilation_and_releases_workspace() {
     let (dir, mut channel) = start_slow_compiler("crash");
-    // Kill only the daemon, not its process group or guardian. The
-    // inherited control pipe closes, making the guardian stop its job.
+    // Kill only the daemon. Unix closes the guardian control pipe, while
+    // Windows closes the owned Job Object; both terminate the tree.
     channel.child.kill().unwrap();
     channel.child.wait().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(2100));

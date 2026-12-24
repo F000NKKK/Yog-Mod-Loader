@@ -81,16 +81,21 @@ where
                         Ok(mut child) => {
                             let outcome = relay(id, &mut child, &mut requests, &mut writer).await;
                             if outcome.is_err() {
-                                child.stdin.take();
-                                if tokio::time::timeout(
-                                    std::time::Duration::from_secs(3),
-                                    child.wait(),
-                                )
-                                .await
-                                .is_err()
+                                #[cfg(unix)]
                                 {
-                                    let _ = stop_worker(&mut child).await;
+                                    child.stdin.take();
+                                    if tokio::time::timeout(
+                                        std::time::Duration::from_secs(3),
+                                        child.wait(),
+                                    )
+                                    .await
+                                    .is_err()
+                                    {
+                                        let _ = stop_worker(&mut child).await;
+                                    }
                                 }
+                                #[cfg(windows)]
+                                let _ = stop_worker(&mut child).await;
                                 return outcome;
                             }
                         }
@@ -120,8 +125,14 @@ async fn launch(
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut cmd = Command::new(exe);
-    cmd.arg("--guard")
-        .args(args)
+    // Unix needs a guardian to observe owner-pipe EOF and terminate the
+    // process group. Windows Job Objects already terminate the entire tree
+    // when the worker dies; use one gated child rather than a nested guardian.
+    #[cfg(unix)]
+    cmd.arg("--guard");
+    #[cfg(windows)]
+    cmd.arg("--job");
+    cmd.args(args)
         .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -133,6 +144,8 @@ async fn launch(
     let gate = child.stdin.as_mut().ok_or("worker launch gate missing")?;
     gate.write_all(&[1]).await.map_err(|e| e.to_string())?;
     gate.flush().await.map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    drop(child.stdin.take());
     Ok(child)
 }
 
@@ -144,6 +157,7 @@ async fn relay<W: AsyncWrite + Unpin>(
 ) -> io::Result<()> {
     // Child::wait closes its own stdin. Keep the guardian's control pipe
     // separate or merely polling wait would cancel a live job.
+    #[cfg(unix)]
     let mut control = child.stdin.take();
     protocol::write(writer, &Event::Started { id }).await?;
     let mut stdout = child
@@ -167,6 +181,11 @@ async fn relay<W: AsyncWrite + Unpin>(
         tokio::select! {
             result = child.wait(), if code.is_none() => {
                 code = Some(result?.code().unwrap_or(1));
+                // A remaining descendant may still own an inherited output
+                // pipe after the job entrypoint exited. Close its containment
+                // before waiting for EOF.
+                #[cfg(windows)]
+                child.stop().await?;
             }
             result = stdout.read(&mut out), if !out_closed => {
                 let n = result?;
@@ -181,8 +200,16 @@ async fn relay<W: AsyncWrite + Unpin>(
             req = requests.recv() => {
                 match req {
                     Some(Request { version: VERSION, operation: Operation::Cancel { id: target } }) if target == id => {
-                        control.take();
-                        if code.is_some() { code = Some(130); }
+                        #[cfg(unix)]
+                        {
+                            control.take();
+                            if code.is_some() { code = Some(130); }
+                        }
+                        #[cfg(windows)]
+                        {
+                            stop_worker(child).await?;
+                            code = Some(130);
+                        }
                     }
                     Some(Request { version: VERSION, operation: Operation::Ping }) => {
                         protocol::write(writer, &Event::Error { detail: "job running".into() }).await?;

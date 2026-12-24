@@ -227,6 +227,7 @@ async fn local(args: Vec<String>) -> Result<i32, String> {
 
 async fn run(role: Role, mut args: Vec<String>) -> Result<i32, String> {
     if role != Role::Coordinator {
+        #[cfg(unix)]
         if args.get(1).is_some_and(|s| s == "--guard") {
             arguments(worker_group(role), &args[2..])?;
             let result = crate::service::guardian::run(&args[2..]).await;

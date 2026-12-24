@@ -5,6 +5,7 @@ pub(crate) mod control;
 mod environment;
 pub(crate) mod lsp;
 pub(crate) use client::execute;
+#[cfg(unix)]
 pub(crate) mod guardian;
 mod profile;
 mod protocol;
