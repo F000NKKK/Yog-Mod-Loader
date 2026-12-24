@@ -131,10 +131,9 @@ async fn connect_wait(endpoint: &str) -> std::io::Result<yog_worker_channel::Con
 
 async fn monitor(
     role: Role,
-    program: std::path::PathBuf,
+    coordinator: std::path::PathBuf,
     endpoint: Option<String>,
     health_endpoint: Option<String>,
-    expected_version: Option<String>,
     mut enabled: watch::Receiver<bool>,
     status: mpsc::Sender<Value>,
 ) {
@@ -142,8 +141,17 @@ async fn monitor(
     let mut backoff = MIN_BACKOFF;
     while *enabled.borrow() {
         let began = Instant::now();
-        match Worker::start(&program, endpoint.as_deref(), health_endpoint.as_deref()).await {
-            Ok(mut worker) => {
+        let attempt = async {
+            let (program, version) =
+                resolve(role, &coordinator).map_err(|detail| ("unavailable", detail))?;
+            Worker::start(&program, endpoint.as_deref(), health_endpoint.as_deref())
+                .await
+                .map(|worker| (worker, version))
+                .map_err(|detail| ("unhealthy", detail))
+        }
+        .await;
+        match attempt {
+            Ok((mut worker, expected_version)) => {
                 let health = worker.health(role, expected_version.as_deref()).await;
                 if health.is_ok() {
                     generation += 1;
@@ -177,9 +185,9 @@ async fn monitor(
                     worker.stop().await;
                 }
             }
-            Err(detail) => {
+            Err((event, detail)) => {
                 let _ = status
-                    .send(json!({"event":"unhealthy","service":worker_name(role),"detail":detail}))
+                    .send(json!({"event":event,"service":worker_name(role),"detail":detail}))
                     .await;
             }
         }
@@ -194,8 +202,21 @@ async fn monitor(
     }
 }
 
-/// Foreground lifecycle entry for a launcher/installer. A later transport
-/// integration will expose these managed sessions to independent CLI clients.
+fn resolve(role: Role, coordinator: &Path) -> Result<(std::path::PathBuf, Option<String>), String> {
+    if role == Role::Analyzer {
+        let analyzer = Analyzer::resolve(coordinator)?;
+        return Ok((analyzer.program, analyzer.version));
+    }
+    let program = coordinator.with_file_name(format!(
+        "{}{}",
+        worker_name(role),
+        std::env::consts::EXE_SUFFIX
+    ));
+    Ok((program, None))
+}
+
+/// Foreground lifecycle entry for a launcher/installer. Each worker resolves
+/// its own executable on restart; one missing component cannot stop the rest.
 pub(crate) async fn supervise(local: bool) -> Result<(), String> {
     let profile = local.then(RuntimeProfile::locate).transpose()?;
     let _lease = profile
@@ -204,7 +225,6 @@ pub(crate) async fn supervise(local: bool) -> Result<(), String> {
         .transpose()
         .map_err(|e| e.to_string())?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let analyzer = local.then(|| Analyzer::resolve(&exe)).transpose()?;
     let states = super::control::Status::default();
     let (stop_send, mut stop_request) = mpsc::channel(1);
     let control = match &profile {
@@ -217,21 +237,9 @@ pub(crate) async fn supervise(local: bool) -> Result<(), String> {
     let (send, mut status) = mpsc::channel(16);
     let mut monitors = JoinSet::new();
     for role in [Role::Generator, Role::Compiler, Role::Analyzer] {
-        let (program, version) = if role == Role::Analyzer {
-            let Some(analyzer) = &analyzer else {
-                continue;
-            };
-            (analyzer.program.clone(), analyzer.version.clone())
-        } else {
-            (
-                exe.with_file_name(format!(
-                    "{}{}",
-                    worker_name(role),
-                    std::env::consts::EXE_SUFFIX
-                )),
-                None,
-            )
-        };
+        if role == Role::Analyzer && !local {
+            continue;
+        }
         let endpoint = profile.as_ref().map(|p| p.endpoint(role)).transpose()?;
         let health_endpoint = if role == Role::Analyzer {
             profile
@@ -243,10 +251,9 @@ pub(crate) async fn supervise(local: bool) -> Result<(), String> {
         };
         monitors.spawn(monitor(
             role,
-            program,
+            exe.clone(),
             endpoint,
             health_endpoint,
-            version,
             enabled.clone(),
             send.clone(),
         ));

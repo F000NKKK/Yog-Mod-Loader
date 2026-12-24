@@ -75,7 +75,7 @@ jobs:
       - name: Standalone native generation and compilation
         run: |
           channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' ../rust-toolchain.toml)"
-          cargo +"$channel" test --locked -p yog-cli --test native_workers --test worker_channel
+          cargo +"$channel" test --locked -p yog-cli --test managed_cli --test native_workers --test worker_channel
       - name: Build Windows tools with distinct executable icons
         if: runner.os == 'Windows'
         run: |

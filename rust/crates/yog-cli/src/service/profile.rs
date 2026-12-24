@@ -27,35 +27,7 @@ impl RuntimeProfile {
         let parent = home.join("workers").join(product);
         fs::create_dir_all(&parent)?;
         let dir = parent.join(version);
-        #[cfg(unix)]
-        let builder = {
-            use std::os::unix::fs::DirBuilderExt;
-            let mut builder = fs::DirBuilder::new();
-            builder.mode(0o700);
-            builder
-        };
-        #[cfg(not(unix))]
-        let builder = fs::DirBuilder::new();
-        if let Err(e) = builder.create(&dir)
-            && e.kind() != io::ErrorKind::AlreadyExists
-        {
-            return Err(e);
-        }
-        let meta = fs::symlink_metadata(&dir)?;
-        if !meta.is_dir() {
-            return Err(io::Error::other("worker runtime path is not a directory"));
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            // SAFETY: geteuid has no arguments.
-            if meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "worker runtime directory must be private",
-                ));
-            }
-        }
+        private_directory(&dir)?;
         Ok(Self {
             dir: dir.canonicalize()?,
             home: home.canonicalize()?,
@@ -64,18 +36,13 @@ impl RuntimeProfile {
     }
 
     pub(super) fn lease(&self) -> io::Result<fs::File> {
-        let path = self.dir.join("supervisor.lock");
-        if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
-            return Err(io::Error::other("worker lock is not a regular file"));
-        }
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(path)?;
-        file.try_lock().map_err(io::Error::other)?;
-        Ok(file)
+        lock(&self.dir.join("supervisor.lock"))
+    }
+
+    /// Serializes competing CLI clients starting the same supervisor. It is
+    /// separate from the Installer's per-product maintenance exclusion.
+    pub(super) fn startup(&self) -> io::Result<fs::File> {
+        lock(&self.dir.join("startup.lock"))
     }
 
     /// The same kernel-owned lease is used by Installer across stop, file
@@ -98,18 +65,7 @@ impl RuntimeProfile {
                 ));
             }
         }
-        let path = dir.join("service.lock");
-        if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
-            return Err(io::Error::other("maintenance lock is not a regular file"));
-        }
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(path)?;
-        file.try_lock().map_err(io::Error::other)?;
-        Ok(file)
+        lock(&dir.join("service.lock"))
     }
 
     pub(super) fn endpoint(&self, role: Role) -> Result<String, String> {
@@ -126,11 +82,50 @@ impl RuntimeProfile {
 
     #[cfg(unix)]
     fn address(&self, name: &str) -> Result<String, String> {
-        self.dir
+        self.socket_directory()
+            .map_err(|e| e.to_string())?
             .join(format!("{name}.sock"))
             .to_str()
             .map(str::to_owned)
             .ok_or("worker socket path is not UTF-8".into())
+    }
+
+    #[cfg(unix)]
+    fn socket_directory(&self) -> io::Result<PathBuf> {
+        use std::{
+            collections::hash_map::DefaultHasher,
+            hash::{Hash, Hasher},
+        };
+        // sockaddr_un.sun_path includes the terminating NUL.
+        #[cfg(target_os = "macos")]
+        const CAPACITY: usize = 104;
+        #[cfg(not(target_os = "macos"))]
+        const CAPACITY: usize = 108;
+        let fits = |directory: &Path| {
+            directory
+                .join("yog-script-analyzer.sock")
+                .as_os_str()
+                .as_encoded_bytes()
+                .len()
+                < CAPACITY
+        };
+        if fits(&self.dir) {
+            return Ok(self.dir.clone());
+        }
+        let mut hash = DefaultHasher::new();
+        self.dir.hash(&mut hash);
+        // SAFETY: geteuid has no arguments.
+        let uid = unsafe { libc::geteuid() };
+        // /tmp is the short system temp path on the supported Unix platforms.
+        // Never follow a pre-existing directory link or use a shared directory.
+        let fallback = Path::new("/tmp").join(format!("yog-{uid}-{:016x}", hash.finish()));
+        private_directory(&fallback)?;
+        if !fits(&fallback) {
+            return Err(io::Error::other(
+                "worker socket path exceeds the platform limit",
+            ));
+        }
+        Ok(fallback)
     }
 
     #[cfg(windows)]
@@ -143,6 +138,55 @@ impl RuntimeProfile {
         self.dir.hash(&mut hash);
         Ok(format!(r"\\.\pipe\yog-{:016x}-{name}", hash.finish()))
     }
+}
+
+fn private_directory(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    let builder = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder
+    };
+    #[cfg(not(unix))]
+    let builder = fs::DirBuilder::new();
+    if let Err(e) = builder.create(dir)
+        && e.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(e);
+    }
+    let metadata = fs::symlink_metadata(dir)?;
+    if !metadata.is_dir() {
+        return Err(io::Error::other("worker runtime path is not a directory"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid has no arguments.
+        if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "worker runtime directory must be private",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn lock(path: &Path) -> io::Result<fs::File> {
+    if fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
+        return Err(io::Error::other("worker lock is not a regular file"));
+    }
+    let mut options = fs::OpenOptions::new();
+    options.create(true).truncate(false).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(path)?;
+    file.try_lock().map_err(io::Error::from)?;
+    Ok(file)
 }
 
 fn valid_segment(s: &str) -> bool {
@@ -232,12 +276,43 @@ mod tests {
         assert!(nightly.lease().is_ok());
         drop(guard);
         assert!(stable.lease().is_ok());
+        let starting = stable.startup().unwrap();
+        assert_eq!(
+            stable.startup().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert!(nightly.startup().is_ok());
+        assert!(stable.maintenance().is_ok());
+        drop(starting);
+        assert!(stable.startup().is_ok());
         let updating = stable.maintenance().unwrap();
         assert!(next.maintenance().is_err());
         assert!(nightly.maintenance().is_ok());
         drop(updating);
         assert!(next.maintenance().is_ok());
         assert!(RuntimeProfile::at(&home, "../other", "1.0").is_err());
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn long_profile_paths_use_isolated_short_private_endpoints() {
+        let home = std::env::temp_dir().join(format!(
+            "yog-long-{}-{}",
+            std::process::id(),
+            "long".repeat(32)
+        ));
+        let stable = RuntimeProfile::at(&home, "stable", "1.0").unwrap();
+        let nightly = RuntimeProfile::at(&home, "nightly", "1.0").unwrap();
+        let first = stable.socket_directory().unwrap();
+        let second = nightly.socket_directory().unwrap();
+        assert_ne!(first, stable.dir);
+        assert_ne!(first, second);
+        assert_eq!(stable.socket_directory().unwrap(), first);
+        assert!(stable.endpoint(Role::Analyzer).unwrap().len() < 104);
+        assert!(nightly.endpoint(Role::Analyzer).unwrap().len() < 104);
+        fs::remove_dir(first).unwrap();
+        fs::remove_dir(second).unwrap();
         fs::remove_dir_all(home).unwrap();
     }
 }

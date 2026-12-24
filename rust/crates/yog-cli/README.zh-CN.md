@@ -24,13 +24,13 @@ yog --help
 
 当前源代码中的服务模式（不属于已发布的 0.61.0 软件包）。
 
-工具链提供独立的 `yog`、`yog-generator`、`yog-compiler` 和 `yog-script-analyzer` 可执行文件。后三者独立监管。在编辑器迁移期间，可显式使用守护进程模式：
+工具链提供独立的 `yog`、`yog-generator`、`yog-compiler` 和 `yog-script-analyzer` 可执行文件。后三者独立监管。生成与编译命令自动连接各自受监管的服务，仅等待所需的工作进程；显式启动要求三个服务全部就绪：
 
 ```sh
 yog services start
 yog services status --json --require-ready
-yog generate --daemon workspace --json
-yog compile --daemon build release
+yog generate workspace --json
+yog compile build release
 yog services stop
 ```
 
@@ -43,7 +43,9 @@ yog-generator script CellState.ys > CellState.g.rs
 yog-compiler native CellState.g.rs --out libcell.rlib --crate-name cell
 ```
 
-也可以通过 `yog generate script` 和 `yog compile native` 调用上述阶段，包括显式的 `--daemon` 模式。生成器将完整检查后的 Rust 编译单元输出到 stdout；编译器仅使用该单元和固定版本的 Rust，成功后才替换目标文件。Rust 模组可以通过 `--extern cell=libcell.rlib` 链接库，生成的公共类和方法名称保持不变。原生生成仅支持 [yog-script-build](../yog-script-build/README.zh-CN.md) 文档中的语言子集，并不支持任意 Yog Script 或 JVM 代码。
+也可以通过 `yog generate script` 和 `yog compile native` 调用上述阶段。生成器将完整检查后的 Rust 编译单元输出到 stdout；编译器仅使用该单元和固定版本的 Rust，成功后才替换目标文件。Rust 模组可以通过 `--extern cell=libcell.rlib` 链接库，生成的公共类和方法名称保持不变。原生生成仅支持 [yog-script-build](../yog-script-build/README.zh-CN.md) 文档中的语言子集，并不支持任意 Yog Script 或 JVM 代码。
+
+支持标准 LSP stdio 的编辑器可以启动 `yog services lsp`。该命令通过新的私有连接转发原始 LSP 帧，不在自身进程中执行分析；会话断开后退出，使编辑器可以重新初始化并打开文档。
 
 ## 检查和源代码
 

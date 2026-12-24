@@ -13,7 +13,7 @@ default = []
 process = ["tokio/process"]
 
 [dependencies]
-tokio = { version = "1.55.0", default-features = false, features = ["net", "io-util"] }
+tokio = { version = "1.55.0", default-features = false, features = ["net", "io-util", "time"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

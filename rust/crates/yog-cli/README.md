@@ -24,13 +24,13 @@ yog --help
 
 Source-preview worker mode (not part of the previously published 0.61.0 package).
 
-The toolchain ships separate executables `yog`, `yog-generator`, `yog-compiler` and `yog-script-analyzer`. The latter three can be supervised independently. The current grouped daemon route is explicit while the editor integration is being migrated:
+The toolchain ships separate executables `yog`, `yog-generator`, `yog-compiler` and `yog-script-analyzer`. The latter three can be supervised independently. Grouped generation and compilation commands automatically connect to their supervised service. Each waits for its own worker, while explicit lifecycle startup requires all three:
 
 ```sh
 yog services start
 yog services status --json --require-ready
-yog generate --daemon workspace --json
-yog compile --daemon build release
+yog generate workspace --json
+yog compile build release
 yog services stop
 ```
 
@@ -43,7 +43,9 @@ yog-generator script CellState.ys > CellState.g.rs
 yog-compiler native CellState.g.rs --out libcell.rlib --crate-name cell
 ```
 
-The same stages are available as `yog generate script` and `yog compile native`, including the explicit `--daemon` route. The generator emits the entire checked Rust unit to stdout. The compiler consumes only that unit, uses the pinned Rust compiler and replaces the destination only on success. A Rust mod can link the rlib using `--extern cell=libcell.rlib`; authored public classes and methods retain their generated names. Native lowering supports only the subset documented by [yog-script-build](../yog-script-build/README.md), not arbitrary Yog Script or JVM code.
+The same stages are available as `yog generate script` and `yog compile native`. The generator emits the entire checked Rust unit to stdout. The compiler consumes only that unit, uses the pinned Rust compiler and replaces the destination only on success. A Rust mod can link the rlib using `--extern cell=libcell.rlib`; authored public classes and methods retain their generated names. Native lowering supports only the subset documented by [yog-script-build](../yog-script-build/README.md), not arbitrary Yog Script or JVM code.
+
+Editors using a stdio LSP host can launch `yog services lsp`. It relays raw LSP frames through a fresh private connection to the selected analyzer, does not run analysis itself, and exits on a broken session so the editor can initialize and reopen documents again.
 
 ## Source and verification
 

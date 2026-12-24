@@ -143,6 +143,114 @@ fn protocol_version_and_frame_errors_do_not_kill_daemon() {
     ping(&mut service.connect(), "yog-compiler");
 }
 
+struct Bridge {
+    child: Child,
+    input: std::process::ChildStdin,
+    replies: std::sync::mpsc::Receiver<Value>,
+}
+
+impl Bridge {
+    fn open(exe: &str, dir: &std::path::Path) -> Self {
+        let mut child = Command::new(exe)
+            .current_dir(dir)
+            .env("YOG_HOME", dir.join("home"))
+            .env_remove("YOG_PRODUCT_ID")
+            .args(["services", "lsp"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let mut output = std::io::BufReader::new(child.stdout.take().unwrap());
+        let (send, replies) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            while let Some(frame) = read_lsp(&mut output) {
+                if send.send(frame).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            input,
+            replies,
+        }
+    }
+
+    fn send(&mut self, frame: Value) {
+        let body = serde_json::to_vec(&frame).unwrap();
+        write!(self.input, "Content-Length: {}\r\n\r\n", body.len()).unwrap();
+        self.input.write_all(&body).unwrap();
+        self.input.flush().unwrap();
+    }
+
+    fn reply(&self, id: u64) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            let frame = self
+                .replies
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap();
+            if frame["id"] == id {
+                return frame;
+            }
+        }
+    }
+
+    fn initialize(&mut self, dir: &std::path::Path) {
+        self.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":format!("file://{}",dir.display()),"capabilities":{}}}));
+        assert_eq!(
+            self.reply(1)["result"]["capabilities"]["workspaceSymbolProvider"],
+            true
+        );
+        self.send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}));
+    }
+
+    fn check_document(&mut self, dir: &std::path::Path) {
+        let uri = format!("file://{}/src/Probe.ys", dir.display());
+        self.send(json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":"class FreshReader { i32 Read() => 3; }"}}}));
+        self.send(json!({"jsonrpc":"2.0","id":2,"method":"workspace/symbol","params":{"query":"FreshReader.Read"}}));
+        assert_eq!(self.reply(2)["result"][0]["name"], "Read");
+    }
+
+    fn exited(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while self.child.try_wait().unwrap().is_none() {
+            assert!(
+                Instant::now() < deadline,
+                "LSP bridge did not exit on disconnect"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn read_lsp(reader: &mut impl std::io::BufRead) -> Option<Value> {
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        if line.trim().is_empty() {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("Content-Length:") {
+            length = value.trim().parse::<usize>().ok();
+        }
+    }
+    let mut bytes = vec![0; length?];
+    reader.read_exact(&mut bytes).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 #[test]
 fn supervised_profile_reuses_three_daemons_and_stops_intentionally() {
     let dir = std::env::temp_dir().join(format!("yog-supervised-profile-{}", std::process::id()));
@@ -197,7 +305,7 @@ fn supervised_profile_reuses_three_daemons_and_stops_intentionally() {
     let first: Value = serde_json::from_slice(&status.stdout).unwrap();
     assert_eq!(first["services"].as_array().unwrap().len(), 3);
     for _ in 0..2 {
-        let output = run(&["generate", "--daemon", "workspace", "--json"]);
+        let output = run(&["generate", "workspace", "--json"]);
         assert!(
             output.status.success(),
             "{}",
@@ -211,7 +319,7 @@ fn supervised_profile_reuses_three_daemons_and_stops_intentionally() {
         include_str!("../../yog-script-build/tests/fixtures/native_records/CellState.ys"),
     )
     .unwrap();
-    let generated = run(&["generate", "--daemon", "script", "CellState.ys"]);
+    let generated = run(&["generate", "script", "CellState.ys"]);
     assert!(
         generated.status.success(),
         "{}",
@@ -221,7 +329,6 @@ fn supervised_profile_reuses_three_daemons_and_stops_intentionally() {
     fs::remove_file(dir.join("CellState.ys")).unwrap();
     let compiled = run(&[
         "compile",
-        "--daemon",
         "native",
         "CellState.g.rs",
         "--out",
@@ -246,6 +353,58 @@ fn supervised_profile_reuses_three_daemons_and_stops_intentionally() {
             .unwrap();
         assert_eq!(service["pid"], current["pid"]);
     }
+    let mut bridge = Bridge::open(exe, &dir);
+    bridge.initialize(&dir);
+    bridge.check_document(&dir);
+    let analyzer = first["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["service"] == "yog-script-analyzer")
+        .unwrap();
+    let pid = analyzer["pid"].as_u64().unwrap() as i32;
+    // SAFETY: this PID belongs to the isolated supervisor created above.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+    // Keep the editor's stdin open: daemon death must still close the adapter.
+    bridge.exited();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let status: Value = serde_json::from_slice(&run(&["services", "status"]).stdout).unwrap();
+        let current = status["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["service"] == "yog-script-analyzer")
+            .unwrap();
+        if current["event"] == "ready" && current["generation"] == 2 {
+            assert_ne!(current["pid"], analyzer["pid"]);
+            for worker in ["yog-generator", "yog-compiler"] {
+                let previous = first["services"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|e| e["service"] == worker)
+                    .unwrap();
+                let now = status["services"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|e| e["service"] == worker)
+                    .unwrap();
+                assert_eq!(previous["pid"], now["pid"]);
+            }
+            break;
+        }
+        assert!(Instant::now() < deadline, "analyzer did not recover");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut fresh = Bridge::open(exe, &dir);
+    fresh.initialize(&dir);
+    fresh.check_document(&dir);
+    fresh.send(json!({"jsonrpc":"2.0","id":3,"method":"shutdown"}));
+    assert_eq!(fresh.reply(3)["id"], 3);
+    fresh.send(json!({"jsonrpc":"2.0","method":"exit"}));
+    fresh.exited();
     assert!(run(&["services", "stop"]).status.success());
     assert!(
         !run(&["services", "status", "--json", "--require-ready"])

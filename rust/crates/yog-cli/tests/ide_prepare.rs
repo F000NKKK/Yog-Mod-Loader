@@ -26,7 +26,11 @@ impl Project {
     }
 
     fn command(&self, args: &[&str]) -> Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_yog"));
+        self.run(env!("CARGO_BIN_EXE_yog"), args)
+    }
+
+    fn run(&self, executable: &str, args: &[&str]) -> Output {
+        let mut command = Command::new(executable);
         command.current_dir(&self.0).args(args);
         // No real Cargo/rustup can run in these fixtures. On Unix a fake Cargo
         // records any attempted invocation, including a version lookup.
@@ -224,10 +228,13 @@ fn script_screen_generates_both_languages_through_the_cli() {
 }
 
 #[test]
-fn grouped_workspace_generation_runs_real_worker() {
+fn direct_workspace_generation_runs_real_worker() {
     let project = Project::new("grouped-worker");
     std::fs::write(project.0.join("src/lib.rs"), "pub fn value() -> u32 { 42 }").unwrap();
-    let output = project.command(&["generate", "workspace", "--json"]);
+    let output = project.run(
+        env!("CARGO_BIN_EXE_yog-generator"),
+        &["workspace", "--json"],
+    );
     assert_ok(&output);
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(Path::new(json["manifestPath"].as_str().unwrap()).is_file());

@@ -1,6 +1,5 @@
 //! The public command groups and worker boundaries. Each worker uses the same
 //! project operations, but the coordinator never runs a grouped worker inline.
-use std::process::Stdio;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Role {
@@ -106,7 +105,9 @@ fn help(group_name: &str) {
         }
     }
     if matches!(group_name, "generate" | "compile") {
-        println!("\nUse --daemon before the command to connect to the supervised profile service.");
+        println!(
+            "\nThe yog coordinator connects to the supervised profile service automatically. Direct worker commands run standalone."
+        );
     }
 }
 
@@ -151,42 +152,6 @@ pub(crate) fn worker_name(role: Role) -> &'static str {
         Role::Compiler => "yog-compiler",
         Role::Analyzer => "yog-script-analyzer",
         Role::Coordinator => "yog",
-    }
-}
-
-async fn execute_worker(role: Role, args: &[String]) -> Result<i32, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let path = exe.with_file_name(format!(
-        "{}{}",
-        worker_name(role),
-        std::env::consts::EXE_SUFFIX
-    ));
-    let mut command = tokio::process::Command::new(&path);
-    command
-        .args(args)
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .kill_on_drop(true);
-    // Put the worker and any Cargo/rustc/javac descendants in their own
-    // process group on Unix: cancelling the stage must not leave the build running.
-    let mut child =
-        yog_worker_channel::process::ManagedChild::spawn(&mut command).map_err(|e| {
-            format!(
-                "{}: {e}; install the matching Yog CLI workers",
-                path.display()
-            )
-        })?;
-    tokio::select! {
-        result = child.wait() => {
-            let status = result.map_err(|e| format!("{}: {e}", path.display()))?;
-            Ok(status.code().unwrap_or(1))
-        }
-        signal = cancellation() => {
-            signal.map_err(|e| e.to_string())?;
-            stop_worker(&mut child).await.map_err(|e| format!("stopping {}: {e}", path.display()))?;
-            Ok(130)
-        }
     }
 }
 
@@ -306,6 +271,18 @@ async fn run(role: Role, mut args: Vec<String>) -> Result<i32, String> {
                 crate::service::supervise(args.len() == 4).await?;
                 return Ok(0);
             }
+            Some("lsp") if args.len() == 3 => {
+                let result = crate::service::lsp::run().await;
+                // Tokio's stdin reader may remain blocked after a daemon
+                // disconnect. The relay has already flushed all output.
+                match result {
+                    Ok(()) => std::process::exit(0),
+                    Err(message) => {
+                        eprintln!("yog lsp transport: {message}");
+                        std::process::exit(1);
+                    }
+                }
+            }
             Some("start") if args.len() == 3 => {
                 crate::service::control::start().await?;
                 return Ok(0);
@@ -333,7 +310,7 @@ async fn run(role: Role, mut args: Vec<String>) -> Result<i32, String> {
             }
             None | Some("--help" | "-h" | "help") => {
                 println!(
-                    "Usage: yog services <start|status|stop|supervise>\nManage this product/version’s background services. status --json prints health."
+                    "Usage: yog services <start|status|stop|lsp|supervise>\nManage this product/version’s background services. status --json prints health; lsp opens a standard stdio language-server session."
                 );
                 return Ok(0);
             }
@@ -366,18 +343,6 @@ async fn run(role: Role, mut args: Vec<String>) -> Result<i32, String> {
             return Ok(0);
         }
         if matches!(group_name.as_str(), "generate" | "compile")
-            && args.get(2).is_some_and(|s| s == "--daemon")
-        {
-            let rest = args.get(3..).unwrap_or_default();
-            arguments(group_name, rest)?;
-            let role = if group_name == "generate" {
-                Role::Generator
-            } else {
-                Role::Compiler
-            };
-            return crate::service::control::execute(role, rest).await;
-        }
-        if matches!(group_name.as_str(), "generate" | "compile")
             && args.get(2).is_some_and(|s| s == "--channel")
         {
             let endpoint = args.get(3).ok_or("missing worker channel endpoint")?;
@@ -399,8 +364,10 @@ async fn run(role: Role, mut args: Vec<String>) -> Result<i32, String> {
         }
         let legacy = arguments(group_name, &args[2..])?;
         match group_name.as_str() {
-            "generate" => return execute_worker(Role::Generator, &args[2..]).await,
-            "compile" => return execute_worker(Role::Compiler, &args[2..]).await,
+            "generate" => {
+                return crate::service::control::execute(Role::Generator, &args[2..]).await;
+            }
+            "compile" => return crate::service::control::execute(Role::Compiler, &args[2..]).await,
             _ => return local(legacy).await,
         }
     }

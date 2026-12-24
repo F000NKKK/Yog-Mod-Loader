@@ -76,17 +76,12 @@ fn separate_workers_generate_compile_and_link_without_regeneration() {
     let work = Workspace::new();
     let generator = env!("CARGO_BIN_EXE_yog-generator");
     let compiler = env!("CARGO_BIN_EXE_yog-compiler");
-    let yog = env!("CARGO_BIN_EXE_yog");
     fs::write(
         work.path("CellState.ys"),
         include_str!("../../yog-script-build/tests/fixtures/native_records/CellState.ys"),
     )
     .unwrap();
     let generated = success(work.run(generator, &["script", "CellState.ys"]));
-    assert_eq!(
-        generated,
-        success(work.run(yog, &["generate", "script", "CellState.ys"]))
-    );
     assert!(String::from_utf8_lossy(&generated).contains("pub struct YsCellState"));
     fs::write(work.path("CellState.g.rs"), &generated).unwrap();
     // Compilation consumes only the generated unit, not the authored source.
@@ -111,9 +106,7 @@ fn separate_workers_generate_compile_and_link_without_regeneration() {
     assert!(!failed_generation.status.success());
     assert!(failed_generation.stdout.is_empty());
     fs::write(work.path("CellState.g.rs"), &generated).unwrap();
-    let mut grouped = vec!["compile"];
-    grouped.extend(args);
-    success(work.run(yog, &grouped));
+    success(work.run(compiler, &args));
     link_and_run(&work, &artifact);
     assert!(!work.0.read_dir().unwrap().any(|e| {
         e.unwrap()

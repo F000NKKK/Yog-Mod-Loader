@@ -2,7 +2,7 @@ use crate::Connection;
 use std::{ffi::c_void, io, mem::size_of, ptr};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, LocalFree},
+    Foundation::{CloseHandle, ERROR_PIPE_BUSY, HANDLE, LocalFree},
     Security::{
         Authorization::{
             ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -149,5 +149,20 @@ impl Listener {
 
 pub(super) async fn connect(endpoint: &str) -> io::Result<Connection> {
     local_name(endpoint)?;
-    Ok(Box::new(ClientOptions::new().open(endpoint)?))
+    // The listener creates the next pipe instance immediately after accept.
+    // Concurrent clients can briefly see every instance busy. Retry only
+    // opening the channel, before any request has been written.
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        loop {
+            match ClientOptions::new().open(endpoint) {
+                Ok(client) => return Ok(Box::new(client) as Connection),
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    })
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "local pipe is busy"))?
 }

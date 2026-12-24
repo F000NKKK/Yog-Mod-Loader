@@ -24,13 +24,13 @@ yog --help
 
 Режим сервисов в текущих исходниках (не входит в ранее опубликованный пакет 0.61.0).
 
-Поставляются отдельные исполняемые файлы `yog`, `yog-generator`, `yog-compiler` и `yog-script-analyzer`. Три последних управляются независимо. Пока интеграция редактора переводится на сервисы, режим демонов запускается явно:
+Поставляются отдельные исполняемые файлы `yog`, `yog-generator`, `yog-compiler` и `yog-script-analyzer`. Три последних управляются независимо. Команды генерации и компиляции автоматически подключаются к своим сервисам. Каждая ждёт только свой рабочий процесс; явный запуск всех служб требует готовности всех трёх:
 
 ```sh
 yog services start
 yog services status --json --require-ready
-yog generate --daemon workspace --json
-yog compile --daemon build release
+yog generate workspace --json
+yog compile build release
 yog services stop
 ```
 
@@ -43,7 +43,9 @@ yog-generator script CellState.ys > CellState.g.rs
 yog-compiler native CellState.g.rs --out libcell.rlib --crate-name cell
 ```
 
-Эти же этапы доступны через `yog generate script` и `yog compile native`, в том числе с явным `--daemon`. Генератор выводит полностью проверенный Rust-модуль в stdout. Компилятор принимает только этот модуль, использует закреплённую версию Rust и заменяет результат только при успехе. Rust-мод может подключить rlib через `--extern cell=libcell.rlib`; имена сгенерированных публичных классов и методов сохраняются. Нативная генерация поддерживает только подмножество из документации [yog-script-build](../yog-script-build/README.ru.md), а не произвольный Yog Script или JVM-код.
+Эти же этапы доступны через `yog generate script` и `yog compile native`. Генератор выводит полностью проверенный Rust-модуль в stdout. Компилятор принимает только этот модуль, использует закреплённую версию Rust и заменяет результат только при успехе. Rust-мод может подключить rlib через `--extern cell=libcell.rlib`; имена сгенерированных публичных классов и методов сохраняются. Нативная генерация поддерживает только подмножество из документации [yog-script-build](../yog-script-build/README.ru.md), а не произвольный Yog Script или JVM-код.
+
+Редакторы со стандартным LSP stdio могут запускать `yog services lsp`. Команда передаёт LSP-кадры через отдельное приватное подключение к выбранному Analyzer, сама не анализирует код и завершается при разрыве сессии, чтобы редактор мог заново инициализировать её и открыть документы.
 
 ## Проверки и исходники
 
