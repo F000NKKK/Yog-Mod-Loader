@@ -226,15 +226,19 @@ impl<'a> PublicClassMembers<'a> {
                     Some((member, ctor))
                 })
                 .collect();
-            match constructors.as_slice() {
-                [] => {
-                    self.constructors.insert(class, &[]);
-                }
-                [(member, ctor)] if member.has(Modifier::Public) => {
-                    self.constructors.insert(class, &ctor.params);
-                }
-                _ => {}
-            }
+            let public = if constructors.is_empty() {
+                vec![Some(&[][..])]
+            } else {
+                constructors
+                    .into_iter()
+                    .map(|(member, ctor)| {
+                        member
+                            .has(Modifier::Public)
+                            .then_some(ctor.params.as_slice())
+                    })
+                    .collect()
+            };
+            self.constructors.insert(class, public);
         }
         for member in body {
             if !member.has(Modifier::Public) {

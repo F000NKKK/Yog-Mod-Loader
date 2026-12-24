@@ -3,6 +3,9 @@ public sealed class Checkpoint {
     private i32 _position = 0;
     private bool _valid = true;
 
+    public Checkpoint() { }
+    public Checkpoint(in i32[] words) { _words.AddRange(in words); }
+
     public bool Complete => _valid && _position == _words.Count;
     public void Rewind() { _position = 0; _valid = true; }
     public void Write(i32 word) { _words.Add(word); }

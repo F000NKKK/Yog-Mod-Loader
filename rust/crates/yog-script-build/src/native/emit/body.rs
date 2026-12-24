@@ -313,7 +313,8 @@ impl<'a> Body<'a> {
             // A checked native instance call may execute as a void statement.
             Stmt::Expr(e)
                 if (self.scope.instance_receiver
-                    || super::collections::is_list_call(e, self.types, self.scope))
+                    || super::collections::is_list_call(e, self.types, self.scope)
+                    || super::owned::is_owned_class_call(e, self.types, self.scope))
                     && matches!(e.kind, ExprKind::Call { .. })
                     && self
                         .types

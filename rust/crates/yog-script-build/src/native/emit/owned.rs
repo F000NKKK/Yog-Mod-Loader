@@ -89,6 +89,14 @@ impl Scope<'_> {
     }
 }
 
+pub(super) fn is_owned_class_call(value: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
+    let ExprKind::Call { callee, .. } = &value.kind else {
+        return false;
+    };
+    matches!(&callee.kind, ExprKind::Member { expr, safe: false, .. }
+        if scope.owned_class_place(expr, types).is_some())
+}
+
 /// A fresh object can only invoke one known public constructor with exact
 /// scalar arguments. No object initializers, conversions or dynamic allocation
 /// identity are introduced.
@@ -108,30 +116,43 @@ pub(super) fn new_class(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<St
     if scope.sealed_class_decl(declared) != Some(class) || !init.is_empty() || !items.is_empty() {
         return Err("unsupported native class initializer".into());
     }
-    let params = scope
+    let overloads = scope
         .classes
         .and_then(|classes| classes.constructors.get(class))
-        .ok_or("native class allocation requires one public constructor")?;
+        .ok_or("native class allocation requires a public constructor")?;
+    let index = types.constructor(e).unwrap_or(0);
+    if overloads.len() > 1 && types.constructor(e).is_none() {
+        return Err("native class allocation requires a checked overload".into());
+    }
+    let params = overloads
+        .get(index)
+        .and_then(|param| *param)
+        .ok_or("native class allocation requires a public constructor")?;
     let args = args.as_deref().unwrap_or_default();
-    if args.len() != params.len()
-        || types.constructor(e).is_some_and(|index| index != 0)
-        || types.constructor_rest(e).is_some()
-    {
+    if args.len() != params.len() || types.constructor_rest(e).is_some() {
         return Err("unsupported native resolved constructor".into());
     }
     let mut values = Vec::new();
-    for (arg, param) in args.iter().zip(*params) {
+    for (arg, param) in args.iter().zip(params) {
         let actual = ty(types, &arg.value)?;
-        if arg.name.is_some()
-            || arg.pass.is_some()
-            || param.pass.is_some()
-            || param.params
-            || param.default.is_some()
-            || scope.decl_type(&param.ty)? != numeric_type(actual)?
-        {
-            return Err("native class constructor needs exact scalar arguments".into());
+        if arg.name.is_some() || param.params || param.default.is_some() || arg.pass != param.pass {
+            return Err("native class constructor needs exact arguments".into());
         }
-        values.push(expression(&arg.value, types, scope)?);
+        if param.pass == Some(Pass::In)
+            && matches!(actual, Type::Array(_, 1))
+            && scope.decl_type(&param.ty)? == scope.checked_type(actual)?
+            && (types.is_local(&arg.value) || scope.instance_field(&arg.value, types).is_some())
+        {
+            values.push(format!("&({})[..]", expression(&arg.value, types, scope)?));
+        } else if param.pass.is_none() && scope.decl_type(&param.ty)? == numeric_type(actual)? {
+            values.push(expression(&arg.value, types, scope)?);
+        } else {
+            return Err("native class constructor needs exact scalars or borrowed arrays".into());
+        }
     }
-    Ok(format!("Ys{class}::new({})", values.join(", ")))
+    Ok(format!(
+        "Ys{class}::{}({})",
+        crate::native::constructor_symbol(index),
+        values.join(", ")
+    ))
 }

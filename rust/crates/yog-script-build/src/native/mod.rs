@@ -26,10 +26,20 @@ struct PublicClassMembers<'a> {
     static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     readonly_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     mutating_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
-    constructors: BTreeMap<&'a str, &'a [Param]>,
+    constructors: BTreeMap<&'a str, Vec<Option<&'a [Param]>>>,
     owned_fields: BTreeMap<&'a str, BTreeSet<&'a str>>,
     properties: BTreeMap<&'a str, BTreeSet<&'a str>>,
     sealed: BTreeSet<&'a str>,
+}
+
+/// Preserve the existing first-constructor API, with distinct symbols for
+/// subsequent checked overloads. The ordinal is the checker's overload index.
+fn constructor_symbol(index: usize) -> String {
+    if index == 0 {
+        "new".into()
+    } else {
+        format!("new_overload_{index}")
+    }
 }
 
 /// Rust source and the symbols intended for a later host binding.

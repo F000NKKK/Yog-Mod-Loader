@@ -161,7 +161,7 @@ impl<'a> ClassSource<'a> {
         Ok(())
     }
 
-    fn render(mut self, body: &'a [Decl]) -> Result<RustSource> {
+    fn render(self, body: &'a [Decl]) -> Result<RustSource> {
         let class_name = format!("Ys{}", self.name);
         let mut code = format!(
             "#[allow(non_snake_case)]\npub struct {class_name} {{\n{}}}\n#[allow(non_snake_case, non_upper_case_globals, unused_mut, unused_parens, unused_labels)]\nimpl {class_name} {{\n{}",

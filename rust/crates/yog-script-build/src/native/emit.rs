@@ -126,7 +126,7 @@ impl Scope<'_> {
         .then_some(name.as_str())
     }
 
-    fn borrowed_parameter(&self, expr: &Expr, types: &Types) -> bool {
+    pub(in crate::native) fn borrowed_parameter(&self, expr: &Expr, types: &Types) -> bool {
         matches!(&expr.kind, ExprKind::Ident(name) if self.borrowed_parameters.contains(name.as_str()) && types.is_local(expr))
     }
 

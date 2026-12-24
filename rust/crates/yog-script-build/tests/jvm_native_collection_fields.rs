@@ -9,7 +9,10 @@ fn checkpoint_matches_native_on_jvm() {
         r#"((java.util.function.Supplier<String>) () -> {
         var first = new t.CheckpointScript.Checkpoint();
         var second = new t.CheckpointScript.Checkpoint();
-        boolean ok = first.Complete() && second.Complete();
+        int[] input = {9,8};
+        var third = new t.CheckpointScript.Checkpoint(input);
+        input[0] = 777;
+        boolean ok = first.Complete() && second.Complete() && java.util.Arrays.equals(third.Detach(),new int[]{9,8});
         int[] words = {3,4};
         first.WriteArray(words);
         words[0] = 9;

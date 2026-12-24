@@ -1,15 +1,15 @@
 //! Constructor lowering takes exactly one ownership-safe assignment per field.
 //! A Rust struct literal is emitted only after all initialization is proven.
 
-use super::{parameters, visibility};
-use crate::native::{Result, emit};
+use super::{method_parameters, visibility};
+use crate::native::{Result, constructor_symbol, emit};
 use std::collections::{BTreeMap, BTreeSet};
 use yog_script_analyze::{
     Checked, CollectionKind, Types,
-    ast::{Ctor, Decl, DeclKind, Expr, ExprKind, Field, Modifier, Stmt},
+    ast::{Ctor, Decl, DeclKind, Expr, ExprKind, Field, Modifier, Pass, Stmt},
 };
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Fields<'a> {
     pub(super) layout: String,
     kinds: BTreeMap<&'a str, String>,
@@ -79,7 +79,9 @@ impl<'a> Fields<'a> {
         } else if declared.starts_with("Vec<") {
             match &value.kind {
                 ExprKind::Move(source)
-                    if matches!(source.kind, ExprKind::Ident(_)) && types.is_local(source) =>
+                    if matches!(source.kind, ExprKind::Ident(_))
+                        && types.is_local(source)
+                        && !scope.borrowed_parameter(source, types) =>
                 {
                     source.as_ref()
                 }
@@ -102,7 +104,7 @@ impl<'a> Fields<'a> {
     }
 
     pub(super) fn constructor(
-        &mut self,
+        &self,
         body: &'a [Decl],
         checked: &Checked,
         scope: &emit::Scope<'_>,
@@ -114,30 +116,82 @@ impl<'a> Fields<'a> {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        let (params, visibility) = match constructors.as_slice() {
-            [] => (Vec::new(), "pub "),
-            [(decl, ctor)] => {
-                if !decl.attributes.is_empty()
-                    || decl
-                        .modifiers
-                        .iter()
-                        .any(|m| !matches!(m, Modifier::Public | Modifier::Private))
-                    || ctor.chain.is_some()
-                {
-                    return Err("unsupported native constructor signature".into());
-                }
-                self.assignments(ctor, &checked.types, scope)?;
-                (parameters(&ctor.params, scope)?, visibility(decl))
-            }
-            _ => return Err("native classes support one constructor".into()),
-        };
+        if constructors.is_empty() {
+            return Ok(format!(
+                "pub fn new() -> Self {{ {} }}\n",
+                self.struct_literal()?
+            ));
+        }
+        let mut code = String::new();
+        for (index, (decl, ctor)) in constructors.into_iter().enumerate() {
+            let mut fields = self.clone();
+            code.push_str(&fields.overload(index, decl, ctor, checked, scope)?);
+        }
+        Ok(code)
+    }
+
+    fn struct_literal(&self) -> Result<String> {
         if self.initialized.len() != self.kinds.len() {
             return Err("native constructor must initialize every owned field".into());
         }
+        Ok(format!("Self {{ {} }}", self.expressions.join(", ")))
+    }
+
+    fn overload(
+        &mut self,
+        index: usize,
+        decl: &Decl,
+        ctor: &Ctor,
+        checked: &Checked,
+        scope: &emit::Scope<'_>,
+    ) -> Result<String> {
+        if !decl.attributes.is_empty()
+            || decl
+                .modifiers
+                .iter()
+                .any(|m| !matches!(m, Modifier::Public | Modifier::Private))
+            || ctor.chain.is_some()
+        {
+            return Err("unsupported native constructor signature".into());
+        }
+        let mut constructor_scope = scope.clone();
+        constructor_scope.borrowed_parameters.extend(
+            ctor.params
+                .iter()
+                .filter(|param| param.pass == Some(Pass::In))
+                .map(|param| param.name.text.as_str()),
+        );
+        let params = method_parameters(&ctor.params, &constructor_scope, false)?;
+        let symbol = constructor_symbol(index);
+        let visibility = visibility(decl);
+        // If a struct is already fully initialized, the body operates on a
+        // private fresh receiver. Otherwise retain the strict field-assignment
+        // proof before any instance can be constructed or exposed.
+        if self.initialized.len() == self.kinds.len() && !ctor.body.stmts.is_empty() {
+            let mut emitter = emit::Body::new(&checked.types, &constructor_scope, "()");
+            emitter.block(&ctor.body)?;
+            let helper = format!("__ys_ctor_body_{index}");
+            let arguments = ctor
+                .params
+                .iter()
+                .map(|param| emit::ident("v", &param.name.text))
+                .collect::<Result<Vec<_>>>()?
+                .join(", ");
+            let mut helper_params = vec!["&mut self".into()];
+            helper_params.extend(params.iter().cloned());
+            return Ok(format!(
+                "{visibility}fn {symbol}({}) -> Self {{ let mut instance = {}; instance.{helper}({arguments}); instance }}\nfn {helper}({}) {{\n{} }}\n",
+                params.join(", "),
+                self.struct_literal()?,
+                helper_params.join(", "),
+                emitter.code
+            ));
+        }
+        self.assignments(ctor, &checked.types, &constructor_scope)?;
         Ok(format!(
-            "{visibility}fn new({}) -> Self {{ Self {{ {} }} }}\n",
+            "{visibility}fn {symbol}({}) -> Self {{ {} }}\n",
             params.join(", "),
-            self.expressions.join(", ")
+            self.struct_literal()?
         ))
     }
 
