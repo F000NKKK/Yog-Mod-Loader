@@ -13,6 +13,9 @@ pub const COLLECTIONS_GENERIC: [&str; 3] = [ROOT, "Collections", "Generic"];
 pub const LINQ: [&str; 2] = [ROOT, "Linq"];
 pub const TEXT: [&str; 2] = [ROOT, "Text"];
 
+/// The namespace of the bundled task and awaiter declarations.
+pub const THREADING_TASKS: [&str; 3] = [ROOT, "Threading", "Tasks"];
+
 /// What a namespace's names are joined with (`System.Collections`).
 pub const NAMESPACE_SEP: &str = ".";
 

@@ -6,6 +6,7 @@ mod emit;
 mod files;
 mod project;
 mod provider;
+mod ready_task;
 mod record;
 pub use files::lower_paths;
 pub use project::{NativeSource, lower_project};
@@ -47,6 +48,7 @@ pub struct RustSource {
     pub code: String,
     pub exports: BTreeMap<String, String>,
     providers: BTreeMap<String, Provider>,
+    ready_tasks: bool,
 }
 
 impl RustSource {
@@ -59,7 +61,15 @@ impl RustSource {
             code,
             exports,
             providers,
+            ready_tasks: false,
         }
+    }
+
+    fn finish(mut self) -> Self {
+        if self.ready_tasks {
+            self.code.insert_str(0, ready_task::PRELUDE);
+        }
+        self
     }
 
     /// The typed, JVM-compatible request and reply contract of every provider.
@@ -83,6 +93,7 @@ pub fn lower(name: &str, text: &str) -> std::result::Result<RustSource, Vec<Diag
         &BTreeMap::new(),
         &PublicClassMembers::default(),
     )
+    .map(RustSource::finish)
     .map_err(|detail| native_error(name, detail))
 }
 
@@ -91,9 +102,10 @@ fn native_error(name: &str, detail: impl std::fmt::Display) -> Vec<Diagnostic> {
 }
 
 /// A checked import changes resolution, never the generated storage layout.
-fn is_linq_import(decl: &Decl) -> bool {
+fn is_native_import(decl: &Decl) -> bool {
     matches!(&decl.kind, DeclKind::Using { path, global: false, statics: false }
-        if path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::LINQ))
+        if path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::LINQ)
+            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING_TASKS))
 }
 
 fn single_native_type(checked: &Checked) -> Option<&Decl> {
@@ -101,7 +113,7 @@ fn single_native_type(checked: &Checked) -> Option<&Decl> {
         .file
         .decls
         .iter()
-        .filter(|decl| !is_linq_import(decl));
+        .filter(|decl| !is_native_import(decl));
     let declaration = declarations.next()?;
     if declarations.next().is_none() && matches!(declaration.kind, DeclKind::Type { .. }) {
         Some(declaration)
@@ -129,7 +141,7 @@ fn source<'a>(
     let mut code = String::new();
     let mut providers = BTreeMap::new();
     let mut mods = checked.file.decls.iter().filter(|decl| {
-        !is_linq_import(decl)
+        !is_native_import(decl)
             && !matches!(&decl.kind, DeclKind::Using { path, global: false, statics: false }
             if path.iter().map(|n| n.text.as_str()).eq(["Yog", "Native"]))
     });

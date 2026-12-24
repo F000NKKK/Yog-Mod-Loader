@@ -136,6 +136,24 @@ Exceptions aren't Yog Script's way: what fails gives a `Result` or `T?`
 go on panics (`list[99]` out of range, `Dequeue` on an empty queue) — a
 panic named as C#'s exception would be (`ArgumentOutOfRange`).
 
+### Native ready tasks
+
+A checked static or readonly instance `async Task<T>` method with primitive input and result types
+(`i32`, `i64`, `f64`, `bool`) can use the native backend when its body is
+provably non-throwing and every awaited value comes from the bundled
+`Task.FromResult` contract. Readonly instance methods can read scalar fields without borrowing them beyond the call. Immutable inferred locals may retain the same
+completed task for repeated awaits. Its result is evaluated eagerly and
+stored by value in the generated `YogTask<T>`; reading it never reruns
+the method, allocates a future, starts a thread or blocks. Native project
+output defines the task representation once.
+
+This is the completed-success path only, not a pending-task scheduler.
+`Task.Run`, `Task.Yield`, delay, cancellation, custom awaiters, task
+identity, faulting arithmetic and callbacks are explicitly rejected by
+this pass. The JVM retains its general async state machine and scheduler.
+The same ready-task fixture is run on a real JVM and on native Rust to
+check completion, repeated reads and integer overflow semantics.
+
 ## On the JVM
 
 - The collections are the runtime's, by hand (`[Intrinsic]`), in

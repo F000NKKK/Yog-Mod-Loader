@@ -1,0 +1,314 @@
+//! Eager native lowering for the provably non-throwing, already-ready Task
+//! subset. Pending work, user callbacks, identity and failure paths must not
+//! silently become synchronous native execution.
+
+use std::{collections::BTreeSet, fmt::Write};
+
+use yog_script_analyze::{
+    Type, Types,
+    ast::{
+        BinOp, Binding, Decl, Expr, ExprKind, Method, MethodBody, Modifier, Stmt, TypeKind, UnOp,
+    },
+};
+use yog_script_ids::{members::FROM_RESULT, system::TASK};
+
+use super::{Result, emit, numeric_type};
+
+/// Shared exactly once per output, not once per authored file. The result is
+/// borrowed so a completed task can be awaited repeatedly without reexecution.
+pub(super) const PRELUDE: &str = r#"
+/// An eager, proven-successful Yog Script task. Pending tasks are not yet lowered.
+#[derive(Clone, Debug)]
+pub struct YogTask<T> { value: T }
+impl<T: Copy> YogTask<T> {
+    fn ready(value: T) -> Self { Self { value } }
+    pub fn result(&self) -> T { self.value }
+    pub fn is_completed(&self) -> bool { true }
+    pub fn is_completed_successfully(&self) -> bool { true }
+    pub fn is_faulted(&self) -> bool { false }
+}
+"#;
+
+pub(super) fn render(
+    declaration: &Decl,
+    method: &Method,
+    types: &Types,
+    scope: &emit::Scope<'_>,
+    visibility: &str,
+) -> Result<String> {
+    validate_signature(declaration, method, types)?;
+    let scalar = result_scalar(method)?;
+    let mut body = ReadyBody {
+        types,
+        scope,
+        locals: BTreeSet::new(),
+        tasks: BTreeSet::new(),
+    };
+    let mut params = body.parameters(method)?;
+    if scope.instance_receiver {
+        params = if params.is_empty() {
+            "&self".into()
+        } else {
+            format!("&self, {params}")
+        };
+    }
+    let method_body = method
+        .body
+        .as_ref()
+        .ok_or("native ready task requires a body")?;
+    let code = body.method_body(method_body, &scalar)?;
+    Ok(format!(
+        "{visibility}fn {}({params}) -> YogTask<{scalar}> {{\n{code}}}\n",
+        emit::ident("ys", &method.name.text)?
+    ))
+}
+
+fn validate_signature(declaration: &Decl, method: &Method, types: &Types) -> Result<()> {
+    if !types.library_tasks()
+        || !(declaration.has(Modifier::Static) || declaration.has(Modifier::Readonly))
+        || !declaration.attributes.is_empty()
+        || declaration.modifiers.iter().any(|m| {
+            !matches!(
+                m,
+                Modifier::Public
+                    | Modifier::Private
+                    | Modifier::Static
+                    | Modifier::Async
+                    | Modifier::Readonly
+            )
+        })
+        || method.explicit.is_some()
+        || !method.generics.is_empty()
+        || !method.constraints.is_empty()
+        || method.requires.is_some()
+    {
+        return Err(
+            "native ready task requires an unshadowed library Task and a static or readonly instance method".into(),
+        );
+    }
+    Ok(())
+}
+
+fn result_scalar(method: &Method) -> Result<String> {
+    let ret = method
+        .ret
+        .as_ref()
+        .ok_or("native ready task requires Task<T>")?;
+    let TypeKind::Path { path, args } = &ret.kind else {
+        return Err("native ready task requires Task<T>".into());
+    };
+    let [item] = args.as_slice() else {
+        return Err("native ready task requires one scalar result".into());
+    };
+    if path.len() != 1 || path[0].text != TASK {
+        return Err("native ready task requires Task<T>".into());
+    }
+    let scalar = emit::decl_type(item)?;
+    if !is_scalar(&scalar) {
+        return Err("native ready task requires one scalar result".into());
+    }
+    Ok(scalar)
+}
+
+fn is_scalar(ty: &str) -> bool {
+    matches!(ty, "i32" | "i64" | "f64" | "bool")
+}
+
+struct ReadyBody<'a> {
+    types: &'a Types,
+    scope: &'a emit::Scope<'a>,
+    locals: BTreeSet<String>,
+    tasks: BTreeSet<String>,
+}
+
+impl ReadyBody<'_> {
+    fn parameters(&mut self, method: &Method) -> Result<String> {
+        method
+            .params
+            .iter()
+            .map(|p| {
+                if p.extension
+                    || p.params
+                    || p.pass.is_some()
+                    || p.lifetime.is_some()
+                    || p.default.is_some()
+                {
+                    return Err("native ready tasks only take ordinary scalar parameters".into());
+                }
+                let ty = emit::decl_type(&p.ty)?;
+                if !is_scalar(&ty) {
+                    return Err("native ready tasks only take ordinary scalar parameters".into());
+                }
+                self.locals.insert(p.name.text.clone());
+                Ok(format!("{}: {ty}", emit::ident("v", &p.name.text)?))
+            })
+            .collect::<Result<Vec<_>>>()
+            .map(|parts| parts.join(", "))
+    }
+
+    fn method_body(&mut self, body: &MethodBody, scalar: &str) -> Result<String> {
+        let mut code = String::new();
+        let value = match body {
+            MethodBody::Expr(value) => value,
+            MethodBody::Block(block) => {
+                let (last, prefix) = block
+                    .stmts
+                    .split_last()
+                    .ok_or("native ready task needs a return")?;
+                for statement in prefix {
+                    self.local(statement, &mut code)?;
+                }
+                let Stmt::Return(Some(value), _) = last else {
+                    return Err("native ready task must end with a scalar return".into());
+                };
+                value
+            }
+        };
+        if numeric_type(self.checked(value)?)? != scalar {
+            return Err("native ready task return must keep the exact checked scalar type".into());
+        }
+        let value = self.scalar(value)?;
+        let _ = writeln!(code, "YogTask::ready({value})");
+        Ok(code)
+    }
+
+    fn local(&mut self, statement: &Stmt, code: &mut String) -> Result<()> {
+        let Stmt::Local {
+            ty: None,
+            binding: Binding::One(name),
+            value: Some(value),
+            mutable: false,
+        } = statement
+        else {
+            return Err("native ready task only supports immutable inferred locals".into());
+        };
+        if self.locals.contains(&name.text) || self.tasks.contains(&name.text) {
+            return Err("native ready task locals must not shadow one another".into());
+        }
+        let rendered = if let Type::Own(task, _) = self.checked(value)? {
+            if task != TASK {
+                return Err("native ready task only supports scalar and Task locals".into());
+            }
+            let rendered = self.construct_ready(value)?;
+            self.tasks.insert(name.text.clone());
+            rendered
+        } else {
+            let rendered = self.scalar(value)?;
+            self.locals.insert(name.text.clone());
+            rendered
+        };
+        let _ = writeln!(code, "let {} = {rendered};", emit::ident("v", &name.text)?);
+        Ok(())
+    }
+
+    fn checked<'a>(&'a self, value: &Expr) -> Result<&'a Type> {
+        if self.types.operator(value).is_some()
+            || self.types.conversion(value).is_some()
+            || self.types.recast(value).is_some()
+        {
+            return Err(
+                "native ready task cannot erase conversions or overloaded operators".into(),
+            );
+        }
+        self.types
+            .of(value)
+            .ok_or("native ready task requires a checked expression".into())
+    }
+
+    fn scalar(&self, value: &Expr) -> Result<String> {
+        numeric_type(self.checked(value)?)?;
+        if self.scope.instance_receiver && self.scope.instance_field(value, self.types).is_some() {
+            return emit::expression(value, self.types, self.scope);
+        }
+        match &value.kind {
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) => {
+                emit::expression(value, self.types, &emit::Scope::default())
+            }
+            ExprKind::Ident(name) if self.locals.contains(name) && self.types.is_local(value) => {
+                emit::ident("v", name)
+            }
+            ExprKind::Unary {
+                op: UnOp::Await,
+                expr,
+            } => self.await_ready(expr),
+            ExprKind::Binary { op, left, right } => self.binary(*op, left, right),
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                expr,
+            } => match self.checked(expr)? {
+                Type::I32 | Type::I64 => Ok(format!("({}).wrapping_neg()", self.scalar(expr)?)),
+                Type::F64 => Ok(format!("(-({}))", self.scalar(expr)?)),
+                _ => Err("unsupported native ready task negation".into()),
+            },
+            ExprKind::Unary {
+                op: UnOp::Not,
+                expr,
+            } if self.checked(expr)? == &Type::Bool => Ok(format!("(!({}))", self.scalar(expr)?)),
+            _ => Err(
+                "native ready task cannot prove this expression completes without failure".into(),
+            ),
+        }
+    }
+
+    fn binary(&self, op: BinOp, left: &Expr, right: &Expr) -> Result<String> {
+        let ty = self.checked(left)?;
+        if self.checked(right)? != ty || matches!(op, BinOp::Div | BinOp::Rem) {
+            return Err(
+                "native ready task rejects mixed types and possibly failing division".into(),
+            );
+        }
+        emit::binary(op, ty, &self.scalar(left)?, &self.scalar(right)?)
+    }
+
+    fn await_ready(&self, task: &Expr) -> Result<String> {
+        let rendered = match &task.kind {
+            ExprKind::Ident(name) if self.tasks.contains(name) && self.types.is_local(task) => {
+                emit::ident("v", name)?
+            }
+            _ => self.construct_ready(task)?,
+        };
+        Ok(format!("({rendered}).result()"))
+    }
+
+    fn construct_ready(&self, value: &Expr) -> Result<String> {
+        let ExprKind::Call { callee, args } = &value.kind else {
+            return Err("native await requires a proven ready Task.FromResult".into());
+        };
+        let ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } = &callee.kind
+        else {
+            return Err("native await requires a proven ready Task.FromResult".into());
+        };
+        let [arg] = args.as_slice() else {
+            return Err("native ready task requires a single scalar argument".into());
+        };
+        let method = self
+            .types
+            .method(value)
+            .ok_or("native ready task requires resolved FromResult")?;
+        if name.text != FROM_RESULT
+            || !matches!(&expr.kind, ExprKind::Ident(owner) if owner == TASK)
+            || self.types.is_local(expr)
+            || method.owner.as_deref() != Some(TASK)
+            || method.owner_arity != 0
+            || method.name != FROM_RESULT
+            || method.extension
+            || method.generics != 1
+            || method.rest_from.is_some()
+            || arg.pass.is_some()
+            || arg.name.is_some()
+        {
+            return Err("native await requires the bundled Task.FromResult".into());
+        }
+        let item = self.checked(&arg.value)?;
+        if method.type_args.as_slice() != std::slice::from_ref(item)
+            || self.checked(value)? != &Type::Own(TASK.to_owned(), vec![item.clone()])
+        {
+            return Err("native ready task requires an exact scalar result".into());
+        }
+        Ok(format!("YogTask::ready({})", self.scalar(&arg.value)?))
+    }
+}

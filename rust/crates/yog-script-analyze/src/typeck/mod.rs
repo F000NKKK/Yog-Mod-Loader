@@ -276,6 +276,17 @@ fn check_with_editor<'d>(
                 .get(name)
                 .is_some_and(|ns| ns == &yog_script_ids::system::COLLECTIONS_GENERIC)
     });
+    let library_tasks = [0, 1].into_iter().all(|arity| {
+        own.get(yog_script_ids::system::TASK, arity)
+            .is_some_and(|ty| ty.library)
+    }) && own
+        .namespaces
+        .get(yog_script_ids::system::TASK)
+        .is_some_and(|ns| {
+            ns.iter()
+                .map(String::as_str)
+                .eq(yog_script_ids::system::THREADING_TASKS)
+        });
     let mut c = Checker {
         report,
         lookup: index.map(ClassIndex::lookup),
@@ -299,6 +310,7 @@ fn check_with_editor<'d>(
         types: {
             let mut types = Types::with_semantics(written_types.is_some());
             types.collections = collections;
+            types.library_tasks = library_tasks;
             types
         },
         written_types,

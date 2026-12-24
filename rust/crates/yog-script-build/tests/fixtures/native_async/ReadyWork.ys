@@ -1,0 +1,22 @@
+using System.Threading.Tasks;
+
+public sealed class ReadyWork {
+    private readonly i64 _value;
+
+    public ReadyWork(i64 value) {
+        _value = value;
+    }
+
+    public readonly async Task<i64> ReadTwice() {
+        let task = Task.FromResult(_value);
+        return await task + await task;
+    }
+
+    public static async Task<i32> Twice(i32 value) => await Task.FromResult(value * 2);
+
+    public static async Task<i64> Repeat(i64 value) {
+        let task = Task.FromResult(value);
+        let first = await task;
+        return first + await task;
+    }
+}

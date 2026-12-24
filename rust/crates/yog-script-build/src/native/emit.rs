@@ -549,7 +549,7 @@ fn call(
     ))
 }
 
-fn binary(op: BinOp, ty: &Type, l: &str, r: &str) -> Result<String> {
+pub(super) fn binary(op: BinOp, ty: &Type, l: &str, r: &str) -> Result<String> {
     numeric_type(ty)?;
     let plain = match op {
         BinOp::Eq => "==",

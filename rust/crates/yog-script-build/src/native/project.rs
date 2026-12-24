@@ -105,6 +105,7 @@ fn global_names(checked: &Checked) -> Vec<(u8, &str)> {
 
 fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, Vec<Diagnostic>> {
     let mut code = String::new();
+    let mut ready_tasks = false;
     let mut providers = BTreeMap::new();
     let mut names = BTreeMap::new();
     let mut problems = Vec::new();
@@ -133,6 +134,7 @@ fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, 
         }
         match source(unit, &records, &public_constants, &classes) {
             Ok(output) => {
+                ready_tasks |= output.ready_tasks;
                 code.push_str(&output.code);
                 code.push('\n');
                 for (address, provider) in output.providers {
@@ -148,7 +150,9 @@ fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, 
         }
     }
     if problems.is_empty() {
-        Ok(RustSource::new(code, providers))
+        let mut output = RustSource::new(code, providers);
+        output.ready_tasks = ready_tasks;
+        Ok(output.finish())
     } else {
         Err(problems)
     }

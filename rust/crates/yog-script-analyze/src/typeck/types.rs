@@ -13,6 +13,7 @@ use crate::ast::Expr;
 #[derive(Debug, Default)]
 pub struct Types {
     pub(crate) collections: crate::CollectionKinds,
+    pub(super) library_tasks: bool,
     types: HashMap<usize, Type>,
     /// Only requested by an editor, never allocated during normal builds.
     semantic: Option<crate::semantic::Marks>,
@@ -126,6 +127,11 @@ pub struct MethodUse {
 type AttributeDetails = (crate::token::Span, String, Option<String>, String);
 
 impl Types {
+    /// True only when both arities of the bundled Task contract are unshadowed.
+    pub fn library_tasks(&self) -> bool {
+        self.library_tasks
+    }
+
     pub(super) fn with_semantics(enabled: bool) -> Self {
         Self {
             semantic: enabled.then(Vec::new),

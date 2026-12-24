@@ -194,10 +194,24 @@ impl<'a> ClassSource<'a> {
             }
         }
         code.push_str("}\n");
-        Ok(RustSource::new(code, BTreeMap::new()))
+        let mut output = RustSource::new(code, BTreeMap::new());
+        output.ready_tasks = body.iter().any(|member| member.has(Modifier::Async));
+        Ok(output)
     }
 
     fn method(&self, declaration: &Decl, method: &Method) -> Result<String> {
+        if declaration.has(Modifier::Async) {
+            let mut scope = self.scope.clone();
+            scope.instance_receiver = !declaration.has(Modifier::Static);
+            scope.readonly_receiver = declaration.has(Modifier::Readonly);
+            return super::ready_task::render(
+                declaration,
+                method,
+                &self.checked.types,
+                &scope,
+                visibility(declaration),
+            );
+        }
         if !declaration.attributes.is_empty()
             || declaration.modifiers.iter().any(|m| {
                 !matches!(
