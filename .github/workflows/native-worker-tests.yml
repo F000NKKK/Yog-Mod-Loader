@@ -6,17 +6,24 @@ on:
       source_sha:
         required: true
         type: string
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact source commit to diagnose on a real Mac (no publication)
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   native:
+    if: github.event_name != 'workflow_dispatch'
     name: Native workers / ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04-arm, windows-latest, macos-latest, macos-15-intel]
+        os: [ubuntu-24.04-arm, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -39,3 +46,31 @@ jobs:
         shell: bash
         working-directory: rust
         run: python3 scripts/check-tool-icons.py --pe-dir target/debug
+
+  mac-diagnostic:
+    # Temporarily opt-in during the hosted Apple runner capacity shortage.
+    # This never runs automatically as part of a cross-compiled release.
+    if: github.event_name == 'workflow_dispatch'
+    name: Manual native Mac diagnosis / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Native Clippy and worker tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd rust
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          cd ..
+          bash scripts/check-native-workers.sh

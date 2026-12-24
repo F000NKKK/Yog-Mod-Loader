@@ -24,7 +24,7 @@ The plan includes the union of their transitive dependents in dependency order, 
 
 The script updates the versions, internal dependency requirements, README command examples, CLI offline API fallback and lockfile,
 then checks the whole workspace, formatting and strict Clippy. It never uploads crates or creates a commit/tag, even without `--no-publish`. The legacy direct `--publish-only` mode is rejected in favor of OIDC. Review and
-commit the changes on `master`, and wait for the required native CI checks
+commit the changes on `master`, and wait for the required CI checks (macOS is temporarily cross-checked on Linux; see [native diagnostics](../docs/native-build.md))
 on that commit. Do not bump versions again when resuming an interrupted publish.
 
 ## Publish the reviewed commit
@@ -56,9 +56,13 @@ After a successful run, verify the expected versions and update downstream
 crates.io dependencies and lockfiles. Do not use the setup-only token that
 was used to register the trusted publishers.
 
+### First publication of a new crate
+
+Trusted Publishing requires an existing crate. Create a short-lived token scoped to the new crate names and `publish-new` plus `trusted-publishing`, and store it only as `CRATES_IO_BOOTSTRAP_TOKEN` in the protected `crates-io` environment. Submit an authorized commit changing only `.github/bootstrap-crates-request.json` with `expected_sha` (the current parent), `packages` (an object mapping names to exact initial versions in dependency order), and `publish: true`. The bootstrap workflow verifies package artifacts, publishes only first versions, and attaches `publish-crates.yml` as their trusted publisher. Revoke the scoped token and remove its secret afterwards. Resume only the same versions if interrupted.
+
 ## Publish loader binaries without a permanent token
 
-Prepare the release version in `version.properties` and its release notes. The existing **Release** workflow builds the 11 loader/Minecraft JARs and runtime symbols on the source commit; wait for its success and Rust quality/Debugger CI. If needed, publish the reviewed crate changes first. Then an authorized commit changing only `binary-release-request.json` can publish the already-built assets, creating the version tag at the exact reviewed source commit. `expected_sha` is the current parent; it may differ from `source_sha` only by a successful crate-release-request commit. `run_id` must be the successful Release workflow's run for `source_sha` (illustrative value below). Existing direct tag releases still work.
+Prepare the release version in `version.properties` and its release notes. The existing **Release** workflow builds the 11 loader/Minecraft JARs and runtime symbols on the source commit; wait for its success and Rust quality/Debugger CI. If needed, publish the reviewed crate changes first. Then an authorized commit changing only `binary-release-request.json` can publish the already-built assets, creating the version tag at the exact reviewed source commit. `expected_sha` is the current parent; it may differ from `source_sha` only by a linear chain of successful crate or bootstrap release-request commits. `run_id` must be the successful Release workflow's run for `source_sha` (illustrative value below). Existing direct tag releases still work.
 
 ```json
 {

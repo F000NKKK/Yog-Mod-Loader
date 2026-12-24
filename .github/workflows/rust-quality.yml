@@ -75,19 +75,19 @@ jobs:
           cargo +"$channel" fmt --all -- --check
 
   clippy:
-    # Each lane compiles the full workspace with the real target cfg, even
-    # for Windows/macOS. No foreign executable is run on Linux.
+    # The macOS lanes are cross checks during the hosted-runner shortage.
+    # Windows uses an available native runner; no foreign executable is run.
     name: Clippy / ${{ matrix.target }}
     strategy:
       fail-fast: false
       matrix:
-        target:
-          - x86_64-unknown-linux-gnu
-          - aarch64-unknown-linux-gnu
-          - x86_64-pc-windows-gnu
-          - x86_64-apple-darwin
-          - aarch64-apple-darwin
-    runs-on: ubuntu-24.04
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04, driver: native }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04, driver: zig }
+          - { target: x86_64-pc-windows-gnu, os: windows-latest, driver: native }
+          - { target: x86_64-apple-darwin, os: ubuntu-24.04, driver: zig }
+          - { target: aarch64-apple-darwin, os: ubuntu-24.04, driver: zig }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
       TARGET: ${{ matrix.target }}
@@ -99,6 +99,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Windows host toolchain (GNU)
+        if: runner.os == 'Windows'
+        run: rustup set default-host x86_64-pc-windows-gnu
       - name: Exact Rust toolchain and target
         run: |
           set -euo pipefail
@@ -108,7 +111,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component clippy
           rustup target add "$TARGET" --toolchain "$channel"
       - name: Zig target toolchain
-        if: matrix.target != 'x86_64-unknown-linux-gnu'
+        if: matrix.driver == 'zig'
         run: |
           set -euo pipefail
           archive="zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
@@ -135,7 +138,7 @@ jobs:
       - name: Clippy all crates, targets and features (warnings are errors)
         run: |
           set -euo pipefail
-          if [[ "$TARGET" == x86_64-unknown-linux-gnu ]]; then
+          if [[ "${{ matrix.driver }}" == native ]]; then
             cargo +"$YOG_RUST_CHANNEL" clippy --locked --workspace --all-targets --all-features --target "$TARGET" -- -D warnings
           else
             RUSTUP_TOOLCHAIN="$YOG_RUST_CHANNEL" cargo-zigbuild clippy --locked --workspace --all-targets --all-features --target "$TARGET" -- -D warnings
@@ -145,7 +148,7 @@ jobs:
         timeout-minutes: 15
         run: |
           set -euo pipefail
-          RUSTUP_TOOLCHAIN="$YOG_RUST_CHANNEL" cargo-zigbuild zigbuild --locked --target "$TARGET" -p yog-cli -p yog-script-generator -p yog-script-compiler -p yog-script-analyzer --bins
+          cargo +"$YOG_RUST_CHANNEL" build --locked --target "$TARGET" -p yog-cli -p yog-script-generator -p yog-script-compiler -p yog-script-analyzer --bins
           python3 scripts/check-tool-icons.py --pe-dir "target/$TARGET/debug"
 
   native-linux:

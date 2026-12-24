@@ -15,6 +15,9 @@ on:
       - ".github/workflows/release.yml"
       - "scripts/verify-binary-release-request.py"
       - "scripts/test-binary-release-request.py"
+      - ".github/workflows/native-worker-tests.yml"
+      - "docs/native-build*.md"
+      - "rust/PUBLISHING*.md"
   workflow_dispatch:
 
 # Each version tag is independent. User-triggered release runs are not cancelled.

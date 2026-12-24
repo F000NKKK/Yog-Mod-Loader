@@ -30,6 +30,8 @@ code, so we can agree on the approach first.
    ./build.sh               # the loader jars (JDK 17 and 21 are picked per Minecraft version)
    ```
 
+   See [Native build and cross-build diagnostics](docs/native-build.md) for a manual macOS build, SDK installation and safe JAR repair.
+
 4. Open a pull request that explains what changed and why.
 
 Rust code lives in rust/crates, the Java hosts in fabric, neoforge, forge and java-common. Keep the hosts thin: anything a mod can use belongs in the Rust API, and nothing mod-specific goes into the loader.
