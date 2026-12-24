@@ -4,7 +4,12 @@ use crate::{
     components::{Installed, id},
 };
 use serde::Deserialize;
-use std::{collections::BTreeMap, fmt, path::PathBuf, str::FromStr};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    path::{Path, PathBuf},
+    str::FromStr,
+};
 
 /// An exact SDK release identity, safe as a directory name.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -74,6 +79,32 @@ impl Home {
             .join("sdk.toml")
     }
 
+    /// Receipts can use an equivalent native path (for example a Windows
+    /// extended path, or a relocated home). Verify physical identity while
+    /// keeping the immutable archive and its manifest inside the home.
+    fn verified_sdk_manifest(&self, manifest: &Path, receipt: &Path) -> Option<PathBuf> {
+        let home = self.root().canonicalize().ok()?;
+        let components = self
+            .root()
+            .join(crate::COMPONENTS_DIR)
+            .canonicalize()
+            .ok()?;
+        let family = manifest.parent()?.parent()?.canonicalize().ok()?;
+        let archive = manifest.parent()?.canonicalize().ok()?;
+        let file = manifest.canonicalize().ok()?;
+        if components.parent() != Some(home.as_path())
+            || family.parent() != Some(components.as_path())
+            || archive.parent() != Some(family.as_path())
+            || archive.file_name() != manifest.parent()?.file_name()
+            || receipt.canonicalize().ok()? != archive
+            || file.parent() != Some(archive.as_path())
+            || !file.is_file()
+        {
+            return None;
+        }
+        Some(file)
+    }
+
     /// Does not select a newer SDK or component when an exact receipt is absent.
     pub fn toolchain_sdk(&self, version: &SdkVersion) -> Result<SdkSelection, String> {
         let path = self.toolchain_sdk_file(version);
@@ -86,15 +117,14 @@ impl Home {
         let receipt = receipts.next().ok_or_else(|| {
             format!("SDK {version} unavailable; install/select it in Yog Installer")
         })?;
-        if receipts.next().is_some()
-            || !receipt.path.is_absolute()
-            || Some(receipt.path.as_path()) != path.parent()
-            || !receipt.path.is_dir()
-        {
-            return Err(format!(
-                "SDK {version}: invalid or ambiguous SDK archive receipt; repair the SDK"
-            ));
+        let invalid_receipt =
+            || format!("SDK {version}: invalid or ambiguous SDK archive receipt; repair the SDK");
+        if receipts.next().is_some() || !receipt.path.is_absolute() {
+            return Err(invalid_receipt());
         }
+        let path = self
+            .verified_sdk_manifest(&path, &receipt.path)
+            .ok_or_else(invalid_receipt)?;
         let source = std::fs::read_to_string(&path).map_err(|e| {
             format!(
                 "SDK {version} unavailable ({}: {e}); install it with Yog Installer",
