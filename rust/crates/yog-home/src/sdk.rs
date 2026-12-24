@@ -55,6 +55,11 @@ impl SdkSelection {
         self.protocol
     }
 
+    /// All exact resolved component receipts for this SDK.
+    pub fn components(&self) -> &BTreeMap<String, Installed> {
+        &self.components
+    }
+
     pub fn component(&self, id: &str) -> Result<&Installed, String> {
         self.components
             .get(id)

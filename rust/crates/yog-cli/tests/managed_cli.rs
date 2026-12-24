@@ -118,7 +118,7 @@ impl Profile {
 
 impl Drop for Profile {
     fn drop(&mut self) {
-        if let Err(error) = self.execute(self.command(&self.root, &["services", "stop"])) {
+        if let Err(error) = self.execute(self.command(&self.root, &["services", "stop-all"])) {
             eprintln!("managed CLI cleanup: {error}");
         }
         let _ = fs::remove_dir_all(&self.root);
@@ -259,4 +259,111 @@ fn cold_start_returns_caller_output_while_supervisor_stays_alive() {
     let status = profile.status();
     assert_eq!(service(&status, "yog-script-generator")["event"], "ready");
     ok(profile.run(&profile.root, &["services", "stop"]));
+}
+
+#[test]
+fn stop_all_reaps_two_sdk_supervisors_using_shared_worker_receipts() {
+    use yog_home::{
+        Home,
+        components::{Components, Installed, id},
+    };
+    let profile = Profile::new();
+    let home = Home::at(profile.root.join("home"));
+    let mut inventory = Components::default();
+    let executable = |name| {
+        profile
+            .root
+            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+    };
+    fs::copy(
+        support::worker("yog-script-analyzer"),
+        executable("yog-script-analyzer"),
+    )
+    .unwrap();
+    let rustc = Command::new("rustup")
+        .args([
+            "which",
+            "--toolchain",
+            env!("CARGO_PKG_RUST_VERSION"),
+            "rustc",
+        ])
+        .output()
+        .unwrap();
+    assert!(rustc.status.success(), "{rustc:?}");
+    let rustc = PathBuf::from(String::from_utf8_lossy(&rustc.stdout).trim());
+    let mut components = String::new();
+    for (component, version, path) in [
+        ("yog.cli", env!("CARGO_PKG_VERSION"), profile.cli.clone()),
+        (
+            "yog.script.generator",
+            "0.1.0",
+            executable("yog-script-generator"),
+        ),
+        (
+            "yog.script.compiler",
+            "0.1.0",
+            executable("yog-script-compiler"),
+        ),
+        (
+            "yog.script.analyzer",
+            "0.1.2",
+            executable("yog-script-analyzer"),
+        ),
+        (id::RUST_TOOLCHAIN, env!("CARGO_PKG_RUST_VERSION"), rustc),
+    ] {
+        inventory.put(Installed {
+            id: component.into(),
+            version: version.into(),
+            path: path.canonicalize().unwrap(),
+        });
+        components.push_str(&format!("'{component}' = '{version}'\n"));
+    }
+    let mut projects = Vec::new();
+    for version in ["1.0.0", "2.0.0"] {
+        let file = home.toolchain_sdk_file(&version.parse().unwrap());
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(
+            &file,
+            format!("schema = 1\nversion = '{version}'\nprotocol = 1\n[components]\n{components}"),
+        )
+        .unwrap();
+        inventory.put(Installed {
+            id: id::TOOLCHAIN_SDK.into(),
+            version: version.into(),
+            path: file.parent().unwrap().into(),
+        });
+        let project = profile.root.join(format!("project-{version}"));
+        fs::create_dir(&project).unwrap();
+        fs::write(
+            project.join("yog.toml"),
+            format!("[mod]\nid='fixture'\n[sdk]\nversion='{version}'\n"),
+        )
+        .unwrap();
+        fs::write(
+            project.join("CellState.ys"),
+            include_str!("fixtures/CellState.ys"),
+        )
+        .unwrap();
+        projects.push(project);
+    }
+    inventory.write(&home.components_file()).unwrap();
+    for project in &projects {
+        let generated = ok(profile.run(project, &["generate", "script", "CellState.ys"]));
+        assert!(String::from_utf8_lossy(&generated).contains("pub struct YsCellState"));
+        let status: Value =
+            serde_json::from_slice(&ok(profile.run(project, &["services", "status", "--json"])))
+                .unwrap();
+        assert_eq!(service(&status, "yog-script-generator")["event"], "ready");
+    }
+    // A project-neutral lifecycle command stops both exact SDK profiles
+    // without requiring their project manifests or deleting installations.
+    ok(profile.run(&profile.root, &["services", "stop-all"]));
+    for project in &projects {
+        let status: Value =
+            serde_json::from_slice(&ok(profile.run(project, &["services", "status", "--json"])))
+                .unwrap();
+        assert_eq!(status["services"], serde_json::json!([]));
+    }
+    assert!(executable("yog-script-generator").is_file());
+    assert!(executable("yog-script-analyzer").is_file());
 }

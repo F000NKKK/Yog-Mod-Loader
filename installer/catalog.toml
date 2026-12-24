@@ -83,6 +83,7 @@ description = "yog build, yog run, yog serve — builds a mod into a .yog and ru
 group = "build"
 requires = ["rust.toolchain"]
 minimum_version = "0.59.0"
+lifecycle = { versions = ">=0.63.0, <0.64.0", executable = "yog", stop = ["services", "stop-all"], start = ["services", "start"], health = ["services", "status", "--json", "--require-ready"], watches = ["yog.script.generator", "yog.script.compiler", "yog.script.analyzer", "yog.sdk.toolchain"], start_requires = ["yog.script.generator", "yog.script.compiler", "yog.script.analyzer"] }
 source = { kind = "crate", name = "yog-cli", executable = { name = "yog", version_prefix = "yog " } }
 
 [[component]]

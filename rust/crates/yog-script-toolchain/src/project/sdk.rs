@@ -60,6 +60,22 @@ pub(crate) fn current() -> Result<Option<SdkSelection>, String> {
     Ok(Some(sdk))
 }
 
+/// Read-only project selection for editors. The launcher can report an older
+/// SDK without starting it or interpreting that SDK's worker protocol.
+pub(crate) fn describe() -> Result<serde_json::Value, String> {
+    let Some(sdk) = selected()? else {
+        return Ok(serde_json::Value::Null);
+    };
+    let components: std::collections::BTreeMap<_, _> = sdk
+        .components()
+        .iter()
+        .map(|(id, receipt)| (id, &receipt.version))
+        .collect();
+    Ok(
+        serde_json::json!({ "version": sdk.version().to_string(), "protocol": sdk.protocol(), "components": components }),
+    )
+}
+
 pub(crate) fn require(role: Role, build: &str) -> Result<(), String> {
     if let Some(sdk) = current()? {
         let expected = sdk.component(component(role))?;

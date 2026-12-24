@@ -28,6 +28,50 @@ impl RuntimeProfile {
         Ok(profile)
     }
 
+    /// Existing default and SDK worker profiles owned by the current product
+    /// and exact coordinator version. No project manifest is needed to stop
+    /// a supervisor whose SDK or tools are being repaired.
+    pub(super) fn all_current() -> Result<Vec<Self>, String> {
+        let home = yog_home::Home::locate()?;
+        let product =
+            std::env::var(yog_home::profile::PRODUCT_ENV).unwrap_or_else(|_| "standalone".into());
+        Self::all_at(home.root(), &product, env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())
+    }
+
+    fn all_at(home: &Path, product: &str, version: &str) -> io::Result<Vec<Self>> {
+        if !valid_segment(product) || !valid_segment(version) {
+            return Err(io::Error::other("invalid worker product or version"));
+        }
+        let workers = home.join("workers");
+        let parent = workers.join(product);
+        for dir in [&workers, &parent] {
+            match fs::symlink_metadata(dir) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Ok(_) => return Err(io::Error::other("worker profile parent is not a directory")),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+                Err(error) => return Err(error),
+            }
+        }
+        let suffix = format!("-cli-{version}");
+        let mut profiles = Vec::new();
+        for entry in fs::read_dir(parent)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let selected = name == version
+                || name
+                    .strip_prefix("sdk-")
+                    .and_then(|name| name.strip_suffix(&suffix))
+                    .is_some_and(|sdk| sdk.parse::<yog_home::sdk::SdkVersion>().is_ok());
+            if selected {
+                profiles.push(Self::at(home, product, name)?);
+            }
+        }
+        Ok(profiles)
+    }
+
     fn at(home: &Path, product: &str, version: &str) -> io::Result<Self> {
         if !valid_segment(product) || !valid_segment(version) {
             return Err(io::Error::other("invalid worker product or version"));
@@ -300,6 +344,56 @@ mod tests {
         drop(updating);
         assert!(next.maintenance().is_ok());
         assert!(RuntimeProfile::at(&home, "../other", "1.0").is_err());
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn maintenance_enumerates_only_current_product_and_cli_sdk_profiles() {
+        let home = std::env::temp_dir().join(format!(
+            "yog-profile-scan-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        assert!(
+            RuntimeProfile::all_at(&home, "stable", "0.63.0")
+                .unwrap()
+                .is_empty()
+        );
+        for (product, version) in [
+            ("stable", "0.63.0"),
+            ("stable", "sdk-1.0.0-cli-0.63.0"),
+            ("stable", "sdk-2.0.0-beta.1-cli-0.63.0"),
+            ("stable", "sdk-1.0.0-cli-0.64.0"),
+            ("stable", "0.64.0"),
+            ("nightly", "sdk-1.0.0-cli-0.63.0"),
+        ] {
+            RuntimeProfile::at(&home, product, version).unwrap();
+        }
+        let mut found: Vec<_> = RuntimeProfile::all_at(&home, "stable", "0.63.0")
+            .unwrap()
+            .into_iter()
+            .map(|profile| {
+                profile
+                    .dir
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                "0.63.0",
+                "sdk-1.0.0-cli-0.63.0",
+                "sdk-2.0.0-beta.1-cli-0.63.0"
+            ]
+        );
+        assert!(RuntimeProfile::all_at(&home, "../nightly", "0.63.0").is_err());
         fs::remove_dir_all(home).unwrap();
     }
 

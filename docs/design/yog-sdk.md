@@ -74,3 +74,11 @@ installed CLI executable and probes its reported version before delegating the
 original arguments. On Unix this replaces the launcher process; on Windows
 the selected CLI inherits the caller standard streams. A missing or falsely
 labelled executable rejects the operation instead of falling back.
+
+The read-only launcher command `yog tools sdk --json` returns the exact SDK
+identity, worker protocol and selected component versions (or `null` for
+projects without SDK selection). It never creates build outputs or starts a
+worker. The installer lifecycle uses `yog services stop-all` to stop the
+current product and exact CLI version's default and every SDK-specific
+supervisor before changing shared files. The maintenance lease prevents
+concurrent starts; SDK supervisors restart lazily on the next project request.

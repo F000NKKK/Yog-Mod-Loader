@@ -61,6 +61,10 @@ fn explicit_sdk_missing_or_incompatible_fails_before_project_mutation() {
     // Identity and help still work with an uninstalled project SDK.
     assert!(fixture.run(cli, &["--version"]).status.success());
     assert!(fixture.run(generator, &["--version"]).status.success());
+    let missing = fixture.run(cli, &["tools", "sdk", "--json"]);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("SDK 1.0.0 unavailable"));
+    assert!(fixture.run(cli, &["services", "stop-all"]).status.success());
 
     let home = Home::at(fixture.0.join("home"));
     let file = home.toolchain_sdk_file(&"1.0.0".parse().unwrap());
@@ -93,6 +97,13 @@ fn explicit_sdk_missing_or_incompatible_fails_before_project_mutation() {
     }
     inventory.write(&home.components_file()).unwrap();
     fs::write(file, manifest).unwrap();
+    let report = fixture.run(cli, &["tools", "sdk", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    let report: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+    assert_eq!(report["version"], "1.0.0");
+    assert_eq!(report["protocol"], 1);
+    assert_eq!(report["components"]["yog.cli"], "9.0.0");
+    assert!(!fixture.0.join("obj").exists());
     for (exe, args, expected) in [
         (cli, &["generate", "workspace"][..], "yog.cli 9.0.0"),
         (generator, &["workspace"][..], "yog.script.generator 9.0.0"),
@@ -221,4 +232,17 @@ fn actual_selected_cli_installation_runs_project_command() {
     let result = fixture.run(cli, &["tools", "schema", "yog.toml"]);
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("invalid or ambiguous receipt"));
+}
+
+#[test]
+fn standalone_sdk_query_is_null_and_maintenance_is_idempotent() {
+    let fixture = Fixture::new();
+    let cli = env!("CARGO_BIN_EXE_yog");
+    let report = fixture.run(cli, &["tools", "sdk", "--json"]);
+    assert!(report.status.success());
+    assert_eq!(String::from_utf8_lossy(&report.stdout).trim(), "null");
+    for _ in 0..2 {
+        assert!(fixture.run(cli, &["services", "stop-all"]).status.success());
+    }
+    assert!(!fixture.0.join("home").exists());
 }

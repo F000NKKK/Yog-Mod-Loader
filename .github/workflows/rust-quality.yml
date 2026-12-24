@@ -76,7 +76,7 @@ jobs:
         timeout-minutes: 12
         run: |
           channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' ../rust-toolchain.toml)"
-          cargo +"$channel" build --locked -p yog-cli -p yog-script-generator -p yog-script-compiler --bins
+          cargo +"$channel" build --locked -p yog-cli -p yog-script-generator -p yog-script-compiler -p yog-script-analyzer --bins
           cargo +"$channel" test --locked -p yog-cli --test managed_cli -- --nocapture
       - name: Standalone native generation and compilation
         if: always() && !cancelled()

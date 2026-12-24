@@ -247,9 +247,35 @@ pub(crate) async fn status() -> Result<Value, String> {
 /// Intentional stop; the supervisor disables restart before stopping workers.
 pub(crate) async fn stop() -> Result<(), String> {
     let profile = RuntimeProfile::locate()?;
+    stop_profile(&profile).await
+}
+
+/// Installer calls this while holding the same product maintenance lease,
+/// so no new SDK supervisor can start during the scan or replacement.
+pub(crate) async fn stop_all() -> Result<(), String> {
+    let mut tasks = tokio::task::JoinSet::new();
+    for profile in RuntimeProfile::all_current()? {
+        tasks.spawn(async move { stop_profile(&profile).await });
+    }
+    let mut errors = Vec::new();
+    while let Some(result) = tasks.join_next().await {
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => errors.push(error),
+            Err(error) => errors.push(error.to_string()),
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+async fn stop_profile(profile: &RuntimeProfile) -> Result<(), String> {
     tokio::time::timeout(Duration::from_secs(12), async {
         loop {
-            match ask(&profile, "stop").await {
+            match ask(profile, "stop").await {
                 Ok(reply) if reply["event"] == "stopping" => return Ok(()),
                 Ok(reply) => return Err(format!("invalid stop response: {reply}")),
                 Err(e) if unavailable(&e) => {

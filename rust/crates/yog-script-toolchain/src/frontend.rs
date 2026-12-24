@@ -49,6 +49,7 @@ const GROUPS: &[GroupSpec] = &[
         &[
             ("setup", &["setup"]),
             ("doctor", &["doctor"]),
+            ("sdk", &["sdk"]),
             ("schema", &["schema"]),
             ("data", &["data"]),
             ("import", &["import"]),
@@ -289,6 +290,23 @@ async fn run(role: Role, build: &'static str, mut args: Vec<String>) -> Result<i
         let _project = lock_project(role, build)?;
         return local(legacy).await;
     }
+    if args.get(1).is_some_and(|s| s == "tools")
+        && args.get(2).is_some_and(|s| s == "sdk")
+        && args.get(3).is_some_and(|s| s == "--json")
+        && args.len() == 4
+    {
+        println!("{}", crate::project::sdk::describe()?);
+        return Ok(0);
+    }
+    // A maintenance stop is tied to this executable and product, never to a
+    // potentially missing or changed project SDK.
+    if args.get(1).is_some_and(|s| s == "services")
+        && args.get(2).is_some_and(|s| s == "stop-all")
+        && args.len() == 3
+    {
+        crate::service::control::stop_all().await?;
+        return Ok(0);
+    }
     if !is_help(args.get(1))
         && !args
             .iter()
@@ -351,7 +369,7 @@ async fn run(role: Role, build: &'static str, mut args: Vec<String>) -> Result<i
             }
             None | Some("--help" | "-h" | "help") => {
                 println!(
-                    "Usage: yog services <start|status|stop|lsp|supervise>\nManage this product/version’s background services. status --json prints health; lsp opens a standard stdio language-server session."
+                    "Usage: yog services <start|status|stop|stop-all|lsp|supervise>\nManage this product/version’s background services. status --json prints health; lsp opens a standard stdio language-server session."
                 );
                 return Ok(0);
             }
