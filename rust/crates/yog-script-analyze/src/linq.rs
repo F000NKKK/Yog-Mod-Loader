@@ -25,6 +25,7 @@ pub enum PrimitiveLinqOperation<'a> {
     Count,
     LongCount,
     Any,
+    ToArray,
     SequenceEqual(&'a Expr, SequenceStorage),
 }
 
@@ -62,6 +63,11 @@ impl Types {
             ("Count", [], Type::I32) => PrimitiveLinqOperation::Count,
             ("LongCount", [], Type::I64) => PrimitiveLinqOperation::LongCount,
             ("Any", [], Type::Bool) => PrimitiveLinqOperation::Any,
+            ("ToArray", [], Type::Array(_, 1))
+                if self.of(call) == Some(&Type::Array(Box::new(element.clone()), 1)) =>
+            {
+                PrimitiveLinqOperation::ToArray
+            }
             ("SequenceEqual", [other], Type::Bool)
                 if other.name.is_none() && matches!(other.pass, None | Some(Pass::In)) =>
             {

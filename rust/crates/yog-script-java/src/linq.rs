@@ -26,6 +26,7 @@ impl Gen<'_> {
             PrimitiveLinqOperation::Count => format!("({source}).length"),
             PrimitiveLinqOperation::LongCount => format!("((long) ({source}).length)"),
             PrimitiveLinqOperation::Any => format!("(({source}).length != 0)"),
+            PrimitiveLinqOperation::ToArray => format!("({source}).clone()"),
             PrimitiveLinqOperation::SequenceEqual(other, SequenceStorage::Array) => {
                 let right = self.raw_linq_array(other);
                 // The old array view rejects null. Arrays.equals alone would accept it.

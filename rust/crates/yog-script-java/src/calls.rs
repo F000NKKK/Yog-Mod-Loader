@@ -209,6 +209,9 @@ impl Gen<'_> {
     }
 
     pub(crate) fn call(&mut self, e: &Expr, callee: &Expr, args: &[Arg]) -> String {
+        if let Some(optimized) = self.array_linq(e, callee, args) {
+            return optimized;
+        }
         let called = self.called(e, callee, args);
         let called = self.typed_array(e, called);
         let called = self.reified_result(e, called);
@@ -236,9 +239,6 @@ impl Gen<'_> {
         } = &callee.kind
         {
             return self.safe_call(e, expr, &name.text, args);
-        }
-        if let Some(optimized) = self.array_linq(e, callee, args) {
-            return optimized;
         }
         let a = self.call_args(e, args);
         match &callee.kind {

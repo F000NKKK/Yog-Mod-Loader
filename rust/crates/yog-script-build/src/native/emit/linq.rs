@@ -16,6 +16,7 @@ pub(super) fn emit(plan: PrimitiveLinq<'_>) -> Result<String> {
             "i32::try_from(({source}).len()).expect(\"LINQ count exceeds i32\")"
         )),
         PrimitiveLinqOperation::Any => Ok(format!("!({source}).is_empty()")),
+        PrimitiveLinqOperation::ToArray => Ok(format!("({source}).to_vec()")),
         PrimitiveLinqOperation::SequenceEqual(other, _)
             if matches!(plan.element, Type::I32 | Type::Bool) =>
         {
@@ -41,4 +42,14 @@ fn local(value: &Expr) -> Result<String> {
         return Err("native LINQ plan needs a local array".into());
     };
     ident("v", name)
+}
+
+/// This terminal always creates a detached copy, even when the input is borrowed.
+pub(super) fn detached_array(value: &Expr, types: &yog_script_analyze::Types) -> bool {
+    let ExprKind::Call { callee, args } = &value.kind else {
+        return false;
+    };
+    types
+        .primitive_linq(value, callee, args)
+        .is_some_and(|plan| matches!(plan.operation, PrimitiveLinqOperation::ToArray))
 }

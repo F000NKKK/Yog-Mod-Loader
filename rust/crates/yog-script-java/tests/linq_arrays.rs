@@ -9,12 +9,14 @@ public static class Queries {
     public static i32 Count(in i32[] values) => values.Count();
     public static i64 LongCount(in i32[] values) => values.LongCount();
     public static bool Any(in i32[] values) => values.Any();
+    public static i32[] Copy(in i32[] values) => values.ToArray();
     public static i32 Filter(in i32[] values) => values.Count(x => x > 2);
 }
 "#;
     let java = support::java(source).unwrap();
     assert!(java.contains("java.util.Arrays.equals(java.util.Objects.requireNonNull(left), java.util.Objects.requireNonNull(right))"), "{java}");
     assert!(java.contains("(values).length"), "{java}");
+    assert!(java.contains("return (values).clone();"), "{java}");
     assert!(java.contains("Enumerable.Count"), "{java}");
 }
 

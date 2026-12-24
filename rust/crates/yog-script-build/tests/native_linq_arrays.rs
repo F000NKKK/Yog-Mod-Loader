@@ -9,6 +9,7 @@ public sealed class Queries {
     public static bool EqualFloating(in f64[] left, in f64[] right) => left.SequenceEqual(in right);
     public static i32 Count(in i32[] values) => values.Count();
     public static bool Any(in i32[] values) => values.Any();
+    public static i32[] Copy(in i32[] values) => values.ToArray();
 }
 "#;
 
@@ -33,6 +34,9 @@ fn main() {{
         cases.extend([values, changed]);
     }}
     for left in &cases {{
+        let mut copy = YsQueries::ys_Copy(left);
+        assert_eq!(&copy, left);
+        if !copy.is_empty() {{ copy[0] ^= 1; assert_ne!(&copy, left); }}
         assert_eq!(YsQueries::ys_Count(left), left.len() as i32);
         assert_eq!(YsQueries::ys_Any(left), !left.is_empty());
         for right in &cases {{ assert_eq!(YsQueries::ys_Equal(left, right), left == right); }}

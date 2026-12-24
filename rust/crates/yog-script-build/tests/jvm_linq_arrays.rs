@@ -13,6 +13,7 @@ public static class Queries {
     public static i32 Count(in i32[] values) => values.Count();
     public static i64 LongCount(in i32[] values) => values.LongCount();
     public static bool Any(in i32[] values) => values.Any();
+    public static i32[] Copy(in i32[] values) => values.ToArray();
     public static i32 Filter(in i32[] values) => values.Count(x => x > 2);
 }
 "#;
@@ -31,6 +32,9 @@ public static class Queries {
             for (int[] y : new int[][] {one, b, c, empty}) {
                 ok &= t.QueriesScript.Queries.Equal(x, y) == t.QueriesScript.Queries.GenericEqual(dev.yog.script.host.Array.AsList(x), dev.yog.script.host.Array.AsList(y));
             }
+            int[] copy = t.QueriesScript.Queries.Copy(x);
+            ok &= copy != x && java.util.Arrays.equals(copy, x);
+            if (copy.length > 0) { copy[0] ^= 1; ok &= copy[0] != x[0]; }
             ok &= t.QueriesScript.Queries.Count(x) == x.length;
             ok &= t.QueriesScript.Queries.LongCount(x) == x.length;
             ok &= t.QueriesScript.Queries.Any(x) == (x.length != 0);
