@@ -51,6 +51,55 @@ raise a diagnostic panic during composition. Successful cached activation uses
 the existing thread-safe `Once<T>`; a factory which panics has not populated
 its slot. Failed registrations are not silently replaced.
 
+### Feature modules
+
+Group registrations into an Autofac-style `Module` or implement `IModule`
+directly. A readonly module may carry configuration; it only receives a
+temporary composition builder by mutable reference.
+
+```ys
+using System.DependencyInjection;
+
+public readonly sealed class ClockModule : Module {
+    public override readonly void Load(ref ContainerBuilder builder) {
+        builder.Register<IClock>(Lifetime.Singleton,
+            () => new Shared<IClock>(new FixedClock()));
+    }
+}
+```
+
+At the composition root, call `builder.RegisterModule(new ClockModule())`.
+Other modules can register the ViewModel which depends on IClock, in either
+order. A module can register nested modules, synchronous or async factories,
+and typed cleanup callbacks for its own cached registrations. Each load
+stages descriptors separately. If loading fails, or any of its keys would
+collide with the parent, no descriptors merge. External effects from a
+user-authored Load are not a transaction. Builder composition is exclusive,
+not a concurrent service-activation API. Dependencies across all modules
+are validated in Build; no module object is walked during resolving or
+releasing services.
+
+Rust's `yog-di::Module` trait is the same composition contract, with
+`ContainerBuilder::register_module(&module)`. The first loaded module can
+transfer its entire descriptor storage directly into an empty builder.
+The resulting graph, lifetimes, activation and disposal routes are
+unchanged. This is native Rust host support and actual authored JVM
+support, not yet native lowering of arbitrary Yog Script DI objects.
+
+Cross-module tests compose nested modules in reverse dependency order,
+share a pending asynchronous singleton across scopes, verify reverse
+cleanup, reject duplicate/failed/nested merges without partial entries,
+and detect a cycle crossing two modules. The JVM fixture also uses a
+direct IModule implementation.
+
+Local AMD EPYC 9V45/Rust 1.100 release benchmark (CPU 3, 32 services,
+4096 build/drop operations and 1,048,576 cached resolutions, median of
+nine). The initial module merge took 8.078 µs/build vs 7.167 direct.
+Transferring the first module's descriptor storage reduced it to 7.244 µs
+vs 7.186 direct. Repeated ABBA measurements: initial merge 8.438 / 8.463
+µs, transfer 7.650 / 7.304 µs; cached resolutions 49–55 ns across both
+forms. This is composition/cache timing, not an overall mod speedup.
+
 ### Asynchronous activation
 
 Register suspending factories with `RegisterAsync<T>` (or the typed dependency

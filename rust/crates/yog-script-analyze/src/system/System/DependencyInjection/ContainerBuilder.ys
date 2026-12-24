@@ -44,6 +44,21 @@ public sealed class ContainerBuilder {
         _registrations.Add(registration.Service, registration);
     }
 
+    /// Load into an isolated composition root: either every descriptor merges,
+    /// or none does. Cross-module dependencies are validated together in Build.
+    public void RegisterModule(IModule module) {
+        let mut staging = new ContainerBuilder();
+        module.Load(ref staging);
+        foreach (let entry in staging._registrations) {
+            if (_registrations.ContainsKey(entry.Key)) {
+                panic!("duplicate service " + entry.Key.Name);
+            }
+        }
+        foreach (let entry in staging._registrations) {
+            _registrations.Add(entry.Key, entry.Value);
+        }
+    }
+
     public Container Build() {
         let mut registrations = new Dictionary<Type, Registration>();
         foreach (let entry in _registrations) {

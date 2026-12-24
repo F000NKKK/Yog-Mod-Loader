@@ -1,0 +1,9 @@
+using System.DependencyInjection;
+using System.Threading.Tasks;
+
+public readonly sealed class FeatureModule(TaskCompletionSource<Shared<ModuleService>> gate, Action<string> note) : Module {
+    public override readonly void Load(ref ContainerBuilder builder) {
+        builder.RegisterModule(new ConsumerModule(note));
+        builder.RegisterModule(new ResourceModule(gate, note));
+    }
+}

@@ -1,0 +1,6 @@
+namespace System.DependencyInjection;
+
+/// A typed registration module. Its staging builder is not a service resolver.
+public readonly interface IModule {
+    readonly void Load(ref ContainerBuilder builder);
+}

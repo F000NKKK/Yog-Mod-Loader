@@ -1,0 +1,8 @@
+using System.DependencyInjection;
+
+public readonly sealed class CycleResourceModule : Module {
+    public override readonly void Load(ref ContainerBuilder builder) {
+        builder.Register<ModuleService, Shared<ModuleConsumer>>(Lifetime.Scoped, Dependencies.Of<ModuleConsumer>(),
+            consumer => new Shared<ModuleService>(new ModuleService()));
+    }
+}

@@ -45,6 +45,47 @@ Nested dependency pairs support any number of dependencies, e.g.
 `(dependency::<A>(), (dependency::<B>(), dependency::<C>()))`.
 `try_register` supports fallible activation; failures are not cached.
 
+### Feature modules
+
+Implement `Module::load(&self, builder: &mut ContainerBuilder)` to describe a
+feature's typed services. `builder.register_module(&module)?` accepts a
+concrete module or trait object, including nested modules. Configuration
+can be captured by each module's factories:
+
+```rust
+use yog_di::{Arc, ContainerBuilder, Error, Lifetime, Module};
+
+struct Clock(u64);
+struct ClockModule { ticks: u64 }
+
+impl Module for ClockModule {
+    fn load(&self, builder: &mut ContainerBuilder) -> Result<(), Error> {
+        let ticks = self.ticks;
+        builder.register::<Clock, _, _>(Lifetime::Singleton, (), move |()| {
+            Arc::new(Clock(ticks))
+        })?;
+        Ok(())
+    }
+}
+
+let mut builder = ContainerBuilder::new();
+builder.register_module(&ClockModule { ticks: 42 })?;
+let container = builder.build()?;
+assert_eq!(container.scope().resolve::<Clock>()?.0, 42);
+# Ok::<(), Error>(())
+```
+
+All module descriptors are staged before merging; a failed load or duplicate
+service leaves the outer composition root unchanged. The first successful
+module transfers its staging storage directly into an empty builder. Nested
+modules share the same transaction boundary of their outer module. A module
+may declare dependencies on services registered later, but can attach
+disposers only to its own staged registrations. Build validates the resulting
+graph exactly once, and activation/disposal use the ordinary compiled plan,
+with no module objects retained in the runtime. Modules are composition-time
+code, not an activation or service-locator API; their arbitrary external
+side effects are not rolled back.
+
 ### Asynchronous activation
 
 `register_async` and `try_register_async` register genuinely asynchronous

@@ -12,6 +12,7 @@ public final class ContainerBuilder {
         d.Method("RegisterAsync", 0, new String[] { "T", "TInput" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).RegisterAsync((dev.yog.script.Type) a[0], (dev.yog.script.Type) a[1], (dev.yog.script.dependencyinjection.Lifetime) a[2], (dev.yog.script.dependencyinjection.Dependency) a[3], (dev.yog.script.Func2) a[4]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false).Takes("dependencies", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Dependency.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(1) }), false).Takes("factory", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(1), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) }) }), false);
         d.Method("OnDisposeAsync", 0, new String[] { "T" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).OnDisposeAsync((dev.yog.script.Type) a[0], (dev.yog.script.Func2) a[1]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("callback", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }), false);
         d.Method("Add", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).Add((dev.yog.script.dependencyinjection.Registration) a[0]); return null; }).Returns(dev.yog.script.Type.Of(Void.class)).Takes("registration", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class), false);
+        d.Method("RegisterModule", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).RegisterModule((dev.yog.script.dependencyinjection.IModule) a[0]); return null; }).Returns(dev.yog.script.Type.Of(Void.class)).Takes("module", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.IModule.class), false);
         d.Method("Build", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.ContainerBuilder) o).Build()).Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Container.class));
         d.Constructor(0, a -> new dev.yog.script.dependencyinjection.ContainerBuilder());
     }
@@ -142,6 +143,20 @@ public final class ContainerBuilder {
             dev.yog.script.Ys.panic(String.valueOf(("duplicate service " + registration.Service().Name())), "ContainerBuilder.ys:42");
         }
         _registrations.Add(registration.Service(), registration);
+    }
+    public void RegisterModule(dev.yog.script.dependencyinjection.IModule module) {
+        var staging = new dev.yog.script.dependencyinjection.ContainerBuilder();
+        dev.yog.script.Ref<dev.yog.script.dependencyinjection.ContainerBuilder> $t8;
+        module.Load($t8 = new dev.yog.script.Ref<>(staging));
+        staging = $t8.value;
+        for (var entry : staging._registrations) {
+            if (_registrations.ContainsKey(entry.Key())) {
+                dev.yog.script.Ys.panic(String.valueOf(("duplicate service " + entry.Key().Name())), "ContainerBuilder.ys:54");
+            }
+        }
+        for (var entry : staging._registrations) {
+            _registrations.Add(entry.Key(), entry.Value());
+        }
     }
     public dev.yog.script.dependencyinjection.Container Build() {
         var registrations = dev.yog.script.Type.made(new dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) });

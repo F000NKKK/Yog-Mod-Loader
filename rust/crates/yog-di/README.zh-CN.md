@@ -10,6 +10,15 @@
 `dependency::<T>()` 或任意嵌套的依赖对。`try_register` 支持可能失败的工厂；
 失败的激活不会被缓存。
 
+### 功能模块
+
+实现 `Module::load(&self, builder: &mut ContainerBuilder)` 来声明模块的类型安全服务。
+`builder.register_module(&module)?` 支持具体模块、trait 对象和嵌套模块。
+模块首先在独立的组合构建器中暂存注册项；加载失败或重复注册不会修改外部构建器。
+第一个成功的模块直接移交描述符存储，无需再次合并。
+跨模块依赖在 Build 时统一验证，后续激活和释放继续使用原有依赖图，不保留模块对象。
+模块只能为自身暂存的注册项设置释放回调；事务回滚仅涉及注册描述符，不撤销任意外部副作用。
+
 `register_async` 和 `try_register_async` 注册异步工厂。
 `scope.resolve_async::<T>().await` 解析其声明的依赖图，包括依赖异步服务的
 同步工厂。普通 `resolve` 在运行工厂之前拒绝此类图。并发解析共享同一次

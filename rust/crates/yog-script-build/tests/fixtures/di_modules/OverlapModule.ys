@@ -1,0 +1,8 @@
+using System.DependencyInjection;
+
+public readonly sealed class OverlapModule : IModule {
+    public readonly void Load(ref ContainerBuilder builder) {
+        builder.Register<ModuleExtra>(Lifetime.Singleton, () => new Shared<ModuleExtra>(new ModuleExtra()));
+        builder.Register<ModuleService>(Lifetime.Singleton, () => new Shared<ModuleService>(new ModuleService()));
+    }
+}

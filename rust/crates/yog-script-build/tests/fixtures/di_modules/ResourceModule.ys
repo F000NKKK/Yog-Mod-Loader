@@ -1,0 +1,12 @@
+using System.DependencyInjection;
+using System.Threading.Tasks;
+
+public readonly sealed class ResourceModule(TaskCompletionSource<Shared<ModuleService>> gate, Action<string> note) : Module {
+    public override readonly void Load(ref ContainerBuilder builder) {
+        builder.RegisterAsync<ModuleService>(Lifetime.Singleton, () => gate.Task);
+        builder.OnDisposeAsync<ModuleService>(resource => {
+            note("resource");
+            return Task.CompletedTask;
+        });
+    }
+}

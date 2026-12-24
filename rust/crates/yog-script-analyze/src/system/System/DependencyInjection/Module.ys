@@ -1,0 +1,6 @@
+namespace System.DependencyInjection;
+
+/// A feature's typed registrations, composed before service activation.
+public readonly abstract class Module : IModule {
+    public abstract readonly void Load(ref ContainerBuilder builder);
+}

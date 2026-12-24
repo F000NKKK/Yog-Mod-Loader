@@ -1,0 +1,41 @@
+((java.util.function.Supplier<String>) () -> {
+    var service=dev.yog.script.Type.Of(t.ModuleServiceScript.ModuleService.class);
+    var consumer=dev.yog.script.Type.Of(t.ModuleConsumerScript.ModuleConsumer.class);
+    var extra=dev.yog.script.Type.Of(t.ModuleExtraScript.ModuleExtra.class);
+    var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<dev.yog.script.Shared<t.ModuleServiceScript.ModuleService>>();
+    var values=new java.util.concurrent.CopyOnWriteArrayList<String>();
+    var root=t.ModuleProbeScript.ModuleProbe.Build(gate,values::add);
+    if(!values.isEmpty())return "load invoked callbacks";
+    var s1=root.CreateScope();var s2=root.CreateScope();
+    try{s1.Resolve(consumer);return "sync activation accepted";}catch(dev.yog.script.YsPanic expected){}
+    var one=s1.<t.ModuleConsumerScript.ModuleConsumer>ResolveAsync(consumer);
+    var two=s2.<t.ModuleConsumerScript.ModuleConsumer>ResolveAsync(consumer);
+    if(one.IsCompleted()||two.IsCompleted())return "not suspended";
+    var instance=new dev.yog.script.Shared<>(new t.ModuleServiceScript.ModuleService());
+    gate.SetResult(instance);
+    if(one.Result().Value().Resource()!=instance||two.Result().Value().Resource()!=instance
+        ||dev.yog.script.Shared.Same(one.Result(),two.Result()))return "lifetime";
+    s1.DisposeAsync().Wait();s2.DisposeAsync().Wait();root.DisposeAsync().Wait();
+    if(!values.equals(java.util.List.of("consumer","consumer","resource")))return "dispose "+values;
+
+    var builder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+    builder.<t.ModuleServiceScript.ModuleService>Register(service,dev.yog.script.dependencyinjection.Lifetime.Singleton,
+        ()->new dev.yog.script.Shared<>(new t.ModuleServiceScript.ModuleService()));
+    try{builder.RegisterModule(new t.OverlapModuleScript.OverlapModule());return "collision accepted";}
+    catch(dev.yog.script.YsPanic expected){if(!expected.getMessage().contains("duplicate service"))return expected.getMessage();}
+    try{builder.RegisterModule(new t.FailedModuleScript.FailedModule());return "failure accepted";}
+    catch(dev.yog.script.YsPanic expected){if(!expected.getMessage().contains("module configuration failed"))return expected.getMessage();}
+    try{builder.RegisterModule(new t.NestedConflictModuleScript.NestedConflictModule());return "nested collision accepted";}
+    catch(dev.yog.script.YsPanic expected){if(!expected.getMessage().contains("duplicate service"))return expected.getMessage();}
+    var isolated=builder.Build();var scope=isolated.CreateScope();
+    if(scope.<t.ModuleServiceScript.ModuleService>Resolve(service).Value().Number()!=42)return "existing lost";
+    try{scope.Resolve(extra);return "partially merged";}
+    catch(dev.yog.script.YsPanic expected){if(!expected.getMessage().contains("missing service"))return expected.getMessage();}
+    scope.Dispose();isolated.Dispose();
+    var cyclic=new dev.yog.script.dependencyinjection.ContainerBuilder();
+    cyclic.RegisterModule(new t.ConsumerModuleScript.ConsumerModule(values::add));
+    cyclic.RegisterModule(new t.CycleResourceModuleScript.CycleResourceModule());
+    try{cyclic.Build();return "cross-module cycle accepted";}
+    catch(dev.yog.script.YsPanic expected){if(!expected.getMessage().contains("dependency cycle"))return expected.getMessage();}
+    return "PASS";
+}).get()

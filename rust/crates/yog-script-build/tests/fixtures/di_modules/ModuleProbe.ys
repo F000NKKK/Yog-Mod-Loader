@@ -1,0 +1,11 @@
+using System.DependencyInjection;
+using System.Threading.Tasks;
+
+public static class ModuleProbe {
+    public static Container Build(TaskCompletionSource<Shared<ModuleService>> gate, Action<string> note) {
+        let mut builder = new ContainerBuilder();
+        builder.RegisterModule(new FeatureModule(gate, note));
+        return builder.Build();
+    }
+
+}

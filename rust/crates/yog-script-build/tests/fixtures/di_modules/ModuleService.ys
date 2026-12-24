@@ -1,0 +1,3 @@
+public readonly sealed class ModuleService {
+    public readonly i32 Number => 42;
+}

@@ -3,7 +3,7 @@
 use std::{collections::HashMap, future::Future};
 
 use crate::graph::{Entry, Graph};
-use crate::{Arc, Container, Dependencies, Error, Lifetime, ServiceKey};
+use crate::{Arc, Container, Dependencies, Error, Lifetime, Module, ServiceKey};
 
 /// An isolated composition root until the factory graph is validated.
 #[derive(Default)]
@@ -184,6 +184,35 @@ impl ContainerBuilder {
         }
         self.indexes.insert(entry.key, self.entries.len());
         self.entries.push(entry);
+        Ok(self)
+    }
+
+    /// Load a feature's registrations into an isolated staging builder,
+    /// then merge them only after the entire module succeeds. The existing
+    /// dependency graph is validated once, at build, so modules may depend
+    /// on services registered later. A nested module is another staged merge.
+    ///
+    /// # Errors
+    /// The module failed or any staged service overlaps a registration.
+    pub fn register_module<M: Module + ?Sized>(&mut self, module: &M) -> Result<&mut Self, Error> {
+        let mut staging = Self::new();
+        module.load(&mut staging)?;
+        if self.entries.is_empty() {
+            // The first module already owns the complete descriptor storage.
+            *self = staging;
+            return Ok(self);
+        }
+        for entry in &staging.entries {
+            if self.indexes.contains_key(&entry.key) {
+                return Err(Error::DuplicateService(entry.key));
+            }
+        }
+        self.entries.reserve(staging.entries.len());
+        self.indexes.reserve(staging.entries.len());
+        for entry in staging.entries {
+            self.indexes.insert(entry.key, self.entries.len());
+            self.entries.push(entry);
+        }
         Ok(self)
     }
 

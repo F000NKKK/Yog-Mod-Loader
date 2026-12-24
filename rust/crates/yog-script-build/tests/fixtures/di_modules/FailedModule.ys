@@ -1,0 +1,8 @@
+using System.DependencyInjection;
+
+public readonly sealed class FailedModule : Module {
+    public override readonly void Load(ref ContainerBuilder builder) {
+        builder.Register<ModuleExtra>(Lifetime.Singleton, () => new Shared<ModuleExtra>(new ModuleExtra()));
+        panic!("module configuration failed");
+    }
+}

@@ -1,0 +1,13 @@
+using System.DependencyInjection;
+using System.Threading.Tasks;
+
+public readonly sealed class ConsumerModule(Action<string> note) : Module {
+    public override readonly void Load(ref ContainerBuilder builder) {
+        builder.Register<ModuleConsumer, Shared<ModuleService>>(Lifetime.Scoped, Dependencies.Of<ModuleService>(),
+            resource => new Shared<ModuleConsumer>(new ModuleConsumer(resource)));
+        builder.OnDisposeAsync<ModuleConsumer>(consumer => {
+            note("consumer");
+            return Task.CompletedTask;
+        });
+    }
+}
