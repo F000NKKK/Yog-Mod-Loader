@@ -4,7 +4,7 @@ mod common;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
-use yog_cli::yres;
+use yog_script_toolchain::yres;
 
 fn bench(c: &mut Criterion) {
     let mut parse = c.benchmark_group("yres/parse");

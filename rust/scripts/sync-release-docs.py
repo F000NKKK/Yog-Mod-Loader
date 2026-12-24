@@ -12,7 +12,7 @@ import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CRATES = ROOT / "crates"
-API_MANIFEST = CRATES / "yog-cli/src/project/manifest.rs"
+API_MANIFEST = CRATES / "yog-script-toolchain/src/project/manifest.rs"
 
 
 def versions():

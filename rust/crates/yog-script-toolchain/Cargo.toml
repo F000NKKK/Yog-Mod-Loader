@@ -1,0 +1,94 @@
+[package]
+readme = "README.md"
+repository = { workspace = true }
+name = "yog-script-toolchain"
+version = "0.63.0"
+edition = { workspace = true }
+rust-version = { workspace = true }
+license = "MIT OR Apache-2.0"
+description = "Shared Yog project generation, compilation and supervised worker protocol."
+
+[lib]
+path = "src/lib.rs"
+
+
+[dependencies]
+yog-worker-channel = { workspace = true, features = ["process"] }
+# Worker process orchestration, cancellation and asynchronous stdio.
+tokio = { version = "1.55.0", default-features = false, features = ["rt-multi-thread", "process", "signal", "sync", "time", "macros", "net", "io-util", "io-std"] }
+yog-analysis = { workspace = true }
+yog-codegen = { workspace = true }
+yog-codegen-rust = { workspace = true }
+yog-sync = { workspace = true }
+# The library's warnings; the program says where they go (stderr).
+yog-logging = { workspace = true }
+yog-ids = { workspace = true }
+# Minecraft's names: the hosts' mapping tables, the game's downloads.
+yog-mappings = { workspace = true }
+# Yog Script's compiler: a mod's .ys/.yns checked by `yog build`/`yog check` and the editors.
+yog-script-build = { workspace = true }
+# Its sources read for their declarations: a mod's sources are one project.
+yog-script-analyze = { workspace = true }
+# Shared project analysis; the CLI does not link the LSP transport.
+yog-script-analyzer = { workspace = true }
+# The content's Yog Script (`yog-content.g.ys`), as the Rust is written.
+yog-codegen-ys = { workspace = true }
+# `yog control`: the running game's control channel.
+yog-hot-reload = { workspace = true }
+yog-media = { workspace = true }
+# `yog publish exports` reads `#[yog_export]` items with syn, by their exact text.
+syn = { workspace = true, features = ["visit"] }
+proc-macro2 = { workspace = true, features = ["span-locations"] }
+zip = { workspace = true }
+# `yog mappings` fetches the game's mappings.
+ureq = { workspace = true }
+# The mapping table's types (what the hosts read).
+yog-event = { workspace = true }
+serde_json = { workspace = true }
+base64 = { workspace = true }
+# Image sources (`item:`, `sprite:`, ...) checked in .yui files.
+yog-gfx = { workspace = true }
+# Themes (`<Screen theme>`) applied to .yui elements.
+yog-ui = { workspace = true }
+yog-book = { workspace = true }
+yog-body = { workspace = true }
+yog-font = { workspace = true }
+yog-registry = { workspace = true }
+# The data model, text syntax and schemas of every Yog format.
+yog-data = { workspace = true, features = ["toml", "json"] }
+# What `#[derive(Schema)]` expands to.
+substrate-data = { workspace = true }
+# The schemas of the source formats.
+yog-formats = { workspace = true }
+# The designers (`design`): screens drawn by yog-ui through a recording
+# `YogGfxApi`, with Minecraft's font and textures from the local client jar;
+# a mod's library loaded to draw its custom components; terrain previews.
+yog-abi = { workspace = true }
+yog-graphics = { workspace = true }
+yog-worldgen = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true, features = ["std", "parse"] }
+fontdue = { workspace = true }
+png = { workspace = true }
+libloading = { workspace = true }
+quick-xml = { workspace = true }
+# A .gitignore-aware walk of the mod's sources; where the game's client jars are.
+ignore = { workspace = true }
+dirs = { workspace = true }
+# Yog's home: the run targets `yog run` launches.
+yog-home = { workspace = true }
+
+# Not built against: its version is the one the mods' generated manifests
+# ask for (build.rs reads it), and as a build dependency it travels inside
+# the published manifest, where the workspace root isn't.
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console"] }
+
+[build-dependencies]
+
+[dev-dependencies]
+criterion = { workspace = true, features = ["cargo_bench_support"] }
+yog-worldgen = { workspace = true }

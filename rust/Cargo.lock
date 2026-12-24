@@ -2519,54 +2519,17 @@ dependencies = [
 
 [[package]]
 name = "yog-cli"
-version = "0.62.0"
+version = "0.63.0"
 dependencies = [
- "base64",
  "criterion",
- "dirs",
- "fontdue",
- "ignore",
  "libc",
- "libloading",
- "png",
- "proc-macro2",
- "quick-xml",
- "serde",
  "serde_json",
- "substrate-data",
- "syn 3.0.10",
- "tokio",
- "toml",
- "ureq",
- "windows-sys 0.61.2",
- "yog-abi",
  "yog-analysis",
- "yog-body",
- "yog-book",
- "yog-codegen",
- "yog-codegen-rust",
- "yog-codegen-ys",
  "yog-data",
- "yog-event",
- "yog-font",
- "yog-formats",
- "yog-gfx",
- "yog-graphics",
  "yog-home",
- "yog-hot-reload",
  "yog-ids",
- "yog-logging",
- "yog-mappings",
- "yog-media",
- "yog-registry",
- "yog-script-analyze",
- "yog-script-analyzer",
- "yog-script-build",
- "yog-sync",
- "yog-ui",
- "yog-worker-channel",
+ "yog-script-toolchain",
  "yog-worldgen",
- "zip",
 ]
 
 [[package]]
@@ -2968,6 +2931,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "yog-script-compiler"
+version = "0.1.0"
+dependencies = [
+ "yog-script-toolchain",
+]
+
+[[package]]
+name = "yog-script-generator"
+version = "0.1.0"
+dependencies = [
+ "yog-script-toolchain",
+]
+
+[[package]]
 name = "yog-script-ids"
 version = "0.5.0"
 
@@ -2994,6 +2971,58 @@ dependencies = [
  "yog-ids",
  "yog-script-analyze",
  "yog-script-ids",
+]
+
+[[package]]
+name = "yog-script-toolchain"
+version = "0.63.0"
+dependencies = [
+ "base64",
+ "criterion",
+ "dirs",
+ "fontdue",
+ "ignore",
+ "libc",
+ "libloading",
+ "png",
+ "proc-macro2",
+ "quick-xml",
+ "serde",
+ "serde_json",
+ "substrate-data",
+ "syn 3.0.10",
+ "tokio",
+ "toml",
+ "ureq",
+ "windows-sys 0.61.2",
+ "yog-abi",
+ "yog-analysis",
+ "yog-body",
+ "yog-book",
+ "yog-codegen",
+ "yog-codegen-rust",
+ "yog-codegen-ys",
+ "yog-data",
+ "yog-event",
+ "yog-font",
+ "yog-formats",
+ "yog-gfx",
+ "yog-graphics",
+ "yog-home",
+ "yog-hot-reload",
+ "yog-ids",
+ "yog-logging",
+ "yog-mappings",
+ "yog-media",
+ "yog-registry",
+ "yog-script-analyze",
+ "yog-script-analyzer",
+ "yog-script-build",
+ "yog-sync",
+ "yog-ui",
+ "yog-worker-channel",
+ "yog-worldgen",
+ "zip",
 ]
 
 [[package]]

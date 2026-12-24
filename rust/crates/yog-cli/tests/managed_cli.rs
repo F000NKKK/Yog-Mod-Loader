@@ -1,4 +1,5 @@
 //! Exercise the real default route from simultaneous CLI invocations.
+mod support;
 use serde_json::Value;
 use std::{
     fs,
@@ -32,8 +33,14 @@ impl Profile {
             path
         };
         let cli = copy("yog", env!("CARGO_BIN_EXE_yog"));
-        copy("yog-generator", env!("CARGO_BIN_EXE_yog-generator"));
-        copy("yog-compiler", env!("CARGO_BIN_EXE_yog-compiler"));
+        copy(
+            "yog-script-generator",
+            support::worker("yog-script-generator"),
+        );
+        copy(
+            "yog-script-compiler",
+            support::worker("yog-script-compiler"),
+        );
         // Intentionally no analyzer, no installed receipt and no PATH fallback.
         Self { root, cli }
     }
@@ -176,8 +183,8 @@ fn default_route_starts_once_and_does_not_require_analyzer() {
     assert!(profile.root.join("libstandalone.rlib").is_file());
     assert!(String::from_utf8_lossy(&generated).contains("pub struct YsCellState"));
     let first = profile.status();
-    assert_eq!(service(&first, "yog-generator")["event"], "ready");
-    assert_eq!(service(&first, "yog-compiler")["event"], "ready");
+    assert_eq!(service(&first, "yog-script-generator")["event"], "ready");
+    assert_eq!(service(&first, "yog-script-compiler")["event"], "ready");
     // All-service startup and Installer health must reject incomplete installation.
     let all = profile.run(&profile.root, &["services", "start"]);
     assert!(!all.status.success());
@@ -212,7 +219,7 @@ fn default_route_starts_once_and_does_not_require_analyzer() {
         );
     }
     let second = profile.status();
-    for role in ["yog-generator", "yog-compiler"] {
+    for role in ["yog-script-generator", "yog-script-compiler"] {
         assert_eq!(service(&first, role)["pid"], service(&second, role)["pid"]);
         assert_eq!(service(&second, role)["generation"], 1);
     }
@@ -250,6 +257,6 @@ fn cold_start_returns_caller_output_while_supervisor_stays_alive() {
     let generated = ok(profile.run(&profile.root, &["generate", "script", "CellState.ys"]));
     assert!(String::from_utf8_lossy(&generated).contains("pub struct YsCellState"));
     let status = profile.status();
-    assert_eq!(service(&status, "yog-generator")["event"], "ready");
+    assert_eq!(service(&status, "yog-script-generator")["event"], "ready");
     ok(profile.run(&profile.root, &["services", "stop"]));
 }

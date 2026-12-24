@@ -6,7 +6,7 @@ mod common;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
-use yog_cli::ui::{grid, yui};
+use yog_script_toolchain::ui::{grid, yui};
 
 /// Synthetic markup of `n` elements.
 type Markup = fn(usize) -> String;

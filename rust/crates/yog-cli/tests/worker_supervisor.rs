@@ -49,8 +49,8 @@ fn crashed_worker_is_replaced_without_restarting_other_worker() {
         if event["event"] == "ready" {
             let pid = event["pid"].as_u64().unwrap() as u32;
             match event["service"].as_str().unwrap() {
-                "yog-generator" => generator = Some(pid),
-                "yog-compiler" => compiler = Some(pid),
+                "yog-script-generator" => generator = Some(pid),
+                "yog-script-compiler" => compiler = Some(pid),
                 other => panic!("unexpected service {other}"),
             }
         }
@@ -65,10 +65,10 @@ fn crashed_worker_is_replaced_without_restarting_other_worker() {
             .unwrap();
         if event["event"] == "ready" {
             assert_ne!(
-                event["service"], "yog-compiler",
+                event["service"], "yog-script-compiler",
                 "unrelated worker restarted"
             );
-            assert_eq!(event["service"], "yog-generator");
+            assert_eq!(event["service"], "yog-script-generator");
             assert_eq!(event["generation"], 2);
             break event["pid"].as_u64().unwrap() as u32;
         }

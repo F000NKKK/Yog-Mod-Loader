@@ -1,4 +1,5 @@
 //! Exercise the actual independent executables and link their result from Rust.
+mod support;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -79,8 +80,8 @@ fn link_and_run(work: &Workspace, artifact: &Path) {
 #[test]
 fn separate_workers_generate_compile_and_link_without_regeneration() {
     let work = Workspace::new();
-    let generator = env!("CARGO_BIN_EXE_yog-generator");
-    let compiler = env!("CARGO_BIN_EXE_yog-compiler");
+    let generator = support::worker("yog-script-generator");
+    let compiler = support::worker("yog-script-compiler");
     fs::write(
         work.path("CellState.ys"),
         include_str!("fixtures/CellState.ys"),
@@ -141,7 +142,7 @@ fn clean_preserves_the_project_lease_and_refuses_concurrent_builds() {
         .open(work.path("obj/worker.lock"))
         .unwrap();
     lease.try_lock().unwrap();
-    let compiler = env!("CARGO_BIN_EXE_yog-compiler");
+    let compiler = support::worker("yog-script-compiler");
     assert!(!work.run(compiler, &["clean"]).status.success());
     assert!(work.path("obj/generated.rs").is_file());
     drop(lease);

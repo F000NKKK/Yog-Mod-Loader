@@ -67,6 +67,9 @@ members = [
     "crates/yog-script-run",
     "crates/yog-script-java",
     "crates/yog-cli",
+    "crates/yog-script-toolchain",
+    "crates/yog-script-generator",
+    "crates/yog-script-compiler",
     "crates/yog-worker-channel",
     # engine (AGPL)
     "crates/yog-runtime",
@@ -87,6 +90,7 @@ authors = ["F000NK, Yog Team, Voluntas Progressus"]
 license = "AGPL-3.0-only"
 
 [workspace.dependencies]
+yog-script-toolchain = { version = "=0.63.0", path = "crates/yog-script-toolchain" }
 const_format = "0.2.37"
 # Names composed in macros (`actions!`'s functions: `GiveItem` → `give_item`).
 pastey = "0.2.3"

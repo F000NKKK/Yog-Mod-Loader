@@ -1,5 +1,6 @@
 //! The editor's project graph needs neither a healthy build nor Cargo.
 
+mod support;
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -232,7 +233,7 @@ fn direct_workspace_generation_runs_real_worker() {
     let project = Project::new("grouped-worker");
     std::fs::write(project.0.join("src/lib.rs"), "pub fn value() -> u32 { 42 }").unwrap();
     let output = project.run(
-        env!("CARGO_BIN_EXE_yog-generator"),
+        support::worker("yog-script-generator"),
         &["workspace", "--json"],
     );
     assert_ok(&output);

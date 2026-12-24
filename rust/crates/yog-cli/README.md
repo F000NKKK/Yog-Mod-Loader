@@ -4,7 +4,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/yog-cli.svg)](https://crates.io/crates/yog-cli) [![docs.rs](https://docs.rs/yog-cli/badge.svg)](https://docs.rs/yog-cli)
 
-The command-line tool that scaffolds, checks, builds and packages mods. Its library is an implementation detail for the binary, tests and benchmarks, not a stable external API.
+The command-line tool that scaffolds, checks, builds and packages mods. The shared project implementation lives in `yog-script-toolchain`; the CLI coordinates independently installed workers.
 
 Requires Rust 1.100.0.
 
@@ -14,19 +14,24 @@ The root help lists command groups; use `yog generate --help`, `yog compile --he
 
 ## Installation
 
+Commands for the upcoming release (these versions are not yet published):
+
 ```sh
-cargo install --locked yog-cli --version 0.62.0
+cargo install --locked yog-cli --version 0.63.0
+cargo install --locked yog-script-generator --version 0.1.0
+cargo install --locked yog-script-compiler --version 0.1.0
+cargo install --locked yog-script-analyzer --version 0.1.2
 yog --help
 ```
 
 
 ## Worker services
 
-Source-preview worker mode (not part of the previously published 0.61.0 package).
+Source preview for the next release: the workers are installed as separate crates, not bundled in `yog-cli`.
 
 Each executable supports `--version`; direct worker `--help` shows its own invocation.
 
-The toolchain ships separate executables `yog`, `yog-generator`, `yog-compiler` and `yog-script-analyzer`. The latter three can be supervised independently. Grouped generation and compilation commands automatically connect to their supervised service. Each waits for its own worker, while explicit lifecycle startup requires all three:
+The toolchain ships separate executables `yog`, `yog-script-generator`, `yog-script-compiler` and `yog-script-analyzer`. The latter three can be supervised independently. Grouped generation and compilation commands automatically connect to their supervised service. Each waits for its own worker, while explicit lifecycle startup requires all three:
 
 ```sh
 yog services start
@@ -36,13 +41,13 @@ yog compile build release
 yog services stop
 ```
 
-The supervisor uses the selected product and CLI version. It checks each worker via a private local channel, restarts unexpected exits with backoff, and never replays failed jobs automatically. Installer maintenance takes a per-product lock before stopping or replacing tools; Stable and Nightly remain independent. Job output and cancellation use the framed worker protocol; Analyzer retains standard LSP on its own endpoint. The direct worker commands and current editor command paths remain available during migration. The SVG and ICO tool identities live in `icons/`.
+The supervisor uses the selected product and CLI version. It checks each worker via a private local channel, restarts unexpected exits with backoff, and never replays failed jobs automatically. Installer maintenance takes a per-product lock before stopping or replacing tools; Stable and Nightly remain independent. Job output and cancellation use the framed worker protocol; Analyzer retains standard LSP on its own endpoint. The direct worker commands and current editor command paths remain available during migration. Each executable’s SVG and ICO identity lives in its own crate’s `icons/`.
 
 ### Independent native stages
 
 ```sh
-yog-generator script CellState.ys > CellState.g.rs
-yog-compiler native CellState.g.rs --out libcell.rlib --crate-name cell
+yog-script-generator script CellState.ys > CellState.g.rs
+yog-script-compiler native CellState.g.rs --out libcell.rlib --crate-name cell
 ```
 
 The same stages are available as `yog generate script` and `yog compile native`. The generator emits the entire checked Rust unit to stdout. The compiler consumes only that unit, uses the pinned Rust compiler and replaces the destination only on success. A Rust mod can link the rlib using `--extern cell=libcell.rlib`; authored public classes and methods retain their generated names. Native lowering supports only the subset documented by [yog-script-build](../yog-script-build/README.md), not arbitrary Yog Script or JVM code.
@@ -54,10 +59,11 @@ Editors using a stdio LSP host can launch `yog services lsp`. It relays raw LSP 
 From the repository’s rust/ directory:
 
 ```sh
-cargo test --locked -p yog-cli
+cargo build --locked -p yog-cli -p yog-script-generator -p yog-script-compiler --bins
+cargo test --locked -p yog-cli -p yog-script-toolchain
 ```
 
-Direct workspace dependencies: [`yog-abi`](../yog-abi/README.md), [`yog-analysis`](../yog-analysis/README.md), [`yog-body`](../yog-body/README.md), [`yog-book`](../yog-book/README.md), [`yog-codegen`](../yog-codegen/README.md), [`yog-codegen-rust`](../yog-codegen-rust/README.md), [`yog-codegen-ys`](../yog-codegen-ys/README.md), [`yog-data`](../yog-data/README.md), [`yog-event`](../yog-event/README.md), [`yog-font`](../yog-font/README.md), [`yog-formats`](../yog-formats/README.md), [`yog-gfx`](../yog-gfx/README.md), [`yog-graphics`](../yog-graphics/README.md), [`yog-home`](../yog-home/README.md), [`yog-hot-reload`](../yog-hot-reload/README.md), [`yog-ids`](../yog-ids/README.md), [`yog-logging`](../yog-logging/README.md), [`yog-mappings`](../yog-mappings/README.md), [`yog-media`](../yog-media/README.md), [`yog-registry`](../yog-registry/README.md), [`yog-script-analyze`](../yog-script-analyze/README.md), [`yog-script-build`](../yog-script-build/README.md), [`yog-sync`](../yog-sync/README.md), [`yog-ui`](../yog-ui/README.md), [`yog-worldgen`](../yog-worldgen/README.md).
+Direct workspace dependency: [`yog-script-toolchain`](../yog-script-toolchain/README.md).
 
 Documentation: [docs.rs](https://docs.rs/yog-cli), [Yog](../../../README.md).
 

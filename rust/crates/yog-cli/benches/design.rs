@@ -4,7 +4,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use yog_cli::design::{RenderArgs, render};
+use yog_script_toolchain::design::{RenderArgs, render};
 
 const WORDS: &[&str] = &[
     "project", "window", "state", "screen", "button", "label", "texture", "model", "block", "item",

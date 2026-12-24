@@ -1,0 +1,12 @@
+[package]
+name = "yog-script-generator"
+version = "0.1.0"
+edition = { workspace = true }
+rust-version = { workspace = true }
+license = "MIT OR Apache-2.0"
+repository = { workspace = true }
+readme = "README.md"
+description = "Independent Yog Script generator service and standalone command line."
+
+[dependencies]
+yog-script-toolchain = { workspace = true }

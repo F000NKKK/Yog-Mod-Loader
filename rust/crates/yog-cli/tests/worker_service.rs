@@ -1,4 +1,5 @@
 #![cfg(unix)]
+mod support;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -81,7 +82,7 @@ fn ping(stream: &mut UnixStream, name: &str) {
 
 #[test]
 fn one_real_daemon_handles_multiple_sessions_and_generates_workspace() {
-    let service = Service::start("gen", env!("CARGO_BIN_EXE_yog-generator"));
+    let service = Service::start("gen", support::worker("yog-script-generator"));
     let root = service.dir.join("project");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -91,7 +92,7 @@ fn one_real_daemon_handles_multiple_sessions_and_generates_workspace() {
     .unwrap();
     fs::write(root.join("src/lib.rs"), "pub fn value() -> u32 {42}").unwrap();
     let mut stream = service.connect();
-    ping(&mut stream, "yog-generator");
+    ping(&mut stream, "yog-script-generator");
     send(
         &mut stream,
         json!({"version":1,"op":"run","id":9,"cwd":root,"args":["workspace","--json"]}),
@@ -119,28 +120,28 @@ fn one_real_daemon_handles_multiple_sessions_and_generates_workspace() {
     }
     let output: Value = serde_json::from_slice(&stdout).unwrap();
     assert!(PathBuf::from(output["manifestPath"].as_str().unwrap()).is_file());
-    ping(&mut stream, "yog-generator");
+    ping(&mut stream, "yog-script-generator");
     // A second independent client sees the same live server.
-    ping(&mut service.connect(), "yog-generator");
+    ping(&mut service.connect(), "yog-script-generator");
     // Reject commands from the wrong worker rather than executing them.
     send(
         &mut stream,
         json!({"version":1,"op":"run","id":10,"cwd":root,"args":["build"]}),
     );
     assert_eq!(receive(&mut stream)["event"], "error");
-    ping(&mut stream, "yog-generator");
+    ping(&mut stream, "yog-script-generator");
 }
 
 #[test]
 fn protocol_version_and_frame_errors_do_not_kill_daemon() {
-    let service = Service::start("compiler", env!("CARGO_BIN_EXE_yog-compiler"));
+    let service = Service::start("compiler", support::worker("yog-script-compiler"));
     let mut stream = service.connect();
     send(&mut stream, json!({"version":999,"op":"ping"}));
     assert_eq!(receive(&mut stream)["event"], "error");
     let mut malformed = service.connect();
     malformed.write_all(&u32::MAX.to_be_bytes()).unwrap();
     drop(malformed);
-    ping(&mut service.connect(), "yog-compiler");
+    ping(&mut service.connect(), "yog-script-compiler");
 }
 
 struct Bridge {
@@ -378,7 +379,7 @@ fn supervised_profile_reuses_three_daemons_and_stops_intentionally() {
             .unwrap();
         if current["event"] == "ready" && current["generation"] == 2 {
             assert_ne!(current["pid"], analyzer["pid"]);
-            for worker in ["yog-generator", "yog-compiler"] {
+            for worker in ["yog-script-generator", "yog-script-compiler"] {
                 let previous = first["services"]
                     .as_array()
                     .unwrap()

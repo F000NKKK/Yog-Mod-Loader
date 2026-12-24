@@ -5,6 +5,9 @@ on:
     branches: [master]
     paths:
       - "rust/crates/yog-cli/**"
+      - "rust/crates/yog-script-toolchain/**"
+      - "rust/crates/yog-script-generator/**"
+      - "rust/crates/yog-script-compiler/**"
       - "rust/crates/yog-script-analyze/**"
       - "rust/crates/yog-script-analyzer/**"
       - "rust/crates/yog-ids/**"
@@ -20,6 +23,9 @@ on:
     branches: [master]
     paths:
       - "rust/crates/yog-cli/**"
+      - "rust/crates/yog-script-toolchain/**"
+      - "rust/crates/yog-script-generator/**"
+      - "rust/crates/yog-script-compiler/**"
       - "rust/crates/yog-script-analyze/**"
       - "rust/crates/yog-script-analyzer/**"
       - "rust/crates/yog-ids/**"
@@ -64,7 +70,9 @@ jobs:
           workspaces: rust
       - name: Offline preparation integration tests
         working-directory: rust
-        run: cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test ide_prepare
+        run: |
+          cargo +"$YOG_TEST_RUST" build --locked -p yog-cli -p yog-script-generator -p yog-script-compiler --bins
+          cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test ide_prepare
       - name: Compiler-selected Yog Script type navigation
         working-directory: rust
         run: |
@@ -85,7 +93,7 @@ jobs:
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyzer --test lsp_semantic
       - name: Build exact CLI and workers
         working-directory: rust
-        run: cargo +"$YOG_TEST_RUST" build --locked -p yog-cli -p yog-script-analyzer --bins
+        run: cargo +"$YOG_TEST_RUST" build --locked -p yog-cli -p yog-script-generator -p yog-script-compiler -p yog-script-analyzer --bins
       - name: Native worker IPC, cancellation and restart
         working-directory: rust
         run: cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test managed_cli --test native_workers --test worker_cli --test worker_channel --test worker_supervisor --test worker_service

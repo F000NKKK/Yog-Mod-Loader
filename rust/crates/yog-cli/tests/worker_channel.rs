@@ -1,4 +1,5 @@
 //! Test real IPC over inherited pipes without requiring OS socket permissions.
+mod support;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -90,6 +91,7 @@ impl Channel {
         let event = self.recv();
         assert_eq!(event["event"], "ready");
         assert_eq!(event["service"], role);
+        assert_eq!(event["build"], "0.1.0");
     }
 }
 
@@ -111,14 +113,14 @@ fn persistent_generator_channel_runs_two_real_jobs_and_stays_alive() {
     )
     .unwrap();
     fs::write(dir.join("src/lib.rs"), "pub fn value() -> u32 {42}").unwrap();
-    let mut channel = Channel::start(env!("CARGO_BIN_EXE_yog-generator"));
-    channel.ping("yog-generator");
+    let mut channel = Channel::start(support::worker("yog-script-generator"));
+    channel.ping("yog-script-generator");
     for id in [1, 2] {
         let (code, stdout) = channel.job(id, &dir, &["workspace", "--json"]);
         assert_eq!(code, 0);
         let output: Value = serde_json::from_slice(&stdout).unwrap();
         assert!(std::path::Path::new(output["manifestPath"].as_str().unwrap()).is_file());
-        channel.ping("yog-generator");
+        channel.ping("yog-script-generator");
     }
     drop(channel);
     fs::remove_dir_all(dir).unwrap();
@@ -126,11 +128,11 @@ fn persistent_generator_channel_runs_two_real_jobs_and_stays_alive() {
 
 #[test]
 fn compiler_channel_rejects_generator_commands_and_wrong_versions() {
-    let mut channel = Channel::start(env!("CARGO_BIN_EXE_yog-compiler"));
-    channel.ping("yog-compiler");
+    let mut channel = Channel::start(support::worker("yog-script-compiler"));
+    channel.ping("yog-script-compiler");
     channel.send(json!({"version":1,"op":"run","id":33,"cwd":std::env::current_dir().unwrap(),"args":["workspace"]}));
     assert_eq!(channel.recv()["event"], "error");
-    channel.ping("yog-compiler");
+    channel.ping("yog-script-compiler");
     channel.send(json!({"version":9,"op":"ping"}));
     assert_eq!(channel.recv()["event"], "error");
 }
@@ -203,14 +205,14 @@ fn start_slow_compiler(label: &str) -> (std::path::PathBuf, Channel) {
     .unwrap();
     fs::write(dir.join("src/lib.rs"), "pub fn value() -> u32 {42}").unwrap();
     create_slow_cargo(&dir);
-    let mut command = Command::new(env!("CARGO_BIN_EXE_yog-compiler"));
+    let mut command = Command::new(support::worker("yog-script-compiler"));
     command
         .env("PATH", dir.join("bin"))
         .env("YOG_TEST_MARKER_ROOT", &dir)
         .env_remove("YOG_PRODUCT_ID")
         .env_remove("YOG_HOME");
     let mut channel = Channel::start_command(command);
-    channel.ping("yog-compiler");
+    channel.ping("yog-script-compiler");
     channel.send(json!({"version":1,"op":"run","id":9,"cwd":dir,"args":["check"]}));
     assert_eq!(channel.recv()["event"], "started");
     let start = Instant::now();
@@ -245,7 +247,7 @@ fn cancel_over_channel_stops_real_compiler_job_tree_and_keeps_daemon_alive() {
         }
     }
     assert!(wrong_id);
-    channel.ping("yog-compiler");
+    channel.ping("yog-script-compiler");
     std::thread::sleep(Duration::from_millis(2100));
     assert!(
         !dir.join("survived").exists(),
@@ -290,8 +292,8 @@ fn persistent_native_workers_accept_independent_generation_and_compilation_jobs(
         include_str!("fixtures/CellState.ys"),
     )
     .unwrap();
-    let mut generator = Channel::start(env!("CARGO_BIN_EXE_yog-generator"));
-    let mut compiler = Channel::start(env!("CARGO_BIN_EXE_yog-compiler"));
+    let mut generator = Channel::start(support::worker("yog-script-generator"));
+    let mut compiler = Channel::start(support::worker("yog-script-compiler"));
     let (code, first) = generator.job(1, &dir, &["script", "CellState.ys"]);
     assert_eq!(code, 0);
     let (code, second) = generator.job(2, &dir, &["script", "CellState.ys"]);
@@ -312,8 +314,8 @@ fn persistent_native_workers_accept_independent_generation_and_compilation_jobs(
     fs::write(dir.join("CellState.g.rs"), "invalid Rust").unwrap();
     assert_ne!(compiler.job(2, &dir, &args).0, 0);
     assert_eq!(fs::read(dir.join("libcell.rlib")).unwrap(), artifact);
-    generator.ping("yog-generator");
-    compiler.ping("yog-compiler");
+    generator.ping("yog-script-generator");
+    compiler.ping("yog-script-compiler");
     drop(generator);
     drop(compiler);
     fs::remove_dir_all(dir).unwrap();
@@ -329,7 +331,7 @@ fn repeated_jobs_use_their_own_build_environment_not_daemon_startup() {
     )
     .unwrap();
     fs::write(dir.join("src/lib.rs"), "pub fn value() -> u32 {42}").unwrap();
-    let mut daemon = Command::new(env!("CARGO_BIN_EXE_yog-generator"));
+    let mut daemon = Command::new(support::worker("yog-script-generator"));
     daemon
         .env("YOG_API_VERSION", "0.1.0")
         .env_remove("YOG_PRODUCT_ID");
@@ -371,7 +373,7 @@ fn repeated_jobs_use_their_own_build_environment_not_daemon_startup() {
     let previous = fs::read(&second_diagnostics).unwrap();
     assert_ne!(channel.job(6, &dir, &["script", "missing.ys"]).0, 0);
     assert_eq!(fs::read(&second_diagnostics).unwrap(), previous);
-    channel.ping("yog-generator");
+    channel.ping("yog-script-generator");
     drop(channel);
     fs::remove_dir_all(dir).unwrap();
 }

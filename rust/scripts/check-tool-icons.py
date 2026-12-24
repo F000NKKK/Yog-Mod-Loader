@@ -7,8 +7,8 @@ import struct
 RUST = Path(__file__).resolve().parents[1]
 ASSETS = [
     ("yog", RUST / "crates/yog-cli/icons/yog-cli"),
-    ("yog-generator", RUST / "crates/yog-cli/icons/yog-generator"),
-    ("yog-compiler", RUST / "crates/yog-cli/icons/yog-compiler"),
+    ("yog-script-generator", RUST / "crates/yog-script-generator/icons/yog-script-generator"),
+    ("yog-script-compiler", RUST / "crates/yog-script-compiler/icons/yog-script-compiler"),
     ("yog-script-analyzer", RUST / "crates/yog-script-analyzer/icons/yog-analyzer"),
 ]
 MACHINES = {"x86": 0x14C, "x86_64": 0x8664, "aarch64": 0xAA64}
