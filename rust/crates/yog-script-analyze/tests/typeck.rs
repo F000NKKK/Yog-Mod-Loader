@@ -824,3 +824,36 @@ fn a_pattern_cannot_borrow_a_case_from_another_enum() {
     let source = "enum Mode { Idle, Full } enum Other { Idle, Full } bool Has(Mode mode) => mode is Other.Idle;";
     assert_eq!(codes(source), [script_problem::UNKNOWN_MEMBER]);
 }
+
+#[test]
+fn event_subscription_does_not_make_readonly_delegate_fields_writable() {
+    use yog_script_analyze::check;
+    for (body, expected) in [
+        (
+            "public readonly Action Callback = () => {}; public readonly void Bad() { Callback += () => {}; }",
+            "read-only",
+        ),
+        (
+            "public event Action Changed; public readonly void Bad() { Changed = () => {}; }",
+            "cannot be assigned",
+        ),
+    ] {
+        let source = format!("public readonly class Events {{ {body} }}");
+        let errors: Vec<_> = check("Events.ys", &source)
+            .problems
+            .into_iter()
+            .filter(|p| p.is_error())
+            .collect();
+        assert!(
+            errors.iter().any(|p| p.message.contains(expected)),
+            "{errors:#?}"
+        );
+    }
+    let source = "public readonly class Events { public event Action Changed; public readonly void Subscribe() { Changed += () => {}; } }";
+    let errors: Vec<_> = check("Events.ys", source)
+        .problems
+        .into_iter()
+        .filter(|p| p.is_error())
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+}

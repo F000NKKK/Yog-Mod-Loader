@@ -254,3 +254,110 @@ pub(super) fn jvm_inputs() -> Option<(std::path::PathBuf, Vec<std::path::PathBuf
     );
     Some((jdk, classpath))
 }
+
+#[test]
+fn command_property_combines_availability_and_rechecks_at_dispatch() {
+    use std::process::Command;
+    use yog_script_build::{JvmBuild, build_jar};
+    let source = r#"<Screen id="demo:command" x:Language="YogScript" x:ViewModel="CommandViewModel">
+      <Button enabled="{x:Bind Allowed}" command="{x:Bind SaveCommand}"/>
+      <Label text="{x:Bind Text}"/>
+    </Screen>"#;
+    let vm = r#"using System.Input;
+public class CommandViewModel {
+    public bool Allowed = true;
+    public i32 Count = 0;
+    public readonly ICommand SaveCommand;
+    public CommandViewModel() {
+        SaveCommand = new RelayCommand(parameter => { Count += 1; }, parameter => Count < 2);
+    }
+    public string Text => Count + "";
+}"#;
+    let root = crate::ui::yui::parse_xml(source).unwrap();
+    let generated = generate(&root, "Command", Some("demo")).unwrap();
+    assert!(
+        generated
+            .script
+            .contains("(vm.Allowed) && vm.SaveCommand.CanExecute(null)")
+    );
+    assert!(generated.script.contains("System.Input.ICommand command = vm.SaveCommand; if ((vm.Allowed) && command.CanExecute(null)) { command.Execute(null); }"));
+    assert!(
+        generated
+            .rust
+            .contains("::yog_kit::bind::flag(vm.binding_0)")
+    );
+    let vm_decls = declarations("CommandViewModel.ys", vm, Env::default());
+    let checked = yog_script_analyze::check_in(
+        "Bridge.ys",
+        &generated.script,
+        Env {
+            others: &[&vm_decls],
+            ..Env::default()
+        },
+    );
+    assert!(
+        !checked.problems.iter().any(Diagnostic::is_error),
+        "{:#?}\n{}",
+        checked.problems,
+        generated.script
+    );
+    let Some((jdk, classpath)) = jvm_inputs() else {
+        return;
+    };
+    let work = std::env::temp_dir().join(format!("yog-yui-command-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let jar = work.join("command.jar");
+    let sources = [
+        ("Bridge.ys".into(), generated.script.clone()),
+        ("CommandViewModel.ys".into(), vm.into()),
+    ];
+    let javac = jdk.join("bin").join("javac");
+    let build = JvmBuild {
+        javac: &javac,
+        release: 21,
+        classpath: &classpath,
+        package: "t",
+        work: &work,
+        to_server: false,
+        files: None,
+        mod_id: "demo",
+        content: &[],
+    };
+    build_jar(&sources, &build, &jar).unwrap_or_else(|d| panic!("{d:#?}"));
+    let main = work.join("Main.java");
+    let module = module_name("Command");
+    std::fs::write(&main,format!(r#"
+public class Main {{
+    public static void main(String[] args) throws Exception {{
+        var method = t.BridgeScript.{module}.class.getDeclaredMethod("Bindings", int.class, String.class);
+        method.setAccessible(true);
+        var vm = t.BridgeScript.CommandViewHost.Model;
+        var initial = (t.BridgeScript.{module}.Snapshot)method.invoke(null,0, "");
+        if(!initial.Binding0() || !initial.Binding1().equals("0")) throw new AssertionError(initial);
+        vm.Allowed = false;
+        var denied = (t.BridgeScript.{module}.Snapshot)method.invoke(null,1, "");
+        if(denied.Binding0() || !denied.Binding1().equals("0")) throw new AssertionError(denied);
+        vm.Allowed = true;
+        var first = (t.BridgeScript.{module}.Snapshot)method.invoke(null,1, "");
+        var second = (t.BridgeScript.{module}.Snapshot)method.invoke(null,1, "");
+        var stale = (t.BridgeScript.{module}.Snapshot)method.invoke(null,1, "");
+        if(!first.Binding0() || !first.Binding1().equals("1") || second.Binding0() || !second.Binding1().equals("2") || stale.Binding0() || !stale.Binding1().equals("2")) throw new AssertionError(stale);
+        System.out.println("PASS");
+    }}
+}}
+"#)).unwrap();
+    let cp = std::env::join_paths(classpath.iter().chain([&jar])).unwrap();
+    let output = Command::new(jdk.join("bin").join("java"))
+        .args(["--class-path"])
+        .arg(cp)
+        .arg(main)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), "PASS");
+    std::fs::remove_dir_all(work).unwrap();
+}

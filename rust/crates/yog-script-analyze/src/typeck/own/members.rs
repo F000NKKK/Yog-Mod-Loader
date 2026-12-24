@@ -43,6 +43,7 @@ pub(super) fn members(t: &mut OwnType, body: &[Decl], origin: Option<SymbolSourc
                 }
             }
             DeclKind::Event { ty, name } => {
+                t.events.insert(name.text.clone());
                 value(t, name, ty, origin, SemanticKind::Property);
             }
             DeclKind::Operator(op) => t.operators.push(op.clone()),

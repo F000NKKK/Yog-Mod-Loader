@@ -15,7 +15,7 @@ import java.util.Objects;
 public final class Event<D> {
     /** The handlers' keys and the handlers, index for index; replaced, never changed, as handlers come and go. */
     private List<Object> keys = List.of();
-    private List<D> handlers = List.of();
+    private volatile List<D> handlers = List.of();
 
     /** {@code e += handler}: a lambda or a delegate's value, its own key. */
     public void add(D handler) {

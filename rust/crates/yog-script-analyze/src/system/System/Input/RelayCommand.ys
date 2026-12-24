@@ -1,0 +1,22 @@
+namespace System.Input;
+
+/// A command delegates its work and optional availability to the view model.
+public readonly sealed class RelayCommand : ICommand {
+    private readonly Action<object?> _execute;
+    private readonly Func<object?, bool> _canExecute;
+    public event EventHandler CanExecuteChanged;
+
+    public RelayCommand(Action<object?> execute) {
+        _execute = execute;
+        _canExecute = parameter => true;
+    }
+
+    public RelayCommand(Action<object?> execute, Func<object?, bool> canExecute) {
+        _execute = execute;
+        _canExecute = canExecute;
+    }
+
+    public readonly bool CanExecute(object? parameter) => _canExecute(move parameter);
+    public readonly void Execute(object? parameter) { _execute(move parameter); }
+    public readonly void NotifyCanExecuteChanged() { CanExecuteChanged(this, EventArgs.Empty); }
+}

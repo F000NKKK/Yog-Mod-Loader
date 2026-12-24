@@ -82,6 +82,26 @@ impl Index {
         None
     }
 
+    /// Only classes implementing an interface event need a new JVM accessor;
+    /// the preexisting public instance field remains the concrete API.
+    pub(crate) fn interface_event(&self, t: &TypeRef, name: &str) -> bool {
+        fn find(index: &Index, t: &TypeRef, name: &str, seen: &mut HashSet<TypeRef>) -> bool {
+            if !seen.insert(t.clone()) {
+                return false;
+            }
+            let Some(info) = index.types.get(t) else {
+                return false;
+            };
+            (info.kind == Kind::Interface
+                && index
+                    .events
+                    .get(&(t.0.clone(), name.to_string()))
+                    .is_some_and(Option::is_none))
+                || info.bases.iter().any(|base| find(index, base, name, seen))
+        }
+        find(self, t, name, &mut HashSet::new())
+    }
+
     /// Whether `name` is a unit: the game's (`Ticks`) or one declared.
     pub fn is_unit(&self, name: &str) -> bool {
         yog_script_ids::units::GAME_UNITS.contains(&name) || self.units.contains(name)

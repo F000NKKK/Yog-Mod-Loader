@@ -73,6 +73,26 @@ two-way assignment and `BindBack`. Static markup and localization keep
 using the existing native generator. The JVM bridge checks authored
 expressions against the actual view-model type at script compilation.
 
+For a WPF/WinUI-style command property, import `System.Input` in the view
+model, expose an `ICommand` (for example a `RelayCommand` created with its
+execute and optional availability delegates), and write:
+
+```xml
+<Button text="Submit" command="{x:Bind SubmitCommand}"/>
+```
+
+The snapshot evaluates `CanExecute(null)`; if the markup also defines an
+`enabled` condition, the two checks are combined. Dispatch checks both
+conditions again on the current model before executing the command, so a
+stale enabled button cannot execute a now-disabled command. `ICommand`
+exposes the instance `CanExecuteChanged` event and `RelayCommand` exposes
+`NotifyCanExecuteChanged()`. The existing batch snapshot still updates the
+native widget; an event is not a separate bus or JNI call. This initial
+command-property path is for screen commands without a parameter; the
+existing call form (`{x:Bind Submit()}`) remains available, including row
+commands. Code-behind `x:Class`, typed command parameters and native
+Yog Script MVVM are forthcoming.
+
 ListView and ItemsControl project their entire item collection and template
 bindings into typed row records in that same snapshot. Native ItemsHost keeps
 row instances by key; expose a stable model key for commands and selection.

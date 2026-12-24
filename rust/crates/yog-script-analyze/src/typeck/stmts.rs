@@ -184,7 +184,19 @@ impl Checker<'_, '_, '_> {
     /// delegate: an event's subscription); what's known not null updated.
     fn assign_stmt(&mut self, place: &Expr, op: Option<&BinOp>, value: &Expr) {
         let t = self.expr(place);
-        self.written(place);
+        if self.event_place(place) {
+            // Subscriptions change a guarded event list, not the receiver's
+            // value. This does not allow assigning an event or delegate field.
+            if !matches!(op, Some(BinOp::Add | BinOp::Sub)) {
+                self.report.error(
+                    yog_ids::script_problem::BORROW,
+                    place.span,
+                    "an event is subscribed with += or unsubscribed with -=; it cannot be assigned",
+                );
+            }
+        } else {
+            self.written(place);
+        }
         // `=`, and `+=`/`-=` on a delegate (an event's subscription):
         // the value must be one.
         match op {

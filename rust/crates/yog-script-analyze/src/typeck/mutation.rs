@@ -39,6 +39,32 @@ impl Checker<'_, '_, '_> {
         }
     }
 
+    /// Distinguish a declared event from a same-spelled, ordinary delegate
+    /// field, even when a derived member shadows an inherited declaration.
+    pub(super) fn event_place(&self, place: &Expr) -> bool {
+        let (owner, name) = match &place.kind {
+            ExprKind::Member {
+                expr,
+                name,
+                safe: false,
+            } => (self.types.of(expr), name.text.as_str()),
+            ExprKind::Ident(name) if self.local(name).is_none() => {
+                (self.this.as_ref(), name.as_str())
+            }
+            _ => return false,
+        };
+        let Some(Type::Own(owner, args) | Type::Static(owner, args)) = owner.map(Type::non_null)
+        else {
+            return false;
+        };
+        self.own
+            .lineage(&super::own::TypeKey::new(owner, args.len()))
+            .iter()
+            .filter_map(|key| self.own.of_key(key))
+            .find(|member| member.values.contains_key(name))
+            .is_some_and(|member| member.events.contains(name))
+    }
+
     /// `on.name(…)` (`on` None: `name(…)` on `this`), a method of own type
     /// `of`: one that changes its object is called on one that may change.
     pub(super) fn called_on(&mut self, on: Option<&Expr>, of: &str, name: &str, at: Span) {

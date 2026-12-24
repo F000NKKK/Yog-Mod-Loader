@@ -66,6 +66,7 @@ pub(crate) struct OwnType {
         HashMap<String, Option<(ast::Name, SymbolSource, crate::SemanticKind)>>,
 
     pub values: HashMap<String, ast::Type>,
+    pub events: std::collections::HashSet<String>,
     pub methods: HashMap<String, Vec<Method>>,
     method_origins: HashMap<String, Vec<Option<SymbolSource>>>,
     /// The components an object of it has (`has Charge(…)`), by name.

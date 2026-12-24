@@ -34,6 +34,14 @@ impl Gen<'_> {
         if crate::index::attribute_text(d, EVENT).is_some() {
             return;
         }
+        let symbol = Self::ident(name);
+        let accessor = format!("$event_{symbol}");
+        if place == Place::Interface && !d.has(Modifier::Static) {
+            // Interface events describe instance storage; a Java interface
+            // field would instead be a shared static event for all instances.
+            self.code.line(format!("{EVENT_CLASS}<{ty}> {accessor}();"));
+            return;
+        }
         let stat = if place == Place::File || d.has(Modifier::Static) {
             modifier(yog_script_ids::java::STATIC)
         } else {
@@ -46,8 +54,20 @@ impl Gen<'_> {
         };
         self.code.line(format!(
             "{access}{stat}{FINAL} {EVENT_CLASS}<{ty}> {} = {NEW} {EVENT_CLASS}<>();",
-            Self::ident(name)
+            symbol
         ));
+        if place == Place::Class
+            && !d.has(Modifier::Static)
+            && !d.has(Modifier::Private)
+            && self
+                .owner
+                .as_ref()
+                .is_some_and(|owner| self.index.interface_event(owner, name))
+        {
+            self.code.line(format!(
+                "public {EVENT_CLASS}<{ty}> {accessor}() {{ return {symbol}; }}"
+            ));
+        }
     }
 
     /// The event `e` names, when it names one.
@@ -73,8 +93,21 @@ impl Gen<'_> {
                 Some(Type::Static(o, args)) => {
                     format!("{}.{}", self.index.place(o, args.len()), Self::ident(&name))
                 }
+                Some(Type::Own(owner, args))
+                    if self.index.kind(&(owner.clone(), args.len()))
+                        == Some(crate::index::Kind::Interface)
+                        && address.is_none() =>
+                {
+                    format!("{}.$event_{}()", self.expr(expr), Self::ident(&name))
+                }
                 _ => format!("{}.{}", self.expr(expr), Self::ident(&name)),
             },
+            _ if self.owner.as_ref().is_some_and(|owner| {
+                self.index.kind(owner) == Some(crate::index::Kind::Interface)
+            }) && address.is_none() =>
+            {
+                format!("$event_{}()", Self::ident(&name))
+            }
             _ => Self::ident(&name),
         };
         Some(EventRef {

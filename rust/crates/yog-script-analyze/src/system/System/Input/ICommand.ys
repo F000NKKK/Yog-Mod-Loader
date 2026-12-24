@@ -1,0 +1,8 @@
+namespace System.Input;
+
+/// The platform-independent command contract used by UI bindings.
+public readonly interface ICommand {
+    event EventHandler CanExecuteChanged;
+    readonly bool CanExecute(object? parameter);
+    readonly void Execute(object? parameter);
+}
