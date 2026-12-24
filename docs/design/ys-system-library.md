@@ -139,7 +139,7 @@ panic named as C#'s exception would be (`ArgumentOutOfRange`).
 ### Fixed-length native mutable arrays
 
 A checked class method may take `ref T[]` when `T` is a supported scalar
-(`u8`, `i32`, `i64`, `f64`, `bool`). It is lowered to Rust
+(`u8`, `i32`, `i64`, `f32`, `f64`, `bool`). It is lowered to Rust
 `&mut [T]`, with element writes directly targeting the caller's allocation.
 A `ref` slice may be forwarded from an owned local or exclusive parameter
 to another checked native method, but cannot be rebound, moved into a field,
@@ -162,6 +162,35 @@ uses a native slice iterator with byte-sized copied elements, including
 explicit byte bindings and early break/continue. The checked loop item
 type must exactly match the actual array item; mutable iteration and
 generic byte collection views remain unsupported by this native subset.
+
+### Native binary32 arithmetic
+
+Ordinary native methods and sealed-class scalar fields can now use
+`f32` without widening to `f64`, including flat owned arrays and
+readonly/mutable borrowed slices. The decimal `f32` suffix rounds directly
+to binary32 (no intermediate double rounding); finite literals compile to
+constant bit patterns, including exact public/private literal class constants. Arithmetic and comparison retain IEEE behavior
+without fast-math reassociation or fused multiply-add. The explicit
+unchecked conversions between `f32` and `i32`, `i64`, `f64` follow the
+JVM's rounding and saturation, including NaN-to-integer zero. `Math.Abs`,
+`Math.Min`, and `Math.Max` on exact f32 arguments are supported. Min/max
+evaluate both arguments once in order and preserve JVM NaN propagation and
+signed-zero ordering rather than using Rust's NaN-ignoring extrema.
+
+Flat depth-buffer reads, writes, forwarding, compound assignments, and
+readonly `foreach` share existing ownership proofs. The same source fixture
+runs on a real JVM and native Rust in debug and release, including a decimal
+midpoint and the least subnormal, NaNs/infinities, signed zeros, conversions,
+edge arithmetic and in-place depth writes. NaN payload bits are not an
+arithmetic portability contract. This change is local native lowering:
+provider wire types, generic `f32` collections, native LINQ terminals and
+async task payloads, and unsupported math functions remain separate.
+Mixed-width implicit coercion and checked conversion contexts remain refused.
+On an AMD EPYC 9V45, actual generator output compiled with Rust 1.100
+`-O` uses scalar `subss`/`mulss` for the edge calculation and packed
+`cmpleps` with `movups` in the depth-buffer comparison loop. There is
+no widened f64 edge calculation, JNI call or conversion buffer. This is
+code-generation evidence, not a complete VLSI renderer benchmark.
 
 ### Native scalar dictionaries
 

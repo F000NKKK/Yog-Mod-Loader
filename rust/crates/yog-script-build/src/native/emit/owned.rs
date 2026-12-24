@@ -1,6 +1,6 @@
 //! Narrow owned-class lowering: inline sealed objects, explicit transfers
 //! and checked borrowing. Class references never become general Rust values.
-use super::{Result, Scope, expression, numeric_type, ty};
+use super::{Result, Scope, expression, ty};
 use yog_script_analyze::{
     Type, Types,
     ast::{Arg, Expr, ExprKind, Pass},
@@ -144,7 +144,9 @@ pub(super) fn new_class(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<St
             && (types.is_local(&arg.value) || scope.instance_field(&arg.value, types).is_some())
         {
             values.push(format!("&({})[..]", expression(&arg.value, types, scope)?));
-        } else if param.pass.is_none() && scope.decl_type(&param.ty)? == numeric_type(actual)? {
+        } else if param.pass.is_none()
+            && scope.decl_type(&param.ty)? == super::local_scalar(actual)?
+        {
             values.push(expression(&arg.value, types, scope)?);
         } else {
             return Err("native class constructor needs exact scalars or borrowed arrays".into());

@@ -1,0 +1,57 @@
+fn same(a: f32, b: f32) {
+    assert!(a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()), "{a:?} {b:?}");
+}
+fn main() {
+    use YsFloatSurface as S;
+    assert_eq!(S::ys_Midpoint().to_bits(), 0x3f800001);
+    assert_eq!(S::ys_Smallest().to_bits(), 1);
+    assert_eq!(S::ys_NegativeZero().to_bits(), 0x80000000);
+    let patterns = [0,0x80000000,1,0x80000001,0x007fffff,0x00800000,0x3f800000,
+        0xbf800000,0x3f800001,0x7f7fffff,0xff7fffff,0x7f800000,0xff800000,0x7fc12345,0xffc12345];
+    for a in patterns.map(f32::from_bits) {
+        same(S::ys_Negate(a),-a);
+        same(S::ys_Magnitude(a),a.abs());
+        assert_eq!(S::ys_PixelIndex(a),a as i32);
+        assert_eq!(S::ys_ToLong(a),a as i64);
+        same(S::ys_Narrow(S::ys_Widen(a)),a);
+        for b in patterns.map(f32::from_bits) {
+            same(S::ys_Divide(a,b),a/b);
+            same(S::ys_Remainder(a,b),a%b);
+            let min = if a.is_nan() {a} else if b.is_nan() {b} else if a==b {f32::from_bits(a.to_bits() | b.to_bits())} else {a.min(b)};
+            let max = if a.is_nan() {a} else if b.is_nan() {b} else if a==b {f32::from_bits(a.to_bits() & b.to_bits())} else {a.max(b)};
+            same(S::ys_Minimum(a,b),min);
+            same(S::ys_Maximum(a,b),max);
+        }
+    }
+    for wide in [f64::MIN, f64::MAX, f64::NAN, f64::INFINITY, f64::NEG_INFINITY,
+        -0.0, 0.0, 1e-50, -1e-50, 1e40, 1.0000000596046448, 1.000000059604645] {
+        same(S::ys_Narrow(wide),wide as f32);
+    }
+    for value in [i64::MIN,-16777217,0,16777217,i64::MAX] {
+        same(S::ys_FromLong(value),value as f32);
+    }
+    let mut state=0x9e3779b9u32;
+    for _ in 0..8192 {
+        let mut next=|| {state ^= state<<13;state ^= state>>17;state ^= state<<5;f32::from_bits(state)};
+        let (ax,ay,bx,by,x,y)=(next(),next(),next(),next(),next(),next());
+        let model=S::new(ax,ay);
+        same(model.ys_Edge(bx,by,x,y),(bx-ax)*(y-ay)-(by-ay)*(x-ax));
+        same(S::ys_Create(ax,ay,bx,by),(bx-ax)*(0.5-ay)-(by-ay)*(0.5-ax));
+    }
+    for p in [i32::MIN,-16777217,-1,0,1,16777217,i32::MAX] {
+        same(S::ys_PixelCenter(p),p as f32+0.5);
+        same(YsFloatViewport::new().ys_Center(p),p as f32+0.5);
+    }
+    let model=S::new(0.0,0.0);
+    let mut depth=[-0.0,1.0,2.0,f32::NAN,f32::NEG_INFINITY];
+    let input=[0.0,0.0,3.0,10.0,f32::INFINITY];
+    let ptr=depth.as_ptr();
+    assert_eq!(model.ys_DepthPass(&mut depth,&input),3);
+    same(depth[0],0.0); same(depth[1],1.0); same(depth[2],3.0);
+    assert!(depth[3].is_nan()); same(depth[4],f32::INFINITY);
+    model.ys_Forward(&mut depth,1,0.25);
+    same(depth[1],1.25);
+    assert_eq!(ptr,depth.as_ptr());
+    same(S::ys_Sum(&[16777216.0,1.0,-16777216.0]),0.0);
+    assert_eq!(S::ys_Fresh(-0.0).iter().map(|x|x.to_bits()).collect::<Vec<_>>(),[0,0x80000000,0]);
+}

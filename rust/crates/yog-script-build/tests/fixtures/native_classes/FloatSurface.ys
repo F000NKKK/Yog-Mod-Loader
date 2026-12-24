@@ -1,0 +1,71 @@
+// Screen-space edge evaluation and the depth test use binary32 throughout.
+public sealed class FloatSurface {
+    public const f32 HalfPixel = 0.5f32;
+    private const f32 BelowZero = -0.0f32;
+    private readonly f32 _x;
+    private readonly f32 _y;
+
+    public FloatSurface(f32 x, f32 y) {
+        _x = x;
+        _y = y;
+    }
+
+    public readonly f32 Edge(f32 bx, f32 by, f32 x, f32 y) =>
+        (bx - _x) * (y - _y) - (by - _y) * (x - _x);
+
+    public static f32 PixelCenter(i32 pixel) => (f32)pixel + HalfPixel;
+    public static i32 PixelIndex(f32 pixel) => (i32)pixel;
+    public static f32 FromLong(i64 value) => (f32)value;
+    public static i64 ToLong(f32 value) => (i64)value;
+    public static f32 Narrow(f64 value) => (f32)value;
+    public static f64 Widen(f32 value) => (f64)value;
+    public static f32 Negate(f32 value) => -value;
+    public static f32 Divide(f32 a, f32 b) => a / b;
+    public static f32 Remainder(f32 a, f32 b) => a % b;
+    public static f32 Minimum(f32 a, f32 b) => Math.Min(a, b);
+    public static f32 Maximum(f32 a, f32 b) => Math.Max(a, b);
+    public static f32 Magnitude(f32 value) => Math.Abs(value);
+
+    // Direct rounding at a decimal midpoint versus f64-to-f32 double rounding.
+    public static f32 Midpoint() => 1.0000000596046448f32;
+    public static f32 Smallest() => 1.401298464324817e-45f32;
+    public static f32 NegativeZero() => BelowZero;
+
+    public readonly i32 DepthPass(ref f32[] depth, in f32[] incoming) {
+        let mut changed = 0;
+        for (let mut index = 0; index < incoming.Length; index += 1) {
+            if (incoming[index] >= depth[index]) {
+                depth[index] = incoming[index];
+                changed += 1;
+            }
+        }
+        return changed;
+    }
+
+    public readonly void Accumulate(ref f32[] depth, i32 index, f32 value) {
+        depth[index] += value;
+    }
+
+    public readonly void Forward(ref f32[] depth, i32 index, f32 value) {
+        Accumulate(ref depth, index, value);
+    }
+
+    public static f32 Sum(in f32[] values) {
+        let mut sum = 0.0f32;
+        foreach (f32 value in values) {
+            sum += value;
+        }
+        return sum;
+    }
+
+    public static f32[] Fresh(f32 value) {
+        let result = new f32[3];
+        result[1] = value;
+        return result;
+    }
+
+    public static f32 Create(f32 x, f32 y, f32 bx, f32 by) {
+        let surface = new FloatSurface(x,y);
+        return surface.Edge(bx,by,HalfPixel,HalfPixel);
+    }
+}

@@ -134,18 +134,22 @@ impl<'a> ClassSource<'a> {
                 .value
                 .as_ref()
                 .ok_or("native class constant needs initialization")?;
-            if !matches!(value.kind, ExprKind::Int(_))
-                || declared != "i32"
+            let literal = match declared.as_str() {
+                "i32" => matches!(value.kind, ExprKind::Int(_)),
+                "f32" => float_constant(value, &self.checked.types),
+                _ => false,
+            };
+            if !literal
                 || declaration
                     .modifiers
                     .iter()
                     .any(|m| !matches!(m, Modifier::Public | Modifier::Private | Modifier::Const))
                 || !self.scope.constants.insert(&field.name.text)
             {
-                return Err("native class constants require literal i32 declarations".into());
+                return Err("native class constants require exact i32 or f32 literals".into());
             }
             self.constants.push_str(&format!(
-                "{}const {}: i32 = {};\n",
+                "{}const {}: {declared} = {};\n",
                 visibility(declaration),
                 emit::ident("k", &field.name.text)?,
                 emit::expression(value, &self.checked.types, &self.scope)?
@@ -428,6 +432,26 @@ fn owned_parameter(param: &Param, scope: &emit::Scope<'_>) -> Result<String> {
     ))
 }
 
+/// A literal binary32 constant, optionally with its own unary sign.
+fn float_constant(value: &Expr, types: &yog_script_analyze::Types) -> bool {
+    if types.of(value) != Some(&yog_script_analyze::Type::F32) {
+        return false;
+    }
+    match &value.kind {
+        ExprKind::Unit { unit, .. } => unit == "f32",
+        ExprKind::Float(_) => true,
+        ExprKind::Unary {
+            op: yog_script_analyze::ast::UnOp::Neg,
+            expr,
+        } => {
+            types.of(expr) == Some(&yog_script_analyze::Type::F32)
+                && (matches!(&expr.kind, ExprKind::Unit { unit, .. } if unit == "f32")
+                    || matches!(expr.kind, ExprKind::Float(_)))
+        }
+        _ => false,
+    }
+}
+
 fn method_parameters(
     params: &[Param],
     scope: &emit::Scope<'_>,
@@ -467,7 +491,7 @@ fn method_parameter(
             .strip_prefix("Vec<")
             .and_then(|v| v.strip_suffix('>'))
             .ok_or("native ref parameters require a flat array")?;
-        if !matches!(element, "u8" | "i32" | "i64" | "f64" | "bool") {
+        if !matches!(element, "u8" | "i32" | "i64" | "f32" | "f64" | "bool") {
             return Err("native ref arrays require scalar elements".into());
         }
         return Ok(format!(

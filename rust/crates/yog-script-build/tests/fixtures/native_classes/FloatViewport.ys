@@ -1,0 +1,3 @@
+public sealed class FloatViewport {
+    public readonly f32 Center(i32 pixel) => (f32)pixel + FloatSurface.HalfPixel;
+}

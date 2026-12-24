@@ -21,26 +21,38 @@ pub(super) fn ident(prefix: &str, name: &str) -> Result<String> {
     Ok(format!("{prefix}_{name}"))
 }
 
-/// Local native byte storage is independent of the existing provider wire ABI.
-fn byte_type(ty: &ast::Type) -> bool {
-    matches!(&ty.kind, TypeKind::Path { path, args } if path.len() == 1 && path[0].text == "u8" && args.is_empty())
+/// Local native scalar storage is independent of the existing provider wire ABI.
+fn local_only_type(ty: &ast::Type) -> Option<&'static str> {
+    let TypeKind::Path { path, args } = &ty.kind else {
+        return None;
+    };
+    if path.len() != 1 || !args.is_empty() {
+        return None;
+    }
+    match path[0].text.as_str() {
+        "u8" => Some("u8"),
+        "f32" => Some("f32"),
+        _ => None,
+    }
 }
 
 pub(super) fn decl_type(ty: &ast::Type) -> Result<String> {
-    if byte_type(ty) {
-        return Ok("u8".into());
+    if let Some(scalar) = local_only_type(ty) {
+        return Ok(scalar.into());
     }
-    if matches!(&ty.kind, TypeKind::Array { item, rank: 1 } if byte_type(item)) {
-        return Ok("Vec<u8>".into());
+    if let TypeKind::Array { item, rank: 1 } = &ty.kind
+        && let Some(scalar) = local_only_type(item)
+    {
+        return Ok(format!("Vec<{scalar}>"));
     }
     Ok(super::WireType::parse(ty)?.to_string())
 }
 
 pub(super) fn local_scalar(ty: &Type) -> Result<&'static str> {
-    if *ty == Type::U8 {
-        Ok("u8")
-    } else {
-        numeric_type(ty)
+    match ty {
+        Type::U8 => Ok("u8"),
+        Type::F32 => Ok("f32"),
+        _ => numeric_type(ty),
     }
 }
 
@@ -82,9 +94,9 @@ impl Scope<'_> {
     pub(super) fn decl_type(&self, ty: &ast::Type) -> Result<String> {
         if let Some((_, item)) = self.collections.written(ty) {
             let item = decl_type(item)?;
-            if item == "u8" {
+            if matches!(item.as_str(), "u8" | "f32") {
                 return Err(
-                    "native byte collection views are not supported yet; use a flat array".into(),
+                    "native local-only scalar collection views require a flat array".into(),
                 );
             }
             return Ok(format!("Vec<{item}>"));
@@ -241,6 +253,14 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                 .map_err(|_| "native byte literal requires an exact decimal u8")?;
             Ok(format!("{byte}u8"))
         }
+        ExprKind::Unit { value, unit } if unit == "f32" && ty(types, e)? == &Type::F32 => {
+            float32_literal(value)
+        }
+        ExprKind::Float(n) if ty(types, e)? == &Type::F32 => {
+            // Match the JVM emitter's decimal spelling, not a second cast
+            // of the parsed f64, which can double-round at a midpoint.
+            float32_literal(&format!("{n:?}"))
+        }
         ExprKind::Float(n) if ty(types, e)? == &Type::F64 && n.is_finite() => {
             Ok(format!("{n:?}f64"))
         }
@@ -285,7 +305,7 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             name,
             safe: false,
         } if matches!(&expr.kind, ExprKind::Ident(owner) if scope.public_constants.is_some_and(|constants| constants.get(owner.as_str()).is_some_and(|fields| fields.contains(name.text.as_str()))) && !types.is_local(expr))
-            && ty(types, e)? == &Type::I32 =>
+            && matches!(ty(types, e)?, Type::I32 | Type::F32) =>
         {
             let ExprKind::Ident(owner) = &expr.kind else {
                 unreachable!()
@@ -335,9 +355,25 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             expr,
         } => match ty(types, expr)? {
             Type::I32 | Type::I64 => Ok(format!("({}).wrapping_neg()", emit(expr)?)),
-            Type::F64 => Ok(format!("(-({}))", emit(expr)?)),
+            Type::F32 | Type::F64 => Ok(format!("(-({}))", emit(expr)?)),
             _ => Err("unsupported native negation".into()),
         },
+        ExprKind::Cast { expr, .. }
+            if matches!(
+                (ty(types, expr)?, ty(types, e)?),
+                (Type::I32 | Type::I64 | Type::F64, Type::F32)
+                    | (Type::F32, Type::I32 | Type::I64 | Type::F64)
+            ) =>
+        {
+            // These unchecked conversions share Java's rounding/saturation
+            // rules. Checked contexts and user conversion operators are
+            // refused elsewhere, rather than silently changing semantics.
+            Ok(format!(
+                "(({}) as {})",
+                emit(expr)?,
+                local_scalar(ty(types, e)?)?
+            ))
+        }
         ExprKind::Unary {
             op: UnOp::Not,
             expr,
@@ -415,6 +451,8 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             }
             let zero = if kind == "u8" {
                 "0u8"
+            } else if kind == "f32" {
+                "0.0f32"
             } else {
                 match super::Scalar::parse(elem)? {
                     super::Scalar::I32 => "0i32",
@@ -434,6 +472,21 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             e.span.start
         )),
     }
+}
+
+/// Parse explicit binary32 decimal literals directly to their exact bits.
+fn float32_literal(value: &str) -> Result<String> {
+    let rounded = value
+        .parse::<f32>()
+        .map_err(|_| "native f32 literal requires a decimal number")?;
+    let nonzero_mantissa = value
+        .split(['e', 'E'])
+        .next()
+        .is_some_and(|mantissa| mantissa.bytes().any(|byte| matches!(byte, b'1'..=b'9')));
+    if !rounded.is_finite() || (rounded == 0.0 && nonzero_mantissa) {
+        return Err("native f32 literal is outside the finite representable range".into());
+    }
+    Ok(format!("f32::from_bits(0x{:08x}u32)", rounded.to_bits()))
 }
 
 /// Fuse scalar dictionary lookups with nullable operations; the owned
@@ -594,6 +647,14 @@ fn call(
             ("Ceiling", [arg], [value], Type::F64) if ty(types, &arg.value)? == &Type::F64 => {
                 Ok(format!("({value}).ceil()"))
             }
+            ("Abs", [arg], [value], Type::F32) if ty(types, &arg.value)? == &Type::F32 => {
+                Ok(format!("({value}).abs()"))
+            }
+            ("Min" | "Max", [a, b], [x, y], Type::F32)
+                if ty(types, &a.value)? == &Type::F32 && ty(types, &b.value)? == &Type::F32 =>
+            {
+                Ok(float32_extreme(name, x, y))
+            }
             ("Max", [a, b], [x, y], Type::I32)
                 if ty(types, &a.value)? == &Type::I32 && ty(types, &b.value)? == &Type::I32 =>
             {
@@ -708,6 +769,19 @@ fn call(
     ))
 }
 
+/// Java Math propagates either NaN, and orders -0 below +0. Rust's
+/// ordinary max/min ignore one NaN, so they are not interchangeable.
+fn float32_extreme(name: &str, x: &str, y: &str) -> String {
+    let (comparison, zero_bits) = if name == "Max" {
+        (">", "&")
+    } else {
+        ("<", "|")
+    };
+    format!(
+        "({{ let a = {x}; let b = {y}; if a.is_nan() {{ a }} else if b.is_nan() {{ b }} else if a == b {{ f32::from_bits(a.to_bits() {zero_bits} b.to_bits()) }} else if a {comparison} b {{ a }} else {{ b }} }})"
+    )
+}
+
 pub(super) fn binary(op: BinOp, ty: &Type, l: &str, r: &str) -> Result<String> {
     local_scalar(ty)?;
     let plain = match op {
@@ -730,11 +804,11 @@ pub(super) fn binary(op: BinOp, ty: &Type, l: &str, r: &str) -> Result<String> {
             };
             return Ok(format!("({l}).{method}({r})"));
         }
-        BinOp::Add if *ty == Type::F64 => "+",
-        BinOp::Sub if *ty == Type::F64 => "-",
-        BinOp::Mul if *ty == Type::F64 => "*",
-        BinOp::Div if *ty == Type::F64 => "/",
-        BinOp::Rem if *ty == Type::F64 => "%",
+        BinOp::Add if matches!(ty, Type::F32 | Type::F64) => "+",
+        BinOp::Sub if matches!(ty, Type::F32 | Type::F64) => "-",
+        BinOp::Mul if matches!(ty, Type::F32 | Type::F64) => "*",
+        BinOp::Div if matches!(ty, Type::F32 | Type::F64) => "/",
+        BinOp::Rem if matches!(ty, Type::F32 | Type::F64) => "%",
         _ => return Err("unsupported native operator".into()),
     };
     Ok(format!("({l} {plain} {r})"))

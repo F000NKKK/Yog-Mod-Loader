@@ -1,0 +1,52 @@
+((java.util.function.Supplier<String>) () -> {
+    var model = new t.FloatSurfaceScript.FloatSurface(0,0);
+    java.util.function.BiPredicate<Float,Float> same=(left,right)->Float.floatToIntBits(left)==Float.floatToIntBits(right);
+    if(Float.floatToRawIntBits(t.FloatSurfaceScript.FloatSurface.Midpoint())!=0x3f800001
+        || Float.floatToRawIntBits(t.FloatSurfaceScript.FloatSurface.Smallest())!=1
+        || Float.floatToRawIntBits(t.FloatSurfaceScript.FloatSurface.NegativeZero())!=0x80000000) return "literal";
+    int[] patterns={0,0x80000000,1,0x80000001,0x007fffff,0x00800000,0x3f800000,
+        0xbf800000,0x3f800001,0x7f7fffff,0xff7fffff,0x7f800000,0xff800000,0x7fc12345,0xffc12345};
+    for(int bits:patterns) {
+        float left=Float.intBitsToFloat(bits);
+        if(!same.test(t.FloatSurfaceScript.FloatSurface.Negate(left),-left)
+            || !same.test(t.FloatSurfaceScript.FloatSurface.Magnitude(left),Math.abs(left))
+            || t.FloatSurfaceScript.FloatSurface.PixelIndex(left)!=(int)left
+            || t.FloatSurfaceScript.FloatSurface.ToLong(left)!=(long)left
+            || !same.test(t.FloatSurfaceScript.FloatSurface.Narrow(t.FloatSurfaceScript.FloatSurface.Widen(left)),left)) return "unary/cast";
+        for(int other:patterns) {
+            float b=Float.intBitsToFloat(other);
+            if(!same.test(t.FloatSurfaceScript.FloatSurface.Divide(left,b),left/b)
+                || !same.test(t.FloatSurfaceScript.FloatSurface.Remainder(left,b),left%b)
+                || !same.test(t.FloatSurfaceScript.FloatSurface.Minimum(left,b),Math.min(left,b))
+                || !same.test(t.FloatSurfaceScript.FloatSurface.Maximum(left,b),Math.max(left,b))) return "binary";
+        }
+    }
+    for(double wide:new double[]{-Double.MAX_VALUE,Double.MAX_VALUE,Double.NaN,Double.POSITIVE_INFINITY,
+        Double.NEGATIVE_INFINITY,-0.0,0.0,1e-50,-1e-50,1e40,1.0000000596046448,1.000000059604645}) {
+        if(!same.test(t.FloatSurfaceScript.FloatSurface.Narrow(wide),(float)wide)) return "narrow";
+    }
+    for(long value:new long[]{Long.MIN_VALUE,-16777217,0,16777217,Long.MAX_VALUE}) {
+        if(!same.test(t.FloatSurfaceScript.FloatSurface.FromLong(value),(float)value)) return "long";
+    }
+    int[] state={0x9e3779b9};
+    java.util.function.Supplier<Float> next=()->{state[0]^=state[0]<<13;state[0]^=state[0]>>>17;state[0]^=state[0]<<5;return Float.intBitsToFloat(state[0]);};
+    for(int i=0;i<8192;i++) {
+        float ax=next.get(),ay=next.get(),bx=next.get(),by=next.get(),x=next.get(),y=next.get();
+        var surface=new t.FloatSurfaceScript.FloatSurface(ax,ay);
+        if(!same.test(surface.Edge(bx,by,x,y),(bx-ax)*(y-ay)-(by-ay)*(x-ax))
+            || !same.test(t.FloatSurfaceScript.FloatSurface.Create(ax,ay,bx,by),(bx-ax)*(0.5f-ay)-(by-ay)*(0.5f-ax))) return "edge";
+    }
+    for(int p:new int[]{Integer.MIN_VALUE,-16777217,-1,0,1,16777217,Integer.MAX_VALUE}) {
+        if(!same.test(t.FloatSurfaceScript.FloatSurface.PixelCenter(p),(float)p+0.5f)
+            || !same.test(new t.FloatViewportScript.FloatViewport().Center(p),(float)p+0.5f)) return "pixel center";
+    }
+    float[] depth={-0.0f,1,2,Float.NaN,Float.NEGATIVE_INFINITY};
+    float[] incoming={0,0,3,10,Float.POSITIVE_INFINITY};
+    var cell=new dev.yog.script.Ref<float[]>(depth);
+    if(model.DepthPass(cell,incoming)!=3 || !java.util.Arrays.equals(depth,new float[]{0,1,3,Float.NaN,Float.POSITIVE_INFINITY})) return "depth";
+    model.Forward(cell,1,0.25f);
+    if(cell.value!=depth || depth[1]!=1.25f) return "ref identity";
+    if(!same.test(t.FloatSurfaceScript.FloatSurface.Sum(new float[]{16777216,1,-16777216}),0f)) return "rounding";
+    if(!java.util.Arrays.equals(t.FloatSurfaceScript.FloatSurface.Fresh(-0.0f),new float[]{0,-0.0f,0})) return "array";
+    return "PASS";
+}).get()
