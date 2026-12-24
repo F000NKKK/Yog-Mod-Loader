@@ -37,14 +37,14 @@ public final class LogValuesFormatter {
         var text = new dev.yog.script.text.StringBuilder();
         var i = 0;
         while ((i < dev.yog.script.host.String.Length(format))) {
-            final var c = dev.yog.script.host.String.get_Item(format, i);
-            if (((((c == '{') || (c == '}')) && ((i + 1) < dev.yog.script.host.String.Length(format))) && (dev.yog.script.host.String.get_Item(format, (i + 1)) == c))) {
+            final char c = dev.yog.script.host.String.get_Item(format, i);
+            if (((((((char) (c)) == ((char) ('{'))) || (((char) (c)) == ((char) ('}')))) && ((i + 1) < dev.yog.script.host.String.Length(format))) && (((char) (dev.yog.script.host.String.get_Item(format, (i + 1)))) == ((char) (c))))) {
                 text.Append(c);
                 i += 2;
             }
             else {
-                if ((c == '{')) {
-                    final var end = HoleEnd(format, (i + 1));
+                if ((((char) (c)) == ((char) ('{')))) {
+                    final int end = HoleEnd(format, (i + 1));
                     if ((end < 0)) {
                         text.Append(dev.yog.script.host.String.Substring(format, i));
                         i = dev.yog.script.host.String.Length(format);
@@ -66,9 +66,9 @@ public final class LogValuesFormatter {
     }
     private static int HoleEnd(String format, int from) {
          {
-            var j = from;
+            int j = from;
             for (; (j < dev.yog.script.host.String.Length(format)); j += 1) {
-                if ((dev.yog.script.host.String.get_Item(format, j) == '}')) {
+                if ((((char) (dev.yog.script.host.String.get_Item(format, j))) == ((char) ('}')))) {
                     return j;
                 }
             }
@@ -78,13 +78,13 @@ public final class LogValuesFormatter {
     private void Hole(String inside) {
         var name = inside;
         var format = "";
-        final var colon = dev.yog.script.host.String.IndexOf(name, ':');
+        final int colon = dev.yog.script.host.String.IndexOf(name, ':');
         if ((colon >= 0)) {
             format = dev.yog.script.host.String.Substring(name, (colon + 1));
             name = dev.yog.script.host.String.Substring(name, 0, colon);
         }
         var alignment = 0;
-        final var comma = dev.yog.script.host.String.IndexOf(name, ',');
+        final int comma = dev.yog.script.host.String.IndexOf(name, ',');
         if ((comma >= 0)) {
             alignment = dev.yog.script.host.Int32.Parse(dev.yog.script.host.String.Trim(dev.yog.script.host.String.Substring(name, (comma + 1))));
             name = dev.yog.script.host.String.Substring(name, 0, comma);
@@ -108,7 +108,7 @@ public final class LogValuesFormatter {
         return written.ToString();
     }
     private static String Formatted(Object value, String format) {
-        if (((dev.yog.script.host.String.Length(format) == 0) || java.util.Objects.equals(value, null))) {
+        if (((((int) (dev.yog.script.host.String.Length(format))) == ((int) (0))) || java.util.Objects.equals(value, null))) {
             return FormatValue(value);
         }
         return dev.yog.script.host.String.Format((("{0:" + format) + "}"), new Object[] { value });

@@ -86,7 +86,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         }
     }
     private boolean ReserveEntry() {
-        if ((_capacity == 0)) {
+        if ((((int) (_capacity)) == ((int) (0)))) {
             return true;
         }
         while (true) {
@@ -95,13 +95,13 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
                 _dropped.Increment(dev.yog.script.threading.MemoryOrder.SeqCst);
                 return false;
             }
-            if ((_accepted.CompareExchange(current, (current + 1), dev.yog.script.threading.MemoryOrder.SeqCst) == current)) {
+            if ((((int) (_accepted.CompareExchange(current, (current + 1), dev.yog.script.threading.MemoryOrder.SeqCst))) == ((int) (current)))) {
                 return true;
             }
         }
     }
     private void ReleaseEntry() {
-        if ((_capacity != 0)) {
+        if ((((int) (_capacity)) != ((int) (0)))) {
             _accepted.Decrement(dev.yog.script.threading.MemoryOrder.SeqCst);
         }
     }

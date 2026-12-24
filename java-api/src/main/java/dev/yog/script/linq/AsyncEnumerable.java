@@ -363,7 +363,7 @@ public class AsyncEnumerable {
             return;
             case 8:
             left$v3 -= 1;
-            if (!((left$v3 == 0))) if (true) { $state = 9; continue $loop; }
+            if (!((((int) (left$v3)) == ((int) (0))))) if (true) { $state = 9; continue $loop; }
             if (true) { $finish(null); return; }
             if (true) { $state = 10; continue $loop; }
             case 9:

@@ -345,6 +345,18 @@ impl Gen<'_> {
         } else {
             (l, r)
         };
+        // A checked non-null scalar may still be boxed by Java generic
+        // storage (List<T>, Ref<T>, generic calls). Force scalar equality,
+        // never Java reference identity. This also keeps IEEE == semantics
+        // rather than Objects.equals' NaN/signed-zero behavior.
+        if matches!(op, BinOp::Eq | BinOp::NotEq)
+            && let (Some(left), Some(right)) = (
+                self.types.of(left).and_then(primitive),
+                self.types.of(right).and_then(primitive),
+            )
+        {
+            return format!("((({left}) ({l})) {} (({right}) ({r})))", op_text(op));
+        }
         let objects =
             !matches!(self.types.of(left).map(|t| t.non_null()), Some(t) if primitive(t).is_some());
         match op {

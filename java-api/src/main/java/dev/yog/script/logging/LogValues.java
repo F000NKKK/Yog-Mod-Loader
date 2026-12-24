@@ -25,7 +25,7 @@ public abstract class LogValues implements dev.yog.script.collections.generic.IR
         return (ValueCount() + 1);
     }
     public dev.yog.script.collections.generic.KeyValuePair<String, Object> get_Item(int index) {
-        if ((index == ValueCount())) {
+        if ((((int) (index)) == ((int) (ValueCount())))) {
             return new dev.yog.script.collections.generic.KeyValuePair<String, Object>(dev.yog.script.logging.LogValuesFormatter.OriginalFormat, Template());
         }
         return new dev.yog.script.collections.generic.KeyValuePair<String, Object>(NameAt(index), ValueAt(index));

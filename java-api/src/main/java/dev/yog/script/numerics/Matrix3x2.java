@@ -76,8 +76,8 @@ public final class Matrix3x2 implements dev.yog.script.IEquatable<dev.yog.script
         return ((M11 * M22) - (M21 * M12));
     }
     public static dev.yog.script.numerics.Matrix3x2 Invert(dev.yog.script.numerics.Matrix3x2 m) {
-        final var det = m.GetDeterminant();
-        if ((det == 0)) {
+        final float det = m.GetDeterminant();
+        if ((((float) (det)) == ((int) (0)))) {
             return null;
         }
         final var inv = (1 / det);
@@ -90,7 +90,7 @@ public final class Matrix3x2 implements dev.yog.script.IEquatable<dev.yog.script
         return new dev.yog.script.numerics.Matrix3x2(((a.M11 * b.M11) + (a.M12 * b.M21)), ((a.M11 * b.M12) + (a.M12 * b.M22)), ((a.M21 * b.M11) + (a.M22 * b.M21)), ((a.M21 * b.M12) + (a.M22 * b.M22)), (((a.M31 * b.M11) + (a.M32 * b.M21)) + b.M31), (((a.M31 * b.M12) + (a.M32 * b.M22)) + b.M32));
     }
     public static boolean op_Equality(dev.yog.script.numerics.Matrix3x2 a, dev.yog.script.numerics.Matrix3x2 b) {
-        return ((((((a.M11 == b.M11) && (a.M12 == b.M12)) && (a.M21 == b.M21)) && (a.M22 == b.M22)) && (a.M31 == b.M31)) && (a.M32 == b.M32));
+        return ((((((((float) (a.M11)) == ((float) (b.M11))) && (((float) (a.M12)) == ((float) (b.M12)))) && (((float) (a.M21)) == ((float) (b.M21)))) && (((float) (a.M22)) == ((float) (b.M22)))) && (((float) (a.M31)) == ((float) (b.M31)))) && (((float) (a.M32)) == ((float) (b.M32))));
     }
     public static boolean op_Inequality(dev.yog.script.numerics.Matrix3x2 a, dev.yog.script.numerics.Matrix3x2 b) {
         return (!dev.yog.script.numerics.Matrix3x2.op_Equality(a.copy(), b.copy()));

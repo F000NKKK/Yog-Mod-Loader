@@ -113,7 +113,7 @@ public class LoggerMessage {
 };
     }
     private static void Expect(dev.yog.script.logging.LogValuesFormatter formatter, int count) {
-        if ((formatter.ValueNames.Count() != count)) {
+        if ((((int) (formatter.ValueNames.Count())) != ((int) (count)))) {
             dev.yog.script.Ys.panic(String.valueOf("the message template has another number of holes than the values given"), "LoggerMessage.ys:135");
         }
     }

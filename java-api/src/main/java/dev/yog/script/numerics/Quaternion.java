@@ -77,15 +77,15 @@ public final class Quaternion implements dev.yog.script.IEquatable<dev.yog.scrip
         return new dev.yog.script.numerics.Quaternion((-q.X), (-q.Y), (-q.Z), q.W);
     }
     public static dev.yog.script.numerics.Quaternion Inverse(dev.yog.script.numerics.Quaternion q) {
-        final var n = q.LengthSquared();
+        final float n = q.LengthSquared();
         return new dev.yog.script.numerics.Quaternion(((-q.X) / n), ((-q.Y) / n), ((-q.Z) / n), (q.W / n));
     }
     public static dev.yog.script.numerics.Quaternion Normalize(dev.yog.script.numerics.Quaternion q) {
-        final var n = q.Length();
+        final float n = q.Length();
         return new dev.yog.script.numerics.Quaternion((q.X / n), (q.Y / n), (q.Z / n), (q.W / n));
     }
     public static dev.yog.script.numerics.Quaternion Slerp(dev.yog.script.numerics.Quaternion a, dev.yog.script.numerics.Quaternion b, float amount) {
-        var cos = Dot(a.copy(), b.copy());
+        float cos = Dot(a.copy(), b.copy());
         var sign = 1.0f;
         if ((cos < 0)) {
             cos = (-cos);
@@ -111,7 +111,7 @@ public final class Quaternion implements dev.yog.script.IEquatable<dev.yog.scrip
         return new dev.yog.script.numerics.Quaternion((-q.X), (-q.Y), (-q.Z), (-q.W));
     }
     public static boolean op_Equality(dev.yog.script.numerics.Quaternion a, dev.yog.script.numerics.Quaternion b) {
-        return ((((a.X == b.X) && (a.Y == b.Y)) && (a.Z == b.Z)) && (a.W == b.W));
+        return ((((((float) (a.X)) == ((float) (b.X))) && (((float) (a.Y)) == ((float) (b.Y)))) && (((float) (a.Z)) == ((float) (b.Z)))) && (((float) (a.W)) == ((float) (b.W))));
     }
     public static boolean op_Inequality(dev.yog.script.numerics.Quaternion a, dev.yog.script.numerics.Quaternion b) {
         return (!dev.yog.script.numerics.Quaternion.op_Equality(a.copy(), b.copy()));

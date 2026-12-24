@@ -28,7 +28,7 @@ public final class EventId implements dev.yog.script.IEquatable<dev.yog.script.l
         return new dev.yog.script.logging.EventId(i, null);
     }
     public boolean Equals(dev.yog.script.logging.EventId other) {
-        return (Id == other.Id);
+        return (((int) (Id)) == ((int) (other.Id)));
     }
     public boolean EventId$Equals(Object obj) {
         return ((obj instanceof dev.yog.script.logging.EventId other) && Equals(other.copy()));

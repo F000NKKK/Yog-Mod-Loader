@@ -400,3 +400,28 @@ public readonly sealed class BoundedSink : QueuedLoggerProvider {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn generic_numeric_operands_compare_values_not_box_identity() {
+    let source = r#"public static class Comparisons {
+        public static bool Run() {
+            let mut numbers = new List<i32>();
+            numbers.Add(123456); numbers.Add(123456); numbers.Add(123457);
+            let a = numbers[0]; let b = numbers[1];
+            if (a != b || numbers[0] != numbers[1] || numbers[0] == numbers[2]) { return false; }
+            let mut doubles = new List<f64>();
+            doubles.Add(4.5); doubles.Add(4.5); doubles.Add(-0.0); doubles.Add(0.0);
+            if (doubles[0] != doubles[1] || doubles[2] != doubles[3]) { return false; }
+            let nan = 0.0 / 0.0;
+            doubles.Add(nan); doubles.Add(nan);
+            return doubles[4] != doubles[5];
+        }
+    }"#;
+    let Some(result) = support::run(
+        &[("Comparisons.ys", source)],
+        "t.ComparisonsScript.Comparisons.Run()",
+    ) else {
+        return;
+    };
+    assert_eq!(result, "true");
+}

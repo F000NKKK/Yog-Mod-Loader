@@ -60,7 +60,7 @@ public final class FormattedLogValues implements dev.yog.script.collections.gene
         return (java.util.Objects.equals(_formatter, null) ? 1 : (_formatter.ValueNames.Count() + 1));
     }
     public dev.yog.script.collections.generic.KeyValuePair<String, Object> get_Item(int index) {
-        if ((index == (Count() - 1))) {
+        if ((((int) (index)) == ((int) ((Count() - 1))))) {
             return new dev.yog.script.collections.generic.KeyValuePair<String, Object>(dev.yog.script.logging.LogValuesFormatter.OriginalFormat, _original);
         }
         final var name = (java.util.Objects.equals(_formatter, null) ? "" : _formatter.ValueNames.get_Item(index));

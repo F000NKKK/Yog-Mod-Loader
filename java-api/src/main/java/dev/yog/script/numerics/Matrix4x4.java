@@ -205,8 +205,8 @@ public final class Matrix4x4 implements dev.yog.script.IEquatable<dev.yog.script
         return ((((a * (((f * kp) - (g * jp)) + (h * jo))) - (b * (((e * kp) - (g * ip)) + (h * io)))) + (c * (((e * jp) - (f * ip)) + (h * iN)))) - (d * (((e * jo) - (f * io)) + (g * iN))));
     }
     public static dev.yog.script.numerics.Matrix4x4 Invert(dev.yog.script.numerics.Matrix4x4 m) {
-        final var det = m.GetDeterminant();
-        if ((det == 0)) {
+        final float det = m.GetDeterminant();
+        if ((((float) (det)) == ((int) (0)))) {
             return null;
         }
         final var $t13 = new dev.yog.script.ValueTuple4<>(m.M11, m.M12, m.M13, m.M14);
@@ -272,7 +272,7 @@ public final class Matrix4x4 implements dev.yog.script.IEquatable<dev.yog.script
         return new dev.yog.script.numerics.Matrix4x4((a.M11 - b.M11), (a.M12 - b.M12), (a.M13 - b.M13), (a.M14 - b.M14), (a.M21 - b.M21), (a.M22 - b.M22), (a.M23 - b.M23), (a.M24 - b.M24), (a.M31 - b.M31), (a.M32 - b.M32), (a.M33 - b.M33), (a.M34 - b.M34), (a.M41 - b.M41), (a.M42 - b.M42), (a.M43 - b.M43), (a.M44 - b.M44));
     }
     public static boolean op_Equality(dev.yog.script.numerics.Matrix4x4 a, dev.yog.script.numerics.Matrix4x4 b) {
-        return ((((((((((((((((a.M11 == b.M11) && (a.M12 == b.M12)) && (a.M13 == b.M13)) && (a.M14 == b.M14)) && (a.M21 == b.M21)) && (a.M22 == b.M22)) && (a.M23 == b.M23)) && (a.M24 == b.M24)) && (a.M31 == b.M31)) && (a.M32 == b.M32)) && (a.M33 == b.M33)) && (a.M34 == b.M34)) && (a.M41 == b.M41)) && (a.M42 == b.M42)) && (a.M43 == b.M43)) && (a.M44 == b.M44));
+        return ((((((((((((((((((float) (a.M11)) == ((float) (b.M11))) && (((float) (a.M12)) == ((float) (b.M12)))) && (((float) (a.M13)) == ((float) (b.M13)))) && (((float) (a.M14)) == ((float) (b.M14)))) && (((float) (a.M21)) == ((float) (b.M21)))) && (((float) (a.M22)) == ((float) (b.M22)))) && (((float) (a.M23)) == ((float) (b.M23)))) && (((float) (a.M24)) == ((float) (b.M24)))) && (((float) (a.M31)) == ((float) (b.M31)))) && (((float) (a.M32)) == ((float) (b.M32)))) && (((float) (a.M33)) == ((float) (b.M33)))) && (((float) (a.M34)) == ((float) (b.M34)))) && (((float) (a.M41)) == ((float) (b.M41)))) && (((float) (a.M42)) == ((float) (b.M42)))) && (((float) (a.M43)) == ((float) (b.M43)))) && (((float) (a.M44)) == ((float) (b.M44))));
     }
     public static boolean op_Inequality(dev.yog.script.numerics.Matrix4x4 a, dev.yog.script.numerics.Matrix4x4 b) {
         return (!dev.yog.script.numerics.Matrix4x4.op_Equality(a.copy(), b.copy()));

@@ -108,7 +108,7 @@ public final class Vector2 implements dev.yog.script.IEquatable<dev.yog.script.n
         return new dev.yog.script.numerics.Vector2((v.X / divisor), (v.Y / divisor));
     }
     public static boolean op_Equality(dev.yog.script.numerics.Vector2 a, dev.yog.script.numerics.Vector2 b) {
-        return ((a.X == b.X) && (a.Y == b.Y));
+        return ((((float) (a.X)) == ((float) (b.X))) && (((float) (a.Y)) == ((float) (b.Y))));
     }
     public static boolean op_Inequality(dev.yog.script.numerics.Vector2 a, dev.yog.script.numerics.Vector2 b) {
         return (!dev.yog.script.numerics.Vector2.op_Equality(a.copy(), b.copy()));

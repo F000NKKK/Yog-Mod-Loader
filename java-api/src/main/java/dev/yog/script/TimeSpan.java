@@ -152,7 +152,7 @@ public final class TimeSpan implements dev.yog.script.IEquatable<dev.yog.script.
         return Compare(this, other.copy());
     }
     public boolean Equals(dev.yog.script.TimeSpan other) {
-        return (Ticks == other.Ticks);
+        return (((long) (Ticks)) == ((long) (other.Ticks)));
     }
     public static dev.yog.script.TimeSpan op_Addition(dev.yog.script.TimeSpan t1, dev.yog.script.TimeSpan t2) {
         return t1.Add(t2.copy());
@@ -176,10 +176,10 @@ public final class TimeSpan implements dev.yog.script.IEquatable<dev.yog.script.
         return t1.Divide(t2.copy());
     }
     public static boolean op_Equality(dev.yog.script.TimeSpan t1, dev.yog.script.TimeSpan t2) {
-        return (t1.Ticks == t2.Ticks);
+        return (((long) (t1.Ticks)) == ((long) (t2.Ticks)));
     }
     public static boolean op_Inequality(dev.yog.script.TimeSpan t1, dev.yog.script.TimeSpan t2) {
-        return (t1.Ticks != t2.Ticks);
+        return (((long) (t1.Ticks)) != ((long) (t2.Ticks)));
     }
     public static boolean op_LessThan(dev.yog.script.TimeSpan t1, dev.yog.script.TimeSpan t2) {
         return (t1.Ticks < t2.Ticks);

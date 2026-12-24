@@ -129,7 +129,7 @@ public final class Vector3 implements dev.yog.script.IEquatable<dev.yog.script.n
         return new dev.yog.script.numerics.Vector3((v.X / divisor), (v.Y / divisor), (v.Z / divisor));
     }
     public static boolean op_Equality(dev.yog.script.numerics.Vector3 a, dev.yog.script.numerics.Vector3 b) {
-        return (((a.X == b.X) && (a.Y == b.Y)) && (a.Z == b.Z));
+        return (((((float) (a.X)) == ((float) (b.X))) && (((float) (a.Y)) == ((float) (b.Y)))) && (((float) (a.Z)) == ((float) (b.Z))));
     }
     public static boolean op_Inequality(dev.yog.script.numerics.Vector3 a, dev.yog.script.numerics.Vector3 b) {
         return (!dev.yog.script.numerics.Vector3.op_Equality(a.copy(), b.copy()));

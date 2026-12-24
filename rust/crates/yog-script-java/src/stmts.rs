@@ -171,10 +171,22 @@ impl Gen<'_> {
             return;
         };
         // The type written, else a lambda's own (Java's `var` can't take
-        // one), else `var`.
+        // one), or a checked primitive read from generic storage. `var`
+        // would infer a boxed type for List<T> indexing and Atomic<T>.Load.
         let ty = match (written, self.types.of(v)) {
             (Some(w), _) => self.written(w, false),
             (None, Some(t @ Type::Fn(..))) => self.java(t, false),
+            (None, Some(t))
+                if matches!(
+                    v.kind,
+                    ExprKind::Call { .. }
+                        | ExprKind::Index { .. }
+                        | ExprKind::Member { .. }
+                        | ExprKind::Ident(_)
+                ) && crate::types::primitive(t).is_some() =>
+            {
+                self.java(t, false)
+            }
             _ => VAR.to_string(),
         };
         let v = self.handed_expr(v);

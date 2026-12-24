@@ -50,11 +50,11 @@ public class LoggerRuleSelector {
         final var $t1 = new dev.yog.script.ValueTuple2<>(dev.yog.script.host.String.ToLower(pattern), dev.yog.script.host.String.ToLower(category));
         final var p = $t1.Item1;
         final var c = $t1.Item2;
-        final var star = dev.yog.script.host.String.IndexOf(p, Wildcard);
+        final int star = dev.yog.script.host.String.IndexOf(p, Wildcard);
         if ((star < 0)) {
             return dev.yog.script.host.String.StartsWith(c, p);
         }
-        if ((dev.yog.script.host.String.LastIndexOf(p, Wildcard) != star)) {
+        if ((((int) (dev.yog.script.host.String.LastIndexOf(p, Wildcard))) != ((int) (star)))) {
             dev.yog.script.Ys.panic(String.valueOf("a logging rule's category holds one `*` at most"), "LoggerFilterRule.ys:91");
         }
         final var $t2 = new dev.yog.script.ValueTuple2<>(dev.yog.script.host.String.Substring(p, 0, star), dev.yog.script.host.String.Substring(p, (star + 1)));
