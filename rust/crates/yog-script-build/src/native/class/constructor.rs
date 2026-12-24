@@ -55,7 +55,7 @@ impl<'a> Fields<'a> {
         let expected = types
             .of(value)
             .ok_or("native constructor value has no checked type")?;
-        if emit::checked_type(expected)? != *declared || !self.initialized.insert(name) {
+        if scope.checked_type(expected)? != *declared || !self.initialized.insert(name) {
             return Err("native constructor requires exact, single field initialization".into());
         }
         let value = if declared.starts_with("Vec<") {
@@ -109,7 +109,7 @@ impl<'a> Fields<'a> {
                     return Err("unsupported native constructor signature".into());
                 }
                 self.assignments(ctor, &checked.types, scope)?;
-                (parameters(&ctor.params)?, visibility(decl))
+                (parameters(&ctor.params, scope)?, visibility(decl))
             }
             _ => return Err("native classes support one constructor".into()),
         };

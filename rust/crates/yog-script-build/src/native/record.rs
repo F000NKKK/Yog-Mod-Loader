@@ -39,6 +39,10 @@ impl<'a> Records<'a> {
         }
     }
 
+    pub(super) fn names(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.shapes.keys().copied()
+    }
+
     fn declared_type(&self, ty: &ast::Type) -> Result<String> {
         match &ty.kind {
             TypeKind::Path { path, args } if path.len() == 1 && args.is_empty() => {

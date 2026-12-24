@@ -55,9 +55,43 @@ pub(super) struct Scope<'a> {
     pub fields: BTreeSet<&'a str>,
     pub static_methods: BTreeSet<&'a str>,
     pub record_parameters: Option<BTreeSet<&'a str>>,
+    pub record_types: BTreeSet<&'a str>,
 }
 
 impl Scope<'_> {
+    pub(super) fn decl_type(&self, ty: &ast::Type) -> Result<String> {
+        match &ty.kind {
+            TypeKind::Path { path, args }
+                if path.len() == 1
+                    && args.is_empty()
+                    && self.record_types.contains(path[0].text.as_str()) =>
+            {
+                Ok(format!("Ys{}", path[0].text))
+            }
+            TypeKind::Array { item, rank: 1 } => {
+                let item = self.decl_type(item)?;
+                if item.starts_with("Vec<") {
+                    return Err("nested native arrays are not supported".into());
+                }
+                Ok(format!("Vec<{item}>"))
+            }
+            _ => decl_type(ty),
+        }
+    }
+
+    pub(super) fn checked_type(&self, ty: &Type) -> Result<String> {
+        match ty {
+            Type::Own(name, args)
+                if args.is_empty() && self.record_types.contains(name.as_str()) =>
+            {
+                Ok(format!("Ys{name}"))
+            }
+            Type::Array(item, 1) if matches!(item.as_ref(), Type::Own(name,args) if args.is_empty() && self.record_types.contains(name.as_str())) => {
+                Ok(format!("Vec<{}>", self.checked_type(item)?))
+            }
+            _ => checked_type(ty),
+        }
+    }
     fn constant(&self, name: &str) -> Result<String> {
         let symbol = ident("k", name)?;
         Ok(if self.owner.is_some() {
@@ -187,6 +221,15 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             };
             if ty(types, len)? != &Type::I32 {
                 return Err("native array length must be i32".into());
+            }
+            let kind = scope.decl_type(elem)?;
+            if kind.starts_with("Ys") {
+                if matches!(len.kind, ExprKind::Int(0)) {
+                    return Ok(format!("Vec::<{kind}>::new()"));
+                }
+                return Err(
+                    "native value-record arrays cannot yet contain uninitialized elements".into(),
+                );
             }
             let zero = match scalar_decl(elem)?.as_str() {
                 "i32" => "0i32",
@@ -331,7 +374,7 @@ impl<'a> Body<'a> {
     }
 
     pub fn return_expr(&mut self, e: &Expr) -> Result<()> {
-        if checked_type(ty(self.types, e)?)? != self.result {
+        if self.scope.checked_type(ty(self.types, e)?)? != self.result {
             return Err("native return requires an exact result type".into());
         }
         self.code.push_str(&format!("return {};\n", self.emit(e)?));
@@ -375,8 +418,11 @@ impl<'a> Body<'a> {
                 } else {
                     ""
                 };
-                let declared = declared.as_ref().map(decl_type).transpose()?;
-                let value_type = checked_type(t)?;
+                let declared = declared
+                    .as_ref()
+                    .map(|t| self.scope.decl_type(t))
+                    .transpose()?;
+                let value_type = self.scope.checked_type(t)?;
                 if declared.as_deref().is_some_and(|ty| ty != value_type) {
                     return Err("native local initialization requires an exact type".into());
                 }

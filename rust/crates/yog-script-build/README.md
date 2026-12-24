@@ -10,7 +10,7 @@ Requires Rust 1.100.0.
 
 Internal loader/tooling component. For an ordinary Rust mod, use [yog-api](https://crates.io/crates/yog-api).
 
-`native::lower_project` checks explicitly selected native `.ys` files together and returns one standalone Rust source unit. `native::lower` handles a single file. Native lowering is intentionally a bounded subset: numeric functions and owned numeric classes, immutable positional records (including nested scalar records), direct constructors, computed accessors and same-class static calls. Unsupported syntax is rejected with per-file diagnostics; no partial source or JVM fallback is returned. See [the tool](../yog-script/README.md) for command-line usage.
+`native::lower_project` checks explicitly selected native `.ys` files together and returns one standalone Rust source unit. `native::lower` handles a single file. Native lowering is intentionally a bounded subset: numeric functions and owned numeric classes, immutable positional records (including nested scalar records), direct constructors, computed accessors and same-class static calls. Owned flat arrays can contain supported immutable records; uninitialized reference-array slots are rejected rather than changed to zero-valued records. Generated public types and signatures can be used by a separate Rust crate. Unsupported syntax is rejected with per-file diagnostics; no partial source or JVM fallback is returned. See [the tool](../yog-script/README.md) for command-line usage.
 
 ## Source and verification
 

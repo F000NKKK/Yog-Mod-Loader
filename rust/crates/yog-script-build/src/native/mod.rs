@@ -47,7 +47,7 @@ fn source(checked: &Checked, records: &record::Records<'_>) -> Result<RustSource
         if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "record") {
             return records.source(checked, decl);
         }
-        return class::source(checked, decl);
+        return class::source(checked, decl, records);
     }
     let mut scope = emit::Scope::default();
     let mut code = String::new();

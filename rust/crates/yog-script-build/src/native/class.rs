@@ -13,10 +13,14 @@ use yog_script_analyze::{
     },
 };
 
-use super::{Result, RustSource, emit};
+use super::{Result, RustSource, emit, record::Records};
 use constructor::Fields;
 
-pub(super) fn source(checked: &Checked, declaration: &Decl) -> Result<RustSource> {
+pub(super) fn source<'a>(
+    checked: &'a Checked,
+    declaration: &'a Decl,
+    records: &Records<'a>,
+) -> Result<RustSource> {
     let DeclKind::Type {
         word,
         name,
@@ -41,6 +45,7 @@ pub(super) fn source(checked: &Checked, declaration: &Decl) -> Result<RustSource
     }
     emit::ident("Ys", &name.text)?;
     let mut emitter = ClassSource::new(checked, &name.text);
+    emitter.scope.record_types.extend(records.names());
     emitter.collect(body)?;
     if !declaration.has(Modifier::Sealed) && emitter.has_instance_members(body) {
         return Err("native instance classes must be sealed".into());
@@ -97,7 +102,7 @@ impl<'a> ClassSource<'a> {
         if !declaration.attributes.is_empty() || field.bound.is_some() || field.was.is_some() {
             return Err("unsupported native class field".into());
         }
-        let declared = emit::decl_type(&field.ty)?;
+        let declared = self.scope.decl_type(&field.ty)?;
         if declaration.has(Modifier::Const) {
             let value = field
                 .value
@@ -191,14 +196,14 @@ impl<'a> ClassSource<'a> {
         let result = method
             .ret
             .as_ref()
-            .map(emit::decl_type)
+            .map(|t| self.scope.decl_type(t))
             .transpose()?
             .unwrap_or_else(|| "()".into());
         if result.starts_with("Vec<") {
             return Err("native class methods cannot yet return owned arrays".into());
         }
         let body = method.body.as_ref().ok_or("native method needs a body")?;
-        let mut params = parameters(&method.params)?;
+        let mut params = parameters(&method.params, &self.scope)?;
         if !declaration.has(Modifier::Static) {
             params.insert(
                 0,
@@ -238,7 +243,13 @@ impl<'a> ClassSource<'a> {
             return Err("native class requires a computed read-only property".into());
         }
         let value = getter(accessors)?;
-        self.read_accessor(declaration, &name.text, &emit::decl_type(ty)?, value, &[])
+        self.read_accessor(
+            declaration,
+            &name.text,
+            &self.scope.decl_type(ty)?,
+            value,
+            &[],
+        )
     }
 
     fn indexer(&self, declaration: &Decl, indexer: &Indexer) -> Result<String> {
@@ -257,7 +268,7 @@ impl<'a> ClassSource<'a> {
         self.read_accessor(
             declaration,
             &method.name.text,
-            &emit::decl_type(&indexer.ty)?,
+            &self.scope.decl_type(&indexer.ty)?,
             value,
             &method.params,
         )
@@ -274,7 +285,7 @@ impl<'a> ClassSource<'a> {
         if result.starts_with("Vec<") {
             return Err("native getter cannot expose an owned array".into());
         }
-        let mut params = parameters(parameters_list)?;
+        let mut params = parameters(parameters_list, &self.scope)?;
         params.insert(0, "&self".into());
         let mut emitter = emit::Body::new(&self.checked.types, &self.scope, result);
         emitter.return_expr(value)?;
@@ -317,7 +328,7 @@ fn visibility(declaration: &Decl) -> &'static str {
     }
 }
 
-fn parameters(params: &[Param]) -> Result<Vec<String>> {
+fn parameters(params: &[Param], scope: &emit::Scope<'_>) -> Result<Vec<String>> {
     params
         .iter()
         .map(|p| {
@@ -332,7 +343,7 @@ fn parameters(params: &[Param]) -> Result<Vec<String>> {
             Ok(format!(
                 "mut {}: {}",
                 emit::ident("v", &p.name.text)?,
-                emit::decl_type(&p.ty)?
+                scope.decl_type(&p.ty)?
             ))
         })
         .collect()
