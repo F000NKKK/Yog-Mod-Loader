@@ -2,6 +2,7 @@
 //! computed properties. Unsupported reference semantics are rejected.
 
 mod constructor;
+mod inline_policy;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -297,8 +298,9 @@ impl<'a> ClassSource<'a> {
             MethodBody::Block(block) => emitter.block(block)?,
             MethodBody::Expr(expr) => emitter.return_expr(expr)?,
         }
+        let hint = inline_policy::hint(declaration, method, &self.checked.types, &method_scope);
         Ok(format!(
-            "{}fn {}({}) -> {result} {{\n{}}}\n",
+            "{hint}{}fn {}({}) -> {result} {{\n{}}}\n",
             visibility(declaration),
             emit::ident("ys", &method.name.text)?,
             params.join(", "),

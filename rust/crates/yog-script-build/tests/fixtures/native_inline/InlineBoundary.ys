@@ -1,0 +1,29 @@
+public sealed class InlineBoundary {
+    public readonly f32 Arithmetic(f32 x, f32 y) {
+        let shifted = x + y;
+        return shifted * 0.5f32;
+    }
+
+    public readonly f32 Iteration(f32 x) {
+        let mut total = 0.0f32;
+        for (let mut i = 0; i < 10; i += 1) {
+            total += x;
+        }
+        return total;
+    }
+
+    public readonly f32 Allocation(f32 value) {
+        let data = new f32[1];
+        data[0] = value;
+        return data[0];
+    }
+
+    public readonly f32 Borrowed(in f32[] values) => values[0];
+
+    public f32 MutableReceiver(f32 x) => x + 1.0f32;
+
+    public readonly f32 Branch(f32 x) {
+        if (x > 0.0f32) { return x; }
+        return -x;
+    }
+}

@@ -1,0 +1,2 @@
+// A transformed vertex in view space, not a screen point.
+public record ViewVertex(f32 X, f32 Y, f32 Z);

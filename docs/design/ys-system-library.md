@@ -235,6 +235,37 @@ and the emitted f32 path produce identical bits, 0.1565/0.1561 and
 no measurable speedup is claimed. The exact lowering also works in
 unoptimized builds and does not depend on target-specific instructions.
 
+### Native inline hints for checked value methods
+
+A native public readonly instance method with exact scalar or supported
+positional-record parameters and a scalar/value result may carry an ordinary
+Rust `#[inline]` hint when its checked source is straight-line immutable local
+bindings and a value return (or an expression body). Calls with ordinary
+checked value arguments, record components, and bundled numeric intrinsics
+can participate. This is a structural optimization hint, not an effect/purity
+contract: Rust still makes the real inlining and code-size decision.
+Methods with loops, mutable locals, direct allocations, array/index
+processing, ref/in parameters, ownership transfers, mutable receivers, or
+async lowering are not marked by this pass. It does not emit
+`#[inline(always)]`, alter public symbol names, float rounding, ownership,
+wire/provider ABI, or Java output.
+
+The actual VLSI FaceLighting and ViewVertex sources are native compiler
+fixtures. A generated library and independent Rust consumer compile in
+debug and optimized modes and compare 32768 binary32 triangle shades with
+the original Rust formula. Negative tests keep excluded methods unmarked.
+The real mod's generated unit gains two hints (FaceLighting.Shade and
+RasterSegment.Steps). In the previous build FaceLighting.Shade was an
+out-of-line call; in the optimized linked mod its call-site runs inline.
+On AMD EPYC 9V74/Rust 1.100, CPU 3, 65536 faces repeated 16 times,
+nine alternating samples, baseline 27.659/31.565 ns per face became
+5.915/5.916 ns (4.7–5.3x; the original Rust reference 5.754–6.095 ns in
+these runs). CPU 4 repeated 33.243→7.127 ns, with native Rust reference
+7.149–7.782 ns. This restores the lighting-kernel parity rather than
+claiming overall renderer acceleration. The full-frame and 1024-small-face
+benchmarks retain identical images; their wall times have considerable
+host noise and do not establish an overall FPS improvement.
+
 ### Native scalar dictionaries
 
 A fresh local or private owned `Dictionary<TKey, TValue>` can use unboxed

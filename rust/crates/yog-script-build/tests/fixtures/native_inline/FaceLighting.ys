@@ -1,0 +1,35 @@
+// Fixed directional lighting for a visible face of the GPU display.
+public sealed class FaceLighting {
+    private const f32 LightX = -0.4f32;
+    private const f32 LightY = 0.6f32;
+    private const f32 LightZ = 0.7f32;
+    private const f32 Ambient = 0.3f32;
+    private const f32 MinimumNormal = 0.000001f32;
+
+    public readonly f32 Shade(ViewVertex a, ViewVertex b, ViewVertex c) {
+        let ux = b.X - a.X;
+        let uy = b.Y - a.Y;
+        let uz = b.Z - a.Z;
+        let vx = c.X - a.X;
+        let vy = c.Y - a.Y;
+        let vz = c.Z - a.Z;
+        let nx = uy * vz - uz * vy;
+        let ny = uz * vx - ux * vz;
+        let nz = ux * vy - uy * vx;
+        return Illuminate(nx, ny, nz);
+    }
+
+    private readonly f32 Illuminate(f32 nx, f32 ny, f32 nz) {
+        let lightLength = (f32)Math.Sqrt((f64)(LightX * LightX + LightY * LightY + LightZ * LightZ));
+        let lx = LightX / lightLength;
+        let ly = LightY / lightLength;
+        let lz = LightZ / lightLength;
+        let magnitude = (f32)Math.Sqrt((f64)(nx * nx + ny * ny + nz * nz));
+        // Preserve the host's maximum semantics: a NaN normal falls back
+        // to the minimum length and a NaN light term to ambient only.
+        let length = magnitude > MinimumNormal ? magnitude : MinimumNormal;
+        let lit = (nx * lx + ny * ly + nz * lz) / length;
+        let diffuse = lit > 0.0f32 ? lit : 0.0f32;
+        return Ambient + (1.0f32 - Ambient) * diffuse;
+    }
+}
