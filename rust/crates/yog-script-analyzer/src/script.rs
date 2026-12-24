@@ -475,8 +475,9 @@ pub(crate) fn complete_imports(
     text: &str,
     offset: usize,
     opened: &OpenSources<'_>,
+    cache: Option<&ProjectCache>,
 ) -> Vec<yog_script_analyze::ImportCompletion> {
-    in_script_scope(path, opened, |env, siblings| {
+    in_script_scope_cached(path, opened, cache, |env, siblings| {
         yog_script_analyze::complete_imports(path, text, offset, env, siblings)
     })
 }

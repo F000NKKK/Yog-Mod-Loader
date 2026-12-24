@@ -43,7 +43,7 @@ pub(super) fn items(
                 .is_none_or(|next| matches!(next, ';' | ')' | ']' | '}' | ','));
         return Some(normal_items(result, range, capabilities, call));
     }
-    let imports: Vec<_> = crate::script::complete_imports(path, text, offset, opened)
+    let imports: Vec<_> = crate::script::complete_imports(path, text, offset, opened, cache)
         .into_iter()
         .filter_map(|item| import_item(text, item))
         .collect();

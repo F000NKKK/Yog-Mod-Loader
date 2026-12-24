@@ -90,17 +90,25 @@ fn count(
     refresh: bool,
 ) -> u64 {
     write_frame(input, &json!({"jsonrpc":"2.0","id":id,"method":"textDocument/codeLens","params":{"textDocument":{"uri":uri}}})).unwrap();
-    if refresh {
+    // CodeLens need not wait for diagnostics and its workspace refresh.
+    let mut response = None;
+    let mut refreshed = !refresh;
+    while response.is_none() || !refreshed {
         let message = next(output);
-        assert_eq!(message["method"], "workspace/codeLens/refresh");
-        write_frame(
-            input,
-            &json!({"jsonrpc":"2.0","id":message["id"],"result":null}),
-        )
-        .unwrap();
+        if message["method"] == "workspace/codeLens/refresh" {
+            assert!(!refreshed);
+            write_frame(
+                input,
+                &json!({"jsonrpc":"2.0","id":message["id"],"result":null}),
+            )
+            .unwrap();
+            refreshed = true;
+        } else {
+            assert_eq!(message["id"], id);
+            assert!(response.replace(message).is_none());
+        }
     }
-    let response = next(output);
-    assert_eq!(response["id"], id);
+    let response = response.unwrap();
     let lenses = response["result"].as_array().unwrap();
     let read = lenses
         .iter()

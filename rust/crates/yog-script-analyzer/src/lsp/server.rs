@@ -62,6 +62,11 @@ impl Session {
             workspace_roots: self.workspace_roots.clone(),
             initialized: self.initialized,
             hierarchical_symbols: self.hierarchical_symbols,
+            signature_label_offsets: self.signature_label_offsets,
+            completion_label_details: self.completion_label_details,
+            completion_snippets: self.completion_snippets,
+            versioned_edits: self.versioned_edits,
+            resource_create: self.resource_create,
             project_cache: Arc::clone(&self.project_cache),
             ..Self::default()
         }

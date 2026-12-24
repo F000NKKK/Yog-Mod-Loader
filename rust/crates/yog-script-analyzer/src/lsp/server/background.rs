@@ -1,5 +1,5 @@
 //! Foreground requests must not wait behind project-wide diagnostics or
-//! CodeLens. One worker consumes immutable versioned buffer snapshots;
+//! CodeLens. Separate workers consume immutable versioned buffer snapshots;
 //! only the main event loop writes JSON-RPC responses.
 
 use lsp_types::PublishDiagnosticsParams;
@@ -13,6 +13,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
+    time::Duration,
 };
 use substrate_framing::{read_frame, write_frame};
 
@@ -67,16 +68,74 @@ impl Cancellation {
     }
 }
 
-fn background_method(method: &str) -> bool {
-    matches!(
-        method,
-        "textDocument/codeLens"
-            | "textDocument/semanticTokens/full"
+#[derive(Clone, Copy)]
+enum Lane {
+    Interactive,
+    Decorations,
+    References,
+}
+
+impl Lane {
+    fn for_request(method: &str) -> Option<Self> {
+        match method {
+            "textDocument/codeLens" | "textDocument/references" | "workspace/symbol" => {
+                Some(Self::References)
+            }
+            "textDocument/semanticTokens/full"
             | "textDocument/inlayHint"
             | "textDocument/documentHighlight"
             | "textDocument/foldingRange"
             | "textDocument/documentSymbol"
-    )
+            | "workspace/semanticTokensPreview" => Some(Self::Decorations),
+            "textDocument/completion"
+            | "textDocument/hover"
+            | "textDocument/signatureHelp"
+            | "textDocument/definition"
+            | "textDocument/typeDefinition"
+            | "textDocument/implementation"
+            | "textDocument/formatting"
+            | "textDocument/rangeFormatting"
+            | "textDocument/onTypeFormatting"
+            | "textDocument/codeAction"
+            | "textDocument/prepareRename"
+            | "textDocument/rename" => Some(Self::Interactive),
+            // Hierarchy handles and lifecycle belong to the owning session.
+            _ => None,
+        }
+    }
+}
+
+struct Workers {
+    interactive: Sender<Job>,
+    decorations: Sender<Job>,
+    references: Sender<Job>,
+    diagnostics: Sender<Job>,
+}
+
+impl Workers {
+    fn spawn(events: &Sender<Event>, generation: &Arc<AtomicU64>) -> Self {
+        let start = || {
+            let (send, receive) = mpsc::channel();
+            let events = events.clone();
+            let generation = Arc::clone(generation);
+            thread::spawn(move || worker(receive, events, generation));
+            send
+        };
+        Self {
+            interactive: start(),
+            decorations: start(),
+            references: start(),
+            diagnostics: start(),
+        }
+    }
+
+    fn lane(&self, lane: Lane) -> &Sender<Job> {
+        match lane {
+            Lane::Interactive => &self.interactive,
+            Lane::Decorations => &self.decorations,
+            Lane::References => &self.references,
+        }
+    }
 }
 
 fn read_input(events: Sender<Event>) {
@@ -106,13 +165,32 @@ fn modified() -> (i32, String) {
     (-32801, "Content modified".into())
 }
 
+const DIAGNOSTICS_DEBOUNCE: Duration = Duration::from_millis(75);
+
+/// The diagnostics lane receives only diagnostic jobs. Check the newest
+/// snapshot after a typing burst, rather than rechecking every intermediate
+/// buffer. Retain the close marker for workspace refresh accounting.
+fn latest_diagnostics(mut job: Job, jobs: &Receiver<Job>) -> Job {
+    let mut any_closed = matches!(job.work, Work::Diagnostics { closed: true });
+    while let Ok(next) = jobs.recv_timeout(DIAGNOSTICS_DEBOUNCE) {
+        any_closed |= matches!(next.work, Work::Diagnostics { closed: true });
+        job = next;
+    }
+    job.work = Work::Diagnostics { closed: any_closed };
+    job
+}
+
 fn worker(jobs: Receiver<Job>, events: Sender<Event>, generation: Arc<AtomicU64>) {
-    for Job {
-        mut snapshot,
-        epoch,
-        work,
-    } in jobs
-    {
+    while let Ok(job) = jobs.recv() {
+        let Job {
+            mut snapshot,
+            epoch,
+            work,
+        } = if matches!(job.work, Work::Diagnostics { .. }) {
+            latest_diagnostics(job, &jobs)
+        } else {
+            job
+        };
         let stale = || generation.load(Ordering::Acquire) != epoch;
         let outcome = match work {
             Work::Request {
@@ -180,7 +258,7 @@ fn publish(output: &mut impl io::Write, params: PublishDiagnosticsParams) -> io:
 
 struct Dispatcher {
     generation: Arc<AtomicU64>,
-    jobs: Sender<Job>,
+    workers: Workers,
     pending: HashMap<String, Arc<AtomicBool>>,
 }
 
@@ -188,14 +266,13 @@ impl Dispatcher {
     fn epoch(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
     }
-    fn enqueue(&self, snapshot: Session, work: Work) -> io::Result<()> {
-        self.jobs
-            .send(Job {
-                snapshot,
-                epoch: self.epoch(),
-                work,
-            })
-            .map_err(|_| io::Error::other("LSP background worker exited"))
+    fn enqueue(&self, jobs: &Sender<Job>, snapshot: Session, work: Work) -> io::Result<()> {
+        jobs.send(Job {
+            snapshot,
+            epoch: self.epoch(),
+            work,
+        })
+        .map_err(|_| io::Error::other("LSP background worker exited"))
     }
     fn request(
         &mut self,
@@ -205,10 +282,14 @@ impl Dispatcher {
         method: &str,
         params: Value,
     ) -> io::Result<()> {
-        if session.initialized && !session.shutdown && background_method(method) {
+        if session.initialized
+            && !session.shutdown
+            && let Some(lane) = Lane::for_request(method)
+        {
             let flag = Arc::new(AtomicBool::new(false));
             self.pending.insert(id.to_string(), Arc::clone(&flag));
             self.enqueue(
+                self.workers.lane(lane),
                 session.snapshot(),
                 Work::Request {
                     id,
@@ -240,7 +321,11 @@ impl Dispatcher {
             if closed {
                 publish(output, PublishDiagnosticsParams::new(uri, vec![], None))?;
             }
-            self.enqueue(session.snapshot(), Work::Diagnostics { closed })?;
+            self.enqueue(
+                &self.workers.diagnostics,
+                session.snapshot(),
+                Work::Diagnostics { closed },
+            )?;
         }
         Ok(())
     }
@@ -288,15 +373,12 @@ impl Dispatcher {
 
 pub(super) fn run() -> io::Result<()> {
     let (events, input) = mpsc::channel();
-    let (jobs, work) = mpsc::channel();
     let generation = Arc::new(AtomicU64::new(0));
-    let reader_events = events.clone();
-    thread::spawn(move || read_input(reader_events));
-    let worker_epoch = Arc::clone(&generation);
-    thread::spawn(move || worker(work, events, worker_epoch));
+    let workers = Workers::spawn(&events, &generation);
+    thread::spawn(move || read_input(events));
     let mut dispatcher = Dispatcher {
         generation,
-        jobs,
+        workers,
         pending: HashMap::new(),
     };
     let mut session = Session::default();
@@ -329,39 +411,4 @@ pub(super) fn run() -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn obsolete_and_cancelled_background_jobs_do_not_run() {
-        let (send_jobs, jobs) = mpsc::channel();
-        let (events, outcomes) = mpsc::channel();
-        let generation = Arc::new(AtomicU64::new(2));
-        let epoch = Arc::clone(&generation);
-        let thread = thread::spawn(move || worker(jobs, events, epoch));
-        for (id, epoch, flag) in [(1, 1, false), (2, 2, true)] {
-            send_jobs
-                .send(Job {
-                    snapshot: Session::default(),
-                    epoch,
-                    work: Work::Request {
-                        id: json!(id),
-                        method: "textDocument/codeLens".into(),
-                        params: Value::Null,
-                        cancelled: Arc::new(AtomicBool::new(flag)),
-                    },
-                })
-                .unwrap();
-        }
-        drop(send_jobs);
-        for expected in [-32801, -32800] {
-            match outcomes.recv().unwrap() {
-                Event::Done(Outcome::Request {
-                    result: Err((code, _)),
-                    ..
-                }) => assert_eq!(code, expected),
-                _ => panic!("expected a fenced error"),
-            }
-        }
-        thread.join().unwrap();
-    }
-}
+mod tests;
