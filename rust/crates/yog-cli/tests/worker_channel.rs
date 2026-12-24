@@ -52,7 +52,19 @@ impl Channel {
     }
 
     fn job(&mut self, id: u64, cwd: &std::path::Path, args: &[&str]) -> (i64, Vec<u8>) {
-        self.send(json!({"version":1,"op":"run","id":id,"cwd":cwd,"args":args}));
+        self.job_with_environment(id, cwd, args, json!({}))
+    }
+
+    fn job_with_environment(
+        &mut self,
+        id: u64,
+        cwd: &std::path::Path,
+        args: &[&str],
+        environment: Value,
+    ) -> (i64, Vec<u8>) {
+        self.send(
+            json!({"version":1,"op":"run","id":id,"cwd":cwd,"args":args,"environment":environment}),
+        );
         assert_eq!(self.recv()["event"], "started");
         let mut stdout = Vec::new();
         loop {
@@ -263,5 +275,62 @@ fn persistent_native_workers_accept_independent_generation_and_compilation_jobs(
     compiler.ping("yog-compiler");
     drop(generator);
     drop(compiler);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn repeated_jobs_use_their_own_build_environment_not_daemon_startup() {
+    let dir = std::env::temp_dir().join(format!("yog-job-env-{}", std::process::id()));
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("yog.toml"),
+        "[mod]\nid = \"env-probe\"\nname = \"Environment probe\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/lib.rs"), "pub fn value() -> u32 {42}").unwrap();
+    let mut daemon = Command::new(env!("CARGO_BIN_EXE_yog-generator"));
+    daemon
+        .env("YOG_API_VERSION", "0.1.0")
+        .env_remove("YOG_PRODUCT_ID");
+    let mut channel = Channel::start_command(daemon);
+    for (id, version) in [(1, "0.71.0"), (2, "0.72.0")] {
+        let (code, _) = channel.job_with_environment(
+            id,
+            &dir,
+            &["workspace", "--json"],
+            json!({"api_version":version}),
+        );
+        assert_eq!(code, 0);
+        let manifest = fs::read_to_string(dir.join("obj/Cargo.toml")).unwrap();
+        assert!(
+            manifest.contains(&format!("yog-api = \"{version}\"")),
+            "{manifest}"
+        );
+    }
+    assert_eq!(channel.job(3, &dir, &["workspace", "--json"]).0, 0);
+    let manifest = fs::read_to_string(dir.join("obj/Cargo.toml")).unwrap();
+    for stale in ["0.1.0", "0.71.0", "0.72.0"] {
+        assert!(
+            !manifest.contains(&format!("yog-api = \"{stale}\"")),
+            "{manifest}"
+        );
+    }
+    let first_diagnostics = dir.join("first.diagnostics");
+    let second_diagnostics = dir.join("second.diagnostics");
+    for (id, path) in [(4, &first_diagnostics), (5, &second_diagnostics)] {
+        let (code, _) = channel.job_with_environment(
+            id,
+            &dir,
+            &["script", "missing.ys"],
+            json!({"diagnostics":path}),
+        );
+        assert_ne!(code, 0);
+        assert!(fs::metadata(path).unwrap().len() > 0);
+    }
+    let previous = fs::read(&second_diagnostics).unwrap();
+    assert_ne!(channel.job(6, &dir, &["script", "missing.ys"]).0, 0);
+    assert_eq!(fs::read(&second_diagnostics).unwrap(), previous);
+    channel.ping("yog-generator");
+    drop(channel);
     fs::remove_dir_all(dir).unwrap();
 }

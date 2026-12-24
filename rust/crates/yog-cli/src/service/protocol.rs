@@ -21,6 +21,8 @@ pub(super) enum Operation {
         id: u64,
         cwd: std::path::PathBuf,
         args: Vec<String>,
+        #[serde(default)]
+        environment: super::environment::JobEnvironment,
     },
     Cancel {
         id: u64,

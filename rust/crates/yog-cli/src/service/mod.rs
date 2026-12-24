@@ -2,6 +2,7 @@
 mod analyzer;
 mod client;
 pub(crate) mod control;
+mod environment;
 pub(crate) mod lsp;
 pub(crate) use client::execute;
 pub(crate) mod guardian;

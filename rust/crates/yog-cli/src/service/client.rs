@@ -36,9 +36,10 @@ where
     }
     let id = 1u64; // request IDs are scoped to this authenticated connection.
     let cwd = std::env::current_dir()?;
+    let environment = super::environment::JobEnvironment::capture()?;
     protocol::write(
         &mut writer,
-        &json!({"version":VERSION,"op":"run","id":id,"cwd":cwd,"args":args}),
+        &json!({"version":VERSION,"op":"run","id":id,"cwd":cwd,"args":args,"environment":environment}),
     )
     .await?;
     let (send, mut events) = tokio::sync::mpsc::channel(16);

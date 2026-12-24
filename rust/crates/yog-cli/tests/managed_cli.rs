@@ -27,14 +27,18 @@ impl Profile {
         Self { root, cli }
     }
 
-    fn run(&self, cwd: &Path, args: &[&str]) -> Output {
-        Command::new(&self.cli)
+    fn command(&self, cwd: &Path, args: &[&str]) -> Command {
+        let mut command = Command::new(&self.cli);
+        command
             .current_dir(cwd)
             .env("YOG_HOME", self.root.join("home"))
             .env_remove("YOG_PRODUCT_ID")
-            .args(args)
-            .output()
-            .unwrap()
+            .args(args);
+        command
+    }
+
+    fn run(&self, cwd: &Path, args: &[&str]) -> Output {
+        self.command(cwd, args).output().unwrap()
     }
 
     fn status(&self) -> Value {
@@ -115,6 +119,27 @@ fn default_route_starts_once_and_does_not_require_analyzer() {
     assert!(!failure.status.success());
     assert!(String::from_utf8_lossy(&failure.stderr).contains("usage: yog prepare"));
     assert_eq!(ok(profile.run(&profile.root, &generate)), generated);
+    let workspace = profile.root.join("workspace");
+    fs::create_dir_all(workspace.join("src")).unwrap();
+    fs::write(
+        workspace.join("yog.toml"),
+        "[mod]\nid = \"profile-env\"\nname = \"Profile environment\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(workspace.join("src/lib.rs"), "pub fn value() -> u32 {42}").unwrap();
+    for version in ["0.71.0", "0.72.0"] {
+        let output = profile
+            .command(&workspace, &["generate", "workspace", "--json"])
+            .env("YOG_API_VERSION", version)
+            .output()
+            .unwrap();
+        ok(output);
+        let manifest = fs::read_to_string(workspace.join("obj/Cargo.toml")).unwrap();
+        assert!(
+            manifest.contains(&format!("yog-api = \"{version}\"")),
+            "{manifest}"
+        );
+    }
     let second = profile.status();
     for role in ["yog-generator", "yog-compiler"] {
         assert_eq!(service(&first, role)["pid"], service(&second, role)["pid"]);

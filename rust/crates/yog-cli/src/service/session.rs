@@ -58,7 +58,12 @@ where
                     )
                     .await?
                 }
-                Operation::Run { id, cwd, args } => {
+                Operation::Run {
+                    id,
+                    cwd,
+                    args,
+                    environment,
+                } => {
                     // Bound concurrent processes; the actual job owns a
                     // shared project lease across both daemon types.
                     let Ok(_permit) = lease.clone().try_acquire_owned() else {
@@ -71,7 +76,7 @@ where
                         .await?;
                         continue;
                     };
-                    let result = launch(role, &cwd, &args).await;
+                    let result = launch(role, &cwd, &args, &environment).await;
                     match result {
                         Ok(mut child) => {
                             let outcome = relay(id, &mut child, &mut requests, &mut writer).await;
@@ -107,6 +112,7 @@ async fn launch(
     role: Role,
     cwd: &std::path::Path,
     args: &[String],
+    environment: &super::environment::JobEnvironment,
 ) -> Result<yog_worker_channel::process::ManagedChild, String> {
     arguments(worker_group(role), args)?;
     if !cwd.is_absolute() || !cwd.is_dir() {
@@ -121,6 +127,7 @@ async fn launch(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    environment.apply(&mut cmd);
     let mut child =
         yog_worker_channel::process::ManagedChild::spawn(&mut cmd).map_err(|e| e.to_string())?;
     let gate = child.stdin.as_mut().ok_or("worker launch gate missing")?;
