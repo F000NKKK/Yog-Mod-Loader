@@ -72,6 +72,7 @@ impl<'a> ClassSource<'a> {
             name,
             scope: emit::Scope {
                 owner: Some(name),
+                collections: checked.types.collections(),
                 instance_receiver: true,
                 ..Default::default()
             },
@@ -110,6 +111,9 @@ impl<'a> ClassSource<'a> {
     fn field(&mut self, declaration: &'a Decl, field: &'a Field) -> Result<()> {
         if !declaration.attributes.is_empty() || field.bound.is_some() || field.was.is_some() {
             return Err("unsupported native class field".into());
+        }
+        if self.scope.collections.written(&field.ty).is_some() {
+            return Err("native list fields are not supported yet".into());
         }
         let declared = if let Some(class) = self.scope.sealed_class_decl(&field.ty) {
             format!("Ys{class}")
@@ -205,6 +209,13 @@ impl<'a> ClassSource<'a> {
             || method.requires.is_some()
         {
             return Err("unsupported native class method signature".into());
+        }
+        if method
+            .ret
+            .as_ref()
+            .is_some_and(|ty| self.scope.collections.written(ty).is_some())
+        {
+            return Err("native collection results are not supported yet".into());
         }
         let result = method
             .ret
@@ -360,6 +371,9 @@ fn parameters(params: &[Param], scope: &emit::Scope<'_>) -> Result<Vec<String>> 
 }
 
 fn owned_parameter(param: &Param, scope: &emit::Scope<'_>) -> Result<String> {
+    if scope.collections.written(&param.ty).is_some() {
+        return Err("native collections require a borrowed parameter".into());
+    }
     if param.extension
         || param.params
         || param.pass.is_some()

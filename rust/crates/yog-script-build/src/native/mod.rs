@@ -112,7 +112,10 @@ fn source<'a>(
         }
         return class::source(checked, decl, records, public_constants, classes);
     }
-    let mut scope = emit::Scope::default();
+    let mut scope = emit::Scope {
+        collections: checked.types.collections(),
+        ..Default::default()
+    };
     let mut code = String::new();
     let mut providers = BTreeMap::new();
     let mut mods = checked.file.decls.iter().filter(|decl| {

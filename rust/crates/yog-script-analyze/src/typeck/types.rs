@@ -12,6 +12,7 @@ use crate::ast::Expr;
 /// two that share a place (a macro's output, all at its call) stay apart.
 #[derive(Debug, Default)]
 pub struct Types {
+    pub(crate) collections: crate::CollectionKinds,
     types: HashMap<usize, Type>,
     /// Only requested by an editor, never allocated during normal builds.
     semantic: Option<crate::semantic::Marks>,

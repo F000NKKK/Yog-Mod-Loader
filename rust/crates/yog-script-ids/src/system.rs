@@ -108,6 +108,7 @@ pub const MATH: &str = "Math";
 /// (`Dictionary<string, T>`); what `foreach` goes through (`IEnumerable<T>`);
 /// a dictionary's item.
 pub const LIST: &str = "List";
+pub const READ_ONLY_LIST: &str = "IReadOnlyList";
 pub const DICTIONARY: &str = "Dictionary";
 pub const ENUMERABLE: &str = "IEnumerable";
 /// What an iterator may give besides an `IEnumerable<T>`: its walk, an
@@ -129,7 +130,7 @@ pub const ARRAY_INTERFACES: [&str; 5] = [
     "IList",
     "ICollection",
     ENUMERABLE,
-    "IReadOnlyList",
+    READ_ONLY_LIST,
     "IReadOnlyCollection",
 ];
 

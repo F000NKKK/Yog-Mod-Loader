@@ -12,7 +12,7 @@ mod borrowck;
 pub mod index;
 mod lexer;
 mod linq;
-pub use linq::{ArrayLinq, ArrayLinqOperation};
+pub use linq::{PrimitiveLinq, PrimitiveLinqOperation, SequenceStorage};
 pub mod macros;
 pub mod parser;
 pub mod resolve;
@@ -41,6 +41,8 @@ pub mod spelling {
 }
 pub mod yog;
 
+mod collections;
+pub use collections::{CollectionKind, CollectionKinds};
 mod completion;
 pub use completion::{
     Completion, CompletionDeclaration, CompletionName, complete_expressions, complete_locals,

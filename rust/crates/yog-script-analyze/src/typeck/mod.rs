@@ -269,6 +269,13 @@ fn check_with_editor<'d>(
         &file.decls,
         editor.then_some(crate::semantic::SymbolSource::Current),
     );
+    let collections = crate::CollectionKinds::resolve(|name| {
+        own.get(name, 1).is_some_and(|ty| ty.library)
+            && own
+                .namespaces
+                .get(name)
+                .is_some_and(|ns| ns == &yog_script_ids::system::COLLECTIONS_GENERIC)
+    });
     let mut c = Checker {
         report,
         lookup: index.map(ClassIndex::lookup),
@@ -289,7 +296,11 @@ fn check_with_editor<'d>(
         type_params: Vec::new(),
         readonly_this: false,
         in_content: false,
-        types: Types::with_semantics(written_types.is_some()),
+        types: {
+            let mut types = Types::with_semantics(written_types.is_some());
+            types.collections = collections;
+            types
+        },
         written_types,
         bases: lineage::Bases::new(),
         delegates: delegates::Delegates::new(),

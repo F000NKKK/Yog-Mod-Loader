@@ -1,0 +1,274 @@
+//! Direct native storage for a checked local List and borrowed indexed views.
+//! No aliases or dynamically dispatched interface implementations are inferred.
+use super::{Result, Scope, expression, numeric_type, ty};
+use yog_script_analyze::{
+    CollectionKind, Type, Types,
+    ast::{Arg, Expr, ExprKind, Pass},
+};
+
+pub(super) fn construct(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
+    let ExprKind::New {
+        ty: Some(declared),
+        args,
+        init,
+        items,
+    } = &value.kind
+    else {
+        return Err("native list needs explicit construction".into());
+    };
+    let Some((CollectionKind::List, element)) = scope.collections.checked(ty(types, value)?) else {
+        return Err("native collection view cannot be constructed".into());
+    };
+    if !matches!(
+        scope.collections.written(declared),
+        Some((CollectionKind::List, _))
+    ) || !init.is_empty()
+        || !items.is_empty()
+    {
+        return Err("unsupported native list initializer".into());
+    }
+    let scalar = numeric_type(element)?;
+    match args.as_deref().unwrap_or_default() {
+        [] => Ok(format!("Vec::<{scalar}>::new()")),
+        [source] => Ok(format!(
+            "({}).to_vec()",
+            source_slice(source, element, types, scope)?
+        )),
+        _ => Err("native list requires the empty or contiguous-source constructor".into()),
+    }
+}
+
+pub(super) fn property(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<String>> {
+    let ExprKind::Member {
+        expr,
+        name,
+        safe: false,
+    } = &value.kind
+    else {
+        return None;
+    };
+    let (kind, _) = scope.collections.checked(types.of(expr)?)?;
+    Some((|| {
+        if !types.is_local(expr) {
+            return Err("native list property requires a local view".into());
+        }
+        let place = expression(expr, types, scope)?;
+        match (kind, name.text.as_str()) {
+            (_, yog_script_ids::members::COUNT) => Ok(format!(
+                "i32::try_from(({place}).len()).expect(\"collection count exceeds i32\")"
+            )),
+            (CollectionKind::List, "IsReadOnly") => Ok("false".into()),
+            _ => Err("unsupported native collection property".into()),
+        }
+    })())
+}
+
+pub(super) fn is_list_call(value: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
+    let ExprKind::Call { callee, .. } = &value.kind else {
+        return false;
+    };
+    let ExprKind::Member {
+        expr, safe: false, ..
+    } = &callee.kind
+    else {
+        return false;
+    };
+    matches!(
+        types.of(expr).and_then(|ty| scope.collections.checked(ty)),
+        Some((CollectionKind::List, _))
+    )
+}
+
+pub(super) fn detached_array(value: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
+    is_list_call(value, types, scope)
+        && types.method(value).is_some_and(|method| {
+            method.owner.as_deref() == Some(yog_script_ids::system::LIST)
+                && method.name == "ToArray"
+                && method.taken.is_empty()
+        })
+}
+
+pub(super) fn call(
+    value: &Expr,
+    callee: &Expr,
+    args: &[Arg],
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    let ExprKind::Member {
+        expr,
+        name,
+        safe: false,
+    } = &callee.kind
+    else {
+        return None;
+    };
+    let (kind, element) = scope.collections.checked(types.of(expr)?)?;
+    if kind != CollectionKind::List {
+        return None;
+    }
+    let method = types.method(value)?;
+    if method.extension {
+        return None;
+    }
+    Some((|| {
+        if method.owner.as_deref() != Some(yog_script_ids::system::LIST)
+            || method.generics != 0
+            || method.overload != 0
+            || args.iter().any(|arg| arg.name.is_some())
+        {
+            return Err("unsupported native list call".into());
+        }
+        ListCall {
+            receiver: expr,
+            name: &name.text,
+            args,
+            element,
+            types,
+            scope,
+            place: expression(expr, types, scope)?,
+        }
+        .render()
+    })())
+}
+
+/// One resolved List operation over a local owned vector or borrowed slice.
+struct ListCall<'a, 's> {
+    receiver: &'a Expr,
+    name: &'a str,
+    args: &'a [Arg],
+    element: &'a Type,
+    types: &'a Types,
+    scope: &'a Scope<'s>,
+    place: String,
+}
+
+impl ListCall<'_, '_> {
+    fn render(&self) -> Result<String> {
+        let place = &self.place;
+        match (self.name, self.args) {
+            ("Add", [item]) => self.mutation(format!(
+                "({place}).push({})",
+                self.argument(item, self.element)?
+            )),
+            ("AddRange", [source]) => self.append_range(source),
+            ("Clear", []) => self.mutation(format!("({place}).clear()")),
+            ("Insert", [index, item]) => self.mutation(format!(
+                "({place}).insert(({}) as usize, {})",
+                self.argument(index, &Type::I32)?,
+                self.argument(item, self.element)?
+            )),
+            ("RemoveAt", [index]) => self.mutation(format!(
+                "{{ ({place}).remove(({}) as usize); }}",
+                self.argument(index, &Type::I32)?
+            )),
+            ("Reverse", []) => self.mutation(format!("({place}).reverse()")),
+            ("Sort", []) if matches!(self.element, Type::I32 | Type::Bool) => {
+                self.mutation(format!("({place}).sort_unstable()"))
+            }
+            ("Contains" | "IndexOf" | "Remove", [item]) => self.find(item),
+            ("ToArray", []) => Ok(format!("({place}).to_vec()")),
+            _ => Err("unsupported native list operation".into()),
+        }
+    }
+
+    fn mutation(&self, code: String) -> Result<String> {
+        if self.scope.borrowed_parameter(self.receiver, self.types)
+            || !self.types.is_local(self.receiver)
+        {
+            return Err("native list mutation requires an owned local".into());
+        }
+        Ok(code)
+    }
+
+    fn argument(&self, arg: &Arg, expected: &Type) -> Result<String> {
+        if arg.pass.is_some() || ty(self.types, &arg.value)? != expected {
+            return Err("native list argument requires exact type".into());
+        }
+        expression(&arg.value, self.types, self.scope)
+    }
+
+    fn find(&self, item: &Arg) -> Result<String> {
+        let needle = self.argument(item, self.element)?;
+        let place = &self.place;
+        if self.name == "Contains" && matches!(self.element, Type::I32 | Type::Bool) {
+            return Ok(format!("({place}).contains(&{needle})"));
+        }
+        let test = match self.element {
+            Type::I32 | Type::Bool => "*v == needle",
+            Type::F64 => "v.to_bits() == needle.to_bits() || (v.is_nan() && needle.is_nan())",
+            _ => return Err("unsupported native list equality type".into()),
+        };
+        let find = format!("({place}).iter().position(|v| {test})");
+        match self.name {
+            "Contains" => Ok(format!("{{ let needle = {needle}; {find}.is_some() }}")),
+            "IndexOf" => Ok(format!("{{ let needle = {needle}; {find}.map(|i| i32::try_from(i).expect(\"list index exceeds i32\")).unwrap_or(-1) }}")),
+            "Remove" => self.mutation(format!("{{ let needle = {needle}; let found = {find}; if let Some(i) = found {{ ({place}).remove(i); true }} else {{ false }} }}")),
+            _ => Err("unsupported native list search".into()),
+        }
+    }
+
+    fn append_range(&self, source: &Arg) -> Result<String> {
+        if matches!((&source.value.kind, &self.receiver.kind), (ExprKind::Ident(a), ExprKind::Ident(b)) if a == b)
+        {
+            return Err("native self list append requires a separate snapshot".into());
+        }
+        let source = source_slice(source, self.element, self.types, self.scope)?;
+        self.mutation(format!("({}).extend_from_slice({source})", self.place))
+    }
+}
+
+/// Only borrowed, checked contiguous sources can be used without an iterator.
+fn source_slice(arg: &Arg, element: &Type, types: &Types, scope: &Scope<'_>) -> Result<String> {
+    if arg.pass != Some(Pass::In)
+        || !types.is_local(&arg.value)
+        || types.operator(&arg.value).is_some()
+        || types.recast(&arg.value).is_some()
+    {
+        return Err("native list source must be a borrowed local array or list".into());
+    }
+    let actual = ty(types, &arg.value)?;
+    let item = match actual {
+        Type::Array(item, 1) => item.as_ref(),
+        _ => scope
+            .collections
+            .checked(actual)
+            .map(|(_, item)| item)
+            .ok_or("native list source is not contiguous")?,
+    };
+    if item != element {
+        return Err("native list source element type differs".into());
+    }
+    if let Some(conversion) = types.conversion(&arg.value)
+        && (conversion.owner != Type::own(yog_script_ids::system::ARRAY)
+            || conversion.method != yog_script_ids::system::ARRAY_VIEW)
+    {
+        return Err("native list source conversion is unsupported".into());
+    }
+    let ExprKind::Ident(name) = &arg.value.kind else {
+        return Err("native list source must be local".into());
+    };
+    Ok(format!("&({})[..]", super::ident("v", name)?))
+}
+
+/// A checked in-argument that can borrow contiguous storage as an indexed
+/// view. No interface object or copy is introduced.
+pub(super) fn borrowed_view(
+    arg: &Arg,
+    wanted: &Type,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    let (kind, item) = scope.collections.checked(wanted)?;
+    if kind == CollectionKind::List
+        && !matches!(
+            types
+                .of(&arg.value)
+                .and_then(|ty| scope.collections.checked(ty)),
+            Some((CollectionKind::List, _))
+        )
+    {
+        return None;
+    }
+    Some(source_slice(arg, item, types, scope))
+}

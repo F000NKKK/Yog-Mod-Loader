@@ -2,27 +2,27 @@
 //! storage and let rustc/LLVM lower slice equality to optimized comparison.
 use super::{Result, ident};
 use yog_script_analyze::{
-    ArrayLinq, ArrayLinqOperation, Type,
+    PrimitiveLinq, PrimitiveLinqOperation, Type,
     ast::{Expr, ExprKind},
 };
 
-pub(super) fn emit(plan: ArrayLinq<'_>) -> Result<String> {
+pub(super) fn emit(plan: PrimitiveLinq<'_>) -> Result<String> {
     if !matches!(plan.element, Type::I32 | Type::Bool | Type::F64) {
         return Err("unsupported native LINQ element type".into());
     }
     let source = local(plan.source)?;
     match plan.operation {
-        ArrayLinqOperation::Count => Ok(format!(
+        PrimitiveLinqOperation::Count => Ok(format!(
             "i32::try_from(({source}).len()).expect(\"LINQ count exceeds i32\")"
         )),
-        ArrayLinqOperation::Any => Ok(format!("!({source}).is_empty()")),
-        ArrayLinqOperation::SequenceEqual(other)
+        PrimitiveLinqOperation::Any => Ok(format!("!({source}).is_empty()")),
+        PrimitiveLinqOperation::SequenceEqual(other, _)
             if matches!(plan.element, Type::I32 | Type::Bool) =>
         {
             let right = local(other)?;
             Ok(format!("({source})[..] == ({right})[..]"))
         }
-        ArrayLinqOperation::SequenceEqual(other) if plan.element == Type::F64 => {
+        PrimitiveLinqOperation::SequenceEqual(other, _) if plan.element == Type::F64 => {
             let right = local(other)?;
             // Existing JVM boxed equality: all NaNs are equal,
             // the two zero encodings are distinct. Rust PartialEq differs.

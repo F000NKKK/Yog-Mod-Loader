@@ -35,7 +35,8 @@ impl<'a> Body<'a> {
                 || matches!(e.kind, ExprKind::Ident(_))
                     && self.types.is_local(e)
                     && !self.scope.borrowed_parameter(e, self.types)
-                || self.scope.detached_array_call(e, self.types))
+                || self.scope.detached_array_call(e, self.types)
+                || super::collections::detached_array(e, self.types, self.scope))
         {
             return Err("native owned array result must be a fresh array, owned local or detached owned method result".into());
         }
@@ -75,6 +76,7 @@ impl<'a> Body<'a> {
                 let t = ty(self.types, value)?;
                 if matches!(t, Type::Array(_, 1))
                     && !matches!(value.kind, ExprKind::NewArray { .. })
+                    && !super::collections::detached_array(value, self.types, self.scope)
                 {
                     return Err("aliased local arrays are not supported by native lowering".into());
                 }
@@ -82,7 +84,12 @@ impl<'a> Body<'a> {
                 {
                     return Err("native owned class local requires fresh construction".into());
                 }
-                let keyword = if *mutable || matches!(t, Type::Array(_, 1)) {
+                let collection = self.scope.collections.checked(t);
+                if collection.is_some() && !matches!(value.kind, ExprKind::New { .. }) {
+                    return Err("native list locals require fresh construction".into());
+                }
+                let keyword = if *mutable || matches!(t, Type::Array(_, 1)) || collection.is_some()
+                {
                     "mut "
                 } else {
                     ""
@@ -243,7 +250,8 @@ impl<'a> Body<'a> {
             Stmt::Return(None, _) if self.result == "()" => self.code.push_str("return;\n"),
             // A checked native instance call may execute as a void statement.
             Stmt::Expr(e)
-                if self.scope.instance_receiver
+                if (self.scope.instance_receiver
+                    || super::collections::is_list_call(e, self.types, self.scope))
                     && matches!(e.kind, ExprKind::Call { .. })
                     && self
                         .types

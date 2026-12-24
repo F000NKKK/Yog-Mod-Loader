@@ -1,34 +1,42 @@
 //! Backend-independent, checked plans for collection terminals. No renderer
 //! may recognize a method merely because an authored type shares its name.
 use crate::{
-    Type, Types,
+    CollectionKind, Type, Types,
     ast::{Arg, Expr, ExprKind, Pass},
 };
 
 /// The exact primitive storage and checked operation used by native and JVM lowering.
-pub struct ArrayLinq<'a> {
+pub struct PrimitiveLinq<'a> {
     pub source: &'a Expr,
     pub element: Type,
-    pub operation: ArrayLinqOperation<'a>,
+    pub storage: SequenceStorage,
+    pub operation: PrimitiveLinqOperation<'a>,
+}
+
+/// The checked storage contract; backends decide which forms are contiguous.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SequenceStorage {
+    Array,
+    Collection(CollectionKind),
 }
 
 /// Operations that need no user callbacks and can avoid enumerator allocation.
-pub enum ArrayLinqOperation<'a> {
+pub enum PrimitiveLinqOperation<'a> {
     Count,
     LongCount,
     Any,
-    SequenceEqual(&'a Expr),
+    SequenceEqual(&'a Expr, SequenceStorage),
 }
 
 impl Types {
     /// A proven terminal on local flat primitive storage. Do not remove
     /// user conversions, callbacks, nullable receivers or evaluation effects.
-    pub fn array_linq<'a>(
+    pub fn primitive_linq<'a>(
         &self,
         call: &Expr,
         callee: &'a Expr,
         args: &'a [Arg],
-    ) -> Option<ArrayLinq<'a>> {
+    ) -> Option<PrimitiveLinq<'a>> {
         let ExprKind::Member {
             expr: source,
             name,
@@ -46,31 +54,34 @@ impl Types {
         {
             return None;
         }
-        let element = self.primitive_linq_array(source)?;
+        let (element, storage) = self.primitive_storage(source)?;
         if used.type_args.as_slice() != std::slice::from_ref(&element) {
             return None;
         }
         let operation = match (name.text.as_str(), args, &used.ret) {
-            ("Count", [], Type::I32) => ArrayLinqOperation::Count,
-            ("LongCount", [], Type::I64) => ArrayLinqOperation::LongCount,
-            ("Any", [], Type::Bool) => ArrayLinqOperation::Any,
+            ("Count", [], Type::I32) => PrimitiveLinqOperation::Count,
+            ("LongCount", [], Type::I64) => PrimitiveLinqOperation::LongCount,
+            ("Any", [], Type::Bool) => PrimitiveLinqOperation::Any,
             ("SequenceEqual", [other], Type::Bool)
-                if other.name.is_none()
-                    && matches!(other.pass, None | Some(Pass::In))
-                    && self.primitive_linq_array(&other.value) == Some(element.clone()) =>
+                if other.name.is_none() && matches!(other.pass, None | Some(Pass::In)) =>
             {
-                ArrayLinqOperation::SequenceEqual(&other.value)
+                let (other_element, other_storage) = self.primitive_storage(&other.value)?;
+                if element != other_element {
+                    return None;
+                }
+                PrimitiveLinqOperation::SequenceEqual(&other.value, other_storage)
             }
             _ => return None,
         };
-        Some(ArrayLinq {
+        Some(PrimitiveLinq {
             source,
             element,
+            storage,
             operation,
         })
     }
 
-    fn primitive_linq_array(&self, value: &Expr) -> Option<Type> {
+    fn primitive_storage(&self, value: &Expr) -> Option<(Type, SequenceStorage)> {
         if !matches!(value.kind, ExprKind::Ident(_))
             || !self.is_local(value)
             || self.operator(value).is_some()
@@ -84,10 +95,15 @@ impl Types {
         {
             return None;
         }
-        let Type::Array(item, 1) = self.of(value)? else {
-            return None;
+        let ty = self.of(value)?;
+        let (item, storage) = match ty {
+            Type::Array(item, 1) => (item.as_ref(), SequenceStorage::Array),
+            _ => {
+                let (kind, item) = self.collections().checked(ty)?;
+                (item, SequenceStorage::Collection(kind))
+            }
         };
-        match item.as_ref() {
+        match item {
             Type::I8
             | Type::I16
             | Type::I32
@@ -99,7 +115,7 @@ impl Types {
             | Type::Bool
             | Type::Char
             | Type::F32
-            | Type::F64 => Some((**item).clone()),
+            | Type::F64 => Some((item.clone(), storage)),
             _ => None,
         }
     }

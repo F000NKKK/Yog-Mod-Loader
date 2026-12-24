@@ -142,6 +142,7 @@ impl OwnTypes {
         let key = TypeKey::new(&name.text, params.len());
         let t = match self.types.entry(key) {
             std::collections::hash_map::Entry::Vacant(entry) => entry.insert(OwnType {
+                library: self.collecting_library,
                 declaration: self
                     .current_origin
                     .map(|origin| (name.clone(), origin, self.current.clone())),
@@ -150,6 +151,7 @@ impl OwnTypes {
             std::collections::hash_map::Entry::Occupied(entry) => {
                 let t = entry.into_mut();
                 t.declaration = None;
+                t.library &= self.collecting_library;
                 t
             }
         };

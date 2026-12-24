@@ -1,0 +1,30 @@
+using System.Linq;
+public sealed class Query {
+    public static i32[] Build(i32 value) {
+        let mut values = new List<i32>();
+        values.Add(1);
+        values.Add(value);
+        values.Insert(1, 8);
+        values[2] = values[2] + 1;
+        if (!values.Contains(8) || values.IndexOf(8) != 1 || values.Count != 3 || values.IsReadOnly) { return new i32[0]; }
+        values.RemoveAt(0);
+        values.Reverse();
+        let snapshot = values.ToArray();
+        values.Clear();
+        return snapshot;
+    }
+    public static i32 Read(in IReadOnlyList<i32> values) => values.Count + values[0];
+    public static i32 ReadList() { let mut values = new List<i32>(); values.Add(4); return Read(in values); }
+    public static i32 ReadArray(in i32[] values) => Read(in values);
+    public static bool Same(in List<i32> values, in i32[] expected) => values.SequenceEqual(in expected);
+    public static bool NonEmpty(in IReadOnlyList<i32> values) => values.Any();
+    public static i32 Find(in List<i32> values, i32 needle) => values.IndexOf(needle);
+    public static i32[] CopyAndAppend(in i32[] values) {
+        let mut result = new List<i32>(in values);
+        result.AddRange(in values);
+        result.Sort();
+        if (!result.Remove(12) || result.Remove(99)) { return new i32[0]; }
+        return result.ToArray();
+    }
+    public static i32 FindFloating(in List<f64> values, f64 needle) => values.IndexOf(needle);
+}

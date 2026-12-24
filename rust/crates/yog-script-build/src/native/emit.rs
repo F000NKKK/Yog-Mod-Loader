@@ -1,4 +1,5 @@
 mod body;
+mod collections;
 mod linq;
 mod owned;
 pub(super) use body::Body;
@@ -38,6 +39,7 @@ pub(super) fn checked_type(ty: &Type) -> Result<String> {
 
 #[derive(Clone, Default)]
 pub(super) struct Scope<'a> {
+    pub collections: yog_script_analyze::CollectionKinds,
     pub owner: Option<&'a str>,
     /// A class instance receiver is in scope (not a static method).
     pub instance_receiver: bool,
@@ -57,6 +59,10 @@ pub(super) struct Scope<'a> {
 
 impl Scope<'_> {
     pub(super) fn decl_type(&self, ty: &ast::Type) -> Result<String> {
+        if let Some((_, item)) = self.collections.written(ty) {
+            let item = decl_type(item)?;
+            return Ok(format!("Vec<{item}>"));
+        }
         match &ty.kind {
             TypeKind::Path { path, args }
                 if path.len() == 1
@@ -77,6 +83,9 @@ impl Scope<'_> {
     }
 
     pub(super) fn checked_type(&self, ty: &Type) -> Result<String> {
+        if let Some((_, item)) = self.collections.checked(ty) {
+            return Ok(format!("Vec<{}>", numeric_type(item)?));
+        }
         match ty {
             Type::Own(name, args)
                 if args.is_empty() && self.record_types.contains(name.as_str()) =>
@@ -164,6 +173,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
     }
     if let Some(field) = scope.instance_field(e, types) {
         return Ok(format!("self.{}", ident("f", field)?));
+    }
+    if let Some(result) = collections::property(e, types, scope) {
+        return result;
     }
     let emit = |e| expression(e, types, scope);
     match &e.kind {
@@ -300,10 +312,16 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             let [index] = args.as_slice() else {
                 return Err("native indexing requires exactly one index".into());
             };
-            if !matches!(ty(types, expr)?, Type::Array(_, 1)) || ty(types, index)? != &Type::I32 {
+            if !(matches!(ty(types, expr)?, Type::Array(_, 1))
+                || scope.collections.checked(ty(types, expr)?).is_some())
+                || ty(types, index)? != &Type::I32
+            {
                 return Err("native indexing requires a flat numeric array and i32 index".into());
             }
             Ok(format!("{}[({}) as usize]", emit(expr)?, emit(index)?))
+        }
+        ExprKind::New { .. } if scope.collections.checked(ty(types, e)?).is_some() => {
+            collections::construct(e, types, scope)
         }
         ExprKind::New { .. } => owned::new_class(e, types, scope),
         ExprKind::NewArray {
@@ -353,7 +371,10 @@ fn call(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
-    if let Some(plan) = types.array_linq(expression_node, callee, args) {
+    if let Some(result) = collections::call(expression_node, callee, args, types, scope) {
+        return result;
+    }
+    if let Some(plan) = types.primitive_linq(expression_node, callee, args) {
         return linq::emit(plan);
     }
     let (receiver, name) = match &callee.kind {
@@ -371,9 +392,16 @@ fn call(
     {
         return Err("unsupported native call arguments".into());
     }
+    let resolved = types.method(expression_node);
     let arguments = args
         .iter()
-        .map(|arg| {
+        .enumerate()
+        .map(|(index, arg)| {
+            if let Some(wanted) = resolved.and_then(|m| m.taken.get(index))
+                && let Some(view) = collections::borrowed_view(arg, wanted, types, scope)
+            {
+                return view;
+            }
             if scope.class_name(ty(types, &arg.value)?).is_some() {
                 return scope.class_argument(arg, types);
             }
@@ -504,10 +532,10 @@ fn call(
         || method.generics != 0
         || method.extension
         || method.taken.len() != args.len()
-        || args
-            .iter()
-            .zip(&method.taken)
-            .any(|(arg, expected)| types.of(&arg.value) != Some(expected))
+        || args.iter().zip(&method.taken).any(|(arg, expected)| {
+            types.of(&arg.value) != Some(expected)
+                && collections::borrowed_view(arg, expected, types, scope).is_none()
+        })
         || result_type != &method.ret
     {
         return Err("unsupported native resolved call".into());

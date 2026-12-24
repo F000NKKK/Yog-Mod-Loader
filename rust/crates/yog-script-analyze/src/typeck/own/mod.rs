@@ -57,6 +57,7 @@ impl OwnType {
 /// A declared type's members, still as written (typed when looked up).
 #[derive(Default)]
 pub(crate) struct OwnType {
+    pub(super) library: bool,
     // A unique source declaration. Merged/repeated declarations have no single destination.
     declaration: Option<(ast::Name, SymbolSource, Vec<String>)>,
     pub(super) documentation: Option<String>,
