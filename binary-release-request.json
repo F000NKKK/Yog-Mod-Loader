@@ -1,31 +1,7 @@
 {
-  "expected_sha": "754992cf995c88e1fe75978f8941e931a346190f",
-  "source_sha": "5c549655f67d73d1867a8cb772027ffb14618531",
-  "version": "0.7.0-beta.8",
-  "run_id": 51362144299,
-  "publish": true,
-  "arm_equivalence": {
-    "prior_sha": "9e8e940a70616264a481015bc4c3064cff0471ae",
-    "crate_request_sha": "29ec5f335b413e1b8e330fb99d601f5b5d9335eb",
-    "debugger_run_id": 51362143977,
-    "debugger_attempt": 3,
-    "prior_debugger_run_id": 51048651138,
-    "quality_run_id": 51362144037,
-    "crate_run_id": 51369220611,
-    "toolchain_blob": "73cd44aca13e7e3757fd11cc9d3a2a89d66d6b37",
-    "closure_sha256": "1fc2a5b1b5c02b1dac08ad42f1a3cb275aa3ad49c429760f0627abe1654e2384",
-    "trees": {
-      "yog-codegen": "120dc6e88d8d14f9b7ece1b8ccf16c4301d8122b",
-      "yog-codegen-java": "395dc427e1be413fd52ffdedb897136b3653d240",
-      "yog-codegen-typescript": "132cd2fb371e0c67b85ab7cd9f2f981fe9140c83",
-      "yog-data": "81cb0f48f467958ccc20cd7894cccf8187566b88",
-      "yog-debugger": "e8dd481d83eec69fadf43686f5d60e35f4037c5e",
-      "yog-hot-reload": "b1ab126fd55a5bbe54a4ae0b5093920cf11b32a3",
-      "yog-ids": "24f23a8ed6f13ae7330e6b523b50c4debf0a6ca3",
-      "yog-logging": "cc99c6211d71ec4f6487abfc8467029301dd3812",
-      "yog-symbols": "02620f3084e2bd1cd453f441fb67f80d1f903dde",
-      "yog-sync": "acc58d5daec4faa6e352d1b1184f7525eb183b9a"
-    },
-    "approve_missing_arm_runner": true
-  }
+  "expected_sha": "2544fe25d18dc792a75ef3ac4e2ae65775457e52",
+  "source_sha": "fc6ac481f5abe37a48f4f4ddf9f1ccb450060ff2",
+  "version": "0.7.0-beta.9",
+  "run_id": 51606513434,
+  "publish": true
 }
