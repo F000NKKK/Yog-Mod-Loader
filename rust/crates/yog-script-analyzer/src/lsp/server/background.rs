@@ -2,6 +2,8 @@
 //! CodeLens. Separate workers consume immutable versioned buffer snapshots;
 //! only the main event loop writes JSON-RPC responses.
 
+mod runtime;
+
 use lsp_types::PublishDiagnosticsParams;
 use serde_json::{Value, json};
 use std::{
@@ -10,14 +12,13 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{self, Receiver, Sender},
     },
-    thread,
-    time::Duration,
 };
-use substrate_framing::{read_frame, write_frame};
+use substrate_framing::write_frame;
+use tokio::sync::mpsc;
 
 use super::Session;
+use runtime::{DiagnosticSnapshot, Workers};
 
 type Response = Result<Value, (i32, String)>;
 
@@ -105,59 +106,6 @@ impl Lane {
     }
 }
 
-struct Workers {
-    interactive: Sender<Job>,
-    decorations: Sender<Job>,
-    references: Sender<Job>,
-    diagnostics: Sender<Job>,
-}
-
-impl Workers {
-    fn spawn(events: &Sender<Event>, generation: &Arc<AtomicU64>) -> Self {
-        let start = || {
-            let (send, receive) = mpsc::channel();
-            let events = events.clone();
-            let generation = Arc::clone(generation);
-            thread::spawn(move || worker(receive, events, generation));
-            send
-        };
-        Self {
-            interactive: start(),
-            decorations: start(),
-            references: start(),
-            diagnostics: start(),
-        }
-    }
-
-    fn lane(&self, lane: Lane) -> &Sender<Job> {
-        match lane {
-            Lane::Interactive => &self.interactive,
-            Lane::Decorations => &self.decorations,
-            Lane::References => &self.references,
-        }
-    }
-}
-
-fn read_input(events: Sender<Event>) {
-    let mut input = io::stdin().lock();
-    loop {
-        let event = match read_frame(&mut input) {
-            Ok(Some(frame)) => Event::Frame(frame),
-            Ok(None) => {
-                let _ = events.send(Event::End);
-                return;
-            }
-            Err(error) => {
-                let _ = events.send(Event::ReadError(error));
-                return;
-            }
-        };
-        if events.send(event).is_err() {
-            return;
-        }
-    }
-}
-
 fn cancelled() -> (i32, String) {
     (-32800, "Request cancelled".into())
 }
@@ -165,76 +113,51 @@ fn modified() -> (i32, String) {
     (-32801, "Content modified".into())
 }
 
-const DIAGNOSTICS_DEBOUNCE: Duration = Duration::from_millis(75);
-
-/// The diagnostics lane receives only diagnostic jobs. Check the newest
-/// snapshot after a typing burst, rather than rechecking every intermediate
-/// buffer. Retain the close marker for workspace refresh accounting.
-fn latest_diagnostics(mut job: Job, jobs: &Receiver<Job>) -> Job {
-    let mut any_closed = matches!(job.work, Work::Diagnostics { closed: true });
-    while let Ok(next) = jobs.recv_timeout(DIAGNOSTICS_DEBOUNCE) {
-        any_closed |= matches!(next.work, Work::Diagnostics { closed: true });
-        job = next;
-    }
-    job.work = Work::Diagnostics { closed: any_closed };
-    job
-}
-
-fn worker(jobs: Receiver<Job>, events: Sender<Event>, generation: Arc<AtomicU64>) {
-    while let Ok(job) = jobs.recv() {
-        let Job {
-            mut snapshot,
-            epoch,
-            work,
-        } = if matches!(job.work, Work::Diagnostics { .. }) {
-            latest_diagnostics(job, &jobs)
-        } else {
-            job
-        };
-        let stale = || generation.load(Ordering::Acquire) != epoch;
-        let outcome = match work {
-            Work::Request {
+fn execute_job(
+    Job {
+        mut snapshot,
+        epoch,
+        work,
+    }: Job,
+    generation: &Arc<AtomicU64>,
+) -> Option<Outcome> {
+    let stale = || generation.load(Ordering::Acquire) != epoch;
+    match work {
+        Work::Request {
+            id,
+            method,
+            params,
+            cancelled: flag,
+        } => {
+            let result = if flag.load(Ordering::Acquire) {
+                Err(cancelled())
+            } else if stale() {
+                Err(modified())
+            } else {
+                snapshot.background_cancel = Some(Cancellation {
+                    generation: Arc::clone(generation),
+                    epoch,
+                    flag: Arc::clone(&flag),
+                });
+                snapshot.request(&method, params)
+            };
+            Some(Outcome::Request {
                 id,
-                method,
-                params,
+                epoch,
                 cancelled: flag,
-            } => {
-                let result = if flag.load(Ordering::Acquire) {
-                    Err(cancelled())
-                } else if stale() {
-                    Err(modified())
-                } else {
-                    snapshot.background_cancel = Some(Cancellation {
-                        generation: Arc::clone(&generation),
-                        epoch,
-                        flag: Arc::clone(&flag),
-                    });
-                    snapshot.request(&method, params)
-                };
-                Outcome::Request {
-                    id,
-                    epoch,
-                    cancelled: flag,
-                    result,
-                }
+                result,
+            })
+        }
+        Work::Diagnostics { closed } => {
+            if stale() {
+                return None;
             }
-            Work::Diagnostics { closed } => {
-                if stale() {
-                    continue;
-                }
-                let params = snapshot.diagnostics_for(stale);
-                if stale() {
-                    continue;
-                }
-                Outcome::Diagnostics {
-                    epoch,
-                    params,
-                    closed,
-                }
-            }
-        };
-        if events.send(Event::Done(outcome)).is_err() {
-            return;
+            let params = snapshot.diagnostics_for(stale);
+            (!stale()).then_some(Outcome::Diagnostics {
+                epoch,
+                params,
+                closed,
+            })
         }
     }
 }
@@ -260,19 +183,12 @@ struct Dispatcher {
     generation: Arc<AtomicU64>,
     workers: Workers,
     pending: HashMap<String, Arc<AtomicBool>>,
+    last_closed_epoch: u64,
 }
 
 impl Dispatcher {
     fn epoch(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
-    }
-    fn enqueue(&self, jobs: &Sender<Job>, snapshot: Session, work: Work) -> io::Result<()> {
-        jobs.send(Job {
-            snapshot,
-            epoch: self.epoch(),
-            work,
-        })
-        .map_err(|_| io::Error::other("LSP background worker exited"))
     }
     fn request(
         &mut self,
@@ -287,17 +203,33 @@ impl Dispatcher {
             && let Some(lane) = Lane::for_request(method)
         {
             let flag = Arc::new(AtomicBool::new(false));
-            self.pending.insert(id.to_string(), Arc::clone(&flag));
-            self.enqueue(
-                self.workers.lane(lane),
-                session.snapshot(),
-                Work::Request {
-                    id,
+            let job = Job {
+                snapshot: session.snapshot(),
+                epoch: self.epoch(),
+                work: Work::Request {
+                    id: id.clone(),
                     method: method.to_owned(),
                     params,
-                    cancelled: flag,
+                    cancelled: Arc::clone(&flag),
                 },
-            )
+            };
+            match self.workers.lane(lane).try_send(job) {
+                Ok(()) => {
+                    self.pending.insert(id.to_string(), flag);
+                    Ok(())
+                }
+                Err(mpsc::error::TrySendError::Full(_)) => response(
+                    output,
+                    &id,
+                    Err((
+                        -32803,
+                        "Analyzer request queue is busy; retry the request".into(),
+                    )),
+                ),
+                Err(mpsc::error::TrySendError::Closed(_)) => {
+                    response(output, &id, Err((-32603, "Analyzer worker stopped".into())))
+                }
+            }
         } else {
             response(output, &id, session.request(method, params))
         }
@@ -317,15 +249,18 @@ impl Dispatcher {
                 id.store(true, Ordering::Release);
             }
         } else if let Some((uri, closed)) = session.notify(method, params) {
-            self.generation.fetch_add(1, Ordering::AcqRel);
+            let epoch = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
             if closed {
+                self.last_closed_epoch = epoch;
                 publish(output, PublishDiagnosticsParams::new(uri, vec![], None))?;
             }
-            self.enqueue(
-                &self.workers.diagnostics,
-                session.snapshot(),
-                Work::Diagnostics { closed },
-            )?;
+            self.workers
+                .diagnostics
+                .send_replace(Some(Arc::new(DiagnosticSnapshot::new(
+                    session.snapshot(),
+                    epoch,
+                    self.last_closed_epoch,
+                ))));
         }
         Ok(())
     }
@@ -372,18 +307,23 @@ impl Dispatcher {
 }
 
 pub(super) fn run() -> io::Result<()> {
-    let (events, input) = mpsc::channel();
-    let generation = Arc::new(AtomicU64::new(0));
-    let workers = Workers::spawn(&events, &generation);
-    thread::spawn(move || read_input(events));
+    runtime::run(dispatch)
+}
+
+fn dispatch(
+    mut input: mpsc::Receiver<Event>,
+    workers: Workers,
+    generation: Arc<AtomicU64>,
+) -> io::Result<()> {
     let mut dispatcher = Dispatcher {
         generation,
         workers,
         pending: HashMap::new(),
+        last_closed_epoch: 0,
     };
     let mut session = Session::default();
     let mut output = io::stdout().lock();
-    while let Ok(event) = input.recv() {
+    while let Some(event) = input.blocking_recv() {
         match event {
             Event::Frame(mut message) => {
                 let params = message["params"].take();

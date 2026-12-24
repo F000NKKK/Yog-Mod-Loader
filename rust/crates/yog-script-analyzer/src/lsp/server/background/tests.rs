@@ -1,10 +1,10 @@
 use super::*;
 #[test]
 fn lanes_keep_interactive_and_visible_requests_out_of_reference_and_diagnostics_queues() {
-    let (interactive, interactive_jobs) = mpsc::channel();
-    let (decorations, decoration_jobs) = mpsc::channel();
-    let (references, reference_jobs) = mpsc::channel();
-    let (diagnostics, diagnostic_jobs) = mpsc::channel();
+    let (interactive, mut interactive_jobs) = mpsc::channel(2);
+    let (decorations, mut decoration_jobs) = mpsc::channel(2);
+    let (references, mut reference_jobs) = mpsc::channel(2);
+    let (diagnostics, diagnostic_jobs) = tokio::sync::watch::channel(None);
     let mut dispatcher = Dispatcher {
         generation: Arc::new(AtomicU64::new(0)),
         workers: Workers {
@@ -14,6 +14,7 @@ fn lanes_keep_interactive_and_visible_requests_out_of_reference_and_diagnostics_
             diagnostics,
         },
         pending: HashMap::new(),
+        last_closed_epoch: 0,
     };
     let mut session = Session {
         initialized: true,
@@ -26,12 +27,13 @@ fn lanes_keep_interactive_and_visible_requests_out_of_reference_and_diagnostics_
     };
     let mut output = Vec::new();
     dispatcher
-        .enqueue(
-            &dispatcher.workers.diagnostics,
+        .workers
+        .diagnostics
+        .send_replace(Some(Arc::new(DiagnosticSnapshot::new(
             session.snapshot(),
-            Work::Diagnostics { closed: false },
-        )
-        .unwrap();
+            0,
+            0,
+        ))));
     for (index, method) in [
         "textDocument/codeLens",
         "textDocument/semanticTokens/full",
@@ -48,10 +50,7 @@ fn lanes_keep_interactive_and_visible_requests_out_of_reference_and_diagnostics_
         output.is_empty(),
         "interactive computation must not run on the dispatcher"
     );
-    assert!(matches!(
-        diagnostic_jobs.try_recv().unwrap().work,
-        Work::Diagnostics { .. }
-    ));
+    assert_eq!(diagnostic_jobs.borrow().as_ref().unwrap().epoch, 0);
     assert!(
         matches!(reference_jobs.try_recv().unwrap().work, Work::Request{id, ..} if id == json!(0))
     );
@@ -69,38 +68,33 @@ fn lanes_keep_interactive_and_visible_requests_out_of_reference_and_diagnostics_
 
 #[test]
 fn diagnostics_burst_keeps_latest_snapshot_and_close_marker() {
-    let (send, receive) = mpsc::channel();
-    for epoch in 2..6 {
-        send.send(Job {
-            snapshot: Session::default(),
+    let (send, receive) = tokio::sync::watch::channel(None);
+    for epoch in 1..6 {
+        send.send_replace(Some(Arc::new(DiagnosticSnapshot::new(
+            Session::default(),
             epoch,
-            work: Work::Diagnostics { closed: epoch == 3 },
-        })
-        .unwrap();
+            if epoch >= 3 { 3 } else { 0 },
+        ))));
     }
-    drop(send);
-    let latest = latest_diagnostics(
-        Job {
-            snapshot: Session::default(),
-            epoch: 1,
-            work: Work::Diagnostics { closed: false },
-        },
-        &receive,
-    );
+    let latest = receive.borrow();
+    let latest = latest.as_ref().unwrap();
     assert_eq!(latest.epoch, 5);
-    assert!(matches!(latest.work, Work::Diagnostics { closed: true }));
+    assert_eq!(latest.last_closed_epoch, 3);
 }
 
 #[test]
 fn obsolete_and_cancelled_background_jobs_do_not_run() {
-    let (send_jobs, jobs) = mpsc::channel();
-    let (events, outcomes) = mpsc::channel();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .build()
+        .unwrap();
+    let (send_jobs, jobs) = mpsc::channel(2);
+    let (events, mut outcomes) = mpsc::channel(2);
     let generation = Arc::new(AtomicU64::new(2));
-    let epoch = Arc::clone(&generation);
-    let thread = thread::spawn(move || worker(jobs, events, epoch));
+    let handle = runtime.spawn(runtime::worker(jobs, events, generation));
     for (id, epoch, flag) in [(1, 1, false), (2, 2, true)] {
         send_jobs
-            .send(Job {
+            .blocking_send(Job {
                 snapshot: Session::default(),
                 epoch,
                 work: Work::Request {
@@ -114,7 +108,7 @@ fn obsolete_and_cancelled_background_jobs_do_not_run() {
     }
     drop(send_jobs);
     for expected in [-32801, -32800] {
-        match outcomes.recv().unwrap() {
+        match outcomes.blocking_recv().unwrap() {
             Event::Done(Outcome::Request {
                 result: Err((code, _)),
                 ..
@@ -122,5 +116,47 @@ fn obsolete_and_cancelled_background_jobs_do_not_run() {
             _ => panic!("expected a fenced error"),
         }
     }
-    thread.join().unwrap();
+    runtime.block_on(handle).unwrap();
+}
+
+#[test]
+fn overflowing_one_lane_does_not_block_another() {
+    let (interactive, _interactive_jobs) = mpsc::channel(1);
+    let (decorations, mut decoration_jobs) = mpsc::channel(1);
+    let (references, _reference_jobs) = mpsc::channel(1);
+    let (diagnostics, _diagnostics) = tokio::sync::watch::channel(None);
+    let mut dispatcher = Dispatcher {
+        generation: Arc::new(AtomicU64::new(0)),
+        workers: Workers {
+            interactive,
+            decorations,
+            references,
+            diagnostics,
+        },
+        pending: HashMap::new(),
+        last_closed_epoch: 0,
+    };
+    let mut session = Session {
+        initialized: true,
+        ..Session::default()
+    };
+    let mut output = Vec::new();
+    for (id, method) in [
+        (1, "textDocument/completion"),
+        (2, "textDocument/completion"),
+        (3, "textDocument/semanticTokens/full"),
+    ] {
+        dispatcher
+            .request(&mut session, &mut output, json!(id), method, Value::Null)
+            .unwrap();
+    }
+    let response = substrate_framing::read_frame(&mut std::io::Cursor::new(output))
+        .unwrap()
+        .unwrap();
+    assert_eq!(response["id"], 2);
+    assert_eq!(response["error"]["code"], -32803);
+    assert!(
+        matches!(decoration_jobs.try_recv().unwrap().work, Work::Request {id, ..} if id == json!(3))
+    );
+    assert_eq!(dispatcher.pending.len(), 2);
 }

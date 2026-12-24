@@ -4,6 +4,8 @@
 
 Install and run `yog-script-analyzer` with no arguments to start standard LSP over stdio.
 
+The server uses a multithreaded Tokio runtime for bounded request queues. Interactive requests, editor decorations, project-wide references and diagnostics use independent CPU lanes, so a reference count does not delay completion or semantic tokens. Diagnostics coalesce rapid edits; obsolete snapshots and cancelled requests never publish stale results. A saturated request queue returns a failed request with a retry message instead of blocking unrelated features. Clients must accept responses and diagnostics in independent order.
+
 Standard `workspace/symbol` searches declarations in open buffers and closed Yog project files, using the analyzer's authored outline and case-insensitive fuzzy matching.
 
 `yog-script-analyzer` provides standard LSP inlay hints for inferred types and resolved parameter names, without editor-specific inference.
