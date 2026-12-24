@@ -32,6 +32,7 @@ mod indexers;
 mod java_names;
 mod kept;
 mod library;
+mod linq;
 mod list_patterns;
 mod load;
 mod local_fns;

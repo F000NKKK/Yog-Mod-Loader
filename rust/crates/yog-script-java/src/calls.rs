@@ -237,6 +237,9 @@ impl Gen<'_> {
         {
             return self.safe_call(e, expr, &name.text, args);
         }
+        if let Some(optimized) = self.array_linq(e, callee, args) {
+            return optimized;
+        }
         let a = self.call_args(e, args);
         match &callee.kind {
             ExprKind::Ident(name) => match self.types.of(callee) {

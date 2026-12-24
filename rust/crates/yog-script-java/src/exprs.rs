@@ -48,6 +48,11 @@ impl Gen<'_> {
         }
     }
 
+    /// An already checked local primitive array before its interface view.
+    pub(crate) fn raw_linq_array(&mut self, e: &Expr) -> String {
+        self.expr_kind(e)
+    }
+
     fn expr_kind(&mut self, e: &Expr) -> String {
         if let Some(group) = self.group(e) {
             return group;

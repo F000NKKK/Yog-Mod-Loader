@@ -125,6 +125,11 @@ System.Reflection             Type, MethodInfo, PropertyInfo, FieldInfo (`ys.md`
 System.Linq.Expressions       Expression<Func<…>> (`ys.md` §3)
 ```
 
+### Lowering collection queries
+
+The checked overload, element type and storage decide the lowering; source code uses ordinary `System.Linq` calls. On the JVM, direct `Count()`, `LongCount()`, `Any()` and `SequenceEqual()` on local, one-dimensional primitive arrays avoid the `IEnumerable<T>` adapter and boxing. `SequenceEqual` uses `java.util.Arrays.equals`, preserving the library's equality semantics (including floating-point NaN and signed zero) and null rejection. The JVM can select its own vectorized mismatch intrinsic. User-defined extensions, interface-typed sources, predicates, uncertain conversions and non-local expressions use the general sequence path, without changing evaluation order. These optimizations are not a claim of full native Rust LINQ lowering or vectorized arbitrary callbacks.
+
+
 Exceptions aren't Yog Script's way: what fails gives a `Result` or `T?`
 (`TryGetValue`, `TryParse` give the value or `null`, no `out`), what can't
 go on panics (`list[99]` out of range, `Dequeue` on an empty queue) — a
