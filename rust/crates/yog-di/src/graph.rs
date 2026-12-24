@@ -5,25 +5,48 @@ use std::collections::HashMap;
 
 use yog_sync::Mutex;
 
-use crate::{Arc, Error, Lifetime, Scope, ServiceKey};
+use crate::{Arc, Error, Lifetime, ResolveFuture, Scope, ServiceKey, async_slot::AsyncSlot};
 
 pub(crate) type Erased = Arc<dyn Any + Send + Sync>;
 type Factory = Box<dyn Fn(&Scope) -> Result<Erased, Error> + Send + Sync>;
+type AsyncFactory = Box<dyn for<'a> Fn(&'a Scope) -> ResolveFuture<'a, Erased> + Send + Sync>;
 
 pub(crate) struct Entry {
     pub(crate) key: ServiceKey,
     pub(crate) lifetime: Lifetime,
     pub(crate) dependencies: Vec<ServiceKey>,
-    pub(crate) create: Factory,
+    pub(crate) create: Option<Factory>,
+    pub(crate) create_async: AsyncFactory,
 }
 
 /// A fallible activation is retried and only a successful handle is cached.
-pub(crate) type Slot = Mutex<Option<Erased>>;
+pub(crate) enum Slot {
+    Sync(Mutex<Option<Erased>>),
+    Async(Box<AsyncSlot>),
+}
+
+impl Slot {
+    fn new(requires_async: bool) -> Self {
+        if requires_async {
+            Self::Async(Box::default())
+        } else {
+            Self::Sync(Mutex::new(None))
+        }
+    }
+
+    fn take(&mut self) -> Option<Erased> {
+        match self {
+            Self::Sync(slot) => slot.get_mut().take(),
+            Self::Async(slot) => slot.take(),
+        }
+    }
+}
 
 pub(crate) struct Graph {
     pub(crate) entries: Vec<Entry>,
     indexes: HashMap<ServiceKey, usize>,
     pub(crate) singletons: Vec<Option<Slot>>,
+    pub(crate) requires_async: Vec<bool>,
     // Dependencies precede their consumers, making release deterministic.
     pub(crate) order: Vec<usize>,
 }
@@ -36,11 +59,13 @@ impl Graph {
         let edges = dependency_indexes(&entries, &indexes)?;
         let order = topological_order(&entries, &edges)?;
         check_captive(&entries, &edges, &order)?;
-        let singletons = slots(&entries, Lifetime::Singleton);
+        let requires_async = async_requirements(&entries, &edges, &order);
+        let singletons = slots(&entries, &requires_async, Lifetime::Singleton);
         Ok(Self {
             entries,
             indexes,
             singletons,
+            requires_async,
             order,
         })
     }
@@ -57,10 +82,17 @@ impl Graph {
 }
 
 /// Allocates a cache slot only for each entry of the specified lifetime.
-pub(crate) fn slots(entries: &[Entry], lifetime: Lifetime) -> Vec<Option<Slot>> {
+pub(crate) fn slots(
+    entries: &[Entry],
+    requires_async: &[bool],
+    lifetime: Lifetime,
+) -> Vec<Option<Slot>> {
     entries
         .iter()
-        .map(|entry| (entry.lifetime == lifetime).then(|| Mutex::new(None)))
+        .zip(requires_async)
+        .map(|(entry, requires_async)| {
+            (entry.lifetime == lifetime).then(|| Slot::new(*requires_async))
+        })
         .collect()
 }
 
@@ -68,7 +100,7 @@ pub(crate) fn release(slots: &mut [Option<Slot>], order: &[usize]) {
     // Drop consumers first; escaped Arc handles still obey Rust ownership.
     for index in order.iter().rev().copied() {
         if let Some(slot) = slots[index].as_mut() {
-            drop(slot.get_mut().take());
+            drop(slot.take());
         }
     }
 }
@@ -77,6 +109,18 @@ impl Drop for Graph {
     fn drop(&mut self) {
         release(&mut self.singletons, &self.order);
     }
+}
+
+/// A synchronous entry may consume async dependencies, but then it must
+/// itself be resolved asynchronously. The validated postorder propagates
+/// that requirement before any user factory executes.
+fn async_requirements(entries: &[Entry], edges: &[Vec<usize>], order: &[usize]) -> Vec<bool> {
+    let mut required = vec![false; entries.len()];
+    for node in order.iter().copied() {
+        required[node] =
+            entries[node].create.is_none() || edges[node].iter().any(|dep| required[*dep]);
+    }
+    required
 }
 
 fn dependency_indexes(

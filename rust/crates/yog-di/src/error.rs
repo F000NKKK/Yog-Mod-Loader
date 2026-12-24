@@ -29,6 +29,8 @@ pub enum Error {
     },
     /// A registered factory returned an unexpected stored type.
     TypeMismatch(ServiceKey),
+    /// A registration or one of its dependencies needs asynchronous activation.
+    AsyncActivationRequired(ServiceKey),
 }
 
 impl Error {
@@ -78,6 +80,9 @@ impl fmt::Display for Error {
                 write!(f, "factory for {}: {message}", service.name())
             }
             Self::TypeMismatch(service) => write!(f, "type mismatch for {}", service.name()),
+            Self::AsyncActivationRequired(service) => {
+                write!(f, "async activation required for {}", service.name())
+            }
         }
     }
 }

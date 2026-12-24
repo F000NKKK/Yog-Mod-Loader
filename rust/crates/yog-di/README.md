@@ -45,6 +45,20 @@ Nested dependency pairs support any number of dependencies, e.g.
 `(dependency::<A>(), (dependency::<B>(), dependency::<C>()))`.
 `try_register` supports fallible activation; failures are not cached.
 
+### Asynchronous activation
+
+`register_async` and `try_register_async` register genuinely asynchronous
+factories; `scope.resolve_async::<T>().await` resolves their declared dependency
+graph, including synchronous consumers of async dependencies. Synchronous
+`resolve` rejects such graphs before running any factory. Concurrent async
+resolvers share one activation for a singleton or scope. The cache lock
+is released before awaiting; cancelling or failing an activation releases its
+reservation and wakes waiters to retry. Waiters that have themselves cancelled
+are removed. Sync-only services keep their existing synchronous resolution path;
+their factories execute on the caller, even when requested through `resolve_async`.
+This API does not require a particular executor. Asynchronous disposal is not
+provided yet; returned Arc handles retain standard Rust ownership.
+
 - **Transient:** each resolve constructs a new service handle.
 - **Scoped:** one service for the lifetime of a particular scope.
 - **Singleton:** shared by scopes that belong to one container, not process-wide.

@@ -1,8 +1,12 @@
 //! Closed, composable type declarations for a factory's inputs.
 
-use std::marker::PhantomData;
+use std::{future::Future, marker::PhantomData, pin::Pin};
 
 use crate::{Arc, Error, Scope, ServiceKey};
+
+/// A cancellable asynchronous dependency resolution. No slot lock is held
+/// across its suspension points.
+pub type ResolveFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
 
 mod sealed {
     pub trait Sealed {}
@@ -13,13 +17,16 @@ mod sealed {
 /// never a container or service locator.
 pub trait Dependencies: sealed::Sealed + Send + Sync + 'static {
     /// The types passed to the factory.
-    type Values;
+    type Values: Send;
 
     #[doc(hidden)]
     fn keys(&self, keys: &mut Vec<ServiceKey>);
 
     #[doc(hidden)]
     fn resolve(&self, scope: &Scope) -> Result<Self::Values, Error>;
+
+    #[doc(hidden)]
+    fn resolve_async<'a>(&'a self, scope: &'a Scope) -> ResolveFuture<'a, Self::Values>;
 }
 
 /// A dependency on the service type `T`.
@@ -41,6 +48,10 @@ impl Dependencies for () {
     fn resolve(&self, _: &Scope) -> Result<Self::Values, Error> {
         Ok(())
     }
+
+    fn resolve_async<'a>(&'a self, _: &'a Scope) -> ResolveFuture<'a, Self::Values> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 impl<T: ?Sized> sealed::Sealed for Dependency<T> {}
@@ -54,6 +65,10 @@ impl<T: ?Sized + Send + Sync + 'static> Dependencies for Dependency<T> {
 
     fn resolve(&self, scope: &Scope) -> Result<Self::Values, Error> {
         scope.resolve()
+    }
+
+    fn resolve_async<'a>(&'a self, scope: &'a Scope) -> ResolveFuture<'a, Self::Values> {
+        Box::pin(scope.resolve_async())
     }
 }
 
@@ -69,5 +84,14 @@ impl<A: Dependencies, B: Dependencies> Dependencies for (A, B) {
 
     fn resolve(&self, scope: &Scope) -> Result<Self::Values, Error> {
         Ok((self.0.resolve(scope)?, self.1.resolve(scope)?))
+    }
+
+    fn resolve_async<'a>(&'a self, scope: &'a Scope) -> ResolveFuture<'a, Self::Values> {
+        Box::pin(async move {
+            Ok((
+                self.0.resolve_async(scope).await?,
+                self.1.resolve_async(scope).await?,
+            ))
+        })
     }
 }

@@ -1,6 +1,6 @@
 //! Typed registrations. No user factory receives the resolver.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, future::Future};
 
 use crate::graph::{Entry, Graph};
 use crate::{Arc, Container, Dependencies, Error, Lifetime, ServiceKey};
@@ -55,23 +55,94 @@ impl ContainerBuilder {
         D: Dependencies,
         F: Fn(D::Values) -> Result<Arc<T>, Error> + Send + Sync + 'static,
     {
-        let key = ServiceKey::of::<T>();
-        if self.indexes.contains_key(&key) {
-            return Err(Error::DuplicateService(key));
-        }
         let mut keys = Vec::new();
         dependencies.keys(&mut keys);
-        let entry = Entry {
-            key,
+        let shared = Arc::new((dependencies, factory));
+        let sync = Arc::clone(&shared);
+        self.add(Entry {
+            key: ServiceKey::of::<T>(),
             lifetime,
             dependencies: keys,
-            create: Box::new(move |scope| {
-                let values = dependencies.resolve(scope)?;
-                let service = factory(values)?;
+            create: Some(Box::new(move |scope| {
+                let (dependencies, factory) = sync.as_ref();
+                let service = factory(dependencies.resolve(scope)?)?;
                 Ok(Arc::new(service))
+            })),
+            create_async: Box::new(move |scope| {
+                let shared = Arc::clone(&shared);
+                Box::pin(async move {
+                    let (dependencies, factory) = shared.as_ref();
+                    let service = factory(dependencies.resolve_async(scope).await?)?;
+                    Ok(Arc::new(service) as crate::graph::Erased)
+                })
             }),
-        };
-        self.indexes.insert(key, self.entries.len());
+        })
+    }
+
+    /// Registers a factory whose work can suspend. Callers must use
+    /// `Scope::resolve_async` for it and any service depending on it.
+    ///
+    /// # Errors
+    /// The service already has a registration.
+    pub fn register_async<T, D, F, Fut>(
+        &mut self,
+        lifetime: Lifetime,
+        dependencies: D,
+        factory: F,
+    ) -> Result<&mut Self, Error>
+    where
+        T: ?Sized + Send + Sync + 'static,
+        D: Dependencies,
+        F: Fn(D::Values) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Arc<T>> + Send + 'static,
+    {
+        self.try_register_async(lifetime, dependencies, move |values| {
+            let future = factory(values);
+            async move { Ok(future.await) }
+        })
+    }
+
+    /// Registers fallible asynchronous activation. A failed or cancelled
+    /// activation is not cached; another caller can retry.
+    ///
+    /// # Errors
+    /// The service already has a registration.
+    pub fn try_register_async<T, D, F, Fut>(
+        &mut self,
+        lifetime: Lifetime,
+        dependencies: D,
+        factory: F,
+    ) -> Result<&mut Self, Error>
+    where
+        T: ?Sized + Send + Sync + 'static,
+        D: Dependencies,
+        F: Fn(D::Values) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Arc<T>, Error>> + Send + 'static,
+    {
+        let mut keys = Vec::new();
+        dependencies.keys(&mut keys);
+        let shared = Arc::new((dependencies, factory));
+        self.add(Entry {
+            key: ServiceKey::of::<T>(),
+            lifetime,
+            dependencies: keys,
+            create: None,
+            create_async: Box::new(move |scope| {
+                let shared = Arc::clone(&shared);
+                Box::pin(async move {
+                    let (dependencies, factory) = shared.as_ref();
+                    let service = factory(dependencies.resolve_async(scope).await?).await?;
+                    Ok(Arc::new(service) as crate::graph::Erased)
+                })
+            }),
+        })
+    }
+
+    fn add(&mut self, entry: Entry) -> Result<&mut Self, Error> {
+        if self.indexes.contains_key(&entry.key) {
+            return Err(Error::DuplicateService(entry.key));
+        }
+        self.indexes.insert(entry.key, self.entries.len());
         self.entries.push(entry);
         Ok(self)
     }
