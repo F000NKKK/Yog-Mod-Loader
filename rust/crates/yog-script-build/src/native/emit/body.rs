@@ -98,6 +98,9 @@ impl<'a> Body<'a> {
                 ));
             }
             Stmt::Assign { place, op, value } => {
+                if self.scope.readonly_receiver && self.scope.instance_place(place, self.types) {
+                    return Err("native readonly receiver cannot be mutated".into());
+                }
                 if self.scope.borrowed_place(place, self.types) {
                     return Err("native in arrays cannot be mutated".into());
                 }
@@ -112,7 +115,7 @@ impl<'a> Body<'a> {
                         return Err("owned native array replacement requires move".into());
                     };
                     if op.is_some()
-                        || !matches!(&place.kind, ExprKind::Member { expr, name, safe: false } if matches!(expr.kind, ExprKind::This) && self.scope.fields.contains(name.text.as_str()))
+                        || self.scope.instance_field(place, self.types).is_none()
                         || !matches!(source.kind, ExprKind::Ident(_))
                         || !self.types.is_local(source)
                         || self.scope.borrowed_parameter(source, self.types)

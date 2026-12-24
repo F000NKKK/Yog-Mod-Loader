@@ -133,15 +133,10 @@ impl<'a> Fields<'a> {
             else {
                 return Err("native constructor supports direct field initialization only".into());
             };
-            let ExprKind::Member {
-                expr,
-                name,
-                safe: false,
-            } = &place.kind
-            else {
-                return Err("native constructor requires an instance field".into());
-            };
-            if !matches!(expr.kind, ExprKind::This) || !constructor_value(value, types) {
+            let name = scope
+                .instance_field(place, types)
+                .ok_or("native constructor requires an instance field")?;
+            if !constructor_value(value, types) {
                 return Err(
                     "native constructor requires an owned initializer without receiver access"
                         .into(),
@@ -149,7 +144,7 @@ impl<'a> Fields<'a> {
             }
             let (&name, _) = self
                 .kinds
-                .get_key_value(name.text.as_str())
+                .get_key_value(name)
                 .ok_or("unknown native constructor field")?;
             self.initialize(name, value, types, scope)?;
         }

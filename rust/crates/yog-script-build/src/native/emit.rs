@@ -37,6 +37,9 @@ pub(super) fn checked_type(ty: &Type) -> Result<String> {
 #[derive(Clone, Default)]
 pub(super) struct Scope<'a> {
     pub owner: Option<&'a str>,
+    /// A class instance receiver is in scope (not a static method).
+    pub instance_receiver: bool,
+    pub readonly_receiver: bool,
     pub constants: BTreeSet<&'a str>,
     pub fields: BTreeSet<&'a str>,
     pub static_methods: BTreeSet<&'a str>,
@@ -120,6 +123,26 @@ impl Scope<'_> {
             || matches!(&expr.kind, ExprKind::Index { expr, .. } if self.borrowed_place(expr, types))
     }
 
+    /// Resolve exactly the same declared field for explicit and implicit
+    /// receiver syntax. A checked local/parameter always shadows the field.
+    pub(super) fn instance_field<'e>(&self, e: &'e Expr, types: &Types) -> Option<&'e str> {
+        let name = match &e.kind {
+            ExprKind::Ident(name) if self.instance_receiver && !types.is_local(e) => name.as_str(),
+            ExprKind::Member {
+                expr,
+                name,
+                safe: false,
+            } if matches!(expr.kind, ExprKind::This) => name.text.as_str(),
+            _ => return None,
+        };
+        self.fields.contains(name).then_some(name)
+    }
+
+    fn instance_place(&self, e: &Expr, types: &Types) -> bool {
+        self.instance_field(e, types).is_some()
+            || matches!(&e.kind, ExprKind::Index { expr, .. } if self.instance_place(expr, types))
+    }
+
     fn constant(&self, name: &str) -> Result<String> {
         let symbol = ident("k", name)?;
         Ok(if self.owner.is_some() {
@@ -135,6 +158,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         return Err(
             "overloaded operators and conversions are not supported in native lowering".into(),
         );
+    }
+    if let Some(field) = scope.instance_field(e, types) {
+        return Ok(format!("self.{}", ident("f", field)?));
     }
     let emit = |e| expression(e, types, scope);
     match &e.kind {
@@ -154,12 +180,10 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         }
         ExprKind::Ident(name) if types.is_local(e) => ident("v", name),
         ExprKind::Ident(name) if scope.constants.contains(name.as_str()) => scope.constant(name),
-        ExprKind::Member {
-            expr,
-            name,
-            safe: false,
-        } if matches!(expr.kind, ExprKind::This) && scope.fields.contains(name.text.as_str()) => {
-            Ok(format!("self.{}", ident("f", &name.text)?))
+        ExprKind::Ident(name)
+            if scope.instance_receiver && scope.properties.contains(name.as_str()) =>
+        {
+            Ok(format!("self.{}()", ident("ys", name)?))
         }
         ExprKind::Member {
             expr,
@@ -322,13 +346,14 @@ fn call(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
-    let ExprKind::Member {
-        expr,
-        name,
-        safe: false,
-    } = &callee.kind
-    else {
-        return Err("unsupported native call receiver".into());
+    let (receiver, name) = match &callee.kind {
+        ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } => (Some(expr.as_ref()), name.text.as_str()),
+        ExprKind::Ident(name) if !types.is_local(callee) => (None, name.as_str()),
+        _ => return Err("unsupported native call receiver".into()),
     };
     if args
         .iter()
@@ -356,11 +381,11 @@ fn call(
         })
         .collect::<Result<Vec<_>>>()?;
     let result_type = ty(types, expression_node)?;
-    if matches!(&expr.kind, ExprKind::Ident(owner) if owner == "Math")
-        && !types.is_local(expr)
-        && args.iter().all(|arg| arg.pass.is_none())
+    if receiver.is_some_and(|expr| {
+        matches!(&expr.kind, ExprKind::Ident(owner) if owner == "Math") && !types.is_local(expr)
+    }) && args.iter().all(|arg| arg.pass.is_none())
     {
-        return match (name.text.as_str(), args, arguments.as_slice(), result_type) {
+        return match (name, args, arguments.as_slice(), result_type) {
             ("Ceiling", [arg], [value], Type::F64) if ty(types, &arg.value)? == &Type::F64 => {
                 Ok(format!("({value}).ceil()"))
             }
@@ -375,46 +400,58 @@ fn call(
     let Some(method) = types.method(expression_node) else {
         return Err("native call is not a resolved method".into());
     };
-    let receiver = match &expr.kind {
-        ExprKind::This
-            if scope.instance_methods.contains(name.text.as_str())
-                && method.owner.as_deref() == scope.owner =>
-        {
-            "self.".to_owned()
+    let receiver = match receiver {
+        None if method.owner.as_deref() == scope.owner && scope.owner.is_some() => {
+            if scope.instance_receiver && scope.instance_methods.contains(name) {
+                "self.".to_owned()
+            } else if scope.static_methods.contains(name) {
+                "Self::".to_owned()
+            } else {
+                return Err("unsupported native call receiver".into());
+            }
         }
-        ExprKind::Ident(owner)
-            if !types.is_local(expr)
-                && scope.owner == Some(owner.as_str())
-                && scope.static_methods.contains(name.text.as_str())
-                && method.owner.as_deref() == Some(owner.as_str()) =>
-        {
-            "Self::".to_owned()
-        }
-        ExprKind::Ident(owner)
-            if !types.is_local(expr)
-                && method.owner.as_deref() == Some(owner.as_str())
-                && scope.classes.is_some_and(|classes| {
-                    classes
-                        .static_methods
-                        .get(owner.as_str())
-                        .is_some_and(|members| members.contains(name.text.as_str()))
-                }) =>
-        {
-            format!("Ys{owner}::")
-        }
-        _ if scope.borrowed_class(expr, types).is_some_and(|owner| {
-            method.owner.as_deref() == Some(owner)
-                && scope.classes.is_some_and(|classes| {
-                    classes
-                        .readonly_methods
-                        .get(owner)
-                        .is_some_and(|members| members.contains(name.text.as_str()))
-                })
-        }) =>
-        {
-            format!("{}.", expression(expr, types, scope)?)
-        }
-        _ => return Err("unsupported native call receiver".into()),
+        None => return Err("unsupported native call receiver".into()),
+        Some(expr) => match &expr.kind {
+            ExprKind::This
+                if scope.instance_methods.contains(name)
+                    && method.owner.as_deref() == scope.owner =>
+            {
+                "self.".to_owned()
+            }
+            ExprKind::Ident(owner)
+                if !types.is_local(expr)
+                    && scope.owner == Some(owner.as_str())
+                    && scope.static_methods.contains(name)
+                    && method.owner.as_deref() == Some(owner.as_str()) =>
+            {
+                "Self::".to_owned()
+            }
+            ExprKind::Ident(owner)
+                if !types.is_local(expr)
+                    && method.owner.as_deref() == Some(owner.as_str())
+                    && scope.classes.is_some_and(|classes| {
+                        classes
+                            .static_methods
+                            .get(owner.as_str())
+                            .is_some_and(|members| members.contains(name))
+                    }) =>
+            {
+                format!("Ys{owner}::")
+            }
+            _ if scope.borrowed_class(expr, types).is_some_and(|owner| {
+                method.owner.as_deref() == Some(owner)
+                    && scope.classes.is_some_and(|classes| {
+                        classes
+                            .readonly_methods
+                            .get(owner)
+                            .is_some_and(|members| members.contains(name))
+                    })
+            }) =>
+            {
+                format!("{}.", expression(expr, types, scope)?)
+            }
+            _ => return Err("unsupported native call receiver".into()),
+        },
     };
     if method.overload != 0
         || method.rest_from.is_some()
@@ -431,7 +468,7 @@ fn call(
     }
     Ok(format!(
         "{receiver}{}({})",
-        ident("ys", &name.text)?,
+        ident("ys", name)?,
         arguments.join(", ")
     ))
 }

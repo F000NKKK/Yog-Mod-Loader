@@ -72,6 +72,7 @@ impl<'a> ClassSource<'a> {
             name,
             scope: emit::Scope {
                 owner: Some(name),
+                instance_receiver: true,
                 ..Default::default()
             },
             fields: Fields::default(),
@@ -217,6 +218,8 @@ impl<'a> ClassSource<'a> {
             );
         }
         let mut method_scope = self.scope.clone();
+        method_scope.instance_receiver = !declaration.has(Modifier::Static);
+        method_scope.readonly_receiver = declaration.has(Modifier::Readonly);
         method_scope.borrowed_parameters.extend(
             method
                 .params
