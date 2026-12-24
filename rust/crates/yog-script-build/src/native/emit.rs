@@ -8,7 +8,7 @@ use yog_script_analyze::{
     ast::{self, BinOp, Expr, ExprKind, Pass, TypeKind, UnOp},
 };
 
-use super::{PublicConstants, Result, numeric_type};
+use super::{PublicClassMembers, PublicConstants, Result, numeric_type};
 
 pub(super) fn ident(prefix: &str, name: &str) -> Result<String> {
     if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
@@ -44,6 +44,7 @@ pub(super) struct Scope<'a> {
     pub properties: BTreeSet<&'a str>,
     pub borrowed_parameters: BTreeSet<&'a str>,
     pub public_constants: Option<&'a PublicConstants<'a>>,
+    pub classes: Option<&'a PublicClassMembers<'a>>,
     pub record_parameters: Option<BTreeSet<&'a str>>,
     pub record_types: BTreeSet<&'a str>,
 }
@@ -82,6 +83,34 @@ impl Scope<'_> {
             _ => checked_type(ty),
         }
     }
+    pub(super) fn borrowed_class_decl<'a>(&self, ty: &'a ast::Type) -> Option<&'a str> {
+        let TypeKind::Path { path, args } = &ty.kind else {
+            return None;
+        };
+        let [name] = path.as_slice() else {
+            return None;
+        };
+        (args.is_empty()
+            && self
+                .classes
+                .is_some_and(|classes| classes.sealed.contains(name.text.as_str())))
+        .then_some(name.text.as_str())
+    }
+
+    fn borrowed_class<'a>(&self, expr: &Expr, types: &'a Types) -> Option<&'a str> {
+        if !self.borrowed_parameter(expr, types) {
+            return None;
+        }
+        let Type::Own(name, args) = types.of(expr)? else {
+            return None;
+        };
+        (args.is_empty()
+            && self
+                .classes
+                .is_some_and(|classes| classes.sealed.contains(name.as_str())))
+        .then_some(name.as_str())
+    }
+
     fn borrowed_parameter(&self, expr: &Expr, types: &Types) -> bool {
         matches!(&expr.kind, ExprKind::Ident(name) if self.borrowed_parameters.contains(name.as_str()) && types.is_local(expr))
     }
@@ -164,6 +193,22 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                 unreachable!()
             };
             Ok(format!("Ys{}::{}", owner, ident("k", &name.text)?))
+        }
+        ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } if scope.borrowed_class(expr, types).is_some_and(|owner| {
+            scope.classes.is_some_and(|classes| {
+                classes
+                    .properties
+                    .get(owner)
+                    .is_some_and(|members| members.contains(name.text.as_str()))
+            })
+        }) =>
+        {
+            scope.checked_type(ty(types, e)?)?;
+            Ok(format!("{}.{}()", emit(expr)?, ident("ys", &name.text)?))
         }
         ExprKind::Conditional {
             cond,
@@ -269,7 +314,7 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
     }
 }
 
-/// Only resolved, exact numeric intrinsics and same-class static calls.
+/// Only resolved exact calls, including public static members of selected native classes.
 fn call(
     expression_node: &Expr,
     callee: &Expr,
@@ -296,6 +341,9 @@ fn call(
         .map(|arg| {
             let value = expression(&arg.value, types, scope)?;
             if arg.pass == Some(Pass::In) {
+                if scope.borrowed_class(&arg.value, types).is_some() {
+                    return Ok(value);
+                }
                 if !matches!(ty(types, &arg.value)?, Type::Array(_, 1)) {
                     return Err("native in arguments require a flat array".into());
                 }
@@ -328,18 +376,47 @@ fn call(
         return Err("native call is not a resolved method".into());
     };
     let receiver = match &expr.kind {
-        ExprKind::This if scope.instance_methods.contains(name.text.as_str()) => "self.",
+        ExprKind::This
+            if scope.instance_methods.contains(name.text.as_str())
+                && method.owner.as_deref() == scope.owner =>
+        {
+            "self.".to_owned()
+        }
         ExprKind::Ident(owner)
             if !types.is_local(expr)
                 && scope.owner == Some(owner.as_str())
-                && scope.static_methods.contains(name.text.as_str()) =>
+                && scope.static_methods.contains(name.text.as_str())
+                && method.owner.as_deref() == Some(owner.as_str()) =>
         {
-            "Self::"
+            "Self::".to_owned()
+        }
+        ExprKind::Ident(owner)
+            if !types.is_local(expr)
+                && method.owner.as_deref() == Some(owner.as_str())
+                && scope.classes.is_some_and(|classes| {
+                    classes
+                        .static_methods
+                        .get(owner.as_str())
+                        .is_some_and(|members| members.contains(name.text.as_str()))
+                }) =>
+        {
+            format!("Ys{owner}::")
+        }
+        _ if scope.borrowed_class(expr, types).is_some_and(|owner| {
+            method.owner.as_deref() == Some(owner)
+                && scope.classes.is_some_and(|classes| {
+                    classes
+                        .readonly_methods
+                        .get(owner)
+                        .is_some_and(|members| members.contains(name.text.as_str()))
+                })
+        }) =>
+        {
+            format!("{}.", expression(expr, types, scope)?)
         }
         _ => return Err("unsupported native call receiver".into()),
     };
-    if method.owner.as_deref() != scope.owner
-        || method.overload != 0
+    if method.overload != 0
         || method.rest_from.is_some()
         || method.generics != 0
         || method.extension

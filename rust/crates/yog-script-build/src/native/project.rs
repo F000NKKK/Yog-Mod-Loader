@@ -10,7 +10,9 @@ use yog_script_analyze::{
     ast::{DeclKind, Modifier},
 };
 
-use super::{PublicConstants, RustSource, native_error, record::Records, source};
+use super::{
+    PublicClassMembers, PublicConstants, RustSource, native_error, record::Records, source,
+};
 
 /// One authored source file in a native compilation unit.
 #[derive(Clone, Copy)]
@@ -111,6 +113,10 @@ fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, 
     for (class, field) in checked.iter().flat_map(|(_, unit)| class_constants(unit)) {
         public_constants.entry(class).or_default().insert(field);
     }
+    let mut classes = PublicClassMembers::default();
+    for (_, unit) in checked {
+        classes.collect(unit);
+    }
     for (file, unit) in checked {
         for name in global_names(unit) {
             if let Some(previous) = names.insert(name, file.name)
@@ -122,7 +128,7 @@ fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, 
                 ));
             }
         }
-        match source(unit, &records, &public_constants) {
+        match source(unit, &records, &public_constants, &classes) {
             Ok(output) => {
                 code.push_str(&output.code);
                 code.push('\n');
@@ -170,4 +176,50 @@ fn class_constants(checked: &Checked) -> Vec<(&str, &str)> {
             Some((name.text.as_str(), field.name.text.as_str()))
         })
         .collect()
+}
+
+impl<'a> PublicClassMembers<'a> {
+    /// Public members of authored classes; aliases must never cross out of
+    /// the selected native partition.
+    fn collect(&mut self, checked: &'a Checked) {
+        let [decl] = checked.file.decls.as_slice() else {
+            return;
+        };
+        let DeclKind::Type {
+            word, name, body, ..
+        } = &decl.kind
+        else {
+            return;
+        };
+        if word.text != "class" {
+            return;
+        }
+        let class = name.text.as_str();
+        if decl.has(Modifier::Sealed) {
+            self.sealed.insert(class);
+        }
+        for member in body {
+            if !member.has(Modifier::Public) {
+                continue;
+            }
+            match &member.kind {
+                DeclKind::Method(method) if member.has(Modifier::Static) => {
+                    self.static_methods
+                        .entry(class)
+                        .or_default()
+                        .insert(&method.name.text);
+                }
+                DeclKind::Method(method) if member.has(Modifier::Readonly) => {
+                    self.readonly_methods
+                        .entry(class)
+                        .or_default()
+                        .insert(&method.name.text);
+                }
+                DeclKind::Property { name, .. } if !member.has(Modifier::Static) => {
+                    self.properties.entry(class).or_default().insert(&name.text);
+                }
+                _ => {}
+            }
+        }
+    }
 }

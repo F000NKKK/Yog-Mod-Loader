@@ -13,7 +13,7 @@ use yog_script_analyze::{
     },
 };
 
-use super::{PublicConstants, Result, RustSource, emit, record::Records};
+use super::{PublicClassMembers, PublicConstants, Result, RustSource, emit, record::Records};
 use constructor::Fields;
 
 pub(super) fn source<'a>(
@@ -21,6 +21,7 @@ pub(super) fn source<'a>(
     declaration: &'a Decl,
     records: &Records<'a>,
     public_constants: &'a PublicConstants<'a>,
+    classes: &'a PublicClassMembers<'a>,
 ) -> Result<RustSource> {
     let DeclKind::Type {
         word,
@@ -48,6 +49,7 @@ pub(super) fn source<'a>(
     let mut emitter = ClassSource::new(checked, &name.text);
     emitter.scope.record_types.extend(records.names());
     emitter.scope.public_constants = Some(public_constants);
+    emitter.scope.classes = Some(classes);
     emitter.collect(body)?;
     if !declaration.has(Modifier::Sealed) && emitter.has_instance_members(body) {
         return Err("native instance classes must be sealed".into());
@@ -148,7 +150,7 @@ impl<'a> ClassSource<'a> {
     fn render(mut self, body: &'a [Decl]) -> Result<RustSource> {
         let class_name = format!("Ys{}", self.name);
         let mut code = format!(
-            "#[allow(non_snake_case)]\npub struct {class_name} {{\n{}}}\n#[allow(non_snake_case, non_upper_case_globals, unused_mut, unused_parens)]\nimpl {class_name} {{\n{}",
+            "#[allow(non_snake_case)]\npub struct {class_name} {{\n{}}}\n#[allow(non_snake_case, non_upper_case_globals, unused_mut, unused_parens, unused_labels)]\nimpl {class_name} {{\n{}",
             self.fields.layout, self.constants
         );
         code.push_str(&self.fields.constructor(body, self.checked, &self.scope)?);
@@ -375,6 +377,12 @@ fn method_parameter(param: &Param, scope: &emit::Scope<'_>) -> Result<String> {
     }
     if param.extension || param.params || param.lifetime.is_some() || param.default.is_some() {
         return Err("unsupported native borrowed parameter".into());
+    }
+    if let Some(class) = scope.borrowed_class_decl(&param.ty) {
+        return Ok(format!(
+            "{}: &Ys{class}",
+            emit::ident("v", &param.name.text)?
+        ));
     }
     let array = scope.decl_type(&param.ty)?;
     let element = array

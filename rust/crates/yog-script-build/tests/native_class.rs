@@ -18,6 +18,22 @@ const FIXTURES: &[(&str, &str)] = &[
         include_str!("fixtures/native_classes/BlockCode.ys"),
     ),
     (
+        "BoardGeometry.ys",
+        include_str!("fixtures/native_classes/BoardGeometry.ys"),
+    ),
+    (
+        "CellElectrical.ys",
+        include_str!("fixtures/native_classes/CellElectrical.ys"),
+    ),
+    (
+        "PowerBeforeWire.ys",
+        include_str!("fixtures/native_classes/PowerBeforeWire.ys"),
+    ),
+    (
+        "PowerReception.ys",
+        include_str!("fixtures/native_classes/PowerReception.ys"),
+    ),
+    (
         "CellRankColumn.ys",
         include_str!("fixtures/native_classes/CellRankColumn.ys"),
     ),
@@ -86,5 +102,24 @@ fn unsupported_class_semantics_do_not_emit_partial_rust() {
         "public sealed class A { public i32 F(i32 x) => Math.Min(x, 0); }",
     ] {
         assert!(lower("Refusal.ys", source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn rejects_borrowed_object_escape_and_mutation() {
+    let source = NativeSource {
+        name: "Value.ys",
+        text: "public sealed class Value { private i32 x = 1; public i32 Count => this.x; public readonly i32 Read() => this.x; public void Change() { this.x = 2; } }",
+    };
+    for text in [
+        "public sealed class Reader { public void Bad(in Value value) { value.Change(); } }",
+        "public sealed class Reader { public readonly Value Bad(in Value value) => value; }",
+        "public sealed class Reader { public readonly i32 Bad(in Value value) { let alias = value; return alias.Count; } }",
+    ] {
+        let reader = NativeSource {
+            name: "Reader.ys",
+            text,
+        };
+        assert!(lower_project(&[source, reader]).is_err(), "{text}");
     }
 }

@@ -1,0 +1,110 @@
+// Board-owned pre-wire electrical phase. Geometry-derived wire points,
+// strong solid power and external wire seeds have independent dense columns.
+// These columns are overwritten in place each step, never returned as arrays.
+public sealed class PowerBeforeWire {
+    private i32[] _wirePoints;
+    private i32[] _solidStrong;
+    private i32[] _wireSources;
+
+    public PowerBeforeWire(i32 count) {
+        this._wirePoints = new i32[count];
+        this._solidStrong = new i32[count];
+        this._wireSources = new i32[count];
+    }
+
+    public i32 Count => this._wirePoints.Length;
+    public readonly i32 WirePoints(i32 rank) => this._wirePoints[rank];
+    public readonly i32 SolidStrong(i32 rank) => this._solidStrong[rank];
+    public readonly i32 WireSource(i32 rank) => this._wireSources[rank];
+
+    public bool Calculate(in CellElectrical electrical, in BoardGeometry geometry) {
+        let count = this.Count;
+        if (count > 2147483647 / 8 || electrical.Count != count
+            || geometry.Count != count) {
+            return false;
+        }
+        // Reset non-candidates too: a phase cannot expose previous cell kinds.
+        for (let mut rank = 0; rank < count; rank += 1) {
+            let points = electrical.IsWire(rank)
+                ? this.Shape(in electrical, in geometry, rank) : 0;
+            let strong = electrical.IsSolid(rank)
+                ? this.StrongPower(in electrical, in geometry, rank) : 0;
+            this._wirePoints[rank] = points;
+            this._solidStrong[rank] = strong;
+        }
+        // Strong power for every solid must precede all wire-source reads.
+        for (let mut rank = 0; rank < count; rank += 1) {
+            let seed = electrical.IsWire(rank)
+                ? this.WireSeed(in electrical, in geometry, rank) : 0;
+            this._wireSources[rank] = seed;
+        }
+        return true;
+    }
+
+    private readonly i32 StrongPower(in CellElectrical electrical, in BoardGeometry geometry, i32 rank) {
+        let mut strongest = 0;
+        for (let mut face = 0; face < FaceDirection.Count; face += 1) {
+            let neighbor = geometry.Neighbor(rank, face);
+            if (neighbor < 0 || electrical.IsWire(neighbor)
+                || electrical.IsSolid(neighbor)) {
+                continue;
+            }
+            let power = electrical.StrongAt(neighbor, FaceDirection.Opposite(face));
+            if (power > strongest) { strongest = power; }
+        }
+        return strongest;
+    }
+
+    private readonly i32 WireSeed(in CellElectrical electrical, in BoardGeometry geometry, i32 rank) {
+        let mut strongest = 0;
+        for (let mut face = 0; face < FaceDirection.Count; face += 1) {
+            let neighbor = geometry.Neighbor(rank, face);
+            if (neighbor < 0 || electrical.IsWire(neighbor)) { continue; }
+            let power = this.ExternalPower(in electrical, neighbor, face);
+            if (power > strongest) { strongest = power; }
+        }
+        return strongest;
+    }
+
+    private readonly i32 ExternalPower(in CellElectrical electrical, i32 neighbor, i32 face) {
+        if (electrical.IsSolid(neighbor)) {
+            return this._solidStrong[neighbor];
+        }
+        return electrical.WeakAt(neighbor, FaceDirection.Opposite(face));
+    }
+
+    private readonly i32 Shape(in CellElectrical electrical, in BoardGeometry geometry, i32 rank) {
+        let mut mask = 0;
+        let mut connections = 0;
+        let above = geometry.Neighbor(rank, FaceDirection.Up);
+        let openAbove = !electrical.IsSolid(above);
+        for (let mut face = 0; face < FaceDirection.HorizontalCount; face += 1) {
+            if (this.Connects(in electrical, in geometry, rank, face, openAbove)) {
+                mask += FaceDirection.Bit(face);
+                connections += 1;
+            }
+        }
+        if (connections == 0) { mask = FaceDirection.Horizontal; }
+        else if (connections == 1) { mask = this.StraightAxis(mask); }
+        return mask + FaceDirection.Bit(FaceDirection.Down);
+    }
+
+    private readonly bool Connects(in CellElectrical electrical, in BoardGeometry geometry,
+        i32 rank, i32 face, bool openAbove) {
+        let side = geometry.Neighbor(rank, face);
+        if (electrical.IsWire(side)) { return true; }
+        if (electrical.Connects(side, face)) {
+            return true;
+        }
+        if (electrical.IsSolid(side)) {
+            return openAbove && electrical.IsWire(geometry.Above(rank, face));
+        }
+        return electrical.IsWire(geometry.Below(rank, face));
+    }
+
+    private readonly i32 StraightAxis(i32 mask) {
+        let northSouth = FaceDirection.Bit(FaceDirection.North) + FaceDirection.Bit(FaceDirection.South);
+        let eastWest = FaceDirection.Bit(FaceDirection.East) + FaceDirection.Bit(FaceDirection.West);
+        return FaceDirection.Points(mask, FaceDirection.North) || FaceDirection.Points(mask, FaceDirection.South) ? northSouth : eastWest;
+    }
+}

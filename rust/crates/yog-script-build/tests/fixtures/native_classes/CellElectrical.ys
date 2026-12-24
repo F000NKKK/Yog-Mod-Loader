@@ -1,0 +1,129 @@
+// Board-owned electrical classification and directional emission columns.
+// Encoded face masks and packed nibbles remain compact, but callers sample
+// meaningful values rather than transport offsets or raw arrays.
+public sealed class CellElectrical {
+    private i32[] _kinds;
+    private i32[] _connections;
+    private i32[] _weak;
+    private i32[] _strong;
+
+    public CellElectrical(i32 count) {
+        this._kinds = new i32[count];
+        this._connections = new i32[count];
+        this._weak = new i32[count];
+        this._strong = new i32[count];
+    }
+
+    public i32 Count => this._kinds.Length;
+    // Kind is the compact topology code: non-conductor, wire or solid.
+    public readonly i32 Kind(i32 rank) => rank < 0 ? 0 : this._kinds[rank];
+    public readonly bool IsWire(i32 rank) => this.Kind(rank) == 1;
+    public readonly bool IsSolid(i32 rank) => this.Kind(rank) == 2;
+    public readonly bool Connects(i32 rank, i32 face) => rank >= 0 && FaceDirection.Points(this._connections[rank], face);
+    public readonly i32 WeakAt(i32 rank, i32 face) => this.Nibble(this._weak[rank], face);
+    public readonly i32 StrongAt(i32 rank, i32 face) => this.Nibble(this._strong[rank], face);
+
+    private readonly i32 Classify(i32 code) {
+        let kind = BlockCode.Kind(code);
+        if (kind == BlockCode.Wire) {
+            return 1;
+        }
+        if (kind == BlockCode.Solid || kind == BlockCode.Lamp || kind == BlockCode.Immovable || kind == BlockCode.Dropper || (kind == BlockCode.Container && BlockCode.SolidContainer(code))) {
+            return 2;
+        }
+        return 0;
+    }
+
+    private readonly i32 ConnectionMask(i32 code) {
+        let kind = BlockCode.Kind(code);
+        if (kind == BlockCode.Repeater) {
+            let facing = BlockCode.RepeaterFace(code);
+            return FaceDirection.Bit(facing) + FaceDirection.Bit(FaceDirection.Opposite(facing));
+        }
+        if (kind == BlockCode.Observer) {
+            return FaceDirection.Bit(BlockCode.Face(code));
+        }
+        if (kind == BlockCode.Torch || kind == BlockCode.Comparator || (kind >= BlockCode.RedstoneBlock && kind <= BlockCode.PressurePlate)
+            || kind == BlockCode.Target || kind == BlockCode.Source || kind == BlockCode.Port || kind == BlockCode.Alu || kind == BlockCode.RedstonePort) {
+            return FaceDirection.All;
+        }
+        return 0;
+    }
+
+    private readonly i32 Nibble(i32 packed, i32 face) {
+        let mut low = packed % 16777216;
+        if (low < 0) {
+            low += 16777216;
+        }
+        for (let mut i = 0; i < face; i += 1) {
+            low /= 16;
+        }
+        return low % 16;
+    }
+
+    // Low nibble = weak, high nibble = strong. Mirrors native directional
+    // rules; no allocation or service call for each face.
+    private readonly i32 Emit(i32 code, i32 p, i32 port, i32 watched, i32 to) {
+        let kind = BlockCode.Kind(code);
+        if (kind == BlockCode.RedstoneBlock
+            || kind == BlockCode.Target
+            || kind == BlockCode.Source
+            || (kind == BlockCode.RedstonePort
+                && BlockCode.Flag(code)))
+        {
+            return p;
+        }
+
+        if (kind == BlockCode.Lever || kind == BlockCode.Button) {
+            return p + (to == BlockCode.AttachedFace(code) ? p * 16 : 0);
+        }
+        if (kind == BlockCode.PressurePlate) {
+            return p + (to == FaceDirection.Down ? p * 16 : 0);
+        }
+        if (kind == BlockCode.Torch) {
+            return (to == BlockCode.AttachedFace(code) ? 0 : p) + (to == FaceDirection.Up ? p * 16 : 0);
+        }
+        if (kind == BlockCode.Repeater || kind == BlockCode.Comparator || kind == BlockCode.Observer) {
+            let facing = kind == BlockCode.Repeater ? BlockCode.RepeaterFace(code) : (kind == BlockCode.Comparator ? BlockCode.AttachedFace(code) : BlockCode.Face(code));
+            return to == FaceDirection.Opposite(facing) ? p * 17 : 0;
+        }
+        if (kind == BlockCode.Port && BlockCode.PortMode(code) != BlockCode.OutputPort) {
+            return port;
+        }
+        if (kind == BlockCode.Alu) {
+            return this.Nibble(watched, to) * 17;
+        }
+        return 0;
+    }
+
+    public bool Calculate(in i32[] codes, in i32[] powers, in i32[] ports, in i32[] watched) {
+        let count = this.Count;
+        if (codes.Length != count || powers.Length != count || ports.Length != count || watched.Length != count
+            || count > 2147483647 / 4) {
+            return false;
+        }
+        // Validate the entire input before updating any column.
+        for (let mut i = 0; i < count; i += 1) {
+            if (codes[i] < 0 || powers[i] < 0 || powers[i] > 15 || ports[i] < 0 || ports[i] > 15) {
+                return false;
+            }
+        }
+        for (let mut i = 0; i < count; i += 1) {
+            let code = codes[i];
+            this._kinds[i] = this.Classify(code);
+            this._connections[i] = this.ConnectionMask(code);
+            let mut factor = 1;
+            let mut weak = 0;
+            let mut strong = 0;
+            for (let mut face = 0; face < FaceDirection.Count; face += 1) {
+                let value = this.Emit(code, powers[i], ports[i], watched[i], face);
+                weak += (value % 16) * factor;
+                strong += (value / 16) * factor;
+                factor *= 16;
+            }
+            this._weak[i] = weak;
+            this._strong[i] = strong;
+        }
+        return true;
+    }
+}

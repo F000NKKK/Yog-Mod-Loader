@@ -1,0 +1,112 @@
+// Board-owned post-wire electrical phase. Solid weak power and the power
+// received by a cell have independent dense columns, not a packed result.
+// The workspace recreates this phase only when its topology is replaced.
+public sealed class PowerReception {
+    private i32[] _solidWeak;
+    private i32[] _received;
+
+    public PowerReception(i32 count) {
+        this._solidWeak = new i32[count];
+        this._received = new i32[count];
+    }
+
+    public i32 Count => this._received.Length;
+    public readonly i32 SolidWeak(i32 rank) => this._solidWeak[rank];
+    public readonly i32 Received(i32 rank) => this._received[rank];
+
+    public bool Calculate(in CellElectrical electrical, in BoardGeometry geometry, in PowerBeforeWire before, in i32[] powers) {
+        let count = this._received.Length;
+        if (powers.Length != count || count > 2147483647 / 6
+            || electrical.Count != count
+            || geometry.Count != count
+            || before.Count != count) {
+            return false;
+        }
+        // Every solid is complete before any neighbor reads its weak power.
+        // Overwrite non-solids too: the previous tick's data never survives.
+        for (let mut rank = 0; rank < count; rank += 1) {
+            let power = electrical.IsSolid(rank)
+                ? this.SolidPower(rank, in electrical, in geometry, in before, in powers) : 0;
+            this._solidWeak[rank] = power;
+        }
+        for (let mut rank = 0; rank < count; rank += 1) {
+            let power = this.ReceivedNow(rank, in electrical, in geometry, in before, in powers);
+            this._received[rank] = power;
+        }
+        return true;
+    }
+
+    private readonly i32 SolidPower(i32 rank, in CellElectrical electrical, in BoardGeometry geometry,
+        in PowerBeforeWire before, in i32[] powers) {
+        let mut strongest = before.SolidStrong(rank);
+        for (let mut face = 0; face < FaceDirection.Count; face += 1) {
+            let neighbor = geometry.Neighbor(rank, face);
+            if (!electrical.IsWire(neighbor)) { continue; }
+            let power = this.WirePower(neighbor, face, in before, in powers);
+            if (power > strongest) { strongest = power; }
+        }
+        return strongest;
+    }
+
+    // Read current emissions against the frozen post-wire solid/wire state.
+    // Received(rank) instead retains the original reader-phase snapshot.
+    public readonly i32 ReceivedNow(i32 rank, in CellElectrical electrical, in BoardGeometry geometry,
+        in PowerBeforeWire before, in i32[] powers) {
+        let mut strongest = 0;
+        for (let mut face = 0; face < FaceDirection.Count; face += 1) {
+            let power = this.Input(in electrical, in geometry, in before, in powers, rank, face);
+            if (power > strongest) { strongest = power; }
+        }
+        return strongest;
+    }
+
+    // Inventory movers run after piston actions. The native VM reads
+    // current neighbors and their carried cell fields, not a rebuilt
+    // power cache (which is intentionally empty until the next tick).
+    public readonly i32 PublishedReceived(i32 rank, in CellElectrical electrical, in BoardGeometry geometry,
+        in i32[] powers, in i32[] weak, in i32[] points) {
+        let mut strongest = 0;
+        for (let mut face = 0; face < FaceDirection.Count; face += 1) {
+            let neighbor = geometry.Neighbor(rank, face);
+            if (neighbor < 0) { continue; }
+            let opposite = FaceDirection.Opposite(face);
+            let power = electrical.IsWire(neighbor) ? (FaceDirection.Points(points[neighbor], opposite) ? powers[neighbor] : 0)
+                : (electrical.IsSolid(neighbor) ? weak[neighbor] : electrical.WeakAt(neighbor, opposite));
+            if (power > strongest) { strongest = power; }
+        }
+        return strongest;
+    }
+
+    // Directional input of a reader, shared by the reception phase and
+    // synchronous component rules. The current wire levels are supplied
+    // by the workspace; no input arrays are retained or exposed.
+    public readonly i32 Input(in CellElectrical electrical, in BoardGeometry geometry, in PowerBeforeWire before,
+        in i32[] powers, i32 rank, i32 face) {
+        return this.NeighborPower(in electrical, in before, in powers, geometry.Neighbor(rank, face), face);
+    }
+
+    // Quasi-connectivity samples the position above a piston even if it is air.
+    public readonly i32 InputAtCell(in CellElectrical electrical, in BoardGeometry geometry, in PowerBeforeWire before,
+        in i32[] powers, i32 index, i32 face) {
+        let adjacent = geometry.AdjacentCell(index, face);
+        let neighbor = adjacent < 0 ? -1 : geometry.Rank(adjacent);
+        return this.NeighborPower(in electrical, in before, in powers, neighbor, face);
+    }
+
+    private readonly i32 NeighborPower(in CellElectrical electrical, in PowerBeforeWire before, in i32[] powers,
+        i32 neighbor, i32 face) {
+        if (neighbor < 0) { return 0; }
+        if (electrical.IsWire(neighbor)) {
+            return this.WirePower(neighbor, face, in before, in powers);
+        }
+        if (electrical.IsSolid(neighbor)) {
+            return this._solidWeak[neighbor];
+        }
+        return electrical.WeakAt(neighbor, FaceDirection.Opposite(face));
+    }
+
+    private readonly i32 WirePower(i32 rank, i32 receivingFace, in PowerBeforeWire before, in i32[] powers) {
+        let points = before.WirePoints(rank);
+        return FaceDirection.Points(points, FaceDirection.Opposite(receivingFace)) ? powers[rank] : 0;
+    }
+}

@@ -81,3 +81,53 @@ fn compiles_the_unmodified_vlsi_quote_with_rustc_and_matches_reference() {
     }
     std::fs::remove_dir_all(&work).unwrap();
 }
+
+#[test]
+fn native_for_continue_executes_step_and_nested_loop_control_is_local() {
+    let source = r#"mod Loops {
+        static i32 Run(i32 n) {
+            let mut total = 0;
+            for (let mut i = 0; i < n; i += 1) {
+                if (i == 1) { continue; }
+                let mut j = 0;
+                while (j < 4) {
+                    j += 1;
+                    if (j == 1) { continue; }
+                    if (j == 3) { break; }
+                    total += j;
+                }
+                if (i == 3) { break; }
+                total += i;
+            }
+            return total;
+        }
+    }"#;
+    let generated = lower("Loops.ys", source).unwrap();
+    let dir = std::env::temp_dir().join(format!("yog-native-loops-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let input = dir.join("loop.rs");
+    std::fs::write(
+        &input,
+        format!(
+            "{}\nfn main() {{ assert_eq!(ys_Run(5), 8); assert_eq!(ys_Run(0), 0); }}",
+            generated.code
+        ),
+    )
+    .unwrap();
+    let exe = dir.join(format!("loop{}", std::env::consts::EXE_SUFFIX));
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let build = Command::new(rustc)
+        .args(["--edition=2024", "-D", "warnings"])
+        .arg(&input)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(Command::new(&exe).status().unwrap().success());
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -10,6 +10,7 @@ pub(in crate::native) struct Body<'a> {
     scope: &'a Scope<'a>,
     result: &'a str,
     pub code: String,
+    loops: Vec<bool>,
 }
 
 impl<'a> Body<'a> {
@@ -19,6 +20,7 @@ impl<'a> Body<'a> {
             scope,
             result,
             code: String::new(),
+            loops: Vec::new(),
         }
     }
 
@@ -140,8 +142,12 @@ impl<'a> Body<'a> {
                 }
             }
             Stmt::While { cond, body } => {
-                self.code.push_str(&format!("while {} ", self.emit(cond)?));
+                let depth = self.loops.len();
+                self.code
+                    .push_str(&format!("'ys_loop_{depth}: while {} ", self.emit(cond)?));
+                self.loops.push(false);
                 self.enclosed(body)?;
+                self.loops.pop();
             }
             Stmt::For {
                 init: Some(init),
@@ -151,11 +157,33 @@ impl<'a> Body<'a> {
             } => {
                 self.code.push_str("{\n");
                 self.statement(init)?;
-                self.code
-                    .push_str(&format!("while {} {{\n", self.emit(cond)?));
+                let depth = self.loops.len();
+                self.code.push_str(&format!(
+                    "'ys_loop_{depth}: while {} {{\n",
+                    self.emit(cond)?
+                ));
+                // Continue exits the labeled body, then executes the step
+                // outside its locals; break exits the actual loop.
+                self.code.push_str(&format!("'ys_step_{depth}: "));
+                self.loops.push(true);
                 self.enclosed(body)?;
+                self.loops.pop();
                 self.statement(step)?;
                 self.code.push_str("}\n}\n");
+            }
+            Stmt::Break(_) | Stmt::Continue(_) => {
+                let depth = self
+                    .loops
+                    .len()
+                    .checked_sub(1)
+                    .ok_or("native loop control outside a loop")?;
+                let command = match statement {
+                    Stmt::Break(_) => format!("break 'ys_loop_{depth};"),
+                    Stmt::Continue(_) if self.loops[depth] => format!("break 'ys_step_{depth};"),
+                    _ => format!("continue 'ys_loop_{depth};"),
+                };
+                self.code.push_str(&command);
+                self.code.push('\n');
             }
             Stmt::Block(block) => {
                 self.code.push_str("{\n");

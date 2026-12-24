@@ -21,6 +21,13 @@ use yog_script_analyze::{
 
 type Result<T> = std::result::Result<T, String>;
 type PublicConstants<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
+#[derive(Default)]
+struct PublicClassMembers<'a> {
+    static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    readonly_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    properties: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    sealed: BTreeSet<&'a str>,
+}
 
 /// Rust source and the symbols intended for a later host binding.
 pub struct RustSource {
@@ -61,6 +68,7 @@ pub fn lower(name: &str, text: &str) -> std::result::Result<RustSource, Vec<Diag
         &checked,
         &record::Records::collect([&checked]),
         &BTreeMap::new(),
+        &PublicClassMembers::default(),
     )
     .map_err(|detail| native_error(name, detail))
 }
@@ -73,6 +81,7 @@ fn source<'a>(
     checked: &'a Checked,
     records: &record::Records<'a>,
     public_constants: &'a PublicConstants<'a>,
+    classes: &'a PublicClassMembers<'a>,
 ) -> Result<RustSource> {
     if let [decl] = checked.file.decls.as_slice()
         && matches!(decl.kind, DeclKind::Type { .. })
@@ -80,7 +89,7 @@ fn source<'a>(
         if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "record") {
             return records.source(checked, decl);
         }
-        return class::source(checked, decl, records, public_constants);
+        return class::source(checked, decl, records, public_constants, classes);
     }
     let mut scope = emit::Scope::default();
     let mut code = String::new();
@@ -170,7 +179,7 @@ fn source<'a>(
             MethodBody::Expr(expr) => emitter.return_expr(expr)?,
         }
         code.push_str(&format!(
-            "#[allow(non_snake_case, unused_mut, unused_parens)]\npub fn {symbol}({params}) -> {ret} {{\n{}}}\n",
+            "#[allow(non_snake_case, unused_mut, unused_parens, unused_labels)]\npub fn {symbol}({params}) -> {ret} {{\n{}}}\n",
             emitter.code
         ));
     }
