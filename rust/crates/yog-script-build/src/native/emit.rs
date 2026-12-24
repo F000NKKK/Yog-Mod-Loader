@@ -18,24 +18,7 @@ pub(super) fn ident(prefix: &str, name: &str) -> Result<String> {
 }
 
 pub(super) fn decl_type(ty: &ast::Type) -> Result<String> {
-    match &ty.kind {
-        TypeKind::Path { path, args } if path.len() == 1 && args.is_empty() => {
-            match path[0].text.as_str() {
-                name @ ("i32" | "f64" | "bool") => Ok(name.into()),
-                name => Err(format!("unsupported native type: {name}")),
-            }
-        }
-        TypeKind::Array { item, rank: 1 } => Ok(format!("Vec<{}>", scalar_decl(item)?)),
-        _ => Err("unsupported native type".into()),
-    }
-}
-
-fn scalar_decl(ty: &ast::Type) -> Result<String> {
-    let name = decl_type(ty)?;
-    if name.starts_with("Vec<") {
-        return Err("nested native arrays are not supported".into());
-    }
-    Ok(name)
+    Ok(super::WireType::parse(ty)?.to_string())
 }
 
 fn ty<'a>(types: &'a Types, expr: &Expr) -> Result<&'a Type> {
@@ -268,11 +251,10 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                     "native value-record arrays cannot yet contain uninitialized elements".into(),
                 );
             }
-            let zero = match scalar_decl(elem)?.as_str() {
-                "i32" => "0i32",
-                "f64" => "0.0f64",
-                "bool" => "false",
-                _ => return Err("unsupported native array element".into()),
+            let zero = match super::Scalar::parse(elem)? {
+                super::Scalar::I32 => "0i32",
+                super::Scalar::F64 => "0.0f64",
+                super::Scalar::Bool => "false",
             };
             Ok(format!(
                 "vec![{zero}; usize::try_from({}).expect(\"negative Yog array length\")]",

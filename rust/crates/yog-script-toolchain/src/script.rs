@@ -3,6 +3,7 @@
 
 pub mod jvm;
 pub(crate) mod native;
+mod native_services;
 pub(crate) mod targets;
 
 use crate::diagnostics;

@@ -799,9 +799,9 @@ static i64 Double(i64 x) => x * 2;
        |-> Rust output: standalone source for the initial numeric subset
 ```
 
-Java is the current packaged target. The test interpreter runs in Rust,
-but it does not compile a script to a native library. Generated Rust bindings
-for content, UI, and host calls are not a Rust backend for Yog Script.
+Java remains the default packaged target. Explicit native source partitions
+are supported by the Rust lowering subset described below. The interpreter
+is separate from both compiled backends.
 
 ### Selecting a target
 
@@ -822,10 +822,9 @@ checks the selected compilation unit and emits standalone Rust, including the
 unmodified VLSI fabrication quote and owned board geometry. `yog compile native`
 compiles that unit into a library for a separate Rust caller. Read-only `in`
 flat arrays become Rust slices, owned arrays move into their owner, and the
-compiler rejects attempts to mutate or escape a borrow. The standalone stages
-are not a complete native VM, a loaded mod, or a Java/Rust bridge. The
-project build reports such files before invoking the compiler; it does not
-package them as JVM scripts. Overrides cannot name nanites, generated files,
+compiler rejects attempts to mutate or escape a borrow. The project build packages native-selected, supported sources through the
+mod Rust crate and exposes explicit native providers on the bus. This is not
+a complete native VM. Unsupported files are rejected instead of routed to JVM. Overrides cannot name nanites, generated files,
 or files outside `src/`. A different target is a build setting, not a
 different dialect of `.ys`.
 
@@ -874,8 +873,8 @@ different dialect of `.ys`.
   (`ys-bindings.md`). The explicit `[script]` target and `[script.files]`
   overrides route supported native classes, records and numeric functions to
   the generated Rust dependency; the other sources compile to JVM jars.
-  Native service registration and direct cross-target bindings are still
-  unsupported (see `yog-sdk.md`).
+  Native `[Provide]` supports scalar and numeric-array service frames; direct
+  cross-target bindings are still unsupported (see `yog-sdk.md`).
 - Line numbers: bytecode carries `SourceFile` = the `.ys` and its lines.
 
 ### Parameter information in editors

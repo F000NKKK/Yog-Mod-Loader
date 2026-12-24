@@ -5,9 +5,11 @@ mod class;
 mod emit;
 mod files;
 mod project;
+mod provider;
 mod record;
 pub use files::lower_paths;
 pub use project::{NativeSource, lower_project};
+pub use provider::{Provider, ProviderParameter, Scalar, WireType};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,6 +26,26 @@ type PublicConstants<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
 pub struct RustSource {
     pub code: String,
     pub exports: BTreeMap<String, String>,
+    providers: BTreeMap<String, Provider>,
+}
+
+impl RustSource {
+    fn new(code: String, providers: BTreeMap<String, Provider>) -> Self {
+        let exports = providers
+            .iter()
+            .map(|(address, provider)| (address.clone(), provider.symbol.clone()))
+            .collect();
+        Self {
+            code,
+            exports,
+            providers,
+        }
+    }
+
+    /// The typed, JVM-compatible request and reply contract of every provider.
+    pub fn providers(&self) -> &BTreeMap<String, Provider> {
+        &self.providers
+    }
 }
 
 /// Lower a self-contained file. Unsupported syntax fails before publishing any source.
@@ -62,7 +84,7 @@ fn source<'a>(
     }
     let mut scope = emit::Scope::default();
     let mut code = String::new();
-    let mut exports = BTreeMap::new();
+    let mut providers = BTreeMap::new();
     let mut mods = checked.file.decls.iter().filter(|decl| {
         !matches!(&decl.kind, DeclKind::Using { path, global: false, statics: false }
             if path.iter().map(|n| n.text.as_str()).eq(["Yog", "Native"]))
@@ -136,7 +158,9 @@ fn source<'a>(
             .collect::<Result<Vec<_>>>()?
             .join(", ");
         if let Some(address) = address(decl)?
-            && exports.insert(address, symbol.clone()).is_some()
+            && providers
+                .insert(address, Provider::read(symbol.clone(), method)?)
+                .is_some()
         {
             return Err("duplicate native export address".into());
         }
@@ -153,7 +177,7 @@ fn source<'a>(
     if functions.is_empty() {
         return Err("native lowering needs at least one numeric function".into());
     }
-    Ok(RustSource { code, exports })
+    Ok(RustSource::new(code, providers))
 }
 
 fn signature<'a>(decl: &Decl, method: &'a Method) -> Result<(&'a MethodBody, String)> {

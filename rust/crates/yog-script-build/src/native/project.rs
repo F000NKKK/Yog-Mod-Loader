@@ -103,7 +103,7 @@ fn global_names(checked: &Checked) -> Vec<(u8, &str)> {
 
 fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, Vec<Diagnostic>> {
     let mut code = String::new();
-    let mut exports = BTreeMap::new();
+    let mut providers = BTreeMap::new();
     let mut names = BTreeMap::new();
     let mut problems = Vec::new();
     let records = Records::collect(checked.iter().map(|(_, unit)| unit));
@@ -126,8 +126,8 @@ fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, 
             Ok(output) => {
                 code.push_str(&output.code);
                 code.push('\n');
-                for (address, symbol) in output.exports {
-                    if exports.insert(address.clone(), symbol).is_some() {
+                for (address, provider) in output.providers {
+                    if providers.insert(address.clone(), provider).is_some() {
                         problems.extend(native_error(
                             file.name,
                             format!("duplicate native export address {address:?}"),
@@ -139,7 +139,7 @@ fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, 
         }
     }
     if problems.is_empty() {
-        Ok(RustSource { code, exports })
+        Ok(RustSource::new(code, providers))
     } else {
         Err(problems)
     }

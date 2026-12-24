@@ -54,7 +54,7 @@ pub(crate) fn prepare() -> Result<Prepared, String> {
     // Yog Script: read and resolved, its errors stop the build.
     generate_screens(&root)?;
     crate::script::check_project(&root, &content.ids, &targets)?;
-    script_lib::write(&root, content.source.is_some())?;
+    script_lib::write(&root, content.source.is_some(), native)?;
     let build_dir = write_build_dir(&root, &meta, native)?;
     settle_lock(&root, &build_dir)?;
     Ok(Prepared {

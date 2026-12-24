@@ -1,0 +1,6 @@
+using Yog.Native;
+mod Caller {
+    [Service("yog-vlsi:fabrication_quote")]
+    static extern f64[] Quote(i32[] depths, f64[] subtotals, f64 printShare, i32 maxDepth);
+    public static f64[] Run(i32[] depths, f64[] subtotals, f64 printShare, i32 maxDepth) => Quote(move depths, move subtotals, printShare, maxDepth);
+}

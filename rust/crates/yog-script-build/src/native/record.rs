@@ -165,10 +165,7 @@ impl<'a> Records<'a> {
             args.join(", "),
             fields.join(", "),
         );
-        Ok(RustSource {
-            code,
-            exports: BTreeMap::new(),
-        })
+        Ok(RustSource::new(code, BTreeMap::new()))
     }
 
     fn expression(

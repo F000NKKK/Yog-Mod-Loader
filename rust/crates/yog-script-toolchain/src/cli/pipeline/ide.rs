@@ -22,7 +22,6 @@ pub(crate) fn prepare() -> Result<PathBuf, String> {
     let benches = benchmarks(&root);
     // Guarantee a crate root even for a newly-created Script-only project,
     // before best-effort content generation.
-    script_lib::write(&root, root.join(content::GENERATED_FILE).is_file())?;
     let native = match crate::script::targets::TargetPlan::read(&root, &meta)
         .and_then(|targets| crate::script::native::generate(&root, &meta, &targets))
     {
@@ -32,11 +31,14 @@ pub(crate) fn prepare() -> Result<PathBuf, String> {
             crate::script::native::NativeUnit::Absent
         }
     };
+    script_lib::write(&root, root.join(content::GENERATED_FILE).is_file(), native)?;
     let build_dir = write_cargo_graph(&root, &meta, &benches, native)?;
     restore_lock(&root, &build_dir)?;
     generate_content(&root, &meta, &refs);
     generate_screens(&root, &refs);
-    if let Err(error) = script_lib::write(&root, root.join(content::GENERATED_FILE).is_file()) {
+    if let Err(error) =
+        script_lib::write(&root, root.join(content::GENERATED_FILE).is_file(), native)
+    {
         partial("script root", error);
     }
     Ok(build_dir.join("Cargo.toml"))

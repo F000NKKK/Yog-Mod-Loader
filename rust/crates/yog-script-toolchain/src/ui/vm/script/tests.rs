@@ -219,7 +219,8 @@ fn project_generation_registers_script_views_and_prunes_stale_companions() {
     ));
     assert!(script_path.is_file());
     assert!(output.join("Views/Workbench.g.rs").is_file());
-    crate::project::script_lib::write(&dir, false).unwrap();
+    crate::project::script_lib::write(&dir, false, crate::script::native::NativeUnit::Absent)
+        .unwrap();
     let native = std::fs::read_to_string(crate::project::script_lib::root_file(&dir)).unwrap();
     assert!(native.contains("Views/Workbench.g.rs"));
     assert!(native.contains("::register(registry)"));

@@ -135,3 +135,30 @@ fn reports_errors_for_each_file_without_partial_emission() {
     assert!(lower_project(&[B, nanite]).is_err());
     assert!(lower_project(&[]).is_err());
 }
+
+#[test]
+fn native_provider_contract_matches_named_jvm_request_record() {
+    use yog_script_build::native::{Scalar, WireType};
+    let input = NativeSource {
+        name: "Kernel.ys",
+        text: "using Yog.Native; mod Kernel { [Provide(\"test:probe\")] public static f64[] Run(i32[] indices, f64 ratio, bool enabled) => new f64[0]; }",
+    };
+    let output = lower_project(&[input]).unwrap();
+    let provider = &output.providers()["test:probe"];
+    assert_eq!(output.exports["test:probe"], provider.symbol);
+    assert_eq!(provider.symbol, "ys_Run");
+    assert_eq!(
+        provider
+            .parameters
+            .iter()
+            .map(|p| (p.name.as_str(), p.ty))
+            .collect::<Vec<_>>(),
+        [
+            ("indices", WireType::Array(Scalar::I32)),
+            ("ratio", WireType::Scalar(Scalar::F64)),
+            ("enabled", WireType::Scalar(Scalar::Bool)),
+        ]
+    );
+    assert_eq!(provider.reply, WireType::Array(Scalar::F64));
+    assert_eq!(provider.reply.to_string(), "Vec<f64>");
+}

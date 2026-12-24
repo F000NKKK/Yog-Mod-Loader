@@ -178,10 +178,7 @@ impl<'a> ClassSource<'a> {
             }
         }
         code.push_str("}\n");
-        Ok(RustSource {
-            code,
-            exports: BTreeMap::new(),
-        })
+        Ok(RustSource::new(code, BTreeMap::new()))
     }
 
     fn method(&self, declaration: &Decl, method: &Method) -> Result<String> {

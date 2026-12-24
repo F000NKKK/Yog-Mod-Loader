@@ -70,10 +70,28 @@ The generator writes `native.g.rs` and a Cargo manifest; a build with no Rust
 sources removes those outputs and the dependency. The SDK identity is recorded
 in the generated source so that switching exact SDKs also invalidates it.
 The JVM partition does not duplicate native classes. Direct calls inside it
-use Java, not JNI. Direct references to an opposite-target declaration and
-native `[Provide]` exports are currently diagnosed rather than silently
-ignored; runtime bus registration and compiler-generated cross-target bindings
-are a separate, unfinished step.
+use Java, not JNI. Direct references to an opposite-target declaration are currently diagnosed
+rather than silently ignored. For explicit cross-target services, Rust-selected
+`[Provide]` methods with supported scalar or numeric-array signatures are
+registered on the existing bus; JVM `[Service]` declarations use the same
+positional request frame. A Script-only mod's generated native root registers
+them automatically. When the project has its own `src/lib.rs`, call
+`yog_script_native::register(registry)` from its `Mod::register`. Direct
+cross-target calls without a service declaration and boolean-array service
+frames are still unsupported.
+
+For a real local mixed service check, build `yog-script-compiler` and
+`yog-runtime` from this checkout, build the Java API, then run
+
+```sh
+python3 tools/native-service-smoke/run.py --compiler /path/to/yog-script-compiler \
+  --runtime /path/to/libyog_runtime.so --jdk /path/to/jdk25 \
+  --slf4j /path/to/slf4j-api.jar --platform linux-x86_64
+```
+
+The isolated fixture packages the existing VLSI fabrication quote for Rust,
+compiles its JVM caller, and executes 1,000 calls over the real runtime bus,
+including invalid inputs. It does not open a Minecraft world.
 
 The installed manifest is `$YOG_HOME/components/yog.sdk.toolchain/<version>/sdk.toml`.
 The SDK archive is an ordinary parallel-version component, exactly like other

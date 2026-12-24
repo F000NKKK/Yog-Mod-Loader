@@ -84,7 +84,7 @@ fn mixed_project_links_the_generated_public_rust_surface() {
 }
 
 #[test]
-fn cross_target_types_and_unbound_provider_exports_fail_instead_of_falling_back() {
+fn cross_target_types_fail_and_provider_generation_uses_the_wire_contract() {
     let f = Fixture::new();
     let meta = parse_yog_toml(CONFIG).unwrap();
     let plan = TargetPlan::read(&f.0, &meta).unwrap();
@@ -100,9 +100,16 @@ fn cross_target_types_and_unbound_provider_exports_fail_instead_of_falling_back(
     let changed = TargetPlan::read(&f.0, &meta).unwrap();
     assert!(crate::script::check_project(&f.0, &[], &changed).is_err());
     fs::write(f.0.join("src/CellState.ys"), "using Yog.Native; mod CellState { [Provide(\"test:probe\")] public static i32 Run(i32 n) => n; }").unwrap();
-    let error = f.generate(CONFIG).err().expect("unbound provider");
-    assert!(error.contains("[Provide]"), "{error}");
-    assert!(!f.0.join(yog_ids::project::OBJ).join(CRATE).exists());
+    let unit = f.generate(CONFIG).unwrap();
+    assert!(matches!(unit, NativeUnit::Services));
+    let source =
+        fs::read_to_string(f.0.join(yog_ids::project::OBJ).join(CRATE).join(SOURCE)).unwrap();
+    assert!(source.contains("#[data(rename = \"n\")]"));
+    assert!(source.contains("::yog_api::__yog_serve::<__YogNativeRequest0, i32>"));
+    assert!(source.contains("registry.provide_export(\"test\""));
+    crate::project::script_lib::write(&f.0, false, unit).unwrap();
+    let root = fs::read_to_string(crate::project::script_lib::root_file(&f.0)).unwrap();
+    assert!(root.contains("yog_script_native::register(registry);"));
 }
 
 #[test]
@@ -168,4 +175,13 @@ fn mixed_project_jar_executes_only_the_jvm_partition() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn unsupported_boolean_array_service_is_rejected_before_publication() {
+    let f = Fixture::new();
+    fs::write(f.0.join("src/CellState.ys"), "using Yog.Native; mod CellState { [Provide(\"test:flags\")] public static bool[] Run() => new bool[0]; }").unwrap();
+    let error = f.generate(CONFIG).err().expect("unsupported frame");
+    assert!(error.contains("boolean arrays"), "{error}");
+    assert!(!f.0.join(yog_ids::project::OBJ).join(CRATE).exists());
 }
