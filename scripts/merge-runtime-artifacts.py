@@ -64,6 +64,71 @@ def verify_binary(path, tag):
                     f"Wrong PE architecture: {path}")
 
 
+def verify_windows_export(path):
+    """Read the actual PE32+ export directory, not arbitrary DLL strings."""
+    expected = b"Java_dev_yog_NativeBridge_nativeInit\0"
+    data = path.read_bytes()
+
+    def read(offset, size):
+        require(0 <= offset <= len(data) and 0 <= size <= len(data) - offset,
+                f"Truncated PE export metadata: {path}")
+        return data[offset:offset + size]
+
+    def u16(offset):
+        return struct.unpack("<H", read(offset, 2))[0]
+
+    def u32(offset):
+        return struct.unpack("<I", read(offset, 4))[0]
+
+    pe_offset = u32(60)
+    optional = pe_offset + 24
+    optional_size = u16(pe_offset + 20)
+    require(optional_size >= 120 and u32(optional + 108) >= 1,
+            f"Missing PE export directory: {path}")
+    export_rva, export_size = struct.unpack("<II", read(optional + 112, 8))
+    require(export_rva != 0 and export_size >= 40,
+            f"Missing PE export directory: {path}")
+    sections = []
+    section_offset = optional + optional_size
+    section_count = u16(pe_offset + 6)
+    read(section_offset, section_count * 40)
+    for index in range(section_count):
+        section = read(section_offset + index * 40, 40)
+        virtual_size, address, raw_size, raw_offset = struct.unpack_from("<IIII", section, 8)
+        characteristics = struct.unpack_from("<I", section, 36)[0]
+        sections.append((address, virtual_size, raw_offset, raw_size, characteristics))
+
+    def locate(rva, size):
+        for address, virtual_size, raw_offset, raw_size, flags in sections:
+            relative = rva - address
+            if 0 <= relative < max(virtual_size, raw_size) and size <= raw_size - relative:
+                offset = raw_offset + relative
+                read(offset, size)
+                return offset, raw_size - relative, flags
+        raise ValueError(f"Unmapped PE export RVA {rva:#x}: {path}")
+
+    directory, _, _ = locate(export_rva, 40)
+    functions, names, function_rva, name_rva, ordinal_rva = struct.unpack(
+        "<IIIII", read(directory + 20, 20))
+    require(functions > 0 and names > 0, f"Empty PE export table: {path}")
+    function_table, _, _ = locate(function_rva, functions * 4)
+    name_table, _, _ = locate(name_rva, names * 4)
+    ordinal_table, _, _ = locate(ordinal_rva, names * 2)
+    for index in range(names):
+        name_offset, available, _ = locate(u32(name_table + index * 4), 1)
+        if available < len(expected) or read(name_offset, len(expected)) != expected:
+            continue
+        ordinal = u16(ordinal_table + index * 2)
+        require(ordinal < functions, f"Invalid JNI export ordinal: {path}")
+        address = u32(function_table + ordinal * 4)
+        require(address != 0 and not export_rva <= address < export_rva + export_size,
+                f"Missing or forwarded JNI export: {path}")
+        _, _, flags = locate(address, 1)
+        require(flags & 0x20000000, f"JNI export does not point to executable code: {path}")
+        return
+    raise ValueError(f"Missing runtime JNI export {expected[:-1].decode()}: {path}")
+
+
 def merge(parts, output, source_sha):
     require(re.fullmatch(r"[a-f0-9]{40}", source_sha), "Invalid source SHA")
     for part, tags in PARTS.items():
@@ -76,6 +141,8 @@ def merge(parts, output, source_sha):
             native = PLATFORMS[tag][0]
             verify_binary(root / "natives" / tag / native, tag)
             verify_binary(root / "symbols" / tag / (native + ".debug"), tag)
+            if tag == "windows-x86_64":
+                verify_windows_export(root / "natives" / tag / native)
     # All inputs validated before creating the destination. Never overwrite.
     output.mkdir()
     with zipfile.ZipFile(output / "yog-runtime-symbols.zip", "x",

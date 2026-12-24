@@ -24,12 +24,26 @@ def binary(tag):
         header[:4] = b"\xcf\xfa\xed\xfe"
         struct.pack_into("<I", header, 4, machine)
     else:
+        header = bytearray(1024)
         header[:2] = b"MZ"
         struct.pack_into("<I", header, 60, 64)
         header[64:68] = b"PE\0\0"
         struct.pack_into("<H", header, 68, machine)
         struct.pack_into("<H", header, 86, 0x2000)
         struct.pack_into("<H", header, 88, 0x20B)
+        struct.pack_into("<H", header, 70, 2)  # two sections
+        struct.pack_into("<H", header, 84, 240)  # optional header size
+        struct.pack_into("<I", header, 196, 16)  # data directories
+        struct.pack_into("<II", header, 200, 0x1000, 256)
+        # .edata at file offset 512/RVA 0x1000, .text at 768/RVA 0x2000.
+        struct.pack_into("<IIII", header, 336, 256, 0x1000, 256, 512)
+        struct.pack_into("<I", header, 364, 0x40000040)
+        struct.pack_into("<IIII", header, 376, 256, 0x2000, 256, 768)
+        struct.pack_into("<I", header, 404, 0x60000020)
+        struct.pack_into("<IIIII", header, 532, 1, 1, 0x1028, 0x102c, 0x1030)
+        struct.pack_into("<IIH", header, 552, 0x2000, 0x1040, 0)
+        export = b"Java_dev_yog_NativeBridge_nativeInit\0"
+        header[576:576 + len(export)] = export
     return bytes(header)
 
 
@@ -78,6 +92,44 @@ class RuntimeParts(unittest.TestCase):
         path.write_bytes(binary("linux-x86_64"))
         with self.assertRaisesRegex(ValueError, "PE binary"):
             self.merge()
+
+    def corrupt_export(self, offset, value, message):
+        dll = self.parts / "windows/natives/windows-x86_64/yog_runtime.dll"
+        data = bytearray(dll.read_bytes())
+        data[offset:offset + len(value)] = value
+        dll.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, message):
+            self.merge()
+        self.assertFalse(self.output.exists())
+
+    def test_missing_export_rejected(self):
+        self.corrupt_export(576, b"x", "Missing runtime JNI export")
+
+    def test_nonexact_export_name_rejected(self):
+        length = len(b"Java_dev_yog_NativeBridge_nativeInit")
+        self.corrupt_export(576 + length, b"X", "Missing runtime JNI export")
+
+    def test_bad_export_ordinal_rejected(self):
+        self.corrupt_export(560, struct.pack("<H", 1), "Invalid JNI export ordinal")
+
+    def test_forwarded_export_rejected(self):
+        self.corrupt_export(552, struct.pack("<I", 0x1080), "forwarded JNI export")
+
+    def test_data_export_rejected(self):
+        self.corrupt_export(552, struct.pack("<I", 0x1100), "Unmapped PE export RVA")
+
+    def test_nonexecutable_export_rejected(self):
+        self.corrupt_export(404, struct.pack("<I", 0x40000040), "executable code")
+
+    def test_debug_sidecar_may_lack_export_directory(self):
+        path = self.parts / "windows/symbols/windows-x86_64/yog_runtime.dll.debug"
+        data = bytearray(path.read_bytes())
+        data[200:208] = bytes(8)
+        path.write_bytes(data)
+        self.merge()
+
+    def test_export_directory_missing(self):
+        self.corrupt_export(200, bytes(8), "Missing PE export directory")
 
     def test_missing_and_duplicate_partition_rejected(self):
         path = self.parts / "windows/natives/windows-x86_64/yog_runtime.dll"

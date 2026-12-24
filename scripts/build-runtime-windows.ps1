@@ -28,10 +28,4 @@ if (Test-Path runtime-part) { throw 'Refusing to overwrite runtime-part' }
 New-Item -ItemType Directory -Path runtime-part/natives/windows-x86_64, runtime-part/symbols/windows-x86_64 | Out-Null
 & $objcopy --only-keep-debug $original runtime-part/symbols/windows-x86_64/yog_runtime.dll.debug
 & $objcopy --strip-debug $original runtime-part/natives/windows-x86_64/yog_runtime.dll
-$objdump = Join-Path $sysroot "lib/rustlib/$target/bin/rust-objdump.exe"
-if (!(Test-Path -LiteralPath $objdump -PathType Leaf)) { throw "Missing $objdump" }
-$exports = & $objdump -p runtime-part/natives/windows-x86_64/yog_runtime.dll
-if (($exports -join "`n") -notmatch '\bJava_dev_yog_NativeBridge_nativeInit\b') {
-    throw 'Missing runtime JNI export in the stripped DLL'
-}
 git rev-parse HEAD | Set-Content -Encoding ascii runtime-part/source-sha
