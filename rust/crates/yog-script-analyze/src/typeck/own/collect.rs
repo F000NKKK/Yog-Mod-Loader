@@ -1,6 +1,6 @@
 //! The library's and a source's declarations collected into [`OwnTypes`].
 
-use super::{OwnType, OwnTypes, TypeKey, members::members};
+use super::{ExtensionMethod, OwnType, OwnTypes, TypeKey, members::members};
 use crate::ast::{self, Decl, DeclKind};
 use crate::semantic::SymbolSource;
 
@@ -28,7 +28,9 @@ impl OwnTypes {
             collect_documentation: editor || collect_completion,
             ..OwnTypes::default()
         };
+        out.collecting_library = true;
         out.files(&[library]);
+        out.collecting_library = false;
         for (index, decls) in others.iter().enumerate() {
             out.current_origin =
                 (editor || collect_completion).then_some(SymbolSource::Other(index));
@@ -120,7 +122,12 @@ impl OwnTypes {
                 self.extension_methods
                     .entry(method.name.text.clone())
                     .or_default()
-                    .push((key.clone(), method.clone(), self.current_origin));
+                    .push(ExtensionMethod {
+                        key: key.clone(),
+                        method: method.clone(),
+                        origin: self.current_origin,
+                        library: self.collecting_library,
+                    });
             }
         }
     }

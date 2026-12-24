@@ -285,6 +285,7 @@ impl Checker<'_, '_, '_> {
             taken: Vec::new(),
             type_args: Vec::new(),
             extension: false,
+            library_linq_extension: context.library_linq_extension,
             generics: m.generics.iter().filter(|g| !g.lifetime).count(),
             rest_from: None,
         }

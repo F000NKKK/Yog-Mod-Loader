@@ -1,0 +1,44 @@
+//! Rust rendering of proven primitive sequence queries. Borrow the existing
+//! storage and let rustc/LLVM lower slice equality to optimized comparison.
+use super::{Result, ident};
+use yog_script_analyze::{
+    ArrayLinq, ArrayLinqOperation, Type,
+    ast::{Expr, ExprKind},
+};
+
+pub(super) fn emit(plan: ArrayLinq<'_>) -> Result<String> {
+    if !matches!(plan.element, Type::I32 | Type::Bool | Type::F64) {
+        return Err("unsupported native LINQ element type".into());
+    }
+    let source = local(plan.source)?;
+    match plan.operation {
+        ArrayLinqOperation::Count => Ok(format!(
+            "i32::try_from(({source}).len()).expect(\"LINQ count exceeds i32\")"
+        )),
+        ArrayLinqOperation::Any => Ok(format!("!({source}).is_empty()")),
+        ArrayLinqOperation::SequenceEqual(other)
+            if matches!(plan.element, Type::I32 | Type::Bool) =>
+        {
+            let right = local(other)?;
+            Ok(format!("({source})[..] == ({right})[..]"))
+        }
+        ArrayLinqOperation::SequenceEqual(other) if plan.element == Type::F64 => {
+            let right = local(other)?;
+            // Existing JVM boxed equality: all NaNs are equal,
+            // the two zero encodings are distinct. Rust PartialEq differs.
+            Ok(format!(
+                "({source}).len() == ({right}).len() && ({source}).iter().zip(({right}).iter()).all(|(a, b)| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()))"
+            ))
+        }
+        _ => Err("native LINQ terminal is not implemented for this type".into()),
+    }
+}
+
+/// The checked plan already excluded arbitrary conversions. Name its original
+/// local array, rather than emitting the JVM's interface-view conversion.
+fn local(value: &Expr) -> Result<String> {
+    let ExprKind::Ident(name) = &value.kind else {
+        return Err("native LINQ plan needs a local array".into());
+    };
+    ident("v", name)
+}

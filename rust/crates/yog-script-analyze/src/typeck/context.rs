@@ -16,6 +16,7 @@ pub(super) struct Context {
     pub ns: Vec<String>,
     pub usings: Option<Vec<Vec<String>>>,
     pub method_origin: Option<crate::semantic::SymbolSource>,
+    pub library_linq_extension: bool,
 }
 
 impl Checker<'_, '_, '_> {
@@ -24,6 +25,7 @@ impl Checker<'_, '_, '_> {
         let key = TypeKey::new(name, args.len());
         Context {
             method_origin: None,
+            library_linq_extension: false,
             owner: Some(key),
             bound: self.bound_of(name, args),
             ns: self.ns_of(name),
@@ -40,6 +42,7 @@ impl Checker<'_, '_, '_> {
             ns: self.ns.clone(),
             usings: None,
             method_origin: None,
+            library_linq_extension: false,
         }
     }
 
@@ -74,6 +77,7 @@ impl Checker<'_, '_, '_> {
         let context = Context {
             owner: Some(TypeKey::new(name, generics.len())),
             method_origin: None,
+            library_linq_extension: false,
             bound: params_of_names(generics),
             ns: self.ns_of(name),
             usings: self.own.usings.get(name).cloned(),

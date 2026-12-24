@@ -148,6 +148,15 @@ pub(crate) struct Indexer {
     pub settable: bool,
 }
 
+/// A resolved extension candidate tracks whether its declaration belongs to
+/// the bundled library, independently of optional editor metadata.
+pub(super) struct ExtensionMethod {
+    pub key: TypeKey,
+    pub method: Method,
+    pub origin: Option<SymbolSource>,
+    pub library: bool,
+}
+
 /// Every type the source declares, by name and arity; the units it declares.
 #[derive(Default)]
 pub(crate) struct OwnTypes {
@@ -163,7 +172,7 @@ pub(crate) struct OwnTypes {
     pub extended: HashMap<String, OwnType>,
     /// Extension methods (`static R F(this T x, …)`), by name: each with
     /// the type declaring it.
-    pub extension_methods: HashMap<String, Vec<(TypeKey, Method, Option<SymbolSource>)>>,
+    pub(super) extension_methods: HashMap<String, Vec<ExtensionMethod>>,
     /// Each type's namespace (`namespace A.B;`), by its name.
     pub namespaces: HashMap<String, Vec<String>>,
     /// The `using`s of the file each type is declared in: what its
@@ -177,6 +186,7 @@ pub(crate) struct OwnTypes {
     types_only: bool,
     foreign_file_prefixes: Option<HashMap<String, usize>>,
     current_origin: Option<SymbolSource>,
+    collecting_library: bool,
     collect_completion: bool,
     collect_documentation: bool,
 }

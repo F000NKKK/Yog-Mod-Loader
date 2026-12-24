@@ -19,7 +19,7 @@ impl<'a> Records<'a> {
     pub(super) fn collect(units: impl IntoIterator<Item = &'a Checked>) -> Self {
         let mut pending = BTreeMap::new();
         for unit in units {
-            if let [decl] = unit.file.decls.as_slice()
+            if let Some(decl) = super::single_native_type(unit)
                 && let Ok((name, params, _)) = shape(decl)
             {
                 pending.insert(name, params);

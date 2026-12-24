@@ -1,4 +1,5 @@
 mod body;
+mod linq;
 mod owned;
 pub(super) use body::Body;
 
@@ -352,6 +353,9 @@ fn call(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
+    if let Some(plan) = types.array_linq(expression_node, callee, args) {
+        return linq::emit(plan);
+    }
     let (receiver, name) = match &callee.kind {
         ExprKind::Member {
             expr,

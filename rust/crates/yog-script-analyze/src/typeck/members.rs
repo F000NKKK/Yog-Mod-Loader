@@ -649,11 +649,13 @@ impl Checker<'_, '_, '_> {
             .get(&name.text)
             .into_iter()
             .flatten()
-            .filter(|(key, _, _)| self.own_in_reach(&key.name))
-            .map(|(key, m, origin)| {
-                let mut context = self.context_of(&key.name, &[]);
-                context.method_origin = *origin;
-                (m.clone(), context)
+            .filter(|candidate| self.own_in_reach(&candidate.key.name))
+            .map(|candidate| {
+                let mut context = self.context_of(&candidate.key.name, &[]);
+                context.method_origin = candidate.origin;
+                context.library_linq_extension =
+                    candidate.library && context.ns == yog_script_ids::system::LINQ;
+                (candidate.method.clone(), context)
             })
             .collect();
         if !methods.is_empty() {

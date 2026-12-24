@@ -80,15 +80,33 @@ fn native_error(name: &str, detail: impl std::fmt::Display) -> Vec<Diagnostic> {
     vec![Diagnostic::error(Atom::new(yog_ids::script_problem::NOT_COMPILED), detail).in_file(name)]
 }
 
+/// A checked import changes resolution, never the generated storage layout.
+fn is_linq_import(decl: &Decl) -> bool {
+    matches!(&decl.kind, DeclKind::Using { path, global: false, statics: false }
+        if path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::LINQ))
+}
+
+fn single_native_type(checked: &Checked) -> Option<&Decl> {
+    let mut declarations = checked
+        .file
+        .decls
+        .iter()
+        .filter(|decl| !is_linq_import(decl));
+    let declaration = declarations.next()?;
+    if declarations.next().is_none() && matches!(declaration.kind, DeclKind::Type { .. }) {
+        Some(declaration)
+    } else {
+        None
+    }
+}
+
 fn source<'a>(
     checked: &'a Checked,
     records: &record::Records<'a>,
     public_constants: &'a PublicConstants<'a>,
     classes: &'a PublicClassMembers<'a>,
 ) -> Result<RustSource> {
-    if let [decl] = checked.file.decls.as_slice()
-        && matches!(decl.kind, DeclKind::Type { .. })
-    {
+    if let Some(decl) = single_native_type(checked) {
         if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "record") {
             return records.source(checked, decl);
         }
@@ -98,7 +116,8 @@ fn source<'a>(
     let mut code = String::new();
     let mut providers = BTreeMap::new();
     let mut mods = checked.file.decls.iter().filter(|decl| {
-        !matches!(&decl.kind, DeclKind::Using { path, global: false, statics: false }
+        !is_linq_import(decl)
+            && !matches!(&decl.kind, DeclKind::Using { path, global: false, statics: false }
             if path.iter().map(|n| n.text.as_str()).eq(["Yog", "Native"]))
     });
     let Some(Decl {

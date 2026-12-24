@@ -156,7 +156,7 @@ fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, 
 
 /// Only constants from classes in the checked native unit can be referenced.
 fn class_constants(checked: &Checked) -> Vec<(&str, &str)> {
-    let [decl] = checked.file.decls.as_slice() else {
+    let Some(decl) = super::single_native_type(checked) else {
         return Vec::new();
     };
     let DeclKind::Type {
@@ -185,7 +185,7 @@ impl<'a> PublicClassMembers<'a> {
     /// Public members of authored classes; aliases must never cross out of
     /// the selected native partition.
     fn collect(&mut self, checked: &'a Checked) {
-        let [decl] = checked.file.decls.as_slice() else {
+        let Some(decl) = super::single_native_type(checked) else {
             return;
         };
         let DeclKind::Type {

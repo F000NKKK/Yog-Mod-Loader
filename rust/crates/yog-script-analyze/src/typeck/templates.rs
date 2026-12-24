@@ -53,7 +53,7 @@ impl Checker<'_, '_, '_> {
                 );
             }
         }
-        for (_, m, _) in self
+        for candidate in self
             .own
             .extension_methods
             .get(&name.text)
@@ -61,7 +61,7 @@ impl Checker<'_, '_, '_> {
             .flatten()
         {
             note(
-                self.template_of(m, &name.text)
+                self.template_of(&candidate.method, &name.text)
                     .and_then(|p| p.checked_sub(1)),
             );
         }

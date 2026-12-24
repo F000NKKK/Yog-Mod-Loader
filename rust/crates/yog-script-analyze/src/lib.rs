@@ -11,6 +11,8 @@ pub mod ast;
 mod borrowck;
 pub mod index;
 mod lexer;
+mod linq;
+pub use linq::{ArrayLinq, ArrayLinqOperation};
 pub mod macros;
 pub mod parser;
 pub mod resolve;
