@@ -265,8 +265,39 @@ Native source drop cancels its lifetime. The JVM currently represents an
 explicit cancellation panic as a task failure; native exposes
 `TaskError::Cancelled`. The control flow is tested on both backends, but
 terminal status taxonomy is not yet unified. Native source construction in
-YS, deadlines, callback registration, and general channel/select lowering
-are not part of this subset.
+YS, callback registration, and general channel/select lowering are not
+part of this subset.
+
+### Reschedulable cancellation deadlines
+
+The JVM's `CancellationTokenSource.CancelAfter(TimeSpan)` replaces the
+previous deadline on the existing Yog ThreadPool. A delay of -1ms disarms
+the deadline: other negative durations and timer-range overflow fail
+explicitly. Cancellation selects every registered callback once under
+the source gate, then invokes all selected callbacks outside it. A
+registration disposed before selection does not run; disposing one after
+selection does not synchronously wait for or suppress that selected
+callback. Callback failures are aggregated, not allowed to strand later
+callbacks. Linked sources unregister from both parents on cancellation or
+disposal, including registration races with an already-cancelled parent.
+Source disposal releases timers and subscriptions without requesting
+cancellation; the disposed authority cannot be used to cancel or schedule
+another deadline. Already-cancelled tokens still observe terminal state.
+
+The Rust host runtime supports
+`CancellationTokenSource::cancel_after(&scheduler, duration)` and
+`clear_deadline()`, using the existing Tokio timer driver
+and a single suspended frame per armed deadline. A replacement claims the old
+registration atomically or observes that the old timer already won; the
+cancellation outcome is published outside the source gate. A missing timer
+driver or unrepresentable duration fails before revoking the active timer.
+Manual cancellation, linked parent cancellation and native source drop
+stop outstanding deadline work. Scheduler shutdown drops its pending timer
+without inventing a deadline expiry; a live source can subsequently be
+rearmed on a different scheduler. No new executor or worker pool is created.
+Native host source drop retains its established cancellation semantics,
+unlike explicit JVM source disposal. Generated YS creation of native
+sources and cancellable `Task.Delay` overloads remain separate work.
 
 ## On the JVM
 

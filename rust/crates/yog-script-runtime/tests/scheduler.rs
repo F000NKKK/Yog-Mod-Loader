@@ -322,3 +322,162 @@ fn linked_context_cancels_many_waiters_without_a_parent_worker() {
         7
     );
 }
+
+#[test]
+fn deadlines_use_the_existing_timer_driver_and_validation_does_not_disarm() {
+    let compute = Scheduler::from_plan(SchedulerPlan::new(
+        NonZeroUsize::new(2).unwrap(),
+        DriverPlan::Compute,
+    ))
+    .unwrap();
+    let timer = scheduler(2);
+    let source = CancellationSource::new();
+    assert!(source.cancel_after(&compute, Duration::ZERO).is_err());
+    assert!(!source.is_cancelled());
+    source
+        .cancel_after(&timer, Duration::from_millis(250))
+        .unwrap();
+    assert!(source.cancel_after(&compute, Duration::ZERO).is_err());
+    let token = source.token();
+    assert_eq!(
+        *wait(
+            timer
+                .spawn(async move {
+                    token.cancelled().await;
+                    42
+                })
+                .task()
+                .observe()
+        )
+        .unwrap(),
+        42
+    );
+    assert!(source.is_cancelled());
+}
+
+#[test]
+fn deadlines_can_be_replaced_and_cleared_without_old_wakeups() {
+    let scheduler = scheduler(2);
+    let source = CancellationSource::new();
+    source
+        .cancel_after(&scheduler, Duration::from_millis(250))
+        .unwrap();
+    source
+        .cancel_after(&scheduler, Duration::from_secs(60))
+        .unwrap();
+    // The superseded short timer must not cancel the longer deadline.
+    thread::sleep(Duration::from_millis(350));
+    assert!(!source.is_cancelled());
+    source.clear_deadline();
+    source
+        .cancel_after(&scheduler, Duration::from_millis(250))
+        .unwrap();
+    source.clear_deadline();
+    thread::sleep(Duration::from_millis(350));
+    assert!(!source.is_cancelled());
+    source.cancel_after(&scheduler, Duration::ZERO).unwrap();
+    let token = source.token();
+    wait(
+        scheduler
+            .spawn(async move { token.cancelled().await })
+            .task()
+            .observe(),
+    )
+    .unwrap();
+    assert!(source.is_cancelled());
+}
+
+#[test]
+fn many_deadlines_and_linked_cancellation_share_one_scheduler() {
+    let scheduler = scheduler(2);
+    let sources: Vec<_> = (0..256).map(|_| CancellationSource::new()).collect();
+    let waits: Vec<_> = sources
+        .iter()
+        .map(|source| {
+            let token = source.token();
+            scheduler
+                .spawn(async move { token.cancelled().await })
+                .task()
+        })
+        .collect();
+    for source in &sources {
+        source
+            .cancel_after(&scheduler, Duration::from_millis(1))
+            .unwrap();
+    }
+    for task in waits {
+        wait(task.observe()).unwrap();
+    }
+    assert!(sources.iter().all(CancellationSource::is_cancelled));
+
+    let parent = CancellationSource::new();
+    let child = CancellationSource::linked(&[parent.token()]);
+    child
+        .cancel_after(&scheduler, Duration::from_secs(60))
+        .unwrap();
+    let token = child.token();
+    let observed = scheduler
+        .spawn(async move { token.cancelled().await })
+        .task();
+    parent.cancel();
+    wait(observed.observe()).unwrap();
+    assert!(child.is_cancelled());
+    child.clear_deadline();
+
+    let dropped = CancellationSource::new();
+    dropped
+        .cancel_after(&scheduler, Duration::from_secs(60))
+        .unwrap();
+    let token = dropped.token();
+    drop(dropped);
+    assert!(token.is_cancelled());
+    assert_eq!(
+        *wait(scheduler.spawn(async { 7 }).task().observe()).unwrap(),
+        7
+    );
+}
+
+#[test]
+fn manual_cancel_cannot_lose_to_concurrent_deadline_replacement() {
+    let scheduler = scheduler(2);
+    for _ in 0..128 {
+        let source = CancellationSource::new();
+        thread::scope(|threads| {
+            threads.spawn(|| {
+                source.cancel_after(&scheduler, Duration::ZERO).unwrap();
+                source.clear_deadline();
+                source
+                    .cancel_after(&scheduler, Duration::from_secs(60))
+                    .unwrap();
+            });
+            threads.spawn(|| source.cancel());
+        });
+        assert!(source.is_cancelled());
+    }
+}
+
+#[test]
+fn a_deadline_can_be_rearmed_after_its_original_scheduler_shuts_down() {
+    let first = scheduler(2);
+    let source = CancellationSource::new();
+    source
+        .cancel_after(&first, Duration::from_secs(60))
+        .unwrap();
+    first.shutdown(Duration::from_secs(1));
+    assert!(!source.is_cancelled());
+    let second = scheduler(2);
+    source
+        .cancel_after(&second, Duration::from_millis(250))
+        .unwrap();
+    // An unrepresentable duration must fail without replacing the live timer.
+    assert!(source.cancel_after(&second, Duration::MAX).is_err());
+    let token = source.token();
+    wait(
+        second
+            .spawn(async move { token.cancelled().await })
+            .task()
+            .observe(),
+    )
+    .unwrap();
+    assert!(source.is_cancelled());
+}

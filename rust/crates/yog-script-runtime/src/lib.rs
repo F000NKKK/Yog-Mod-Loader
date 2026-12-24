@@ -3,6 +3,7 @@
 
 mod cancellation;
 mod completion;
+mod deadline;
 mod error;
 mod plan;
 mod scheduler;

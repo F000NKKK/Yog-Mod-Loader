@@ -8,10 +8,11 @@ public readonly sealed class CancellationTokenSource : IDisposable {
     public CancellationToken Token { get; }
     public bool IsCancellationRequested { get; }
     public readonly void Cancel();
-    /// Cancels once `delay` has passed.
+    /// Replaces the cancellation deadline; -1ms removes it without cancelling.
     public readonly void CancelAfter(TimeSpan delay);
     /// A source cancelled when either token is.
     public static CancellationTokenSource Linked(CancellationToken a, CancellationToken b);
+    /// Releases deadlines and parent subscriptions without requesting cancellation.
     public void Dispose();
 }
 
@@ -23,7 +24,7 @@ public readonly sealed class CancellationToken {
     public bool IsCancellationRequested { get; }
     public bool CanBeCanceled { get; }
     /// `callback` run when it's cancelled (at once if it is): its
-    /// registration, disposed to take it back.
+    /// registration, disposed to remove it before cancellation selects it.
     public readonly IDisposable Register(Action callback);
     /// Panics when it's cancelled.
     public readonly void ThrowIfCancellationRequested();

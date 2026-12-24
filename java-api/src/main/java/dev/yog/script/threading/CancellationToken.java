@@ -7,6 +7,7 @@ import dev.yog.script.YsPanic;
 /** Yog Script's {@code System.Threading.CancellationToken}: whether work should stop. */
 public final class CancellationToken {
     private static final CancellationToken NONE = new CancellationToken(null);
+    static final IDisposable EMPTY_REGISTRATION = () -> {};
     /** Where a cancelled token's panic says it was. */
     private static final String CANCELLED_AT = "a cancellation token";
 
@@ -29,7 +30,7 @@ public final class CancellationToken {
     }
 
     public IDisposable Register(Action callback) {
-        return source == null ? () -> {} : source.register(callback);
+        return source == null ? EMPTY_REGISTRATION : source.register(callback);
     }
 
     public void ThrowIfCancellationRequested() {

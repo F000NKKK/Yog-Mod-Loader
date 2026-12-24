@@ -52,6 +52,11 @@ generation supports the bundled `CancellationToken` parameter and explicit
 implicit cancellation of an upstream task is added. A checked body without
 suspension directly constructs a completed or cancelled task, without a
 pinned future. JVM cancellation currently reports a panic through the task's
-fault path; native reports a distinct cancelled outcome. Native deadlines,
-callback registration, language channels, general select and full token
-source lowering remain subsequent layers.
+fault path; native reports a distinct cancelled outcome. Native host deadlines
+use `CancellationTokenSource::cancel_after(&scheduler, duration)` and
+`clear_deadline()`. They reuse the existing timer-enabled
+scheduler, atomically revoke a superseded registration, and publish
+cancellation outside the source gate. Scheduler shutdown drops pending
+timers; a live source can be rearmed. Native callback registration,
+language-level source/deadline construction, channels and general select
+remain subsequent layers.

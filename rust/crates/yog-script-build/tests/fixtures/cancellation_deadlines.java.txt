@@ -1,0 +1,58 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        var callbacks = dev.yog.script.threading.CancellationTokenSource.class.getDeclaredField("callbacks");
+        callbacks.setAccessible(true);
+        var deadline = dev.yog.script.threading.CancellationTokenSource.class.getDeclaredField("deadline");
+        deadline.setAccessible(true);
+        var parent = new dev.yog.script.threading.CancellationTokenSource();
+        var other = new dev.yog.script.threading.CancellationTokenSource();
+        for (int i = 0; i < 128; i++) {
+            var child = dev.yog.script.threading.CancellationTokenSource.Linked(parent.Token(), other.Token());
+            child.Dispose();
+            if (child.IsCancellationRequested()) return "dispose cancelled";
+        }
+        if (callbacks.get(parent) != null || callbacks.get(other) != null) return "parent retained disposed child";
+        var duplicate = dev.yog.script.threading.CancellationTokenSource.Linked(parent.Token(), parent.Token());
+        if (((java.util.Set<?>) callbacks.get(parent)).size() != 1) return "duplicate parent registration";
+        duplicate.Dispose();
+        var linked = dev.yog.script.threading.CancellationTokenSource.Linked(parent.Token(), other.Token());
+        var count = new java.util.concurrent.atomic.AtomicInteger();
+        linked.Token().Register(count::incrementAndGet);
+        parent.Cancel();
+        if (!linked.IsCancellationRequested() || count.get() != 1) return "linked signal lost";
+        if (callbacks.get(other) != null) return "parent retained completed child";
+        other.Cancel();
+        if (count.get() != 1) return "linked callback repeated";
+        var late = dev.yog.script.threading.CancellationTokenSource.Linked(parent.Token(), other.Token());
+        if (!late.IsCancellationRequested()) return "late link";
+
+        var source = new dev.yog.script.threading.CancellationTokenSource();
+        var fired = new java.util.concurrent.CountDownLatch(1);
+        var thread = new java.util.concurrent.atomic.AtomicReference<String>();
+        source.Token().Register(() -> { thread.set(java.lang.Thread.currentThread().getName()); fired.countDown(); });
+        source.CancelAfter(dev.yog.script.TimeSpan.FromMilliseconds(250));
+        var replaced = (java.util.concurrent.ScheduledFuture<?>) deadline.get(source);
+        source.CancelAfter(dev.yog.script.TimeSpan.FromSeconds(60));
+        if (!replaced.isCancelled() || fired.await(350, java.util.concurrent.TimeUnit.MILLISECONDS)) return "stale timer fired";
+        var disarmed = (java.util.concurrent.ScheduledFuture<?>) deadline.get(source);
+        source.CancelAfter(dev.yog.script.TimeSpan.FromMilliseconds(-1));
+        if (!disarmed.isCancelled() || deadline.get(source) != null) return "deadline not disarmed";
+        try { source.CancelAfter(dev.yog.script.TimeSpan.FromMilliseconds(-2)); return "negative timer accepted"; }
+        catch (dev.yog.script.YsPanic expected) { }
+        source.CancelAfter(dev.yog.script.TimeSpan.FromTicks(1));
+        if (!fired.await(3, java.util.concurrent.TimeUnit.SECONDS) || !source.IsCancellationRequested()) return "deadline lost";
+        if (!thread.get().equals("yog-pool")) return "extra timer worker " + thread.get();
+        source.Dispose();
+
+        var closed = new dev.yog.script.threading.CancellationTokenSource();
+        closed.Token().Register(() -> { throw new AssertionError("disposed callback invoked"); });
+        closed.CancelAfter(dev.yog.script.TimeSpan.FromSeconds(60));
+        var abandoned = (java.util.concurrent.ScheduledFuture<?>) deadline.get(closed);
+        closed.Dispose();
+        if (!abandoned.isCancelled() || closed.IsCancellationRequested()) return "disposed timer retained";
+        try { closed.Cancel(); return "disposed source still cancellable"; }
+        catch (dev.yog.script.YsPanic expected) { }
+        closed.Token().Register(() -> { throw new AssertionError("disposed registration invoked"); }).Dispose();
+        return "PASS";
+    } catch (Throwable failure) { return failure.toString(); }
+}).get()

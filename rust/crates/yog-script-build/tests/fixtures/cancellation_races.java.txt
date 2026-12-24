@@ -1,0 +1,59 @@
+((java.util.function.Supplier<String>) () -> {
+    var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+    try {
+        for (int round = 0; round < 64; round++) {
+            var source = new dev.yog.script.threading.CancellationTokenSource();
+            var token = source.Token();
+            var calls = new java.util.concurrent.atomic.AtomicIntegerArray(128);
+            var barrier = new java.util.concurrent.CyclicBarrier(8);
+            var jobs = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for (int worker = 0; worker < 8; worker++) {
+                final int first = worker * 16;
+                jobs.add(pool.submit(() -> {
+                    barrier.await();
+                    for (int i = first; i < first + 16; i++) {
+                        final int index = i;
+                        token.Register(() -> calls.incrementAndGet(index));
+                        if ((i & 3) == 0) source.Cancel();
+                    }
+                    return null;
+                }));
+            }
+            for (var job : jobs) job.get(3, java.util.concurrent.TimeUnit.SECONDS);
+            if (!token.IsCancellationRequested()) return "not cancelled";
+            for (int i = 0; i < calls.length(); i++) if (calls.get(i) != 1) return "callback count " + calls.get(i);
+            source.Dispose();
+        }
+
+        // Two registrations of the same Action are separate authorities.
+        var source = new dev.yog.script.threading.CancellationTokenSource();
+        var counter = new java.util.concurrent.atomic.AtomicInteger();
+        dev.yog.script.Action action = counter::incrementAndGet;
+        var first = source.Token().Register(action);
+        source.Token().Register(action);
+        first.Dispose();
+        source.Token().Register(() -> {
+            try {
+                // Register on another thread during callback. A source
+                // monitor held around Invoke would block this until timeout.
+                pool.submit(() -> source.Token().Register(counter::incrementAndGet))
+                    .get(2, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (Exception failure) { throw new RuntimeException(failure); }
+            throw new IllegalStateException("first fault");
+        });
+        source.Token().Register(() -> { throw new IllegalArgumentException("second fault"); });
+        source.Token().Register(counter::incrementAndGet);
+        try { source.Cancel(); return "fault lost"; }
+        catch (IllegalStateException error) {
+            if (!error.getMessage().equals("first fault") || error.getSuppressed().length != 1) return "failure aggregation";
+        }
+        if (counter.get() != 3) return "callback selection or failure skipped a callback";
+        source.Cancel();
+        if (counter.get() != 3) return "second cancellation reran a callback";
+        source.Token().Register(counter::incrementAndGet);
+        if (counter.get() != 4) return "late callback not synchronous";
+        source.Dispose();
+        return "PASS";
+    } catch (Throwable failure) { return failure.toString(); }
+    finally { pool.shutdownNow(); }
+}).get()

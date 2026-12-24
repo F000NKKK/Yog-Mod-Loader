@@ -1,8 +1,8 @@
 package dev.yog.script.threading;
 
 import dev.yog.script.Action;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -15,11 +15,17 @@ public final class ThreadPool {
 
     private static final int THREADS = Math.max(1, Runtime.getRuntime().availableProcessors());
 
-    private static final ScheduledExecutorService POOL = Executors.newScheduledThreadPool(THREADS, r -> {
+    private static final ScheduledThreadPoolExecutor POOL = new ScheduledThreadPoolExecutor(THREADS, r -> {
         java.lang.Thread t = new java.lang.Thread(r, "yog-pool");
         t.setDaemon(true);
         return t;
     });
+
+    static {
+        // Rescheduled/disposed deadlines must not retain cancelled work until
+        // their original due time.
+        POOL.setRemoveOnCancelPolicy(true);
+    }
 
     /** {@code work} queued to run on the pool. */
     public static void QueueUserWorkItem(Action work) {
@@ -38,6 +44,11 @@ public final class ThreadPool {
 
     /** {@code then} run on the pool once {@code nanos} have passed. */
     public static void later(long nanos, Runnable then) {
-        POOL.schedule(then, nanos, TimeUnit.NANOSECONDS);
+        schedule(nanos, then);
+    }
+
+    /** A cancellable timer on the same worker pool, not another executor. */
+    static ScheduledFuture<?> schedule(long nanos, Runnable then) {
+        return POOL.schedule(then, nanos, TimeUnit.NANOSECONDS);
     }
 }

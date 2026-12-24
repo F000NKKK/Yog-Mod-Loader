@@ -1,0 +1,21 @@
+using System.Threading;
+
+public readonly sealed class CancellationProbe {
+    public static bool Run() {
+        let calls = new Atomic<i32>(0);
+        let mut result = false;
+        using (let source = new CancellationTokenSource()) {
+            using (let linked = CancellationTokenSource.Linked(source.Token, CancellationToken.None)) {
+                let token = linked.Token;
+                using (let registration = token.Register(() => { calls.Increment(); })) {
+                    source.Cancel();
+                    if (!token.IsCancellationRequested || calls.Load() != 1) { return false; }
+                }
+                using (let registration = token.Register(() => { calls.Increment(); })) {
+                    result = calls.Load() == 2 && !CancellationToken.None.CanBeCanceled;
+                }
+            }
+        }
+        return result;
+    }
+}

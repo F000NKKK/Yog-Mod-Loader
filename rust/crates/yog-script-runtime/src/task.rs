@@ -167,6 +167,14 @@ impl<T> Drop for TaskFuture<T> {
 }
 
 impl Task<()> {
+    /// Complete a private cancellation signal from its deadline authority.
+    /// This is deliberately unavailable to ordinary task observers.
+    pub(crate) fn cancel_signal(&self) {
+        if let Storage::Pending(shared) = &self.storage {
+            shared.complete(Err(TaskError::Cancelled));
+        }
+    }
+
     /// Fused immediately-awaited host timer. The enclosing compiled frame
     /// owns its registration; no extra worker task or completion allocation.
     /// Requires a scheduler with a timer driver.
