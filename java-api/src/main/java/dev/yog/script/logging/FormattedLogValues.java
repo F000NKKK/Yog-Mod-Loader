@@ -27,13 +27,13 @@ public final class FormattedLogValues implements dev.yog.script.collections.gene
     public FormattedLogValues(String format, Object[] values) {
         super();
         _original = java.util.Objects.requireNonNullElse(format, dev.yog.script.logging.LogValuesFormatter.NullValue);
-        _formatter = (((dev.yog.script.host.Array.Length(values, 1) > 0) && !java.util.Objects.equals(format, null)) ? Formatter(format) : null);
+        _formatter = ((((values).length > 0) && !java.util.Objects.equals(format, null)) ? Formatter(format) : null);
         _values = values;
     }
     public FormattedLogValues(dev.yog.script.logging.LogValuesFormatter formatter, Object[] values) {
         super();
         _original = formatter.Template;
-        _formatter = ((dev.yog.script.host.Array.Length(values, 1) > 0) ? formatter : null);
+        _formatter = (((values).length > 0) ? formatter : null);
         _values = values;
     }
     private static dev.yog.script.logging.LogValuesFormatter Formatter(String format) {
@@ -64,7 +64,7 @@ public final class FormattedLogValues implements dev.yog.script.collections.gene
             return new dev.yog.script.collections.generic.KeyValuePair<String, Object>(dev.yog.script.logging.LogValuesFormatter.OriginalFormat, _original);
         }
         final var name = (java.util.Objects.equals(_formatter, null) ? "" : _formatter.ValueNames.get_Item(index));
-        final var value = ((index < dev.yog.script.host.Array.Length(_values, 1)) ? _values[index] : null);
+        final var value = ((index < (_values).length) ? _values[index] : null);
         return new dev.yog.script.collections.generic.KeyValuePair<String, Object>(name, value);
     }
     public dev.yog.script.collections.generic.IEnumerator<dev.yog.script.collections.generic.KeyValuePair<String, Object>> GetEnumerator() {

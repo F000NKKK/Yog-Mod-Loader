@@ -100,7 +100,7 @@ public final class LogValuesFormatter {
             for (; (i < _texts.Count()); i += 1) {
                 written.Append(_texts.get_Item(i));
                 if ((i < ValueNames.Count())) {
-                    final var value = ((i < dev.yog.script.host.Array.Length(values, 1)) ? Formatted(values[i], _formats.get_Item(i)) : "");
+                    final var value = ((i < (values).length) ? Formatted(values[i], _formats.get_Item(i)) : "");
                     written.Append(Aligned(value, _alignments.get_Item(i)));
                 }
             }

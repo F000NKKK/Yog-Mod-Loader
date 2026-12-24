@@ -237,6 +237,33 @@ fn arrays_are_javas() {
 }
 
 #[test]
+fn vector_length_uses_the_native_java_array_operation() {
+    let src = r#"
+        i32 Primitive(in i32[] values) => values.Length;
+        i32 Reference(in string[] values) => values.Length;
+        i32 Generic<T>(in T[] values) => values.Length;
+        i32 Rectangle(in i32[,] values) => values.Length;
+        i32 Jagged(in i32[][] values) => values.Length;
+        i32? Optional(in i32[]? values) => values?.Length;
+        i32[] Make() => new i32[5];
+        i32 Once() => Make().Length;
+        i32 RefLength(ref i32[] values) => values.Length;
+    "#;
+    let out = java(src).unwrap_or_else(|p| panic!("{p:#?}"));
+    for want in [
+        "return (values).length;",
+        "return dev.yog.script.host.Array.Length(values, 2);",
+        "return (Make()).length;",
+        "return (values.value).length;",
+        "== null ? null :",
+    ] {
+        assert!(out.contains(want), "missing `{want}` in:\n{out}");
+    }
+    assert_eq!(out.matches("dev.yog.script.host.Array.Length(").count(), 1);
+    assert_eq!(out.matches("return (values).length;").count(), 4);
+}
+
+#[test]
 fn types_are_described_beside_them() {
     let src = "namespace My.Mod;\ninterface IShape {}\nclass Box<T> : IShape {\n    public T Item;\n}\n\
                bool Same(object o) => o.GetType() == typeof(Box<i32>);\n\

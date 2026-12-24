@@ -164,6 +164,12 @@ impl Gen<'_> {
                 return self.per_type_static(of, args, name);
             }
             Some(Type::Static(of, _)) => return self.static_member(of, name),
+            // A vector is already a native Java array: no reflective host call
+            // is needed for its length. Rectangular arrays keep the rank-aware path.
+            Some(Type::Array(_, 1)) if name == yog_script_ids::members::LENGTH => {
+                let length = yog_script_ids::jvm::LENGTH;
+                return self.maybe_null(target, safe, |v| format!("({v}).{length}"));
+            }
             // A built-in type's property: its companion's static, the value first.
             Some(t) if let Some(host) = host => {
                 let n = Self::ident(name);
