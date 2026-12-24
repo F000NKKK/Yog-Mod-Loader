@@ -1,0 +1,43 @@
+((java.util.function.Supplier<String>) () -> {
+    var timeout = dev.yog.script.TimeSpan.FromSeconds(4);
+    for(boolean fail : new boolean[]{false,true}) {
+        var sink = new t.BatchSinkScript.BatchSink(257,32);
+        var logger = sink.CreateLogger("bounded");
+        java.util.function.Consumer<String> log = message ->
+            dev.yog.script.logging.LoggerExtensions.LogInformation(logger,message,new Object[]{});
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            log.accept("first");
+            if(!sink.FirstEntered.Task().Wait(timeout)) return "first write did not start";
+            var futures = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for(int i=0;i<8;i++) futures.add(pool.submit(() -> {
+                for(int n=0;n<125;n++) log.accept("burst");
+            }));
+            for(var f:futures) f.get(3,java.util.concurrent.TimeUnit.SECONDS);
+            if(sink.DroppedCount()!=744 || sink.Written.Load()!=0) return "capacity exceeded";
+            var firstFlush = sink.FlushAsync();
+            sink.FirstGate.SetResult();
+            if(!firstFlush.Wait(timeout) || sink.Calls.Load()!=9 || sink.Written.Load()!=257) return "batch drain count mismatch";
+            log.accept("tail");
+            if(!sink.TailEntered.Task().Wait(timeout)) return "tail not delivered";
+            log.accept("queued");
+            var flush = sink.FlushAsync();
+            var dispose = sink.DisposeAsync();
+            if(flush.IsCompleted() || dispose.IsCompleted()) return "premature terminal result";
+            if(fail) {
+                sink.TailGate.SetException(new dev.yog.script.Error("batch failure"));
+                for(var pending : new dev.yog.script.threading.tasks.Task[]{flush,dispose,sink.FlushAsync()}) {
+                    try { pending.Wait(timeout); return "failure lost"; }
+                    catch(RuntimeException expected) {
+                        if(!pending.IsFaulted() || !String.valueOf(pending.failureOf()).contains("batch failure")) return "wrong failure";
+                    }
+                }
+            } else {
+                sink.TailGate.SetResult();
+                if(!flush.Wait(timeout) || !dispose.Wait(timeout) || sink.Written.Load()!=259) return "capacity not restored";
+            }
+        } catch(Exception e) { return e.toString(); }
+        finally { pool.shutdownNow(); sink.FirstGate.TrySetResult(); sink.TailGate.TrySetResult(); }
+    }
+    return "PASS";
+}).get()

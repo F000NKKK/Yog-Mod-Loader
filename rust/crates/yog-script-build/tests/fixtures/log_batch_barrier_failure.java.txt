@@ -1,0 +1,27 @@
+((java.util.function.Supplier<String>) () -> {
+    var timeout = dev.yog.script.TimeSpan.FromSeconds(4);
+    var sink = new t.BatchSinkScript.BatchSink(12, 4);
+    var logger = sink.CreateLogger("failed-barrier");
+    java.util.function.Consumer<String> log = message ->
+        dev.yog.script.logging.LoggerExtensions.LogInformation(logger,message,new Object[]{});
+    try {
+        log.accept("first");
+        if(!sink.FirstEntered.Task().Wait(timeout)) return "first did not start";
+        log.accept("tail");
+        log.accept("second item");
+        var flush = sink.FlushAsync();
+        log.accept("never written");
+        sink.FirstGate.SetResult();
+        if(!sink.TailEntered.Task().Wait(timeout)) return "batch did not start";
+        if(flush.IsCompleted() || sink.Written.Load()!=1) return "barrier acknowledged before batch";
+        sink.TailGate.SetException(new dev.yog.script.Error("barrier failed"));
+        for(var pending : new dev.yog.script.threading.tasks.Task[]{flush, sink.FlushAsync(), sink.DisposeAsync()}) {
+            try { pending.Wait(timeout); return "failure lost"; }
+            catch(RuntimeException expected) {
+                if(!pending.IsFaulted() || !String.valueOf(pending.failureOf()).contains("barrier failed")) return "wrong failure";
+            }
+        }
+        if(sink.Calls.Load()!=2 || sink.Written.Load()!=1) return "failed batch acknowledged or later entries written";
+        return "PASS";
+    } finally { sink.FirstGate.TrySetResult(); sink.TailGate.TrySetResult(); }
+}).get()

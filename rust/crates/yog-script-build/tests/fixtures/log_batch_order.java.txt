@@ -1,0 +1,33 @@
+((java.util.function.Supplier<String>) () -> {
+    var timeout = dev.yog.script.TimeSpan.FromSeconds(4);
+    var sink = new t.BatchSinkScript.BatchSink(32, 4);
+    var logger = sink.CreateLogger("ordered");
+    java.util.function.Consumer<String> log = message ->
+        dev.yog.script.logging.LoggerExtensions.LogInformation(logger,message,new Object[]{});
+    try {
+        log.accept("first");
+        if(!sink.FirstEntered.Task().Wait(timeout)) return "first entry waited for batch";
+        for(int i=0;i<6;i++) log.accept("event "+i);
+        var flush = sink.FlushAsync();
+        log.accept("tail");
+        log.accept("after tail");
+        var tailFlush = sink.FlushAsync();
+        if(flush.IsCompleted() || tailFlush.IsCompleted()) return "premature flush";
+        sink.FirstGate.SetResult();
+        if(!sink.TailEntered.Task().Wait(timeout)) return "tail did not start";
+        if(!flush.Wait(timeout) || tailFlush.IsCompleted()) return "flush crossed tail barrier";
+        if(sink.Written.Load()!=7 || sink.Calls.Load()!=4) return "wrong batch boundary";
+        var dispose = sink.DisposeAsync();
+        if(dispose.IsCompleted()) return "premature disposal";
+        sink.TailGate.SetResult();
+        if(!tailFlush.Wait(timeout) || !dispose.Wait(timeout)) return "tail drain failed";
+        if(sink.Written.Load()!=9 || sink.Calls.Load()!=4 || sink.DroppedCount()!=0) return "wrong batch count";
+        var guard = sink.Events.Enter();
+        try {
+            var expected = new Object[]{"first","event 0","event 1","event 2","event 3","event 4","event 5","tail","after tail"};
+            if(!java.util.Arrays.equals(guard.Value().ToArray(), expected)) return "FIFO order lost";
+        } finally { guard.Dispose(); }
+        if(!sink.FlushAsync().Wait(timeout)) return "flush after disposal failed";
+        return "PASS";
+    } finally { sink.FirstGate.TrySetResult(); sink.TailGate.TrySetResult(); }
+}).get()
