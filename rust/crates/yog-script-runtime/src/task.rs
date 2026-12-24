@@ -47,6 +47,14 @@ impl<T> Task<T> {
         }
     }
 
+    /// Identity of a pending completion, used only while retaining the task.
+    pub(crate) fn pending_identity(&self) -> Option<usize> {
+        match &self.storage {
+            Storage::Pending(shared) => Some(Arc::as_ptr(shared) as usize),
+            Storage::Ready(_) => None,
+        }
+    }
+
     /// Eagerly execute a compiled async frame up to its first suspension.
     /// Pending work uses the scheduler entered by its host; a ready frame
     /// does not require a scheduler. Awaiting the returned task is repeatable.

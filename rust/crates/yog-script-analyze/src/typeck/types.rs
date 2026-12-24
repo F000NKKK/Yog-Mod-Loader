@@ -14,6 +14,7 @@ use crate::ast::Expr;
 pub struct Types {
     pub(crate) collections: crate::CollectionKinds,
     pub(super) library_tasks: bool,
+    pub(super) library_cancellation_token: bool,
     types: HashMap<usize, Type>,
     /// Only requested by an editor, never allocated during normal builds.
     semantic: Option<crate::semantic::Marks>,
@@ -130,6 +131,11 @@ impl Types {
     /// True only when both arities of the bundled Task contract are unshadowed.
     pub fn library_tasks(&self) -> bool {
         self.library_tasks
+    }
+
+    /// True only for the unshadowed bundled System.Threading token.
+    pub fn library_cancellation_token(&self) -> bool {
+        self.library_cancellation_token
     }
 
     pub(super) fn with_semantics(enabled: bool) -> Self {

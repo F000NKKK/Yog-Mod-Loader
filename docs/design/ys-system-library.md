@@ -238,7 +238,29 @@ durations, the TimeSpan overload and observable delay handles remain
 unsupported in this native lowering. On shutdown a suspended frame is
 cancelled, not left waiting on a timer.
 
+### Cancellation context in native state machines
 
+In runtime-linked scalar async methods, an ordinary owned
+`System.Threading.CancellationToken` parameter and explicit
+`token.ThrowIfCancellationRequested()` statements are checked against the
+bundled declaration. Cancellation points before or after an await are
+preserved, and an awaited upstream task is not implicitly cancelled.
+A body containing checks but no suspension returns the successful or
+cancelled task directly, with no pinned frame or worker scheduling. A
+suspending body uses the same typed frame and plan as other Task inputs.
+
+The native host's `CancellationTokenSource` supports linked parents and a
+non-cancellable default token. Linked sources retain the existing completion
+signals (deduplicated at construction) instead of launching forwarding
+tasks. Each observer unregisters its own wakers on drop. A fused
+`CancellationToken::race` provides cancellation-first selection at suspension
+points, with a direct path for None; it does not roll back side effects.
+Native source drop cancels its lifetime. The JVM currently represents an
+explicit cancellation panic as a task failure; native exposes
+`TaskError::Cancelled`. The control flow is tested on both backends, but
+terminal status taxonomy is not yet unified. Native source construction in
+YS, deadlines, callback registration, and general channel/select lowering
+are not part of this subset.
 
 ## On the JVM
 

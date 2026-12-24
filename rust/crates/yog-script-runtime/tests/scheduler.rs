@@ -297,3 +297,28 @@ fn eager_start_without_a_scheduler_only_allows_completed_frames() {
     let rejected = yog_script_runtime::Task::<i32>::start(std::future::pending());
     assert!(rejected.is_faulted());
 }
+
+#[test]
+fn linked_context_cancels_many_waiters_without_a_parent_worker() {
+    let scheduler = scheduler(2);
+    let parent = CancellationSource::new();
+    let other = CancellationSource::new();
+    let linked = CancellationSource::linked(&[parent.token(), other.token()]);
+    let tasks: Vec<_> = (0..256)
+        .map(|_| {
+            scheduler
+                .spawn_with_cancellation(linked.token(), pending::<i32>())
+                .task()
+        })
+        .collect();
+    assert!(tasks.iter().all(|task| !task.is_completed()));
+    parent.cancel();
+    for task in tasks {
+        assert_eq!(wait(task.observe()), Err(TaskError::Cancelled));
+    }
+    assert!(!other.is_cancelled());
+    assert_eq!(
+        *wait(scheduler.spawn(async { 7 }).task().observe()).unwrap(),
+        7
+    );
+}

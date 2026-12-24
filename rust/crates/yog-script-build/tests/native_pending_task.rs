@@ -222,3 +222,72 @@ fn timed_source_matches_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const CANCELLABLE: &str = include_str!("fixtures/native_async/CancellableWork.ys");
+
+#[test]
+fn explicit_cancellation_checks_use_the_runtime_token() {
+    let source = NativeSource {
+        name: "CancellableWork.ys",
+        text: CANCELLABLE,
+    };
+    assert!(lower_project(&[source]).is_err());
+    let code = lower_project_with_runtime(&[source]).unwrap().code;
+    assert!(code.contains("DriverPlan::Compute"));
+    assert_eq!(
+        code.matches(".throw_if_cancellation_requested()?;").count(),
+        3
+    );
+    assert!(!code.contains("CancellationSource::new"));
+    assert_eq!(code.matches("Task::start(async move").count(), 1);
+    let shadowed = r#"using System.Threading.Tasks;
+        public readonly sealed class CancellationToken {
+            public readonly void ThrowIfCancellationRequested() {}
+            public static async Task<i32> Check(CancellationToken token) {
+                token.ThrowIfCancellationRequested(); return 1;
+            }
+        }"#;
+    assert!(
+        lower_project_with_runtime(&[NativeSource {
+            name: "Work.ys",
+            text: shadowed
+        }])
+        .is_err()
+    );
+    run_native(
+        "CancellableWork.ys",
+        CANCELLABLE,
+        include_str!("fixtures/native_async/cancellation_driver.rs.txt"),
+    );
+}
+
+#[test]
+fn explicit_cancellation_checks_match_jvm_control_flow() {
+    let Some(result) = support::run(
+        &[("CancellableWork.ys", CANCELLABLE)],
+        r#"((java.util.function.Supplier<String>) () -> {
+            var source = new dev.yog.script.threading.CancellationTokenSource();
+            var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+            var task = t.CancellableWorkScript.CancellableWork.Check(gate.Task(), source.Token());
+            if (task.IsCompleted()) return "completed early";
+            source.Cancel();
+            if (task.IsCompleted() || gate.Task().IsCompleted()) return "implicit cancellation";
+            gate.SetResult(42);
+            for (int attempt = 0; attempt < 2; attempt++) {
+                try { task.Result(); return "not cancelled"; }
+                catch (RuntimeException ex) {
+                    if (!String.valueOf(task.failureOf()).contains("cancelled")) return "wrong error";
+                }
+            }
+            var none = dev.yog.script.threading.CancellationToken.None();
+            if (t.CancellableWorkScript.CancellableWork.CheckReady(20, none).Result() != 21) return "default";
+            var linked = dev.yog.script.threading.CancellationTokenSource.Linked(none, source.Token());
+            var rejected = t.CancellableWorkScript.CancellableWork.CheckReady(20, linked.Token());
+            if (!rejected.IsCompleted() || rejected.IsCompletedSuccessfully()) return "late linked cancellation";
+            return "PASS";
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

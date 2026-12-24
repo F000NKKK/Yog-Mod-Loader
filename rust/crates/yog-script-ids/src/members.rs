@@ -124,6 +124,8 @@ pub const MAKE_UNARY: &str = "MakeUnary";
 pub const FROM_RESULT: &str = "FromResult";
 pub const YIELD_MEMBER: &str = "Yield";
 pub const DELAY: &str = "Delay";
+/// Checks cooperative cancellation at an explicit program point.
+pub const THROW_IF_CANCELLATION_REQUESTED: &str = "ThrowIfCancellationRequested";
 /// `Yog.GameTime`'s next tick (a delay of one).
 pub const NEXT_TICK: &str = "NextTick";
 pub const WHEN_ALL: &str = "WhenAll";

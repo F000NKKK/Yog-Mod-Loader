@@ -101,13 +101,7 @@ impl Scheduler {
         T: Send + Sync + 'static,
         F: Future<Output = T> + Send + 'static,
     {
-        self.spawn_fallible(async move {
-            tokio::select! {
-                biased;
-                _ = token.cancelled() => Err(TaskError::Cancelled),
-                value = future => Ok(value),
-            }
-        })
+        self.spawn_fallible(async move { token.race(async move { Ok(future.await) }).await })
     }
 
     /// Cancel pending work and wait for worker shutdown up to the supplied

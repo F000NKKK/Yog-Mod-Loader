@@ -111,7 +111,8 @@ fn native_error(name: &str, detail: impl std::fmt::Display) -> Vec<Diagnostic> {
 fn is_native_import(decl: &Decl) -> bool {
     matches!(&decl.kind, DeclKind::Using { path, global: false, statics: false }
         if path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::LINQ)
-            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING_TASKS))
+            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING_TASKS)
+            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING))
 }
 
 fn single_native_type(checked: &Checked) -> Option<&Decl> {

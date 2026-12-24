@@ -9,7 +9,7 @@ mod scheduler;
 mod shared;
 mod task;
 
-pub use cancellation::{CancellationSource, CancellationToken};
+pub use cancellation::{CancellationSource, CancellationToken, CancellationTokenSource};
 pub use completion::TaskCompletionSource;
 pub use error::{TaskError, TaskStatus};
 pub use plan::{DriverPlan, SchedulerPlan};

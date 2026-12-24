@@ -1,0 +1,16 @@
+using System.Threading;
+using System.Threading.Tasks;
+
+public sealed class CancellableWork {
+    public static async Task<i32> Check(Task<i32> input, CancellationToken token) {
+        token.ThrowIfCancellationRequested();
+        let value = await input;
+        token.ThrowIfCancellationRequested();
+        return value + 1;
+    }
+
+    public static async Task<i32> CheckReady(i32 value, CancellationToken token) {
+        token.ThrowIfCancellationRequested();
+        return value + 1;
+    }
+}

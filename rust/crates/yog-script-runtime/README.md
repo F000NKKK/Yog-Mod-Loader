@@ -14,7 +14,8 @@ without cancelling the producer or other observers.
 Tokio's work-stealing executor. A constant `SchedulerPlan` selects worker count
 and a compute-only, timer, I/O or full event-driver configuration; drivers
 not required by the plan are not enabled. The experimental runtime-linked generator emits a compute-only plan for
-scalar Task input continuations; the host supplies worker count. A scheduled frame receives one
+scalar Task input continuations and a timer plan for supported literal delays;
+the host supplies worker count. A scheduled frame receives one
 executor task, not one thread or a second supervisor task. Its failure or
 cancellation is published to every observer. For unwinding builds, panics are
 caught at the poll boundary; aborting builds cannot catch panics. Cancellation
@@ -31,9 +32,26 @@ creation; there is no hidden thread-per-call runtime. A pending frame
 without a scheduler faults rather than blocking. General generated async
 methods remain future work; ordinary ready-only native lowering still elides
 the runtime.
-The compiler will generate the typed state machine and execution route; I/O,
+The compiler generates the typed state machine and execution route; I/O,
 wakeup order and thread assignment are decided dynamically, so scheduling cannot
-be a fixed compile-time timeline. A `CancellationSource` broadcasts cancellation to independently cloned tokens;
-`spawn_with_cancellation` races that signal against the compiled frame without
-blocking. Parented contexts/deadlines, language channels and general select
-are subsequent layers.
+be a fixed compile-time timeline.
+
+`CancellationTokenSource` (the standard-library name of `CancellationSource`)
+broadcasts cancellation to independently cloned tokens. `CancellationToken::none()`
+or Default never cancels and needs no completion allocation. Linked sources
+observe any parent and their own signal, flattening duplicate ancestry once
+without a forwarding task per parent. Cancellation does not propagate back
+to a parent. Dropping the native source cancels its lifetime; dropping one
+waiter unregisters only that waiter's observations.
+
+`CancellationToken::race` and `spawn_with_cancellation` race cancellation against
+a frame without blocking, with cancellation winning a simultaneous ready
+poll. The None path directly awaits the operation. Native runtime-linked
+generation supports the bundled `CancellationToken` parameter and explicit
+`ThrowIfCancellationRequested()` statements before/after scalar awaits; no
+implicit cancellation of an upstream task is added. A checked body without
+suspension directly constructs a completed or cancelled task, without a
+pinned future. JVM cancellation currently reports a panic through the task's
+fault path; native reports a distinct cancelled outcome. Native deadlines,
+callback registration, language channels, general select and full token
+source lowering remain subsequent layers.

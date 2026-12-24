@@ -287,6 +287,17 @@ fn check_with_editor<'d>(
                 .map(String::as_str)
                 .eq(yog_script_ids::system::THREADING_TASKS)
         });
+    let library_cancellation_token = own
+        .get(yog_script_ids::system::CANCELLATION_TOKEN, 0)
+        .is_some_and(|ty| ty.library)
+        && own
+            .namespaces
+            .get(yog_script_ids::system::CANCELLATION_TOKEN)
+            .is_some_and(|ns| {
+                ns.iter()
+                    .map(String::as_str)
+                    .eq(yog_script_ids::system::THREADING)
+            });
     let mut c = Checker {
         report,
         lookup: index.map(ClassIndex::lookup),
@@ -311,6 +322,7 @@ fn check_with_editor<'d>(
             let mut types = Types::with_semantics(written_types.is_some());
             types.collections = collections;
             types.library_tasks = library_tasks;
+            types.library_cancellation_token = library_cancellation_token;
             types
         },
         written_types,

@@ -1,0 +1,35 @@
+fn main() {
+    use yog_script_runtime::{CancellationToken, CancellationTokenSource};
+
+    let plan: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+    assert_eq!(plan.drivers, DriverPlan::Compute);
+    let scheduler = Scheduler::from_plan(plan).unwrap();
+    let source = CancellationTokenSource::new();
+    let gate = TaskCompletionSource::new();
+    let task = scheduler.with_context(|| YsCancellableWork::ys_Check(gate.task(), source.token()));
+    assert!(!task.is_completed());
+    source.cancel();
+    // A check is explicit, not implicit cancellation of the upstream task.
+    assert!(!gate.task().is_completed());
+    assert!(!task.is_completed());
+    gate.try_set_result(42);
+    assert_eq!(wait(task.observe()), Err(TaskError::Cancelled));
+    assert_eq!(wait(task.observe()), Err(TaskError::Cancelled));
+
+    let unused = TaskCompletionSource::new();
+    let rejected = YsCancellableWork::ys_Check(unused.task(), source.token());
+    assert_eq!(rejected.result().unwrap(), Err(TaskError::Cancelled));
+    assert!(!unused.task().is_completed());
+
+    let none = CancellationToken::none();
+    let ready = YsCancellableWork::ys_CheckReady(20, none.clone());
+    assert_eq!(*ready.result().unwrap().unwrap(), 21);
+    let completed = YsCancellableWork::ys_Check(gate.task(), none);
+    assert_eq!(*completed.result().unwrap().unwrap(), 43);
+    let parent = CancellationTokenSource::new();
+    let linked = CancellationTokenSource::linked(&[parent.token()]);
+    parent.cancel();
+    let cancelled = YsCancellableWork::ys_CheckReady(20, linked.token());
+    assert_eq!(cancelled.result().unwrap(), Err(TaskError::Cancelled));
+    scheduler.shutdown(Duration::from_secs(1));
+}

@@ -12,6 +12,7 @@ use yog_script_analyze::{
 };
 use yog_script_ids::{members::FROM_RESULT, system::TASK};
 
+mod cancellation;
 mod delay;
 
 use super::{Result, emit, numeric_type};
@@ -68,6 +69,8 @@ pub(super) fn render(
         locals: BTreeSet::new(),
         tasks: BTreeSet::new(),
         pending_inputs: BTreeSet::new(),
+        cancellation_inputs: BTreeSet::new(),
+        checks_cancellation: false,
         uses_ready: Cell::new(false),
         runtime_linked: allow_pending,
         timers: false,
@@ -86,7 +89,7 @@ pub(super) fn render(
         .ok_or("native ready task requires a body")?;
     let code = body.method_body(method_body, &scalar)?;
     let name = emit::ident("ys", &method.name.text)?;
-    let pending = body.is_pending();
+    let pending = body.requires_frame();
     if pending && scope.instance_receiver {
         return Err("native pending task requires a static method until owned receiver frames are supported".into());
     }
@@ -94,7 +97,16 @@ pub(super) fn render(
         ready: (!pending && !allow_pending) || body.uses_ready.get(),
         timers: body.timers,
     };
-    if !pending {
+    if !pending && body.checks_cancellation {
+        // The entire checked body is synchronous. Preserve eager failure
+        // without allocating a pinned future or entering a worker runtime.
+        Ok((
+            format!(
+                "{visibility}fn {name}({params}) -> ::yog_script_runtime::Task<{scalar}> {{\nmatch (|| -> Result<{scalar}, ::yog_script_runtime::TaskError> {{\n{code}}})() {{\nOk(value) => ::yog_script_runtime::Task::from_result(value),\nErr(error) => ::yog_script_runtime::Task::from_error(error),\n}}\n}}\n"
+            ),
+            requirements,
+        ))
+    } else if !pending {
         let result = if allow_pending {
             "::yog_script_runtime::Task"
         } else {
@@ -190,14 +202,20 @@ struct ReadyBody<'a> {
     locals: BTreeSet<String>,
     tasks: BTreeSet<String>,
     pending_inputs: BTreeSet<String>,
+    cancellation_inputs: BTreeSet<String>,
+    checks_cancellation: bool,
     uses_ready: Cell<bool>,
     runtime_linked: bool,
     timers: bool,
 }
 
 impl ReadyBody<'_> {
-    fn is_pending(&self) -> bool {
+    fn requires_frame(&self) -> bool {
         self.timers || !self.pending_inputs.is_empty()
+    }
+
+    fn returns_outcome(&self) -> bool {
+        self.checks_cancellation || self.requires_frame()
     }
 
     fn statement(&mut self, statement: &Stmt, code: &mut String) -> Result<()> {
@@ -216,6 +234,9 @@ impl ReadyBody<'_> {
                 code,
                 "::yog_script_runtime::Task::<()>::await_delay(::std::time::Duration::from_nanos({nanos})).await?;"
             );
+            return Ok(());
+        }
+        if self.cancellation_statement(statement, code)? {
             return Ok(());
         }
         self.local(statement, code)
@@ -241,6 +262,16 @@ impl ReadyBody<'_> {
                     self.pending_inputs.insert(p.name.text.clone());
                     return Ok(format!(
                         "{}: ::yog_script_runtime::Task<{scalar}>",
+                        emit::ident("v", &p.name.text)?
+                    ));
+                }
+                if cancellation::is_token_type(&p.ty) {
+                    if !self.runtime_linked || !self.types.library_cancellation_token() {
+                        return Err("native CancellationToken requires the bundled token and runtime-linked generation (--runtime)".into());
+                    }
+                    self.cancellation_inputs.insert(p.name.text.clone());
+                    return Ok(format!(
+                        "{}: ::yog_script_runtime::CancellationToken",
                         emit::ident("v", &p.name.text)?
                     ));
                 }
@@ -277,7 +308,7 @@ impl ReadyBody<'_> {
             return Err("native ready task return must keep the exact checked scalar type".into());
         }
         let value = self.scalar(value)?;
-        if !self.is_pending() {
+        if !self.returns_outcome() {
             let constructor = if self.runtime_linked {
                 "::yog_script_runtime::Task::from_result"
             } else {
@@ -303,6 +334,7 @@ impl ReadyBody<'_> {
         if self.locals.contains(&name.text)
             || self.tasks.contains(&name.text)
             || self.pending_inputs.contains(&name.text)
+            || self.cancellation_inputs.contains(&name.text)
         {
             return Err("native ready task locals must not shadow one another".into());
         }
