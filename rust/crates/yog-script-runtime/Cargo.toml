@@ -1,0 +1,14 @@
+[package]
+name = "yog-script-runtime"
+version = "0.1.0"
+description = "Native execution primitives for compiled Yog Script state machines."
+readme = "README.md"
+repository = { workspace = true }
+edition = { workspace = true }
+rust-version = { workspace = true }
+authors = { workspace = true }
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+yog-sync = { workspace = true }
+tokio = { version = "1.55.0", default-features = false, features = ["rt-multi-thread", "time", "net", "sync", "macros"] }

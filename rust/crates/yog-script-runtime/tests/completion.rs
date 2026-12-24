@@ -1,0 +1,139 @@
+use std::{
+    future::{Future, IntoFuture},
+    pin::{Pin, pin},
+    sync::atomic::{AtomicUsize, Ordering},
+    task::{Context, Poll, Wake, Waker},
+    thread,
+};
+
+use yog_script_runtime::{CancellationSource, Task, TaskCompletionSource, TaskError, TaskStatus};
+use yog_sync::Arc;
+
+#[derive(Default)]
+struct WakeCount(AtomicUsize);
+
+impl Wake for WakeCount {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+fn poll<F: Future>(future: Pin<&mut F>, wake: &Arc<WakeCount>) -> Poll<F::Output> {
+    let waker = Waker::from(Arc::clone(wake));
+    future.poll(&mut Context::from_waker(&waker))
+}
+
+#[test]
+fn ready_and_pending_outcomes_are_repeatably_shared_without_cloning_values() {
+    struct Payload(usize);
+    let source = TaskCompletionSource::new();
+    let task = source.task();
+    assert_eq!(task.status(), TaskStatus::Pending);
+    assert!(task.result().is_none());
+    let wake = Arc::new(WakeCount::default());
+    let mut first = pin!(task.observe());
+    let mut second = pin!(task.clone().into_future());
+    assert!(poll(first.as_mut(), &wake).is_pending());
+    assert!(poll(second.as_mut(), &wake).is_pending());
+    assert!(source.try_set_result(Payload(42)));
+    assert!(!source.try_set_error(TaskError::fault("too late")));
+    assert_eq!(wake.0.load(Ordering::SeqCst), 2);
+    let Poll::Ready(Ok(first)) = poll(first.as_mut(), &wake) else {
+        panic!("first waiter")
+    };
+    let Poll::Ready(Ok(second)) = poll(second.as_mut(), &wake) else {
+        panic!("second waiter")
+    };
+    assert!(Arc::ptr_eq(&first, &second));
+    assert!(Arc::ptr_eq(&first, &task.result().unwrap().unwrap()));
+    assert_eq!(first.0, 42);
+    assert!(task.is_completed_successfully());
+
+    let ready = Task::from_result(Payload(7));
+    let one = ready.result().unwrap().unwrap();
+    let two = ready.result().unwrap().unwrap();
+    assert!(Arc::ptr_eq(&one, &two));
+    assert_eq!(one.0, 7);
+}
+
+#[test]
+fn dropped_observer_unregisters_without_cancelling_other_waiters() {
+    let source = TaskCompletionSource::new();
+    let task = source.task();
+    let abandoned = Arc::new(WakeCount::default());
+    let live = Arc::new(WakeCount::default());
+    let mut first = Box::pin(task.observe());
+    let mut second = pin!(task.observe());
+    assert!(poll(first.as_mut(), &abandoned).is_pending());
+    assert!(poll(second.as_mut(), &live).is_pending());
+    drop(first);
+    assert!(!task.is_completed());
+    assert!(source.try_set_result(9));
+    assert_eq!(abandoned.0.load(Ordering::SeqCst), 0);
+    assert_eq!(live.0.load(Ordering::SeqCst), 1);
+    assert_eq!(poll(second.as_mut(), &live), Poll::Ready(Ok(Arc::new(9))));
+}
+
+#[test]
+fn completion_source_races_settle_exactly_once_and_abandonment_wakes() {
+    let source = Arc::new(TaskCompletionSource::new());
+    let task = source.task();
+    let wins = Arc::new(AtomicUsize::new(0));
+    thread::scope(|threads| {
+        for value in 0..16 {
+            let source = Arc::clone(&source);
+            let wins = Arc::clone(&wins);
+            threads.spawn(move || {
+                if source.try_set_result(value) {
+                    wins.fetch_add(1, Ordering::SeqCst);
+                }
+            });
+        }
+    });
+    assert_eq!(wins.load(Ordering::SeqCst), 1);
+    assert!(*task.result().unwrap().unwrap() < 16);
+    let lost = TaskCompletionSource::<i32>::new();
+    let task = lost.task();
+    let wake = Arc::new(WakeCount::default());
+    let mut observer = pin!(task.observe());
+    assert!(poll(observer.as_mut(), &wake).is_pending());
+    drop(lost);
+    assert_eq!(wake.0.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        poll(observer.as_mut(), &wake),
+        Poll::Ready(Err(TaskError::Abandoned))
+    );
+    assert!(task.is_faulted());
+}
+
+#[test]
+fn cancellation_context_broadcasts_and_dropped_source_cancels() {
+    let source = CancellationSource::new();
+    let a = source.token();
+    let b = a.clone();
+    let wake = Arc::new(WakeCount::default());
+    let mut first = pin!(a.cancelled());
+    let mut second = pin!(b.cancelled());
+    assert!(poll(first.as_mut(), &wake).is_pending());
+    assert!(poll(second.as_mut(), &wake).is_pending());
+    drop(source);
+    assert!(a.is_cancelled() && b.is_cancelled());
+    assert_eq!(wake.0.load(Ordering::SeqCst), 2);
+    assert!(poll(first.as_mut(), &wake).is_ready());
+    assert!(poll(second.as_mut(), &wake).is_ready());
+}
+
+#[test]
+fn replacing_a_waker_does_not_notify_the_obsolete_executor() {
+    let source = TaskCompletionSource::new();
+    let task = source.task();
+    let old = Arc::new(WakeCount::default());
+    let new = Arc::new(WakeCount::default());
+    let mut observer = pin!(task.observe());
+    assert!(poll(observer.as_mut(), &old).is_pending());
+    assert!(poll(observer.as_mut(), &new).is_pending());
+    assert!(source.try_set_result(5));
+    assert_eq!(old.0.load(Ordering::SeqCst), 0);
+    assert_eq!(new.0.load(Ordering::SeqCst), 1);
+    assert_eq!(poll(observer.as_mut(), &new), Poll::Ready(Ok(Arc::new(5))));
+}

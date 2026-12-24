@@ -65,6 +65,7 @@ members = [
     "crates/yog-script",
     "crates/yog-script-build",
     "crates/yog-script-run",
+    "crates/yog-script-runtime",
     "crates/yog-script-java",
     "crates/yog-cli",
     "crates/yog-script-toolchain",

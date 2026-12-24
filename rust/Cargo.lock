@@ -2974,6 +2974,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "yog-script-runtime"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+ "yog-sync",
+]
+
+[[package]]
 name = "yog-script-toolchain"
 version = "0.63.0"
 dependencies = [

@@ -1,0 +1,148 @@
+//! Repeatable task observations, without cloning a user-owned result.
+
+use std::{
+    future::{Future, IntoFuture},
+    pin::Pin,
+    task::{Context, Poll},
+};
+
+use crate::{TaskError, TaskStatus, shared::Shared};
+use yog_sync::Arc;
+
+/// Results are shared handles, not deep copies of the user's objects.
+pub type TaskOutcome<T> = Result<Arc<T>, TaskError>;
+
+enum Storage<T> {
+    Ready(TaskOutcome<T>),
+    Pending(Arc<Shared<T>>),
+}
+
+impl<T> Clone for Storage<T> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Ready(value) => Self::Ready(value.clone()),
+            Self::Pending(shared) => Self::Pending(Arc::clone(shared)),
+        }
+    }
+}
+
+/// A clonable handle to an eager operation. Awaiting a handle observes its
+/// outcome; it does not start, restart, or cancel the operation.
+pub struct Task<T> {
+    storage: Storage<T>,
+}
+
+impl<T> Clone for Task<T> {
+    fn clone(&self) -> Self {
+        Self {
+            storage: self.storage.clone(),
+        }
+    }
+}
+
+impl<T> Task<T> {
+    pub(crate) fn pending(shared: Arc<Shared<T>>) -> Self {
+        Self {
+            storage: Storage::Pending(shared),
+        }
+    }
+
+    /// A task already successfully completed. No pending state or wait queue.
+    #[must_use]
+    pub fn from_result(value: T) -> Self {
+        Self {
+            storage: Storage::Ready(Ok(Arc::new(value))),
+        }
+    }
+
+    /// A task already terminated with a failure or cancellation.
+    #[must_use]
+    pub fn from_error(error: TaskError) -> Self {
+        Self {
+            storage: Storage::Ready(Err(error)),
+        }
+    }
+
+    /// Check completion without parking the current thread.
+    #[must_use]
+    pub fn status(&self) -> TaskStatus {
+        match &self.storage {
+            Storage::Ready(result) => TaskStatus::outcome(result),
+            Storage::Pending(shared) => shared.status(),
+        }
+    }
+
+    #[must_use]
+    pub fn is_completed(&self) -> bool {
+        self.status() != TaskStatus::Pending
+    }
+
+    #[must_use]
+    pub fn is_completed_successfully(&self) -> bool {
+        self.status() == TaskStatus::Succeeded
+    }
+
+    #[must_use]
+    pub fn is_faulted(&self) -> bool {
+        self.status() == TaskStatus::Faulted
+    }
+
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.status() == TaskStatus::Cancelled
+    }
+
+    /// The current completed outcome, if any. This never blocks.
+    #[must_use]
+    pub fn result(&self) -> Option<TaskOutcome<T>> {
+        match &self.storage {
+            Storage::Ready(result) => Some(result.clone()),
+            Storage::Pending(shared) => shared.result(),
+        }
+    }
+
+    /// Every call creates an independently cancellable observer of this task.
+    #[must_use]
+    pub fn observe(&self) -> TaskFuture<T> {
+        self.clone().into_future()
+    }
+}
+
+impl<T> IntoFuture for Task<T> {
+    type Output = TaskOutcome<T>;
+    type IntoFuture = TaskFuture<T>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        TaskFuture {
+            storage: self.storage,
+            registration: None,
+        }
+    }
+}
+
+/// Waiting does not own the producer. Dropping this future merely removes its
+/// waker registration, leaving the task and other observers unaffected.
+pub struct TaskFuture<T> {
+    storage: Storage<T>,
+    registration: Option<usize>,
+}
+
+impl<T> Future for TaskFuture<T> {
+    type Output = TaskOutcome<T>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let observer = self.get_mut();
+        match &observer.storage {
+            Storage::Ready(outcome) => Poll::Ready(outcome.clone()),
+            Storage::Pending(shared) => shared.poll(&mut observer.registration, cx),
+        }
+    }
+}
+
+impl<T> Drop for TaskFuture<T> {
+    fn drop(&mut self) {
+        if let Storage::Pending(shared) = &self.storage {
+            shared.unregister(&mut self.registration);
+        }
+    }
+}

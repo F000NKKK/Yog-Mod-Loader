@@ -1,0 +1,244 @@
+use std::{
+    collections::HashSet,
+    future::{Future, pending},
+    num::NonZeroUsize,
+    pin::{Pin, pin},
+    sync::atomic::{AtomicUsize, Ordering},
+    task::{Context, Poll, Wake, Waker},
+    thread,
+    time::{Duration, Instant},
+};
+
+use yog_script_runtime::{
+    CancellationSource, DriverPlan, Scheduler, SchedulerPlan, TaskCompletionSource, TaskError,
+    TaskFuture, TaskStatus,
+};
+use yog_sync::{Arc, Mutex};
+
+struct ThreadWake(thread::Thread);
+impl Wake for ThreadWake {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+fn wait<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future);
+    let waker = Waker::from(Arc::new(ThreadWake(thread::current())));
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        match future.as_mut().poll(&mut Context::from_waker(&waker)) {
+            Poll::Ready(value) => return value,
+            Poll::Pending => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                assert!(
+                    !remaining.is_zero(),
+                    "scheduler failed to wake the observer"
+                );
+                thread::park_timeout(remaining);
+            }
+        }
+    }
+}
+
+fn scheduler(workers: usize) -> Scheduler {
+    Scheduler::new(NonZeroUsize::new(workers).unwrap()).unwrap()
+}
+
+#[test]
+fn many_eager_suspended_tasks_share_only_the_configured_worker_pool() {
+    let scheduler = scheduler(2);
+    let gate = TaskCompletionSource::new();
+    let worker_ids = Arc::new(Mutex::new(HashSet::new()));
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let tasks: Vec<_> = (0..256)
+        .map(|value| {
+            let gate = gate.task();
+            let worker_ids = Arc::clone(&worker_ids);
+            let started_tx = started_tx.clone();
+            scheduler
+                .spawn(async move {
+                    worker_ids.lock().insert(thread::current().id());
+                    started_tx.send(()).unwrap();
+                    gate.observe().await.unwrap();
+                    worker_ids.lock().insert(thread::current().id());
+                    value
+                })
+                .task()
+        })
+        .collect();
+    // Every task starts before being awaited. All are suspended on one gate.
+    for _ in 0..tasks.len() {
+        started_rx.recv_timeout(Duration::from_secs(8)).unwrap();
+    }
+    assert!(tasks.iter().all(|task| !task.is_completed()));
+    gate.try_set_result(());
+    for (index, task) in tasks.iter().enumerate() {
+        assert_eq!(*wait(task.observe()).unwrap(), index);
+    }
+    assert!(!worker_ids.lock().is_empty());
+    assert!(worker_ids.lock().len() <= 2);
+}
+
+/// A stackless typed continuation like a compiler emits: a field holding
+/// the first await's future, a discriminant, and a captured scalar.
+struct Frame {
+    step: Step,
+    observed: TaskFuture<u64>,
+    captured: u64,
+    resumes: Arc<AtomicUsize>,
+}
+
+enum Step {
+    Await,
+    Finished,
+}
+
+impl Future for Frame {
+    type Output = u64;
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<u64> {
+        match self.step {
+            Step::Await => match Pin::new(&mut self.observed).poll(cx) {
+                Poll::Pending => Poll::Pending,
+                Poll::Ready(Ok(value)) => {
+                    self.step = Step::Finished;
+                    self.resumes.fetch_add(1, Ordering::SeqCst);
+                    Poll::Ready(self.captured + *value)
+                }
+                Poll::Ready(Err(error)) => panic!("{error}"),
+            },
+            Step::Finished => panic!("a completed frame must not be resumed"),
+        }
+    }
+}
+
+#[test]
+fn typed_frame_resumes_once_and_its_result_can_be_awaited_repeatedly() {
+    let scheduler = scheduler(2);
+    let gate = TaskCompletionSource::new();
+    let resumes = Arc::new(AtomicUsize::new(0));
+    let scheduled = scheduler.spawn(Frame {
+        step: Step::Await,
+        observed: gate.task().observe(),
+        captured: 41,
+        resumes: Arc::clone(&resumes),
+    });
+    let task = scheduled.task();
+    assert!(!task.is_completed());
+    gate.try_set_result(1);
+    let first = wait(task.observe()).unwrap();
+    let second = wait(task.observe()).unwrap();
+    assert_eq!(*first, 42);
+    assert!(Arc::ptr_eq(&first, &second));
+    assert_eq!(resumes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn fault_cancellation_and_shutdown_settle_observers_and_keep_pool_alive() {
+    let scheduler = scheduler(2);
+    let failed = scheduler
+        .spawn(async {
+            if true {
+                panic!("frame fault");
+            }
+            1
+        })
+        .task();
+    assert_eq!(wait(failed.observe()), Err(TaskError::fault("frame fault")));
+    assert_eq!(failed.status(), TaskStatus::Faulted);
+    let returned_error = scheduler
+        .spawn_fallible(async { Err::<i32, _>(TaskError::fault("explicit failure")) })
+        .task();
+    assert_eq!(
+        wait(returned_error.observe()),
+        Err(TaskError::fault("explicit failure"))
+    );
+    assert_eq!(
+        *wait(scheduler.spawn(async { 7 }).task().observe()).unwrap(),
+        7
+    );
+
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let cancelled = scheduler.spawn(async move {
+        started_tx.send(()).unwrap();
+        pending::<i32>().await
+    });
+    started_rx.recv_timeout(Duration::from_secs(8)).unwrap();
+    let task = cancelled.task();
+    cancelled.cancel();
+    assert_eq!(wait(task.observe()), Err(TaskError::Cancelled));
+    assert!(task.is_cancelled());
+
+    let pending = scheduler.spawn(pending::<i32>()).task();
+    scheduler.shutdown(Duration::from_secs(2));
+    assert_eq!(wait(pending.observe()), Err(TaskError::Cancelled));
+}
+
+#[test]
+fn cooperative_context_cancels_before_first_poll_or_while_suspended() {
+    let scheduler = scheduler(2);
+    let context = CancellationSource::new();
+    let observed = Arc::new(AtomicUsize::new(0));
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let task = scheduler
+        .spawn_with_cancellation(context.token(), async move {
+            started_tx.send(()).unwrap();
+            pending::<i32>().await
+        })
+        .task();
+    started_rx.recv_timeout(Duration::from_secs(8)).unwrap();
+    context.cancel();
+    assert_eq!(wait(task.observe()), Err(TaskError::Cancelled));
+    let never = scheduler
+        .spawn_with_cancellation(context.token(), {
+            let observed = Arc::clone(&observed);
+            async move {
+                observed.fetch_add(1, Ordering::SeqCst);
+                1
+            }
+        })
+        .task();
+    assert_eq!(wait(never.observe()), Err(TaskError::Cancelled));
+    assert_eq!(observed.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn timer_driver_resumes_without_busy_wait_and_terminal_result_wins_over_cancel() {
+    let scheduler = scheduler(2);
+    let scheduled = scheduler.spawn(async {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        37
+    });
+    let task = scheduled.task();
+    assert_eq!(*wait(task.observe()).unwrap(), 37);
+    scheduled.cancel();
+    assert_eq!(*wait(task.observe()).unwrap(), 37);
+    assert_eq!(task.status(), TaskStatus::Succeeded);
+}
+
+#[test]
+fn constant_scheduler_plan_selects_only_required_drivers() {
+    const WORKERS: NonZeroUsize = NonZeroUsize::new(2).unwrap();
+    const COMPUTE: SchedulerPlan = SchedulerPlan::new(WORKERS, DriverPlan::Compute);
+    const TIMER: SchedulerPlan = SchedulerPlan::new(WORKERS, DriverPlan::Timers);
+    let compute = Scheduler::from_plan(COMPUTE).unwrap();
+    assert_eq!(
+        *wait(compute.spawn(async { 3 }).task().observe()).unwrap(),
+        3
+    );
+    let missing = compute
+        .spawn(async {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            9
+        })
+        .task();
+    assert!(matches!(wait(missing.observe()), Err(TaskError::Fault(_))));
+    let timer = Scheduler::from_plan(TIMER).unwrap();
+    let elapsed = timer
+        .spawn(async {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            7
+        })
+        .task();
+    assert_eq!(*wait(elapsed.observe()).unwrap(), 7);
+}
