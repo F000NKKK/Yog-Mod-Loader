@@ -48,7 +48,7 @@ public final class ThreadPool {
     }
 
     /** A cancellable timer on the same worker pool, not another executor. */
-    static ScheduledFuture<?> schedule(long nanos, Runnable then) {
+    public static ScheduledFuture<?> schedule(long nanos, Runnable then) {
         return POOL.schedule(then, nanos, TimeUnit.NANOSECONDS);
     }
 }

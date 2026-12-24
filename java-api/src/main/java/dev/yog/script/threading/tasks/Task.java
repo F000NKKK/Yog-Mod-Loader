@@ -18,6 +18,7 @@ public class Task {
     private static final int RUNNING = 0;
     static final int DONE = 1;
     private static final int FAILED = 2;
+    private static final int CANCELLED = 3;
     private static final Task COMPLETED = done();
     private static final double NANOS_PER_SECOND = 1e9;
     /** How often a thread blocked on a task runs what's posted to it. */
@@ -40,6 +41,11 @@ public class Task {
         return state == FAILED;
     }
 
+    /** Cancelled is terminal, but is neither successful nor faulted. */
+    public boolean IsCanceled() {
+        return state == CANCELLED;
+    }
+
     public static Task CompletedTask() {
         return COMPLETED;
     }
@@ -51,6 +57,23 @@ public class Task {
 
     public static Task Delay(dev.yog.script.TimeSpan delay) {
         return Delay(delay.TotalSeconds());
+    }
+
+    /** A cancellation-aware real-time delay; the side's tick still drives expiry. */
+    public static Task Delay(double seconds, dev.yog.script.threading.CancellationToken token) {
+        double nanos = seconds * NANOS_PER_SECOND;
+        if (!Double.isFinite(nanos) || nanos < 0 || nanos >= (double) Long.MAX_VALUE) {
+            throw new IllegalArgumentException("invalid cancellable delay");
+        }
+        return CancellableDelay.start(Math.round(nanos), token);
+    }
+
+    public static Task Delay(dev.yog.script.TimeSpan delay, dev.yog.script.threading.CancellationToken token) {
+        long nanos = Math.multiplyExact(delay.Ticks, dev.yog.script.TimeSpan.NanosecondsPerTick);
+        if (nanos < 0) {
+            throw new IllegalArgumentException("invalid cancellable delay");
+        }
+        return CancellableDelay.start(nanos, token);
     }
 
     /** Done at the next turn of its side (on another thread: by the pool, at once). */
@@ -97,7 +120,7 @@ public class Task {
         }
         for (Task t : tasks) {
             t.onDoneUncaptured(() -> {
-                if (t.IsFaulted()) {
+                if (!t.IsCompletedSuccessfully()) {
                     all.fail(t.failureOf());
                 } else if (left.decrementAndGet() == 0) {
                     all.finish();
@@ -110,8 +133,9 @@ public class Task {
     /** {@code WhenAll<TResult>}: their results in an array of {@code item}s, in order. */
     public static <T> Task1<Object> WhenAll(Class<?> item, Task1<T>[] tasks) {
         Task1<Object> all = new Task1<>();
-        WhenAll((Task[]) tasks).onDoneUncaptured(() -> {
-            Throwable failed = firstFailure(tasks);
+        Task joined = WhenAll((Task[]) tasks);
+        joined.onDoneUncaptured(() -> {
+            Throwable failed = joined.failureOf();
             if (failed != null) {
                 all.fail(failed);
                 return;
@@ -125,16 +149,6 @@ public class Task {
         return all;
     }
 
-    /** The first of {@code tasks} to have failed's failure, if one has. */
-    private static Throwable firstFailure(Task[] tasks) {
-        for (Task t : tasks) {
-            if (t.IsFaulted()) {
-                return t.failureOf();
-            }
-        }
-        return null;
-    }
-
     /** {@code WhenAny<TResult>}: the first of {@code tasks} done. */
     public static <T> Task1<Task1<T>> WhenAny(Task1<T>[] tasks) {
         Task1<Task1<T>> any = new Task1<>();
@@ -144,7 +158,7 @@ public class Task {
         return any;
     }
 
-    /** Why it failed ({@code null} when it didn't). */
+    /** Why it faulted or was cancelled ({@code null} otherwise). */
     public Throwable failureOf() {
         return failure;
     }
@@ -296,7 +310,7 @@ public class Task {
 
     /** It failed with {@code why}; what waits for it goes on, to fail. */
     public void fail(Throwable why) {
-        settle(FAILED, why);
+        settle(failureState(why), why);
     }
 
     private void settle(int to, Throwable why) {
@@ -322,8 +336,30 @@ public class Task {
             woken = waiting;
             waiting = List.of();
         }
-        woken.forEach(Runnable::run);
+        notifyWaiters(woken);
         return true;
+    }
+
+    /** Every observer sees the winning outcome even if another throws. */
+    private static void notifyWaiters(List<Runnable> woken) {
+        Throwable first = null;
+        for (Runnable waiter : woken) {
+            try {
+                waiter.run();
+            } catch (RuntimeException | java.lang.Error failure) {
+                if (first == null) {
+                    first = failure;
+                } else if (first != failure) {
+                    first.addSuppressed(failure);
+                }
+            }
+        }
+        if (first instanceof RuntimeException failure) {
+            throw failure;
+        }
+        if (first instanceof java.lang.Error failure) {
+            throw failure;
+        }
     }
 
     /** It done, unless it's settled already: whether this settled it. */
@@ -333,7 +369,17 @@ public class Task {
 
     /** It failed with {@code why}, unless it's settled already: whether this settled it. */
     public boolean tryFail(Throwable why) {
-        return settle(FAILED, why, null);
+        return settle(failureState(why), why, null);
+    }
+
+    /** One terminal cancellation, with the same exception on every await. */
+    public boolean tryCancel() {
+        return tryFail(new java.util.concurrent.CancellationException("the operation was cancelled"));
+    }
+
+    private static int failureState(Throwable failure) {
+        java.util.Objects.requireNonNull(failure);
+        return failure instanceof java.util.concurrent.CancellationException ? CANCELLED : FAILED;
     }
 
     private static Task done() {

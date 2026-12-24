@@ -116,7 +116,7 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     private Task StartDrain() {
         let writing = RunDrain();
         writing.ContinueWith(done => {
-            if (done.IsFaulted) { DiscardPending(); }
+            if (!done.IsCompletedSuccessfully) { DiscardPending(); }
         });
         return writing;
     }

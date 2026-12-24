@@ -1,0 +1,31 @@
+((java.util.function.Supplier<String>) () -> {
+    if(!t.CancellationProbeScript.CancellationProbe.TaskStatus()) return "authored status contract";
+    var source=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var other=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var joined=dev.yog.script.threading.tasks.Task.WhenAll(int.class,new dev.yog.script.threading.tasks.Task1[]{source.Task(),other.Task()});
+    var all=dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[]{source.Task(),other.Task()});
+    var any=dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task1[]{source.Task(),other.Task()});
+    var view=source.Task().Task$ConfigureAwait(false);
+    var converted=dev.yog.script.Generics.arrayTask(source.Task(),int[].class);
+    if(!source.TrySetCanceled() || source.TrySetCanceled() || source.TrySetResult(1)) return "terminal winner changed";
+    if(other.Task().IsCompleted() || any.Result()!=source.Task() || !any.IsCompletedSuccessfully()) return "WhenAny or upstream changed";
+    for(var task:new dev.yog.script.threading.tasks.Task[]{source.Task(),all,joined,view,converted}) {
+        if(!task.IsCompleted() || !task.IsCanceled() || task.IsFaulted() || task.IsCompletedSuccessfully()) return "status lost by adapter";
+        try {task.Wait(); return "cancelled await succeeded";}
+        catch(java.util.concurrent.CancellationException expected) {}
+    }
+    var throwing=new dev.yog.script.threading.tasks.TaskCompletionSource();
+    var observed=new java.util.concurrent.atomic.AtomicInteger();
+    throwing.Task().onDoneUncaptured(()->{throw new IllegalStateException("observer failed");});
+    throwing.Task().onDoneUncaptured(observed::incrementAndGet);
+    try {throwing.SetCanceled(); return "observer failure ignored";}
+    catch(IllegalStateException expected) {}
+    if(!throwing.Task().IsCanceled() || observed.get()!=1) return "observer suppressed cancellation wake";
+    var independent=new dev.yog.script.threading.tasks.TaskCompletionSource();
+    independent.SetCanceled();
+    if(!independent.Task().IsCanceled() || independent.TrySetResult()) return "void cancelled completion";
+    var bad=new dev.yog.script.threading.tasks.TaskCompletionSource();
+    bad.SetException(new dev.yog.script.Error("fault"));
+    if(!bad.Task().IsFaulted() || bad.Task().IsCanceled()) return "fault classified as cancellation";
+    return "PASS";
+}).get()

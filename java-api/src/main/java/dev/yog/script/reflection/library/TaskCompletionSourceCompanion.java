@@ -16,5 +16,7 @@ public final class TaskCompletionSourceCompanion {
         d.Method("TrySetResult", 0, new String[] {  }, (o, a) -> ((dev.yog.script.threading.tasks.TaskCompletionSource) o).TrySetResult()).Returns(dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class));
         d.Method("SetException", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.threading.tasks.TaskCompletionSource) o).SetException((dev.yog.script.Error) a[0]); return null; }).Returns(dev.yog.script.Type.Of(Void.class)).Takes("error", dev.yog.script.Type.Of(dev.yog.script.Error.class), false);
         d.Method("TrySetException", 0, new String[] {  }, (o, a) -> ((dev.yog.script.threading.tasks.TaskCompletionSource) o).TrySetException((dev.yog.script.Error) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class)).Takes("error", dev.yog.script.Type.Of(dev.yog.script.Error.class), false);
+        d.Method("SetCanceled", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.threading.tasks.TaskCompletionSource) o).SetCanceled(); return null; }).Returns(dev.yog.script.Type.Of(Void.class));
+        d.Method("TrySetCanceled", 0, new String[] {  }, (o, a) -> ((dev.yog.script.threading.tasks.TaskCompletionSource) o).TrySetCanceled()).Returns(dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class));
     }
 }

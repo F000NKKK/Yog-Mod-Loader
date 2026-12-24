@@ -276,7 +276,7 @@ fn explicit_cancellation_checks_match_jvm_control_flow() {
             for (int attempt = 0; attempt < 2; attempt++) {
                 try { task.Result(); return "not cancelled"; }
                 catch (RuntimeException ex) {
-                    if (!String.valueOf(task.failureOf()).contains("cancelled")) return "wrong error";
+                    if (!task.IsCanceled() || task.IsFaulted() || !String.valueOf(task.failureOf()).contains("cancelled")) return "wrong error";
                 }
             }
             var none = dev.yog.script.threading.CancellationToken.None();
@@ -286,6 +286,53 @@ fn explicit_cancellation_checks_match_jvm_control_flow() {
             if (!rejected.IsCompleted() || rejected.IsCompletedSuccessfully()) return "late linked cancellation";
             return "PASS";
         }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+const CANCELLABLE_DELAY: &str = include_str!("fixtures/native_async/CancellableDelayWork.ys");
+
+#[test]
+fn cancellable_delay_fuses_into_the_timer_frame_and_uses_the_existing_token() {
+    let source = NativeSource {
+        name: "CancellableDelayWork.ys",
+        text: CANCELLABLE_DELAY,
+    };
+    assert!(lower_project(&[source]).is_err());
+    let code = lower_project_with_runtime(&[source]).unwrap().code;
+    assert!(code.contains("DriverPlan::Timers"));
+    assert_eq!(code.matches("await_cancellable_delay(").count(), 3);
+    assert!(!code.contains("CancellationSource::new"));
+    for method in [
+        "public static async Task<i32> Run(Seconds delay, CancellationToken token) { await Task.Delay(delay, token); return 1; }",
+        "public static async Task<i32> Run(CancellationToken token) { await Task.Delay(1s, CancellationToken.None); return 1; }",
+    ] {
+        let source = format!(
+            "using System.Threading; using System.Threading.Tasks; public sealed class Unsupported {{ {method} }}"
+        );
+        assert!(
+            lower_project_with_runtime(&[NativeSource {
+                name: "Unsupported.ys",
+                text: &source
+            }])
+            .is_err(),
+            "{source}"
+        );
+    }
+    run_native(
+        "CancellableDelayWork.ys",
+        CANCELLABLE_DELAY,
+        include_str!("fixtures/native_async/cancellable-delay-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn cancellable_delay_source_matches_real_jvm() {
+    let Some(result) = support::run(
+        &[("CancellableDelayWork.ys", CANCELLABLE_DELAY)],
+        include_str!("fixtures/native_async/cancellable-delay-driver.java.txt"),
     ) else {
         return;
     };

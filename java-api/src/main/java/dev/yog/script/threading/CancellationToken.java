@@ -2,14 +2,12 @@ package dev.yog.script.threading;
 
 import dev.yog.script.Action;
 import dev.yog.script.IDisposable;
-import dev.yog.script.YsPanic;
+import java.util.concurrent.CancellationException;
 
 /** Yog Script's {@code System.Threading.CancellationToken}: whether work should stop. */
 public final class CancellationToken {
     private static final CancellationToken NONE = new CancellationToken(null);
     static final IDisposable EMPTY_REGISTRATION = () -> {};
-    /** Where a cancelled token's panic says it was. */
-    private static final String CANCELLED_AT = "a cancellation token";
 
     private final CancellationTokenSource source;
 
@@ -35,7 +33,7 @@ public final class CancellationToken {
 
     public void ThrowIfCancellationRequested() {
         if (IsCancellationRequested()) {
-            throw new YsPanic("the operation was cancelled", CANCELLED_AT);
+            throw new CancellationException("the operation was cancelled");
         }
     }
 }

@@ -1,0 +1,54 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        var timeout=dev.yog.script.TimeSpan.FromSeconds(4);
+        var source=new dev.yog.script.threading.CancellationTokenSource();
+        var poolField=dev.yog.script.threading.ThreadPool.class.getDeclaredField("POOL");
+        poolField.setAccessible(true);
+        var pool=(java.util.concurrent.ScheduledThreadPoolExecutor)poolField.get(null);
+        int before=pool.getQueue().size();
+        var callbacks=source.getClass().getDeclaredField("callbacks");
+        callbacks.setAccessible(true);
+        var tasks=new java.util.ArrayList<dev.yog.script.threading.tasks.Task1<Integer>>();
+        for(int i=0;i<256;i++) tasks.add(t.CancellableDelayWorkScript.CancellableDelayWork.Long(source.Token()));
+        if(((java.util.Set<?>)callbacks.get(source)).size()!=256 || pool.getQueue().size()!=before+256) return "admission";
+        source.Cancel();
+        for(var task:tasks) {
+            if(!task.IsCanceled() || task.IsFaulted() || task.IsCompletedSuccessfully()) return "wrong cancellation status";
+            for(int i=0;i<2;i++) {
+                try { task.Result(); return "cancellation lost"; }
+                catch(java.util.concurrent.CancellationException expected) {}
+            }
+        }
+        if(callbacks.get(source)!=null || pool.getQueue().size()!=before) return "retained cancellation registration or timer";
+        var late=t.CancellableDelayWorkScript.CancellableDelayWork.Long(source.Token());
+        if(!late.IsCanceled() || pool.getQueue().size()!=before) return "pre-cancelled timer started";
+        var active=new dev.yog.script.threading.CancellationTokenSource();
+        var shortTask=t.CancellableDelayWorkScript.CancellableDelayWork.Short(active.Token());
+        if(shortTask.Result()!=7) return "expiry failed";
+        active.Cancel();
+        if(!shortTask.IsCompletedSuccessfully() || shortTask.Result()!=7) return "cancelled settled timer";
+        var none=dev.yog.script.threading.CancellationToken.None();
+        if(t.CancellableDelayWorkScript.CancellableDelayWork.Short(none).Result()!=7) return "none";
+        var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var next=new dev.yog.script.threading.CancellationTokenSource();
+        var waiting=t.CancellableDelayWorkScript.CancellableDelayWork.AfterInput(gate.Task(),next.Token());
+        next.Cancel();
+        if(waiting.IsCompleted() || gate.Task().IsCompleted()) return "implicit upstream cancellation";
+        gate.SetResult(9);
+        if(!waiting.IsCanceled()) return "cancellation after input";
+        var racers=java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            for(int i=0;i<128;i++) {
+                var raceSource=new dev.yog.script.threading.CancellationTokenSource();
+                var raced=dev.yog.script.threading.tasks.Task.Delay(dev.yog.script.TimeSpan.FromMilliseconds(1),raceSource.Token());
+                var cancelled=racers.submit(raceSource::Cancel);
+                try {if(!raced.Wait(timeout)) return "race timeout";}
+                catch(java.util.concurrent.CancellationException expected) {}
+                cancelled.get(3,java.util.concurrent.TimeUnit.SECONDS);
+                if(!raced.IsCompleted() || raced.IsFaulted() || raced.IsCanceled()==raced.IsCompletedSuccessfully()) return "invalid race winner";
+                if(callbacks.get(raceSource)!=null) return "race retained token registration";
+            }
+        } finally {racers.shutdownNow();}
+        return "PASS";
+    } catch(Throwable failure) {return failure.toString();}
+}).get()

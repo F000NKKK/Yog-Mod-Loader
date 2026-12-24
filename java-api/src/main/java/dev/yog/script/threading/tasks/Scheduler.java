@@ -184,6 +184,33 @@ public final class Scheduler {
         clock.add(new Timer(System.nanoTime() + nanos, made++, owned(then)));
     }
 
+    /**
+     * A cancellable clock entry. Its callback is released immediately on
+     * cancellation; only the owner thread removes the entry from its queue.
+     */
+    dev.yog.script.IDisposable scheduleNanos(long nanos, Task delay) {
+        var action = new java.util.concurrent.atomic.AtomicReference<>(delay);
+        Timer timer = new Timer(Math.addExact(System.nanoTime(), nanos), made++, owned(() -> {
+            Task ready = action.getAndSet(null);
+            if (ready != null) {
+                ready.finish();
+            }
+        }), () -> {
+            Task retired = action.getAndSet(null);
+            if (retired != null) {
+                retired.tryCancel();
+            }
+        });
+        clock.add(timer);
+        return () -> {
+            if (action.getAndSet(null) != null) {
+                // Remove on the next side tick, even when cancellation is
+                // requested off-thread. The user callback is already gone.
+                posted.add(() -> clock.remove(timer));
+            }
+        };
+    }
+
     /** {@code then} run at the first tick {@code condition} holds. */
     public void until(BooleanSupplier condition, Runnable then) {
         waiting.add(new Waiting(condition, owned(then)));
@@ -261,7 +288,17 @@ public final class Scheduler {
         }
         retirementsSeen = now;
         ticks.removeIf(t -> dev.yog.Generations.Queued.dropped(t.then()));
-        clock.removeIf(t -> dev.yog.Generations.Queued.dropped(t.then()));
+        List<Runnable> retired = new ArrayList<>();
+        clock.removeIf(t -> {
+            if (!dev.yog.Generations.Queued.dropped(t.then())) {
+                return false;
+            }
+            if (t.retired() != null) {
+                retired.add(t.retired());
+            }
+            return true;
+        });
+        retired.forEach(Scheduler::run);
         waiting.removeIf(w -> dev.yog.Generations.Queued.dropped(w.then()) || dev.yog.Generations.stale(w.condition()));
     }
 
@@ -275,7 +312,11 @@ public final class Scheduler {
     }
 
     /** What's due at tick {@code due}, in the order it was asked for. */
-    private record Timer(long due, long order, Runnable then) implements Comparable<Timer> {
+    private record Timer(long due, long order, Runnable then, Runnable retired) implements Comparable<Timer> {
+        Timer(long due, long order, Runnable then) {
+            this(due, order, then, null);
+        }
+
         @Override
         public int compareTo(Timer o) {
             return due != o.due ? Long.compare(due, o.due) : Long.compare(order, o.order);

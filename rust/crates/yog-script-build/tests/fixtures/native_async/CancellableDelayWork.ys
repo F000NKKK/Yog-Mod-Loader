@@ -1,0 +1,20 @@
+using System.Threading;
+using System.Threading.Tasks;
+
+public sealed class CancellableDelayWork {
+    public static async Task<i32> Long(CancellationToken token) {
+        await Task.Delay(60s, token);
+        return 42;
+    }
+
+    public static async Task<i32> Short(CancellationToken token) {
+        await Task.Delay(5ms, token);
+        return 7;
+    }
+
+    public static async Task<i32> AfterInput(Task<i32> input, CancellationToken token) {
+        let value = await input;
+        await Task.Delay(60s, token);
+        return value;
+    }
+}

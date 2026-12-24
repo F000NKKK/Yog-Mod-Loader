@@ -18,6 +18,16 @@ public final class TaskCompletionSource {
         return task.tryFinish();
     }
 
+    public void SetCanceled() {
+        if (!TrySetCanceled()) {
+            throw Completions.settledAlready();
+        }
+    }
+
+    public boolean TrySetCanceled() {
+        return task.tryCancel();
+    }
+
     public void SetException(dev.yog.script.Error error) {
         if (!TrySetException(error)) {
             throw Completions.settledAlready();

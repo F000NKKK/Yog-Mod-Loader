@@ -1,0 +1,38 @@
+fn main() {
+    use yog_script_runtime::{CancellationToken, CancellationTokenSource, TaskStatus};
+    let plan: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+    assert_eq!(plan.drivers, DriverPlan::Timers);
+    let scheduler = Scheduler::from_plan(plan).unwrap();
+    let source = CancellationTokenSource::new();
+    let tasks: Vec<_> = (0..256).map(|_| scheduler.with_context(|| YsCancellableDelayWork::ys_Long(source.token()))).collect();
+    assert!(tasks.iter().all(|task| !task.is_completed()));
+    let unrelated = scheduler.with_context(|| YsCancellableDelayWork::ys_Short(CancellationToken::none()));
+    source.cancel();
+    for task in tasks {
+        assert_eq!(wait(task.observe()), Err(TaskError::Cancelled));
+        assert_eq!(wait(task.observe()), Err(TaskError::Cancelled));
+        assert_eq!(task.status(), TaskStatus::Cancelled);
+    }
+    assert_eq!(*wait(unrelated.observe()).unwrap(), 7);
+    let late = YsCancellableDelayWork::ys_Long(source.token());
+    assert_eq!(late.status(), TaskStatus::Cancelled);
+    assert_eq!(late.result().unwrap(), Err(TaskError::Cancelled));
+    let gate = TaskCompletionSource::new();
+    let linked = CancellationTokenSource::new();
+    let task = scheduler.with_context(|| YsCancellableDelayWork::ys_AfterInput(gate.task(), linked.token()));
+    linked.cancel();
+    assert!(!task.is_completed());
+    assert!(!gate.task().is_completed());
+    gate.try_set_result(27);
+    assert_eq!(wait(task.observe()), Err(TaskError::Cancelled));
+    let active = CancellationTokenSource::new();
+    let short = scheduler.with_context(|| YsCancellableDelayWork::ys_Short(active.token()));
+    assert_eq!(*wait(short.observe()).unwrap(), 7);
+    active.cancel();
+    assert_eq!(*wait(short.observe()).unwrap(), 7);
+    let no_context = YsCancellableDelayWork::ys_Short(CancellationToken::none());
+    assert_eq!(no_context.status(), TaskStatus::Faulted);
+    let long = scheduler.with_context(|| YsCancellableDelayWork::ys_Long(CancellationToken::none()));
+    scheduler.shutdown(Duration::from_secs(1));
+    assert_eq!(wait(long.observe()), Err(TaskError::Cancelled));
+}

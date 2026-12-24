@@ -1,7 +1,7 @@
 package dev.yog.script.threading.tasks;
 
 /** Yog Script's {@code TaskCompletionSource<TResult>}: a task given its result by hand. */
-public final class TaskCompletionSource1<TResult> {
+public final class TaskCompletionSource1<TResult> extends dev.yog.script.TypedObject {
     private final Task1<TResult> task = new Task1<>();
 
     public Task1<TResult> Task() {
@@ -16,6 +16,16 @@ public final class TaskCompletionSource1<TResult> {
 
     public boolean TrySetResult(TResult result) {
         return task.tryFinish(result);
+    }
+
+    public void SetCanceled() {
+        if (!TrySetCanceled()) {
+            throw Completions.settledAlready();
+        }
+    }
+
+    public boolean TrySetCanceled() {
+        return task.tryCancel();
     }
 
     public void SetException(dev.yog.script.Error error) {

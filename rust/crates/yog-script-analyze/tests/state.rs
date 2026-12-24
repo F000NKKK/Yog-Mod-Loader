@@ -79,6 +79,8 @@ fn saved_methods_wait_only_for_delays() {
                      public saved async Task Wait(Task t) { await t; }\n\
                  }\n";
     assert_eq!(codes(other), [script_problem::SAVED_TASK]);
+    let cancellable = "using System.Threading; using System.Threading.Tasks; extend Player { public saved async Task Go(CancellationToken token) { await Task.Delay(1s, token); } }";
+    assert_eq!(codes(cancellable), [script_problem::SAVED_TASK]);
     let not_async = "extend Player {\n    public saved void Now() {}\n}\n";
     assert_eq!(codes(not_async), [script_problem::SAVED_TASK]);
     let no_owner = "using System.Threading.Tasks;\npublic class Plain {\n    public saved async Task Go() { await GameTime.NextTick(); }\n}\n";

@@ -99,7 +99,7 @@ public abstract class Async<T> implements Runnable {
         try {
             $step();
         } catch (RuntimeException e) {
-            if (logged) {
+            if (logged && !(e instanceof java.util.concurrent.CancellationException)) {
                 YogLog.error("Yog Script: an async method panicked: " + e.getMessage());
             }
             task.fail(e);

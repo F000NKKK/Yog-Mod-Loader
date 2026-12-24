@@ -1,0 +1,28 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        var side=dev.yog.script.threading.tasks.Scheduler.here();
+        var tick=side.getClass().getDeclaredMethod("tick");
+        tick.setAccessible(true);
+        tick.invoke(side);
+        var clock=side.getClass().getDeclaredField("clock");
+        clock.setAccessible(true);
+        var queue=(java.util.Queue<?>)clock.get(side);
+        int before=queue.size();
+        var source=new dev.yog.script.threading.CancellationTokenSource();
+        var task=dev.yog.script.threading.tasks.Task.Delay(dev.yog.script.TimeSpan.FromMilliseconds(1),source.Token());
+        java.lang.Thread.sleep(20);
+        if(task.IsCompleted() || queue.size()!=before+1) return "side delay expired off tick";
+        tick.invoke(side);
+        if(!task.IsCompletedSuccessfully() || queue.size()!=before) return "side tick did not expire";
+        var callbacks=source.getClass().getDeclaredField("callbacks");
+        callbacks.setAccessible(true);
+        if(callbacks.get(source)!=null) return "retained expired registration";
+        var longTask=dev.yog.script.threading.tasks.Task.Delay(60,source.Token());
+        var thread=new java.lang.Thread(source::Cancel);
+        thread.start();thread.join();
+        if(!longTask.IsCanceled()) return "cancel lost between ticks";
+        tick.invoke(side);
+        if(queue.size()!=before || callbacks.get(source)!=null) return "side retained cancelled timer";
+        return "PASS";
+    } catch(Throwable failure) {return failure.toString();}
+}).get()

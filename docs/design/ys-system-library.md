@@ -237,6 +237,42 @@ this pass. The JVM retains its general async state machine and scheduler.
 The same ready-task fixture is run on a real JVM and on native Rust to
 check completion, repeated reads and integer overflow semantics.
 
+### Task cancellation and cancellable delays
+
+Cancellation is a terminal outcome distinct from fault and success on
+the JVM as well as native host tasks. `Task.IsCanceled` and both
+`TaskCompletionSource.SetCanceled/TrySetCanceled` variants expose that
+status. Await, Result and Wait rethrow cancellation. The existing
+fail-fast WhenAll contract propagates the first observed unsuccessful
+outcome (fault or cancellation); WhenAny completes successfully with the
+winning task handle, not with that task's result. ConfigureAwait(false)
+and generic-array adapters forward the same status, and queued logging
+closes its drain on either fault or cancellation. All detached observers
+are notified even if one throws. Generic TaskCompletionSource construction
+retains its reified type arguments.
+
+`Task.Delay(Seconds, CancellationToken)` and
+`Task.Delay(TimeSpan, CancellationToken)` accept finite nonnegative
+intervals on JVM. The same side tick queue drives expiry on a game thread;
+off-side work uses the existing shared worker timer. Cancellation releases
+the timer callback and registration; side-queue removal is posted to its
+owner. Already cancelled tokens do not start a timer. The winner of a
+concurrent expiry/cancellation race settles once. Token-bearing delays
+cannot be persisted by saved async methods: the live cancellation source
+cannot be recreated from a saved duration. Ordinary saved delays remain
+unchanged.
+
+Runtime-linked native generation accepts the directly awaited positive
+literal Seconds overload with an ordinary checked token parameter. It
+fuses cancellation selection and the timer into the existing typed
+frame and requests the Timers driver, without a child task or scheduler.
+Cancellation wins if both branches are ready in one poll; an already
+cancelled token completes without an entered scheduler. Dropping the
+losing future releases timer and token observation. A None token follows
+the direct timer path. Dynamic/TimeSpan native delay arguments and
+materialized native delay handles remain unsupported, as does a native
+game-side tick scheduler.
+
 ### Native pending Task inputs (experimental runtime link)
 
 The standalone generator accepts `script --runtime File.ys`. A linked

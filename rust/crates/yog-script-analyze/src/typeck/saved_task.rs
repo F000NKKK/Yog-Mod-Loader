@@ -73,7 +73,7 @@ fn awaits_in(e: &Expr, out: &mut Vec<Span>) {
 /// Whether `e` is a delay a save can wait for again: `Task.Delay(…)`,
 /// `GameTime.Delay(…)`, `GameTime.NextTick()`.
 fn is_delay(e: &Expr) -> bool {
-    let ExprKind::Call { callee, .. } = &e.kind else {
+    let ExprKind::Call { callee, args } = &e.kind else {
         return false;
     };
     let ExprKind::Member { expr, name, .. } = &callee.kind else {
@@ -83,7 +83,7 @@ fn is_delay(e: &Expr) -> bool {
         return false;
     };
     match owner.as_str() {
-        TASK => name.text == DELAY,
+        TASK => name.text == DELAY && args.len() == 1,
         GAME_TIME => name.text == DELAY || name.text == NEXT_TICK,
         _ => false,
     }

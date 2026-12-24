@@ -36,3 +36,25 @@ fn linked_cleanup_and_deadlines_use_the_existing_timer_pool() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn cancelled_task_is_terminal_and_is_not_reported_as_success_or_fault() {
+    let Some(result) = support::run(
+        SOURCES,
+        include_str!("fixtures/task_cancelled_status.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn cancellable_delays_keep_the_side_clock_and_detach_cancelled_entries() {
+    let Some(result) = support::run(
+        SOURCES,
+        include_str!("fixtures/cancellable_delay_side.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

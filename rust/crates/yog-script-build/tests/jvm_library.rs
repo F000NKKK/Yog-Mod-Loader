@@ -342,6 +342,18 @@ public readonly sealed class GatedSink : QueuedLoggerProvider {
                 if(!pending.IsFaulted() || !String.valueOf(pending.failureOf()).contains("sink failed")) return "wrong failure";
             }
         }
+        var cancelled = new t.GatedSinkScript.GatedSink();
+        var cancelLog = cancelled.CreateLogger("test");
+        dev.yog.script.logging.LoggerExtensions.LogInformation(cancelLog,"event",new Object[]{});
+        if(!cancelled.Entered.Task().Wait(timeout)) return "cancellable writer did not start";
+        var cancellationFlush = cancelled.FlushAsync();
+        cancelled.Gate.SetCanceled();
+        for(var pending : new dev.yog.script.threading.tasks.Task[]{cancellationFlush, cancelled.FlushAsync(), cancelled.DisposeAsync()}) {
+            try {pending.Wait(timeout); return "cancelled writer did not cancel its waiter";}
+            catch(java.util.concurrent.CancellationException expected) {
+                if(!pending.IsCanceled() || pending.IsFaulted()) return "wrong cancelled writer status";
+            }
+        }
         return "PASS";
     }).get()"#,
     ) else {

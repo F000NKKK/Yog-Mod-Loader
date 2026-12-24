@@ -193,4 +193,19 @@ impl Task<()> {
         tokio::time::sleep(duration).await;
         Ok(())
     }
+
+    /// The same fused timer, with the token's cancellation-first selection.
+    /// Dropping the losing timer or token observer releases its registration.
+    ///
+    /// # Errors
+    /// Cancellation or an unavailable scheduler.
+    /// # Panics
+    /// An entered scheduler without a timer driver, as in `await_delay`.
+    #[doc(hidden)]
+    pub async fn await_cancellable_delay(
+        duration: std::time::Duration,
+        token: &crate::CancellationToken,
+    ) -> Result<(), TaskError> {
+        token.race(Self::await_delay(duration)).await
+    }
 }

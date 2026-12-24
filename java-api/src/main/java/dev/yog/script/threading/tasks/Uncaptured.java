@@ -36,6 +36,11 @@ final class Uncaptured<TResult> extends Task1<TResult> {
     }
 
     @Override
+    public boolean IsCanceled() {
+        return of.IsCanceled();
+    }
+
+    @Override
     public void onDone(Runnable then) {
         of.onDoneUncaptured(then);
     }

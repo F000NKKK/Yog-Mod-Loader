@@ -29,6 +29,7 @@ impl<T: Copy> YogTask<T> {
     pub fn is_completed(&self) -> bool { true }
     pub fn is_completed_successfully(&self) -> bool { true }
     pub fn is_faulted(&self) -> bool { false }
+    pub fn is_cancelled(&self) -> bool { false }
 }
 "#;
 
@@ -228,12 +229,20 @@ impl ReadyBody<'_> {
             ..
         }) = statement
         {
-            let nanos = self.delay_nanos(expr)?;
+            let plan = self.delay_plan(expr)?;
             self.timers = true;
-            let _ = writeln!(
-                code,
-                "::yog_script_runtime::Task::<()>::await_delay(::std::time::Duration::from_nanos({nanos})).await?;"
-            );
+            let nanos = plan.nanos;
+            if let Some(token) = plan.token {
+                let _ = writeln!(
+                    code,
+                    "::yog_script_runtime::Task::<()>::await_cancellable_delay(::std::time::Duration::from_nanos({nanos}), &{token}).await?;"
+                );
+            } else {
+                let _ = writeln!(
+                    code,
+                    "::yog_script_runtime::Task::<()>::await_delay(::std::time::Duration::from_nanos({nanos})).await?;"
+                );
+            }
             return Ok(());
         }
         if self.cancellation_statement(statement, code)? {

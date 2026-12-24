@@ -1,5 +1,7 @@
 namespace System.Threading.Tasks;
 
+using System.Threading;
+
 /// Work that finishes later — a delay, an `async` method, work on the pool
 /// — awaited without stopping what runs. What awaits it goes on in the
 /// synchronization context it awaited in (a side's thread, a UI's), unless
@@ -7,11 +9,13 @@ namespace System.Threading.Tasks;
 /// awaiter's. Safe across threads. Game time (ticks) is `Yog.GameTime`'s.
 [Intrinsic]
 public readonly class Task {
-    /// Done: it finished or it failed.
+    /// Done: it finished, faulted or was cancelled.
     public bool IsCompleted { get; }
     public bool IsCompletedSuccessfully { get; }
     /// It failed: awaiting it panics as it did.
     public bool IsFaulted { get; }
+    /// Cancelled, distinct from a fault or success. Awaiting it cancels the waiter.
+    public bool IsCanceled { get; }
 
     /// A task already done.
     public static Task CompletedTask { get; }
@@ -20,6 +24,9 @@ public readonly class Task {
     /// Done once `delay` has passed, in real time (`Task.Delay(5s)`).
     public static Task Delay(Seconds delay);
     public static Task Delay(TimeSpan delay);
+    /// A finite nonnegative delay that can be cancelled by its token.
+    public static Task Delay(Seconds delay, CancellationToken cancellationToken);
+    public static Task Delay(TimeSpan delay, CancellationToken cancellationToken);
     /// Done at the next turn of its side (in the game, its next tick).
     public static Task Yield();
     /// `work` run on the pool (`TaskScheduler.Default`): the way off a
@@ -101,6 +108,8 @@ public readonly sealed class TaskCompletionSource {
     /// It failed with `error`; a panic when it's settled already.
     public readonly void SetException(Error error);
     public readonly bool TrySetException(Error error);
+    public readonly void SetCanceled();
+    public readonly bool TrySetCanceled();
 }
 
 /// A task given its result by hand (.NET's `TaskCompletionSource<TResult>`).
@@ -114,4 +123,6 @@ public readonly sealed class TaskCompletionSource<TResult> {
     public readonly bool TrySetResult(TResult result);
     public readonly void SetException(Error error);
     public readonly bool TrySetException(Error error);
+    public readonly void SetCanceled();
+    public readonly bool TrySetCanceled();
 }

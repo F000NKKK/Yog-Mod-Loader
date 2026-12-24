@@ -91,7 +91,7 @@ public final class Generics {
     public static <A> dev.yog.script.threading.tasks.Task1<A> arrayTask(dev.yog.script.threading.tasks.Task1<?> task, Class<A> type) {
         dev.yog.script.threading.tasks.Task1<A> made = new dev.yog.script.threading.tasks.Task1<>();
         task.onDoneUncaptured(() -> {
-            if (task.IsFaulted()) {
+            if (!task.IsCompletedSuccessfully()) {
                 made.fail(task.failureOf());
             } else {
                 made.finish(dev.yog.script.host.Array.Of(task.Result(), type));

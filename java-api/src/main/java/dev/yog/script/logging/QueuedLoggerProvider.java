@@ -225,7 +225,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     private dev.yog.script.threading.tasks.Task StartDrain() {
         final var writing = RunDrain();
         writing.ContinueWith((done) -> {
-    if (done.IsFaulted()) {
+    if ((!done.IsCompletedSuccessfully())) {
         DiscardPending();
     }
 });
