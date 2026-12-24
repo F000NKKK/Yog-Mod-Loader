@@ -1,0 +1,38 @@
+((java.util.function.Supplier<String>) () -> {
+    var input = dev.yog.script.threading.channels.Channel.<Integer>CreateBounded(1);
+    var output = dev.yog.script.threading.channels.Channel.<Integer>CreateBounded(1);
+    output.Writer().TryWrite(-1);
+    var readiness = t.ChannelWorkScript.ChannelWork.Ready(input.Reader());
+    if (readiness.IsCompleted()) return "ready too early";
+    input.Writer().TryWrite(42);
+    if (!readiness.Result() || input.Reader().Count() != 1) return "consumed readiness";
+    var transfer = t.ChannelWorkScript.ChannelWork.Transfer(input.Reader(), output.Writer());
+    if (transfer.IsCompleted() || input.Reader().Count() != 0) return "backpressure";
+    if (output.Reader().Read() != -1) return "wrong first value";
+    if (transfer.Result() != 42 || transfer.Result() != 42 || output.Reader().Read() != 42) return "transfer";
+    var pending = t.ChannelWorkScript.ChannelWork.Receive(input.Reader(), 1);
+    if (pending.IsCompleted()) return "pending read";
+    input.Writer().TryWrite(Integer.MAX_VALUE);
+    if (pending.Result() != Integer.MIN_VALUE) return "wrapping";
+    var wide = dev.yog.script.threading.channels.Channel.<Long>CreateUnbounded();
+    wide.Writer().TryWrite(Long.MAX_VALUE);
+    if (t.ChannelWorkScript.ChannelWork.ReceiveWide(wide.Reader()).Result() != Long.MAX_VALUE) return "wide";
+    var rejected = t.ChannelWorkScript.ChannelWork.Receive(input.Reader(), 0);
+    input.Writer().Complete();
+    if (!rejected.IsFaulted() || t.ChannelWorkScript.ChannelWork.Ready(input.Reader()).Result()) return "closed receive";
+    output.Writer().TryWrite(9);
+    var blocked = t.ChannelWorkScript.ChannelWork.Send(output.Writer(), 10);
+    if (blocked.IsCompleted()) return "blocked write";
+    output.Writer().Complete();
+    if (!blocked.IsFaulted() || output.Reader().Read() != 9 || output.Reader().TryRead() != null) return "closed write";
+    var bus = dev.yog.script.threading.channels.Channel.<Integer>CreateBounded(17);
+    var reads = new java.util.ArrayList<dev.yog.script.threading.tasks.Task1<Integer>>();
+    var writes = new java.util.ArrayList<dev.yog.script.threading.tasks.Task1<Integer>>();
+    for (int i = 0; i < 256; i++) reads.add(t.ChannelWorkScript.ChannelWork.Receive(bus.Reader(), 0));
+    for (int i = 0; i < 256; i++) writes.add(t.ChannelWorkScript.ChannelWork.Send(bus.Writer(), i));
+    var values = new java.util.ArrayList<Integer>();
+    for (var read : reads) values.add(read.Result());
+    java.util.Collections.sort(values);
+    for (int i = 0; i < 256; i++) if (values.get(i) != i || writes.get(i).Result() != i) return "lost/duplicate value";
+    return "PASS";
+}).get()

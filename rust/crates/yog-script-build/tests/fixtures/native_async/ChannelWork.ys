@@ -1,0 +1,24 @@
+using System.Threading.Channels;
+using System.Threading.Tasks;
+
+public sealed class ChannelWork {
+    public static async Task<i32> Receive(ChannelReader<i32> reader, i32 offset) {
+        let value = await reader.ReadAsync();
+        return value + offset;
+    }
+
+    public static async Task<i32> Transfer(ChannelReader<i32> reader, ChannelWriter<i32> writer) {
+        let value = await reader.ReadAsync();
+        await writer.WriteAsync(value);
+        return value;
+    }
+
+    public static async Task<bool> Ready(ChannelReader<i32> reader) => await reader.WaitToReadAsync();
+
+    public static async Task<i64> ReceiveWide(ChannelReader<i64> reader) => await reader.ReadAsync();
+
+    public static async Task<i32> Send(ChannelWriter<i32> writer, i32 value) {
+        await writer.WriteAsync(value);
+        return value;
+    }
+}

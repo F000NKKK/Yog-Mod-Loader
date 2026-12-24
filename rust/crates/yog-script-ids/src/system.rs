@@ -20,6 +20,11 @@ pub const CANCELLATION_TOKEN: &str = "CancellationToken";
 /// The namespace of the bundled task and awaiter declarations.
 pub const THREADING_TASKS: [&str; 3] = [ROOT, "Threading", "Tasks"];
 
+/// The bundled channels and their shared endpoints.
+pub const THREADING_CHANNELS: [&str; 3] = [ROOT, "Threading", "Channels"];
+pub const CHANNEL_READER: &str = "ChannelReader";
+pub const CHANNEL_WRITER: &str = "ChannelWriter";
+
 /// What a namespace's names are joined with (`System.Collections`).
 pub const NAMESPACE_SEP: &str = ".";
 

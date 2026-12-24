@@ -1,0 +1,59 @@
+use yog_script_runtime::{BoundedChannelFullMode, Channel};
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+
+fn main() {
+    assert_eq!(PLAN.drivers, DriverPlan::Compute);
+    let scheduler = Scheduler::from_plan(PLAN).unwrap();
+    let input = Channel::bounded(NonZeroUsize::new(1).unwrap(), BoundedChannelFullMode::Wait);
+    let output = Channel::bounded(NonZeroUsize::new(1).unwrap(), BoundedChannelFullMode::Wait);
+    output.writer().try_write(-1).unwrap();
+    let readiness = scheduler.with_context(|| YsChannelWork::ys_Ready(input.reader()));
+    assert!(!readiness.is_completed());
+    input.writer().try_write(42).unwrap();
+    assert!(*wait(readiness.observe()).unwrap());
+    assert_eq!(input.reader().count(), 1);
+    let transfer = scheduler.with_context(|| YsChannelWork::ys_Transfer(input.reader(), output.writer()));
+    assert!(!transfer.is_completed());
+    assert_eq!(input.reader().count(), 0);
+    assert_eq!(output.reader().try_read(), Some(-1));
+    assert_eq!(*wait(transfer.observe()).unwrap(), 42);
+    assert_eq!(*wait(transfer.observe()).unwrap(), 42);
+    assert_eq!(output.reader().try_read(), Some(42));
+    let pending = scheduler.with_context(|| YsChannelWork::ys_Receive(input.reader(), 1));
+    assert!(!pending.is_completed());
+    input.writer().try_write(i32::MAX).unwrap();
+    assert_eq!(*wait(pending.observe()).unwrap(), i32::MIN);
+
+    let wide = Channel::unbounded();
+    wide.writer().try_write(i64::MAX).unwrap();
+    assert_eq!(*wait(YsChannelWork::ys_ReceiveWide(wide.reader()).observe()).unwrap(), i64::MAX);
+
+    let rejected = scheduler.with_context(|| YsChannelWork::ys_Receive(input.reader(), 0));
+    input.writer().complete();
+    assert!(matches!(wait(rejected.observe()), Err(TaskError::Fault(_))));
+    assert!(!*wait(YsChannelWork::ys_Ready(input.reader()).observe()).unwrap());
+    output.writer().try_write(9).unwrap();
+    let blocked = scheduler.with_context(|| YsChannelWork::ys_Send(output.writer(), 10));
+    assert!(!blocked.is_completed());
+    output.writer().complete();
+    assert!(wait(blocked.observe()).is_err());
+    assert_eq!(output.reader().try_read(), Some(9));
+    assert_eq!(output.reader().try_read(), None);
+
+    let bus = Channel::bounded(NonZeroUsize::new(17).unwrap(), BoundedChannelFullMode::Wait);
+    let reads = scheduler.with_context(|| (0..256).map(|_| YsChannelWork::ys_Receive(bus.reader(), 0)).collect::<Vec<_>>());
+    assert!(reads.iter().all(|task| !task.is_completed()));
+    let writes = scheduler.with_context(|| (0..256).map(|value| YsChannelWork::ys_Send(bus.writer(), value)).collect::<Vec<_>>());
+    let mut values = reads.iter().map(|task| *wait(task.observe()).unwrap()).collect::<Vec<_>>();
+    values.sort_unstable();
+    assert_eq!(values, (0..256).collect::<Vec<_>>());
+    for (index, task) in writes.iter().enumerate() {
+        assert_eq!(*wait(task.observe()).unwrap(), index as i32);
+    }
+    let interrupted = scheduler.with_context(|| YsChannelWork::ys_Receive(bus.reader(), 0));
+    scheduler.shutdown(Duration::from_secs(1));
+    assert_eq!(wait(interrupted.observe()).unwrap_err(), TaskError::Cancelled);
+    bus.writer().try_write(17).unwrap();
+    assert_eq!(bus.reader().try_read(), Some(17));
+    let _unused = TaskCompletionSource::<i32>::new();
+}

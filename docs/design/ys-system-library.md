@@ -446,10 +446,22 @@ samples of 65536 delivered values: capacity 1, 2.578/3.655 million items/s;
 64, 12.450/9.942 million; 1024, 13.827/10.273 million. These are native
 host measurements, not comparisons with the JVM or a full-game benchmark.
 
-This is the host foundation; generated YS immediately-awaited channel
-calls, eager separately observable Task handles, strict waiter fairness,
-language-level select and nullable payload parity are still work to do.
-Existing Java signatures and the generated provider ABI are unchanged.
+Runtime-linked native generation now also accepts ordinary owned bundled
+`ChannelReader<T>` and `ChannelWriter<T>` parameters for the existing scalar
+async subset (`i32`, `i64`, `f64`, `bool`). An immediate
+`await reader.ReadAsync()`, `await reader.WaitToReadAsync()` or
+`await writer.WriteAsync(value)` lowers to the shared runtime's read,
+readiness or send future in the enclosing frame. This preserves backpressure,
+non-consuming readiness, fault on closed receive/send and eager completion
+when already ready, without a child Task or scheduler. The compile-time plan
+is Compute unless other operations require timers. The checked endpoint type,
+resolved method and item type must identify the bundled declaration; user
+classes with the same names are not intrinsic calls.
+
+Native source channel creation, separately observable operation Task handles,
+general native generics and nullable payload parity, language-level select and
+strict waiter fairness remain outside this subset. The same source compiles
+on JVM; existing Java signatures and the generated provider ABI are unchanged.
 
 ### Reschedulable cancellation deadlines
 

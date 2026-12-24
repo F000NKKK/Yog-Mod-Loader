@@ -298,6 +298,19 @@ fn check_with_editor<'d>(
                     .map(String::as_str)
                     .eq(yog_script_ids::system::THREADING)
             });
+    let library_channels = [
+        yog_script_ids::system::CHANNEL_READER,
+        yog_script_ids::system::CHANNEL_WRITER,
+    ]
+    .into_iter()
+    .all(|name| {
+        own.get(name, 1).is_some_and(|ty| ty.library)
+            && own.namespaces.get(name).is_some_and(|ns| {
+                ns.iter()
+                    .map(String::as_str)
+                    .eq(yog_script_ids::system::THREADING_CHANNELS)
+            })
+    });
     let library_math = own
         .get(yog_script_ids::system::MATH, 0)
         .is_some_and(|ty| ty.library)
@@ -331,6 +344,7 @@ fn check_with_editor<'d>(
             types.library_tasks = library_tasks;
             types.library_cancellation_token = library_cancellation_token;
             types.library_math = library_math;
+            types.library_channels = library_channels;
             types
         },
         written_types,

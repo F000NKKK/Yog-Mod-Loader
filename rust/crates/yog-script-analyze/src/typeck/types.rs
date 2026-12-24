@@ -16,6 +16,7 @@ pub struct Types {
     pub(super) library_tasks: bool,
     pub(super) library_cancellation_token: bool,
     pub(super) library_math: bool,
+    pub(super) library_channels: bool,
     types: HashMap<usize, Type>,
     /// Only requested by an editor, never allocated during normal builds.
     semantic: Option<crate::semantic::Marks>,
@@ -137,6 +138,11 @@ impl Types {
     /// True only for the unshadowed bundled System.Threading token.
     pub fn library_cancellation_token(&self) -> bool {
         self.library_cancellation_token
+    }
+
+    /// True only for the unshadowed bundled channel endpoint declarations.
+    pub fn library_channels(&self) -> bool {
+        self.library_channels
     }
 
     /// True only for the unshadowed bundled System.Math contract.

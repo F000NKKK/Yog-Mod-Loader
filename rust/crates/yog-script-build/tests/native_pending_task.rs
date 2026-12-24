@@ -338,3 +338,68 @@ fn cancellable_delay_source_matches_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const CHANNEL_WORK: &str = include_str!("fixtures/native_async/ChannelWork.ys");
+
+#[test]
+fn channel_awaits_share_the_compiled_frame_and_compute_driver() {
+    let source = NativeSource {
+        name: "ChannelWork.ys",
+        text: CHANNEL_WORK,
+    };
+    assert!(lower_project(&[source]).is_err());
+    let code = lower_project_with_runtime(&[source]).unwrap().code;
+    assert!(code.contains("DriverPlan::Compute"));
+    assert_eq!(code.matches("Task::start(async move").count(), 5);
+    assert_eq!(code.matches(".read().await?").count(), 3);
+    assert_eq!(code.matches(".write(").count(), 2);
+    assert_eq!(code.matches(".wait_to_read().await").count(), 1);
+    assert!(!code.contains("Channel::bounded"));
+    for method in [
+        "public readonly async Task<i32> Run(ChannelReader<i32> reader) => await reader.ReadAsync();",
+        "public static async Task<i32> Run(ChannelReader<i32> reader) { let task = reader.ReadAsync(); return await task; }",
+        "public static async Task<i32> Run(ChannelReader<i32> reader) => reader.Read();",
+    ] {
+        let source = format!(
+            "using System.Threading.Channels; using System.Threading.Tasks; public sealed class Unsupported {{ {method} }}"
+        );
+        assert!(
+            lower_project_with_runtime(&[NativeSource {
+                name: "Unsupported.ys",
+                text: &source
+            }])
+            .is_err(),
+            "{source}"
+        );
+    }
+    let shadowed = r#"using System.Threading.Tasks;
+        public readonly sealed class ChannelReader<T> {
+            public readonly Task<T> ReadAsync() { return Task.FromResult(default(T)); }
+        }
+        public sealed class Work {
+            public static async Task<i32> Run(ChannelReader<i32> reader) => await reader.ReadAsync();
+        }"#;
+    assert!(
+        lower_project_with_runtime(&[NativeSource {
+            name: "Work.ys",
+            text: shadowed
+        }])
+        .is_err()
+    );
+    run_native(
+        "ChannelWork.ys",
+        CHANNEL_WORK,
+        include_str!("fixtures/native_async/channel-work-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn channel_awaits_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("ChannelWork.ys", CHANNEL_WORK)],
+        include_str!("fixtures/native_async/channel-work-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

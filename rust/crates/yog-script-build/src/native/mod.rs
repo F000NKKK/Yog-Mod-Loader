@@ -112,6 +112,7 @@ fn is_native_import(decl: &Decl) -> bool {
     matches!(&decl.kind, DeclKind::Using { path, global: false, statics: false }
         if path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::LINQ)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING_TASKS)
+            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING_CHANNELS)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING))
 }
 

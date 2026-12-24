@@ -2,7 +2,11 @@
 //! subset, and opt-in pending Task input continuations. Runtime-backed
 //! state machines observe a shared task, not a single-consumption future.
 
-use std::{cell::Cell, collections::BTreeSet, fmt::Write};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
 
 use yog_script_analyze::{
     Type, Types,
@@ -13,6 +17,7 @@ use yog_script_analyze::{
 use yog_script_ids::{members::FROM_RESULT, system::TASK};
 
 mod cancellation;
+mod channel;
 mod delay;
 
 use super::{Result, emit, numeric_type};
@@ -71,6 +76,8 @@ pub(super) fn render(
         tasks: BTreeSet::new(),
         pending_inputs: BTreeSet::new(),
         cancellation_inputs: BTreeSet::new(),
+        channel_inputs: BTreeMap::new(),
+        uses_channel: Cell::new(false),
         checks_cancellation: false,
         uses_ready: Cell::new(false),
         runtime_linked: allow_pending,
@@ -204,6 +211,8 @@ struct ReadyBody<'a> {
     tasks: BTreeSet<String>,
     pending_inputs: BTreeSet<String>,
     cancellation_inputs: BTreeSet<String>,
+    channel_inputs: BTreeMap<String, channel::Endpoint>,
+    uses_channel: Cell<bool>,
     checks_cancellation: bool,
     uses_ready: Cell<bool>,
     runtime_linked: bool,
@@ -212,7 +221,7 @@ struct ReadyBody<'a> {
 
 impl ReadyBody<'_> {
     fn requires_frame(&self) -> bool {
-        self.timers || !self.pending_inputs.is_empty()
+        self.timers || !self.pending_inputs.is_empty() || self.uses_channel.get()
     }
 
     fn returns_outcome(&self) -> bool {
@@ -229,6 +238,10 @@ impl ReadyBody<'_> {
             ..
         }) = statement
         {
+            if let Some(operation) = self.channel_await(expr, channel::AwaitKind::Statement)? {
+                let _ = writeln!(code, "{operation};");
+                return Ok(());
+            }
             let plan = self.delay_plan(expr)?;
             self.timers = true;
             let nanos = plan.nanos;
@@ -273,6 +286,14 @@ impl ReadyBody<'_> {
                         "{}: ::yog_script_runtime::Task<{scalar}>",
                         emit::ident("v", &p.name.text)?
                     ));
+                }
+                if let Some(endpoint) = channel::Endpoint::from_source(&p.ty)? {
+                    if !self.runtime_linked || !self.types.library_channels() {
+                        return Err("native channel endpoints require bundled channels and runtime-linked generation (--runtime)".into());
+                    }
+                    let rust_type = endpoint.rust_type();
+                    self.channel_inputs.insert(p.name.text.clone(), endpoint);
+                    return Ok(format!("{}: {rust_type}", emit::ident("v", &p.name.text)?));
                 }
                 if cancellation::is_token_type(&p.ty) {
                     if !self.runtime_linked || !self.types.library_cancellation_token() {
@@ -344,6 +365,7 @@ impl ReadyBody<'_> {
             || self.tasks.contains(&name.text)
             || self.pending_inputs.contains(&name.text)
             || self.cancellation_inputs.contains(&name.text)
+            || self.channel_inputs.contains_key(&name.text)
         {
             return Err("native ready task locals must not shadow one another".into());
         }
@@ -423,6 +445,9 @@ impl ReadyBody<'_> {
     }
 
     fn await_ready(&self, task: &Expr) -> Result<String> {
+        if let Some(operation) = self.channel_await(task, channel::AwaitKind::Expression)? {
+            return Ok(operation);
+        }
         if let ExprKind::Ident(name) = &task.kind
             && self.pending_inputs.contains(name)
             && self.types.is_local(task)
