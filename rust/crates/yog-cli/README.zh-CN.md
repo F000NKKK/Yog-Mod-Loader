@@ -36,6 +36,15 @@ yog services stop
 
 监管器按所选产品和 CLI 版本运行，通过私有本地通道执行健康检查，意外退出后退避重启，不自动重放失败任务。Installer 在停止和替换工具前持有产品维护锁，Stable 与 Nightly 相互隔离。任务输出和取消使用帧协议，Analyzer 在独立端点保留标准 LSP。迁移期间保留直接工作进程命令和现有编辑器调用。SVG 和 ICO 图标位于 `icons/`。
 
+### 独立原生构建阶段
+
+```sh
+yog-generator script CellState.ys > CellState.g.rs
+yog-compiler native CellState.g.rs --out libcell.rlib --crate-name cell
+```
+
+也可以通过 `yog generate script` 和 `yog compile native` 调用上述阶段，包括显式的 `--daemon` 模式。生成器将完整检查后的 Rust 编译单元输出到 stdout；编译器仅使用该单元和固定版本的 Rust，成功后才替换目标文件。Rust 模组可以通过 `--extern cell=libcell.rlib` 链接库，生成的公共类和方法名称保持不变。原生生成仅支持 [yog-script-build](../yog-script-build/README.zh-CN.md) 文档中的语言子集，并不支持任意 Yog Script 或 JVM 代码。
+
 ## 检查和源代码
 
 在仓库 rust/ 目录：

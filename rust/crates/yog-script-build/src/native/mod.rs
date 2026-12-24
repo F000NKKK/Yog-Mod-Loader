@@ -3,8 +3,10 @@
 
 mod class;
 mod emit;
+mod files;
 mod project;
 mod record;
+pub use files::lower_paths;
 pub use project::{NativeSource, lower_project};
 
 use std::collections::{BTreeMap, BTreeSet};

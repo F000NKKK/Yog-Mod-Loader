@@ -368,6 +368,7 @@ pub(crate) fn inlay_hints(
         .hints
 }
 
+#[cfg(feature = "lsp")]
 fn in_script_scope<T>(
     path: &str,
     opened: &OpenSources<'_>,

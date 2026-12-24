@@ -26,6 +26,7 @@ const GROUPS: &[GroupSpec] = &[
         "generate",
         &[
             ("workspace", &["prepare"]),
+            ("script", &["emit-native"]),
             ("ui", &["ui", "gen"]),
             ("resources", &["res", "check"]),
             ("content", &["content", "check"]),
@@ -35,6 +36,7 @@ const GROUPS: &[GroupSpec] = &[
         "compile",
         &[
             ("build", &["build"]),
+            ("native", &["compile-native"]),
             ("check", &["check"]),
             ("bench", &["bench"]),
             ("designer", &["designer-lib"]),
@@ -68,10 +70,16 @@ fn usage(group: &str, name: &str) -> &'static str {
         ("project", "new") => "<name>    Create a mod project",
         ("project", "add") => "<crate>    Add a Rust dependency",
         ("project", "remove") => "<crate>    Remove a Rust dependency",
+        ("generate", "script") => {
+            "<file.ys>...    Generate a standalone native Rust compilation unit"
+        }
         ("generate", "workspace") => "[--json]    Generate the IDE workspace and bindings",
         ("generate", "ui") => "[files]    Generate UI source from YUI",
         ("generate", "resources") => "    Validate and generate resources",
         ("generate", "content") => "    Validate and generate content bindings",
+        ("compile", "native") => {
+            "<file.g.rs> --out <libname.rlib> --crate-name <name>    Compile generated Rust without regenerating"
+        }
         ("compile", "build") => "[debug|release] [--dev]    Build and package the mod",
         ("compile", "check") => "    Check the mod for this machine",
         ("compile", "bench") => "[filter]    Run native benchmarks",

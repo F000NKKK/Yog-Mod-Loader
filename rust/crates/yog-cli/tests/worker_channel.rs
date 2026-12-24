@@ -51,6 +51,28 @@ impl Channel {
         serde_json::from_slice(&bytes).unwrap()
     }
 
+    fn job(&mut self, id: u64, cwd: &std::path::Path, args: &[&str]) -> (i64, Vec<u8>) {
+        self.send(json!({"version":1,"op":"run","id":id,"cwd":cwd,"args":args}));
+        assert_eq!(self.recv()["event"], "started");
+        let mut stdout = Vec::new();
+        loop {
+            let event = self.recv();
+            assert_eq!(event["id"], id);
+            match event["event"].as_str().unwrap() {
+                "output" if event["stream"] == "stdout" => stdout.extend(
+                    event["bytes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|b| b.as_u64().unwrap() as u8),
+                ),
+                "output" => (),
+                "finished" => return (event["code"].as_i64().unwrap(), stdout),
+                _ => panic!("{event}"),
+            }
+        }
+    }
+
     fn ping(&mut self, role: &str) {
         self.send(json!({"version":1,"op":"ping"}));
         let event = self.recv();
@@ -80,29 +102,8 @@ fn persistent_generator_channel_runs_two_real_jobs_and_stays_alive() {
     let mut channel = Channel::start(env!("CARGO_BIN_EXE_yog-generator"));
     channel.ping("yog-generator");
     for id in [1, 2] {
-        channel
-            .send(json!({"version":1,"op":"run","id":id,"cwd":dir,"args":["workspace","--json"]}));
-        assert_eq!(channel.recv()["event"], "started");
-        let mut stdout = Vec::new();
-        loop {
-            let event = channel.recv();
-            match event["event"].as_str().unwrap() {
-                "output" if event["stream"] == "stdout" => stdout.extend(
-                    event["bytes"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|b| b.as_u64().unwrap() as u8),
-                ),
-                "output" => (),
-                "finished" => {
-                    assert_eq!(event["id"], id);
-                    assert_eq!(event["code"], 0, "{event}");
-                    break;
-                }
-                _ => panic!("{event}"),
-            }
-        }
+        let (code, stdout) = channel.job(id, &dir, &["workspace", "--json"]);
+        assert_eq!(code, 0);
         let output: Value = serde_json::from_slice(&stdout).unwrap();
         assert!(std::path::Path::new(output["manifestPath"].as_str().unwrap()).is_file());
         channel.ping("yog-generator");
@@ -224,5 +225,43 @@ fn abrupt_daemon_death_cancels_active_compilation_and_releases_workspace() {
     );
     drop(file);
     drop(channel);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn persistent_native_workers_accept_independent_generation_and_compilation_jobs() {
+    let dir = std::env::temp_dir().join(format!("yog-native-channel-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::write(
+        dir.join("CellState.ys"),
+        include_str!("../../yog-script-build/tests/fixtures/native_records/CellState.ys"),
+    )
+    .unwrap();
+    let mut generator = Channel::start(env!("CARGO_BIN_EXE_yog-generator"));
+    let mut compiler = Channel::start(env!("CARGO_BIN_EXE_yog-compiler"));
+    let (code, first) = generator.job(1, &dir, &["script", "CellState.ys"]);
+    assert_eq!(code, 0);
+    let (code, second) = generator.job(2, &dir, &["script", "CellState.ys"]);
+    assert_eq!(code, 0);
+    assert_eq!(first, second);
+    fs::write(dir.join("CellState.g.rs"), first).unwrap();
+    fs::remove_file(dir.join("CellState.ys")).unwrap();
+    let args = [
+        "native",
+        "CellState.g.rs",
+        "--out",
+        "libcell.rlib",
+        "--crate-name",
+        "cell",
+    ];
+    assert_eq!(compiler.job(1, &dir, &args).0, 0);
+    let artifact = fs::read(dir.join("libcell.rlib")).unwrap();
+    fs::write(dir.join("CellState.g.rs"), "invalid Rust").unwrap();
+    assert_ne!(compiler.job(2, &dir, &args).0, 0);
+    assert_eq!(fs::read(dir.join("libcell.rlib")).unwrap(), artifact);
+    generator.ping("yog-generator");
+    compiler.ping("yog-compiler");
+    drop(generator);
+    drop(compiler);
     fs::remove_dir_all(dir).unwrap();
 }

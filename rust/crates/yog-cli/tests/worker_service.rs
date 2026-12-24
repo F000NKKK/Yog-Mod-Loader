@@ -206,6 +206,35 @@ fn supervised_profile_reuses_three_daemons_and_stops_intentionally() {
         let manifest: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert!(PathBuf::from(manifest["manifestPath"].as_str().unwrap()).is_file());
     }
+    fs::write(
+        dir.join("CellState.ys"),
+        include_str!("../../yog-script-build/tests/fixtures/native_records/CellState.ys"),
+    )
+    .unwrap();
+    let generated = run(&["generate", "--daemon", "script", "CellState.ys"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    fs::write(dir.join("CellState.g.rs"), generated.stdout).unwrap();
+    fs::remove_file(dir.join("CellState.ys")).unwrap();
+    let compiled = run(&[
+        "compile",
+        "--daemon",
+        "native",
+        "CellState.g.rs",
+        "--out",
+        "libcell.rlib",
+        "--crate-name",
+        "cell",
+    ]);
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    assert!(dir.join("libcell.rlib").is_file());
     let status = run(&["services", "status", "--json", "--require-ready"]);
     let second: Value = serde_json::from_slice(&status.stdout).unwrap();
     for service in first["services"].as_array().unwrap() {

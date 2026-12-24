@@ -36,6 +36,15 @@ yog services stop
 
 The supervisor uses the selected product and CLI version. It checks each worker via a private local channel, restarts unexpected exits with backoff, and never replays failed jobs automatically. Installer maintenance takes a per-product lock before stopping or replacing tools; Stable and Nightly remain independent. Job output and cancellation use the framed worker protocol; Analyzer retains standard LSP on its own endpoint. The direct worker commands and current editor command paths remain available during migration. The SVG and ICO tool identities live in `icons/`.
 
+### Independent native stages
+
+```sh
+yog-generator script CellState.ys > CellState.g.rs
+yog-compiler native CellState.g.rs --out libcell.rlib --crate-name cell
+```
+
+The same stages are available as `yog generate script` and `yog compile native`, including the explicit `--daemon` route. The generator emits the entire checked Rust unit to stdout. The compiler consumes only that unit, uses the pinned Rust compiler and replaces the destination only on success. A Rust mod can link the rlib using `--extern cell=libcell.rlib`; authored public classes and methods retain their generated names. Native lowering supports only the subset documented by [yog-script-build](../yog-script-build/README.md), not arbitrary Yog Script or JVM code.
+
 ## Source and verification
 
 From the repository’s rust/ directory:

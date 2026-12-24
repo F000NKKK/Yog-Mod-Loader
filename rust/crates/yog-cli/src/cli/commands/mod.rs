@@ -5,12 +5,14 @@ mod add;
 mod bench;
 mod build;
 mod check;
+mod compile_native;
 mod content;
 mod control;
 mod data;
 mod design_host;
 mod designer_lib;
 mod doctor;
+mod emit_native;
 mod help;
 mod import;
 mod mappings;
@@ -42,6 +44,8 @@ macro_rules! commands {
 
 commands!(
     build,
+    compile_native,
+    emit_native,
     check,
     prepare,
     schema,
