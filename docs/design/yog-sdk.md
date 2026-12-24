@@ -45,8 +45,35 @@ target = "jvm"
 
 Versions are concrete release identities, not ranges. The example version is
 illustrative, not a released SDK. The compiler backend selection remains
-independent of the tooling SDK version. The current native standalone
-generation path does not yet package mixed Rust/JVM source sets into a mod.
+independent of the tooling SDK version. One authored-source snapshot is
+partitioned before generation: Rust-selected files are lowered together, the
+remaining `.ys` files and generated JVM bindings are compiled into Java jars,
+and `.yns` remains JVM-only. The ordinary mod build links and packages both.
+
+The native unit is a generated, non-publishable Cargo dependency under
+`obj/yog-script-native/`. Its public Rust contract uses the existing native
+lowerer's names. For example, with `src/Simulation/Kernel.ys` selected for Rust:
+
+```ys
+public record Kernel(i32 Value);
+```
+
+An authored `src/lib.rs` can directly use it:
+
+```rust
+use yog_script_native::YsKernel;
+let cell = YsKernel::new(23);
+assert_eq!(cell.ys_Value(), 23);
+```
+
+The generator writes `native.g.rs` and a Cargo manifest; a build with no Rust
+sources removes those outputs and the dependency. The SDK identity is recorded
+in the generated source so that switching exact SDKs also invalidates it.
+The JVM partition does not duplicate native classes. Direct calls inside it
+use Java, not JNI. Direct references to an opposite-target declaration and
+native `[Provide]` exports are currently diagnosed rather than silently
+ignored; runtime bus registration and compiler-generated cross-target bindings
+are a separate, unfinished step.
 
 The installed manifest is `$YOG_HOME/components/yog.sdk.toolchain/<version>/sdk.toml`.
 The SDK archive is an ordinary parallel-version component, exactly like other
@@ -67,9 +94,11 @@ protocol = 1
 ```
 
 The selection reader, strict component receipt matching, project guard and
-per-SDK worker endpoint isolation are implemented in source. The installer
-still needs to acquire and persist complete SDK manifests, and IDLE needs to
-use the SDK-selected analyzer for each project. The launcher selects the exact
+per-SDK worker endpoint isolation are implemented in source. Installer resolves
+and tracks exact shared SDK archive members, and IDLE selects the project
+analyzer and Rust toolchain from its SDK. Saving another SDK version restarts
+the workspace language servers. These integrations require their matching
+future releases. The launcher selects the exact
 installed CLI executable and probes its reported version before delegating the
 original arguments. On Unix this replaces the launcher process; on Windows
 the selected CLI inherits the caller standard streams. A missing or falsely

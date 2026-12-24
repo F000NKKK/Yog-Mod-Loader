@@ -24,6 +24,7 @@ pub(crate) struct Prepared {
     pub(super) resources: yres::Compiled,
     /// `content/**/*.yblock|*.yitem` — blocks and items.
     pub(super) content: content::Compiled,
+    pub(super) targets: crate::script::targets::TargetPlan,
 }
 
 /// What every command that compiles does first (`yog build`, `yog check`):
@@ -33,8 +34,9 @@ pub(crate) fn prepare() -> Result<Prepared, String> {
     require_profile_toolchain()?;
     let root = project_root()?;
     let mut meta = read_meta(&root).map_err(|e| diagnostics::failed(build_problem::MANIFEST, e))?;
-    crate::script::validate_targets(&root, &meta)
+    let targets = crate::script::targets::TargetPlan::read(&root, &meta)
         .map_err(|e| diagnostics::failed(build_problem::MANIFEST, e))?;
+    let native = crate::script::native::generate(&root, &meta, &targets)?;
     // Resources first: `.yui` screens and yog.toml (name, description,
     // icon) refer to them.
     let resources = yres::compile(&root, &meta.id)?;
@@ -51,9 +53,9 @@ pub(crate) fn prepare() -> Result<Prepared, String> {
     content::write_source(&root, &content)?;
     // Yog Script: read and resolved, its errors stop the build.
     generate_screens(&root)?;
-    crate::script::check(&root, &content.ids)?;
+    crate::script::check_project(&root, &content.ids, &targets)?;
     script_lib::write(&root, content.source.is_some())?;
-    let build_dir = write_build_dir(&root, &meta)?;
+    let build_dir = write_build_dir(&root, &meta, native)?;
     settle_lock(&root, &build_dir)?;
     Ok(Prepared {
         root,
@@ -61,6 +63,7 @@ pub(crate) fn prepare() -> Result<Prepared, String> {
         build_dir,
         resources,
         content,
+        targets,
     })
 }
 
@@ -87,10 +90,14 @@ pub(super) fn read_meta(root: &Path) -> Result<YogToml, String> {
 
 /// `obj/`: its `Cargo.toml`, the benches', the screens' code, the
 /// toolchain; the editor pointed at it.
-fn write_build_dir(root: &Path, meta: &YogToml) -> Result<PathBuf, String> {
+fn write_build_dir(
+    root: &Path,
+    meta: &YogToml,
+    native: crate::script::native::NativeUnit,
+) -> Result<PathBuf, String> {
     let benches = bench::discover(root).map_err(diagnostics::reported)?;
     bench::write_sources(root, &benches)?;
-    let build_dir = write_cargo_graph(root, meta, &benches)?;
+    let build_dir = write_cargo_graph(root, meta, &benches, native)?;
     configure_editor(root).map_err(|e| format!("configuring .vscode/settings.json: {e}"))?;
     Ok(build_dir)
 }
@@ -115,13 +122,14 @@ pub(super) fn write_cargo_graph(
     root: &Path,
     meta: &YogToml,
     benches: &[bench::BenchFile],
+    native: crate::script::native::NativeUnit,
 ) -> Result<PathBuf, String> {
     let build_dir = root.join(yog_ids::project::OBJ);
     std::fs::create_dir_all(&build_dir).map_err(|e| e.to_string())?;
     for (name, text) in [
         (
             CARGO_TOML,
-            generate_cargo_toml(meta, benches, &script_lib::lib_path(root)),
+            generate_cargo_toml(meta, benches, &script_lib::lib_path(root), native),
         ),
         ("rust-toolchain.toml", generate_rust_toolchain()),
     ] {

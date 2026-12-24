@@ -871,7 +871,11 @@ different dialect of `.ys`.
 - Every mod has a native: the generated Rust of its content and `.yui`
   design, with a crate root `yog build` writes when the mod has no
   `src/lib.rs`. Its Yog Script reaches it through generated bindings
-  (`ys-bindings.md`). The future Rust target will be selected explicitly; it is not part of today's build.
+  (`ys-bindings.md`). The explicit `[script]` target and `[script.files]`
+  overrides route supported native classes, records and numeric functions to
+  the generated Rust dependency; the other sources compile to JVM jars.
+  Native service registration and direct cross-target bindings are still
+  unsupported (see `yog-sdk.md`).
 - Line numbers: bytecode carries `SourceFile` = the `.ys` and its lines.
 
 ### Parameter information in editors

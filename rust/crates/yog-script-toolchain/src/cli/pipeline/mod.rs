@@ -136,6 +136,7 @@ pub(crate) fn build(
         build_dir,
         resources,
         content,
+        targets,
     } = prepare()?;
     // A mod without Rust still has a native: its content's
     // (`script_lib`'s generated root).
@@ -147,7 +148,9 @@ pub(crate) fn build(
     }
     let ids = content.ids.clone();
     let mut assets = assets(&root, resources, content, dev)?;
-    assets.extend(crate::script::jvm::jars(&root, &meta, &build_dir, &ids)?);
+    assets.extend(crate::script::jvm::jars(
+        &root, &meta, &build_dir, &ids, &targets,
+    )?);
     let bin = root.join(yog_ids::project::BIN);
     std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
     let bundled = match symbols {

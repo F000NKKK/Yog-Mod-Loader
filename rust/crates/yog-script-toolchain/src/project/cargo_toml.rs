@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 /// `benches`: the mod's `yog bench` files — they add `[dev-dependencies]`,
 /// `[[bench]]` targets and an `rlib` for them to link.
 /// `lib`: the crate root, from `obj/` ([`crate::project::script_lib::lib_path`]).
-pub fn generate_cargo_toml(
+pub(crate) fn generate_cargo_toml(
     meta: &YogToml,
     benches: &[crate::project::bench::BenchFile],
     lib: &str,
+    native: crate::script::native::NativeUnit,
 ) -> String {
     let authors_toml = authors_line(meta);
     let edition = meta.edition.as_deref().unwrap_or(DEFAULT_EDITION);
@@ -34,7 +35,7 @@ path       = {lib:?}
 {api_dep}
 {data_dep}
 {deps}
-{bench}{patch}"#,
+{native}{bench}{patch}"#,
         header = Header {
             tool: "`yog build`",
             source: "yog.toml",
@@ -51,6 +52,7 @@ path       = {lib:?}
         api_dep = meta.api_line(),
         data_dep = DATA_DEP,
         deps = deps_lines.join("\n"),
+        native = native.dependency(),
         patch = patch,
         crate_types = if benches.is_empty() {
             r#"["cdylib"]"#

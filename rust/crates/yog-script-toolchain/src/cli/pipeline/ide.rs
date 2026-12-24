@@ -23,7 +23,16 @@ pub(crate) fn prepare() -> Result<PathBuf, String> {
     // Guarantee a crate root even for a newly-created Script-only project,
     // before best-effort content generation.
     script_lib::write(&root, root.join(content::GENERATED_FILE).is_file())?;
-    let build_dir = write_cargo_graph(&root, &meta, &benches)?;
+    let native = match crate::script::targets::TargetPlan::read(&root, &meta)
+        .and_then(|targets| crate::script::native::generate(&root, &meta, &targets))
+    {
+        Ok(native) => native,
+        Err(error) => {
+            partial("native script binding", error);
+            crate::script::native::NativeUnit::Absent
+        }
+    };
+    let build_dir = write_cargo_graph(&root, &meta, &benches, native)?;
     restore_lock(&root, &build_dir)?;
     generate_content(&root, &meta, &refs);
     generate_screens(&root, &refs);

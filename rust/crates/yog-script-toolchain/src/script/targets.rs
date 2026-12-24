@@ -5,44 +5,70 @@ use std::{collections::BTreeMap, path::Path};
 use yog_formats::manifest::{ScriptSection, ScriptTarget};
 use yog_ids::Format;
 
-use crate::project::manifest::{SOURCES_DIR, YogToml};
+use crate::project::manifest::YogToml;
+use yog_script_analyzer::script::jvm::{authored_sources, generated_sources};
+use yog_script_build::native::NativeSource;
 
-/// Validate targets before invoking the compiler or generating build output.
-pub fn validate_targets(root: &Path, meta: &YogToml) -> Result<(), String> {
-    let Some(settings) = &meta.script else {
-        return Ok(());
-    };
-    let files = crate::files::of(&root.join(SOURCES_DIR), Format::Script);
-    validate(
-        settings,
-        files.iter().map(|file| crate::shown_path(root, file)),
-    )
+/// Exact authored-source routing. Generated `.ys` bindings remain JVM sources.
+pub(crate) struct TargetPlan {
+    targets: BTreeMap<String, ScriptTarget>,
+    sources: Vec<(String, String)>,
 }
 
-fn validate(settings: &ScriptSection, names: impl Iterator<Item = String>) -> Result<(), String> {
-    let mut resolved: BTreeMap<_, _> = names.map(|name| (name, settings.target)).collect();
-    for (name, target) in &settings.files.0 {
-        if !is_source_path(name) {
-            return Err(format!(
-                "script.files: {name:?} must be a project-relative src/**/*.ys path using '/'"
-            ));
+impl TargetPlan {
+    pub(crate) fn read(root: &Path, meta: &YogToml) -> Result<Self, String> {
+        Self::resolve(meta.script.as_ref(), authored_sources(root)?)
+    }
+
+    fn resolve(
+        settings: Option<&ScriptSection>,
+        sources: Vec<(String, String)>,
+    ) -> Result<Self, String> {
+        let default = settings.map_or(ScriptTarget::Jvm, |settings| settings.target);
+        let mut resolved: BTreeMap<_, _> = sources
+            .iter()
+            .map(|(name, _)| (name.clone(), default))
+            .collect();
+        for (name, target) in settings.into_iter().flat_map(|settings| &settings.files.0) {
+            if !is_source_path(name) {
+                return Err(format!(
+                    "script.files: {name:?} must be a project-relative src/**/*.ys path using '/'"
+                ));
+            }
+            let Some(current) = resolved.get_mut(name) else {
+                return Err(format!(
+                    "script.files: {name:?} is not an authored Yog Script file"
+                ));
+            };
+            *current = *target;
         }
-        let Some(current) = resolved.get_mut(name) else {
-            return Err(format!(
-                "script.files: {name:?} is not an authored Yog Script file"
-            ));
-        };
-        *current = *target;
+        Ok(Self {
+            targets: resolved,
+            sources,
+        })
     }
-    if let Some((name, _)) = resolved
-        .iter()
-        .find(|(_, target)| **target == ScriptTarget::Rust)
-    {
-        return Err(format!(
-            "{name}: the Yog Script Rust target is not implemented yet; select jvm to build this file"
-        ));
+
+    pub(crate) fn rust_sources(&self) -> impl Iterator<Item = NativeSource<'_>> {
+        self.sources
+            .iter()
+            .filter(|(name, _)| self.is_rust(name))
+            .map(|(name, text)| NativeSource { name, text })
     }
-    Ok(())
+
+    fn is_rust(&self, name: &str) -> bool {
+        self.targets.get(name) == Some(&ScriptTarget::Rust)
+    }
+
+    pub(crate) fn jvm_sources(&self, root: &Path) -> Result<Vec<(String, String)>, String> {
+        let mut sources: Vec<_> = self
+            .sources
+            .iter()
+            .filter(|(name, _)| !self.is_rust(name))
+            .cloned()
+            .collect();
+        sources.extend(generated_sources(root)?);
+        Ok(sources)
+    }
 }
 
 fn is_source_path(path: &str) -> bool {
@@ -64,31 +90,43 @@ mod tests {
             .unwrap()
     }
 
-    fn two_files() -> impl Iterator<Item = String> {
+    fn two_files() -> Vec<(String, String)> {
         ["src/Ui.ys", "src/cost/Quote.ys"]
             .into_iter()
-            .map(str::to_owned)
+            .map(|name| (name.to_owned(), String::new()))
+            .collect()
     }
 
     #[test]
     fn exact_file_target_overrides_project_default() {
         let config = config("[script]\ntarget = 'rust'\n[script.files]\n'src/Ui.ys' = 'jvm'\n");
         assert!(
-            validate(&config, two_files())
-                .unwrap_err()
-                .starts_with("src/cost/Quote.ys:")
+            TargetPlan::resolve(Some(&config), two_files())
+                .unwrap()
+                .rust_sources()
+                .map(|source| source.name)
+                .eq(["src/cost/Quote.ys"])
         );
-        assert!(validate(&config, two_files().take(1)).is_ok());
+        assert!(
+            TargetPlan::resolve(Some(&config), two_files().into_iter().take(1).collect())
+                .unwrap()
+                .rust_sources()
+                .map(|source| source.name)
+                .next()
+                .is_none()
+        );
     }
 
     #[test]
-    fn native_target_requires_a_backend_even_when_other_files_build_for_java() {
+    fn native_target_does_not_change_other_files() {
         let config = config("[script.files]\n'src/cost/Quote.ys' = 'rust'\n");
         assert_eq!(config.target, ScriptTarget::Jvm);
         assert!(
-            validate(&config, two_files())
-                .unwrap_err()
-                .contains("Rust target is not implemented")
+            TargetPlan::resolve(Some(&config), two_files())
+                .unwrap()
+                .rust_sources()
+                .map(|source| source.name)
+                .eq(["src/cost/Quote.ys"])
         );
     }
 
@@ -105,7 +143,9 @@ mod tests {
             "obj/generated/content.ys",
         ] {
             let config = config(&format!("[script.files]\n'{name}' = 'jvm'\n"));
-            let error = validate(&config, two_files()).unwrap_err();
+            let error = TargetPlan::resolve(Some(&config), two_files())
+                .err()
+                .expect("invalid override");
             assert!(error.starts_with("script.files:"), "{name}: {error}");
         }
     }

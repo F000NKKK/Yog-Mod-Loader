@@ -2,8 +2,8 @@
 //! `yog-script-analyzer`, shared by the standalone language server and this CLI.
 
 pub mod jvm;
-mod targets;
-pub use targets::validate_targets;
+pub(crate) mod native;
+pub(crate) mod targets;
 
 use crate::diagnostics;
 use crate::project::manifest::SOURCES_DIR as SOURCES;
@@ -18,26 +18,41 @@ pub(crate) use yog_script_analyzer::script::{
 /// it targets), its content files' (kind, id) `content`; an error when one
 /// has errors.
 pub fn check(root: &Path, content: &[(String, String)]) -> Result<(), String> {
-    let dir = root.join(SOURCES);
-    let files: Vec<_> = [Format::Script, Format::Nanites]
+    check_sources(root, content, None)
+}
+
+pub(crate) fn check_project(
+    root: &Path,
+    content: &[(String, String)],
+    targets: &targets::TargetPlan,
+) -> Result<(), String> {
+    check_sources(root, content, Some(targets))
+}
+
+fn check_sources(
+    root: &Path,
+    content: &[(String, String)],
+    targets: Option<&targets::TargetPlan>,
+) -> Result<(), String> {
+    let scripts = match targets {
+        Some(plan) => plan.jvm_sources(root)?,
+        None => yog_script_analyzer::script::jvm::sources(root)?,
+    };
+    let project = ScriptProject::from_sources(root, &scripts);
+    let generated = format!("{}/", yog_ids::project::GENERATED);
+    let mut files: Vec<_> = scripts
         .into_iter()
-        .flat_map(|format| crate::files::of(&dir, format))
-        .chain(
-            crate::files::of(&root.join(yog_ids::project::GENERATED), Format::Script)
-                .into_iter()
-                .filter(|file| file.to_string_lossy().ends_with(crate::ui::yui::SCRIPT_EXT)),
-        )
+        .filter(|(name, _)| {
+            !name.starts_with(&generated) || name.ends_with(crate::ui::yui::SCRIPT_EXT)
+        })
         .collect();
-    if files.is_empty() {
-        return Ok(());
+    for file in crate::files::of(&root.join(SOURCES), Format::Nanites) {
+        let text = std::fs::read_to_string(&file)
+            .map_err(|error| format!("{}: {error}", file.display()))?;
+        files.push((crate::shown_path(root, &file), text));
     }
-    // Every source's declarations once, not once a source.
-    let project = ScriptProject::read(root);
     let mut errors = 0;
-    for file in files {
-        let text =
-            std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let name = crate::shown_path(root, &file);
+    for (name, text) in files {
         let problems = project.check(&name, &text, Some(content));
         errors += problems.iter().filter(|d| d.is_error()).count();
         diagnostics::report_all(&problems);

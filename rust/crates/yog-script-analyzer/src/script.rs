@@ -158,7 +158,8 @@ impl ScriptProject {
         Self::from_sources(root, &jvm::sources(root).unwrap_or_default())
     }
 
-    fn from_sources(root: &Path, sources: &[(String, String)]) -> Self {
+    /// An explicit source partition, for example the JVM side of a mixed build.
+    pub fn from_sources(root: &Path, sources: &[(String, String)]) -> Self {
         Self::from_sources_reusing(root, sources, None)
     }
 

@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 use yog_script_build::{JvmBuild, build_jar};
 
+use super::targets::TargetPlan;
 use crate::diagnostics;
 use crate::project::manifest::YogToml;
-use yog_script_analyzer::script::jvm::sources;
 
 /// What a mod's compiled Yog Script's package starts with: `yogscript.<mod>`.
 use yog_ids::script_jvm::PACKAGE_ROOT;
@@ -24,14 +24,14 @@ const JDK_BIN: &str = "bin";
 
 /// The mod's scripts' jars as `.yog` entries, their content declarations
 /// bound to `content` (each file's (kind, id)); none when it has no `.ys`.
-pub fn jars(
+pub(crate) fn jars(
     root: &Path,
     meta: &YogToml,
     build_dir: &Path,
     content: &[(String, String)],
+    targets: &TargetPlan,
 ) -> Result<Vec<(String, Vec<u8>)>, String> {
-    super::validate_targets(root, meta)?;
-    let sources = sources(root)?;
+    let sources = targets.jvm_sources(root)?;
     if sources.is_empty() {
         return Ok(Vec::new());
     }
