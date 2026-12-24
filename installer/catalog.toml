@@ -47,6 +47,16 @@ requires = ["rust.toolchain"]
 source = { kind = "rust-component", toolchain = "1.100.0", component = "rust-src", probe = { kind = "sysroot-file", path = "lib/rustlib/src/rust/library/core/src/lib.rs" } }
 
 [[component]]
+id = "rust.fmt"
+parallel_versions = true
+name = "Rust formatter"
+localized = { "ru" = { name = "Форматировщик Rust", description = "rustfmt форматирует Rust-код в Yog IDLE." }, "zh-CN" = { name = "Rust 格式化工具", description = "rustfmt 为 Yog IDLE 格式化 Rust 源代码。" } }
+description = "rustfmt formats Rust source in Yog IDLE."
+group = "build"
+requires = ["rust.toolchain"]
+source = { kind = "rust-component", toolchain = "1.100.0", component = "rustfmt", probe = { kind = "version", binary = "rustfmt", prefix = "rustfmt " } }
+
+[[component]]
 id = "rust.targets"
 parallel_versions = true
 name = "Rust targets for every platform"

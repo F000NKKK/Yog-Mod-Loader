@@ -280,17 +280,23 @@ fn stop_all_reaps_two_sdk_supervisors_using_shared_worker_receipts() {
         executable("yog-script-analyzer"),
     )
     .unwrap();
-    let rustc = Command::new("rustup")
-        .args([
-            "which",
-            "--toolchain",
-            env!("CARGO_PKG_RUST_VERSION"),
-            "rustc",
-        ])
+    // Match the Installer's receipt: the Rustup proxy directory, not the
+    // resolved rustc executable inside a toolchain's sysroot.
+    let rust_bin = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .find(|dir| {
+            ["rustup", "rustc", "cargo"].iter().all(|tool| {
+                dir.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX))
+                    .is_file()
+            })
+        })
+        .expect("Rustup proxy directory");
+    let analyzer = Command::new(executable("yog-script-analyzer"))
+        .arg("--version")
         .output()
         .unwrap();
-    assert!(rustc.status.success(), "{rustc:?}");
-    let rustc = PathBuf::from(String::from_utf8_lossy(&rustc.stdout).trim());
+    assert!(analyzer.status.success(), "{analyzer:?}");
+    let banner = std::str::from_utf8(&analyzer.stdout).unwrap();
+    let analyzer_version = banner.trim().strip_prefix("yog-script-analyzer ").unwrap();
     let mut components = String::new();
     for (component, version, path) in [
         ("yog.cli", env!("CARGO_PKG_VERSION"), profile.cli.clone()),
@@ -306,10 +312,10 @@ fn stop_all_reaps_two_sdk_supervisors_using_shared_worker_receipts() {
         ),
         (
             "yog.script.analyzer",
-            "0.1.2",
+            analyzer_version,
             executable("yog-script-analyzer"),
         ),
-        (id::RUST_TOOLCHAIN, env!("CARGO_PKG_RUST_VERSION"), rustc),
+        (id::RUST_TOOLCHAIN, env!("CARGO_PKG_RUST_VERSION"), rust_bin),
     ] {
         inventory.put(Installed {
             id: component.into(),

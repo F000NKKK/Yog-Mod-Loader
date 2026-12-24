@@ -20,7 +20,7 @@ yog 命令创建项目、检查及构建 Rust/YS 模组、生成资源并打包 
 cargo install --locked yog-cli --version 0.63.0
 cargo install --locked yog-script-generator --version 0.1.0
 cargo install --locked yog-script-compiler --version 0.1.0
-cargo install --locked yog-script-analyzer --version 0.1.2
+cargo install --locked yog-script-analyzer --version 0.1.3
 yog --help
 ```
 

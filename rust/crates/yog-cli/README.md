@@ -20,7 +20,7 @@ Commands for the upcoming release (these versions are not yet published):
 cargo install --locked yog-cli --version 0.63.0
 cargo install --locked yog-script-generator --version 0.1.0
 cargo install --locked yog-script-compiler --version 0.1.0
-cargo install --locked yog-script-analyzer --version 0.1.2
+cargo install --locked yog-script-analyzer --version 0.1.3
 yog --help
 ```
 

@@ -120,10 +120,10 @@ yog-data = { version = "0.15.0", path = "crates/yog-data" }
 yog-dimensions = { version = "0.22.0", path = "crates/yog-dimensions" }
 yog-event = { version = "0.16.0", path = "crates/yog-event" }
 yog-font = { version = "0.12.0", path = "crates/yog-font" }
-yog-formats = { version = "0.20.0", path = "crates/yog-formats" }
+yog-formats = { version = "0.20.1", path = "crates/yog-formats" }
 yog-gfx = { version = "0.39.0", path = "crates/yog-gfx" }
 yog-graphics = { version = "0.12.0", path = "crates/yog-graphics" }
-yog-home = { version = "0.12.0", path = "crates/yog-home" }
+yog-home = { version = "0.12.1", path = "crates/yog-home" }
 yog-hot-reload = { version = "0.11.0", path = "crates/yog-hot-reload" }
 yog-ids = { version = "0.11.0", path = "crates/yog-ids" }
 yog-mirror = { version = "0.8.0", path = "crates/yog-mirror" }
@@ -135,12 +135,12 @@ yog-logging = { version = "0.8.0", path = "crates/yog-logging" }
 yog-network = { version = "0.10.0", path = "crates/yog-network" }
 yog-registry = { version = "0.46.0", path = "crates/yog-registry" }
 yog-mappings = { version = "0.6.0", path = "crates/yog-mappings" }
-yog-script-analyze = { version = "0.8.2", path = "crates/yog-script-analyze" }
-yog-script-analyzer = { version = "0.1.2", path = "crates/yog-script-analyzer", default-features = false }
+yog-script-analyze = { version = "0.8.3", path = "crates/yog-script-analyze" }
+yog-script-analyzer = { version = "0.1.3", path = "crates/yog-script-analyzer", default-features = false }
 yog-script-ids = { version = "0.5.0", path = "crates/yog-script-ids" }
-yog-script-build = { version = "0.8.2", path = "crates/yog-script-build" }
+yog-script-build = { version = "0.8.3", path = "crates/yog-script-build" }
 yog-script-run = { version = "0.7.0", path = "crates/yog-script-run" }
-yog-script-java = { version = "0.7.1", path = "crates/yog-script-java" }
+yog-script-java = { version = "0.7.2", path = "crates/yog-script-java" }
 yog-storage = { version = "0.10.0", path = "crates/yog-storage" }
 yog-symbols = { version = "0.14.1", path = "crates/yog-symbols" }
 yog-ui = { version = "0.54.0", path = "crates/yog-ui" }
