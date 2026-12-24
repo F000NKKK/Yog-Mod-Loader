@@ -16,6 +16,24 @@ public readonly record QueuedEntry(LogLevel Level, string Category, EventId Even
 public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDisposable {
     private readonly Channel<Queued> _queue = Channel.CreateUnbounded<Queued>();
     private readonly Once<Task> _writing = new Once<Task>();
+    private readonly i32 _capacity;
+    private readonly Atomic<i32> _accepted = new Atomic<i32>(0);
+    private readonly Atomic<i64> _dropped = new Atomic<i64>(0i64);
+
+    /// The unbounded form does not discard entries due to capacity.
+    public QueuedLoggerProvider() { _capacity = 0; }
+
+    /// A positive bound counts queued and in-flight log entries. When full,
+    /// the newest log entry is discarded; flush markers are not log entries.
+    public QueuedLoggerProvider(i32 capacity) {
+        if (capacity <= 0) { panic!("queued logger capacity must be positive"); }
+        _capacity = capacity;
+    }
+
+    /// Zero means unbounded. The bound never applies to flush requests.
+    public i32 Capacity => _capacity;
+    /// Entries discarded solely because the configured queue was full.
+    public i64 DroppedCount => _dropped.Load();
 
     /// What it's asked to write: an entry, or where a flush waits.
     private readonly record Queued(QueuedEntry? Entry, TaskCompletionSource? Flushed);
@@ -31,9 +49,26 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     /// `entry` queued, its writer started the first time.
     private void Enqueue(QueuedEntry entry) {
         let writing = Started();
-        if (!writing.IsCompleted) {
-            _queue.Writer.TryWrite(new Queued(entry, null));
+        if (writing.IsCompleted || !ReserveEntry()) { return; }
+        if (!_queue.Writer.TryWrite(new Queued(entry, null))) { ReleaseEntry(); }
+    }
+
+    /// Nonblocking admission. The CAS reserves before publishing a record so
+    /// concurrent producers cannot exceed capacity even while the sink waits.
+    private bool ReserveEntry() {
+        if (_capacity == 0) { return true; }
+        while (true) {
+            i32 current = _accepted.Load();
+            if (current >= _capacity) {
+                _dropped.Increment();
+                return false;
+            }
+            if (_accepted.CompareExchange(current, current + 1) == current) { return true; }
         }
+    }
+
+    private void ReleaseEntry() {
+        if (_capacity != 0) { _accepted.Decrement(); }
     }
 
     /// Waits for every entry queued so far to be written, or propagates a
@@ -72,13 +107,18 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     /// entries. Existing flush callers are awakened by the writer task.
     private void DiscardPending() {
         _queue.Writer.Complete();
-        while (_queue.Reader.TryRead() != null) { }
+        while (true) {
+            let discarded = _queue.Reader.TryRead();
+            if (discarded == null) { break; }
+            if (discarded.Entry != null) { ReleaseEntry(); }
+        }
     }
 
     private async Task Drain() {
         await foreach (let q in _queue.Reader.ReadAllAsync()) {
             if (q.Entry != null) {
                 await WriteAsync(q.Entry);
+                ReleaseEntry();
             }
             q.Flushed?.TrySetResult();
         }

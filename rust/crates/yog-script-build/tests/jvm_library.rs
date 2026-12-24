@@ -349,3 +349,54 @@ public readonly sealed class GatedSink : QueuedLoggerProvider {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn bounded_logger_drops_only_excess_entries_without_losing_flush_markers() {
+    let source = r#"using System.Logging;
+using System.Threading;
+using System.Threading.Tasks;
+public readonly sealed class BoundedSink : QueuedLoggerProvider {
+    public readonly TaskCompletionSource Entered = new TaskCompletionSource();
+    public readonly TaskCompletionSource Gate = new TaskCompletionSource();
+    public readonly Atomic<i32> Written = new Atomic<i32>(0);
+    public BoundedSink(i32 capacity) : base(capacity) { }
+    protected override async Task WriteAsync(QueuedEntry entry) {
+        Entered.TrySetResult();
+        await Gate.Task;
+        Written.Increment();
+    }
+}"#;
+    let Some(result) = support::run(
+        &[("BoundedSink.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> {
+        var timeout = dev.yog.script.TimeSpan.FromSeconds(4);
+        for(int capacity : new int[]{2,257}) {
+        var sink = new t.BoundedSinkScript.BoundedSink(capacity);
+        var logger = sink.CreateLogger("bounded");
+        dev.yog.script.logging.LoggerExtensions.LogInformation(logger,"first",new Object[]{});
+        if(!sink.Entered.Task().Wait(timeout)) return "writer did not start";
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            var futures = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for(int i=0;i<8;i++) futures.add(pool.submit(() -> {
+                for(int n=0;n<125;n++) dev.yog.script.logging.LoggerExtensions.LogInformation(logger,"burst",new Object[]{});
+            }));
+            for(var f:futures) f.get(3,java.util.concurrent.TimeUnit.SECONDS);
+            if(sink.Capacity()!=capacity || sink.DroppedCount()!=(1001-capacity) || sink.Written.Load()!=0) return "admission exceeded capacity";
+            var flush = sink.FlushAsync();
+            if(flush.IsCompleted()) return "flush marker lost";
+            sink.Gate.SetResult();
+            if(!flush.Wait(timeout) || sink.Written.Load()!=capacity) return "drain lost accepted events";
+            dev.yog.script.logging.LoggerExtensions.LogInformation(logger,"after flush",new Object[]{});
+            if(!sink.FlushAsync().Wait(timeout) || sink.Written.Load()!=capacity+1) return "capacity was not released";
+            if(!sink.DisposeAsync().Wait(timeout) || sink.DroppedCount()!=(1001-capacity)) return "unexpected dropped entries";
+        } catch(Exception e) { return e.toString(); }
+        finally { pool.shutdownNow(); sink.Gate.TrySetResult(); }
+        }
+        return "PASS";
+    }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
