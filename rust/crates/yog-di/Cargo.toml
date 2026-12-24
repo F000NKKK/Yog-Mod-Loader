@@ -11,3 +11,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 yog-sync = { workspace = true }
+
+[dev-dependencies]
+# The source-built native scheduler is used only for the integration test.
+yog-script-runtime = { path = "../yog-script-runtime" }

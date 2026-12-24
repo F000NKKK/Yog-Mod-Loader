@@ -2620,6 +2620,7 @@ dependencies = [
 name = "yog-di"
 version = "0.1.0"
 dependencies = [
+ "yog-script-runtime",
  "yog-sync",
 ]
 

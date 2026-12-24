@@ -68,6 +68,7 @@ impl ContainerBuilder {
                 let service = factory(dependencies.resolve(scope)?)?;
                 Ok(Arc::new(service))
             })),
+            dispose: None,
             create_async: Box::new(move |scope| {
                 let shared = Arc::clone(&shared);
                 Box::pin(async move {
@@ -127,6 +128,7 @@ impl ContainerBuilder {
             lifetime,
             dependencies: keys,
             create: None,
+            dispose: None,
             create_async: Box::new(move |scope| {
                 let shared = Arc::clone(&shared);
                 Box::pin(async move {
@@ -136,6 +138,44 @@ impl ContainerBuilder {
                 })
             }),
         })
+    }
+
+    /// Attach explicit asynchronous teardown to a registered scoped or
+    /// singleton service. It runs only if that lifetime activated the value.
+    /// The callback receives the original typed Arc, and may release logical
+    /// resources without changing ordinary Arc ownership.
+    ///
+    /// # Errors
+    /// The registration is absent, transient, or already has a disposer.
+    pub fn on_dispose_async<T, F, Fut>(&mut self, dispose: F) -> Result<&mut Self, Error>
+    where
+        T: ?Sized + Send + Sync + 'static,
+        F: Fn(Arc<T>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<(), Error>> + Send + 'static,
+    {
+        let key = ServiceKey::of::<T>();
+        let index = self
+            .indexes
+            .get(&key)
+            .copied()
+            .ok_or(Error::MissingService {
+                service: key,
+                required_by: None,
+            })?;
+        let entry = &mut self.entries[index];
+        if entry.lifetime == Lifetime::Transient {
+            return Err(Error::TransientDisposer(key));
+        }
+        if entry.dispose.is_some() {
+            return Err(Error::DuplicateDisposer(key));
+        }
+        entry.dispose = Some(Box::new(move |erased| {
+            match erased.downcast_ref::<Arc<T>>().cloned() {
+                Some(service) => Box::pin(dispose(service)),
+                None => Box::pin(async move { Err(Error::TypeMismatch(key)) }),
+            }
+        }));
+        Ok(self)
     }
 
     fn add(&mut self, entry: Entry) -> Result<&mut Self, Error> {

@@ -5,7 +5,7 @@ use std::fmt;
 use crate::ServiceKey;
 
 /// A dependency graph or activation failure.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Error {
     /// More than one factory for a service type.
     DuplicateService(ServiceKey),
@@ -27,10 +27,27 @@ pub enum Error {
         /// A meaningful description of the failure.
         message: String,
     },
+    /// An explicitly registered disposer reported a failure.
+    Disposer {
+        service: ServiceKey,
+        message: String,
+    },
     /// A registered factory returned an unexpected stored type.
     TypeMismatch(ServiceKey),
     /// A registration or one of its dependencies needs asynchronous activation.
     AsyncActivationRequired(ServiceKey),
+    /// A caller tried to resolve from a closing or disposed scope.
+    ScopeDisposed,
+    /// The root has begun asynchronous disposal and cannot create scopes.
+    ContainerDisposed,
+    /// Scopes or cloned roots still own the singleton graph.
+    ContainerInUse,
+    /// A transient handle is caller-owned, not a cached lifetime value.
+    TransientDisposer(ServiceKey),
+    /// A service has already been assigned a disposal callback.
+    DuplicateDisposer(ServiceKey),
+    /// Disposal attempted every remaining service; these callbacks failed.
+    DisposalFailed(Vec<(ServiceKey, Error)>),
 }
 
 impl Error {
@@ -38,6 +55,15 @@ impl Error {
     #[must_use]
     pub fn factory<T: ?Sized + 'static>(message: impl Into<String>) -> Self {
         Self::Factory {
+            service: ServiceKey::of::<T>(),
+            message: message.into(),
+        }
+    }
+
+    /// Reports an error from a fallible lifetime disposal callback.
+    #[must_use]
+    pub fn disposer<T: ?Sized + 'static>(message: impl Into<String>) -> Self {
+        Self::Disposer {
             service: ServiceKey::of::<T>(),
             message: message.into(),
         }
@@ -79,9 +105,30 @@ impl fmt::Display for Error {
             Self::Factory { service, message } => {
                 write!(f, "factory for {}: {message}", service.name())
             }
+            Self::Disposer { service, message } => {
+                write!(f, "disposer for {}: {message}", service.name())
+            }
             Self::TypeMismatch(service) => write!(f, "type mismatch for {}", service.name()),
             Self::AsyncActivationRequired(service) => {
                 write!(f, "async activation required for {}", service.name())
+            }
+            Self::ScopeDisposed => f.write_str("scope is disposed"),
+            Self::ContainerDisposed => f.write_str("container is disposed"),
+            Self::ContainerInUse => f.write_str("container still has active scopes or clones"),
+            Self::TransientDisposer(service) => write!(
+                f,
+                "transient service {} has no cached lifetime",
+                service.name()
+            ),
+            Self::DuplicateDisposer(service) => {
+                write!(f, "duplicate disposer for {}", service.name())
+            }
+            Self::DisposalFailed(failures) => {
+                f.write_str("lifetime disposal failed")?;
+                for (service, error) in failures {
+                    write!(f, "; {}: {error}", service.name())?;
+                }
+                Ok(())
             }
         }
     }

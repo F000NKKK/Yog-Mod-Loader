@@ -56,8 +56,40 @@ is released before awaiting; cancelling or failing an activation releases its
 reservation and wakes waiters to retry. Waiters that have themselves cancelled
 are removed. Sync-only services keep their existing synchronous resolution path;
 their factories execute on the caller, even when requested through `resolve_async`.
-This API does not require a particular executor. Asynchronous disposal is not
-provided yet; returned Arc handles retain standard Rust ownership.
+This API does not require a particular executor.
+
+### Asynchronous lifetime disposal
+
+Register an explicit typed asynchronous disposer after registering a cached
+(scoped or singleton) service:
+
+```rust,ignore
+builder.on_dispose_async::<Connection, _, _>(|connection| async move {
+    connection.close().await.map_err(|e| yog_di::Error::disposer::<Connection>(e.to_string()))
+})?;
+let mut container = builder.build()?;
+let mut scope = container.scope();
+// Resolve and use the registered services.
+scope.dispose_async().await?;
+drop(scope);
+container.dispose_async().await?;
+```
+
+Only successfully activated values are disposed; consumers precede their
+dependencies. A scope rejects further resolution once disposal starts. The
+root requires exclusive ownership (drop all scopes and cloned roots before
+disposing its singleton cache). Disposal callbacks use the original typed
+`Arc<T>`; they may release logical resources but do not forcibly destroy
+escaped handles. Transient services remain caller-owned.
+
+A cancelled wait retains the pinned callback in the scope or root. A later
+call resumes it exactly once; reported failures are aggregated, including
+callback/poll panics in unwinding builds, while the remaining services drain.
+Synchronous `Drop` still only releases handles: it never secretly blocks,
+starts an executor or runs async callbacks. Explicitly await disposal before
+dropping the owner to guarantee teardown. DI reuses the caller's executor;
+the existing source-built `yog-script-runtime` scheduler is covered by an
+integration test, without adding it as a production dependency.
 
 - **Transient:** each resolve constructs a new service handle.
 - **Scoped:** one service for the lifetime of a particular scope.

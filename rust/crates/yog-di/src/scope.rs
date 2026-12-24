@@ -1,6 +1,7 @@
 //! Lifetime owners and local resolution. The caller retains typed Arc handles.
 
 use crate::async_slot::Claim;
+use crate::disposal::Disposal;
 use crate::graph::{Entry, Erased, Graph, Slot, release, slots};
 use crate::{Arc, Error, Lifetime, ServiceKey};
 use yog_sync::Mutex;
@@ -13,12 +14,19 @@ use yog_sync::Mutex;
 pub struct Scope {
     graph: Arc<Graph>,
     scoped: Vec<Option<Slot>>,
+    closed: bool,
+    disposal: Mutex<Option<Box<Disposal>>>,
 }
 
 impl Scope {
     pub(crate) fn new(graph: Arc<Graph>) -> Self {
         let scoped = slots(&graph.entries, &graph.requires_async, Lifetime::Scoped);
-        Self { graph, scoped }
+        Self {
+            graph,
+            scoped,
+            closed: false,
+            disposal: Mutex::new(None),
+        }
     }
 
     /// Activates a service with its declared lifetime and returns a typed handle.
@@ -29,6 +37,9 @@ impl Scope {
     /// The service is unregistered, a factory failed, or asynchronous activation
     /// is required for the service or one of its dependencies.
     pub fn resolve<T: ?Sized + Send + Sync + 'static>(&self) -> Result<Arc<T>, Error> {
+        if self.closed {
+            return Err(Error::ScopeDisposed);
+        }
         let key = ServiceKey::of::<T>();
         let index = self.graph.index(key)?;
         if self.graph.requires_async[index] {
@@ -50,6 +61,9 @@ impl Scope {
     /// # Errors
     /// The service is unregistered or a factory failed.
     pub async fn resolve_async<T: ?Sized + Send + Sync + 'static>(&self) -> Result<Arc<T>, Error> {
+        if self.closed {
+            return Err(Error::ScopeDisposed);
+        }
         let key = ServiceKey::of::<T>();
         let index = self.graph.index(key)?;
         if !self.graph.requires_async[index] {
@@ -68,6 +82,23 @@ impl Scope {
             Some(Slot::Sync(_)) => return Err(Error::TypeMismatch(key)),
         };
         Self::typed(erased, key)
+    }
+
+    /// Close this scope and await explicit disposal of its activated scoped
+    /// services, consumers before dependencies. No lifetime lock is held
+    /// across await. Cancelling this wait preserves progress for another call.
+    ///
+    /// # Errors
+    /// Returns every reported disposer failure after all callbacks finish.
+    pub async fn dispose_async(&mut self) -> Result<(), Error> {
+        self.closed = true;
+        let disposal = self
+            .disposal
+            .get_mut()
+            .get_or_insert_with(|| Box::new(Disposal::new(self.graph.order.len())));
+        disposal
+            .drain(&mut self.scoped, &self.graph.entries, &self.graph.order)
+            .await
     }
 
     fn slot(&self, index: usize, lifetime: Lifetime) -> Option<&Slot> {
@@ -110,6 +141,7 @@ impl Scope {
 
 impl Drop for Scope {
     fn drop(&mut self) {
+        drop(self.disposal.get_mut().take());
         release(&mut self.scoped, &self.graph.order);
     }
 }

@@ -1,66 +1,14 @@
+mod support;
 use std::{
-    future::Future,
-    pin::{Pin, pin},
+    pin::pin,
     sync::atomic::{AtomicUsize, Ordering},
-    task::{Context, Poll, Wake, Waker},
+    task::Poll,
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
+use support::{Gate, WakeCount, poll, ready, run};
 
 use yog_di::{Arc, ContainerBuilder, Error, Lifetime, ServiceKey, dependency};
-use yog_sync::Mutex;
-
-#[derive(Default)]
-struct Gate {
-    state: Mutex<(bool, Option<Waker>)>,
-}
-
-impl Gate {
-    fn open(&self) {
-        let waker = {
-            let mut state = self.state.lock();
-            state.0 = true;
-            state.1.take()
-        };
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-    }
-
-    async fn wait(&self) {
-        std::future::poll_fn(|cx| {
-            let mut state = self.state.lock();
-            if state.0 {
-                Poll::Ready(())
-            } else {
-                state.1 = Some(cx.waker().clone());
-                Poll::Pending
-            }
-        })
-        .await
-    }
-}
-
-#[derive(Default)]
-struct WakeCount(AtomicUsize);
-
-impl Wake for WakeCount {
-    fn wake(self: Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-fn poll<F: Future>(future: Pin<&mut F>, wake: &Arc<WakeCount>) -> Poll<F::Output> {
-    let waker = Waker::from(Arc::clone(wake));
-    future.poll(&mut Context::from_waker(&waker))
-}
-
-fn ready<T>(result: Poll<Result<T, Error>>) -> T {
-    match result {
-        Poll::Ready(Ok(value)) => value,
-        _ => panic!("expected successful activation"),
-    }
-}
 
 struct Service(usize);
 struct Consumer(Arc<Service>);
@@ -194,29 +142,6 @@ fn fallible_async_activation_can_retry_and_does_not_cache_failure() {
     assert_eq!(one.0, 7);
     assert!(Arc::ptr_eq(&one, &two));
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
-}
-
-struct ThreadWake(thread::Thread);
-impl Wake for ThreadWake {
-    fn wake(self: Arc<Self>) {
-        self.0.unpark();
-    }
-}
-
-fn run<F: Future>(future: F) -> F::Output {
-    let mut future = pin!(future);
-    let waker = Waker::from(Arc::new(ThreadWake(thread::current())));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match future.as_mut().poll(&mut Context::from_waker(&waker)) {
-            Poll::Ready(value) => return value,
-            Poll::Pending => {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                assert!(!remaining.is_zero(), "async activation timed out");
-                thread::park_timeout(remaining);
-            }
-        }
-    }
 }
 
 #[test]

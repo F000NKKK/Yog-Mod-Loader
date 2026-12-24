@@ -4,6 +4,7 @@ mod async_slot;
 mod builder;
 mod container;
 mod dependency;
+mod disposal;
 mod error;
 mod graph;
 mod key;

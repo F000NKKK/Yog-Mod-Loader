@@ -75,3 +75,21 @@ The scalar-only native Yog Script backend likewise cannot run this object-based
 library. There is no automatic JNI fallback. Constructor reflection/autowiring
 and integration with module hot-reload lifetimes are not part of this initial
 local container.
+
+## Native explicit asynchronous lifetime teardown
+
+The Rust container now accepts a typed `on_dispose_async` callback for
+scoped and singleton registrations. The scope or exclusive root owns a
+resumable drain plan over the existing validated reverse dependency order.
+Only activated cache entries are processed; same callback futures persist
+across a dropped disposal wait, and errors are accumulated until the drain
+finishes. Existing `Arc` ownership and synchronous Drop semantics are not
+changed: logical teardown is opt-in and explicitly awaited. The integration
+test runs this path on `yog-script-runtime` without coupling the published DI
+crate to a particular executor.
+
+The authored Yog Script JVM container currently has asynchronous activation
+and synchronous scope release. Implementing its corresponding
+`IAsyncDisposable` lifetime protocol (including in-flight activations,
+closed-root handling and dependency order) is the next layer; this native
+step does not claim that cross-backend disposal parity is complete.

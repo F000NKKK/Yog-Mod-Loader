@@ -5,7 +5,11 @@ use std::collections::HashMap;
 
 use yog_sync::Mutex;
 
-use crate::{Arc, Error, Lifetime, ResolveFuture, Scope, ServiceKey, async_slot::AsyncSlot};
+use crate::{
+    Arc, Error, Lifetime, ResolveFuture, Scope, ServiceKey,
+    async_slot::AsyncSlot,
+    disposal::{Disposal, Disposer},
+};
 
 pub(crate) type Erased = Arc<dyn Any + Send + Sync>;
 type Factory = Box<dyn Fn(&Scope) -> Result<Erased, Error> + Send + Sync>;
@@ -17,6 +21,7 @@ pub(crate) struct Entry {
     pub(crate) dependencies: Vec<ServiceKey>,
     pub(crate) create: Option<Factory>,
     pub(crate) create_async: AsyncFactory,
+    pub(crate) dispose: Option<Disposer>,
 }
 
 /// A fallible activation is retried and only a successful handle is cached.
@@ -34,7 +39,7 @@ impl Slot {
         }
     }
 
-    fn take(&mut self) -> Option<Erased> {
+    pub(crate) fn take(&mut self) -> Option<Erased> {
         match self {
             Self::Sync(slot) => slot.get_mut().take(),
             Self::Async(slot) => slot.take(),
@@ -49,6 +54,10 @@ pub(crate) struct Graph {
     pub(crate) requires_async: Vec<bool>,
     // Dependencies precede their consumers, making release deterministic.
     pub(crate) order: Vec<usize>,
+    pub(crate) closed: bool,
+    // Pending disposer futures are Send, not necessarily Sync; exclusive
+    // disposal uses get_mut and never holds this lock across await.
+    disposal: Mutex<Option<Box<Disposal>>>,
 }
 
 impl Graph {
@@ -67,7 +76,20 @@ impl Graph {
             singletons,
             requires_async,
             order,
+            closed: false,
+            disposal: Mutex::new(None),
         })
+    }
+
+    pub(crate) async fn dispose_async(&mut self) -> Result<(), Error> {
+        self.closed = true;
+        let disposal = self
+            .disposal
+            .get_mut()
+            .get_or_insert_with(|| Box::new(Disposal::new(self.order.len())));
+        disposal
+            .drain(&mut self.singletons, &self.entries, &self.order)
+            .await
     }
 
     pub(crate) fn index(&self, key: ServiceKey) -> Result<usize, Error> {
@@ -107,6 +129,7 @@ pub(crate) fn release(slots: &mut [Option<Slot>], order: &[usize]) {
 
 impl Drop for Graph {
     fn drop(&mut self) {
+        drop(self.disposal.get_mut().take());
         release(&mut self.singletons, &self.order);
     }
 }
