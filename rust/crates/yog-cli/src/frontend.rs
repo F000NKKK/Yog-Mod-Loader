@@ -101,26 +101,40 @@ fn usage(group: &str, name: &str) -> &'static str {
     }
 }
 
-fn help(group_name: &str) {
-    println!("Usage: yog {group_name} <command> [args]\n");
+fn invocation(role: Role, group: &str) -> String {
+    if role == Role::Coordinator {
+        format!("yog {group}")
+    } else {
+        worker_name(role).to_owned()
+    }
+}
+
+fn help(role: Role, group_name: &str) {
+    println!("Usage: {} <command> [args]\n", invocation(role, group_name));
     if let Some(commands) = group(group_name) {
         for (name, _) in commands {
             println!("  {name} {}", usage(group_name, name));
         }
     }
     if matches!(group_name, "generate" | "compile") {
-        println!(
-            "\nThe yog coordinator connects to the supervised profile service automatically. Direct worker commands run standalone."
-        );
+        if role == Role::Coordinator {
+            println!("\nThe coordinator connects to the supervised profile service automatically.");
+        } else {
+            println!("\nThis worker runs standalone. --version prints its installed version.");
+        }
     }
 }
 
-fn command_help(group_name: &str, name: &str) -> Result<(), String> {
+fn command_help(role: Role, group_name: &str, name: &str) -> Result<(), String> {
     let commands = group(group_name).ok_or("unknown command group")?;
     if !commands.iter().any(|(sub, _)| *sub == name) {
         return Err(format!("unknown {group_name} command: {name}"));
     }
-    println!("Usage: yog {group_name} {name} {}", usage(group_name, name));
+    println!(
+        "Usage: {} {name} {}",
+        invocation(role, group_name),
+        usage(group_name, name)
+    );
     Ok(())
 }
 
@@ -254,15 +268,19 @@ async fn run(role: Role, mut args: Vec<String>) -> Result<i32, String> {
             return Ok(0);
         }
         let group = worker_group(role);
+        if args.len() == 2 && matches!(args[1].as_str(), "--version" | "-V") {
+            println!("{} {}", worker_name(role), env!("CARGO_PKG_VERSION"));
+            return Ok(0);
+        }
         if is_help(args.get(1)) {
-            help(group);
+            help(role, group);
             return Ok(0);
         }
         if args
             .get(2)
             .is_some_and(|s| matches!(s.as_str(), "--help" | "-h"))
         {
-            command_help(group, &args[1])?;
+            command_help(role, group, &args[1])?;
             return Ok(0);
         }
         let legacy = arguments(group, &args[1..])?;
@@ -327,9 +345,9 @@ async fn run(role: Role, mut args: Vec<String>) -> Result<i32, String> {
                 return Err(format!("unknown command group: {group_name}"));
             }
             if let Some(command) = args.get(3) {
-                command_help(group_name, command)?;
+                command_help(role, group_name, command)?;
             } else {
-                help(group_name);
+                help(role, group_name);
             }
             return Ok(0);
         }
@@ -343,7 +361,7 @@ async fn run(role: Role, mut args: Vec<String>) -> Result<i32, String> {
         && group(group_name).is_some()
     {
         if is_help(args.get(2)) {
-            help(group_name);
+            help(role, group_name);
             return Ok(0);
         }
         if matches!(group_name.as_str(), "generate" | "compile")
@@ -363,7 +381,7 @@ async fn run(role: Role, mut args: Vec<String>) -> Result<i32, String> {
             .get(3)
             .is_some_and(|s| matches!(s.as_str(), "--help" | "-h"))
         {
-            command_help(group_name, &args[2])?;
+            command_help(role, group_name, &args[2])?;
             return Ok(0);
         }
         let legacy = arguments(group_name, &args[2..])?;

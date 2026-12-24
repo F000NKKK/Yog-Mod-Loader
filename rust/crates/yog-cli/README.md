@@ -24,6 +24,8 @@ yog --help
 
 Source-preview worker mode (not part of the previously published 0.61.0 package).
 
+Each executable supports `--version`; direct worker `--help` shows its own invocation.
+
 The toolchain ships separate executables `yog`, `yog-generator`, `yog-compiler` and `yog-script-analyzer`. The latter three can be supervised independently. Grouped generation and compilation commands automatically connect to their supervised service. Each waits for its own worker, while explicit lifecycle startup requires all three:
 
 ```sh
