@@ -134,6 +134,7 @@ async fn connect_wait(endpoint: &str) -> std::io::Result<yog_worker_channel::Con
 async fn monitor(
     role: Role,
     coordinator: std::path::PathBuf,
+    sdk: Option<yog_home::sdk::SdkSelection>,
     endpoint: Option<String>,
     health_endpoint: Option<String>,
     mut enabled: watch::Receiver<bool>,
@@ -144,8 +145,8 @@ async fn monitor(
     while *enabled.borrow() {
         let began = Instant::now();
         let attempt = async {
-            let (program, version) =
-                resolve(role, &coordinator).map_err(|detail| ("unavailable", detail))?;
+            let (program, version) = resolve(role, &coordinator, sdk.as_ref())
+                .map_err(|detail| ("unavailable", detail))?;
             Worker::start(&program, endpoint.as_deref(), health_endpoint.as_deref())
                 .await
                 .map(|worker| (worker, version))
@@ -204,8 +205,12 @@ async fn monitor(
     }
 }
 
-fn resolve(role: Role, coordinator: &Path) -> Result<(std::path::PathBuf, Option<String>), String> {
-    let worker = InstalledWorker::resolve(role, coordinator)?;
+fn resolve(
+    role: Role,
+    coordinator: &Path,
+    sdk: Option<&yog_home::sdk::SdkSelection>,
+) -> Result<(std::path::PathBuf, Option<String>), String> {
+    let worker = InstalledWorker::resolve_in(role, coordinator, sdk)?;
     Ok((worker.program, worker.version))
 }
 
@@ -246,6 +251,7 @@ pub(crate) async fn supervise(local: bool) -> Result<(), String> {
         monitors.spawn(monitor(
             role,
             exe.clone(),
+            profile.as_ref().and_then(|p| p.sdk.clone()),
             endpoint,
             health_endpoint,
             enabled.clone(),

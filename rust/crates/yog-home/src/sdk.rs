@@ -1,0 +1,126 @@
+//! Exact, side-by-side toolchain SDKs installed under the Yog home.
+use crate::{Home, components::Installed};
+use serde::Deserialize;
+use std::{collections::BTreeMap, fmt, path::PathBuf, str::FromStr};
+
+/// An exact SDK release identity, safe as a directory name.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SdkVersion(semver::Version);
+
+impl FromStr for SdkVersion {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let version = semver::Version::parse(value)
+            .map_err(|e| format!("SDK version must be exact SemVer: {e}"))?;
+        if !version.build.is_empty() || version.to_string() != value {
+            return Err("SDK version must be canonical SemVer without build metadata".into());
+        }
+        Ok(Self(version))
+    }
+}
+
+impl fmt::Display for SdkVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    schema: u32,
+    version: String,
+    protocol: u16,
+    components: BTreeMap<String, String>,
+}
+
+/// An installed SDK resolved against the active product's component receipts.
+#[derive(Clone, Debug)]
+pub struct SdkSelection {
+    version: SdkVersion,
+    protocol: u16,
+    components: BTreeMap<String, Installed>,
+}
+
+impl SdkSelection {
+    pub fn version(&self) -> &SdkVersion {
+        &self.version
+    }
+
+    pub fn protocol(&self) -> u16 {
+        self.protocol
+    }
+
+    pub fn component(&self, id: &str) -> Result<&Installed, String> {
+        self.components
+            .get(id)
+            .ok_or_else(|| format!("SDK {} does not specify component {id}", self.version))
+    }
+}
+
+impl Home {
+    /// Installed, immutable manifest for an exact toolchain SDK release.
+    pub fn toolchain_sdk_file(&self, version: &SdkVersion) -> PathBuf {
+        self.root()
+            .join("sdk")
+            .join("toolchain")
+            .join(version.to_string())
+            .join("sdk.toml")
+    }
+
+    /// Does not select a newer SDK or component when an exact receipt is absent.
+    pub fn toolchain_sdk(&self, version: &SdkVersion) -> Result<SdkSelection, String> {
+        let path = self.toolchain_sdk_file(version);
+        let source = std::fs::read_to_string(&path).map_err(|e| {
+            format!(
+                "SDK {version} unavailable ({}: {e}); install it with Yog Installer",
+                path.display()
+            )
+        })?;
+        let manifest: Manifest = toml::from_str(&source)
+            .map_err(|e| format!("invalid SDK manifest {}: {e}", path.display()))?;
+        if manifest.schema != 1
+            || manifest.version.parse::<SdkVersion>()? != *version
+            || manifest.protocol == 0
+        {
+            return Err(format!(
+                "invalid SDK {version} manifest identity, schema or protocol"
+            ));
+        }
+        if manifest.components.is_empty() {
+            return Err(format!("SDK {version} has no components"));
+        }
+        let inventory = self.active_components()?;
+        let mut components = BTreeMap::new();
+        for (id, expected) in manifest.components {
+            // Component versions may be non-SemVer (e.g. JDK build numbers);
+            // match the literal receipt, never interpret a version range.
+            if id.is_empty() || expected.is_empty() {
+                return Err(format!(
+                    "SDK {version}: empty component identity or version"
+                ));
+            }
+            let mut matches = inventory
+                .installed
+                .iter()
+                .filter(|item| item.id == id && item.version == expected);
+            let selected = matches.next().ok_or_else(|| {
+                format!(
+                    "SDK {version}: missing {id} {expected}; install/select it in Yog Installer"
+                )
+            })?;
+            if matches.next().is_some() || !selected.path.is_absolute() || !selected.path.exists() {
+                return Err(format!(
+                    "SDK {version}: invalid or ambiguous receipt for {id} {expected}; repair the SDK"
+                ));
+            }
+            components.insert(id, selected.clone());
+        }
+        Ok(SdkSelection {
+            version: version.clone(),
+            protocol: manifest.protocol,
+            components,
+        })
+    }
+}

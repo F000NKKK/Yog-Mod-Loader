@@ -18,10 +18,45 @@ fn component(role: Role) -> Result<&'static str, String> {
 
 impl InstalledWorker {
     pub(super) fn resolve(role: Role, sibling: &Path) -> Result<Self, String> {
+        let sdk = crate::project::sdk::current()?;
+        Self::resolve_in(role, sibling, sdk.as_ref())
+    }
+
+    pub(super) fn resolve_in(
+        role: Role,
+        sibling: &Path,
+        sdk: Option<&yog_home::sdk::SdkSelection>,
+    ) -> Result<Self, String> {
+        if let Some(sdk) = sdk {
+            let selected = sdk.component(component(role)?)?;
+            return Self::from_receipt(role, selected);
+        }
         let home = yog_home::Home::locate()?;
         let profile = home.active_profile()?;
         let components = home.active_components()?;
         Self::selected(role, sibling, &profile, &components)
+    }
+
+    fn from_receipt(
+        role: Role,
+        selected: &yog_home::components::Installed,
+    ) -> Result<Self, String> {
+        let name = worker_name(role);
+        let filename = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        let program = if selected.path.is_file() {
+            selected.path.clone()
+        } else {
+            selected.path.join("bin").join(filename)
+        };
+        if !program.is_file() {
+            return Err(format!(
+                "selected {name} executable is missing; repair the product"
+            ));
+        }
+        Ok(Self {
+            program,
+            version: Some(selected.version.clone()),
+        })
     }
 
     fn selected(
@@ -37,20 +72,7 @@ impl InstalledWorker {
             return Err(format!("{name} is not selected for this product"));
         }
         if let Some(selected) = components.newest(id) {
-            let program = if selected.path.is_file() {
-                selected.path.clone()
-            } else {
-                selected.path.join("bin").join(&filename)
-            };
-            if !program.is_file() {
-                return Err(format!(
-                    "selected {name} executable is missing; repair the product"
-                ));
-            }
-            return Ok(Self {
-                program,
-                version: Some(selected.version.clone()),
-            });
+            return Self::from_receipt(role, selected);
         }
         if profile.pins(id).is_some() {
             return Err(format!("selected {name} is missing; repair the product"));

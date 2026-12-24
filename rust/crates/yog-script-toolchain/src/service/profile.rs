@@ -10,6 +10,7 @@ pub(super) struct RuntimeProfile {
     pub(super) dir: PathBuf,
     home: PathBuf,
     product: String,
+    pub(super) sdk: Option<yog_home::sdk::SdkSelection>,
 }
 
 impl RuntimeProfile {
@@ -17,7 +18,14 @@ impl RuntimeProfile {
         let home = yog_home::Home::locate()?;
         let product =
             std::env::var(yog_home::profile::PRODUCT_ENV).unwrap_or_else(|_| "standalone".into());
-        Self::at(home.root(), &product, env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())
+        let sdk = crate::project::sdk::current()?;
+        let release = match &sdk {
+            Some(sdk) => format!("sdk-{}-cli-{}", sdk.version(), env!("CARGO_PKG_VERSION")),
+            None => env!("CARGO_PKG_VERSION").to_owned(),
+        };
+        let mut profile = Self::at(home.root(), &product, &release).map_err(|e| e.to_string())?;
+        profile.sdk = sdk;
+        Ok(profile)
     }
 
     fn at(home: &Path, product: &str, version: &str) -> io::Result<Self> {
@@ -32,6 +40,7 @@ impl RuntimeProfile {
             dir: dir.canonicalize()?,
             home: home.canonicalize()?,
             product: product.to_owned(),
+            sdk: None,
         })
     }
 

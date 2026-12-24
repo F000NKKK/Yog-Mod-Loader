@@ -9,6 +9,7 @@ pub(crate) use client::execute;
 pub(crate) mod guardian;
 mod profile;
 mod protocol;
+pub(crate) const WORKER_PROTOCOL_VERSION: u16 = protocol::VERSION;
 mod session;
 #[cfg(windows)]
 pub(crate) mod stdio_inheritance;

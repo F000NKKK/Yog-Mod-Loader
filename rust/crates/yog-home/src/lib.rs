@@ -16,6 +16,7 @@ pub mod components;
 mod jdk;
 pub mod local;
 pub mod profile;
+pub mod sdk;
 pub mod targets;
 pub mod version;
 

@@ -90,6 +90,12 @@ pub struct ScriptSection {
     pub files: Ordered<ScriptTarget>,
 }
 
+/// Exact project SDK selection, separate from the per-file code generation targets.
+#[derive(Schema, Debug)]
+pub struct SdkSection {
+    pub version: String,
+}
+
 /// A whole `yog.toml`.
 #[derive(Schema)]
 pub struct ManifestFile {
@@ -98,6 +104,7 @@ pub struct ManifestFile {
     pub dev: Option<DevSection>,
     pub network: Option<NetworkSection>,
     pub script: Option<ScriptSection>,
+    pub sdk: Option<SdkSection>,
     /// Crates as Cargo writes them; `exports` is the other Yog mods'.
     #[data(default)]
     pub dependencies: Ordered<Value>,

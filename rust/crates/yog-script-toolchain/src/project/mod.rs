@@ -7,4 +7,5 @@ pub mod exports;
 pub mod manifest;
 pub(crate) mod rust_code;
 pub mod script_lib;
+pub(crate) mod sdk;
 pub mod toml;

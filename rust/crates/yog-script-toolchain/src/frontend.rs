@@ -196,7 +196,8 @@ pub(crate) async fn stop_worker(
 // The two service types can work on different projects concurrently,
 // but neither may regenerate or compile the same workspace while the other
 // owns it. The OS releases this lease if the actual job process exits.
-fn lock_project() -> Result<Option<std::fs::File>, String> {
+fn lock_project(role: Role, build: &str) -> Result<Option<std::fs::File>, String> {
+    crate::project::sdk::require(role, build)?;
     crate::cli::require_profile_toolchain()?;
     let Ok(root) = crate::project::manifest::project_root() else {
         return Ok(None); // the operation will report its own no-project error
@@ -285,8 +286,22 @@ async fn run(role: Role, build: &'static str, mut args: Vec<String>) -> Result<i
             return Ok(0);
         }
         let legacy = arguments(group, &args[1..])?;
-        let _project = lock_project()?;
+        let _project = lock_project(role, build)?;
         return local(legacy).await;
+    }
+    if !is_help(args.get(1))
+        && !args
+            .iter()
+            .skip(1)
+            .any(|s| matches!(s.as_str(), "--help" | "-h"))
+        && !matches!(
+            args.get(1).map(String::as_str),
+            Some("--version" | "-V" | "version")
+        )
+        && !(args.get(1).is_some_and(|s| s == "tools")
+            && args.get(2).is_some_and(|s| s == "version"))
+    {
+        crate::project::sdk::require(role, build)?;
     }
     if args.get(1).is_some_and(|s| s == "services") {
         match args.get(2).map(String::as_str) {

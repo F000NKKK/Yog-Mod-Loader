@@ -94,6 +94,8 @@ pub struct YogToml {
     pub language: yog_formats::manifest::Language,
     /// Target selection for authored `.ys` sources.
     pub(crate) script: Option<yog_formats::manifest::ScriptSection>,
+    /// Exact SDK release selected by this project, if specified.
+    pub sdk_version: Option<yog_home::sdk::SdkVersion>,
 }
 
 /// One `[external.<namespace>]` section.
@@ -271,6 +273,7 @@ pub(crate) fn parse_yog_toml(text: &str) -> Result<YogToml, String> {
         to_server: f.network.is_some_and(|n| n.to_server),
         language: m.language,
         script: f.script,
+        sdk_version: f.sdk.map(|sdk| sdk.version.parse()).transpose()?,
         id: m.id,
     })
 }

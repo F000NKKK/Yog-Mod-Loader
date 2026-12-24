@@ -7,8 +7,8 @@ The project chooses one SDK release, not four unrelated `PATH` programs:
 version = "<sdk release version>"
 ```
 
-This is the target project contract; the package separation alone does not
-implement SDK selection. Each published SDK release must provide one immutable
+The project contract is independent of package separation. Each published
+SDK release must provide one immutable
 manifest mapping CLI, script generator, script compiler and script analyzer to
 exact package versions, a compatible worker protocol, and the required Rust
 and language/compiler versions. An installer resolves that manifest against
@@ -23,3 +23,51 @@ using different SDK releases must not share workers or generated state. An
 existing selected worker receipt must match the SDK manifest, rather than a
 coincidentally matching executable name. The same selection applies to checks,
 code generation, native compilation and the analyzer used by the IDE.
+
+## Project declaration
+
+All authored sources under `src/` are discovered as before. An SDK-style
+project needs no source list; only exceptions to the default backend are named:
+
+```toml
+[mod]
+id = "example"
+
+[sdk]
+version = "1.0.0"
+
+[script]
+target = "jvm"
+
+[script.files]
+"src/Simulation/Kernel.ys" = "rust"
+```
+
+Versions are concrete release identities, not ranges. The example version is
+illustrative, not a released SDK. The compiler backend selection remains
+independent of the tooling SDK version. The current native standalone
+generation path does not yet package mixed Rust/JVM source sets into a mod.
+
+The installed manifest is `$YOG_HOME/sdk/toolchain/<version>/sdk.toml`.
+Its version must match its containing SDK directory, and the inventory paths
+must exist. Schema 1 uses the following format (illustrative versions):
+
+```toml
+schema = 1
+version = "1.0.0"
+protocol = 1
+
+[components]
+"yog.cli" = "0.63.0"
+"yog.script.generator" = "0.1.0"
+"yog.script.compiler" = "0.1.0"
+"yog.script.analyzer" = "0.1.2"
+"rust.toolchain" = "1.100.0"
+```
+
+The selection reader, strict component receipt matching, project guard and
+per-SDK worker endpoint isolation are implemented in source. The installer
+still needs to acquire and persist complete SDK manifests, the CLI launcher
+needs to dispatch to an older selected CLI when necessary, and IDLE needs to
+use the SDK-selected analyzer for each project. Until then a mismatched CLI
+rejects the operation instead of building with the wrong SDK.
