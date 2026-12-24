@@ -10,6 +10,8 @@ pub(crate) mod guardian;
 mod profile;
 mod protocol;
 mod session;
+#[cfg(windows)]
+pub(crate) mod stdio_inheritance;
 mod supervisor;
 use crate::frontend::Role;
 use std::sync::Arc;

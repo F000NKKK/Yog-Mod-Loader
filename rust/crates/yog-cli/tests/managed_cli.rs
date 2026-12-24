@@ -2,9 +2,14 @@
 use serde_json::Value;
 use std::{
     fs,
+    io::Read,
     path::{Path, PathBuf},
-    process::{Command, Output},
-    time::Duration,
+    process::{Command, Output, Stdio},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
 };
 
 struct Profile {
@@ -14,7 +19,12 @@ struct Profile {
 
 impl Profile {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("yog-managed-cli-{}", std::process::id()));
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "yog-managed-cli-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         fs::create_dir(&root).unwrap();
         let copy = |name: &str, source: &str| {
             let path = root.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
@@ -38,34 +48,55 @@ impl Profile {
         command
     }
 
-    fn execute(&self, command: Command) -> Result<Output, String> {
+    fn execute(&self, mut command: Command) -> Result<Output, String> {
         let label = format!("{command:?}");
         eprintln!("managed CLI start: {label}");
-        let mut command = tokio::process::Command::from(command);
-        command.kill_on_drop(true);
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let output = runtime.block_on(async {
-            tokio::time::timeout(Duration::from_secs(40), command.output()).await
-        });
-        match output {
-            Ok(Ok(output)) => {
-                eprintln!("managed CLI exit: {label}: {}", output.status);
-                Ok(output)
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        let stdout = read_pipe(child.stdout.take().unwrap());
+        let stderr = read_pipe(child.stderr.take().unwrap());
+        let deadline = Instant::now() + Duration::from_secs(40);
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+                break status;
             }
-            Ok(Err(error)) => Err(format!("{label}: {error}")),
-            Err(_) => {
-                let log = self
-                    .root
-                    .join("home/workers/standalone")
-                    .join(env!("CARGO_PKG_VERSION"))
-                    .join("supervisor.log");
-                let log = fs::read_to_string(log).unwrap_or_default();
-                Err(format!("{label}: timed out; supervisor log:\n{log}"))
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(self.diagnostic(&label, "process did not exit"));
             }
-        }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        eprintln!("managed CLI process exited: {label}: {status}");
+        // Independent, synchronous watchdog; do not wait indefinitely for
+        // a runtime shutdown or a pipe inherited by the detached supervisor.
+        let stdout = stdout
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| self.diagnostic(&label, "stdout pipe did not close"))?
+            .map_err(|error| error.to_string())?;
+        let stderr = stderr
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| self.diagnostic(&label, "stderr pipe did not close"))?
+            .map_err(|error| error.to_string())?;
+        Ok(Output {
+            status,
+            stdout,
+            stderr,
+        })
+    }
+
+    fn diagnostic(&self, label: &str, detail: &str) -> String {
+        let log = self
+            .root
+            .join("home/workers/standalone")
+            .join(env!("CARGO_PKG_VERSION"))
+            .join("supervisor.log");
+        let log = fs::read_to_string(log).unwrap_or_default();
+        format!("{label}: {detail}; supervisor log:\n{log}")
     }
 
     fn run(&self, cwd: &Path, args: &[&str]) -> Output {
@@ -85,6 +116,15 @@ impl Drop for Profile {
         }
         let _ = fs::remove_dir_all(&self.root);
     }
+}
+
+fn read_pipe(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<std::io::Result<Vec<u8>>> {
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = send.send(pipe.read_to_end(&mut bytes).map(|_| bytes));
+    });
+    receive
 }
 
 fn ok(output: Output) -> Vec<u8> {
@@ -196,5 +236,20 @@ fn default_route_starts_once_and_does_not_require_analyzer() {
     assert!(String::from_utf8_lossy(&blocked.stderr).contains("maintenance"));
     drop(lock);
     assert_eq!(ok(profile.run(&profile.root, &generate)), generated);
+    ok(profile.run(&profile.root, &["services", "stop"]));
+}
+
+#[test]
+fn cold_start_returns_caller_output_while_supervisor_stays_alive() {
+    let profile = Profile::new();
+    fs::write(
+        profile.root.join("CellState.ys"),
+        include_str!("fixtures/CellState.ys"),
+    )
+    .unwrap();
+    let generated = ok(profile.run(&profile.root, &["generate", "script", "CellState.ys"]));
+    assert!(String::from_utf8_lossy(&generated).contains("pub struct YsCellState"));
+    let status = profile.status();
+    assert_eq!(service(&status, "yog-generator")["event"], "ready");
     ok(profile.run(&profile.root, &["services", "stop"]));
 }

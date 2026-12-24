@@ -403,6 +403,14 @@ async fn run(role: Role, mut args: Vec<String>) -> Result<i32, String> {
 }
 
 pub(crate) fn main(role: Role) {
+    #[cfg(windows)]
+    if let Err(error) = crate::service::stdio_inheritance::protect() {
+        eprintln!(
+            "{}: could not isolate standard handles: {error}",
+            worker_name(role)
+        );
+        std::process::exit(1);
+    }
     yog_logging::set_sink(|level, message| {
         let said = match level {
             yog_logging::Level::Info => "note",

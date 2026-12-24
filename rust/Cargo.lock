@@ -2538,6 +2538,7 @@ dependencies = [
  "tokio",
  "toml",
  "ureq",
+ "windows-sys 0.61.2",
  "yog-abi",
  "yog-analysis",
  "yog-body",
