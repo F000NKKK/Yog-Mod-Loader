@@ -7,61 +7,113 @@ public final class Scope implements dev.yog.script.IDisposable {
     private static void $describe(dev.yog.script.reflection.TypeDescription d) {
         d.Interface(dev.yog.script.Type.Of(dev.yog.script.IDisposable.class));
         d.Field("_root", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Container.class), o -> ((dev.yog.script.dependencyinjection.Scope) o)._root, null);
-        d.Field("_scoped", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Lock.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.Once.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }) }) }), o -> ((dev.yog.script.dependencyinjection.Scope) o)._scoped, null);
+        d.Field("_scoped", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Lock.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) }) }), o -> ((dev.yog.script.dependencyinjection.Scope) o)._scoped, null);
         d.Constructor(0, a -> new dev.yog.script.dependencyinjection.Scope((dev.yog.script.dependencyinjection.Container) a[0])).Takes("root", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Container.class), false);
         d.Method("Resolve", 0, new String[] { "T" }, (o, a) -> ((dev.yog.script.dependencyinjection.Scope) o).Resolve((dev.yog.script.Type) a[0])).TakesTypes().Returns(dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }));
-        d.Method("ScopedSlot", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Scope) o).ScopedSlot((dev.yog.script.Type) a[0], (dev.yog.script.dependencyinjection.Lifetime) a[1])).Returns(dev.yog.script.Type.Of(dev.yog.script.Once.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) })).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false);
+        d.Method("ResolveAsync", 0, new String[] { "T" }, (o, a) -> ((dev.yog.script.dependencyinjection.Scope) o).ResolveAsync((dev.yog.script.Type) a[0])).TakesTypes().Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) }));
+        d.Method("ResolveSync", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] { "T" }, (o, a) -> ((dev.yog.script.dependencyinjection.Scope) o).ResolveSync((dev.yog.script.Type) a[0], (dev.yog.script.dependencyinjection.Registration) a[1], (dev.yog.script.dependencyinjection.ActivationSlot) a[2])).TakesTypes().Returns(dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) })).Takes("entry", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class), false).Takes("slot", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class), false);
+        d.Method("Slot", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Scope) o).Slot((dev.yog.script.Type) a[0], (dev.yog.script.dependencyinjection.Lifetime) a[1])).Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class)).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false);
         d.Method("Dispose", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.dependencyinjection.Scope) o).Dispose(); return null; }).Returns(dev.yog.script.Type.Of(Void.class));
     }
     public dev.yog.script.dependencyinjection.Container _root;
-    public dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.Once<Object>>> _scoped;
+    public dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot>> _scoped;
     public Scope(dev.yog.script.dependencyinjection.Container root) {
         super();
         _root = root;
-        _scoped = dev.yog.script.Type.made(new dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.Once<Object>>>(root.CreateScopedSlots()), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.Once.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }) }) });
+        _scoped = dev.yog.script.Type.made(new dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot>>(root.CreateScopedSlots()), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) }) });
     }
     public <T> dev.yog.script.Shared<T> Resolve(dev.yog.script.Type $typeT) {
         final var key = $typeT;
         final var entry = _root.Registration(key);
-        final var slot = ScopedSlot(key, entry.Lifetime());
+        final var slot = Slot(key, entry.Lifetime());
+        if (_root.RequiresAsync(key)) {
+            dev.yog.script.Ys.panic(String.valueOf(("async activation required for " + key.Name())), "Scope.ys:21");
+        }
+        return this.<T>ResolveSync($typeT, entry, slot);
+    }
+    public <T> dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>> ResolveAsync(dev.yog.script.Type $typeT) {
+        final class $Async$t3 extends dev.yog.script.threading.tasks.Async<dev.yog.script.Shared<T>> {
+            dev.yog.script.Type key$v1;
+            dev.yog.script.dependencyinjection.Registration entry$v2;
+            dev.yog.script.dependencyinjection.ActivationSlot slot$v3;
+            dev.yog.script.threading.tasks.Task1<Object> $t1;
+            dev.yog.script.threading.tasks.Task1<Object> $t2;
+            @Override protected void $step() {
+    $loop: while (true) {
+        switch ($state) {
+            case 0:
+            key$v1 = $typeT;
+            entry$v2 = _root.Registration(key$v1);
+            slot$v3 = Slot(key$v1, entry$v2.Lifetime());
+            if ((!_root.RequiresAsync(key$v1))) {
+                if (true) { $finish(Scope.this.<T>ResolveSync($typeT, entry$v2, slot$v3)); return; }
+            }
+            if (!(java.util.Objects.equals(entry$v2.Lifetime(), dev.yog.script.dependencyinjection.Lifetime.Transient))) if (true) { $state = 4; continue $loop; }
+            $t1 = entry$v2.CreateAsync(Scope.this).Task$ConfigureAwait(false);
+            $state = 6;
+            if ($suspend($t1)) return;
+            case 6:
+            if (true) { $finish(((dev.yog.script.Shared<T>) $t1.Result())); return; }
+            if (true) { $state = 5; continue $loop; }
+            case 4:
+            case 5:
+            if (java.util.Objects.equals(slot$v3, null)) {
+                dev.yog.script.Ys.panic(String.valueOf(("missing async activation slot " + key$v1.Name())), "Scope.ys:33");
+            }
+            $t2 = slot$v3.GetAsync(() -> {
+    return entry$v2.CreateAsync(Scope.this);
+}).Task$ConfigureAwait(false);
+            $state = 7;
+            if ($suspend($t2)) return;
+            case 7:
+            if (true) { $finish(((dev.yog.script.Shared<T>) $t2.Result())); return; }
+            if (true) { $finish(null); return; }
+            default:
+            return;
+        }
+    }
+}
+            @Override
+            protected String $shape() { return "9550446b67317e94"; }
+        }
+        final var $m$t3 = new $Async$t3();
+        $m$t3.run();
+        return $m$t3.$task();
+    }
+    private <T> dev.yog.script.Shared<T> ResolveSync(dev.yog.script.Type $typeT, dev.yog.script.dependencyinjection.Registration entry, dev.yog.script.dependencyinjection.ActivationSlot slot) {
         if (java.util.Objects.equals(entry.Lifetime(), dev.yog.script.dependencyinjection.Lifetime.Transient)) {
             return ((dev.yog.script.Shared<T>) entry.Create(this));
         }
-        if (java.util.Objects.equals(entry.Lifetime(), dev.yog.script.dependencyinjection.Lifetime.Singleton)) {
-            return ((dev.yog.script.Shared<T>) _root.SingletonSlot(key).GetOrInit(() -> {
-    return entry.Create(this);
-}));
-        }
         if (java.util.Objects.equals(slot, null)) {
-            dev.yog.script.Ys.panic(String.valueOf(("missing scoped slot " + key.Name())), "Scope.ys:26");
+            dev.yog.script.Ys.panic(String.valueOf(("missing scoped slot " + entry.Service().Name())), "Scope.ys:39");
         }
-        return ((dev.yog.script.Shared<T>) slot.GetOrInit(() -> {
+        return ((dev.yog.script.Shared<T>) slot.Get(() -> {
     return entry.Create(this);
 }));
     }
-    private dev.yog.script.Once<Object> ScopedSlot(dev.yog.script.Type key, dev.yog.script.dependencyinjection.Lifetime lifetime) {
-        var $t1 = _scoped.Enter();
-        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.Once<Object>> slots = $t1.Value();
+    private dev.yog.script.dependencyinjection.ActivationSlot Slot(dev.yog.script.Type key, dev.yog.script.dependencyinjection.Lifetime lifetime) {
+        var $t4 = _scoped.Enter();
+        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot> slots = $t4.Value();
         try {
             if (java.util.Objects.equals(slots, null)) {
-                dev.yog.script.Ys.panic(String.valueOf("scope is disposed"), "Scope.ys:32");
+                dev.yog.script.Ys.panic(String.valueOf("scope is disposed"), "Scope.ys:45");
             }
-            return (java.util.Objects.equals(lifetime, dev.yog.script.dependencyinjection.Lifetime.Scoped) ? slots.get_Item(key) : null);
+            return (java.util.Objects.equals(lifetime, dev.yog.script.dependencyinjection.Lifetime.Scoped) ? slots.get_Item(key) : (java.util.Objects.equals(lifetime, dev.yog.script.dependencyinjection.Lifetime.Singleton) ? _root.SingletonSlot(key) : null));
         }
         finally {
-            $t1.set_Value(slots);
-            $t1.Dispose();
+            $t4.set_Value(slots);
+            $t4.Dispose();
         }
     }
     public void Dispose() {
-        var $t2 = _scoped.Enter();
-        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.Once<Object>> slots = $t2.Value();
+        var $t5 = _scoped.Enter();
+        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot> slots = $t5.Value();
         try {
             slots = null;
         }
         finally {
-            $t2.set_Value(slots);
-            $t2.Dispose();
+            $t5.set_Value(slots);
+            $t5.Dispose();
         }
     }
 }

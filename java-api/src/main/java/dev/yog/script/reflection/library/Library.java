@@ -7,6 +7,7 @@ public final class Library {
 
     private static final java.util.Map<Class<?>, java.util.function.Supplier<dev.yog.script.Type>> TYPES = java.util.Map.ofEntries(
             java.util.Map.entry(dev.yog.script.host.Array.class, () -> ArrayCompanion.TYPE),
+            java.util.Map.entry(dev.yog.script.AsyncOnce.class, () -> AsyncOnceCompanion.TYPE),
             java.util.Map.entry(dev.yog.script.host.Boolean.class, () -> BooleanCompanion.TYPE),
             java.util.Map.entry(boolean.class, () -> BooleanCompanion.TYPE),
             java.util.Map.entry(Boolean.class, () -> BooleanCompanion.TYPE),

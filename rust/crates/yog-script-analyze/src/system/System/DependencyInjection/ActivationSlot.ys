@@ -1,0 +1,26 @@
+namespace System.DependencyInjection;
+
+using System.Threading.Tasks;
+
+/// A lifetime holds either its synchronous or asynchronous activation cell.
+internal readonly sealed class ActivationSlot {
+    private readonly Once<object>? _sync;
+    private readonly AsyncOnce<object>? _async;
+
+    internal ActivationSlot(bool requiresAsync) {
+        _sync = requiresAsync ? null : new Once<object>();
+        _async = requiresAsync ? new AsyncOnce<object>() : null;
+    }
+
+    internal readonly object Get(Func<object> create) {
+        let slot = _sync;
+        if (slot == null) { panic!("async activation required"); }
+        return slot.GetOrInit(create);
+    }
+
+    internal readonly Task<object> GetAsync(Func<Task<object>> create) {
+        let slot = _async;
+        if (slot == null) { panic!("missing async activation slot"); }
+        return slot.GetOrInitAsync(create);
+    }
+}

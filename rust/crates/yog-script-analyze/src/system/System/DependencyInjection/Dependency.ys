@@ -1,15 +1,20 @@
 namespace System.DependencyInjection;
 
+using System.Threading.Tasks;
+
 /// A typed declaration of what a factory receives.
 public readonly sealed class Dependency<T> {
     private readonly Type[] _keys;
     private readonly Func<Scope, T> _activate;
+    private readonly Func<Scope, Task<T>> _activateAsync;
 
-    internal Dependency(Type[] keys, Func<Scope, T> activate) {
+    internal Dependency(Type[] keys, Func<Scope, T> activate, Func<Scope, Task<T>> activateAsync) {
         _keys = move keys;
         _activate = activate;
+        _activateAsync = activateAsync;
     }
 
     internal Type[] Keys => _keys;
     internal readonly T Activate(Scope scope) => _activate(scope);
+    internal readonly Task<T> ActivateAsync(Scope scope) => _activateAsync(scope);
 }

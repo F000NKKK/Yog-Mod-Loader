@@ -5,14 +5,15 @@ public class GraphValidation {
     public static final dev.yog.script.Type $TYPE = dev.yog.script.Type.Declare(dev.yog.script.dependencyinjection.GraphValidation.class, "System.DependencyInjection.GraphValidation", dev.yog.script.Type.CLASS | dev.yog.script.Type.SEALED, new String[] {  }, dev.yog.script.dependencyinjection.GraphValidation::$describe);
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void $describe(dev.yog.script.reflection.TypeDescription d) {
-        d.Method("Validate", dev.yog.script.reflection.MemberInfo.STATIC, new String[] {  }, (o, a) -> { dev.yog.script.dependencyinjection.GraphValidation.Validate((dev.yog.script.collections.generic.Dictionary) a[0]); return null; }).Returns(dev.yog.script.Type.Of(Void.class)).Takes("entries", dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) }), false);
+        d.Method("Validate", dev.yog.script.reflection.MemberInfo.STATIC, new String[] {  }, (o, a) -> dev.yog.script.dependencyinjection.GraphValidation.Validate((dev.yog.script.collections.generic.Dictionary) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) })).Takes("entries", dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) }), false);
         d.Method("Visit", dev.yog.script.reflection.MemberInfo.STATIC | dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> { dev.yog.script.Ref<?>[] $cells = new dev.yog.script.Ref<?>[5]; dev.yog.script.dependencyinjection.GraphValidation.Visit((dev.yog.script.collections.generic.Dictionary) a[0], (dev.yog.script.Type) a[1], dev.yog.script.Ref.of(a, 2, $cells), dev.yog.script.Ref.of(a, 3, $cells), dev.yog.script.Ref.of(a, 4, $cells)); dev.yog.script.Ref.back(a, $cells); return null; }).Returns(dev.yog.script.Type.Of(Void.class)).Takes("entries", dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) }), false).Takes("service", dev.yog.script.Type.Of(dev.yog.script.Type.class), false).Takes("active", dev.yog.script.Type.Of(dev.yog.script.collections.generic.HashSet.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class) }).MakeByRefType(), false, 0).Takes("done", dev.yog.script.Type.Of(dev.yog.script.collections.generic.HashSet.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class) }).MakeByRefType(), false, 0).Takes("order", dev.yog.script.Type.Of(dev.yog.script.collections.generic.List.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class) }).MakeByRefType(), false, 0);
+        d.Method("AsyncRequirements", dev.yog.script.reflection.MemberInfo.STATIC | dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> dev.yog.script.dependencyinjection.GraphValidation.AsyncRequirements((dev.yog.script.collections.generic.Dictionary) a[0], (dev.yog.script.collections.generic.List) a[1])).Returns(dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) })).Takes("entries", dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) }), false).Takes("order", dev.yog.script.Type.Of(dev.yog.script.collections.generic.List.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class) }), false);
         d.Method("CaptiveDependencies", dev.yog.script.reflection.MemberInfo.STATIC | dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> { dev.yog.script.dependencyinjection.GraphValidation.CaptiveDependencies((dev.yog.script.collections.generic.Dictionary) a[0], (dev.yog.script.collections.generic.List) a[1]); return null; }).Returns(dev.yog.script.Type.Of(Void.class)).Takes("entries", dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) }), false).Takes("order", dev.yog.script.Type.Of(dev.yog.script.collections.generic.List.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class) }), false);
     }
     public GraphValidation() {
         super();
     }
-    public static void Validate(dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration> entries) {
+    public static dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, Boolean> Validate(dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration> entries) {
         for (var pair : entries) {
             for (var dependency : pair.Value().Dependencies()) {
                 if ((!entries.ContainsKey(dependency))) {
@@ -33,13 +34,14 @@ public class GraphValidation {
             order = $t3.value;
         }
         CaptiveDependencies(entries, order);
+        return AsyncRequirements(entries, order);
     }
     private static void Visit(dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration> entries, dev.yog.script.Type service, dev.yog.script.Ref<dev.yog.script.collections.generic.HashSet<dev.yog.script.Type>> active, dev.yog.script.Ref<dev.yog.script.collections.generic.HashSet<dev.yog.script.Type>> done, dev.yog.script.Ref<dev.yog.script.collections.generic.List<dev.yog.script.Type>> order) {
         if (done.value.Contains(service)) {
             return;
         }
         if ((!active.value.ISet$Add(service))) {
-            dev.yog.script.Ys.panic(String.valueOf(("dependency cycle at " + service.Name())), "GraphValidation.ys:26");
+            dev.yog.script.Ys.panic(String.valueOf(("dependency cycle at " + service.Name())), "GraphValidation.ys:27");
         }
         for (var dependency : entries.get_Item(service).Dependencies()) {
             dev.yog.script.Ref<dev.yog.script.collections.generic.HashSet<dev.yog.script.Type>> $t4;
@@ -54,6 +56,18 @@ public class GraphValidation {
         done.value.ISet$Add(service);
         order.value.Add(service);
     }
+    private static dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, Boolean> AsyncRequirements(dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration> entries, dev.yog.script.collections.generic.List<dev.yog.script.Type> order) {
+        var asyncRequirements = dev.yog.script.Type.made(new dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, Boolean>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
+        for (var service : order) {
+            final var entry = entries.get_Item(service);
+            boolean asynchronous = entry.IsAsync();
+            for (var dependency : entry.Dependencies()) {
+                asynchronous = (asynchronous || asyncRequirements.get_Item(dependency));
+            }
+            asyncRequirements.Add(service, asynchronous);
+        }
+        return asyncRequirements;
+    }
     private static void CaptiveDependencies(dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration> entries, dev.yog.script.collections.generic.List<dev.yog.script.Type> order) {
         var scoped = dev.yog.script.Type.made(new dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, Boolean>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         for (var service : order) {
@@ -63,7 +77,7 @@ public class GraphValidation {
                 captures = (captures || scoped.get_Item(dependency));
             }
             if ((captures && java.util.Objects.equals(entry.Lifetime(), dev.yog.script.dependencyinjection.Lifetime.Singleton))) {
-                dev.yog.script.Ys.panic(String.valueOf(("singleton captures scoped dependency: " + service.Name())), "GraphValidation.ys:44");
+                dev.yog.script.Ys.panic(String.valueOf(("singleton captures scoped dependency: " + service.Name())), "GraphValidation.ys:58");
             }
             scoped.Add(service, captures);
         }

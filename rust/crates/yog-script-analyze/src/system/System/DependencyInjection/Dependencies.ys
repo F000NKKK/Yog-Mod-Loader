@@ -1,17 +1,24 @@
 namespace System.DependencyInjection;
 
 using System.Collections.Generic;
+using System.Threading.Tasks;
 
 /// Dependencies compose into typed pairs rather than a fixed argument limit.
 public static class Dependencies {
     public static Dependency<Shared<T>> Of<T>() {
-        return new Dependency<Shared<T>>(new Type[] { typeof(T) }, scope => scope.Resolve<T>());
+        return new Dependency<Shared<T>>(new Type[] { typeof(T) }, scope => scope.Resolve<T>(),
+            scope => scope.ResolveAsync<T>());
     }
 
     public static Dependency<(TFirst, TSecond)> Pair<TFirst, TSecond>(Dependency<TFirst> first, Dependency<TSecond> second) {
         let mut keys = new List<Type>();
         keys.AddRange(first.Keys);
         keys.AddRange(second.Keys);
-        return new Dependency<(TFirst, TSecond)>(keys.ToArray(), scope => (first.Activate(scope), second.Activate(scope)));
+        return new Dependency<(TFirst, TSecond)>(keys.ToArray(), scope => (first.Activate(scope), second.Activate(scope)),
+            async scope => {
+                let left = await first.ActivateAsync(scope);
+                let right = await second.ActivateAsync(scope);
+                return (left, right);
+            });
     }
 }

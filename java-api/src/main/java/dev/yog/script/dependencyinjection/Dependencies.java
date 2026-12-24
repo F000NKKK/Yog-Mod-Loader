@@ -14,6 +14,8 @@ public class Dependencies {
     public static <T> dev.yog.script.dependencyinjection.Dependency<dev.yog.script.Shared<T>> Of(dev.yog.script.Type $typeT) {
         return new dev.yog.script.dependencyinjection.Dependency<dev.yog.script.Shared<T>>(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { $typeT }) }, new dev.yog.script.Type[] { $typeT }, (scope) -> {
     return scope.<T>Resolve($typeT);
+}, (scope) -> {
+    return scope.<T>ResolveAsync($typeT);
 });
     }
     public static <TFirst, TSecond> dev.yog.script.dependencyinjection.Dependency<dev.yog.script.ValueTuple2<TFirst, TSecond>> Pair(dev.yog.script.Type $typeTFirst, dev.yog.script.Type $typeTSecond, dev.yog.script.dependencyinjection.Dependency<TFirst> first, dev.yog.script.dependencyinjection.Dependency<TSecond> second) {
@@ -22,6 +24,41 @@ public class Dependencies {
         keys.AddRange(dev.yog.script.host.Array.AsList(second.Keys()));
         return new dev.yog.script.dependencyinjection.Dependency<dev.yog.script.ValueTuple2<TFirst, TSecond>>(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.ValueTuple2.class).MakeGenericType(new dev.yog.script.Type[] { $typeTFirst, $typeTSecond }) }, dev.yog.script.host.Array.Of(keys.ToArray(), dev.yog.script.Type[].class), (scope) -> {
     return new dev.yog.script.ValueTuple2<>(first.Activate(scope), second.Activate(scope));
+}, (scope) -> {
+    final class $Async$t3 extends dev.yog.script.threading.tasks.Async<dev.yog.script.ValueTuple2<TFirst, TSecond>> {
+        dev.yog.script.dependencyinjection.Scope scope$p;
+        dev.yog.script.threading.tasks.Task1<TFirst> $t1;
+        TFirst left$v2;
+        dev.yog.script.threading.tasks.Task1<TSecond> $t2;
+        TSecond right$v4;
+        @Override protected void $step() {
+    $loop: while (true) {
+        switch ($state) {
+            case 0:
+            $t1 = first.ActivateAsync(scope$p);
+            $state = 1;
+            if ($suspend($t1)) return;
+            case 1:
+            left$v2 = $t1.Result();
+            $t2 = second.ActivateAsync(scope$p);
+            $state = 3;
+            if ($suspend($t2)) return;
+            case 3:
+            right$v4 = $t2.Result();
+            if (true) { $finish(new dev.yog.script.ValueTuple2<>(left$v2, right$v4)); return; }
+            if (true) { $finish(null); return; }
+            default:
+            return;
+        }
+    }
+}
+        @Override
+        protected String $shape() { return "14ef26421c7a6fef"; }
+    }
+    final var $m$t3 = new $Async$t3();
+    $m$t3.scope$p = scope;
+    $m$t3.run();
+    return $m$t3.$task();
 });
     }
 }

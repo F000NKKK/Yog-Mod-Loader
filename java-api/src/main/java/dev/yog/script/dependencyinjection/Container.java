@@ -6,25 +6,29 @@ public final class Container {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void $describe(dev.yog.script.reflection.TypeDescription d) {
         d.Field("_registrations", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Lock.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) }) }), o -> ((dev.yog.script.dependencyinjection.Container) o)._registrations, null);
-        d.Field("_singletons", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Lock.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.Once.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }) }) }), o -> ((dev.yog.script.dependencyinjection.Container) o)._singletons, null);
+        d.Field("_asyncRequired", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Lock.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) }) }), o -> ((dev.yog.script.dependencyinjection.Container) o)._asyncRequired, null);
+        d.Field("_singletons", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Lock.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) }) }), o -> ((dev.yog.script.dependencyinjection.Container) o)._singletons, null);
         d.Constructor(0, a -> new dev.yog.script.dependencyinjection.Container((dev.yog.script.collections.generic.Dictionary) a[0])).Takes("registrations", dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) }), false);
         d.Method("CreateScope", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).CreateScope()).Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Scope.class));
         d.Method("Registration", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).Registration((dev.yog.script.Type) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class)).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false);
-        d.Method("SingletonSlot", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).SingletonSlot((dev.yog.script.Type) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.Once.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) })).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false);
-        d.Method("CreateScopedSlots", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).CreateScopedSlots()).Returns(dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.Once.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }) }));
+        d.Method("RequiresAsync", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).RequiresAsync((dev.yog.script.Type) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class)).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false);
+        d.Method("SingletonSlot", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).SingletonSlot((dev.yog.script.Type) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class)).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false);
+        d.Method("CreateScopedSlots", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).CreateScopedSlots()).Returns(dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) }));
     }
     public dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration>> _registrations;
-    public dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.Once<Object>>> _singletons;
+    public dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, Boolean>> _asyncRequired;
+    public dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot>> _singletons;
     public Container(dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration> registrations) {
         super();
-        dev.yog.script.dependencyinjection.GraphValidation.Validate(registrations);
-        var singletons = dev.yog.script.Type.made(new dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.Once<Object>>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.Once.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }) });
+        final var asyncRequirements = dev.yog.script.dependencyinjection.GraphValidation.Validate(registrations);
+        var singletons = dev.yog.script.Type.made(new dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) });
         for (var entry : registrations) {
             if (java.util.Objects.equals(entry.Value().Lifetime(), dev.yog.script.dependencyinjection.Lifetime.Singleton)) {
-                singletons.Add(entry.Key(), dev.yog.script.Type.made(new dev.yog.script.Once<Object>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }));
+                singletons.Add(entry.Key(), new dev.yog.script.dependencyinjection.ActivationSlot(asyncRequirements.get_Item(entry.Key())));
             }
         }
-        _singletons = dev.yog.script.Type.made(new dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.Once<Object>>>(singletons), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.Once.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }) }) });
+        _singletons = dev.yog.script.Type.made(new dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot>>(singletons), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) }) });
+        _asyncRequired = dev.yog.script.Type.made(new dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, Boolean>>(asyncRequirements), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) }) });
         _registrations = dev.yog.script.Type.made(new dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration>>(registrations), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) }) });
     }
     public dev.yog.script.dependencyinjection.Scope CreateScope() {
@@ -36,7 +40,7 @@ public final class Container {
         try {
             final var entry = entries.TryGetValue(key);
             if (java.util.Objects.equals(entry, null)) {
-                dev.yog.script.Ys.panic(String.valueOf(("missing service " + key.Name())), "Container.ys:28");
+                dev.yog.script.Ys.panic(String.valueOf(("missing service " + key.Name())), "Container.ys:30");
             }
             return entry;
         }
@@ -45,31 +49,42 @@ public final class Container {
             $t1.Dispose();
         }
     }
-    public dev.yog.script.Once<Object> SingletonSlot(dev.yog.script.Type key) {
-        var $t2 = _singletons.Enter();
-        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.Once<Object>> slots = $t2.Value();
+    public boolean RequiresAsync(dev.yog.script.Type key) {
+        var $t2 = _asyncRequired.Enter();
+        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, Boolean> entries = $t2.Value();
+        try {
+            return entries.get_Item(key);
+        }
+        finally {
+            $t2.set_Value(entries);
+            $t2.Dispose();
+        }
+    }
+    public dev.yog.script.dependencyinjection.ActivationSlot SingletonSlot(dev.yog.script.Type key) {
+        var $t3 = _singletons.Enter();
+        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot> slots = $t3.Value();
         try {
             return slots.get_Item(key);
         }
         finally {
-            $t2.set_Value(slots);
-            $t2.Dispose();
+            $t3.set_Value(slots);
+            $t3.Dispose();
         }
     }
-    public dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.Once<Object>> CreateScopedSlots() {
-        var scoped = dev.yog.script.Type.made(new dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.Once<Object>>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.Once.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }) });
-        var $t3 = _registrations.Enter();
-        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration> entries = $t3.Value();
+    public dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot> CreateScopedSlots() {
+        var scoped = dev.yog.script.Type.made(new dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) });
+        var $t4 = _registrations.Enter();
+        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration> entries = $t4.Value();
         try {
             for (var entry : entries) {
                 if (java.util.Objects.equals(entry.Value().Lifetime(), dev.yog.script.dependencyinjection.Lifetime.Scoped)) {
-                    scoped.Add(entry.Key(), dev.yog.script.Type.made(new dev.yog.script.Once<Object>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }));
+                    scoped.Add(entry.Key(), new dev.yog.script.dependencyinjection.ActivationSlot(RequiresAsync(entry.Key())));
                 }
             }
         }
         finally {
-            $t3.set_Value(entries);
-            $t3.Dispose();
+            $t4.set_Value(entries);
+            $t4.Dispose();
         }
         return scoped;
     }

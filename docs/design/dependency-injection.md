@@ -48,6 +48,21 @@ raise a diagnostic panic during composition. Successful cached activation uses
 the existing thread-safe `Once<T>`; a factory which panics has not populated
 its slot. Failed registrations are not silently replaced.
 
+### Asynchronous activation
+
+Register suspending factories with `RegisterAsync<T>` (or the typed dependency
+form `RegisterAsync<T,TInput>`), returning a `Task<Shared<T>>`. The existing
+`Dependencies.Of` and `Dependencies.Pair` can resolve async dependencies as well.
+`await scope.ResolveAsync<T>()` activates the graph; `Resolve<T>()` rejects any
+transitively asynchronous registration before invoking a factory. Sync-only
+registrations retain their existing synchronous `Once<T>` path.
+
+Async cached entries use one `AsyncOnce<T>` reservation. The factory starts
+outside the cache lock, concurrent callers await the same activation, and a
+fault releases the reservation and propagates the original failure to existing
+waiters. Later calls may retry. The native Rust `yog-di` contract follows the
+same rules, but the object-based Yog Script library is currently JVM-only.
+
 Disposing a scope releases its scoped cache and forbids subsequent resolution.
 A caller can still intentionally retain a returned `Shared<T>`: the object's
 lifetime follows existing Yog Script ownership/GC rules, not a forced destructor.

@@ -4,7 +4,7 @@ using System.Collections.Generic;
 
 /// Validates all declared graph edges before any activation.
 internal static class GraphValidation {
-    internal static void Validate(in Dictionary<Type, Registration> entries) {
+    internal static Dictionary<Type, bool> Validate(in Dictionary<Type, Registration> entries) {
         foreach (let pair in entries) {
             foreach (let dependency in pair.Value.Dependencies) {
                 if (!entries.ContainsKey(dependency)) {
@@ -19,6 +19,7 @@ internal static class GraphValidation {
             Visit(entries, pair.Key, ref active, ref done, ref order);
         }
         CaptiveDependencies(entries, order);
+        return AsyncRequirements(entries, order);
     }
 
     private static void Visit(in Dictionary<Type, Registration> entries, Type service, ref HashSet<Type> active, ref HashSet<Type> done, ref List<Type> order) {
@@ -30,6 +31,19 @@ internal static class GraphValidation {
         active.Remove(service);
         done.Add(service);
         order.Add(service);
+    }
+
+    private static Dictionary<Type, bool> AsyncRequirements(in Dictionary<Type, Registration> entries, in List<Type> order) {
+        let mut asyncRequirements = new Dictionary<Type, bool>();
+        foreach (let service in order) {
+            let entry = entries[service];
+            let mut asynchronous = entry.IsAsync;
+            foreach (let dependency in entry.Dependencies) {
+                asynchronous = asynchronous || asyncRequirements[dependency];
+            }
+            asyncRequirements.Add(service, asynchronous);
+        }
+        return asyncRequirements;
     }
 
     private static void CaptiveDependencies(in Dictionary<Type, Registration> entries, in List<Type> order) {

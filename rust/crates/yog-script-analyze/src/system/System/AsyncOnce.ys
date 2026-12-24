@@ -1,0 +1,13 @@
+namespace System;
+
+using System.Threading;
+using System.Threading.Tasks;
+
+/// One successful asynchronous activation, shared by every concurrent caller.
+/// A failed activation is not cached; the next caller is free to retry.
+[Intrinsic]
+[Threads(ThreadSafety.Guarded)]
+public readonly sealed class AsyncOnce<T> {
+    public AsyncOnce() {}
+    public readonly Task<T> GetOrInitAsync(Func<Task<T>> make);
+}

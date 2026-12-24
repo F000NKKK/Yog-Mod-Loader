@@ -6,17 +6,19 @@ using System.Threading;
 /// A validated registration graph with singleton ownership.
 public readonly sealed class Container {
     private readonly Lock<Dictionary<Type, Registration>> _registrations;
-    private readonly Lock<Dictionary<Type, Once<object>>> _singletons;
+    private readonly Lock<Dictionary<Type, bool>> _asyncRequired;
+    private readonly Lock<Dictionary<Type, ActivationSlot>> _singletons;
 
     internal Container(Dictionary<Type, Registration> registrations) {
-        GraphValidation.Validate(registrations);
-        let mut singletons = new Dictionary<Type, Once<object>>();
+        let asyncRequirements = GraphValidation.Validate(registrations);
+        let mut singletons = new Dictionary<Type, ActivationSlot>();
         foreach (let entry in registrations) {
             if (entry.Value.Lifetime == Lifetime.Singleton) {
-                singletons.Add(entry.Key, new Once<object>());
+                singletons.Add(entry.Key, new ActivationSlot(asyncRequirements[entry.Key]));
             }
         }
-        _singletons = new Lock<Dictionary<Type, Once<object>>>(move singletons);
+        _singletons = new Lock<Dictionary<Type, ActivationSlot>>(move singletons);
+        _asyncRequired = new Lock<Dictionary<Type, bool>>(move asyncRequirements);
         _registrations = new Lock<Dictionary<Type, Registration>>(move registrations);
     }
 
@@ -30,18 +32,24 @@ public readonly sealed class Container {
         }
     }
 
-    internal readonly Once<object> SingletonSlot(Type key) {
+    internal readonly bool RequiresAsync(Type key) {
+        lock (_asyncRequired, ref let entries) {
+            return entries[key];
+        }
+    }
+
+    internal readonly ActivationSlot SingletonSlot(Type key) {
         lock (_singletons, ref let slots) {
             return slots[key];
         }
     }
 
-    internal readonly Dictionary<Type, Once<object>> CreateScopedSlots() {
-        let mut scoped = new Dictionary<Type, Once<object>>();
+    internal readonly Dictionary<Type, ActivationSlot> CreateScopedSlots() {
+        let mut scoped = new Dictionary<Type, ActivationSlot>();
         lock (_registrations, ref let entries) {
             foreach (let entry in entries) {
                 if (entry.Value.Lifetime == Lifetime.Scoped) {
-                    scoped.Add(entry.Key, new Once<object>());
+                    scoped.Add(entry.Key, new ActivationSlot(RequiresAsync(entry.Key)));
                 }
             }
         }

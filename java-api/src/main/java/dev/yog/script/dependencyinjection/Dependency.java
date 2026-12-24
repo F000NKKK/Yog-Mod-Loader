@@ -7,25 +7,32 @@ public final class Dependency<T> implements dev.yog.script.Typed {
     private static void $describe(dev.yog.script.reflection.TypeDescription d) {
         d.Field("_keys", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.Type.class).MakeArrayType(1), o -> ((dev.yog.script.dependencyinjection.Dependency) o)._keys, null);
         d.Field("_activate", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Scope.class), d.Parameter(0) }), o -> ((dev.yog.script.dependencyinjection.Dependency) o)._activate, null);
-        d.Constructor(0, a -> new dev.yog.script.dependencyinjection.Dependency((dev.yog.script.Type[]) null, (dev.yog.script.Type[]) a[0], (dev.yog.script.Func2) a[1])).Takes("keys", dev.yog.script.Type.Of(dev.yog.script.Type.class).MakeArrayType(1), false).Takes("activate", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Scope.class), d.Parameter(0) }), false);
+        d.Field("_activateAsync", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Scope.class), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { d.Parameter(0) }) }), o -> ((dev.yog.script.dependencyinjection.Dependency) o)._activateAsync, null);
+        d.Constructor(0, a -> new dev.yog.script.dependencyinjection.Dependency((dev.yog.script.Type[]) null, (dev.yog.script.Type[]) a[0], (dev.yog.script.Func2) a[1], (dev.yog.script.Func2) a[2])).Takes("keys", dev.yog.script.Type.Of(dev.yog.script.Type.class).MakeArrayType(1), false).Takes("activate", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Scope.class), d.Parameter(0) }), false).Takes("activateAsync", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Scope.class), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { d.Parameter(0) }) }), false);
         d.Property("Keys", 0, dev.yog.script.Type.Of(dev.yog.script.Type.class).MakeArrayType(1), o -> ((dev.yog.script.dependencyinjection.Dependency) o).Keys(), null);
         d.Method("Activate", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Dependency) o).Activate((dev.yog.script.dependencyinjection.Scope) a[0])).Returns(d.Parameter(0)).Takes("scope", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Scope.class), false);
+        d.Method("ActivateAsync", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Dependency) o).ActivateAsync((dev.yog.script.dependencyinjection.Scope) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { d.Parameter(0) })).Takes("scope", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Scope.class), false);
     }
     public dev.yog.script.Type[] _keys;
     public dev.yog.script.Func2<dev.yog.script.dependencyinjection.Scope, T> _activate;
+    public dev.yog.script.Func2<dev.yog.script.dependencyinjection.Scope, dev.yog.script.threading.tasks.Task1<T>> _activateAsync;
     private dev.yog.script.Type[] $types;
     @Override public dev.yog.script.Type[] $types() { return $types; }
     @Override public void $types(dev.yog.script.Type[] arguments) { this.$types = arguments; }
-    public Dependency(dev.yog.script.Type[] $types, dev.yog.script.Type[] keys, dev.yog.script.Func2<dev.yog.script.dependencyinjection.Scope, T> activate) {
+    public Dependency(dev.yog.script.Type[] $types, dev.yog.script.Type[] keys, dev.yog.script.Func2<dev.yog.script.dependencyinjection.Scope, T> activate, dev.yog.script.Func2<dev.yog.script.dependencyinjection.Scope, dev.yog.script.threading.tasks.Task1<T>> activateAsync) {
         super();
         this.$types = $types;
         _keys = keys;
         _activate = activate;
+        _activateAsync = activateAsync;
     }
     public dev.yog.script.Type[] Keys() {
         return _keys;
     }
     public T Activate(dev.yog.script.dependencyinjection.Scope scope) {
         return _activate.Invoke(scope);
+    }
+    public dev.yog.script.threading.tasks.Task1<T> ActivateAsync(dev.yog.script.dependencyinjection.Scope scope) {
+        return _activateAsync.Invoke(scope);
     }
 }

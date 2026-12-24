@@ -1,0 +1,17 @@
+using System.DependencyInjection;
+using System.Threading.Tasks;
+
+public readonly sealed class AsyncService {
+    public readonly i32 Number => 42;
+}
+public readonly record AsyncConsumer(Shared<AsyncService> Service);
+
+public static class AsyncComposition {
+    public static Container Build(TaskCompletionSource<Shared<AsyncService>> gate) {
+        let mut builder = new ContainerBuilder();
+        builder.RegisterAsync<AsyncService>(Lifetime.Singleton, () => gate.Task);
+        builder.Register<AsyncConsumer, Shared<AsyncService>>(Lifetime.Scoped, Dependencies.Of<AsyncService>(),
+            service => new Shared<AsyncConsumer>(new AsyncConsumer(service)));
+        return builder.Build();
+    }
+}

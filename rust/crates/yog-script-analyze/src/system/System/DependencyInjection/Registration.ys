@@ -1,9 +1,19 @@
 namespace System.DependencyInjection;
 
+using System.Threading.Tasks;
+
 /// An erased factory descriptor used only by the composition infrastructure.
-internal readonly sealed class Registration(Type service, Lifetime lifetime, Type[] dependencies, Func<Scope, object> factory) {
+internal readonly sealed class Registration(Type service, Lifetime lifetime, Type[] dependencies,
+    Func<Scope, object>? factory, Func<Scope, Task<object>> asyncFactory) {
     internal Type Service => service;
     internal Lifetime Lifetime => lifetime;
     internal Type[] Dependencies => dependencies;
-    internal readonly object Create(Scope scope) => factory(scope);
+    internal bool IsAsync => factory == null;
+
+    internal readonly object Create(Scope scope) {
+        if (factory == null) { panic!("async activation required for " + service.Name); }
+        return factory(scope);
+    }
+
+    internal readonly Task<object> CreateAsync(Scope scope) => asyncFactory(scope);
 }
