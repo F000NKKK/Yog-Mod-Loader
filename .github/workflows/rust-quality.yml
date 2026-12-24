@@ -10,6 +10,10 @@ on:
       - "docs/releases/**"
       - ".github/workflows/release.yml"
       - "scripts/check-rust.sh"
+      - "scripts/check-native-workers.sh"
+      - "scripts/prepare-zig-darwin-sdk.sh"
+      - "scripts/zig-linker.py"
+      - ".github/workflows/native-worker-tests.yml"
       - ".github/workflows/rust-quality.yml"
   pull_request:
     branches: [master]
@@ -20,11 +24,13 @@ on:
       - "docs/releases/**"
       - ".github/workflows/release.yml"
       - "scripts/check-rust.sh"
+      - "scripts/check-native-workers.sh"
+      - "scripts/prepare-zig-darwin-sdk.sh"
+      - "scripts/zig-linker.py"
+      - ".github/workflows/native-worker-tests.yml"
       - ".github/workflows/rust-quality.yml"
   workflow_dispatch:
 
-# Superseded branch candidates must not occupy release verification runners.
-# A version tag is independent and is never cancelled by a branch push.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type == 'branch' }}
@@ -32,14 +38,16 @@ concurrency:
 permissions:
   contents: read
 
+# Match the cross compiler used by the loader's actual binary builds.
+env:
+  ZIG_VERSION: "0.16.0"
+  ZIGBUILD_VERSION: "0.23.0"
+
 jobs:
-  fmt-clippy:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-latest, macos-latest, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+  format:
+    name: Format and release metadata
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     defaults:
       run:
         shell: bash
@@ -48,47 +56,104 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Windows host toolchain (GNU)
-        if: runner.os == 'Windows'
-        run: rustup set default-host x86_64-pc-windows-gnu
       - name: README versions and offline API fallback
-        if: matrix.os == 'ubuntu-24.04'
         run: python3 scripts/sync-release-docs.py --check
       - name: Crate release batch planner
-        if: matrix.os == 'ubuntu-24.04'
         run: python3 scripts/test-release-plan.py
       - name: Reviewed binary release policy
-        if: matrix.os == 'ubuntu-24.04'
         run: python3 ../scripts/test-binary-release-request.py
-      - name: Exact toolchain and every crate
+      - name: Check formatting once
         run: |
           set -euo pipefail
           channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' ../rust-toolchain.toml)"
           test -n "$channel"
-          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy
+          rustup toolchain install "$channel" --profile minimal --component rustfmt
           cargo +"$channel" fmt --all -- --check
-          cargo +"$channel" clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - name: Native private channel round trip
+
+  clippy:
+    # Each lane compiles the full workspace with the real target cfg, even
+    # for Windows/macOS. No foreign executable is run on Linux.
+    name: Clippy / ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+          - x86_64-pc-windows-gnu
+          - x86_64-apple-darwin
+          - aarch64-apple-darwin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TARGET: ${{ matrix.target }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Exact Rust toolchain and target
         run: |
+          set -euo pipefail
           channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' ../rust-toolchain.toml)"
-          cargo +"$channel" test --locked -p yog-worker-channel --features process --test local
-      - name: Managed CLI route and profile
-        timeout-minutes: 12
+          test -n "$channel"
+          echo "YOG_RUST_CHANNEL=$channel" >> "$GITHUB_ENV"
+          rustup toolchain install "$channel" --profile minimal --component clippy
+          rustup target add "$TARGET" --toolchain "$channel"
+      - name: Zig target toolchain
+        if: matrix.target != 'x86_64-unknown-linux-gnu'
         run: |
-          channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' ../rust-toolchain.toml)"
-          cargo +"$channel" build --locked -p yog-cli -p yog-script-generator -p yog-script-compiler -p yog-script-analyzer --bins
-          cargo +"$channel" test --locked -p yog-cli --test managed_cli -- --nocapture
-      - name: Standalone native generation and compilation
-        if: always() && !cancelled()
-        timeout-minutes: 12
+          set -euo pipefail
+          archive="zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          curl --retry 3 -fsSL "https://ziglang.org/download/index.json" -o "$RUNNER_TEMP/zig-index.json"
+          digest="$(jq -er --arg version "$ZIG_VERSION" '.[$version]["x86_64-linux"].shasum | select(test("^[a-f0-9]{64}$"))' "$RUNNER_TEMP/zig-index.json")"
+          curl --retry 3 -fsSL "https://ziglang.org/download/${ZIG_VERSION}/$archive" -o "$RUNNER_TEMP/$archive"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$archive" | sha256sum --check --strict
+          tar -xJf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          zig="$RUNNER_TEMP/zig-x86_64-linux-${ZIG_VERSION}"
+          echo "$zig" >> "$GITHUB_PATH"
+          cargo +"$YOG_RUST_CHANNEL" install --locked cargo-zigbuild --version "$ZIGBUILD_VERSION"
+          cargo-zigbuild --version
+          echo "YOG_REAL_ZIG=$zig/zig" >> "$GITHUB_ENV"
+          echo "CARGO_ZIGBUILD_ZIG_PATH=$GITHUB_WORKSPACE/scripts/zig-linker.py" >> "$GITHUB_ENV"
+          python3 ../scripts/test-zig-linker.py
+          if [[ "$TARGET" == *-apple-darwin ]]; then
+            bash ../scripts/prepare-zig-darwin-sdk.sh "$zig/lib" "$RUNNER_TEMP/yog-zig-darwin-sdk"
+            echo "SDKROOT=$RUNNER_TEMP/yog-zig-darwin-sdk" >> "$GITHUB_ENV"
+          fi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: ${{ matrix.target }}
+      - name: Clippy all crates, targets and features (warnings are errors)
         run: |
-          channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' ../rust-toolchain.toml)"
-          cargo +"$channel" build --locked -p yog-cli -p yog-script-generator -p yog-script-compiler --bins
-          cargo +"$channel" test --locked -p yog-cli --test native_workers --test worker_cli --test worker_channel -- --nocapture
-      - name: Build Windows tools with distinct executable icons
-        if: always() && !cancelled() && runner.os == 'Windows'
-        timeout-minutes: 10
+          set -euo pipefail
+          if [[ "$TARGET" == x86_64-unknown-linux-gnu ]]; then
+            cargo +"$YOG_RUST_CHANNEL" clippy --locked --workspace --all-targets --all-features --target "$TARGET" -- -D warnings
+          else
+            RUSTUP_TOOLCHAIN="$YOG_RUST_CHANNEL" cargo-zigbuild clippy --locked --workspace --all-targets --all-features --target "$TARGET" -- -D warnings
+          fi
+      - name: Verify the actual Windows PE resources
+        if: matrix.target == 'x86_64-pc-windows-gnu'
+        timeout-minutes: 15
         run: |
-          channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' ../rust-toolchain.toml)"
-          cargo +"$channel" build --locked -p yog-cli -p yog-script-generator -p yog-script-compiler -p yog-script-analyzer --bins
-          python3 scripts/check-tool-icons.py --pe-dir target/debug
+          set -euo pipefail
+          RUSTUP_TOOLCHAIN="$YOG_RUST_CHANNEL" cargo-zigbuild zigbuild --locked --target "$TARGET" -p yog-cli -p yog-script-generator -p yog-script-compiler -p yog-script-analyzer --bins
+          python3 scripts/check-tool-icons.py --pe-dir "target/$TARGET/debug"
+
+  native-linux:
+    name: Native worker tests / Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Actual Linux IPC and managed workers
+        run: bash scripts/check-native-workers.sh

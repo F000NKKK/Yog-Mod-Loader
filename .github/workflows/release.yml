@@ -171,9 +171,15 @@ jobs:
           path: artifacts/${{ matrix.loader }}/${{ matrix.mc }}/*.jar
           if-no-files-found: error
 
+  native-workers:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/native-worker-tests.yml
+    with:
+      source_sha: ${{ github.sha }}
+
   release:
     if: github.ref_type == 'tag'
-    needs: jar
+    needs: [jar, native-workers]
     permissions:
       contents: write
     runs-on: ubuntu-24.04

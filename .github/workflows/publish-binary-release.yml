@@ -35,8 +35,14 @@ jobs:
           python3 scripts/test-debugger-arm-fallback.py
           python3 scripts/verify-binary-release-request.py
 
-  publish:
+  native-workers:
     needs: verify
+    uses: ./.github/workflows/native-worker-tests.yml
+    with:
+      source_sha: ${{ needs.verify.outputs.source_sha }}
+
+  publish:
+    needs: [verify, native-workers]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

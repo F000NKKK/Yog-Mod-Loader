@@ -1,0 +1,41 @@
+name: Native worker release checks
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Native workers / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, windows-latest, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - name: Windows host toolchain (GNU)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: rustup set default-host x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Actual native IPC and managed CLI
+        shell: bash
+        run: bash scripts/check-native-workers.sh
+      - name: Verify the native Windows PE resources
+        if: runner.os == 'Windows'
+        shell: bash
+        working-directory: rust
+        run: python3 scripts/check-tool-icons.py --pe-dir target/debug
