@@ -4,6 +4,10 @@ use yog_script_build::native::{NativeSource, lower, lower_project};
 
 const RECORDS: &[(&str, &str)] = &[
     (
+        "LongRange.ys",
+        "public record LongRange(i64 Start, i64 End) { public readonly i64 Width() => End - Start; }",
+    ),
+    (
         "AnalogCableFace.ys",
         include_str!("fixtures/native_records/AnalogCableFace.ys"),
     ),
@@ -37,6 +41,9 @@ fn actual_vlsi_records_construct_and_copy_without_heap_objects() {
     assert!(generated.exports.is_empty());
     let driver = r#"
 fn main() {
+    assert_eq!(std::mem::size_of::<YsLongRange>(), 16);
+    let long_range = YsLongRange::new(-7_000_000_000, 5_000_000_000);
+    assert_eq!(long_range.ys_Width(), 12_000_000_000);
     assert_eq!(std::mem::size_of::<YsAnalogCableFace>(), 8);
     assert_eq!(std::mem::size_of::<YsAnalogCableRun>(), 32);
     assert_eq!(std::mem::size_of::<YsCellChange>(), 36);

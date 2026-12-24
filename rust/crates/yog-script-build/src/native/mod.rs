@@ -284,6 +284,7 @@ fn address(decl: &Decl) -> Result<Option<String>> {
 fn numeric_type(ty: &Type) -> Result<&'static str> {
     match ty {
         Type::I32 => Ok("i32"),
+        Type::I64 => Ok("i64"),
         Type::F64 => Ok("f64"),
         Type::Bool => Ok("bool"),
         _ => Err(format!("unsupported native scalar type: {ty}")),

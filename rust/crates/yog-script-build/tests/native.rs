@@ -131,3 +131,40 @@ fn native_for_continue_executes_step_and_nested_loop_control_is_local() {
     assert!(Command::new(&exe).status().unwrap().success());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn signed_i64_native_arithmetic_and_sequences_preserve_width() {
+    let source = include_str!("fixtures/native_collections/LongNumbers.ys");
+    let code = lower("LongNumbers.ys", source).unwrap().code;
+    let work = std::env::temp_dir().join(format!("yog-native-i64-{}", std::process::id()));
+    std::fs::create_dir(&work).unwrap();
+    let input = work.join("probe.rs");
+    std::fs::write(&input, format!(r#"{code}
+fn main() {{
+    assert_eq!(YsLongNumbers::ys_Literal(), 5_000_000_000);
+    assert_eq!(YsLongNumbers::ys_Calculate(i64::MAX, 1), i64::MIN);
+    assert_eq!(YsLongNumbers::ys_Divide(i64::MIN, -1), i64::MIN);
+    assert_eq!(YsLongNumbers::ys_Negate(i64::MIN), i64::MIN);
+    assert_eq!(YsLongNumbers::ys_Values(5_000_000_000, -7_000_000_000), [-7_000_000_000, 5_000_000_000]);
+    assert_eq!(YsLongNumbers::ys_Zeroes(3), [0i64;3]);
+    assert!(YsLongNumbers::ys_Same(&[i64::MAX], &[i64::MAX]));
+    assert!(!YsLongNumbers::ys_Same(&[i64::MAX], &[i64::MIN]));
+}}
+"#)).unwrap();
+    let exe = work.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let build = Command::new(rustc)
+        .args(["--edition=2024", "-D", "warnings", "-O"])
+        .arg(&input)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}\n{code}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(Command::new(&exe).status().unwrap().success());
+    std::fs::remove_dir_all(work).unwrap();
+}

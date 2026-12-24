@@ -186,7 +186,7 @@ impl ListCall<'_, '_> {
                 self.argument(index, &Type::I32)?
             )),
             ("Reverse", []) => self.mutation(format!("({place}).reverse()")),
-            ("Sort", []) if matches!(self.element, Type::I32 | Type::Bool) => {
+            ("Sort", []) if matches!(self.element, Type::I32 | Type::I64 | Type::Bool) => {
                 self.mutation(format!("({place}).sort_unstable()"))
             }
             ("Contains" | "IndexOf" | "Remove", [item]) => self.find(item),
@@ -212,11 +212,11 @@ impl ListCall<'_, '_> {
     fn find(&self, item: &Arg) -> Result<String> {
         let needle = self.argument(item, self.element)?;
         let place = &self.place;
-        if self.name == "Contains" && matches!(self.element, Type::I32 | Type::Bool) {
+        if self.name == "Contains" && matches!(self.element, Type::I32 | Type::I64 | Type::Bool) {
             return Ok(format!("({place}).contains(&{needle})"));
         }
         let test = match self.element {
-            Type::I32 | Type::Bool => "*v == needle",
+            Type::I32 | Type::I64 | Type::Bool => "*v == needle",
             Type::F64 => "v.to_bits() == needle.to_bits() || (v.is_nan() && needle.is_nan())",
             _ => return Err("unsupported native list equality type".into()),
         };

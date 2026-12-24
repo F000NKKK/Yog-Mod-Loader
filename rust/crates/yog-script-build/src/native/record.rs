@@ -48,7 +48,7 @@ impl<'a> Records<'a> {
             TypeKind::Path { path, args } if path.len() == 1 && args.is_empty() => {
                 let name = path[0].text.as_str();
                 match name {
-                    "i32" | "bool" => Ok(name.into()),
+                    "i32" | "i64" | "bool" => Ok(name.into()),
                     _ if self.shapes.contains_key(name) => {
                         emit::ident("Ys", name)?;
                         Ok(format!("Ys{name}"))
@@ -63,6 +63,7 @@ impl<'a> Records<'a> {
     fn checked_type(&self, ty: &Type) -> Result<String> {
         match ty {
             Type::I32 => Ok("i32".into()),
+            Type::I64 => Ok("i64".into()),
             Type::Bool => Ok("bool".into()),
             Type::Own(name, args) if args.is_empty() && self.shapes.contains_key(name.as_str()) => {
                 Ok(format!("Ys{name}"))
@@ -247,7 +248,7 @@ impl<'a> Records<'a> {
                     .types
                     .of(expr)
                     .ok_or("unchecked native record expression")?;
-                if !matches!(kind, Type::I32 | Type::Bool) {
+                if !matches!(kind, Type::I32 | Type::I64 | Type::Bool) {
                     return Err("unsupported native record expression".into());
                 }
                 emit::expression(expr, &checked.types, scope)

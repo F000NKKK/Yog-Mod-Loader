@@ -141,7 +141,7 @@ fn native_provider_contract_matches_named_jvm_request_record() {
     use yog_script_build::native::{Scalar, WireType};
     let input = NativeSource {
         name: "Kernel.ys",
-        text: "using Yog.Native; mod Kernel { [Provide(\"test:probe\")] public static f64[] Run(i32[] indices, f64 ratio, bool enabled) => new f64[0]; }",
+        text: "using Yog.Native; mod Kernel { [Provide(\"test:probe\")] public static f64[] Run(i32[] indices, f64 ratio, bool enabled, i64[] ticks, i64 epoch) => new f64[0]; }",
     };
     let output = lower_project(&[input]).unwrap();
     let provider = &output.providers()["test:probe"];
@@ -157,6 +157,8 @@ fn native_provider_contract_matches_named_jvm_request_record() {
             ("indices", WireType::Array(Scalar::I32)),
             ("ratio", WireType::Scalar(Scalar::F64)),
             ("enabled", WireType::Scalar(Scalar::Bool)),
+            ("ticks", WireType::Array(Scalar::I64)),
+            ("epoch", WireType::Scalar(Scalar::I64)),
         ]
     );
     assert_eq!(provider.reply, WireType::Array(Scalar::F64));

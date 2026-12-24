@@ -7,7 +7,7 @@ use yog_script_analyze::{
 };
 
 pub(super) fn emit(plan: PrimitiveLinq<'_>) -> Result<String> {
-    if !matches!(plan.element, Type::I32 | Type::Bool | Type::F64) {
+    if !matches!(plan.element, Type::I32 | Type::I64 | Type::Bool | Type::F64) {
         return Err("unsupported native LINQ element type".into());
     }
     let source = local(plan.source)?;
@@ -18,7 +18,7 @@ pub(super) fn emit(plan: PrimitiveLinq<'_>) -> Result<String> {
         PrimitiveLinqOperation::Any => Ok(format!("!({source}).is_empty()")),
         PrimitiveLinqOperation::ToArray => Ok(format!("({source}).to_vec()")),
         PrimitiveLinqOperation::SequenceEqual(other, _)
-            if matches!(plan.element, Type::I32 | Type::Bool) =>
+            if matches!(plan.element, Type::I32 | Type::I64 | Type::Bool) =>
         {
             let right = local(other)?;
             Ok(format!("({source})[..] == ({right})[..]"))

@@ -182,6 +182,7 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         ExprKind::Int(n) if ty(types, e)? == &Type::I32 && i32::try_from(*n).is_ok() => {
             Ok(format!("{n}i32"))
         }
+        ExprKind::Int(n) if ty(types, e)? == &Type::I64 => Ok(format!("{n}i64")),
         ExprKind::Float(n) if ty(types, e)? == &Type::F64 && n.is_finite() => {
             Ok(format!("{n:?}f64"))
         }
@@ -275,7 +276,7 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             op: UnOp::Neg,
             expr,
         } => match ty(types, expr)? {
-            Type::I32 => Ok(format!("({}).wrapping_neg()", emit(expr)?)),
+            Type::I32 | Type::I64 => Ok(format!("({}).wrapping_neg()", emit(expr)?)),
             Type::F64 => Ok(format!("(-({}))", emit(expr)?)),
             _ => Err("unsupported native negation".into()),
         },
@@ -347,6 +348,7 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             }
             let zero = match super::Scalar::parse(elem)? {
                 super::Scalar::I32 => "0i32",
+                super::Scalar::I64 => "0i64",
                 super::Scalar::F64 => "0.0f64",
                 super::Scalar::Bool => "false",
             };
@@ -558,7 +560,7 @@ fn binary(op: BinOp, ty: &Type, l: &str, r: &str) -> Result<String> {
         BinOp::GtEq if *ty != Type::Bool => ">=",
         BinOp::And if *ty == Type::Bool => "&&",
         BinOp::Or if *ty == Type::Bool => "||",
-        _ if *ty == Type::I32 => {
+        _ if matches!(ty, Type::I32 | Type::I64) => {
             let method = match op {
                 BinOp::Add => "wrapping_add",
                 BinOp::Sub => "wrapping_sub",

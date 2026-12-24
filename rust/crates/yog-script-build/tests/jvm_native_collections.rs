@@ -34,3 +34,25 @@ fn list_and_indexed_view_match_native_fixture_on_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn signed_i64_arithmetic_and_sequences_match_native_on_jvm() {
+    let source = include_str!("fixtures/native_collections/LongNumbers.ys");
+    let Some(result) = support::run(
+        &[("LongNumbers.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> {
+        boolean ok = t.LongNumbersScript.LongNumbers.Literal() == 5_000_000_000L;
+        ok &= t.LongNumbersScript.LongNumbers.Calculate(Long.MAX_VALUE, 1L) == Long.MIN_VALUE;
+        ok &= t.LongNumbersScript.LongNumbers.Divide(Long.MIN_VALUE, -1L) == Long.MIN_VALUE;
+        ok &= t.LongNumbersScript.LongNumbers.Negate(Long.MIN_VALUE) == Long.MIN_VALUE;
+        ok &= java.util.Arrays.equals(t.LongNumbersScript.LongNumbers.Values(5_000_000_000L,-7_000_000_000L), new long[]{-7_000_000_000L,5_000_000_000L});
+        ok &= java.util.Arrays.equals(t.LongNumbersScript.LongNumbers.Zeroes(3),new long[3]);
+        ok &= t.LongNumbersScript.LongNumbers.Same(new long[]{Long.MAX_VALUE},new long[]{Long.MAX_VALUE});
+        ok &= !t.LongNumbersScript.LongNumbers.Same(new long[]{Long.MAX_VALUE},new long[]{Long.MIN_VALUE});
+        return ok ? "PASS" : "FAIL";
+    }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

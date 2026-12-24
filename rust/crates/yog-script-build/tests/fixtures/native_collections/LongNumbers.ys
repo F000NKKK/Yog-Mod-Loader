@@ -1,0 +1,14 @@
+public sealed class LongNumbers {
+    public static i64 Literal() => 5000000000;
+    public static i64 Calculate(i64 left, i64 right) => left + right;
+    public static i64 Divide(i64 left, i64 right) => left / right;
+    public static i64 Negate(i64 value) => -value;
+    public static i64[] Values(i64 left, i64 right) {
+        let mut list = new List<i64>();
+        list.Add(left); list.Add(right);
+        list.Sort();
+        return list.ToArray();
+    }
+    public static i64[] Zeroes(i32 length) => new i64[length];
+    public static bool Same(in i64[] left, in i64[] right) => left.SequenceEqual(in right);
+}

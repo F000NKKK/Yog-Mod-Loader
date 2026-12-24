@@ -10,6 +10,7 @@ use super::Result;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Scalar {
     I32,
+    I64,
     F64,
     Bool,
 }
@@ -24,6 +25,7 @@ impl Scalar {
         }
         match path[0].text.as_str() {
             "i32" => Ok(Self::I32),
+            "i64" => Ok(Self::I64),
             "f64" => Ok(Self::F64),
             "bool" => Ok(Self::Bool),
             name => Err(format!("unsupported native type: {name}")),
@@ -35,6 +37,7 @@ impl fmt::Display for Scalar {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::I32 => "i32",
+            Self::I64 => "i64",
             Self::F64 => "f64",
             Self::Bool => "bool",
         })
