@@ -1,5 +1,6 @@
 mod body;
 mod collections;
+pub(super) mod dictionary;
 mod linq;
 mod owned;
 pub(super) use body::Body;
@@ -174,6 +175,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
     if let Some(field) = scope.instance_field(e, types) {
         return Ok(format!("self.{}", ident("f", field)?));
     }
+    if let Some(result) = dictionary::property(e, types, scope) {
+        return result;
+    }
     if let Some(result) = collections::property(e, types, scope) {
         return result;
     }
@@ -313,6 +317,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             let [index] = args.as_slice() else {
                 return Err("native indexing requires exactly one index".into());
             };
+            if scope.collections.dictionary(ty(types, expr)?).is_some() {
+                return dictionary::index(expr, index, types, scope);
+            }
             if !(matches!(ty(types, expr)?, Type::Array(_, 1))
                 || scope.collections.checked(ty(types, expr)?).is_some())
                 || ty(types, index)? != &Type::I32
@@ -320,6 +327,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                 return Err("native indexing requires a flat numeric array and i32 index".into());
             }
             Ok(format!("{}[({}) as usize]", emit(expr)?, emit(index)?))
+        }
+        ExprKind::New { .. } if scope.collections.dictionary(ty(types, e)?).is_some() => {
+            dictionary::construct(e, types, scope)
         }
         ExprKind::New { .. } if scope.collections.checked(ty(types, e)?).is_some() => {
             collections::construct(e, types, scope)
@@ -373,6 +383,9 @@ fn call(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
+    if let Some(result) = dictionary::call(expression_node, callee, args, types, scope) {
+        return result;
+    }
     if let Some(result) = collections::call(expression_node, callee, args, types, scope) {
         return result;
     }

@@ -55,7 +55,9 @@ impl<'a> Fields<'a> {
         let expected = types
             .of(value)
             .ok_or("native constructor value has no checked type")?;
-        let actual = if let Some(class) = scope.class_name(expected) {
+        let actual = if let Some((key, item)) = scope.collections.dictionary(expected) {
+            emit::dictionary::layout(key, item)?
+        } else if let Some(class) = scope.class_name(expected) {
             format!("Ys{class}")
         } else {
             scope.checked_type(expected)?
@@ -63,7 +65,14 @@ impl<'a> Fields<'a> {
         if actual != *declared || !self.initialized.insert(name) {
             return Err("native constructor requires exact, single field initialization".into());
         }
-        let value = if scope.class_name(expected).is_some() {
+        let value = if scope.collections.dictionary(expected).is_some() {
+            if !matches!(value.kind, ExprKind::New { .. }) {
+                return Err(
+                    "native dictionary field initialization requires fresh ownership".into(),
+                );
+            }
+            value
+        } else if scope.class_name(expected).is_some() {
             if !matches!(value.kind, ExprKind::New { .. }) {
                 return Err("native class field initialization requires fresh construction".into());
             }

@@ -129,6 +129,17 @@ impl<'a> Body<'a> {
                 {
                     return Err("native owned class local requires fresh construction".into());
                 }
+                if self.scope.collections.dictionary(t).is_some() {
+                    let code = super::dictionary::local(
+                        name,
+                        declared.as_ref(),
+                        value,
+                        self.types,
+                        self.scope,
+                    )?;
+                    self.code.push_str(&code);
+                    return Ok(());
+                }
                 let collection = self.scope.collections.checked(t);
                 if collection.is_some() && !matches!(value.kind, ExprKind::New { .. }) {
                     return Err("native list locals require fresh construction".into());
@@ -165,6 +176,13 @@ impl<'a> Body<'a> {
                 ));
             }
             Stmt::Assign { place, op, value } => {
+                if let Some(result) =
+                    super::dictionary::assign(place, op.as_ref(), value, self.types, self.scope)
+                {
+                    self.code.push_str(&result?);
+                    return Ok(());
+                }
+
                 if self.scope.readonly_receiver && self.scope.instance_place(place, self.types) {
                     return Err("native readonly receiver cannot be mutated".into());
                 }
@@ -310,6 +328,9 @@ impl<'a> Body<'a> {
             }
             Stmt::Return(Some(e), _) => self.return_expr(e)?,
             Stmt::Return(None, _) if self.result == "()" => self.code.push_str("return;\n"),
+            Stmt::Expr(e) if super::dictionary::is_call(e, self.types, self.scope) => {
+                self.code.push_str(&format!("{};\n", self.emit(e)?));
+            }
             // A checked native instance call may execute as a void statement.
             Stmt::Expr(e)
                 if (self.scope.instance_receiver

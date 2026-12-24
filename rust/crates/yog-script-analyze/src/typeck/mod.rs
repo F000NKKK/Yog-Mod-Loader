@@ -269,8 +269,8 @@ fn check_with_editor<'d>(
         &file.decls,
         editor.then_some(crate::semantic::SymbolSource::Current),
     );
-    let collections = crate::CollectionKinds::resolve(|name| {
-        own.get(name, 1).is_some_and(|ty| ty.library)
+    let collections = crate::CollectionKinds::resolve(|name, arity| {
+        own.get(name, arity).is_some_and(|ty| ty.library)
             && own
                 .namespaces
                 .get(name)

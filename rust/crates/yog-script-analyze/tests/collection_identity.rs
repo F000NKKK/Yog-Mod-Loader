@@ -7,6 +7,7 @@ fn library_collection_identity_is_lost_on_shadowing() {
     let view_type = Type::Own("IReadOnlyList".into(), vec![Type::I32]);
     let enumerable = Type::Own("IEnumerable".into(), vec![Type::I32]);
     let read_only_collection = Type::Own("IReadOnlyCollection".into(), vec![Type::I32]);
+    let dictionary = Type::Own("Dictionary".into(), vec![Type::I32, Type::I64]);
     let ordinary = check("Plain.ys", "public sealed class Plain {}");
     assert_eq!(
         ordinary.types.collections().checked(&list_type),
@@ -24,10 +25,15 @@ fn library_collection_identity_is_lost_on_shadowing() {
         ordinary.types.collections().checked(&read_only_collection),
         Some((CollectionKind::ReadOnlyCollection, &Type::I32))
     );
+    assert_eq!(
+        ordinary.types.collections().dictionary(&dictionary),
+        Some((&Type::I32, &Type::I64))
+    );
     let shadowed = check(
         "Shadow.ys",
-        "public sealed class List<T> {} public interface IReadOnlyList<T> {} public interface IEnumerable<T> {} public interface IReadOnlyCollection<T> {}",
+        "public sealed class List<T> {} public interface IReadOnlyList<T> {} public interface IEnumerable<T> {} public interface IReadOnlyCollection<T> {} public class Dictionary<K,V> {}",
     );
+    assert_eq!(shadowed.types.collections().dictionary(&dictionary), None);
     assert_eq!(shadowed.types.collections().checked(&list_type), None);
     assert_eq!(shadowed.types.collections().checked(&view_type), None);
     assert_eq!(shadowed.types.collections().checked(&enumerable), None);

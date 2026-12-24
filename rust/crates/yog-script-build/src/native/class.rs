@@ -117,7 +117,14 @@ impl<'a> ClassSource<'a> {
         {
             return Err("native collection fields require owned List storage".into());
         }
-        let declared = if let Some(class) = self.scope.sealed_class_decl(&field.ty) {
+        let declared = if self
+            .scope
+            .collections
+            .written_dictionary(&field.ty)
+            .is_some()
+        {
+            emit::dictionary::declared_layout(&field.ty, &self.scope)?
+        } else if let Some(class) = self.scope.sealed_class_decl(&field.ty) {
             format!("Ys{class}")
         } else {
             self.scope.decl_type(&field.ty)?

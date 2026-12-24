@@ -1,0 +1,60 @@
+public sealed class ScalarDictionary {
+    private i32 _calls = 0;
+    private Dictionary<i32, i64> _store = new Dictionary<i32, i64>();
+
+    public void Put(i32 key, i64 value) { _store[key] = value; }
+    public readonly i64 Get(i32 key, i64 fallback) => _store.GetValueOrDefault(key, fallback);
+    public bool Remove(i32 key) => _store.Remove(key);
+    public readonly i32 Stored => _store.Count;
+    private i32 ReadKey(i32 key) { _calls += 1; return key; }
+    public i64 GetWithEffect(i32 key) => _store[ReadKey(key)];
+    public readonly i32 Calls => _calls;
+
+    private i64 Read(i64 value) {
+        _calls += 1;
+        return value;
+    }
+
+    public i64 Lookup(i64 key) {
+        i64 failure = 0;
+        i64 fallback = 33;
+        let mut map = new Dictionary<i64, i64>();
+        map.Add(key, Read(5000000000));
+        if (map.TryAdd(key, Read(8000000000))) { return failure; }
+        if (!map.ContainsKey(key) || !map.ContainsValue(5000000000) || map.Count != 1) { return failure; }
+        map[key] = 9000000000;
+        let result = map.GetValueOrDefault(key, Read(77));
+        if (map[key] != result || !map.Remove(key) || map.Remove(key)) { return failure; }
+        if (map.GetValueOrDefault(key, Read(fallback)) != fallback || map.Count != 0) { return failure; }
+        map[key] = 2;
+        map.Clear();
+        if (map.Count != 0) { return failure; }
+        return result;
+    }
+
+    public static bool Floating() {
+        let mut map = new Dictionary<i32, f64>();
+        map.Add(1, -0.0);
+        if (!map.ContainsValue(-0.0) || map.ContainsValue(0.0)) { return false; }
+        map.Add(2, 0.0 / 0.0);
+        return map.ContainsValue(0.0 / 0.0);
+    }
+
+    public static bool Boolean() {
+        Dictionary<bool, i32> map = new Dictionary<bool, i32>();
+        map[true] = 17;
+        if (!map.TryAdd(false, 3) || map.TryAdd(false, 9)) { return false; }
+        return map[true] == 17 && map[false] == 3 && map.Remove(false) && !map.ContainsKey(false);
+    }
+
+    public static void Duplicate() {
+        let mut map = new Dictionary<i32, i32>();
+        map.Add(1, 2);
+        map.Add(1, 3);
+    }
+
+    public static i32 Missing() {
+        let map = new Dictionary<i32, i32>();
+        return map[9];
+    }
+}
