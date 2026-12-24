@@ -93,7 +93,7 @@ localized = { "ru" = { name = "Языковой сервер Yog Script", descri
 description = "Standalone language server for Yog Script analysis, completion, navigation and formatting."
 group = "build"
 requires = ["rust.toolchain"]
-minimum_version = "0.1.0"
+minimum_version = "0.1.1"
 source = { kind = "crate", name = "yog-script-analyzer", executable = { name = "yog-script-analyzer", version_prefix = "yog-script-analyzer " } }
 
 [[component]]
