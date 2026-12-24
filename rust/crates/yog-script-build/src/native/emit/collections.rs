@@ -1,4 +1,4 @@
-//! Direct native storage for a checked local List and borrowed sequence views.
+//! Direct native storage for an owned List and borrowed sequence views.
 //! No aliases or dynamically dispatched interface implementations are inferred.
 use super::{Result, Scope, expression, numeric_type, ty};
 use yog_script_analyze::{
@@ -49,8 +49,8 @@ pub(super) fn property(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option
     };
     let (kind, _) = scope.collections.checked(types.of(expr)?)?;
     Some((|| {
-        if !types.is_local(expr) {
-            return Err("native list property requires a local view".into());
+        if !sequence_place(expr, types, scope) {
+            return Err("native list property requires a local or owned instance field".into());
         }
         let place = expression(expr, types, scope)?;
         match (kind, name.text.as_str()) {
@@ -124,6 +124,9 @@ pub(super) fn call(
         {
             return Err("unsupported native list call".into());
         }
+        if !sequence_place(expr, types, scope) {
+            return Err("native list operation requires a local or owned instance field".into());
+        }
         ListCall {
             receiver: expr,
             name: &name.text,
@@ -135,6 +138,21 @@ pub(super) fn call(
         }
         .render()
     })())
+}
+
+/// Only directly held storage participates; an arbitrary property or call
+/// returning a collection could create an alias with unrelated lifetime.
+fn sequence_place(value: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
+    matches!(value.kind, ExprKind::Ident(_)) && types.is_local(value)
+        || scope.instance_field(value, types).is_some()
+}
+
+pub(super) fn mutable_list_place(value: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
+    if let Some(field) = scope.instance_field(value, types) {
+        !scope.readonly_receiver && !scope.readonly_fields.contains(field)
+    } else {
+        sequence_place(value, types, scope) && !scope.borrowed_parameter(value, types)
+    }
 }
 
 /// One resolved List operation over a local owned vector or borrowed slice.
@@ -178,10 +196,8 @@ impl ListCall<'_, '_> {
     }
 
     fn mutation(&self, code: String) -> Result<String> {
-        if self.scope.borrowed_parameter(self.receiver, self.types)
-            || !self.types.is_local(self.receiver)
-        {
-            return Err("native list mutation requires an owned local".into());
+        if !mutable_list_place(self.receiver, self.types, self.scope) {
+            return Err("native list mutation requires an owned mutable place".into());
         }
         Ok(code)
     }
@@ -214,7 +230,10 @@ impl ListCall<'_, '_> {
     }
 
     fn append_range(&self, source: &Arg) -> Result<String> {
-        if matches!((&source.value.kind, &self.receiver.kind), (ExprKind::Ident(a), ExprKind::Ident(b)) if a == b)
+        let receiver_field = self.scope.instance_field(self.receiver, self.types);
+        let source_field = self.scope.instance_field(&source.value, self.types);
+        if (receiver_field.is_some() && receiver_field == source_field)
+            || matches!((&source.value.kind, &self.receiver.kind), (ExprKind::Ident(a), ExprKind::Ident(b)) if a == b && receiver_field == source_field)
         {
             return Err("native self list append requires a separate snapshot".into());
         }
@@ -226,7 +245,7 @@ impl ListCall<'_, '_> {
 /// Only borrowed, checked contiguous sources can be used without an iterator.
 fn source_slice(arg: &Arg, element: &Type, types: &Types, scope: &Scope<'_>) -> Result<String> {
     if arg.pass != Some(Pass::In)
-        || !types.is_local(&arg.value)
+        || !sequence_place(&arg.value, types, scope)
         || types.operator(&arg.value).is_some()
         || types.recast(&arg.value).is_some()
     {
@@ -250,10 +269,14 @@ fn source_slice(arg: &Arg, element: &Type, types: &Types, scope: &Scope<'_>) -> 
     {
         return Err("native list source conversion is unsupported".into());
     }
-    let ExprKind::Ident(name) = &arg.value.kind else {
-        return Err("native list source must be local".into());
+    let place = if let Some(field) = scope.instance_field(&arg.value, types) {
+        format!("self.{}", super::ident("f", field)?)
+    } else if let ExprKind::Ident(name) = &arg.value.kind {
+        super::ident("v", name)?
+    } else {
+        return Err("native sequence source must be a local or owned field".into());
     };
-    Ok(format!("&({})[..]", super::ident("v", name)?))
+    Ok(format!("&({place})[..]"))
 }
 
 /// A checked in-argument that can borrow contiguous storage as a sequence

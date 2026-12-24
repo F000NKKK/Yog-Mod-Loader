@@ -5,7 +5,7 @@ use super::{parameters, visibility};
 use crate::native::{Result, emit};
 use std::collections::{BTreeMap, BTreeSet};
 use yog_script_analyze::{
-    Checked, Types,
+    Checked, CollectionKind, Types,
     ast::{Ctor, Decl, DeclKind, Expr, ExprKind, Field, Modifier, Stmt},
 };
 
@@ -66,6 +66,14 @@ impl<'a> Fields<'a> {
         let value = if scope.class_name(expected).is_some() {
             if !matches!(value.kind, ExprKind::New { .. }) {
                 return Err("native class field initialization requires fresh construction".into());
+            }
+            value
+        } else if matches!(
+            scope.collections.checked(expected),
+            Some((CollectionKind::List, _))
+        ) {
+            if !matches!(value.kind, ExprKind::New { .. }) {
+                return Err("native list field initialization requires fresh ownership".into());
             }
             value
         } else if declared.starts_with("Vec<") {

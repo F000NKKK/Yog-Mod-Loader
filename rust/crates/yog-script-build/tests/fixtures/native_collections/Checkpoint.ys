@@ -1,0 +1,22 @@
+public sealed class Checkpoint {
+    private List<i32> _words = new List<i32>();
+    private i32 _position = 0;
+    private bool _valid = true;
+
+    public bool Complete => _valid && _position == _words.Count;
+    public void Rewind() { _position = 0; _valid = true; }
+    public void Write(i32 word) { _words.Add(word); }
+    public void WriteArray(in i32[] words) {
+        Write(words.Length);
+        _words.AddRange(in words);
+    }
+    public void ReplaceWord(i32 index, i32 word) { _words[index] = word; }
+    public i32 Read() {
+        if (_position == _words.Count) { _valid = false; return 0; }
+        let word = _words[_position];
+        _position += 1;
+        return word;
+    }
+    public bool Match(i32 expected) => Read() == expected && _valid;
+    public readonly i32[] Detach() => _words.ToArray();
+}

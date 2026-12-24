@@ -6,7 +6,7 @@ mod constructor;
 use std::collections::{BTreeMap, BTreeSet};
 
 use yog_script_analyze::{
-    Checked,
+    Checked, CollectionKind,
     ast::{
         Decl, DeclKind, Expr, ExprKind, Field, Indexer, Method, MethodBody, Modifier, Param, Pass,
         TypeHeader,
@@ -112,8 +112,10 @@ impl<'a> ClassSource<'a> {
         if !declaration.attributes.is_empty() || field.bound.is_some() || field.was.is_some() {
             return Err("unsupported native class field".into());
         }
-        if self.scope.collections.written(&field.ty).is_some() {
-            return Err("native list fields are not supported yet".into());
+        if let Some((kind, _)) = self.scope.collections.written(&field.ty)
+            && kind != CollectionKind::List
+        {
+            return Err("native collection fields require owned List storage".into());
         }
         let declared = if let Some(class) = self.scope.sealed_class_decl(&field.ty) {
             format!("Ys{class}")

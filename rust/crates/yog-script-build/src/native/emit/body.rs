@@ -171,6 +171,15 @@ impl<'a> Body<'a> {
                 if self.scope.borrowed_place(place, self.types) {
                     return Err("native in arrays cannot be mutated".into());
                 }
+                if let ExprKind::Index { expr, .. } = &place.kind
+                    && matches!(
+                        self.scope.collections.checked(ty(self.types, expr)?),
+                        Some((yog_script_analyze::CollectionKind::List, _))
+                    )
+                    && !super::collections::mutable_list_place(expr, self.types, self.scope)
+                {
+                    return Err("native list index mutation requires an owned mutable place".into());
+                }
                 let t = ty(self.types, place)?;
                 if ty(self.types, value)? != t || self.types.assigned(place).is_some() {
                     return Err(
