@@ -5,7 +5,7 @@ use std::{
     io,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::Duration,
@@ -14,20 +14,63 @@ use std::{
 use substrate_framing::read_frame;
 use tokio::{
     runtime::{Builder, Handle},
-    sync::{mpsc, watch},
+    sync::{Notify, Semaphore, mpsc, watch},
     task,
     time::timeout,
 };
 
 use super::super::Session;
-use super::{Event, Job, Lane, Outcome, Work, execute_job};
+use super::{Event, Job, Lane, Outcome, Work, dispatch, execute_job};
+
+#[cfg(test)]
+mod tests;
+mod transport;
 
 // One CPU job per lane prevents project-wide work starving editor requests.
 const CPU_LANES: usize = 4;
+const MAX_SESSIONS: usize = 8;
 const ASYNC_THREADS: usize = 2;
 const REQUEST_CAPACITY: usize = 64;
 const EVENT_CAPACITY: usize = REQUEST_CAPACITY * CPU_LANES;
 const DIAGNOSTICS_DEBOUNCE: Duration = Duration::from_millis(75);
+
+/// Each connection owns its generation and close marker. Closing a
+/// connection fences outstanding analysis, even before its dispatcher exits.
+pub(super) struct SessionLifetime {
+    pub(super) generation: Arc<AtomicU64>,
+    closed: AtomicBool,
+    close_notify: Notify,
+}
+
+impl SessionLifetime {
+    pub(super) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            generation: Arc::new(AtomicU64::new(0)),
+            closed: AtomicBool::new(false),
+            close_notify: Notify::new(),
+        })
+    }
+
+    pub(super) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    pub(super) fn close(&self) {
+        if !self.closed.swap(true, Ordering::AcqRel) {
+            self.generation.fetch_add(1, Ordering::AcqRel);
+            self.close_notify.notify_waiters();
+        }
+    }
+
+    async fn wait_closed(&self) {
+        let notified = self.close_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if !self.is_closed() {
+            notified.await;
+        }
+    }
+}
 
 pub(super) struct DiagnosticSnapshot {
     snapshot: Mutex<Session>,
@@ -70,17 +113,28 @@ pub(super) struct Workers {
 }
 
 impl Workers {
-    fn spawn(runtime: &Handle, events: &mpsc::Sender<Event>, generation: &Arc<AtomicU64>) -> Self {
+    fn spawn(
+        runtime: &Handle,
+        events: &mpsc::Sender<Event>,
+        lifetime: &Arc<SessionLifetime>,
+        cpu: &Arc<Semaphore>,
+    ) -> Self {
         let start = || {
             let (send, receive) = mpsc::channel(REQUEST_CAPACITY);
-            runtime.spawn(worker(receive, events.clone(), Arc::clone(generation)));
+            runtime.spawn(worker(
+                receive,
+                events.clone(),
+                Arc::clone(lifetime),
+                Arc::clone(cpu),
+            ));
             send
         };
         let (diagnostics, receiver) = watch::channel(None);
         runtime.spawn(diagnostics_worker(
             receiver,
             events.clone(),
-            Arc::clone(generation),
+            Arc::clone(lifetime),
+            Arc::clone(cpu),
         ));
         Self {
             interactive: start(),
@@ -99,22 +153,31 @@ impl Workers {
     }
 }
 
-pub(super) fn run(
-    dispatch: impl FnOnce(mpsc::Receiver<Event>, Workers, Arc<AtomicU64>) -> io::Result<()>,
-) -> io::Result<()> {
-    let runtime = Builder::new_multi_thread()
+fn runtime(blocking_threads: usize) -> io::Result<tokio::runtime::Runtime> {
+    Builder::new_multi_thread()
         .worker_threads(ASYNC_THREADS)
-        .max_blocking_threads(CPU_LANES)
-        .enable_time()
-        .build()?;
+        .max_blocking_threads(blocking_threads)
+        .enable_all()
+        .build()
+}
+
+pub(super) fn run() -> io::Result<()> {
+    let runtime = runtime(CPU_LANES)?;
     let (events, input) = mpsc::channel(EVENT_CAPACITY);
-    let generation = Arc::new(AtomicU64::new(0));
-    let workers = Workers::spawn(runtime.handle(), &events, &generation);
+    let lifetime = SessionLifetime::new();
+    let cpu = Arc::new(Semaphore::new(CPU_LANES));
+    let workers = Workers::spawn(runtime.handle(), &events, &lifetime, &cpu);
     thread::spawn(move || read_input(events));
     // The calling thread owns the protocol state, not an async worker.
-    let result = dispatch(input, workers, Arc::clone(&generation));
-    generation.fetch_add(1, Ordering::AcqRel);
-    // Stdio exit must not wait for an obsolete CPU-heavy request.
+    let result = dispatch(input, workers, Arc::clone(&lifetime), io::stdout().lock());
+    lifetime.close();
+    runtime.shutdown_background();
+    result
+}
+
+pub(super) fn listen(endpoint: &str, health: Option<&str>) -> io::Result<()> {
+    let runtime = runtime(CPU_LANES + MAX_SESSIONS)?;
+    let result = runtime.block_on(transport::listen(endpoint, health));
     runtime.shutdown_background();
     result
 }
@@ -140,7 +203,25 @@ fn read_input(events: mpsc::Sender<Event>) {
 }
 
 /// A panic in a single CPU job must not terminate its lane or the server.
-async fn compute(job: Job, generation: Arc<AtomicU64>) -> Option<Outcome> {
+async fn compute(job: Job, lifetime: Arc<SessionLifetime>, cpu: Arc<Semaphore>) -> Option<Outcome> {
+    if lifetime.is_closed() {
+        return None;
+    }
+    let generation = &lifetime.generation;
+    // Obsolete jobs only produce a fenced response, never wait for CPU capacity.
+    if generation.load(Ordering::Acquire) != job.epoch
+        || matches!(&job.work, Work::Request {cancelled, ..} if cancelled.load(Ordering::Acquire))
+    {
+        return execute_job(job, generation);
+    }
+    let permit = tokio::select! {
+        biased;
+        _ = lifetime.wait_closed() => return None,
+        permit = cpu.acquire_owned() => permit.ok()?,
+    };
+    if lifetime.is_closed() {
+        return None;
+    }
     let failed = match &job.work {
         Work::Request { id, cancelled, .. } => Some(Outcome::Request {
             id: id.clone(),
@@ -150,7 +231,17 @@ async fn compute(job: Job, generation: Arc<AtomicU64>) -> Option<Outcome> {
         }),
         Work::Diagnostics { .. } => None,
     };
-    match task::spawn_blocking(move || execute_job(job, &generation)).await {
+    match task::spawn_blocking(move || {
+        // Keep the CPU permit until computation itself ends, even if its
+        // supervising async task is cancelled on disconnect.
+        let _permit = permit;
+        if lifetime.is_closed() {
+            return None;
+        }
+        execute_job(job, &lifetime.generation)
+    })
+    .await
+    {
         Ok(outcome) => outcome,
         Err(error) => {
             yog_logging::error!("Analyzer CPU job failed: {error}");
@@ -162,13 +253,24 @@ async fn compute(job: Job, generation: Arc<AtomicU64>) -> Option<Outcome> {
 pub(super) async fn worker(
     mut jobs: mpsc::Receiver<Job>,
     events: mpsc::Sender<Event>,
-    generation: Arc<AtomicU64>,
+    lifetime: Arc<SessionLifetime>,
+    cpu: Arc<Semaphore>,
 ) {
-    while let Some(job) = jobs.recv().await {
-        if let Some(outcome) = compute(job, Arc::clone(&generation)).await
-            && events.send(Event::Done(outcome)).await.is_err()
-        {
+    loop {
+        let job = tokio::select! {
+            biased;
+            _ = lifetime.wait_closed() => return,
+            job = jobs.recv() => job,
+        };
+        let Some(job) = job else {
             return;
+        };
+        if let Some(outcome) = compute(job, Arc::clone(&lifetime), Arc::clone(&cpu)).await {
+            tokio::select! {
+                biased;
+                _ = lifetime.wait_closed() => return,
+                result = events.send(Event::Done(outcome)) => if result.is_err() { return; },
+            }
         }
     }
 }
@@ -176,16 +278,26 @@ pub(super) async fn worker(
 async fn diagnostics_worker(
     mut changes: watch::Receiver<Option<Arc<DiagnosticSnapshot>>>,
     events: mpsc::Sender<Event>,
-    generation: Arc<AtomicU64>,
+    lifetime: Arc<SessionLifetime>,
+    cpu: Arc<Semaphore>,
 ) {
     let mut completed_epoch = 0;
-    while changes.changed().await.is_ok() {
+    loop {
+        tokio::select! {
+            biased;
+            _ = lifetime.wait_closed() => return,
+            changed = changes.changed() => if changed.is_err() { return; },
+        }
         // The watch channel has one slot; new edits replace obsolete snapshots.
         loop {
-            match timeout(DIAGNOSTICS_DEBOUNCE, changes.changed()).await {
-                Ok(Ok(())) => continue,
-                Ok(Err(_)) => return,
-                Err(_) => break,
+            tokio::select! {
+                biased;
+                _ = lifetime.wait_closed() => return,
+                changed = timeout(DIAGNOSTICS_DEBOUNCE, changes.changed()) => match changed {
+                    Ok(Ok(())) => continue,
+                    Ok(Err(_)) => return,
+                    Err(_) => break,
+                }
             }
         }
         let current = changes.borrow_and_update().clone();
@@ -193,9 +305,11 @@ async fn diagnostics_worker(
             continue;
         };
         let job = current.job(completed_epoch);
-        if let Some(outcome) = compute(job, Arc::clone(&generation)).await {
-            if events.send(Event::Done(outcome)).await.is_err() {
-                return;
+        if let Some(outcome) = compute(job, Arc::clone(&lifetime), Arc::clone(&cpu)).await {
+            tokio::select! {
+                biased;
+                _ = lifetime.wait_closed() => return,
+                result = events.send(Event::Done(outcome)) => if result.is_err() { return; },
             }
             completed_epoch = current.epoch;
         }

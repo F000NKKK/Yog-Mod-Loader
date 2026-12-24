@@ -7,10 +7,11 @@ mod flags;
 mod pipeline;
 mod project;
 mod run;
+pub(crate) use pipeline::targets::require_profile_toolchain;
 
 /// Runs the command `args` (the program's own name first) names; an error
 /// ends the program.
-pub(crate) fn main(args: &[String]) {
+pub(crate) fn main(args: &[String]) -> i32 {
     let rest = args.get(2..).unwrap_or_default();
     let word = args.get(1).map(String::as_str);
     let result = match commands::find(word) {
@@ -23,6 +24,7 @@ pub(crate) fn main(args: &[String]) {
             yog_cli::diagnostics::failed(yog_ids::build_problem::FAILED, &e);
         }
         eprintln!("yog: error: {e}");
-        std::process::exit(1);
+        return 1;
     }
+    0
 }

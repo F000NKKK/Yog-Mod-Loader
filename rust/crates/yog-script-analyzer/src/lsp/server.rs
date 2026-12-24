@@ -550,6 +550,26 @@ pub fn run() -> io::Result<()> {
     background::run()
 }
 
+/// Serve isolated LSP sessions over a private local Yog IPC endpoint.
+///
+/// On Unix the endpoint is an absolute socket path in a private directory;
+/// Windows uses a local Yog named pipe. Existing endpoints are not replaced.
+///
+/// # Errors
+/// Returns an error if the local listener cannot bind or accept connections.
+pub fn listen(endpoint: &str) -> io::Result<()> {
+    background::listen(endpoint, None)
+}
+
+/// Serve LSP and a dedicated lightweight supervisor readiness channel.
+///
+/// The endpoints must be different and both use the same-user IPC policy.
+/// # Errors
+/// Returns an error if either listener cannot bind or accept connections.
+pub fn listen_with_health(endpoint: &str, health: &str) -> io::Result<()> {
+    background::listen(endpoint, Some(health))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

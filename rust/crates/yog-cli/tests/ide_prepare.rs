@@ -222,3 +222,13 @@ fn script_screen_generates_both_languages_through_the_cli() {
     assert!(root.contains("Workbench.g.rs"));
     assert!(root.contains("::register(registry)"));
 }
+
+#[test]
+fn grouped_workspace_generation_runs_real_worker() {
+    let project = Project::new("grouped-worker");
+    std::fs::write(project.0.join("src/lib.rs"), "pub fn value() -> u32 { 42 }").unwrap();
+    let output = project.command(&["generate", "workspace", "--json"]);
+    assert_ok(&output);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(Path::new(json["manifestPath"].as_str().unwrap()).is_file());
+}

@@ -8,7 +8,7 @@ yog 命令创建项目、检查及构建 Rust/YS 模组、生成资源并打包 
 
 要求 Rust 1.100.0。
 
-使用 `yog --help` 查看命令，`yog check` 检查项目，`yog build` 编译并打包模组。IDE 通过 `yog prepare` 生成 Cargo 清单，通过 `yog-script-analyzer` 启动独立的 Yog Script 语言服务器。有关协议、支持的操作和安全限制，请参阅[编辑器集成参考](LSP.zh-CN.md)。
+根帮助按组组织命令；使用 `yog generate --help`、`yog compile --help` 或 `yog help compile build` 查看详细参数。`yog check` 检查项目，`yog build` 编译并打包模组。IDE 通过 `yog prepare` 生成 Cargo 清单，通过 `yog-script-analyzer` 启动独立的 Yog Script 语言服务器。有关协议、支持的操作和安全限制，请参阅[编辑器集成参考](LSP.zh-CN.md)。
 
 [更新日志](CHANGELOG.zh-CN.md).
 
@@ -18,6 +18,23 @@ yog 命令创建项目、检查及构建 Rust/YS 模组、生成资源并打包 
 cargo install --locked yog-cli --version 0.61.0
 yog --help
 ```
+
+
+## 工具服务
+
+当前源代码中的服务模式（不属于已发布的 0.61.0 软件包）。
+
+工具链提供独立的 `yog`、`yog-generator`、`yog-compiler` 和 `yog-script-analyzer` 可执行文件。后三者独立监管。在编辑器迁移期间，可显式使用守护进程模式：
+
+```sh
+yog services start
+yog services status --json --require-ready
+yog generate --daemon workspace --json
+yog compile --daemon build release
+yog services stop
+```
+
+监管器按所选产品和 CLI 版本运行，通过私有本地通道执行健康检查，意外退出后退避重启，不自动重放失败任务。Installer 在停止和替换工具前持有产品维护锁，Stable 与 Nightly 相互隔离。任务输出和取消使用帧协议，Analyzer 在独立端点保留标准 LSP。迁移期间保留直接工作进程命令和现有编辑器调用。SVG 和 ICO 图标位于 `icons/`。
 
 ## 检查和源代码
 

@@ -8,7 +8,7 @@ The command-line tool that scaffolds, checks, builds and packages mods. Its libr
 
 Requires Rust 1.100.0.
 
-Use `yog --help` to discover commands, `yog check` to validate a project, and `yog build` to compile and package a mod. IDEs use `yog prepare` for the generated Cargo manifest and `yog-script-analyzer` for the independent Yog Script language server. See the [language server and editor integration reference](LSP.md) for supported operations, protocol details and safety constraints.
+The root help lists command groups; use `yog generate --help`, `yog compile --help` or `yog help compile build` for focused help.  `yog check` to validate a project, and `yog build` to compile and package a mod. IDEs use `yog prepare` for the generated Cargo manifest and `yog-script-analyzer` for the independent Yog Script language server. See the [language server and editor integration reference](LSP.md) for supported operations, protocol details and safety constraints.
 
 [Changelog](CHANGELOG.md).
 
@@ -18,6 +18,23 @@ Use `yog --help` to discover commands, `yog check` to validate a project, and `y
 cargo install --locked yog-cli --version 0.61.0
 yog --help
 ```
+
+
+## Worker services
+
+Source-preview worker mode (not part of the previously published 0.61.0 package).
+
+The toolchain ships separate executables `yog`, `yog-generator`, `yog-compiler` and `yog-script-analyzer`. The latter three can be supervised independently. The current grouped daemon route is explicit while the editor integration is being migrated:
+
+```sh
+yog services start
+yog services status --json --require-ready
+yog generate --daemon workspace --json
+yog compile --daemon build release
+yog services stop
+```
+
+The supervisor uses the selected product and CLI version. It checks each worker via a private local channel, restarts unexpected exits with backoff, and never replays failed jobs automatically. Installer maintenance takes a per-product lock before stopping or replacing tools; Stable and Nightly remain independent. Job output and cancellation use the framed worker protocol; Analyzer retains standard LSP on its own endpoint. The direct worker commands and current editor command paths remain available during migration. The SVG and ICO tool identities live in `icons/`.
 
 ## Source and verification
 

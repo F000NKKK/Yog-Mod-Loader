@@ -16,4 +16,4 @@ mod type_hierarchy;
 mod uri;
 mod workspace;
 
-pub use server::run;
+pub use server::{listen, listen_with_health, run};

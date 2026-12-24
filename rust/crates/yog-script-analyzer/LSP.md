@@ -4,6 +4,10 @@
 
 Install and run `yog-script-analyzer` with no arguments to start standard LSP over stdio.
 
+The executable can also hold a private local LSP listener with `yog-script-analyzer --listen <endpoint>`. On Linux/macOS, pass an absolute Unix-domain socket path in a directory restricted to its owner; on Windows, pass a local Yog named-pipe endpoint. The listener authenticates the same user through the shared worker channel and does not open TCP ports. It accepts up to eight connections, with a fresh LSP session (open buffers, version counters and hierarchy handles) per connection. The shared Tokio runtime limits background compiler work, and closing a connection discards its pending results independently of other editors. Stop the listener with the supervising process or Ctrl+C. `--stdio` (or no arguments) remains the standard single-editor transport. Local IPC frames have a 16 KiB header limit and a 64 MiB body limit.
+
+Supervisors can add `--health-listen <endpoint>` to bind a second private channel. Its only operation is a big-endian u32 length-prefixed UTF-8 JSON ping `{"version":1,"op":"ping"}`; the response identifies readiness, protocol version, service and executable build. Health probes do not consume LSP session slots or compiler CPU permits.
+
 The server uses a multithreaded Tokio runtime for bounded request queues. Interactive requests, editor decorations, project-wide references and diagnostics use independent CPU lanes, so a reference count does not delay completion or semantic tokens. Diagnostics coalesce rapid edits; obsolete snapshots and cancelled requests never publish stale results. A saturated request queue returns a failed request with a retry message instead of blocking unrelated features. Clients must accept responses and diagnostics in independent order.
 
 Standard `workspace/symbol` searches declarations in open buffers and closed Yog project files, using the analyzer's authored outline and case-insensitive fuzzy matching.

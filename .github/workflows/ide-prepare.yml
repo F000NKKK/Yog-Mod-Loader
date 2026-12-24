@@ -83,9 +83,12 @@ jobs:
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyzer --test lsp_variable_refactor
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyzer --test lsp_rename
           cargo +"$YOG_TEST_RUST" test --locked -p yog-script-analyzer --test lsp_semantic
-      - name: Build exact CLI binary
+      - name: Build exact CLI and workers
         working-directory: rust
-        run: cargo +"$YOG_TEST_RUST" build --locked -p yog-cli --bin yog
+        run: cargo +"$YOG_TEST_RUST" build --locked -p yog-cli -p yog-script-analyzer --bins
+      - name: Native worker IPC, cancellation and restart
+        working-directory: rust
+        run: cargo +"$YOG_TEST_RUST" test --locked -p yog-cli --test worker_cli --test worker_channel --test worker_supervisor --test worker_service
       - name: Check CLI contract through the editor entry point
         run: python3 scripts/test-ide-prepare.py rust/target/debug/yog "$YOG_TEST_RUST"
 

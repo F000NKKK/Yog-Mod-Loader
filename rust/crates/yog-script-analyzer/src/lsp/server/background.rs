@@ -18,7 +18,7 @@ use substrate_framing::write_frame;
 use tokio::sync::mpsc;
 
 use super::Session;
-use runtime::{DiagnosticSnapshot, Workers};
+use runtime::{DiagnosticSnapshot, SessionLifetime, Workers};
 
 type Response = Result<Value, (i32, String)>;
 
@@ -306,24 +306,39 @@ impl Dispatcher {
     }
 }
 
+impl Drop for Dispatcher {
+    fn drop(&mut self) {
+        for flag in self.pending.values() {
+            flag.store(true, Ordering::Release);
+        }
+    }
+}
+
 pub(super) fn run() -> io::Result<()> {
-    runtime::run(dispatch)
+    runtime::run()
+}
+
+pub(super) fn listen(endpoint: &str, health: Option<&str>) -> io::Result<()> {
+    runtime::listen(endpoint, health)
 }
 
 fn dispatch(
     mut input: mpsc::Receiver<Event>,
     workers: Workers,
-    generation: Arc<AtomicU64>,
+    lifetime: Arc<SessionLifetime>,
+    mut output: impl io::Write,
 ) -> io::Result<()> {
     let mut dispatcher = Dispatcher {
-        generation,
+        generation: Arc::clone(&lifetime.generation),
         workers,
         pending: HashMap::new(),
         last_closed_epoch: 0,
     };
     let mut session = Session::default();
-    let mut output = io::stdout().lock();
     while let Some(event) = input.blocking_recv() {
+        if lifetime.is_closed() {
+            return Ok(());
+        }
         match event {
             Event::Frame(mut message) => {
                 let params = message["params"].take();

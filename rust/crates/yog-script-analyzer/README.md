@@ -2,7 +2,7 @@
 
 **English** | [Русский](README.ru.md) | [简体中文](README.zh-CN.md)
 
-Standalone Yog Script language server, powered by the same compiler analysis as the build tool. It implements standard LSP over stdin/stdout, independently of the CLI.
+Standalone Yog Script language server, powered by the same compiler analysis as the build tool. It implements standard LSP over stdio or a private local listener, independently of the CLI.
 
 Requires Rust 1.100.0.
 
@@ -13,7 +13,7 @@ cargo install --locked yog-script-analyzer --version 0.1.1
 yog-script-analyzer --version
 ```
 
-Configure the editor to launch `yog-script-analyzer` without arguments, using stdio transport. See [protocol and editor integration](LSP.md) for supported operations and constraints.
+Configure an editor to launch `yog-script-analyzer --stdio` for standard stdio transport, or start a supervised local listener with `--listen <endpoint>`. See [protocol and editor integration](LSP.md) for supported operations and constraints.
 
 ## Source and verification
 

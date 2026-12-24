@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">Yog CLI</title>
+  <defs>
+    <linearGradient id="chip" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d162e"/>
+      <stop offset="1" stop-color="#2b2041"/>
+    </linearGradient>
+  </defs>
+  <rect x="10" y="10" width="108" height="108" rx="29" fill="url(#chip)" stroke="#483463" stroke-width="2"/>
+  <path d="M37 4V12 M37 116V124 M4 37H12 M116 37H124 M64 4V12 M64 116V124 M4 64H12 M116 64H124 M91 4V12 M91 116V124 M4 91H12 M116 91H124" fill="none" stroke="#966ee6" stroke-width="6" stroke-linecap="round"/>
+  <g>
+    <path d="M37 43 58 64 37 85" fill="none" stroke="#ebd7ff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M72 84H92" fill="none" stroke="#be78ff" stroke-width="12" stroke-linecap="round"/></g>
+</svg>

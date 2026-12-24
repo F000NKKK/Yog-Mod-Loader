@@ -68,3 +68,13 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy
           cargo +"$channel" fmt --all -- --check
           cargo +"$channel" clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - name: Native private channel round trip
+        run: |
+          channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' ../rust-toolchain.toml)"
+          cargo +"$channel" test --locked -p yog-worker-channel --features process --test local
+      - name: Build Windows tools with distinct executable icons
+        if: runner.os == 'Windows'
+        run: |
+          channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' ../rust-toolchain.toml)"
+          cargo +"$channel" build --locked -p yog-cli -p yog-script-analyzer --bins
+          python3 scripts/check-tool-icons.py --pe-dir target/debug

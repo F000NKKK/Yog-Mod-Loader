@@ -1,0 +1,25 @@
+[package]
+name = "yog-worker-channel"
+version = "0.1.0"
+edition = { workspace = true }
+rust-version = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+description = "Private local asynchronous IPC channels for Yog toolchain services."
+readme = "README.md"
+
+[features]
+default = []
+process = ["tokio/process"]
+
+[dependencies]
+tokio = { version = "1.55.0", default-features = false, features = ["net", "io-util"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_System_JobObjects"] }
+
+[dev-dependencies]
+tokio = { version = "1.55.0", default-features = false, features = ["rt", "macros", "time"] }

@@ -16,6 +16,9 @@ name = "yog"
 path = "src/main.rs"
 
 [dependencies]
+yog-worker-channel = { workspace = true, features = ["process"] }
+# Worker process orchestration, cancellation and asynchronous stdio.
+tokio = { version = "1.55.0", default-features = false, features = ["rt-multi-thread", "process", "signal", "sync", "time", "macros", "net", "io-util", "io-std"] }
 yog-analysis = { workspace = true }
 yog-codegen = { workspace = true }
 yog-codegen-rust = { workspace = true }
@@ -81,6 +84,9 @@ yog-home = { workspace = true }
 # Not built against: its version is the one the mods' generated manifests
 # ask for (build.rs reads it), and as a build dependency it travels inside
 # the published manifest, where the workspace root isn't.
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
 [build-dependencies]
 
 [dev-dependencies]

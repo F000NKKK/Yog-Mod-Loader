@@ -67,6 +67,7 @@ members = [
     "crates/yog-script-run",
     "crates/yog-script-java",
     "crates/yog-cli",
+    "crates/yog-worker-channel",
     # engine (AGPL)
     "crates/yog-runtime",
     # debugging/hot-reload stack (AGPL — engine-internal tooling)
@@ -110,6 +111,7 @@ substrate-data = "0.4.0"
 substrate-framing = "0.1.0"
 substrate-lock = "0.1.1"
 substrate-process = "0.1.0"
+yog-worker-channel = { version = "0.1.0", path = "crates/yog-worker-channel" }
 yog-data = { version = "0.15.0", path = "crates/yog-data" }
 yog-dimensions = { version = "0.22.0", path = "crates/yog-dimensions" }
 yog-event = { version = "0.16.0", path = "crates/yog-event" }

@@ -90,8 +90,10 @@ fn obsolete_and_cancelled_background_jobs_do_not_run() {
         .unwrap();
     let (send_jobs, jobs) = mpsc::channel(2);
     let (events, mut outcomes) = mpsc::channel(2);
-    let generation = Arc::new(AtomicU64::new(2));
-    let handle = runtime.spawn(runtime::worker(jobs, events, generation));
+    let lifetime = runtime::SessionLifetime::new();
+    lifetime.generation.store(2, Ordering::Release);
+    let cpu = Arc::new(tokio::sync::Semaphore::new(1));
+    let handle = runtime.spawn(runtime::worker(jobs, events, lifetime, cpu));
     for (id, epoch, flag) in [(1, 1, false), (2, 2, true)] {
         send_jobs
             .blocking_send(Job {
