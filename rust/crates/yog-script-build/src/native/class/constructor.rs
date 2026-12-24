@@ -30,9 +30,9 @@ impl<'a> Fields<'a> {
         self.layout.push_str(&format!("{symbol}: {declared},\n"));
         self.kinds.insert(name, declared);
         if let Some(value) = &field.value {
-            if !literal(value) {
+            if !literal(value) && !fresh_class(value, literal) {
                 return Err(
-                    "native field initializer requires scalar or fixed numeric array literal"
+                    "native field initializer requires a scalar, fixed numeric array or fresh class with scalar literals"
                         .into(),
                 );
             }
@@ -55,10 +55,20 @@ impl<'a> Fields<'a> {
         let expected = types
             .of(value)
             .ok_or("native constructor value has no checked type")?;
-        if scope.checked_type(expected)? != *declared || !self.initialized.insert(name) {
+        let actual = if let Some(class) = scope.class_name(expected) {
+            format!("Ys{class}")
+        } else {
+            scope.checked_type(expected)?
+        };
+        if actual != *declared || !self.initialized.insert(name) {
             return Err("native constructor requires exact, single field initialization".into());
         }
-        let value = if declared.starts_with("Vec<") {
+        let value = if scope.class_name(expected).is_some() {
+            if !matches!(value.kind, ExprKind::New { .. }) {
+                return Err("native class field initialization requires fresh construction".into());
+            }
+            value
+        } else if declared.starts_with("Vec<") {
             match &value.kind {
                 ExprKind::Move(source)
                     if matches!(source.kind, ExprKind::Ident(_)) && types.is_local(source) =>
@@ -159,8 +169,15 @@ fn literal(value: &Expr) -> bool {
     ) || matches!(&value.kind, ExprKind::NewArray { sizes, .. } if sizes.iter().all(|size| matches!(size.kind, ExprKind::Int(_))))
 }
 
+fn fresh_class(value: &Expr, valid: impl Fn(&Expr) -> bool) -> bool {
+    matches!(&value.kind, ExprKind::New { ty: Some(_), args, init, items } if init.is_empty() && items.is_empty() && args.as_deref().unwrap_or_default().iter().all(|arg| arg.name.is_none() && arg.pass.is_none() && valid(&arg.value)))
+}
+
 fn constructor_value(value: &Expr, types: &Types) -> bool {
     literal(value)
+        || fresh_class(value, |arg| {
+            literal(arg) || (matches!(arg.kind, ExprKind::Ident(_)) && types.is_local(arg))
+        })
         || matches!(&value.kind, ExprKind::Ident(_) if types.is_local(value))
         || matches!(&value.kind, ExprKind::Move(inner) if matches!(inner.kind, ExprKind::Ident(_)) && types.is_local(inner))
         || matches!(&value.kind, ExprKind::NewArray { sizes, .. } if sizes.iter().all(|size| matches!(size.kind, ExprKind::Int(_)) || types.is_local(size)))

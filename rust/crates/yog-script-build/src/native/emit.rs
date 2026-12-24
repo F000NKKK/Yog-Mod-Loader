@@ -1,4 +1,5 @@
 mod body;
+mod owned;
 pub(super) use body::Body;
 
 use std::collections::BTreeSet;
@@ -42,6 +43,7 @@ pub(super) struct Scope<'a> {
     pub readonly_receiver: bool,
     pub constants: BTreeSet<&'a str>,
     pub fields: BTreeSet<&'a str>,
+    pub readonly_fields: BTreeSet<&'a str>,
     pub static_methods: BTreeSet<&'a str>,
     pub instance_methods: BTreeSet<&'a str>,
     pub properties: BTreeSet<&'a str>,
@@ -86,7 +88,7 @@ impl Scope<'_> {
             _ => checked_type(ty),
         }
     }
-    pub(super) fn borrowed_class_decl<'a>(&self, ty: &'a ast::Type) -> Option<&'a str> {
+    pub(super) fn sealed_class_decl<'a>(&self, ty: &'a ast::Type) -> Option<&'a str> {
         let TypeKind::Path { path, args } = &ty.kind else {
             return None;
         };
@@ -222,14 +224,17 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             expr,
             name,
             safe: false,
-        } if scope.borrowed_class(expr, types).is_some_and(|owner| {
-            scope.classes.is_some_and(|classes| {
-                classes
-                    .properties
-                    .get(owner)
-                    .is_some_and(|members| members.contains(name.text.as_str()))
-            })
-        }) =>
+        } if scope
+            .borrowed_class(expr, types)
+            .or_else(|| scope.owned_class_place(expr, types))
+            .is_some_and(|owner| {
+                scope.classes.is_some_and(|classes| {
+                    classes
+                        .properties
+                        .get(owner)
+                        .is_some_and(|members| members.contains(name.text.as_str()))
+                })
+            }) =>
         {
             scope.checked_type(ty(types, e)?)?;
             Ok(format!("{}.{}()", emit(expr)?, ident("ys", &name.text)?))
@@ -299,6 +304,7 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             }
             Ok(format!("{}[({}) as usize]", emit(expr)?, emit(index)?))
         }
+        ExprKind::New { .. } => owned::new_class(e, types, scope),
         ExprKind::NewArray {
             elem: Some(elem),
             rank: 1,
@@ -357,13 +363,19 @@ fn call(
     };
     if args
         .iter()
-        .any(|arg| arg.name.is_some() || !matches!(arg.pass, None | Some(Pass::In)))
+        .any(|arg| arg.name.is_some() || !matches!(arg.pass, None | Some(Pass::In | Pass::Move)))
     {
         return Err("unsupported native call arguments".into());
     }
     let arguments = args
         .iter()
         .map(|arg| {
+            if scope.class_name(ty(types, &arg.value)?).is_some() {
+                return scope.class_argument(arg, types);
+            }
+            if arg.pass == Some(Pass::Move) {
+                return Err("native move arguments require an owned class local".into());
+            }
             let value = expression(&arg.value, types, scope)?;
             if arg.pass == Some(Pass::In) {
                 if scope.borrowed_class(&arg.value, types).is_some() {
@@ -437,6 +449,36 @@ fn call(
                     }) =>
             {
                 format!("Ys{owner}::")
+            }
+            _ if scope.owned_class_place(expr, types).is_some_and(|owner| {
+                method.owner.as_deref() == Some(owner)
+                    && scope.classes.is_some_and(|classes| {
+                        classes
+                            .readonly_methods
+                            .get(owner)
+                            .is_some_and(|members| members.contains(name))
+                            || classes
+                                .mutating_methods
+                                .get(owner)
+                                .is_some_and(|members| members.contains(name))
+                    })
+            }) =>
+            {
+                let owner = scope.owned_class_place(expr, types).unwrap();
+                let readonly = scope.classes.is_some_and(|classes| {
+                    classes
+                        .readonly_methods
+                        .get(owner)
+                        .is_some_and(|members| members.contains(name))
+                });
+                if !readonly
+                    && scope.instance_field(expr, types).is_some_and(|field| {
+                        scope.readonly_receiver || scope.readonly_fields.contains(field)
+                    })
+                {
+                    return Err("native readonly owned field cannot be mutated".into());
+                }
+                format!("{}.", expression(expr, types, scope)?)
             }
             _ if scope.borrowed_class(expr, types).is_some_and(|owner| {
                 method.owner.as_deref() == Some(owner)

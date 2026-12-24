@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use yog_data::Diagnostic;
 use yog_script_analyze::{
     Checked, Env,
-    ast::{DeclKind, Modifier},
+    ast::{DeclKind, Modifier, TypeKind},
 };
 
 use super::{
@@ -117,6 +117,9 @@ fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, 
     for (_, unit) in checked {
         classes.collect(unit);
     }
+    if let Err(detail) = classes.validate_owned_layouts() {
+        return Err(native_error("<project>", detail));
+    }
     for (file, unit) in checked {
         for name in global_names(unit) {
             if let Some(previous) = names.insert(name, file.name)
@@ -197,6 +200,41 @@ impl<'a> PublicClassMembers<'a> {
         let class = name.text.as_str();
         if decl.has(Modifier::Sealed) {
             self.sealed.insert(class);
+            let fields = body
+                .iter()
+                .filter_map(|member| {
+                    let DeclKind::Field(field) = &member.kind else {
+                        return None;
+                    };
+                    let TypeKind::Path { path, args } = &field.ty.kind else {
+                        return None;
+                    };
+                    let [target] = path.as_slice() else {
+                        return None;
+                    };
+                    (!member.has(Modifier::Const) && args.is_empty())
+                        .then_some(target.text.as_str())
+                })
+                .collect();
+            self.owned_fields.insert(class, fields);
+            let constructors: Vec<_> = body
+                .iter()
+                .filter_map(|member| {
+                    let DeclKind::Ctor(ctor) = &member.kind else {
+                        return None;
+                    };
+                    Some((member, ctor))
+                })
+                .collect();
+            match constructors.as_slice() {
+                [] => {
+                    self.constructors.insert(class, &[]);
+                }
+                [(member, ctor)] if member.has(Modifier::Public) => {
+                    self.constructors.insert(class, &ctor.params);
+                }
+                _ => {}
+            }
         }
         for member in body {
             if !member.has(Modifier::Public) {
@@ -215,11 +253,39 @@ impl<'a> PublicClassMembers<'a> {
                         .or_default()
                         .insert(&method.name.text);
                 }
+                DeclKind::Method(method) => {
+                    self.mutating_methods
+                        .entry(class)
+                        .or_default()
+                        .insert(&method.name.text);
+                }
                 DeclKind::Property { name, .. } if !member.has(Modifier::Static) => {
                     self.properties.entry(class).or_default().insert(&name.text);
                 }
                 _ => {}
             }
         }
+    }
+    /// Direct owned fields have an inline Rust layout. Remove leaves until
+    /// either every sealed class is laid out or a recursive component remains.
+    fn validate_owned_layouts(&self) -> Result<(), String> {
+        let mut pending = self.owned_fields.clone();
+        while !pending.is_empty() {
+            let leaves: Vec<_> = pending
+                .iter()
+                .filter(|(_, fields)| fields.iter().all(|target| !pending.contains_key(target)))
+                .map(|(&class, _)| class)
+                .collect();
+            if leaves.is_empty() {
+                return Err(format!(
+                    "recursive native owned class layout: {}",
+                    pending.keys().copied().collect::<Vec<_>>().join(", ")
+                ));
+            }
+            for class in leaves {
+                pending.remove(class);
+            }
+        }
+        Ok(())
     }
 }

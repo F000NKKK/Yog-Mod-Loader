@@ -111,7 +111,11 @@ impl<'a> ClassSource<'a> {
         if !declaration.attributes.is_empty() || field.bound.is_some() || field.was.is_some() {
             return Err("unsupported native class field".into());
         }
-        let declared = self.scope.decl_type(&field.ty)?;
+        let declared = if let Some(class) = self.scope.sealed_class_decl(&field.ty) {
+            format!("Ys{class}")
+        } else {
+            self.scope.decl_type(&field.ty)?
+        };
         if declaration.has(Modifier::Const) {
             let value = field
                 .value
@@ -141,6 +145,9 @@ impl<'a> ClassSource<'a> {
                 || !self.scope.fields.insert(&field.name.text)
             {
                 return Err("native instance fields must be private and owned".into());
+            }
+            if declaration.has(Modifier::Readonly) {
+                self.scope.readonly_fields.insert(&field.name.text);
             }
             self.fields
                 .add(field, declared, &self.checked.types, &self.scope)?;
@@ -206,7 +213,11 @@ impl<'a> ClassSource<'a> {
             .transpose()?
             .unwrap_or_else(|| "()".into());
         let body = method.body.as_ref().ok_or("native method needs a body")?;
-        let mut params = method_parameters(&method.params, &self.scope)?;
+        let mut params = method_parameters(
+            &method.params,
+            &self.scope,
+            declaration.has(Modifier::Private) && !declaration.has(Modifier::Static),
+        )?;
         if !declaration.has(Modifier::Static) {
             params.insert(
                 0,
@@ -364,21 +375,44 @@ fn owned_parameter(param: &Param, scope: &emit::Scope<'_>) -> Result<String> {
     ))
 }
 
-fn method_parameters(params: &[Param], scope: &emit::Scope<'_>) -> Result<Vec<String>> {
+fn method_parameters(
+    params: &[Param],
+    scope: &emit::Scope<'_>,
+    consuming_classes: bool,
+) -> Result<Vec<String>> {
     params
         .iter()
-        .map(|param| method_parameter(param, scope))
+        .map(|param| method_parameter(param, scope, consuming_classes))
         .collect()
 }
 
-fn method_parameter(param: &Param, scope: &emit::Scope<'_>) -> Result<String> {
+fn method_parameter(
+    param: &Param,
+    scope: &emit::Scope<'_>,
+    consuming_classes: bool,
+) -> Result<String> {
     if param.pass != Some(Pass::In) {
+        if let Some(class) = scope.sealed_class_decl(&param.ty) {
+            if !consuming_classes
+                || param.pass.is_some()
+                || param.extension
+                || param.params
+                || param.lifetime.is_some()
+                || param.default.is_some()
+            {
+                return Err("native class consumption requires a private instance method and an owned parameter".into());
+            }
+            return Ok(format!(
+                "mut {}: Ys{class}",
+                emit::ident("v", &param.name.text)?
+            ));
+        }
         return owned_parameter(param, scope);
     }
     if param.extension || param.params || param.lifetime.is_some() || param.default.is_some() {
         return Err("unsupported native borrowed parameter".into());
     }
-    if let Some(class) = scope.borrowed_class_decl(&param.ty) {
+    if let Some(class) = scope.sealed_class_decl(&param.ty) {
         return Ok(format!(
             "{}: &Ys{class}",
             emit::ident("v", &param.name.text)?

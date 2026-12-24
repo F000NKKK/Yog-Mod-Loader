@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use yog_data::{Atom, Diagnostic};
 use yog_script_analyze::{
     Checked, Type,
-    ast::{Decl, DeclKind, ExprKind, Method, MethodBody, Modifier, StrSeg},
+    ast::{Decl, DeclKind, ExprKind, Method, MethodBody, Modifier, Param, StrSeg},
 };
 
 type Result<T> = std::result::Result<T, String>;
@@ -25,6 +25,9 @@ type PublicConstants<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
 struct PublicClassMembers<'a> {
     static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     readonly_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    mutating_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    constructors: BTreeMap<&'a str, &'a [Param]>,
+    owned_fields: BTreeMap<&'a str, BTreeSet<&'a str>>,
     properties: BTreeMap<&'a str, BTreeSet<&'a str>>,
     sealed: BTreeSet<&'a str>,
 }

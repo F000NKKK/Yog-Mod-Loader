@@ -34,9 +34,10 @@ impl<'a> Body<'a> {
             && !(matches!(e.kind, ExprKind::NewArray { .. })
                 || matches!(e.kind, ExprKind::Ident(_))
                     && self.types.is_local(e)
-                    && !self.scope.borrowed_parameter(e, self.types))
+                    && !self.scope.borrowed_parameter(e, self.types)
+                || self.scope.detached_array_call(e, self.types))
         {
-            return Err("native owned array result must be a fresh array or owned local".into());
+            return Err("native owned array result must be a fresh array, owned local or detached owned method result".into());
         }
         if self.scope.checked_type(ty(self.types, e)?)? != self.result {
             return Err("native return requires an exact result type".into());
@@ -77,6 +78,10 @@ impl<'a> Body<'a> {
                 {
                     return Err("aliased local arrays are not supported by native lowering".into());
                 }
+                if self.scope.class_name(t).is_some() && !matches!(value.kind, ExprKind::New { .. })
+                {
+                    return Err("native owned class local requires fresh construction".into());
+                }
                 let keyword = if *mutable || matches!(t, Type::Array(_, 1)) {
                     "mut "
                 } else {
@@ -84,9 +89,19 @@ impl<'a> Body<'a> {
                 };
                 let declared = declared
                     .as_ref()
-                    .map(|t| self.scope.decl_type(t))
+                    .map(|t| {
+                        if let Some(class) = self.scope.sealed_class_decl(t) {
+                            Ok(format!("Ys{class}"))
+                        } else {
+                            self.scope.decl_type(t)
+                        }
+                    })
                     .transpose()?;
-                let value_type = self.scope.checked_type(t)?;
+                let value_type = if let Some(class) = self.scope.class_name(t) {
+                    format!("Ys{class}")
+                } else {
+                    self.scope.checked_type(t)?
+                };
                 if declared.as_deref().is_some_and(|ty| ty != value_type) {
                     return Err("native local initialization requires an exact type".into());
                 }
@@ -109,6 +124,28 @@ impl<'a> Body<'a> {
                     return Err(
                         "native assignment requires a scalar without implicit conversion".into(),
                     );
+                }
+                if self.scope.class_name(t).is_some() {
+                    let field = self
+                        .scope
+                        .instance_field(place, self.types)
+                        .ok_or("native owned class replacement requires an instance field")?;
+                    if op.is_some() || self.scope.readonly_fields.contains(field) {
+                        return Err(
+                            "native owned class replacement requires a mutable field".into()
+                        );
+                    }
+                    let source = match &value.kind {
+                        ExprKind::New { .. } => value,
+                        ExprKind::Move(source) if self.scope.owned_local(source, self.types) => source.as_ref(),
+                        _ => return Err("native owned class replacement requires fresh construction or explicit owned local move".into()),
+                    };
+                    self.code.push_str(&format!(
+                        "{} = {};\n",
+                        self.emit(place)?,
+                        self.emit(source)?
+                    ));
+                    return Ok(());
                 }
                 if matches!(t, Type::Array(_, 1)) {
                     let ExprKind::Move(source) = &value.kind else {
@@ -204,6 +241,17 @@ impl<'a> Body<'a> {
             }
             Stmt::Return(Some(e), _) => self.return_expr(e)?,
             Stmt::Return(None, _) if self.result == "()" => self.code.push_str("return;\n"),
+            // A checked native instance call may execute as a void statement.
+            Stmt::Expr(e)
+                if self.scope.instance_receiver
+                    && matches!(e.kind, ExprKind::Call { .. })
+                    && self
+                        .types
+                        .method(e)
+                        .is_some_and(|method| method.ret == Type::Void) =>
+            {
+                self.code.push_str(&format!("{};\n", self.emit(e)?));
+            }
             _ => return Err("unsupported native statement".into()),
         }
         Ok(())
