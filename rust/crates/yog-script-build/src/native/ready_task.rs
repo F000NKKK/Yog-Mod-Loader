@@ -12,6 +12,8 @@ use yog_script_analyze::{
 };
 use yog_script_ids::{members::FROM_RESULT, system::TASK};
 
+mod delay;
+
 use super::{Result, emit, numeric_type};
 
 /// Shared exactly once per output, not once per authored file. The result is
@@ -29,14 +31,26 @@ impl<T: Copy> YogTask<T> {
 }
 "#;
 
-/// Every currently supported pending input only needs in-memory wakeups.
-/// The host chooses worker count, while the driver requirements are fixed
-/// at source generation. Emitted once for the runtime-linked unit.
-pub(super) const RUNTIME_PLAN: &str = r#"
-pub const fn yog_scheduler_plan(workers: ::std::num::NonZeroUsize) -> ::yog_script_runtime::SchedulerPlan {
-    ::yog_script_runtime::SchedulerPlan::new(workers, ::yog_script_runtime::DriverPlan::Compute)
+/// Requirements are derived from checked operations, never generated text.
+#[derive(Default)]
+pub(super) struct Requirements {
+    pub ready: bool,
+    pub timers: bool,
 }
-"#;
+
+impl Requirements {
+    pub fn merge(&mut self, other: Self) {
+        self.ready |= other.ready;
+        self.timers |= other.timers;
+    }
+
+    pub fn scheduler_plan(&self) -> String {
+        let drivers = if self.timers { "Timers" } else { "Compute" };
+        format!(
+            "pub const fn yog_scheduler_plan(workers: ::std::num::NonZeroUsize) -> ::yog_script_runtime::SchedulerPlan {{\n    ::yog_script_runtime::SchedulerPlan::new(workers, ::yog_script_runtime::DriverPlan::{drivers})\n}}\n"
+        )
+    }
+}
 
 pub(super) fn render(
     declaration: &Decl,
@@ -45,7 +59,7 @@ pub(super) fn render(
     scope: &emit::Scope<'_>,
     visibility: &str,
     allow_pending: bool,
-) -> Result<(String, bool)> {
+) -> Result<(String, Requirements)> {
     validate_signature(declaration, method, types)?;
     let scalar = result_scalar(method)?;
     let mut body = ReadyBody {
@@ -56,11 +70,9 @@ pub(super) fn render(
         pending_inputs: BTreeSet::new(),
         uses_ready: Cell::new(false),
         runtime_linked: allow_pending,
+        timers: false,
     };
     let mut params = body.parameters(method, allow_pending)?;
-    if !body.pending_inputs.is_empty() && scope.instance_receiver {
-        return Err("native pending task requires a static method until owned receiver frames are supported".into());
-    }
     if scope.instance_receiver {
         params = if params.is_empty() {
             "&self".into()
@@ -74,7 +86,15 @@ pub(super) fn render(
         .ok_or("native ready task requires a body")?;
     let code = body.method_body(method_body, &scalar)?;
     let name = emit::ident("ys", &method.name.text)?;
-    if body.pending_inputs.is_empty() {
+    let pending = body.is_pending();
+    if pending && scope.instance_receiver {
+        return Err("native pending task requires a static method until owned receiver frames are supported".into());
+    }
+    let requirements = Requirements {
+        ready: (!pending && !allow_pending) || body.uses_ready.get(),
+        timers: body.timers,
+    };
+    if !pending {
         let result = if allow_pending {
             "::yog_script_runtime::Task"
         } else {
@@ -82,14 +102,14 @@ pub(super) fn render(
         };
         Ok((
             format!("{visibility}fn {name}({params}) -> {result}<{scalar}> {{\n{code}}}\n"),
-            !allow_pending || body.uses_ready.get(),
+            requirements,
         ))
     } else {
         Ok((
             format!(
                 "{visibility}fn {name}({params}) -> ::yog_script_runtime::Task<{scalar}> {{\n::yog_script_runtime::Task::start(async move {{\n{code}}})\n}}\n"
             ),
-            body.uses_ready.get(),
+            requirements,
         ))
     }
 }
@@ -172,9 +192,35 @@ struct ReadyBody<'a> {
     pending_inputs: BTreeSet<String>,
     uses_ready: Cell<bool>,
     runtime_linked: bool,
+    timers: bool,
 }
 
 impl ReadyBody<'_> {
+    fn is_pending(&self) -> bool {
+        self.timers || !self.pending_inputs.is_empty()
+    }
+
+    fn statement(&mut self, statement: &Stmt, code: &mut String) -> Result<()> {
+        if let Stmt::Expr(Expr {
+            kind:
+                ExprKind::Unary {
+                    op: UnOp::Await,
+                    expr,
+                },
+            ..
+        }) = statement
+        {
+            let nanos = self.delay_nanos(expr)?;
+            self.timers = true;
+            let _ = writeln!(
+                code,
+                "::yog_script_runtime::Task::<()>::await_delay(::std::time::Duration::from_nanos({nanos})).await?;"
+            );
+            return Ok(());
+        }
+        self.local(statement, code)
+    }
+
     fn parameters(&mut self, method: &Method, allow_pending: bool) -> Result<String> {
         method
             .params
@@ -219,7 +265,7 @@ impl ReadyBody<'_> {
                     .split_last()
                     .ok_or("native ready task needs a return")?;
                 for statement in prefix {
-                    self.local(statement, &mut code)?;
+                    self.statement(statement, &mut code)?;
                 }
                 let Stmt::Return(Some(value), _) = last else {
                     return Err("native ready task must end with a scalar return".into());
@@ -231,7 +277,7 @@ impl ReadyBody<'_> {
             return Err("native ready task return must keep the exact checked scalar type".into());
         }
         let value = self.scalar(value)?;
-        if self.pending_inputs.is_empty() {
+        if !self.is_pending() {
             let constructor = if self.runtime_linked {
                 "::yog_script_runtime::Task::from_result"
             } else {

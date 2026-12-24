@@ -157,3 +157,24 @@ impl<T> Drop for TaskFuture<T> {
         }
     }
 }
+
+impl Task<()> {
+    /// Fused immediately-awaited host timer. The enclosing compiled frame
+    /// owns its registration; no extra worker task or completion allocation.
+    /// Requires a scheduler with a timer driver.
+    ///
+    /// # Errors
+    /// The caller is outside a running scheduler.
+    ///
+    /// # Panics
+    /// The entered scheduler has no timer driver. Generated Task::start
+    /// captures this as a fault of the enclosing task.
+    #[doc(hidden)]
+    pub async fn await_delay(duration: std::time::Duration) -> Result<(), TaskError> {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return Err(TaskError::fault("delay requires an entered Yog scheduler"));
+        }
+        tokio::time::sleep(duration).await;
+        Ok(())
+    }
+}

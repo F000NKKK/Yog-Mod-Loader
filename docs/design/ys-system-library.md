@@ -211,7 +211,8 @@ can take ordinary owned scalar `Task<T>` parameters, await them repeatedly,
 store scalar results in immutable locals and return a scalar result.
 Rust compiles each generated `async move` into a typed stackless resume
 frame. The generated `yog_scheduler_plan(workers)` is a const compute-only
-plan: these input observers require wakeups but no I/O or timer driver.
+plan when the unit only observes task inputs: they require wakeups but no
+I/O or timer driver.
 The caller selects worker count and enters its scheduler with
 `Scheduler::with_context` when creating pending work.
 
@@ -220,10 +221,23 @@ future is scheduled on the entered multi-threaded runtime. An already-ready
 frame completes immediately; faults and cancellation propagate to all
 observers. Runtime-linked units expose one `Task<T>` type, including proven
 ready methods; ordinary ready-only units still elide the runtime. The
-pending frame currently uses a pinned allocation. Native delays, yield,
-arbitrary generic values, captured instance receivers and general async
+pending frame currently uses a pinned allocation. Yield, arbitrary generic
+values, captured instance receivers and general async
 method calls remain separate compiler work. The JVM and native fixture
 exercise identical authored code, completion order and repeated observation.
+
+Static runtime-linked methods can also immediately await a positive literal
+`Task.Delay(250ms)` or another checked Seconds suffix. The compiler resolves
+the bundled overload, folds the duration to JVM-rounded nanoseconds and
+fuses the unobserved delay into the enclosing state machine. This avoids
+creating an independently scheduled child task/completion. The unit's
+compile-time plan enables the timer driver only when such a delay exists;
+the same worker pool wakes parked frames. It does not simulate Minecraft's
+side-tick synchronization context. Zero/negative durations, dynamic
+durations, the TimeSpan overload and observable delay handles remain
+unsupported in this native lowering. On shutdown a suspended frame is
+cancelled, not left waiting on a timer.
+
 
 
 ## On the JVM

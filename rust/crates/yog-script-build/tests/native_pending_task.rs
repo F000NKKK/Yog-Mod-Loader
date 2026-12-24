@@ -56,13 +56,19 @@ fn pending_tasks_require_an_explicit_runtime_link() {
 
 #[test]
 fn pending_frames_are_eager_and_resume_on_the_native_scheduler() {
-    let code = lower_project_with_runtime(&[NativeSource {
-        name: "PendingWork.ys",
-        text: SOURCE,
-    }])
-    .unwrap()
-    .code;
-    let work = std::env::temp_dir().join(format!("yog-pending-frame-{}", std::process::id()));
+    run_native(
+        "PendingWork.ys",
+        SOURCE,
+        include_str!("fixtures/native_async/pending_driver.rs.txt"),
+    );
+}
+
+fn run_native(name: &str, source: &str, driver: &str) {
+    let code = lower_project_with_runtime(&[NativeSource { name, text: source }])
+        .unwrap()
+        .code;
+    let work =
+        std::env::temp_dir().join(format!("yog-pending-frame-{}-{name}", std::process::id()));
     std::fs::create_dir_all(work.join("src")).unwrap();
     let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../yog-script-runtime")
@@ -75,8 +81,8 @@ fn pending_frames_are_eager_and_resume_on_the_native_scheduler() {
     std::fs::write(
         work.join("src/main.rs"),
         format!(
-            "{code}\n{}",
-            include_str!("fixtures/native_async/pending_driver.rs.txt")
+            "{code}\n{}\n{driver}",
+            include_str!("fixtures/native_async/driver_support.rs.txt")
         ),
     )
     .unwrap();
@@ -130,6 +136,85 @@ fn pending_source_matches_real_jvm() {
                 if (!failed.IsFaulted() || !String.valueOf(failed.failureOf()).contains("upstream")) return "wrong fault";
             }
         }
+        return "PASS";
+    }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+const TIMED: &str = include_str!("fixtures/native_async/TimedWork.ys");
+
+#[test]
+fn literal_delay_selects_timer_driver_without_a_child_task() {
+    let source = NativeSource {
+        name: "TimedWork.ys",
+        text: TIMED,
+    };
+    assert!(lower_project(&[source]).is_err());
+    let code = lower_project_with_runtime(&[
+        source,
+        NativeSource {
+            name: "PendingWork.ys",
+            text: SOURCE,
+        },
+    ])
+    .unwrap()
+    .code;
+    assert_eq!(code.matches("pub const fn yog_scheduler_plan").count(), 1);
+    assert!(code.contains("DriverPlan::Timers"));
+    for nanos in [125_000_000_u64, 5_000_000, 60_000_000_000] {
+        assert!(
+            code.contains(&format!("Duration::from_nanos({nanos})")),
+            "{code}"
+        );
+    }
+    assert_eq!(code.matches("Task::<()>::await_delay(").count(), 4);
+    for method in [
+        "public readonly async Task<i32> Run() { await Task.Delay(1s); return 1; }",
+        "public static async Task<i32> Run(Seconds delay) { await Task.Delay(delay); return 1; }",
+        "public static async Task<i32> Run() { await Task.Delay(0s); return 1; }",
+        "public static async Task<i32> Run() { await Task.Delay(-1s); return 1; }",
+        "public static async Task<i32> Run() { await Task.Delay(999999999999999h); return 1; }",
+        "public static async Task<i32> Run() { await Task.Delay(1t); return 1; }",
+    ] {
+        let source =
+            format!("using System.Threading.Tasks; public sealed class Unsupported {{ {method} }}");
+        assert!(
+            lower_project_with_runtime(&[NativeSource {
+                name: "Unsupported.ys",
+                text: &source
+            }])
+            .is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn timed_frames_run_on_two_workers() {
+    run_native(
+        "TimedWork.ys",
+        TIMED,
+        include_str!("fixtures/native_async/timed_driver.rs.txt"),
+    );
+}
+
+#[test]
+fn timed_source_matches_real_jvm() {
+    let Some(result) = support::run(
+        &[("TimedWork.ys", TIMED)],
+        r#"((java.util.function.Supplier<String>) () -> {
+        long start = System.nanoTime();
+        var task = t.TimedWorkScript.TimedWork.After(20);
+        if (task.Result() != 41 || task.Result() != 41) return "result";
+        if (System.nanoTime() - start < 240_000_000L) return "early timer";
+        var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var next = t.TimedWorkScript.TimedWork.AfterInput(gate.Task());
+        if (next.IsCompleted()) return "input ignored";
+        gate.SetResult(25);
+        if (next.Result() != 26 || next.Result() != 26) return "resume";
         return "PASS";
     }).get()"#,
     ) else {

@@ -1,0 +1,21 @@
+using System.Threading.Tasks;
+
+public sealed class TimedWork {
+    public static async Task<i32> After(i32 value) {
+        let doubled = value + value;
+        await Task.Delay(125ms);
+        await Task.Delay(0.125s);
+        return doubled + 1;
+    }
+
+    public static async Task<i32> AfterInput(Task<i32> input) {
+        let value = await input;
+        await Task.Delay(0.005s);
+        return value + 1;
+    }
+
+    public static async Task<i32> LongDelay() {
+        await Task.Delay(1m);
+        return 42;
+    }
+}

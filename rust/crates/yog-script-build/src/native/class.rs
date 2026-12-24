@@ -176,7 +176,7 @@ impl<'a> ClassSource<'a> {
         );
         code.push_str(&self.fields.constructor(body, self.checked, &self.scope)?);
         let mut members = BTreeSet::new();
-        let mut ready_tasks = false;
+        let mut tasks = super::ready_task::Requirements::default();
         for member in body {
             match &member.kind {
                 DeclKind::Field(_) | DeclKind::Ctor(_) => {}
@@ -184,7 +184,7 @@ impl<'a> ClassSource<'a> {
                     if !members.insert(method.name.text.as_str()) {
                         return Err("native classes do not yet support overloads".into());
                     }
-                    code.push_str(&self.method(member, method, &mut ready_tasks)?);
+                    code.push_str(&self.method(member, method, &mut tasks)?);
                 }
                 DeclKind::Property { name, .. } => {
                     if !members.insert(name.text.as_str()) {
@@ -203,7 +203,7 @@ impl<'a> ClassSource<'a> {
         }
         code.push_str("}\n");
         let mut output = RustSource::new(code, BTreeMap::new());
-        output.ready_tasks = ready_tasks;
+        output.tasks = tasks;
         Ok(output)
     }
 
@@ -211,13 +211,13 @@ impl<'a> ClassSource<'a> {
         &self,
         declaration: &Decl,
         method: &Method,
-        ready_tasks: &mut bool,
+        tasks: &mut super::ready_task::Requirements,
     ) -> Result<String> {
         if declaration.has(Modifier::Async) {
             let mut scope = self.scope.clone();
             scope.instance_receiver = !declaration.has(Modifier::Static);
             scope.readonly_receiver = declaration.has(Modifier::Readonly);
-            let (code, uses_ready) = super::ready_task::render(
+            let (code, requirements) = super::ready_task::render(
                 declaration,
                 method,
                 &self.checked.types,
@@ -225,7 +225,7 @@ impl<'a> ClassSource<'a> {
                 visibility(declaration),
                 scope.classes.is_some_and(|classes| classes.pending_tasks),
             )?;
-            *ready_tasks |= uses_ready;
+            tasks.merge(requirements);
             return Ok(code);
         }
         if !declaration.attributes.is_empty()

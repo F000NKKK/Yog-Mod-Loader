@@ -1,0 +1,28 @@
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+fn main() {
+    assert_eq!(PLAN.drivers, DriverPlan::Timers);
+    assert!(YsTimedWork::ys_After(7).is_faulted());
+    let scheduler = Scheduler::from_plan(PLAN).unwrap();
+    let start = Instant::now();
+    let tasks = scheduler.with_context(|| (0..256).map(YsTimedWork::ys_After).collect::<Vec<_>>());
+    let cancel = scheduler.with_context(YsTimedWork::ys_LongDelay);
+    // An independent compute task can finish while timer frames are suspended.
+    assert_eq!(*wait(scheduler.spawn(async { 42 }).task().observe()).unwrap(), 42);
+    assert!(!cancel.is_completed());
+    for (n, task) in tasks.iter().enumerate() {
+        assert_eq!(*wait(task.observe()).unwrap(), n as i32 * 2 + 1);
+        assert_eq!(*wait(task.observe()).unwrap(), n as i32 * 2 + 1);
+    }
+    assert!(start.elapsed() >= Duration::from_millis(240));
+    let gate = TaskCompletionSource::new();
+    let next = scheduler.with_context(|| YsTimedWork::ys_AfterInput(gate.task()));
+    assert!(!next.is_completed());
+    gate.try_set_result(25);
+    assert_eq!(*wait(next.observe()).unwrap(), 26);
+    assert!(!cancel.is_completed());
+    scheduler.shutdown(Duration::from_secs(1));
+    assert_eq!(wait(cancel.observe()).unwrap_err(), TaskError::Cancelled);
+    let compute = Scheduler::from_plan(SchedulerPlan::new(NonZeroUsize::new(2).unwrap(), DriverPlan::Compute)).unwrap();
+    assert!(compute.with_context(|| YsTimedWork::ys_After(7)).is_faulted());
+    compute.shutdown(Duration::from_secs(1));
+}

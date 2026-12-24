@@ -49,7 +49,7 @@ pub struct RustSource {
     pub code: String,
     pub exports: BTreeMap<String, String>,
     providers: BTreeMap<String, Provider>,
-    ready_tasks: bool,
+    tasks: ready_task::Requirements,
     runtime_plan: bool,
 }
 
@@ -63,16 +63,16 @@ impl RustSource {
             code,
             exports,
             providers,
-            ready_tasks: false,
+            tasks: ready_task::Requirements::default(),
             runtime_plan: false,
         }
     }
 
     fn finish(mut self) -> Self {
         if self.runtime_plan {
-            self.code.insert_str(0, ready_task::RUNTIME_PLAN);
+            self.code.insert_str(0, &self.tasks.scheduler_plan());
         }
-        if self.ready_tasks {
+        if self.tasks.ready {
             self.code.insert_str(0, ready_task::PRELUDE);
         }
         self
