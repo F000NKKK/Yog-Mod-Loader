@@ -1,0 +1,2 @@
+// Directional analog source, resolved when connectivity changes.
+public record AnalogCableFace(i32 Rank, i32 Face) { }

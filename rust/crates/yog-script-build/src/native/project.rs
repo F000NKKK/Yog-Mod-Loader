@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use yog_data::Diagnostic;
 use yog_script_analyze::{Checked, Env, ast::DeclKind};
 
-use super::{RustSource, native_error, source};
+use super::{RustSource, native_error, record::Records, source};
 
 /// One authored source file in a native compilation unit.
 #[derive(Clone, Copy)]
@@ -103,6 +103,7 @@ fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, 
     let mut exports = BTreeMap::new();
     let mut names = BTreeMap::new();
     let mut problems = Vec::new();
+    let records = Records::collect(checked.iter().map(|(_, unit)| unit));
     for (file, unit) in checked {
         for name in global_names(unit) {
             if let Some(previous) = names.insert(name, file.name)
@@ -114,7 +115,7 @@ fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, 
                 ));
             }
         }
-        match source(unit) {
+        match source(unit, &records) {
             Ok(output) => {
                 code.push_str(&output.code);
                 code.push('\n');

@@ -1,0 +1,2 @@
+// Half-open span in an owned topology column.
+public record AnalogCableRange(i32 Start, i32 End) { }

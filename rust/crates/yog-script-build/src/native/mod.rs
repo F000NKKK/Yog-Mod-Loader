@@ -4,6 +4,7 @@
 mod class;
 mod emit;
 mod project;
+mod record;
 pub use project::{NativeSource, lower_project};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,17 +32,21 @@ pub fn lower(name: &str, text: &str) -> std::result::Result<RustSource, Vec<Diag
     if checked.problems.iter().any(Diagnostic::is_error) {
         return Err(checked.problems);
     }
-    source(&checked).map_err(|detail| native_error(name, detail))
+    source(&checked, &record::Records::collect([&checked]))
+        .map_err(|detail| native_error(name, detail))
 }
 
 fn native_error(name: &str, detail: impl std::fmt::Display) -> Vec<Diagnostic> {
     vec![Diagnostic::error(Atom::new(yog_ids::script_problem::NOT_COMPILED), detail).in_file(name)]
 }
 
-fn source(checked: &Checked) -> Result<RustSource> {
+fn source(checked: &Checked, records: &record::Records<'_>) -> Result<RustSource> {
     if let [decl] = checked.file.decls.as_slice()
         && matches!(decl.kind, DeclKind::Type { .. })
     {
+        if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "record") {
+            return records.source(checked, decl);
+        }
         return class::source(checked, decl);
     }
     let mut scope = emit::Scope::default();

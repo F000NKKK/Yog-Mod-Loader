@@ -54,6 +54,7 @@ pub(super) struct Scope<'a> {
     pub constants: BTreeSet<&'a str>,
     pub fields: BTreeSet<&'a str>,
     pub static_methods: BTreeSet<&'a str>,
+    pub record_parameters: Option<BTreeSet<&'a str>>,
 }
 
 impl Scope<'_> {
@@ -82,6 +83,13 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             Ok(format!("{n:?}f64"))
         }
         ExprKind::Bool(v) => Ok(v.to_string()),
+        ExprKind::Ident(name)
+            if scope.record_parameters.as_ref().is_some_and(|params| {
+                !params.contains(name.as_str()) && scope.fields.contains(name.as_str())
+            }) =>
+        {
+            Ok(format!("self.{}", ident("f", name)?))
+        }
         ExprKind::Ident(name) if types.is_local(e) => ident("v", name),
         ExprKind::Ident(name) if scope.constants.contains(name.as_str()) => scope.constant(name),
         ExprKind::Member {

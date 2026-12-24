@@ -1,0 +1,3 @@
+// Connected run's four disjoint contact roles. The topology owns the cells;
+// spans describe its immutable columns without copying them for each run.
+public record AnalogCableRun(AnalogCableRange Cables, AnalogCableRange Inputs, AnalogCableRange Outputs, AnalogCableRange AluFaces) { }
