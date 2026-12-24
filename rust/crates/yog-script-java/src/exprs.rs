@@ -331,6 +331,11 @@ impl Gen<'_> {
         if let Some(v) = self.short_circuit(e, op, (left, right)) {
             return v;
         }
+        if op == BinOp::Coalesce
+            && let Some(v) = self.coalesce(left, right)
+        {
+            return v;
+        }
         let l = self.expr(left);
         let l = self.kept_before(l, left, crate::machine::awaits(right));
         let r = self.expr(right);
@@ -372,6 +377,34 @@ impl Gen<'_> {
                 .checked_binary(self.types.of(e), op, (&l, &r), e.span)
                 .unwrap_or_else(|| format!("({l} {} {r})", op_text(op))),
         }
+    }
+
+    /// Bind a reifiable nullable value exactly once in a Java 17 type
+    /// pattern. Only the absent branch computes the default. Primitive
+    /// results are explicitly unboxed; no Optional or closure is allocated.
+    fn coalesce(&mut self, left: &Expr, right: &Expr) -> Option<String> {
+        let Type::Nullable(inner) = self.types.of(left)? else {
+            return None;
+        };
+        let scalar = primitive(inner);
+        if crate::switch::hoists(right)
+            || (scalar.is_none()
+                && !matches!(inner.as_ref(), Type::String | Type::Decimal | Type::Game(_))
+                && !matches!(inner.as_ref(), Type::Own(_, args) if args.is_empty()))
+        {
+            return None;
+        }
+        let boxed = self.java(inner, true);
+        if boxed == OBJECT {
+            return None;
+        }
+        let name = self.temp();
+        let value = scalar.map_or_else(|| name.clone(), |scalar| format!("(({scalar}) {name})"));
+        let l = self.expr(left);
+        let r = self.expr(right);
+        Some(format!(
+            "((({OBJECT}) ({l}) instanceof {boxed} {name}) ? {value} : {r})"
+        ))
     }
 
     /// `x in r`: a range's ends compared, a collection's `contains`.

@@ -26,11 +26,11 @@ public final class ProviderLogger {
     public ProviderLogger(dev.yog.script.logging.ILoggerProvider provider, String category, dev.yog.script.logging.LoggerFilterOptions options) {
         super();
         Logger = provider.CreateLogger(category);
-        ProviderName = java.util.Objects.requireNonNullElse(dev.yog.script.host.Object.GetType(provider).FullName(), dev.yog.script.host.Object.GetType(provider).Name());
+        ProviderName = (((Object) (dev.yog.script.host.Object.GetType(provider).FullName()) instanceof String $t1) ? $t1 : dev.yog.script.host.Object.GetType(provider).Name());
         Alias = AliasOf(provider);
-        final var $t1 = dev.yog.script.logging.LoggerRuleSelector.Select(options, new dev.yog.script.ValueTuple2<>(ProviderName, Alias), category);
-        final var min = $t1.Item1;
-        final var filter = $t1.Item2;
+        final var $t2 = dev.yog.script.logging.LoggerRuleSelector.Select(options, new dev.yog.script.ValueTuple2<>(ProviderName, Alias), category);
+        final var min = $t2.Item1;
+        final var filter = $t2.Item2;
         MinLevel = min;
         Filter = filter;
         Category = category;

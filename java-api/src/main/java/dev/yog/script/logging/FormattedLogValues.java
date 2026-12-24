@@ -26,7 +26,7 @@ public final class FormattedLogValues implements dev.yog.script.collections.gene
     public String _original;
     public FormattedLogValues(String format, Object[] values) {
         super();
-        _original = java.util.Objects.requireNonNullElse(format, dev.yog.script.logging.LogValuesFormatter.NullValue);
+        _original = (((Object) (format) instanceof String $t1) ? $t1 : dev.yog.script.logging.LogValuesFormatter.NullValue);
         _formatter = ((((values).length > 0) && !java.util.Objects.equals(format, null)) ? Formatter(format) : null);
         _values = values;
     }
@@ -38,8 +38,8 @@ public final class FormattedLogValues implements dev.yog.script.collections.gene
     }
     private static dev.yog.script.logging.LogValuesFormatter Formatter(String format) {
         dev.yog.script.logging.LogValuesFormatter found = null;
-        var $t1 = _formatters.Enter();
-        dev.yog.script.collections.generic.Dictionary<String, dev.yog.script.logging.LogValuesFormatter> cache = $t1.Value();
+        var $t2 = _formatters.Enter();
+        dev.yog.script.collections.generic.Dictionary<String, dev.yog.script.logging.LogValuesFormatter> cache = $t2.Value();
         try {
             found = cache.TryGetValue(format);
             if (java.util.Objects.equals(found, null)) {
@@ -51,10 +51,10 @@ public final class FormattedLogValues implements dev.yog.script.collections.gene
             }
         }
         finally {
-            $t1.set_Value(cache);
-            $t1.Dispose();
+            $t2.set_Value(cache);
+            $t2.Dispose();
         }
-        return java.util.Objects.requireNonNullElse(found, new dev.yog.script.logging.LogValuesFormatter(format));
+        return (((Object) (found) instanceof dev.yog.script.logging.LogValuesFormatter $t3) ? $t3 : new dev.yog.script.logging.LogValuesFormatter(format));
     }
     public int Count() {
         return (java.util.Objects.equals(_formatter, null) ? 1 : (_formatter.ValueNames.Count() + 1));
@@ -68,7 +68,7 @@ public final class FormattedLogValues implements dev.yog.script.collections.gene
         return new dev.yog.script.collections.generic.KeyValuePair<String, Object>(name, value);
     }
     public dev.yog.script.collections.generic.IEnumerator<dev.yog.script.collections.generic.KeyValuePair<String, Object>> GetEnumerator() {
-        final class $Async$t2 extends dev.yog.script.collections.generic.Iteration<dev.yog.script.collections.generic.KeyValuePair<String, Object>> {
+        final class $Async$t4 extends dev.yog.script.collections.generic.Iteration<dev.yog.script.collections.generic.KeyValuePair<String, Object>> {
             int i$v1;
             @Override protected void $step() {
     $loop: while (true) {
@@ -92,8 +92,8 @@ public final class FormattedLogValues implements dev.yog.script.collections.gene
     }
 }
         }
-        final var $m$t2 = new $Async$t2();
-        return $m$t2;
+        final var $m$t4 = new $Async$t4();
+        return $m$t4;
     }
     public String ToString() {
         return (java.util.Objects.equals(_formatter, null) ? _original : _formatter.Format(_values));

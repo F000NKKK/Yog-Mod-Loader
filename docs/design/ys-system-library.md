@@ -148,11 +148,20 @@ fallbacks exactly once, in source order. Duplicate `Add` and missing index
 reads fail; floating-point value comparison follows the existing dictionary's
 boxed equality (NaNs equal, signed zero distinct).
 
+A direct scalar `TryGetValue(key) ?? fallback` now lowers to a copied
+`Option<V>` and a lazy match; comparisons with `null` lower to presence
+tests. The key is evaluated once; the fallback runs only on a miss, unlike
+the eager second argument of `GetValueOrDefault`. The JVM uses a Java 17 type pattern and conditional for nullable scalars
+and reifiable reference types (strings and non-generic classes), evaluating
+the left operand exactly once without an eager default or closure allocation.
+Fallbacks requiring hoisted control flow and non-reifiable or object-typed
+reference coalescing are separate work.
+
 The insertion-order contract is not removed: iteration, `Keys`, `Values`,
-escaping dictionary references, arbitrary interfaces, nullable values and
-`TryGetValue` are outside this native subset. These operations are rejected
-rather than silently replacing ordered storage with unordered storage.
-The JVM retains its general insertion-ordered implementation.
+escaping dictionary references, arbitrary interfaces and nullable storage
+or service signatures are outside this native subset. These operations
+are rejected rather than silently replacing ordered storage with unordered
+storage. The JVM retains its general insertion-ordered implementation.
 
 ### Native ready tasks
 

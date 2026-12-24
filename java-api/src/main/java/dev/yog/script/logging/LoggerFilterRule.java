@@ -24,7 +24,7 @@ public final class LoggerFilterRule {
         Filter = filter;
     }
     public String ToString() {
-        return (((((("ProviderName: '" + java.util.Objects.requireNonNullElse(ProviderName, "")) + "', CategoryName: '") + java.util.Objects.requireNonNullElse(CategoryName, "")) + "', LogLevel: '") + LogLevel) + "'");
+        return (((((("ProviderName: '" + (((Object) (ProviderName) instanceof String $t1) ? $t1 : "")) + "', CategoryName: '") + (((Object) (CategoryName) instanceof String $t2) ? $t2 : "")) + "', LogLevel: '") + LogLevel) + "'");
     }
     @Override
     public String toString() {

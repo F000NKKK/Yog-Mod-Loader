@@ -37,7 +37,7 @@ public final class EventId implements dev.yog.script.IEquatable<dev.yog.script.l
         return Id;
     }
     public String ToString() {
-        return java.util.Objects.requireNonNullElse(Name, dev.yog.script.host.Int32.ToString(Id));
+        return (((Object) (Name) instanceof String $t1) ? $t1 : dev.yog.script.host.Int32.ToString(Id));
     }
     public static boolean op_Equality(dev.yog.script.logging.EventId left, dev.yog.script.logging.EventId right) {
         return left.Equals(right.copy());

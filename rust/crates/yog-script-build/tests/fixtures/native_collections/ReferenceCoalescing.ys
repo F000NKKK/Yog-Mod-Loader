@@ -1,0 +1,11 @@
+public sealed class ReferenceCoalescing {
+    private i32 _calls = 0;
+    private string? _name = null;
+    private ReferenceCoalescing? _other = null;
+    public void Set(string name) { _name = name; _other = new ReferenceCoalescing(); }
+    private string DefaultName() { _calls += 1; return "fallback"; }
+    private ReferenceCoalescing DefaultOther() { _calls += 1; return new ReferenceCoalescing(); }
+    public string Name() => _name ?? DefaultName();
+    public ReferenceCoalescing Other() => _other ?? DefaultOther();
+    public readonly i32 Calls => _calls;
+}

@@ -24,7 +24,7 @@ public class LoggerRuleSelector {
         if (java.util.Objects.equals(best, null)) {
             return new dev.yog.script.ValueTuple2<>(options.MinLevel, null);
         }
-        return new dev.yog.script.ValueTuple2<>(java.util.Objects.requireNonNullElse(best.LogLevel, options.MinLevel), best.Filter);
+        return new dev.yog.script.ValueTuple2<>((((Object) (best.LogLevel) instanceof dev.yog.script.logging.LogLevel $t1) ? $t1 : options.MinLevel), best.Filter);
     }
     private static boolean IsBetter(dev.yog.script.logging.LoggerFilterRule rule, dev.yog.script.logging.LoggerFilterRule current, dev.yog.script.ValueTuple2<String, String> provider, String category) {
         if (((!java.util.Objects.equals(rule.ProviderName, null) && !java.util.Objects.equals(rule.ProviderName, provider.Item1)) && !java.util.Objects.equals(rule.ProviderName, provider.Item2))) {
@@ -47,9 +47,9 @@ public class LoggerRuleSelector {
         return (ruleLength >= currentLength);
     }
     private static boolean Matches(String pattern, String category) {
-        final var $t1 = new dev.yog.script.ValueTuple2<>(dev.yog.script.host.String.ToLower(pattern), dev.yog.script.host.String.ToLower(category));
-        final var p = $t1.Item1;
-        final var c = $t1.Item2;
+        final var $t2 = new dev.yog.script.ValueTuple2<>(dev.yog.script.host.String.ToLower(pattern), dev.yog.script.host.String.ToLower(category));
+        final var p = $t2.Item1;
+        final var c = $t2.Item2;
         final int star = dev.yog.script.host.String.IndexOf(p, Wildcard);
         if ((star < 0)) {
             return dev.yog.script.host.String.StartsWith(c, p);
@@ -57,9 +57,9 @@ public class LoggerRuleSelector {
         if ((((int) (dev.yog.script.host.String.LastIndexOf(p, Wildcard))) != ((int) (star)))) {
             dev.yog.script.Ys.panic(String.valueOf("a logging rule's category holds one `*` at most"), "LoggerFilterRule.ys:91");
         }
-        final var $t2 = new dev.yog.script.ValueTuple2<>(dev.yog.script.host.String.Substring(p, 0, star), dev.yog.script.host.String.Substring(p, (star + 1)));
-        final var prefix = $t2.Item1;
-        final var suffix = $t2.Item2;
+        final var $t3 = new dev.yog.script.ValueTuple2<>(dev.yog.script.host.String.Substring(p, 0, star), dev.yog.script.host.String.Substring(p, (star + 1)));
+        final var prefix = $t3.Item1;
+        final var suffix = $t3.Item2;
         return (((dev.yog.script.host.String.Length(c) >= (dev.yog.script.host.String.Length(prefix) + dev.yog.script.host.String.Length(suffix))) && dev.yog.script.host.String.StartsWith(c, prefix)) && dev.yog.script.host.String.EndsWith(c, suffix));
     }
 }

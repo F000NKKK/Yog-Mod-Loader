@@ -1,0 +1,28 @@
+public sealed class NullableDictionary {
+    private Dictionary<i32, i64> _values = new Dictionary<i32, i64>();
+    private i32 _reads = 0;
+    private i32 _defaults = 0;
+
+    public void Put(i32 key, i64 value) { _values[key] = value; }
+    public readonly i32 Reads => _reads;
+    public readonly i32 Defaults => _defaults;
+
+    private i32 Read(i32 key) { _reads += 1; return key; }
+    private i64 Fallback() { _defaults += 1; return 9000000000; }
+
+    public i64 Lookup(i32 key) => _values.TryGetValue(Read(key)) ?? Fallback();
+    public bool Missing(i32 key) => _values.TryGetValue(Read(key)) == null;
+    public bool Present(i32 key) => null != _values.TryGetValue(Read(key));
+
+    public static bool Flag(bool found) {
+        let mut map = new Dictionary<i32, bool>();
+        if (found) { map.Add(4, false); }
+        return map.TryGetValue(4) ?? true;
+    }
+
+    public static f64 SignedZero() {
+        let mut map = new Dictionary<i32, f64>();
+        map.Add(1, -0.0);
+        return map.TryGetValue(1) ?? 5.0;
+    }
+}

@@ -23,7 +23,7 @@ public final class Logger<T> implements dev.yog.script.logging.ILogger1<T>, dev.
         _logger = factory.CreateLogger(CategoryOf($types[0], $types[0]));
     }
     public static <T> String CategoryOf(dev.yog.script.Type $typeT, dev.yog.script.Type type) {
-        return java.util.Objects.requireNonNullElse(type.FullName(), type.Name());
+        return (((Object) (type.FullName()) instanceof String $t1) ? $t1 : type.Name());
     }
     public <TState> void Log(dev.yog.script.Type $typeTState, dev.yog.script.logging.LogLevel logLevel, dev.yog.script.logging.EventId eventId, TState state, dev.yog.script.Error error, dev.yog.script.Func3<TState, dev.yog.script.Error, String> formatter) {
         _logger.Log($typeTState, logLevel, eventId.copy(), state, error, formatter);

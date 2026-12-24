@@ -203,12 +203,32 @@ pub(super) fn is_call(value: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
         .is_some()
 }
 
+/// A scalar lookup is lowered only inside a checked null test or coalescing
+/// expression. Nullable values cannot escape as native service or local ABI.
+pub(super) fn nullable_lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
+    let ExprKind::Call { callee, args } = &value.kind else {
+        return Err("native nullable expression must be a scalar dictionary lookup".into());
+    };
+    if !matches!(&callee.kind, ExprKind::Member { name, safe: false, .. } if name.text == "TryGetValue")
+        || !matches!(ty(types, value)?, Type::Nullable(item) if numeric_type(item).is_ok())
+        || types.operator(value).is_some()
+        || types.conversion(value).is_some()
+        || types.recast(value).is_some()
+    {
+        return Err("native nullable expression must be an exact scalar dictionary lookup".into());
+    }
+    call(value, callee, args, types, scope, true).ok_or_else(|| {
+        "native nullable lookup must resolve to the bundled dictionary".to_string()
+    })?
+}
+
 pub(super) fn call(
     expression_node: &Expr,
     callee: &Expr,
     args: &[Arg],
     types: &Types,
     scope: &Scope<'_>,
+    nullable: bool,
 ) -> Option<Result<String>> {
     let ExprKind::Member {
         expr,
@@ -243,7 +263,7 @@ pub(super) fn call(
             scope,
             place: place(expr, types, scope)?,
         }
-        .render()
+        .render(nullable)
     })())
 }
 
@@ -263,10 +283,14 @@ impl DictionaryCall<'_, '_> {
         exact(&arg.value, ty, self.types, self.scope)
     }
 
-    fn render(&self) -> Result<String> {
+    fn render(&self, nullable: bool) -> Result<String> {
         let place = &self.place;
         match (self.name, self.args) {
             ("Add" | "TryAdd", [key, item]) => self.add(key, item),
+            ("TryGetValue", [key]) if nullable => Ok(format!(
+                "{{ let key = {}; {place}.get(&key).copied() }}",
+                self.argument(key, self.key)?
+            )),
             ("ContainsKey", [key]) => Ok(format!(
                 "{{ let key = {}; {place}.contains_key(&key) }}",
                 self.argument(key, self.key)?

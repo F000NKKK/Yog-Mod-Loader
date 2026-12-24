@@ -289,6 +289,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             expr,
         } if ty(types, expr)? == &Type::Bool => Ok(format!("(!({}))", emit(expr)?)),
         ExprKind::Binary { op, left, right } => {
+            if let Some(result) = nullable_binary(*op, left, right, types, scope) {
+                return result;
+            }
             let kind = ty(types, left)?;
             if ty(types, right)? != kind {
                 return Err(
@@ -375,6 +378,49 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
     }
 }
 
+/// Fuse scalar dictionary lookups with nullable operations; the owned
+/// Option is evaluated exactly once, and the fallback only on a miss.
+fn nullable_binary(
+    op: BinOp,
+    left: &Expr,
+    right: &Expr,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    let (a, b) = (types.of(left)?, types.of(right)?);
+    if op == BinOp::Coalesce
+        && let Type::Nullable(item) = a
+    {
+        return Some((|| {
+            if item.as_ref() != b || numeric_type(item).is_err() {
+                return Err("native coalescing requires an exact scalar fallback".into());
+            }
+            let lookup = dictionary::nullable_lookup(left, types, scope)?;
+            let fallback = expression(right, types, scope)?;
+            Ok(format!(
+                "(match {lookup} {{ Some(value) => value, None => {fallback} }})"
+            ))
+        })());
+    }
+    if matches!(op, BinOp::Eq | BinOp::NotEq) {
+        let nullable = match (a, b) {
+            (Type::Nullable(_), Type::Null) => left,
+            (Type::Null, Type::Nullable(_)) => right,
+            _ => return None,
+        };
+        let test = if op == BinOp::Eq {
+            "is_none"
+        } else {
+            "is_some"
+        };
+        return Some(
+            dictionary::nullable_lookup(nullable, types, scope)
+                .map(|lookup| format!("({lookup}).{test}()")),
+        );
+    }
+    None
+}
+
 /// Only resolved exact calls, including public static members of selected native classes.
 fn call(
     expression_node: &Expr,
@@ -383,7 +429,7 @@ fn call(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
-    if let Some(result) = dictionary::call(expression_node, callee, args, types, scope) {
+    if let Some(result) = dictionary::call(expression_node, callee, args, types, scope, false) {
         return result;
     }
     if let Some(result) = collections::call(expression_node, callee, args, types, scope) {
