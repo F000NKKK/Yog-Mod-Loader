@@ -1,6 +1,6 @@
 //! Source ranges for semantic highlighting. The editor chooses the colors.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::ast::{Decl, DeclKind, Name};
 use crate::resolve::DefKind;
@@ -31,6 +31,7 @@ pub enum SemanticKind {
     Label,
     Decorator,
     Macro,
+    Keyword,
 }
 
 impl SemanticKind {
@@ -50,6 +51,7 @@ impl SemanticKind {
             Self::Label => "label",
             Self::Decorator => "decorator",
             Self::Macro => "macro",
+            Self::Keyword => "keyword",
         }
     }
 }
@@ -236,10 +238,66 @@ pub fn editor_analysis(name: &str, source: &str, env: Env<'_>) -> EditorAnalysis
             tokens.insert((token.span.start, token.span.end), token);
         }
     }
+    mark_accessor_keywords(source, &checked.file.decls, &checked.symbols, &mut tokens);
     EditorAnalysis {
         diagnostics: checked.problems,
         tokens: tokens.into_values().collect(),
         hints: crate::inlay::from_types(source, &checked.types),
+    }
+}
+
+/// Accessor words are contextual. Use authored AST spans and the resolver's
+/// implicit backing-field binding instead of coloring arbitrary identifiers.
+fn mark_accessor_keywords(
+    source: &str,
+    declarations: &[Decl],
+    symbols: &crate::resolve::Symbols,
+    tokens: &mut BTreeMap<(u32, u32), SemanticToken>,
+) {
+    use crate::ast::MethodBody;
+    let mut backing_fields = BTreeSet::new();
+    let mut mark = |span: Span, spelling: &str| {
+        if source.get(span.start as usize..span.end as usize) == Some(spelling) {
+            tokens.insert(
+                (span.start, span.end),
+                SemanticToken {
+                    span,
+                    kind: SemanticKind::Keyword,
+                    is_declaration: false,
+                    definition: None,
+                    project_definition: None,
+                    documentation: None,
+                    signature: None,
+                },
+            );
+        }
+    };
+    for decl in walk_declarations(declarations) {
+        let (accessors, property) = match &decl.kind {
+            DeclKind::Property { accessors, .. } => (accessors.as_slice(), true),
+            DeclKind::Indexer(indexer) => (indexer.accessors.as_slice(), false),
+            _ => continue,
+        };
+        for accessor in accessors {
+            let span = accessor.name.span;
+            if property {
+                backing_fields.insert((span.start, span.end));
+            }
+            // Arrow properties carry a synthetic getter at the expression's
+            // span; that expression could itself be named `get`.
+            if !matches!(&accessor.body, Some(MethodBody::Expr(value)) if value.span == span) {
+                mark(span, &accessor.name.text);
+            }
+        }
+    }
+    for (span, index) in &symbols.refs {
+        if let Some(def) = symbols.defs.get(*index)
+            && def.kind == DefKind::Param
+            && def.name == crate::words::field::WORD.text
+            && backing_fields.contains(&(def.span.start, def.span.end))
+        {
+            mark(*span, crate::words::field::WORD.text);
+        }
     }
 }
 

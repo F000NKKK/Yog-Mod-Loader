@@ -1298,3 +1298,68 @@ fn stdio_semantic_preview_colors_new_interface_without_mutating_the_session() {
     assert!(process.wait().unwrap().success());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn stdio_distinguishes_accessor_keywords_constants_and_user_identifiers() {
+    let source = "public class Probe {\n public const i32 Limit = 2;\n public i32 Auto { get; set; }\n public i32 Value { get => field; init => field = value; }\n public i32 Use(i32 field) => field + Probe.Limit;\n}";
+    let uri = file_uri(std::env::temp_dir().join("accessor-lsp.ys")).unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+    )
+    .unwrap();
+    let initialized = reply(&mut output);
+    let legend =
+        initialized["result"]["capabilities"]["semanticTokensProvider"]["legend"]["tokenTypes"]
+            .as_array()
+            .unwrap();
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+    )
+    .unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}})).unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":uri}}})).unwrap();
+    let result: SemanticTokens =
+        serde_json::from_value(reply(&mut output)["result"].clone()).unwrap();
+    let marks = decode_marks(source, &result, legend);
+    for (row, name, role) in [
+        (1, "Limit", "constant"),
+        (2, "get", "keyword"),
+        (2, "set", "keyword"),
+        (3, "get", "keyword"),
+        (3, "init", "keyword"),
+        (3, "field", "keyword"),
+        (4, "field", "parameter"),
+        (4, "Limit", "constant"),
+    ] {
+        assert!(
+            marks.contains(&(row, name.into(), role.into())),
+            "{marks:?}"
+        );
+    }
+    assert_eq!(
+        marks
+            .iter()
+            .filter(|(row, name, role)| *row == 3 && name == "field" && role == "keyword")
+            .count(),
+        2
+    );
+    assert!(!marks.contains(&(4, "field".into(), "keyword".into())));
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":3,"method":"shutdown","params":null}),
+    )
+    .unwrap();
+    assert_eq!(reply(&mut output)["id"], 3);
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"exit"})).unwrap();
+    drop(input);
+    assert!(process.wait().unwrap().success());
+}

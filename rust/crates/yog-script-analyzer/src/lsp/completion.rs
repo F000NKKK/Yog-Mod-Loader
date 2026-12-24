@@ -153,6 +153,7 @@ fn kind(kind: SemanticKind) -> CompletionItemKind {
         SemanticKind::Lifetime | SemanticKind::TypeParameter => CompletionItemKind::TYPE_PARAMETER,
         SemanticKind::Macro => CompletionItemKind::FUNCTION,
         SemanticKind::Label => CompletionItemKind::REFERENCE,
+        SemanticKind::Keyword => CompletionItemKind::KEYWORD,
     }
 }
 

@@ -3,7 +3,7 @@
 
 use super::{Indexer, OwnType, threads};
 use crate::ast::{self, Decl, DeclKind};
-use crate::semantic::SymbolSource;
+use crate::semantic::{SemanticKind, SymbolSource};
 use yog_script_ids::system::SETS_REQUIRED_MEMBERS;
 
 /// The values, methods and indexers of a body.
@@ -17,7 +17,17 @@ pub(super) fn members(t: &mut OwnType, body: &[Decl], origin: Option<SymbolSourc
         match &d.kind {
             DeclKind::Field(f) => {
                 marked(t, d, &f.name.text);
-                value(t, &f.name, &f.ty, origin);
+                value(
+                    t,
+                    &f.name,
+                    &f.ty,
+                    origin,
+                    if d.has(ast::Modifier::Const) {
+                        SemanticKind::Constant
+                    } else {
+                        SemanticKind::Property
+                    },
+                );
                 threads::field(t, d, &f.name.text);
             }
             DeclKind::Property {
@@ -27,13 +37,13 @@ pub(super) fn members(t: &mut OwnType, body: &[Decl], origin: Option<SymbolSourc
                 ..
             } => {
                 marked(t, d, &name.text);
-                value(t, name, ty, origin);
+                value(t, name, ty, origin, SemanticKind::Property);
                 if crate::ast::stores_value(d) {
                     threads::field(t, d, &name.text);
                 }
             }
             DeclKind::Event { ty, name } => {
-                value(t, name, ty, origin);
+                value(t, name, ty, origin, SemanticKind::Property);
             }
             DeclKind::Operator(op) => t.operators.push(op.clone()),
             DeclKind::Ctor(c) => {
@@ -83,12 +93,18 @@ pub(super) fn members(t: &mut OwnType, body: &[Decl], origin: Option<SymbolSourc
     }
 }
 
-fn value(t: &mut OwnType, name: &ast::Name, ty: &ast::Type, origin: Option<SymbolSource>) {
+fn value(
+    t: &mut OwnType,
+    name: &ast::Name,
+    ty: &ast::Type,
+    origin: Option<SymbolSource>,
+    kind: SemanticKind,
+) {
     let repeated = t.values.insert(name.text.clone(), ty.clone()).is_some();
     if let Some(origin) = origin {
         t.value_definitions.insert(
             name.text.clone(),
-            (!repeated).then(|| (name.clone(), origin)),
+            (!repeated).then(|| (name.clone(), origin, kind)),
         );
     } else if repeated {
         t.value_definitions.remove(&name.text);

@@ -61,7 +61,8 @@ pub(crate) struct OwnType {
     declaration: Option<(ast::Name, SymbolSource, Vec<String>)>,
     pub(super) documentation: Option<String>,
     pub(super) case_definitions: Option<HashMap<String, ast::Name>>,
-    pub(super) value_definitions: HashMap<String, Option<(ast::Name, SymbolSource)>>,
+    pub(super) value_definitions:
+        HashMap<String, Option<(ast::Name, SymbolSource, crate::SemanticKind)>>,
 
     pub values: HashMap<String, ast::Type>,
     pub methods: HashMap<String, Vec<Method>>,

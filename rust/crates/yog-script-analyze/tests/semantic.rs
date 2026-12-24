@@ -768,3 +768,68 @@ namespace Project.Work {
         );
     }
 }
+
+#[test]
+fn accessor_keywords_and_backing_field_are_contextual() {
+    let source = r#"public class Probe {
+        public i32 Auto { get; set; }
+        public i32 ReadOnly { get; init; }
+        public i32 Value { get => field; set => field = value; }
+        public i32 get = 1;
+        public i32 Arrow => get;
+        public i32 Use(i32 field) => field;
+    }"#;
+    let tokens = semantic_tokens("Probe.ys", source, Env::default());
+    let keywords: Vec<_> = tokens
+        .iter()
+        .filter(|t| t.kind == SemanticKind::Keyword)
+        .map(|t| &source[t.span.start as usize..t.span.end as usize])
+        .collect();
+    assert_eq!(
+        keywords,
+        ["get", "set", "get", "init", "get", "field", "set", "field"],
+        "{tokens:#?}"
+    );
+    assert!(
+        tokens
+            .iter()
+            .filter(|t| t.kind == SemanticKind::Keyword)
+            .all(|t| !t.is_declaration && t.definition.is_none() && t.project_definition.is_none())
+    );
+    let start = source.find("=> get;").unwrap() + 3;
+    assert!(
+        tokens
+            .iter()
+            .any(|t| t.span.start as usize == start && t.kind != SemanticKind::Keyword)
+    );
+}
+
+#[test]
+fn qualified_constants_remain_constants_across_files() {
+    let declared = declarations(
+        "Limits.ys",
+        "public class Limits { public const i32 Count = 2; public static i32 Other = 3; }",
+        Env::default(),
+    );
+    let source = "public i32 Read() => Limits.Count + Limits.Other;";
+    let tokens = semantic_tokens(
+        "Use.ys",
+        source,
+        Env {
+            others: &[&declared],
+            ..Env::default()
+        },
+    );
+    let roles: Vec<_> = tokens
+        .iter()
+        .map(|t| (&source[t.span.start as usize..t.span.end as usize], t.kind))
+        .collect();
+    assert!(
+        roles.contains(&("Count", SemanticKind::Constant)),
+        "{roles:?}"
+    );
+    assert!(
+        roles.contains(&("Other", SemanticKind::Property)),
+        "{roles:?}"
+    );
+}

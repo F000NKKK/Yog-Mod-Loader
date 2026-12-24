@@ -170,14 +170,10 @@ impl Checker<'_, '_, '_> {
                 if let Some(at) = at
                     && self.own.declaration(&key.name, key.arity).is_some()
                     && let Some(own) = self.own.of_key(&key)
-                    && let Some(Some((target, origin))) = own.value_definitions.get(name)
+                    && let Some(Some((target, origin, kind))) = own.value_definitions.get(name)
                 {
-                    self.types.mark_symbol_definition(
-                        at,
-                        target,
-                        *origin,
-                        crate::SemanticKind::Property,
-                    );
+                    self.types
+                        .mark_symbol_definition(at, target, *origin, *kind);
                 }
                 return found;
             }
