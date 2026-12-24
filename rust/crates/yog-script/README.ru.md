@@ -11,7 +11,7 @@
 ## Установка
 
 ```sh
-cargo install --locked yog-script --version 0.10.1
+cargo install --locked yog-script --version 0.10.2
 yog-script --help
 ```
 
