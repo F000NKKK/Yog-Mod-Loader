@@ -157,6 +157,12 @@ cross-backend fixture exercises all 256 byte values, forwarding, index/RHS
 order and allocation identity. This enables direct RGBA buffer borrowing
 without intermediate packed words or an array conversion.
 
+An immutable `foreach` over an ordinary readonly borrowed `u8[]`
+uses a native slice iterator with byte-sized copied elements, including
+explicit byte bindings and early break/continue. The checked loop item
+type must exactly match the actual array item; mutable iteration and
+generic byte collection views remain unsupported by this native subset.
+
 ### Native scalar dictionaries
 
 A fresh local or private owned `Dictionary<TKey, TValue>` can use unboxed

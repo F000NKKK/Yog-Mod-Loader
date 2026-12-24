@@ -11,6 +11,10 @@ fn byte_slice_writes_preserve_the_host_allocation() {
     assert!(output.contains("&mut [u8]"));
     assert!(output.contains("&mut [i32]"));
     assert!(output.contains("&mut *v_pixels"));
+    assert_eq!(
+        output.matches("for &v_value in (v_values).iter()").count(),
+        2
+    );
     let dir = std::env::temp_dir().join(format!("yog-native-bytes-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let source = dir.join("main.rs");
@@ -38,7 +42,12 @@ fn byte_slice_writes_preserve_the_host_allocation() {
             "{}\n{output}",
             String::from_utf8_lossy(&built.stderr)
         );
-        assert!(Command::new(&exe).status().unwrap().success());
+        let run = Command::new(&exe).output().unwrap();
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -60,6 +69,37 @@ fn mutable_bytes_match_real_jvm_for_all_byte_values() {
             if (t.ByteBufferScript.ByteBuffer.Read(pixels, 2) != value) return "read";
             if (!java.util.Arrays.equals(t.ByteBufferScript.ByteBuffer.Make(value), new int[]{0,value,0,0})) return "new";
         }
+        // The slow path must retain the exact successful prefix on invalid bounds.
+        for (int length = 0; length <= 8; length++) {
+            for (int colorLength = 0; colorLength <= 4; colorLength++) {
+                for (int offset : new int[]{-2,-1,0,1,2,3,4,5,6,7,8,Integer.MAX_VALUE}) {
+                    var color = java.util.Arrays.copyOf(new int[]{3,128,255,41}, colorLength);
+                    var pixels = new int[length];
+                    java.util.Arrays.fill(pixels, 127);
+                    var expected = pixels.clone();
+                    boolean fails = false;
+                    for (int k = 0; k < 4; k++) {
+                        int index = offset + k;
+                        if (k >= color.length || index < 0 || index >= expected.length) { fails = true; break; }
+                        expected[index] = color[k];
+                    }
+                    boolean threw = false;
+                    try { model.Paint(new dev.yog.script.Ref<int[]>(pixels), offset, color); }
+                    catch (RuntimeException error) { threw = true; }
+                    if (threw != fails || !java.util.Arrays.equals(pixels, expected)) return "partial write";
+                }
+            }
+        }
+        var every = java.util.stream.IntStream.range(0, 256).toArray();
+        for (int stop = 0; stop < 256; stop++) {
+            for (int skip : new int[]{0,7,128,255}) {
+                int expected = stop - (skip < stop ? 1 : 0);
+                if (t.ByteBufferScript.ByteBuffer.CountUntil(every, skip, stop) != expected) return "byte foreach control";
+            }
+            if (t.ByteBufferScript.ByteBuffer.Last(java.util.Arrays.copyOf(every, stop+1)) != stop) return "byte foreach type";
+        }
+        if (t.ByteBufferScript.ByteBuffer.CountUntil(new int[0], 0, 255) != 0
+            || t.ByteBufferScript.ByteBuffer.Last(new int[0]) != 0) return "empty";
         var values = new int[]{Integer.MAX_VALUE, -1};
         var cell = new dev.yog.script.Ref<int[]>(values);
         t.ByteBufferScript.ByteBuffer.Increment(cell);
@@ -85,6 +125,10 @@ fn mutable_arrays_reject_rebinding_escape_and_wire_contract_changes() {
         "public sealed class Bad { public void Run(in u8[] pixels, u8 value) { pixels[0] = value; } }",
         "public sealed class Bad { public void Run(ref u8 value) { value = 2u8; } }",
         "public sealed class Bad { public void Touch(ref u8[] pixels, in u8[] other) { pixels[0] = other[0]; } public void Run(ref u8[] pixels) { Touch(ref pixels, in pixels); } }",
+        "public sealed class Bad { public void Run(ref u8[] pixels) { foreach (let value in pixels) { } } }",
+        "public sealed class Bad { public void Run(in u8[] pixels) { foreach (let mut value in pixels) { value = 0u8; } } }",
+        "public sealed class Bad { public void Run(in u8[] pixels) { foreach (i32 value in pixels) { } } }",
+        "public sealed class Bad { public void Run(in List<u8> pixels) { foreach (let value in pixels) { } } }",
         "public sealed class Bad { public Bad(ref u8[] pixels) { pixels[0] = 1u8; } }",
         "using Yog.Native; mod Bad { [Provide(\"test:bytes\")] static u8[] Run(u8[] pixels) => pixels; }",
     ] {

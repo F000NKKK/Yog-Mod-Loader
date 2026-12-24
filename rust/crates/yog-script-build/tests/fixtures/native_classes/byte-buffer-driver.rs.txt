@@ -13,6 +13,36 @@ fn main() {
         assert_eq!(YsByteBuffer::ys_Read(&pixels, 2), value);
         assert_eq!(YsByteBuffer::ys_Make(value), [0,value,0,0]);
     }
+    for len in 0..=8 {
+        for color_len in 0..=4 {
+            let color = &[3, 128, 255, 41][..color_len];
+            for offset in [-2i32, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, i32::MAX] {
+                let mut pixels = vec![127u8; len];
+                let mut expected = pixels.clone();
+                let mut failed = false;
+                for k in 0..4 {
+                    let index = offset.wrapping_add(k as i32) as usize;
+                    if k >= color.len() || index >= expected.len() { failed = true; break; }
+                    expected[index] = color[k];
+                }
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    model.ys_Paint(&mut pixels, offset, color);
+                }));
+                assert_eq!(outcome.is_err(), failed);
+                assert_eq!(pixels, expected);
+            }
+        }
+    }
+    let values: Vec<u8> = (0..=u8::MAX).collect();
+    for stop in 0..=u8::MAX {
+        for skip in [0, 7, 128, 255] {
+            let expected = values.iter().take_while(|&&v| v != stop).filter(|&&v| v != skip).count() as i32;
+            assert_eq!(YsByteBuffer::ys_CountUntil(&values, skip, stop), expected);
+        }
+        assert_eq!(YsByteBuffer::ys_Last(&values[..=stop as usize]), stop);
+    }
+    assert_eq!(YsByteBuffer::ys_CountUntil(&[], 0, 255), 0);
+    assert_eq!(YsByteBuffer::ys_Last(&[]), 0);
     let mut numbers = [i32::MAX, -1];
     let address = numbers.as_ptr();
     YsByteBuffer::ys_Increment(&mut numbers);

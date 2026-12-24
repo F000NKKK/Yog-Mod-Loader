@@ -92,7 +92,16 @@ impl<'a> Body<'a> {
                 .map(|(_, item)| item)
                 .ok_or("native foreach requires a contiguous collection")?,
         };
-        let item = numeric_type(item)?;
+        // Bytes have scalar value semantics in a flat array, not the
+        // provider ABI or the generic collection specialization.
+        if self.types.item(iter) != Some(item) {
+            return Err("native foreach requires the exact checked element type".into());
+        }
+        let item = if matches!(ty(self.types, iter)?, Type::Array(_, 1)) {
+            local_scalar(item)?
+        } else {
+            numeric_type(item)?
+        };
         if let Some(declared) = declared
             && self.scope.decl_type(declared)? != item
         {

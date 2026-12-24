@@ -27,6 +27,22 @@ public sealed class ByteBuffer {
     public static u8 Read(in u8[] pixels, i32 index) => pixels[index];
     public static u8 Maximum() => 255u8;
 
+    public static i32 CountUntil(in u8[] values, u8 skip, u8 stop) {
+        let mut count = 0;
+        foreach (let value in values) {
+            if (value == stop) { break; }
+            if (value == skip) { continue; }
+            count += 1;
+        }
+        return count;
+    }
+
+    public static u8 Last(in u8[] values) {
+        let mut last = 0u8;
+        foreach (u8 value in values) { last = value; }
+        return last;
+    }
+
     public readonly u8[] Build(in u8[] color) {
         let mut pixels = new u8[8];
         PaintPair(ref pixels, 0, in color);
