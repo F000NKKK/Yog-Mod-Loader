@@ -239,10 +239,54 @@ pub fn editor_analysis(name: &str, source: &str, env: Env<'_>) -> EditorAnalysis
         }
     }
     mark_accessor_keywords(source, &checked.file.decls, &checked.symbols, &mut tokens);
+    mark_async_keywords(
+        source,
+        &checked.symbols,
+        &checked.async_keywords,
+        &mut tokens,
+    );
     EditorAnalysis {
         diagnostics: checked.problems,
         tokens: tokens.into_values().collect(),
         hints: crate::inlay::from_types(source, &checked.types),
+    }
+}
+
+/// Iterator `yield` is contextual; reserved async/await are lexical, even
+/// when the editor buffer is temporarily incomplete. Neither identifiers
+/// named yield nor text in comments or strings become keyword tokens.
+fn mark_async_keywords(
+    source: &str,
+    symbols: &crate::resolve::Symbols,
+    reserved: &[(Span, &str)],
+    tokens: &mut BTreeMap<(u32, u32), SemanticToken>,
+) {
+    fn mark(
+        source: &str,
+        span: Span,
+        spelling: &str,
+        tokens: &mut BTreeMap<(u32, u32), SemanticToken>,
+    ) {
+        if source.get(span.start as usize..span.end as usize) == Some(spelling) {
+            tokens.insert(
+                (span.start, span.end),
+                SemanticToken {
+                    span,
+                    kind: SemanticKind::Keyword,
+                    is_declaration: false,
+                    definition: None,
+                    project_definition: None,
+                    documentation: None,
+                    signature: None,
+                },
+            );
+        }
+    }
+    for &span in &symbols.iterator_keywords {
+        mark(source, span, crate::words::r#yield::WORD.text, tokens);
+    }
+    for &(span, spelling) in reserved {
+        mark(source, span, spelling, tokens);
     }
 }
 

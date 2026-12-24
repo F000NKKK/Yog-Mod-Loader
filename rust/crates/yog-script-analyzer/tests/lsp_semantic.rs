@@ -1301,7 +1301,7 @@ fn stdio_semantic_preview_colors_new_interface_without_mutating_the_session() {
 
 #[test]
 fn stdio_distinguishes_accessor_keywords_constants_and_user_identifiers() {
-    let source = "public class Probe {\n public const i32 Limit = 2;\n public i32 Auto { get; set; }\n public i32 Value { get => field; init => field = value; }\n public i32 Use(i32 field) => field + Probe.Limit;\n}";
+    let source = "public class Probe {\n public const i32 Limit = 2;\n public i32 Auto { get; set; }\n public i32 Value { get => field; init => field = value; }\n public i32 Use(i32 field) => field + Probe.Limit;\n public async System.Threading.Tasks.Task<i32> Read() => await System.Threading.Tasks.Task.FromResult(2);\n public System.Collections.Generic.IEnumerable<i32> Items() { yield return 2; }\n public i32 Plain(i32 yield) => yield;\n}";
     let uri = file_uri(std::env::temp_dir().join("accessor-lsp.ys")).unwrap();
     let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
         .stdin(Stdio::piped())
@@ -1339,6 +1339,10 @@ fn stdio_distinguishes_accessor_keywords_constants_and_user_identifiers() {
         (3, "field", "keyword"),
         (4, "field", "parameter"),
         (4, "Limit", "constant"),
+        (5, "async", "keyword"),
+        (5, "await", "keyword"),
+        (6, "yield", "keyword"),
+        (7, "yield", "parameter"),
     ] {
         assert!(
             marks.contains(&(row, name.into(), role.into())),
@@ -1353,6 +1357,7 @@ fn stdio_distinguishes_accessor_keywords_constants_and_user_identifiers() {
         2
     );
     assert!(!marks.contains(&(4, "field".into(), "keyword".into())));
+    assert!(!marks.contains(&(7, "yield".into(), "keyword".into())));
     write_frame(
         &mut input,
         &json!({"jsonrpc":"2.0","id":3,"method":"shutdown","params":null}),

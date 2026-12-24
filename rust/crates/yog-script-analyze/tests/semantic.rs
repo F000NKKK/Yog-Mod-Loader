@@ -833,3 +833,29 @@ fn qualified_constants_remain_constants_across_files() {
         "{roles:?}"
     );
 }
+
+#[test]
+fn async_iterator_keywords_preserve_contextual_identifiers() {
+    let source = r#"using System.Threading.Tasks;
+public sealed class Worker {
+    public i32 Plain(i32 yield) => yield;
+    public async IAsyncEnumerable<i32> Values() {
+        let text = "async await yield";
+        // async await yield
+        yield return await Task.FromResult(5);
+        yield break;
+    }
+    public async Task<i32> Read() {
+        await foreach (let value in Values()) { return value; }
+        return 0;
+    }
+}"#;
+    let keywords: Vec<_> = semantic_tokens("Worker.ys", source, Env::default())
+        .into_iter()
+        .filter(|token| token.kind == SemanticKind::Keyword)
+        .map(|token| &source[token.span.start as usize..token.span.end as usize])
+        .collect();
+    assert_eq!(keywords.iter().filter(|word| **word == "yield").count(), 2);
+    assert_eq!(keywords.iter().filter(|word| **word == "async").count(), 2);
+    assert_eq!(keywords.iter().filter(|word| **word == "await").count(), 2);
+}

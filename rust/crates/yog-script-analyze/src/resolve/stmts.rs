@@ -122,7 +122,11 @@ impl Resolver<'_, '_> {
             Stmt::Continue(at) => self.leaving(*at, self.cx.loops, "`continue` goes in a loop"),
             Stmt::Label(_) => {}
             Stmt::Goto(to, at) => self.goto_stmt(to, *at),
-            Stmt::Return(value, _) | Stmt::Yield(value, _) => self.opt_expr(value.as_ref()),
+            Stmt::Return(value, _) => self.opt_expr(value.as_ref()),
+            Stmt::Yield(value, at) => {
+                self.symbols.iterator_keywords.push(*at);
+                self.opt_expr(value.as_ref());
+            }
             Stmt::Lock {
                 target,
                 value,

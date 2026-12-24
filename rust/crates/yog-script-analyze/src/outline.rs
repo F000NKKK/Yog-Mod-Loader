@@ -53,6 +53,7 @@ pub fn document_outline(name: &str, source: &str) -> Vec<OutlineSymbol> {
         (versions::newest(), Env::default()),
         &mut report,
         Some(&mut macros),
+        None,
     );
     let mut symbols = declarations(source, &file.decls, false, source.len() as u32);
     for authored in macros {

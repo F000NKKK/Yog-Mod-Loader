@@ -121,6 +121,7 @@ pub struct Checked {
     /// Each expression's type (none when the source had errors before types).
     pub types: Types,
     macro_symbols: macros::Symbols,
+    async_keywords: Vec<(token::Span, &'static str)>,
 }
 
 /// The source `src` of the file `name` read; patches are allowed when it's
@@ -215,12 +216,14 @@ fn check_source_for(
     // A `.yns` is read as the version whose classes it's checked with.
     let mc = game.map_or(versions::newest(), |g| g.mc.as_str());
     let mut macro_symbols = Vec::new();
+    let mut async_keywords = Vec::new();
     let file = read_with_macros(
         name,
         src,
         (mc, env),
         &mut report,
         collect_semantics.then_some(&mut macro_symbols),
+        collect_semantics.then_some(&mut async_keywords),
     );
     let symbols = resolve::resolve(&file, &mut report, collect_semantics);
     let game = game.filter(|_| is_nanites(name));
@@ -249,6 +252,7 @@ fn check_source_for(
         problems: report.out,
         types,
         macro_symbols,
+        async_keywords,
     }
 }
 
@@ -259,7 +263,7 @@ fn read(
     (mc, env): (&str, Env<'_>),
     report: &mut yog_analysis::Report<'_>,
 ) -> ast::File {
-    read_with_macros(name, src, (mc, env), report, None)
+    read_with_macros(name, src, (mc, env), report, None, None)
 }
 
 fn read_with_macros(
@@ -268,9 +272,11 @@ fn read_with_macros(
     (mc, env): (&str, Env<'_>),
     report: &mut yog_analysis::Report<'_>,
     macro_symbols: Option<&mut macros::Symbols>,
+    async_keywords: Option<&mut Vec<(token::Span, &'static str)>>,
 ) -> ast::File {
     let nanites = is_nanites(name);
-    let tokens = source_tokens_with_macros(name, src, (mc, env), report, macro_symbols);
+    let tokens =
+        source_tokens_with_macros(name, src, (mc, env), report, macro_symbols, async_keywords);
     let file = parser::Parser::new(&tokens, report, nanites).file();
     check_targets(&file, nanites, report);
     file
@@ -282,7 +288,7 @@ fn source_tokens(
     (mc, env): (&str, Env<'_>),
     report: &mut yog_analysis::Report<'_>,
 ) -> Vec<token::Token> {
-    source_tokens_with_macros(name, src, (mc, env), report, None)
+    source_tokens_with_macros(name, src, (mc, env), report, None, None)
 }
 
 fn source_tokens_with_macros(
@@ -291,15 +297,40 @@ fn source_tokens_with_macros(
     (mc, env): (&str, Env<'_>),
     report: &mut yog_analysis::Report<'_>,
     macro_symbols: Option<&mut macros::Symbols>,
+    async_keywords: Option<&mut Vec<(token::Span, &'static str)>>,
 ) -> Vec<token::Token> {
     let text = preprocessed(src, mc, is_nanites(name), report);
+    let tokens = lexer::lex(&text, report);
+    if let Some(keywords) = async_keywords {
+        collect_async_keywords(&tokens, keywords);
+    }
     macros::expand(
-        lexer::lex(&text, report),
+        tokens,
         (&text, name),
         (env.macros, env.files),
         report,
         macro_symbols,
     )
+}
+
+/// Record reserved words from the existing editor lex pass, before macros
+/// can synthesize source locations. Interpolated expressions have real tokens.
+fn collect_async_keywords(tokens: &[token::Token], out: &mut Vec<(token::Span, &'static str)>) {
+    for token in tokens {
+        match &token.tok {
+            token::Tok::Keyword(word) if matches!(word.text, "async" | "await") => {
+                out.push((token.span, word.text))
+            }
+            token::Tok::Str(parts) => {
+                for part in parts {
+                    if let token::StrPart::Expr { tokens, .. } = part {
+                        collect_async_keywords(tokens, out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// `src` as game version `mc` reads it: a `.yns`'s `#if MC >= 1.21`

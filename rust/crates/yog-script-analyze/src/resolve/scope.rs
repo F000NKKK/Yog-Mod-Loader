@@ -88,6 +88,8 @@ pub struct Symbols {
     pub(crate) local_function_docs: Option<Vec<LocalFunctionDoc>>,
     /// Built-in lifetimes have no declaration identity.
     pub(crate) static_lifetimes: Vec<Span>,
+    /// Contextual iterator keywords proven by the authored statement AST.
+    pub(crate) iterator_keywords: Vec<Span>,
     /// Real AST name nodes in syntactic types, excluding cloned foreign signatures.
     pub(crate) written_types: Option<std::collections::HashSet<usize>>,
 }
