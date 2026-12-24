@@ -1,0 +1,57 @@
+name: Bootstrap yog-worker-channel 0.1.0
+
+on:
+  push:
+    branches: [master]
+    paths: [.github/workflows/bootstrap-worker-channel.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crates-io-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: crates-io
+    defaults:
+      run:
+        shell: bash
+        working-directory: source/rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 4a09efbe3779ff76ee049fc2ac36aad61d1d92ca
+          path: source
+          persist-credentials: false
+      - name: Confirm reviewed first release
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 4a09efbe3779ff76ee049fc2ac36aad61d1d92ca
+          rustup toolchain install 1.100.0 --profile minimal
+          cargo +1.100.0 metadata --locked --no-deps --format-version 1 > "$RUNNER_TEMP/metadata.json"
+          python3 - "$RUNNER_TEMP/metadata.json" <<'PY'
+          import json, sys
+          packages = json.load(open(sys.argv[1]))["packages"]
+          selection = [p for p in packages if p["name"] == "yog-worker-channel"]
+          assert len(selection) == 1 and selection[0]["version"] == "0.1.0"
+          PY
+          status=$(curl --silent --show-error --retry 2 --output /dev/null --write-out '%{http_code}' https://index.crates.io/yo/g-/yog-worker-channel)
+          test "$status" = 404
+      - name: Verify the exact package without credentials
+        run: cargo +1.100.0 publish --locked --dry-run -p yog-worker-channel
+      - name: Publish only the verified new crate
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_BOOTSTRAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$CARGO_REGISTRY_TOKEN"
+          test "$(git rev-parse HEAD)" = 4a09efbe3779ff76ee049fc2ac36aad61d1d92ca
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          # The preceding dry-run already compiled the package; avoid exposing
+          # the bootstrap credential to dependency build scripts a second time.
+          cargo +1.100.0 publish --locked --no-verify -p yog-worker-channel
