@@ -3,7 +3,10 @@
 
 use std::fmt::Write as _;
 
-use super::{Bridge, Event, EventInput, Property, expression::script_expr, target_types};
+use super::{
+    Bridge, Event, EventInput, Property, command::ObjectCommand, expression::script_expr,
+    target_types,
+};
 use crate::ui::vm::binding::{Binding, Mode, parse_binding};
 use crate::ui::vm::expr::Scope;
 use crate::ui::yui::{Element, err};
@@ -121,7 +124,11 @@ impl ListProjection {
             attrs: Vec::new(),
             children: Vec::new(),
         };
+        let object_command = ObjectCommand::read(el, Scope::Template)?;
         for (key, value) in &mut el.attrs {
+            if object_command.is_some() && ObjectCommand::consumes(key) {
+                continue;
+            }
             let Some(binding) = parse_binding(value) else {
                 continue;
             };
@@ -148,6 +155,13 @@ impl ListProjection {
             let index = self.fields.len();
             self.fields.push(Property::new(rust, script, expr));
             *value = format!("{{x:Bind binding_{index}}}");
+        }
+        if let Some(command) = object_command {
+            let field = self.fields.len();
+            self.fields
+                .push(Property::new("bool", "bool", command.availability()));
+            let event = self.event(el, events, &command.dispatch())?;
+            command.rewrite(el, field, format!("vm.dispatch_list_{event}(index)"));
         }
         for child in &mut el.children {
             self.rewrite_row(child, events)?;

@@ -424,6 +424,12 @@ fn toggled(el: &Element, t: &Binding) -> Result<String, Diagnostic> {
 /// A bound attribute: the command, a list's binding (on a list only), or
 /// one to apply.
 fn read_binding(el: &Element, r: &mut Read, k: &str, b: Binding) -> Result<(), Diagnostic> {
+    if k == v::COMMAND_PARAMETER {
+        return err(
+            el,
+            "command_parameter requires a Yog Script ICommand binding",
+        );
+    }
     if k == v::COMMAND {
         r.command = Some(b);
         return Ok(());
@@ -445,6 +451,12 @@ fn plain_attr(el: &Element, r: &mut Read, k: &str, val: &str) -> Result<(), Diag
         val.starts_with(yog_ids::sep::TYPED) && !val.starts_with(ESCAPED_AT) && val.len() > 1;
     match k {
         v::COMMAND => return err(el, "command needs {x:Bind method(...)}"),
+        v::COMMAND_PARAMETER => {
+            return err(
+                el,
+                "command_parameter requires a Yog Script ICommand binding",
+            );
+        }
         _ if LIST_BINDINGS.contains(&k) => {
             return err(el, format!("{k} needs a binding: {k}=\"{{x:Bind ...}}\""));
         }

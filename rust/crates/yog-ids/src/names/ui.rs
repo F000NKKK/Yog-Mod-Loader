@@ -43,6 +43,7 @@ names! {
         CONTENT_TEMPLATE = "ContentTemplate",
         EMPTY = "Empty",
         COMMAND = "command",
+        COMMAND_PARAMETER = "command_parameter",
         ITEMS = crate::word::ITEMS,
         CONTENT = crate::word::CONTENT,
         KEY = crate::word::KEY,

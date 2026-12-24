@@ -194,3 +194,95 @@ fn generated_native_rows_fixture_matches() {
     }
     assert_eq!(std::fs::read_to_string(path).unwrap(), code);
 }
+
+#[test]
+fn keyed_row_command_parameter_rechecks_availability_after_reorder() {
+    use std::process::Command;
+    use yog_script_build::{JvmBuild, build_jar};
+    let screen = ROW_SCREEN.replace(
+        r#"command="{x:Bind vm.Mark(Id)}""#,
+        r#"command="{x:Bind vm.MarkCommand}" command_parameter="{x:Bind Id}" enabled="{x:Bind Enabled}""#,
+    );
+    let model = ROW_MODEL.replace("using System.Collections.Generic;", "using System.Collections.Generic; using System.Input;").replace(
+        "public void Mark(i32 id) { Selected = id.ToString(); }",
+        r#"public readonly ICommand MarkCommand;
+           public RowsViewModel() { MarkCommand = new RelayCommand(parameter => { Selected = parameter?.ToString(); }); }"#,
+    );
+    let generated = generate(
+        &crate::ui::yui::parse_xml(&screen).unwrap(),
+        "Rows",
+        Some("demo"),
+    )
+    .unwrap();
+    assert!(
+        generated
+            .script
+            .contains("(item.Enabled) && vm.MarkCommand.CanExecute(item.Id)")
+    );
+    assert!(
+        generated
+            .script
+            .contains("let parameter = item.Id; if (command.CanExecute(parameter))")
+    );
+    assert!(!generated.rust.contains("command_parameter"));
+    let Some((jdk, classpath)) = super::tests::jvm_inputs() else {
+        return;
+    };
+    let work = std::env::temp_dir().join(format!("yog-yui-row-command-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let jar = work.join("rows.jar");
+    let sources = [
+        ("Bridge.ys".into(), generated.script),
+        ("RowsViewModel.ys".into(), model),
+    ];
+    let javac = jdk.join("bin").join("javac");
+    let build = JvmBuild {
+        javac: &javac,
+        release: 21,
+        classpath: &classpath,
+        package: "t",
+        work: &work,
+        to_server: false,
+        files: None,
+        mod_id: "demo",
+        content: &[],
+    };
+    build_jar(&sources, &build, &jar).unwrap_or_else(|d| panic!("{d:#?}"));
+    let main = work.join("Main.java");
+    let module = module_name("Rows");
+    std::fs::write(&main,format!(r#"
+public class Main {{
+    static t.BridgeScript.{module}.Snapshot call(java.lang.reflect.Method method, int command, String key) throws Exception {{
+        return (t.BridgeScript.{module}.Snapshot)method.invoke(null, command, key);
+    }}
+    public static void main(String[] args) throws Exception {{
+        var method = t.BridgeScript.{module}.class.getDeclaredMethod("Bindings", int.class, String.class);
+        method.setAccessible(true);
+        var first = call(method, 0, "");
+        if (!first.Binding0().get(0).Binding3() || first.Binding0().get(1).Binding3()) throw new AssertionError(first);
+        if (call(method,2,"2").Binding1().Present()) throw new AssertionError("disabled");
+        t.BridgeScript.RowsViewHost.Model.Swap();
+        var mark = call(method, 2, "1");
+        if (!mark.Binding1().Key().equals("1") || !mark.Binding0().get(0).Key().equals("2")) throw new AssertionError(mark);
+        t.BridgeScript.RowsViewHost.Model.Duplicate();
+        if (!call(method,2,"2").Binding1().Key().equals("1")) throw new AssertionError("duplicate key");
+        if (!call(method,2,"999").Binding1().Key().equals("1")) throw new AssertionError("missing key");
+        System.out.println("PASS");
+    }}
+}}
+"#)).unwrap();
+    let cp = std::env::join_paths(classpath.iter().chain([&jar])).unwrap();
+    let output = Command::new(jdk.join("bin").join("java"))
+        .args(["--class-path"])
+        .arg(cp)
+        .arg(main)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), "PASS");
+    let _ = std::fs::remove_dir_all(work);
+}

@@ -12,8 +12,10 @@ use crate::ui::yui::{Element, err};
 use yog_data::Diagnostic;
 use yog_ids::{yui_attr as at, yui_vm as v};
 
+mod command;
 mod expression;
 mod list;
+use command::ObjectCommand;
 use expression::script_expr;
 use list::ListProjection;
 
@@ -84,18 +86,9 @@ impl Bridge {
             attrs: Vec::new(),
             children: Vec::new(),
         };
-        let object_command = el
-            .attr(v::COMMAND)
-            .and_then(parse_binding)
-            .transpose()?
-            .filter(|binding| binding.expr().is_some_and(Ex::is_place));
-        let availability = if object_command.is_some() {
-            Some(Self::command_availability(el)?)
-        } else {
-            None
-        };
+        let object_command = ObjectCommand::read(el, Scope::Screen)?;
         for (key, value) in &mut el.attrs {
-            if object_command.is_some() && matches!(key.as_str(), v::COMMAND | at::ENABLED) {
+            if object_command.is_some() && ObjectCommand::consumes(key) {
                 continue;
             }
             if let Some(binding) = parse_binding(value) {
@@ -103,65 +96,17 @@ impl Bridge {
                 *value = self.binding(&context, key, &binding)?;
             }
         }
-        if let (Some(command), Some(availability)) = (object_command, availability) {
-            self.object_command(el, &command, &availability)?;
+        if let Some(command) = object_command {
+            let property = self.properties.len();
+            self.properties
+                .push(Property::new("bool", "bool", command.availability()));
+            let event = self.events.len() + 1;
+            self.events.push(Event {
+                statement: command.dispatch(),
+                input: EventInput::Empty,
+            });
+            command.rewrite(el, property, format!("dispatch_{event}()"));
         }
-        Ok(())
-    }
-
-    /// Existing explicit enabled conditions compose with ICommand.CanExecute.
-    fn command_availability(el: &Element) -> Result<String, Diagnostic> {
-        let Some(value) = el.attr(at::ENABLED) else {
-            return Ok("true".into());
-        };
-        if let Some(binding) = parse_binding(value) {
-            let binding = binding.map_err(|d| d.at_line(el.line))?;
-            if binding.mode != Mode::OneWay
-                || binding.bind_back.is_some()
-                || binding.fallback.is_some()
-            {
-                return err(el, "ICommand enabled requires a one-way boolean binding");
-            }
-            let expression = binding.expr().ok_or("expected an enabled expression")?;
-            script_expr(expression, Scope::Screen)
-        } else if matches!(value, "true" | "false") {
-            Ok(value.into())
-        } else {
-            err(el, "ICommand enabled requires a boolean or binding")
-        }
-    }
-
-    fn object_command(
-        &mut self,
-        el: &mut Element,
-        binding: &Binding,
-        enabled: &str,
-    ) -> Result<(), Diagnostic> {
-        if binding.mode != Mode::OneWay || binding.bind_back.is_some() || binding.fallback.is_some()
-        {
-            return err(el, "ICommand requires a one-way binding");
-        }
-        let expression = script_expr(
-            binding.expr().ok_or("expected ICommand expression")?,
-            Scope::Screen,
-        )?;
-        let property = self.properties.len();
-        self.properties.push(Property::new(
-            "bool",
-            "bool",
-            format!("({enabled}) && {expression}.CanExecute(null)"),
-        ));
-        let event = self.events.len() + 1;
-        self.events.push(Event {
-            statement: format!("System.Input.ICommand command = {expression}; if (({enabled}) && command.CanExecute(null)) {{ command.Execute(null); }}"),
-            input: EventInput::Empty,
-        });
-        el.attrs
-            .retain(|(key, _)| !matches!(key.as_str(), v::COMMAND | at::ENABLED));
-        el.attrs
-            .push((at::ENABLED.into(), format!("{{x:Bind binding_{property}}}")));
-        el.attrs
-            .push((v::COMMAND.into(), format!("{{x:Bind dispatch_{event}()}}")));
         Ok(())
     }
 

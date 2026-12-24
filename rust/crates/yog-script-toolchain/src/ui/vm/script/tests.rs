@@ -261,6 +261,7 @@ fn command_property_combines_availability_and_rechecks_at_dispatch() {
     use yog_script_build::{JvmBuild, build_jar};
     let source = r#"<Screen id="demo:command" x:Language="YogScript" x:ViewModel="CommandViewModel">
       <Button enabled="{x:Bind Allowed}" command="{x:Bind SaveCommand}"/>
+      <Button command="{x:Bind ApplyCommand}" command_parameter="{x:Bind ReadParameter()}"/>
       <Label text="{x:Bind Text}"/>
     </Screen>"#;
     let vm = r#"using System.Input;
@@ -268,9 +269,16 @@ public class CommandViewModel {
     public bool Allowed = true;
     public i32 Count = 0;
     public readonly ICommand SaveCommand;
+    public readonly ICommand ApplyCommand;
+    public i32 Target = 7;
+    public i32 Reads = 0;
+    public string Applied = "";
     public CommandViewModel() {
         SaveCommand = new RelayCommand(parameter => { Count += 1; }, parameter => Count < 2);
+        ApplyCommand = new RelayCommand(parameter => { Applied = parameter?.ToString() ?? "missing"; },
+            parameter => parameter != null && parameter.ToString() == "7");
     }
+    public i32 ReadParameter() { Reads += 1; return Target; }
     public string Text => Count + "";
 }"#;
     let root = crate::ui::yui::parse_xml(source).unwrap();
@@ -281,6 +289,13 @@ public class CommandViewModel {
             .contains("(vm.Allowed) && vm.SaveCommand.CanExecute(null)")
     );
     assert!(generated.script.contains("System.Input.ICommand command = vm.SaveCommand; if ((vm.Allowed) && command.CanExecute(null)) { command.Execute(null); }"));
+    assert!(
+        generated
+            .script
+            .contains("(true) && vm.ApplyCommand.CanExecute(vm.ReadParameter())")
+    );
+    assert!(generated.script.contains("let parameter = vm.ReadParameter(); if (command.CanExecute(parameter)) { command.Execute(parameter); }"));
+    assert!(!generated.rust.contains("command_parameter"));
     assert!(
         generated
             .rust
@@ -333,15 +348,23 @@ public class Main {{
         method.setAccessible(true);
         var vm = t.BridgeScript.CommandViewHost.Model;
         var initial = (t.BridgeScript.{module}.Snapshot)method.invoke(null,0, "");
-        if(!initial.Binding0() || !initial.Binding1().equals("0")) throw new AssertionError(initial);
+        if(!initial.Binding0() || !initial.Binding1() || !initial.Binding2().equals("0")) throw new AssertionError(initial);
         vm.Allowed = false;
         var denied = (t.BridgeScript.{module}.Snapshot)method.invoke(null,1, "");
-        if(denied.Binding0() || !denied.Binding1().equals("0")) throw new AssertionError(denied);
+        if(denied.Binding0() || !denied.Binding2().equals("0")) throw new AssertionError(denied);
         vm.Allowed = true;
         var first = (t.BridgeScript.{module}.Snapshot)method.invoke(null,1, "");
         var second = (t.BridgeScript.{module}.Snapshot)method.invoke(null,1, "");
         var stale = (t.BridgeScript.{module}.Snapshot)method.invoke(null,1, "");
-        if(!first.Binding0() || !first.Binding1().equals("1") || second.Binding0() || !second.Binding1().equals("2") || stale.Binding0() || !stale.Binding1().equals("2")) throw new AssertionError(stale);
+        if(!first.Binding0() || !first.Binding2().equals("1") || second.Binding0() || !second.Binding2().equals("2") || stale.Binding0() || !stale.Binding2().equals("2")) throw new AssertionError(stale);
+        vm.Target = 9;
+        var before = vm.Reads;
+        var blockedParameter = (t.BridgeScript.{module}.Snapshot)method.invoke(null,2, "");
+        if(blockedParameter.Binding1() || !vm.Applied.equals("") || vm.Reads != before + 2) throw new AssertionError(blockedParameter);
+        vm.Target = 7;
+        before = vm.Reads;
+        var applied = (t.BridgeScript.{module}.Snapshot)method.invoke(null,2, "");
+        if(!applied.Binding1() || !vm.Applied.equals("7") || vm.Reads != before + 2) throw new AssertionError(applied);
         System.out.println("PASS");
     }}
 }}
@@ -360,4 +383,26 @@ public class Main {{
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), "PASS");
     std::fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
+fn command_parameter_rejects_unpaired_or_non_one_way_bindings() {
+    for button in [
+        r#"<Button command_parameter="{x:Bind Target}"/>"#,
+        r#"<Button command="{x:Bind Submit()}" command_parameter="{x:Bind Target}"/>"#,
+        r#"<Button command="{x:Bind SubmitCommand}" command_parameter="raw"/>"#,
+        r#"<Button command="{x:Bind SubmitCommand}" command_parameter="{x:Bind Target, Mode=TwoWay}"/>"#,
+    ] {
+        let xml = format!(
+            r#"<Screen id="demo:command" x:Language="YogScript" x:ViewModel="CommandViewModel">{button}</Screen>"#
+        );
+        let root = crate::ui::yui::parse_xml(&xml).unwrap();
+        let err = generate(&root, "Command", Some("demo"))
+            .err()
+            .expect("invalid parameter");
+        assert!(
+            err.to_string().contains("command_parameter"),
+            "{button}: {err}"
+        );
+    }
 }

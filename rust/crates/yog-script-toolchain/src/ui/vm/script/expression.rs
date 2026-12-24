@@ -34,6 +34,7 @@ pub(super) fn script_expr(expr: &Ex, scope: Scope) -> Result<String, Diagnostic>
                 Head::Type(..) => {
                     return Err("use Yog Script member expressions, not Rust type paths".into());
                 }
+                Head::Ident(name, None) if name == "null" => "null".into(),
                 Head::Ident(name, args)
                     if name == VM
                         || (scope == Scope::Template && matches!(name.as_str(), ITEM | INDEX)) =>

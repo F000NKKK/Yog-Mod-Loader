@@ -81,17 +81,30 @@ execute and optional availability delegates), and write:
 <Button text="Submit" command="{x:Bind SubmitCommand}"/>
 ```
 
-The snapshot evaluates `CanExecute(null)`; if the markup also defines an
-`enabled` condition, the two checks are combined. Dispatch checks both
-conditions again on the current model before executing the command, so a
-stale enabled button cannot execute a now-disabled command. `ICommand`
+A one-way command parameter can be bound directly, including in an item
+template with an explicit stable key:
+
+```xml
+<Button command="{x:Bind ApplyCommand}" command_parameter="{x:Bind SelectedId}"/>
+<Button command="{x:Bind vm.MarkCommand}" command_parameter="{x:Bind Id}"/>
+```
+
+The snapshot evaluates `CanExecute(parameter)` (or `null` when omitted);
+an explicit `enabled` condition is combined with this check. Dispatch
+checks the current model, evaluates the parameter once when enabled, and
+uses the same checked value for `CanExecute` and `Execute`. The current
+parameter path accepts copy-safe types such as primitives and immutable
+records, not owned non-copyable values. The compiler rejects the latter
+rather than cloning them or evaluating the expression twice. The native
+request still contains only its operation and optional rendered row key.
+Stale, disabled, missing or duplicate rows cannot execute a command. `ICommand`
 exposes the instance `CanExecuteChanged` event and `RelayCommand` exposes
 `NotifyCanExecuteChanged()`. The existing batch snapshot still updates the
 native widget; an event is not a separate bus or JNI call. This initial
-command-property path is for screen commands without a parameter; the
+command-property path supports the screen and keyed item templates; the
 existing call form (`{x:Bind Submit()}`) remains available, including row
-commands. Code-behind `x:Class`, typed command parameters and native
-Yog Script MVVM are forthcoming.
+commands. Code-behind `x:Class`, borrowed non-copyable command parameters
+and native Yog Script MVVM are forthcoming.
 
 ListView and ItemsControl project their entire item collection and template
 bindings into typed row records in that same snapshot. Native ItemsHost keeps
