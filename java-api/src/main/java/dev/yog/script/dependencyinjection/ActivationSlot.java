@@ -8,6 +8,7 @@ public final class ActivationSlot {
         d.Field("_sync", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.Once.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }), o -> ((dev.yog.script.dependencyinjection.ActivationSlot) o)._sync, null);
         d.Field("_async", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.AsyncOnce.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }), o -> ((dev.yog.script.dependencyinjection.ActivationSlot) o)._async, null);
         d.Constructor(0, a -> new dev.yog.script.dependencyinjection.ActivationSlot((Boolean) a[0])).Takes("requiresAsync", dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class), false);
+        d.Property("Activated", 0, dev.yog.script.Type.Of(dev.yog.script.host.Object.class), o -> ((dev.yog.script.dependencyinjection.ActivationSlot) o).Activated(), null);
         d.Method("Get", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.ActivationSlot) o).Get((dev.yog.script.Func1) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.host.Object.class)).Takes("create", dev.yog.script.Type.Of(dev.yog.script.Func1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }), false);
         d.Method("GetAsync", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.ActivationSlot) o).GetAsync((dev.yog.script.Func1) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) })).Takes("create", dev.yog.script.Type.Of(dev.yog.script.Func1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }) }), false);
     }
@@ -18,17 +19,25 @@ public final class ActivationSlot {
         _sync = (requiresAsync ? null : dev.yog.script.Type.made(new dev.yog.script.Once<Object>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }));
         _async = (requiresAsync ? dev.yog.script.Type.made(new dev.yog.script.AsyncOnce<Object>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }) : null);
     }
+    public Object Activated() {
+        final var sync = _sync;
+        if (!java.util.Objects.equals(sync, null)) {
+            return sync.Get();
+        }
+        final var asynchronous = _async;
+        return (java.util.Objects.equals(asynchronous, null) ? null : asynchronous.Get());
+    }
     public Object Get(dev.yog.script.Func1<Object> create) {
         final var slot = _sync;
         if (java.util.Objects.equals(slot, null)) {
-            dev.yog.script.Ys.panic(String.valueOf("async activation required"), "ActivationSlot.ys:17");
+            dev.yog.script.Ys.panic(String.valueOf("async activation required"), "ActivationSlot.ys:26");
         }
         return slot.GetOrInit(create);
     }
     public dev.yog.script.threading.tasks.Task1<Object> GetAsync(dev.yog.script.Func1<dev.yog.script.threading.tasks.Task1<Object>> create) {
         final var slot = _async;
         if (java.util.Objects.equals(slot, null)) {
-            dev.yog.script.Ys.panic(String.valueOf("missing async activation slot"), "ActivationSlot.ys:23");
+            dev.yog.script.Ys.panic(String.valueOf("missing async activation slot"), "ActivationSlot.ys:32");
         }
         return slot.GetOrInitAsync(create);
     }

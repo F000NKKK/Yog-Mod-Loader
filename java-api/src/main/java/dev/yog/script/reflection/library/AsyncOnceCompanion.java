@@ -11,6 +11,7 @@ public final class AsyncOnceCompanion {
     private static void $describe(dev.yog.script.reflection.TypeDescription d) {
         d.Attribute(() -> new dev.yog.script.Intrinsic()).Attribute(() -> new dev.yog.script.threading.Threads(dev.yog.script.threading.ThreadSafety.Guarded));
         d.Constructor(0, a -> new dev.yog.script.AsyncOnce());
+        d.Method("Get", 0, new String[] {  }, (o, a) -> ((dev.yog.script.AsyncOnce) o).Get()).Returns(d.Parameter(0));
         d.Method("GetOrInitAsync", 0, new String[] {  }, (o, a) -> ((dev.yog.script.AsyncOnce) o).GetOrInitAsync((dev.yog.script.Func1) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { d.Parameter(0) })).Takes("make", dev.yog.script.Type.Of(dev.yog.script.Func1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { d.Parameter(0) }) }), false);
     }
 }

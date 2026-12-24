@@ -11,6 +11,11 @@ import java.util.Objects;
 public final class AsyncOnce<T> extends TypedObject {
     private volatile Task1<T> slot;
 
+    public T Get() {
+        Task1<T> current = slot;
+        return current != null && current.IsCompletedSuccessfully() ? current.Result() : null;
+    }
+
     public Task1<T> GetOrInitAsync(Func1<Task1<T>> make) {
         Task1<T> current = slot;
         if (current != null) {

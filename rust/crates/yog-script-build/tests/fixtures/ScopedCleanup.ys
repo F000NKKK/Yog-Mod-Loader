@@ -1,0 +1,34 @@
+using System.DependencyInjection;
+using System.Threading.Tasks;
+
+public readonly sealed class ScopedCleanup {
+    public static Container Build(TaskCompletionSource<Shared<AsyncService>> activation,
+            TaskCompletionSource release, Action<string> trace) {
+        let mut builder = new ContainerBuilder();
+        builder.RegisterAsync<AsyncService>(Lifetime.Scoped, () => activation.Task);
+        builder.Register<AsyncConsumer, Shared<AsyncService>>(Lifetime.Scoped, Dependencies.Of<AsyncService>(),
+            service => new Shared<AsyncConsumer>(new AsyncConsumer(service)));
+        builder.Register<i32>(Lifetime.Scoped, () => new Shared<i32>(42));
+        builder.OnDisposeAsync<AsyncConsumer>(consumer => {
+            trace("consumer");
+            return release.Task;
+        });
+        builder.OnDisposeAsync<AsyncService>(service => {
+            trace("service");
+            return Task.CompletedTask;
+        });
+        builder.OnDisposeAsync<i32>(unused => {
+            trace("unused");
+            return Task.CompletedTask;
+        });
+        return builder.Build();
+    }
+    public static async Task<i32> Use(Container root) {
+        let mut result = 0;
+        await using (let scope = root.CreateScope()) {
+            let service = await scope.ResolveAsync<AsyncService>();
+            result = service.Value.Number;
+        }
+        return result;
+    }
+}

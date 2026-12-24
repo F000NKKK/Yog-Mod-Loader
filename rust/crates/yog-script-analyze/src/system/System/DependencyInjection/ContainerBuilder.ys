@@ -9,22 +9,32 @@ public sealed class ContainerBuilder {
 
     public void Register<T>(Lifetime lifetime, Func<Shared<T>> factory) {
         Add(new Registration(typeof(T), lifetime, new Type[] {}, scope => factory(),
-            scope => Task.FromResult<object>(factory())));
+            scope => Task.FromResult<object>(factory()), null));
     }
 
     public void Register<T, TInput>(Lifetime lifetime, Dependency<TInput> dependencies, Func<TInput, Shared<T>> factory) {
         Add(new Registration(typeof(T), lifetime, dependencies.Keys, scope => factory(dependencies.Activate(scope)),
-            async scope => factory(await dependencies.ActivateAsync(scope))));
+            async scope => factory(await dependencies.ActivateAsync(scope)), null));
     }
 
     public void RegisterAsync<T>(Lifetime lifetime, Func<Task<Shared<T>>> factory) {
         Add(new Registration(typeof(T), lifetime, new Type[] {}, null,
-            async scope => await factory()));
+            async scope => await factory(), null));
     }
 
     public void RegisterAsync<T, TInput>(Lifetime lifetime, Dependency<TInput> dependencies, Func<TInput, Task<Shared<T>>> factory) {
         Add(new Registration(typeof(T), lifetime, dependencies.Keys, null,
-            async scope => await factory(await dependencies.ActivateAsync(scope))));
+            async scope => await factory(await dependencies.ActivateAsync(scope)), null));
+    }
+
+    /// Attach explicit asynchronous cleanup to an activated scoped service.
+    public void OnDisposeAsync<T>(Func<Shared<T>, Task> callback) {
+        let key = typeof(T);
+        let registration = _registrations.TryGetValue(key);
+        if (registration == null) { panic!("missing service " + key.Name); }
+        if (registration.Lifetime != Lifetime.Scoped) { panic!("async disposal currently requires scoped lifetime"); }
+        if (registration.Disposer != null) { panic!("duplicate disposal callback " + key.Name); }
+        _registrations[key] = registration.WithDisposer(value => callback((Shared<T>)value));
     }
 
     private void Add(Registration registration) {

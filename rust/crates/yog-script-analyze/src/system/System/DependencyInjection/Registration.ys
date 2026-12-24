@@ -4,11 +4,15 @@ using System.Threading.Tasks;
 
 /// An erased factory descriptor used only by the composition infrastructure.
 internal readonly sealed class Registration(Type service, Lifetime lifetime, Type[] dependencies,
-    Func<Scope, object>? factory, Func<Scope, Task<object>> asyncFactory) {
+    Func<Scope, object>? factory, Func<Scope, Task<object>> asyncFactory, Func<object, Task>? disposer) {
     internal Type Service => service;
     internal Lifetime Lifetime => lifetime;
     internal Type[] Dependencies => dependencies;
     internal bool IsAsync => factory == null;
+    internal Func<object, Task>? Disposer => disposer;
+
+    internal Registration WithDisposer(Func<object, Task> callback) =>
+        new Registration(service, lifetime, Dependencies, factory, asyncFactory, callback);
 
     internal readonly object Create(Scope scope) {
         if (factory == null) { panic!("async activation required for " + service.Name); }

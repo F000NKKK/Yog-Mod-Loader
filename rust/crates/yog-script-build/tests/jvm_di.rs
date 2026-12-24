@@ -149,3 +149,157 @@ fn concurrent_pending_and_faulted_async_lifetime_cells_do_not_block_or_poison() 
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn scoped_disposal_is_exclusive_ordered_and_repeatable() {
+    let Some(result) = support::run(
+        &[
+            (
+                "AsyncDependencyInjection.ys",
+                include_str!("fixtures/AsyncDependencyInjection.ys"),
+            ),
+            (
+                "ScopedCleanup.ys",
+                include_str!("fixtures/ScopedCleanup.ys"),
+            ),
+        ],
+        r#"((java.util.function.Supplier<String>) () -> {
+        try {
+            var service = dev.yog.script.Type.Of(t.AsyncDependencyInjectionScript.AsyncService.class);
+            var consumer = dev.yog.script.Type.Of(t.AsyncDependencyInjectionScript.AsyncConsumer.class);
+            var activation = new dev.yog.script.threading.tasks.TaskCompletionSource1<dev.yog.script.Shared<t.AsyncDependencyInjectionScript.AsyncService>>();
+            var release = new dev.yog.script.threading.tasks.TaskCompletionSource();
+            var log = new java.util.concurrent.CopyOnWriteArrayList<String>();
+            var scope = t.ScopedCleanupScript.ScopedCleanup.Build(activation, release, log::add).CreateScope();
+            var pending = scope.<t.AsyncDependencyInjectionScript.AsyncConsumer>ResolveAsync(consumer);
+            if (pending.IsCompleted()) return "activation did not suspend";
+            if (!scope.DisposeAsync().IsFaulted() || !log.isEmpty()) return "disposed active scope";
+            var retained = new dev.yog.script.Shared<>(new t.AsyncDependencyInjectionScript.AsyncService());
+            activation.SetResult(retained);
+            var handle = pending.Result();
+            if (handle.Value().Service() != retained) return "activation lost";
+            var closed = scope.DisposeAsync();
+            if (closed.IsCompleted() || !log.equals(java.util.List.of("consumer"))) return "wrong first disposal " + log;
+            var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+            try {
+                var observations = new java.util.ArrayList<java.util.concurrent.Future<dev.yog.script.threading.tasks.Task>>();
+                for (int i = 0; i < 80; i++) observations.add(pool.submit(scope::DisposeAsync));
+                for (var observation : observations) if (observation.get(2, java.util.concurrent.TimeUnit.SECONDS) != closed) return "disposal reran";
+            } finally { pool.shutdownNow(); }
+            if (!scope.ResolveAsync(service).IsFaulted()) return "accepted during close";
+            release.SetResult();
+            closed.Wait();
+            if (!log.equals(java.util.List.of("consumer", "service"))) return "wrong disposal order " + log;
+            scope.Dispose();
+            if (scope.DisposeAsync() != closed || handle.Value().Service().Value().Number() != 42) return "escaped handle invalid";
+            if (!log.equals(java.util.List.of("consumer", "service"))) return "rerun/unused";
+            log.clear();
+            var root = t.ScopedCleanupScript.ScopedCleanup.Build(activation, release, log::add);
+            if (t.ScopedCleanupScript.ScopedCleanup.Use(root).Result() != 42 || !log.equals(java.util.List.of("service"))) return "await using did not dispose";
+            return "PASS";
+        } catch (Throwable t) { return t.toString(); }
+    }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn scoped_disposal_aggregates_failures_and_keeps_draining() {
+    let Some(result) = support::run(
+        &[(
+            "AsyncDependencyInjection.ys",
+            include_str!("fixtures/AsyncDependencyInjection.ys"),
+        )],
+        r#"((java.util.function.Supplier<String>) () -> {
+        try {
+            var service = dev.yog.script.Type.Of(t.AsyncDependencyInjectionScript.AsyncService.class);
+            var consumer = dev.yog.script.Type.Of(t.AsyncDependencyInjectionScript.AsyncConsumer.class);
+            var builder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+            var scoped = dev.yog.script.dependencyinjection.Lifetime.Scoped;
+            builder.<t.AsyncDependencyInjectionScript.AsyncService>Register(service, scoped, () -> new dev.yog.script.Shared<>(new t.AsyncDependencyInjectionScript.AsyncService()));
+            builder.<t.AsyncDependencyInjectionScript.AsyncConsumer>Register(consumer, scoped, () -> new dev.yog.script.Shared<>(new t.AsyncDependencyInjectionScript.AsyncConsumer(new dev.yog.script.Shared<>(new t.AsyncDependencyInjectionScript.AsyncService()))));
+            var calls = new java.util.concurrent.atomic.AtomicInteger();
+            builder.<t.AsyncDependencyInjectionScript.AsyncService>OnDisposeAsync(service, handle -> {
+                calls.incrementAndGet(); throw new dev.yog.script.YsPanic("sync failure", "");
+            });
+            var suspended = new dev.yog.script.threading.tasks.Task();
+            builder.<t.AsyncDependencyInjectionScript.AsyncConsumer>OnDisposeAsync(consumer, handle -> {
+                calls.incrementAndGet();
+                return suspended;
+            });
+            var scope = builder.Build().CreateScope();
+            scope.Resolve(service); scope.Resolve(consumer);
+            var closing = scope.DisposeAsync();
+            if (closing.IsCompleted()) return "completed during pending cleanup";
+            suspended.fail(new dev.yog.script.YsPanic("async failure", ""));
+            if (!closing.IsFaulted() || calls.get() != 2 || closing.failureOf().getSuppressed().length != 2) return "lost failures";
+            if (scope.DisposeAsync() != closing || calls.get() != 2) return "cleanup repeated";
+            var selfBuilder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+            selfBuilder.<t.AsyncDependencyInjectionScript.AsyncService>Register(service, scoped, () -> new dev.yog.script.Shared<>(new t.AsyncDependencyInjectionScript.AsyncService()));
+            var self = new java.util.concurrent.atomic.AtomicReference<dev.yog.script.dependencyinjection.Scope>();
+            selfBuilder.OnDisposeAsync(service, handle -> self.get().DisposeAsync());
+            self.set(selfBuilder.Build().CreateScope());
+            self.get().Resolve(service);
+            var cycle = self.get().DisposeAsync();
+            if (!cycle.IsFaulted() || cycle.failureOf().getSuppressed().length != 1) return "self-disposal deadlock";
+            return "PASS";
+        } catch (Throwable t) { return t.toString(); }
+    }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn sync_activation_also_holds_the_scope_open_and_rejections_do_not_poison_it() {
+    let Some(result) = support::run(
+        &[(
+            "AsyncDependencyInjection.ys",
+            include_str!("fixtures/AsyncDependencyInjection.ys"),
+        )],
+        r#"((java.util.function.Supplier<String>) () -> {
+        try {
+            var service = dev.yog.script.Type.Of(t.AsyncDependencyInjectionScript.AsyncService.class);
+            var builder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+            var scoped = dev.yog.script.dependencyinjection.Lifetime.Scoped;
+            var entered = new java.util.concurrent.CountDownLatch(1);
+            var proceed = new java.util.concurrent.CountDownLatch(1);
+            var calls = new java.util.concurrent.atomic.AtomicInteger();
+            builder.<t.AsyncDependencyInjectionScript.AsyncService>Register(service, scoped, () -> {
+                entered.countDown();
+                try { if (!proceed.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("activation timeout"); }
+                catch (InterruptedException ex) { throw new RuntimeException(ex); }
+                return new dev.yog.script.Shared<>(new t.AsyncDependencyInjectionScript.AsyncService());
+            });
+            builder.<t.AsyncDependencyInjectionScript.AsyncService>OnDisposeAsync(service, handle -> {
+                calls.incrementAndGet(); return dev.yog.script.threading.tasks.Task.CompletedTask();
+            });
+            try { builder.OnDisposeAsync(service, h -> dev.yog.script.threading.tasks.Task.CompletedTask()); return "duplicate accepted"; }
+            catch (dev.yog.script.YsPanic expected) {}
+            var invalid = new dev.yog.script.dependencyinjection.ContainerBuilder();
+            invalid.<t.AsyncDependencyInjectionScript.AsyncService>Register(service, dev.yog.script.dependencyinjection.Lifetime.Singleton,
+                () -> new dev.yog.script.Shared<>(new t.AsyncDependencyInjectionScript.AsyncService()));
+            try { invalid.OnDisposeAsync(service, h -> dev.yog.script.threading.tasks.Task.CompletedTask()); return "unsupported singleton accepted"; }
+            catch (dev.yog.script.YsPanic expected) {}
+            var scope = builder.Build().CreateScope();
+            var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+            try {
+                var active = pool.submit(() -> scope.Resolve(service));
+                if (!entered.await(2, java.util.concurrent.TimeUnit.SECONDS)) return "factory not entered";
+                if (!scope.DisposeAsync().IsFaulted() || calls.get() != 0) return "closed active sync scope";
+                proceed.countDown();
+                active.get(2, java.util.concurrent.TimeUnit.SECONDS);
+                scope.DisposeAsync().Wait();
+                if (calls.get() != 1) return "wrong cleanup count";
+            } finally { proceed.countDown(); pool.shutdownNow(); }
+            return "PASS";
+        } catch (Throwable t) { return t.toString(); }
+    }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

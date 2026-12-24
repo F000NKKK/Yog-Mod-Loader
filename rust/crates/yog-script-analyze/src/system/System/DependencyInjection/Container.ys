@@ -8,9 +8,12 @@ public readonly sealed class Container {
     private readonly Lock<Dictionary<Type, Registration>> _registrations;
     private readonly Lock<Dictionary<Type, bool>> _asyncRequired;
     private readonly Lock<Dictionary<Type, ActivationSlot>> _singletons;
+    private readonly Type[] _order;
 
     internal Container(Dictionary<Type, Registration> registrations) {
-        let asyncRequirements = GraphValidation.Validate(registrations);
+        let plan = GraphValidation.Validate(registrations);
+        let asyncRequirements = plan.AsyncRequirements;
+        _order = plan.Order;
         let mut singletons = new Dictionary<Type, ActivationSlot>();
         foreach (let entry in registrations) {
             if (entry.Value.Lifetime == Lifetime.Singleton) {
@@ -23,6 +26,8 @@ public readonly sealed class Container {
     }
 
     public readonly Scope CreateScope() => new Scope(this);
+
+    internal Type[] ActivationOrder => _order;
 
     internal readonly Registration Registration(Type key) {
         lock (_registrations, ref let entries) {

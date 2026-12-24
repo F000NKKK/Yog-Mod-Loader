@@ -12,6 +12,15 @@ internal readonly sealed class ActivationSlot {
         _async = requiresAsync ? new AsyncOnce<object>() : null;
     }
 
+    internal readonly object? Activated {
+        get {
+            let sync = _sync;
+            if (sync != null) { return sync.Get(); }
+            let asynchronous = _async;
+            return asynchronous == null ? null : asynchronous.Get();
+        }
+    }
+
     internal readonly object Get(Func<object> create) {
         let slot = _sync;
         if (slot == null) { panic!("async activation required"); }

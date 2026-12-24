@@ -63,11 +63,25 @@ fault releases the reservation and propagates the original failure to existing
 waiters. Later calls may retry. The native Rust `yog-di` contract follows the
 same rules, but the object-based Yog Script library is currently JVM-only.
 
-Disposing a scope releases its scoped cache and forbids subsequent resolution.
-A caller can still intentionally retain a returned `Shared<T>`: the object's
-lifetime follows existing Yog Script ownership/GC rules, not a forced destructor.
-Complete active work before disposing its scope. The container does not invoke
-arbitrary resource disposal on escaped handles; that belongs to the owner.
+### Asynchronous scoped teardown (JVM)
+
+Register an explicitly owned cleanup operation with
+`builder.OnDisposeAsync<T>(handle => handle.Value.CloseAsync())` after a
+scoped registration. `await scope.DisposeAsync()` closes admission and
+drains only successfully activated scoped services, in reverse validated
+dependency order. A caller must first quiesce its active resolutions;
+disposal during activation fails without closing the scope, so a later
+attempt may succeed. This is the JVM counterpart of the Rust exclusive
+borrow requirement. The drain never holds the lifetime/cache lock across
+a user callback or suspension, shares one terminal task with concurrent
+disposal callers, and collects callback failures without skipping later
+services. Disposers must not await their own scope's disposal. `Dispose()` explicitly waits for the same drain; use async where
+blocking is undesirable.
+
+A returned `Shared<T>` remains an owner even after the scoped cache is
+released. Explicit cleanup is logical resource teardown, not a forced
+destructor. Transient services remain caller-owned; registering cleanup on
+singleton services is rejected until root lifetime disposal is implemented.
 
 This authored library currently requires the JVM compiler. The interpreter used
 by `yog test` cannot evaluate `typeof(T)` yet; it is not claimed to support DI.
@@ -88,8 +102,6 @@ changed: logical teardown is opt-in and explicitly awaited. The integration
 test runs this path on `yog-script-runtime` without coupling the published DI
 crate to a particular executor.
 
-The authored Yog Script JVM container currently has asynchronous activation
-and synchronous scope release. Implementing its corresponding
-`IAsyncDisposable` lifetime protocol (including in-flight activations,
-closed-root handling and dependency order) is the next layer; this native
-step does not claim that cross-backend disposal parity is complete.
+The authored Yog Script JVM container now implements scoped asynchronous
+teardown. Root/singleton disposal and full native Yog Script object lowering
+remain distinct work; cross-backend disposal parity is not complete.

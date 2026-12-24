@@ -8,8 +8,10 @@ public final class Container {
         d.Field("_registrations", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Lock.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) }) }), o -> ((dev.yog.script.dependencyinjection.Container) o)._registrations, null);
         d.Field("_asyncRequired", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Lock.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) }) }), o -> ((dev.yog.script.dependencyinjection.Container) o)._asyncRequired, null);
         d.Field("_singletons", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Lock.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) }) }), o -> ((dev.yog.script.dependencyinjection.Container) o)._singletons, null);
+        d.Field("_order", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.Type.class).MakeArrayType(1), o -> ((dev.yog.script.dependencyinjection.Container) o)._order, null);
         d.Constructor(0, a -> new dev.yog.script.dependencyinjection.Container((dev.yog.script.collections.generic.Dictionary) a[0])).Takes("registrations", dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) }), false);
         d.Method("CreateScope", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).CreateScope()).Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Scope.class));
+        d.Property("ActivationOrder", 0, dev.yog.script.Type.Of(dev.yog.script.Type.class).MakeArrayType(1), o -> ((dev.yog.script.dependencyinjection.Container) o).ActivationOrder(), null);
         d.Method("Registration", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).Registration((dev.yog.script.Type) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class)).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false);
         d.Method("RequiresAsync", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).RequiresAsync((dev.yog.script.Type) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class)).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false);
         d.Method("SingletonSlot", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).SingletonSlot((dev.yog.script.Type) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class)).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false);
@@ -18,9 +20,12 @@ public final class Container {
     public dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration>> _registrations;
     public dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, Boolean>> _asyncRequired;
     public dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot>> _singletons;
+    public dev.yog.script.Type[] _order;
     public Container(dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration> registrations) {
         super();
-        final var asyncRequirements = dev.yog.script.dependencyinjection.GraphValidation.Validate(registrations);
+        final var plan = dev.yog.script.dependencyinjection.GraphValidation.Validate(registrations);
+        final var asyncRequirements = plan.AsyncRequirements();
+        _order = plan.Order();
         var singletons = dev.yog.script.Type.made(new dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) });
         for (var entry : registrations) {
             if (java.util.Objects.equals(entry.Value().Lifetime(), dev.yog.script.dependencyinjection.Lifetime.Singleton)) {
@@ -34,13 +39,16 @@ public final class Container {
     public dev.yog.script.dependencyinjection.Scope CreateScope() {
         return new dev.yog.script.dependencyinjection.Scope(this);
     }
+    public dev.yog.script.Type[] ActivationOrder() {
+        return _order;
+    }
     public dev.yog.script.dependencyinjection.Registration Registration(dev.yog.script.Type key) {
         var $t1 = _registrations.Enter();
         dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration> entries = $t1.Value();
         try {
             final var entry = entries.TryGetValue(key);
             if (java.util.Objects.equals(entry, null)) {
-                dev.yog.script.Ys.panic(String.valueOf(("missing service " + key.Name())), "Container.ys:30");
+                dev.yog.script.Ys.panic(String.valueOf(("missing service " + key.Name())), "Container.ys:35");
             }
             return entry;
         }

@@ -9,5 +9,7 @@ using System.Threading.Tasks;
 [Threads(ThreadSafety.Guarded)]
 public readonly sealed class AsyncOnce<T> {
     public AsyncOnce() {}
+    /// Successful activation only, without starting or waiting for it.
+    public readonly T? Get();
     public readonly Task<T> GetOrInitAsync(Func<Task<T>> make);
 }

@@ -5,8 +5,9 @@ using System.Threading;
 using System.Threading.Tasks;
 
 /// A scope's cache of activations. Returned Shared handles remain explicit owners.
-public readonly sealed class Scope : IDisposable {
+public readonly sealed class Scope : IDisposable, IAsyncDisposable {
     private readonly Container _root;
+    private readonly ScopeLifetime _lifetime = new ScopeLifetime();
     private readonly Lock<Dictionary<Type, ActivationSlot>?> _scoped;
 
     internal Scope(Container root) {
@@ -14,7 +15,9 @@ public readonly sealed class Scope : IDisposable {
         _scoped = new Lock<Dictionary<Type, ActivationSlot>?>(root.CreateScopedSlots());
     }
 
-    public readonly Shared<T> Resolve<T>() {
+    public readonly Shared<T> Resolve<T>() => _lifetime.Run<Shared<T>>(() => ActivateSync<T>());
+
+    private readonly Shared<T> ActivateSync<T>() {
         let key = typeof(T);
         let entry = _root.Registration(key);
         let slot = Slot(key, entry.Lifetime);
@@ -22,7 +25,10 @@ public readonly sealed class Scope : IDisposable {
         return ResolveSync<T>(entry, slot);
     }
 
-    public readonly async Task<Shared<T>> ResolveAsync<T>() {
+    public readonly Task<Shared<T>> ResolveAsync<T>() =>
+        _lifetime.RunAsync<Shared<T>>(() => ActivateAsync<T>());
+
+    private readonly async Task<Shared<T>> ActivateAsync<T>() {
         let key = typeof(T);
         let entry = _root.Registration(key);
         let slot = Slot(key, entry.Lifetime);
@@ -47,9 +53,31 @@ public readonly sealed class Scope : IDisposable {
         }
     }
 
-    public void Dispose() {
+    private readonly List<Func<Task>> DisposalCallbacks() {
+        let mut callbacks = new List<Func<Task>>();
         lock (_scoped, ref let slots) {
+            if (slots != null) {
+                let order = _root.ActivationOrder;
+                for (let mut index = order.Length - 1; index >= 0; index -= 1) {
+                    let key = order[index];
+                    let slot = slots.TryGetValue(key);
+                    if (slot != null) {
+                        let value = slot.Activated;
+                        let callback = _root.Registration(key).Disposer;
+                        if (value != null && callback != null) {
+                            callbacks.Add(() => callback(move value));
+                        }
+                    }
+                }
+
+            }
             slots = null;
         }
+        return move callbacks;
     }
+
+    /// The scope must have no outstanding resolutions.
+    public readonly Task DisposeAsync() => _lifetime.CloseAsync(() => DisposalCallbacks());
+
+    public void Dispose() { DisposeAsync().Wait(); }
 }

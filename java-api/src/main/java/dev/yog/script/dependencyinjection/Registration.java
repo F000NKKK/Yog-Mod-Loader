@@ -9,22 +9,26 @@ public final class Registration {
         d.Property("Lifetime", 0, dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), o -> ((dev.yog.script.dependencyinjection.Registration) o).Lifetime(), null);
         d.Property("Dependencies", 0, dev.yog.script.Type.Of(dev.yog.script.Type.class).MakeArrayType(1), o -> ((dev.yog.script.dependencyinjection.Registration) o).Dependencies(), null);
         d.Property("IsAsync", 0, dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class), o -> ((dev.yog.script.dependencyinjection.Registration) o).IsAsync(), null);
+        d.Property("Disposer", 0, dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }), o -> ((dev.yog.script.dependencyinjection.Registration) o).Disposer(), null);
+        d.Method("WithDisposer", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Registration) o).WithDisposer((dev.yog.script.Func2) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class)).Takes("callback", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }), false);
         d.Method("Create", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Registration) o).Create((dev.yog.script.dependencyinjection.Scope) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.host.Object.class)).Takes("scope", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Scope.class), false);
         d.Method("CreateAsync", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Registration) o).CreateAsync((dev.yog.script.dependencyinjection.Scope) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) })).Takes("scope", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Scope.class), false);
-        d.Constructor(0, a -> new dev.yog.script.dependencyinjection.Registration((dev.yog.script.Type) a[0], (dev.yog.script.dependencyinjection.Lifetime) a[1], (dev.yog.script.Type[]) a[2], (dev.yog.script.Func2) a[3], (dev.yog.script.Func2) a[4])).Takes("service", dev.yog.script.Type.Of(dev.yog.script.Type.class), false).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false).Takes("dependencies", dev.yog.script.Type.Of(dev.yog.script.Type.class).MakeArrayType(1), false).Takes("factory", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Scope.class), dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }), false).Takes("asyncFactory", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Scope.class), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }) }), false);
+        d.Constructor(0, a -> new dev.yog.script.dependencyinjection.Registration((dev.yog.script.Type) a[0], (dev.yog.script.dependencyinjection.Lifetime) a[1], (dev.yog.script.Type[]) a[2], (dev.yog.script.Func2) a[3], (dev.yog.script.Func2) a[4], (dev.yog.script.Func2) a[5])).Takes("service", dev.yog.script.Type.Of(dev.yog.script.Type.class), false).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false).Takes("dependencies", dev.yog.script.Type.Of(dev.yog.script.Type.class).MakeArrayType(1), false).Takes("factory", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Scope.class), dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }), false).Takes("asyncFactory", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Scope.class), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }) }), false).Takes("disposer", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }), false);
     }
     private final dev.yog.script.Type service;
     private final dev.yog.script.dependencyinjection.Lifetime lifetime;
     private final dev.yog.script.Type[] dependencies;
     private final dev.yog.script.Func2<dev.yog.script.dependencyinjection.Scope, Object> factory;
     private final dev.yog.script.Func2<dev.yog.script.dependencyinjection.Scope, dev.yog.script.threading.tasks.Task1<Object>> asyncFactory;
-    public Registration(dev.yog.script.Type service, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.Type[] dependencies, dev.yog.script.Func2<dev.yog.script.dependencyinjection.Scope, Object> factory, dev.yog.script.Func2<dev.yog.script.dependencyinjection.Scope, dev.yog.script.threading.tasks.Task1<Object>> asyncFactory) {
+    private final dev.yog.script.Func2<Object, dev.yog.script.threading.tasks.Task> disposer;
+    public Registration(dev.yog.script.Type service, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.Type[] dependencies, dev.yog.script.Func2<dev.yog.script.dependencyinjection.Scope, Object> factory, dev.yog.script.Func2<dev.yog.script.dependencyinjection.Scope, dev.yog.script.threading.tasks.Task1<Object>> asyncFactory, dev.yog.script.Func2<Object, dev.yog.script.threading.tasks.Task> disposer) {
         super();
         this.service = service;
         this.lifetime = lifetime;
         this.dependencies = dependencies;
         this.factory = factory;
         this.asyncFactory = asyncFactory;
+        this.disposer = disposer;
     }
     public dev.yog.script.Type Service() {
         return service;
@@ -38,9 +42,15 @@ public final class Registration {
     public boolean IsAsync() {
         return java.util.Objects.equals(factory, null);
     }
+    public dev.yog.script.Func2<Object, dev.yog.script.threading.tasks.Task> Disposer() {
+        return disposer;
+    }
+    public dev.yog.script.dependencyinjection.Registration WithDisposer(dev.yog.script.Func2<Object, dev.yog.script.threading.tasks.Task> callback) {
+        return new dev.yog.script.dependencyinjection.Registration(service, lifetime, Dependencies(), factory, asyncFactory, callback);
+    }
     public Object Create(dev.yog.script.dependencyinjection.Scope scope) {
         if (java.util.Objects.equals(factory, null)) {
-            dev.yog.script.Ys.panic(String.valueOf(("async activation required for " + service.Name())), "Registration.ys:14");
+            dev.yog.script.Ys.panic(String.valueOf(("async activation required for " + service.Name())), "Registration.ys:18");
         }
         return factory.Invoke(scope);
     }

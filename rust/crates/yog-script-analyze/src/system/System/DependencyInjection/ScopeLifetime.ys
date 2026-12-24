@@ -1,0 +1,15 @@
+namespace System.DependencyInjection;
+
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+
+/// Manages the exclusive transition from activation to lifetime disposal.
+[Intrinsic]
+[Threads(ThreadSafety.Guarded)]
+internal readonly sealed class ScopeLifetime {
+    public ScopeLifetime() {}
+    internal readonly T Run<T>(Func<T> activate);
+    internal readonly Task<T> RunAsync<T>(Func<Task<T>> activate);
+    internal readonly Task CloseAsync(Func<List<Func<Task>>> callbacks);
+}
