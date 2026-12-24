@@ -1,0 +1,75 @@
+// Owned work buffers for wire attenuation; allocated once per topology.
+public sealed class WireScratch {
+    private i32[] _power;
+    private i32[] _head = new i32[16];
+    private i32[] _next;
+    private i32[] _previous;
+
+    public WireScratch(i32 count) {
+        this._power = new i32[count];
+        this._next = new i32[count];
+        this._previous = new i32[count];
+    }
+
+    // All topology and source validation happens before this mutation.
+    public void Propagate(in i32[] sources, in WireTopology topology) {
+        let count = sources.Length;
+        let bucketCount = this._head.Length;
+        for (let mut level = 0; level < bucketCount; level += 1) {
+            this._head[level] = -1;
+        }
+        for (let mut index = 0; index < count; index += 1) {
+            let level = sources[index];
+            this._power[index] = level;
+            this._next[index] = this._head[level];
+            this._previous[index] = -1;
+            if (this._head[level] >= 0) {
+                this._previous[this._head[level]] = index;
+            }
+            this._head[level] = index;
+        }
+        // One intrusive bucket entry per wire, with no duplicate queue
+        // allocation. A stronger offer moves a wire from a lower bucket.
+        for (let mut level = 15; level >= 2; level -= 1) {
+            while (this._head[level] >= 0) {
+                let index = this._head[level];
+                this._head[level] = this._next[index];
+                if (this._head[level] >= 0) {
+                    this._previous[this._head[level]] = -1;
+                }
+                let candidate = level - 1;
+                for (let mut edge = topology.Offset(index); edge < topology.Offset(index + 1); edge += 1) {
+                    let target = topology.Target(edge);
+                    let old = this._power[target];
+                    if (old < candidate) {
+                        // The lower old bucket has not been processed yet.
+                        let before = this._previous[target];
+                        let after = this._next[target];
+                        if (before >= 0) {
+                            this._next[before] = after;
+                        } else {
+                            this._head[old] = after;
+                        }
+                        if (after >= 0) {
+                            this._previous[after] = before;
+                        }
+                        this._power[target] = candidate;
+                        this._previous[target] = -1;
+                        this._next[target] = this._head[candidate];
+                        if (this._head[candidate] >= 0) {
+                            this._previous[this._head[candidate]] = target;
+                        }
+                        this._head[candidate] = target;
+                    }
+                }
+            }
+        }
+    }
+
+    public readonly i32 Level(i32 index) => this._power[index];
+    public readonly i32[] Snapshot() {
+        let mut result = new i32[this._power.Length];
+        for (let mut i = 0; i < result.Length; i += 1) { result[i] = this._power[i]; }
+        return result;
+    }
+}

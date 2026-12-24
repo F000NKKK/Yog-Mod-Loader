@@ -204,9 +204,6 @@ impl<'a> ClassSource<'a> {
             .map(|t| self.scope.decl_type(t))
             .transpose()?
             .unwrap_or_else(|| "()".into());
-        if result.starts_with("Vec<") {
-            return Err("native class methods cannot yet return owned arrays".into());
-        }
         let body = method.body.as_ref().ok_or("native method needs a body")?;
         let mut params = method_parameters(&method.params, &self.scope)?;
         if !declaration.has(Modifier::Static) {

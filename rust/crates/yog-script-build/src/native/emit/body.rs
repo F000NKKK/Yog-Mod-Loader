@@ -29,6 +29,15 @@ impl<'a> Body<'a> {
     }
 
     pub fn return_expr(&mut self, e: &Expr) -> Result<()> {
+        if self.scope.owner.is_some()
+            && self.result.starts_with("Vec<")
+            && !(matches!(e.kind, ExprKind::NewArray { .. })
+                || matches!(e.kind, ExprKind::Ident(_))
+                    && self.types.is_local(e)
+                    && !self.scope.borrowed_parameter(e, self.types))
+        {
+            return Err("native owned array result must be a fresh array or owned local".into());
+        }
         if self.scope.checked_type(ty(self.types, e)?)? != self.result {
             return Err("native return requires an exact result type".into());
         }

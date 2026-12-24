@@ -1,0 +1,91 @@
+// Build actual-wire CSR from the board's existing sparse geometry.
+// This pass runs only on topology replacement, not on each propagation tick.
+public sealed class WireTopology {
+    private i32[] _cellRanks = new i32[0];
+    private i32[] _offsets = new i32[1];
+    private i32[] _links = new i32[0];
+
+    public i32 Count => this._cellRanks.Length;
+    public readonly i32 CellRank(i32 wire) => this._cellRanks[wire];
+    public i32 EdgeCount => this._offsets[this.Count];
+    public readonly i32 Offset(i32 wire) => this._offsets[wire];
+    public readonly i32 Target(i32 edge) => this._links[edge];
+    // Build an owned graph atomically. No packed intermediate or duplicate
+    // mapping is needed by the resident simulation.
+    public bool Build(in BoardGeometry geometry, in CellElectrical electrical) {
+        let count = geometry.Count;
+        if (electrical.Count != count) { return false; }
+        let mut wireCount = 0;
+        let mut ranks = new i32[count];
+        for (let mut i = 0; i < count; i += 1) {
+            ranks[i] = -1;
+            if (electrical.IsWire(i)) { ranks[i] = wireCount; wireCount += 1; }
+        }
+        if (wireCount > 2147483647 / FaceDirection.HorizontalCount) { return false; }
+        let mut cellRanks = new i32[wireCount];
+        let mut offsets = new i32[wireCount + 1];
+        let mut links = new i32[wireCount * 4];
+        let mut edgeCount = 0;
+        for (let mut i = 0; i < count; i += 1) {
+            if (ranks[i] < 0) { continue; }
+            let rank = ranks[i];
+            cellRanks[rank] = i;
+            let openAbove = !electrical.IsSolid(geometry.Neighbor(i, FaceDirection.Up));
+            for (let mut d = 0; d < FaceDirection.HorizontalCount; d += 1) {
+                let side = geometry.Neighbor(i, d);
+                let mut linked = -1;
+                if (electrical.IsWire(side)) { linked = ranks[side]; }
+                else if (electrical.IsSolid(side)) {
+                    if (openAbove) {
+                        let up = geometry.Above(i, d);
+                        if (up >= 0) { linked = ranks[up]; }
+                    }
+                } else {
+                    let down = geometry.Below(i, d);
+                    if (down >= 0) { linked = ranks[down]; }
+                }
+                if (linked >= 0) {
+                    links[edgeCount] = linked;
+                    edgeCount += 1;
+                }
+            }
+            offsets[rank + 1] = edgeCount;
+        }
+        this._cellRanks = move cellRanks;
+        this._offsets = move offsets;
+        // Only the prefix through Offset(Count()) contains edges.
+        this._links = move links;
+        return true;
+    }
+
+    // Independent CSR input owns a detached copy; malformed replacements
+    // leave the previous graph intact.
+    public bool Replace(in i32[] offsets, in i32[] links) {
+        if (!this.Valid(in offsets, in links)) { return false; }
+        let count = offsets.Length - 1;
+        let mut cellRanks = new i32[count];
+        let mut ownedOffsets = new i32[offsets.Length];
+        let mut ownedLinks = new i32[links.Length];
+        for (let mut i = 0; i < count; i += 1) { cellRanks[i] = i; }
+        for (let mut i = 0; i < offsets.Length; i += 1) { ownedOffsets[i] = offsets[i]; }
+        for (let mut i = 0; i < links.Length; i += 1) { ownedLinks[i] = links[i]; }
+        this._cellRanks = move cellRanks;
+        this._offsets = move ownedOffsets;
+        this._links = move ownedLinks;
+        return true;
+    }
+
+    private readonly bool Valid(in i32[] offsets, in i32[] links) {
+        let offsetCount = offsets.Length;
+        let edgeCount = links.Length;
+        if (offsetCount == 0 || offsets[0] != 0 || offsets[offsetCount - 1] != edgeCount) { return false; }
+        let count = offsetCount - 1;
+        for (let mut i = 0; i < count; i += 1) {
+            if (offsets[i] > offsets[i + 1] || offsets[i + 1] > edgeCount) { return false; }
+        }
+        for (let mut i = 0; i < edgeCount; i += 1) {
+            if (links[i] < 0 || links[i] >= count) { return false; }
+        }
+        return true;
+    }
+}
