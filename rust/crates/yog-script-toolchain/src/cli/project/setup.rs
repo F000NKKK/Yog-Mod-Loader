@@ -7,7 +7,8 @@ use std::process::Command;
 use yog_ids::platform::{self, Platform};
 
 use crate::cli::pipeline::targets::{
-    RUST_TOOLCHAIN, first_line_of, has_zigbuild, install_targets, installed_targets,
+    RUST_TOOLCHAIN, has_zigbuild, install_targets, installed_targets, rustup_command,
+    rustup_line_of, zig_version,
 };
 
 pub(crate) fn setup() -> Result<(), String> {
@@ -37,7 +38,13 @@ pub(crate) fn setup() -> Result<(), String> {
 /// Probe the exact compiler Cargo will use for generated mod projects.
 /// No default-toolchain mutation and no implicit download during detection.
 fn tool_version(tool: &str) -> Option<String> {
-    first_line_of("rustup", &["run", RUST_TOOLCHAIN, tool, "--version"])
+    rustup_line_of(&["run", RUST_TOOLCHAIN, tool, "--version"])
+}
+
+fn installer_selected(id: &str) -> bool {
+    yog_home::Home::locate()
+        .and_then(|home| home.active_profile())
+        .is_ok_and(|profile| profile.pins(id).is_some())
 }
 
 pub(crate) fn check_rust() -> bool {
@@ -46,7 +53,11 @@ pub(crate) fn check_rust() -> bool {
         eprintln!("OK  ({ver})");
         return true;
     }
-    if first_line_of("rustup", &["--version"]).is_none() {
+    if installer_selected(yog_home::components::id::RUST_TOOLCHAIN) {
+        eprintln!("NOT FOUND — repair the selected Rust toolchain in Yog Installer.");
+        return false;
+    }
+    if rustup_line_of(&["--version"]).is_none() {
         eprintln!("NOT FOUND");
         eprintln!("       Install Rust via rustup:");
         eprintln!("         curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh");
@@ -54,7 +65,10 @@ pub(crate) fn check_rust() -> bool {
     }
     eprintln!("NOT INSTALLED");
     // Setup is explicitly requested; doctor uses only read-only probes.
-    let installed = Command::new("rustup")
+    let Ok(mut rustup) = rustup_command() else {
+        return false;
+    };
+    let installed = rustup
         .args([
             "toolchain",
             "install",
@@ -75,6 +89,10 @@ pub(crate) fn check_zigbuild() -> bool {
         true
     } else {
         eprintln!("NOT FOUND");
+        if installer_selected(yog_home::components::id::CARGO_ZIGBUILD) {
+            eprintln!("       Repair the selected cargo-zigbuild version in Yog Installer.");
+            return false;
+        }
         eprint!("       Install cargo-zigbuild? [Y/n]: ");
         std::io::stdout().flush().ok();
         let mut input = String::new();
@@ -82,7 +100,10 @@ pub(crate) fn check_zigbuild() -> bool {
         let input = input.trim().to_lowercase();
         if input.is_empty() || input == "y" {
             eprintln!("       Running: cargo +{RUST_TOOLCHAIN} install cargo-zigbuild");
-            let status = Command::new("rustup")
+            let Ok(mut rustup) = rustup_command() else {
+                return false;
+            };
+            let status = rustup
                 .args([
                     "run",
                     RUST_TOOLCHAIN,
@@ -110,11 +131,15 @@ pub(crate) fn check_zigbuild() -> bool {
 
 pub(crate) fn check_zig() -> bool {
     eprint!("  [?] zig ... ");
-    if let Some(ver) = first_line_of("zig", &["version"]) {
+    if let Some(ver) = zig_version() {
         eprintln!("OK  ({ver})");
         true
     } else {
         eprintln!("NOT FOUND");
+        if installer_selected(yog_home::components::id::ZIG) {
+            eprintln!("       Repair the selected Zig version in Yog Installer.");
+            return false;
+        }
         // Try to install via package manager
         eprint!("       Install zig? [Y/n]: ");
         std::io::stdout().flush().ok();
@@ -221,9 +246,9 @@ pub(crate) fn doctor() -> DoctorReport {
         rust_toolchain: RUST_TOOLCHAIN,
         cargo: tool_version("cargo"),
         rustc: tool_version("rustc"),
-        rustup: first_line_of("rustup", &["--version"]),
+        rustup: rustup_line_of(&["--version"]),
         cargo_zigbuild: has_zigbuild(),
-        zig: first_line_of("zig", &["version"]),
+        zig: zig_version(),
         targets: platform::ALL
             .iter()
             .map(|t| (t.tag, t.triple, installed.iter().any(|s| s == t.triple)))

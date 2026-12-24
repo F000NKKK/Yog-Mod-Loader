@@ -46,7 +46,7 @@ impl<'a> Compilation<'a> {
     }
 
     fn compile(&self) -> Result<(), String> {
-        let mut rustc = rustc();
+        let mut rustc = rustc()?;
         let version = rustc
             .arg("--version")
             .output()
@@ -63,7 +63,7 @@ impl<'a> Compilation<'a> {
             .canonicalize()
             .map_err(|e| format!("{}: {e}", self.input.display()))?;
         let status = self
-            .command(&input, &stage.artifact)
+            .command(&input, &stage.artifact)?
             .status()
             .map_err(|e| format!("rustc: {e}"))?;
         if !status.success() {
@@ -73,8 +73,8 @@ impl<'a> Compilation<'a> {
             .map_err(|e| format!("{}: {e}", self.output.display()))
     }
 
-    fn command(&self, input: &Path, artifact: &Path) -> Command {
-        let mut command = rustc();
+    fn command(&self, input: &Path, artifact: &Path) -> Result<Command, String> {
+        let mut command = rustc()?;
         command
             .args([
                 "--edition=2024",
@@ -86,14 +86,12 @@ impl<'a> Compilation<'a> {
             .arg("-o")
             .arg(artifact)
             .arg(input);
-        command
+        Ok(command)
     }
 }
 
-fn rustc() -> Command {
-    let mut command = Command::new("rustc");
-    command.env("RUSTUP_TOOLCHAIN", RUST_TOOLCHAIN);
-    command
+fn rustc() -> Result<Command, String> {
+    crate::cli::pipeline::targets::rust_command("rustc")
 }
 
 // Exclusive sibling directory keeps the old artifact untouched on any

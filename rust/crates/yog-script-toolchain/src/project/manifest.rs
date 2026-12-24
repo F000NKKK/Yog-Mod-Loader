@@ -358,10 +358,12 @@ fn locked_api_version(path: &Path) -> Option<String> {
 
 /// Fetch the latest non-yanked version of `yog-api` from crates.io.
 pub fn latest_yog_api_version() -> String {
-    match std::process::Command::new("cargo")
-        .args(["search", rust_crate::API, "--limit", "1"])
-        .output()
-    {
+    match crate::cli::cargo_command().and_then(|mut cargo| {
+        cargo
+            .args(["search", rust_crate::API, "--limit", "1"])
+            .output()
+            .map_err(|e| e.to_string())
+    }) {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
             .lines()
             .next()

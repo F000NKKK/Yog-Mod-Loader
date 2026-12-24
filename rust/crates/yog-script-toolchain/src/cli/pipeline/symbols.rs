@@ -121,10 +121,13 @@ fn run(program: &Path, args: &[&std::ffi::OsStr]) -> Result<(), String> {
 
 /// The toolchain's `rust-objcopy` (`<sysroot>/lib/rustlib/<host>/bin/`).
 fn objcopy() -> Result<PathBuf, String> {
-    let out = Command::new("rustc")
+    let out = super::targets::rust_command("rustc")?
         .args(["--print", "sysroot"])
         .output()
         .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("selected Rust compiler could not report its sysroot".into());
+    }
     let sysroot = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
     let rustlib = sysroot.join("lib").join("rustlib");
     let file = format!("{OBJCOPY}{}", std::env::consts::EXE_SUFFIX);

@@ -153,7 +153,7 @@ fn settle_lock(root: &Path, build_dir: &Path) -> Result<(), String> {
     } else {
         &["generate-lockfile", "-q"]
     };
-    let locked = cargo_command()
+    let locked = cargo_command()?
         .args(args)
         .current_dir(build_dir)
         .stdout(std::process::Stdio::null())
@@ -285,7 +285,9 @@ pub(crate) fn update_old_deps(build_dir: &Path, cargo_lock: &Path) {
         "==> updating {} (the lock pins versions older than this yog needs)",
         old.join(", ")
     );
-    let mut cmd = cargo_command();
+    let Ok(mut cmd) = cargo_command() else {
+        return;
+    };
     cmd.args(["update", "-q", "--recursive"])
         .current_dir(build_dir);
     for name in &old {

@@ -96,7 +96,7 @@ pub(crate) fn publish_exports(dry_run: bool) -> Result<(), String> {
         return Ok(());
     }
     eprintln!("==> cargo publish (--allow-dirty)");
-    let status = crate::cli::pipeline::targets::cargo_command()
+    let status = crate::cli::pipeline::targets::cargo_command()?
         .args(["publish", "--allow-dirty"])
         .current_dir(&dir)
         .status()

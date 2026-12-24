@@ -23,8 +23,7 @@ use yog_ids::platform::{self, Platform};
 
 use symbols::Symbols;
 use targets::{
-    Builder, cargo_command, install_targets, installed_targets, lib_filename,
-    require_profile_zigbuild, selected_targets,
+    Builder, cargo_command, install_targets, installed_targets, lib_filename, selected_targets,
 };
 
 /// `yog check` — `cargo check` of the mod for the host platform, after the
@@ -34,7 +33,7 @@ pub(crate) fn check() -> Result<(), String> {
     let Prepared {
         root, build_dir, ..
     } = prepare()?;
-    let mut cmd = cargo_command();
+    let mut cmd = cargo_command()?;
     cmd.current_dir(&build_dir)
         .env("CARGO_TARGET_DIR", root.join(yog_ids::project::TARGET))
         .arg("check");
@@ -64,7 +63,7 @@ pub(crate) fn run_benches(args: &[String]) -> Result<(), String> {
             bench::BENCH_DIR
         ));
     }
-    let status = cargo_command()
+    let status = cargo_command()?
         .current_dir(&build_dir)
         .env("CARGO_TARGET_DIR", root.join(yog_ids::project::TARGET))
         .args(["bench", "--benches", "--"])
@@ -89,7 +88,7 @@ pub(crate) fn designer_lib() -> Result<(), String> {
         ..
     } = prepare()?;
     let target_dir = root.join(yog_ids::project::TARGET).join("designer");
-    let mut cmd = cargo_command();
+    let mut cmd = cargo_command()?;
     cmd.current_dir(&build_dir)
         .env("CARGO_TARGET_DIR", &target_dir)
         .args(["build", "--lib", "--color", "never"]);
@@ -129,7 +128,7 @@ pub(crate) fn build(
     platforms: Platforms,
 ) -> Result<(YogToml, PathBuf), String> {
     targets::require_profile_toolchain()?;
-    require_profile_zigbuild()?;
+    let builder = Builder::detect()?;
     let Prepared {
         root,
         meta,
@@ -140,7 +139,7 @@ pub(crate) fn build(
     } = prepare()?;
     // A mod without Rust still has a native: its content's
     // (`script_lib`'s generated root).
-    let bundled = build_natives(&root, &meta, &build_dir, symbols, platforms)?;
+    let bundled = build_natives(&root, &meta, &build_dir, symbols, platforms, &builder)?;
     // Save Cargo.lock as yog.lock
     let new_lock = build_dir.join("Cargo.lock");
     if new_lock.exists() {
@@ -222,8 +221,8 @@ fn build_natives(
     build_dir: &Path,
     symbols: Symbols,
     platforms: Platforms,
+    builder: &Builder,
 ) -> Result<Vec<(String, PathBuf)>, String> {
-    let builder = Builder::detect();
     eprintln!(
         "==> building {} {} with `cargo {}`",
         meta.id,

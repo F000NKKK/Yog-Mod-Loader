@@ -7,7 +7,7 @@ mod flags;
 mod pipeline;
 mod project;
 mod run;
-pub(crate) use pipeline::targets::{RUST_TOOLCHAIN, require_profile_toolchain};
+pub(crate) use pipeline::targets::{RUST_TOOLCHAIN, cargo_command, require_profile_toolchain};
 
 /// Runs the command `args` (the program's own name first) names; an error
 /// ends the program.
