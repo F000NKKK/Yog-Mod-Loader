@@ -1,5 +1,8 @@
 //! Exact, side-by-side toolchain SDKs installed under the Yog home.
-use crate::{Home, components::Installed};
+use crate::{
+    Home,
+    components::{Installed, id},
+};
 use serde::Deserialize;
 use std::{collections::BTreeMap, fmt, path::PathBuf, str::FromStr};
 
@@ -62,16 +65,31 @@ impl SdkSelection {
 impl Home {
     /// Installed, immutable manifest for an exact toolchain SDK release.
     pub fn toolchain_sdk_file(&self, version: &SdkVersion) -> PathBuf {
-        self.root()
-            .join("sdk")
-            .join("toolchain")
-            .join(version.to_string())
+        self.component_dir(id::TOOLCHAIN_SDK, &version.to_string())
             .join("sdk.toml")
     }
 
     /// Does not select a newer SDK or component when an exact receipt is absent.
     pub fn toolchain_sdk(&self, version: &SdkVersion) -> Result<SdkSelection, String> {
         let path = self.toolchain_sdk_file(version);
+        let inventory = self.active_components()?;
+        let expected = version.to_string();
+        let mut receipts = inventory
+            .installed
+            .iter()
+            .filter(|item| item.id == id::TOOLCHAIN_SDK && item.version == expected);
+        let receipt = receipts.next().ok_or_else(|| {
+            format!("SDK {version} unavailable; install/select it in Yog Installer")
+        })?;
+        if receipts.next().is_some()
+            || !receipt.path.is_absolute()
+            || Some(receipt.path.as_path()) != path.parent()
+            || !receipt.path.is_dir()
+        {
+            return Err(format!(
+                "SDK {version}: invalid or ambiguous SDK archive receipt; repair the SDK"
+            ));
+        }
         let source = std::fs::read_to_string(&path).map_err(|e| {
             format!(
                 "SDK {version} unavailable ({}: {e}); install it with Yog Installer",
@@ -91,7 +109,6 @@ impl Home {
         if manifest.components.is_empty() {
             return Err(format!("SDK {version} has no components"));
         }
-        let inventory = self.active_components()?;
         let mut components = BTreeMap::new();
         for (id, expected) in manifest.components {
             // Component versions may be non-SemVer (e.g. JDK build numbers);

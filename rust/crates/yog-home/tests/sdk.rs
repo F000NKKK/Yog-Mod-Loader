@@ -61,6 +61,11 @@ fn parallel_sdks_resolve_exact_receipts_and_never_fall_back() {
         });
         let file = home.toolchain_sdk_file(&version.parse().unwrap());
         fs::create_dir_all(file.parent().unwrap()).unwrap();
+        inventory.put(Installed {
+            id: yog_home::components::id::TOOLCHAIN_SDK.into(),
+            version: version.into(),
+            path: file.parent().unwrap().to_path_buf(),
+        });
         fs::write(file, format!("schema = 1\nversion = '{version}'\nprotocol = 1\n[components]\n'fixture.generator' = '{version}'\n")).unwrap();
     }
     inventory.write(&home.components_file()).unwrap();
@@ -80,7 +85,20 @@ fn parallel_sdks_resolve_exact_receipts_and_never_fall_back() {
             .contains("missing fixture.generator 1.0.0")
     );
     assert!(home.toolchain_sdk(&"2.0.0".parse().unwrap()).is_ok());
+    inventory.remove(yog_home::components::id::TOOLCHAIN_SDK, "2.0.0");
+    inventory.write(&home.components_file()).unwrap();
+    assert!(
+        home.toolchain_sdk(&"2.0.0".parse().unwrap())
+            .unwrap_err()
+            .contains("unavailable")
+    );
     let file = home.toolchain_sdk_file(&"2.0.0".parse().unwrap());
+    inventory.put(Installed {
+        id: yog_home::components::id::TOOLCHAIN_SDK.into(),
+        version: "2.0.0".into(),
+        path: file.parent().unwrap().to_path_buf(),
+    });
+    inventory.write(&home.components_file()).unwrap();
     fs::write(
         file,
         "schema = 1\nversion = '3.0.0'\nprotocol = 1\n[components]\n'fixture.generator' = '2.0.0'",

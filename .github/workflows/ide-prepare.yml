@@ -57,7 +57,7 @@ jobs:
       - name: Validate release compatibility descriptor
         run: |
           python3 -m unittest discover -s installer -p 'test_*.py'
-          python3 installer/release_requirements.py "$RUNNER_TEMP/yog-release.json"
+          python3 installer/release_requirements.py "$RUNNER_TEMP/yog-release.json" --sdk-archive "$RUNNER_TEMP/yog-toolchain-sdk.zip"
       - name: Pinned Rust toolchain
         run: |
           set -euo pipefail

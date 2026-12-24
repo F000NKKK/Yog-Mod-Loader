@@ -10,6 +10,8 @@ pub mod id {
     pub const INSTALLER: &str = "yog.installer";
     /// A Yog Mod Loader source tree: its loaders and versions, built and run with its `build.sh`.
     pub const LOADER_SDK: &str = "yog.sdk.loader";
+    /// A versioned toolchain manifest distributed as a separate SDK archive.
+    pub const TOOLCHAIN_SDK: &str = "yog.sdk.toolchain";
     /// The Rustup compiler family for building Yog mods.
     pub const RUST_TOOLCHAIN: &str = "rust.toolchain";
     /// The Cargo cross-build executable.

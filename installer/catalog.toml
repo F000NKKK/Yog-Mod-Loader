@@ -97,6 +97,37 @@ minimum_version = "0.1.1"
 source = { kind = "crate", name = "yog-script-analyzer", executable = { name = "yog-script-analyzer", version_prefix = "yog-script-analyzer " } }
 
 [[component]]
+id = "yog.script.generator"
+parallel_versions = true
+name = "Yog Script Generator"
+description = "Independently versioned source and binding generator."
+localized = { "ru" = { name = "Генератор Yog Script", description = "Независимо версионируемый генератор исходников и привязок." }, "zh-CN" = { name = "Yog Script 生成器", description = "独立版本化的源代码和绑定生成器。" } }
+group = "build"
+requires = ["rust.toolchain"]
+source = { kind = "crate", name = "yog-script-generator", executable = { name = "yog-script-generator", version_prefix = "yog-script-generator " } }
+
+[[component]]
+id = "yog.script.compiler"
+parallel_versions = true
+name = "Yog Script Compiler"
+description = "Independently versioned compiler service."
+localized = { "ru" = { name = "Компилятор Yog Script", description = "Независимо версионируемая служба компиляции." }, "zh-CN" = { name = "Yog Script 编译器", description = "独立版本化的编译服务。" } }
+group = "build"
+requires = ["rust.toolchain"]
+source = { kind = "crate", name = "yog-script-compiler", executable = { name = "yog-script-compiler", version_prefix = "yog-script-compiler " } }
+
+[[component]]
+id = "yog.sdk.toolchain"
+parallel_versions = true
+version_scoped_requirements = true
+name = "Yog Toolchain SDK"
+description = "An exact, independently selectable set of Yog development tools."
+localized = { "ru" = { name = "SDK инструментов Yog", description = "Точный набор инструментов разработки, устанавливаемый независимо от других версий." }, "zh-CN" = { name = "Yog 工具链 SDK", description = "可独立选择版本的精确开发工具集合。" } }
+group = "sdk"
+requires = ["rust.toolchain", "yog.cli", "yog.script.generator", "yog.script.compiler", "yog.script.analyzer"]
+source = { kind = "github", repo = "F000NKKK/Yog-Mod-Loader", assets = { "linux-x86_64" = "yog-toolchain-sdk.zip", "linux-aarch64" = "yog-toolchain-sdk.zip", "windows-x86_64" = "yog-toolchain-sdk.zip", "macos-x86_64" = "yog-toolchain-sdk.zip", "macos-aarch64" = "yog-toolchain-sdk.zip" } }
+
+[[component]]
 id = "yog.jdk.17"
 parallel_versions = true
 name = "JDK 17"

@@ -203,7 +203,7 @@ jobs:
           ls out
           test -s installer/catalog.toml
           cp installer/catalog.toml out/installer-catalog.toml
-          python3 installer/release_requirements.py out/yog-release.json
-          gh release create "$tag" "${jars[@]}" out/yog-runtime-symbols.zip out/installer-catalog.toml out/yog-release.json \
+          python3 installer/release_requirements.py out/yog-release.json --sdk-archive out/yog-toolchain-sdk.zip
+          gh release create "$tag" "${jars[@]}" out/yog-runtime-symbols.zip out/installer-catalog.toml out/yog-release.json out/yog-toolchain-sdk.zip \
             --verify-tag \
             --title "Yog $version" "${notes[@]}" "${pre[@]}"

@@ -77,6 +77,11 @@ fn explicit_sdk_missing_or_incompatible_fails_before_project_mutation() {
         ("rust.toolchain", env!("CARGO_PKG_RUST_VERSION"), cli),
     ];
     let mut inventory = Components::default();
+    inventory.put(Installed {
+        id: yog_home::components::id::TOOLCHAIN_SDK.into(),
+        version: "1.0.0".into(),
+        path: file.parent().unwrap().to_path_buf(),
+    });
     let mut manifest = String::from("schema = 1\nversion = '1.0.0'\nprotocol = 1\n[components]\n");
     for (id, version, path) in components {
         inventory.put(Installed {
@@ -128,6 +133,11 @@ fn launcher_forwards_original_arguments_and_exit_status_to_selected_cli() {
     .unwrap();
     let mut inventory = Components::default();
     inventory.put(Installed {
+        id: yog_home::components::id::TOOLCHAIN_SDK.into(),
+        version: "2.0.0".into(),
+        path: file.parent().unwrap().to_path_buf(),
+    });
+    inventory.put(Installed {
         id: "yog.cli".into(),
         version: "9.0.0".into(),
         path: delegate.clone(),
@@ -167,6 +177,11 @@ fn actual_selected_cli_installation_runs_project_command() {
     let file = home.toolchain_sdk_file(&"3.0.0".parse().unwrap());
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     let mut inventory = Components::default();
+    inventory.put(Installed {
+        id: yog_home::components::id::TOOLCHAIN_SDK.into(),
+        version: "3.0.0".into(),
+        path: file.parent().unwrap().to_path_buf(),
+    });
     let mut manifest = String::from("schema = 1\nversion = '3.0.0'\nprotocol = 1\n[components]\n");
     for (id, version, path) in [
         ("yog.cli", env!("CARGO_PKG_VERSION"), delegate.clone()),

@@ -48,9 +48,10 @@ illustrative, not a released SDK. The compiler backend selection remains
 independent of the tooling SDK version. The current native standalone
 generation path does not yet package mixed Rust/JVM source sets into a mod.
 
-The installed manifest is `$YOG_HOME/sdk/toolchain/<version>/sdk.toml`.
-Its version must match its containing SDK directory, and the inventory paths
-must exist. Schema 1 uses the following format (illustrative versions):
+The installed manifest is `$YOG_HOME/components/yog.sdk.toolchain/<version>/sdk.toml`.
+The SDK archive is an ordinary parallel-version component, exactly like other
+repository-owned archives. Its exact selected receipt and all dependency
+receipts must exist; a loose TOML file cannot masquerade as an installed SDK. Schema 1 uses the following format (illustrative versions):
 
 ```toml
 schema = 1
