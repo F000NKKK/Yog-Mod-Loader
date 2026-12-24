@@ -1,0 +1,40 @@
+name: Bootstrap new Rust crates
+
+on:
+  push:
+    branches: [master]
+    paths: [.github/bootstrap-crates-request.json]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crates-io-publish
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: crates-io
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify the explicit request and registry state
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s .github/scripts -p test_bootstrap_crates.py
+          python3 .github/scripts/bootstrap_crates.py --check
+      - name: Verify package artifacts without a credential
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          python3 scripts/sync-release-docs.py --check
+          python3 ../.github/scripts/bootstrap_crates.py --dry-run
+      - name: First publication and attach the normal OIDC workflow
+        env:
+          BOOTSTRAP_TOKEN: ${{ secrets.CRATES_IO_BOOTSTRAP_TOKEN }}
+        run: python3 .github/scripts/bootstrap_crates.py --publish
