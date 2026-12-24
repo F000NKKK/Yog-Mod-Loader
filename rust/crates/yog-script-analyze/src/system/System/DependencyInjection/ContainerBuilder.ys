@@ -27,12 +27,12 @@ public sealed class ContainerBuilder {
             async scope => await factory(await dependencies.ActivateAsync(scope)), null));
     }
 
-    /// Attach explicit asynchronous cleanup to an activated scoped service.
+    /// Attach explicit asynchronous cleanup to an activated cached service.
     public void OnDisposeAsync<T>(Func<Shared<T>, Task> callback) {
         let key = typeof(T);
         let registration = _registrations.TryGetValue(key);
         if (registration == null) { panic!("missing service " + key.Name); }
-        if (registration.Lifetime != Lifetime.Scoped) { panic!("async disposal currently requires scoped lifetime"); }
+        if (registration.Lifetime == Lifetime.Transient) { panic!("async disposal requires a cached lifetime"); }
         if (registration.Disposer != null) { panic!("duplicate disposal callback " + key.Name); }
         _registrations[key] = registration.WithDisposer(value => callback((Shared<T>)value));
     }

@@ -6,11 +6,54 @@ import dev.yog.script.YsPanic;
 import dev.yog.script.threading.tasks.Task;
 import dev.yog.script.threading.tasks.Task1;
 import java.util.Objects;
+import java.util.WeakHashMap;
 
 /** Exclusive lifetime transition; factories and callbacks run outside the gate. */
 public final class ScopeLifetime {
     private long active;
-    private Task closing;
+    private volatile Task closing;
+    private final ScopeLifetime parent;
+    // Weak keys do not keep an abandoned, idle scope alive. The pending
+    // activation and disposal continuations retain their own lifetime gate.
+    private WeakHashMap<ScopeLifetime, Boolean> children;
+
+    public ScopeLifetime() {
+        this(null);
+    }
+
+    private ScopeLifetime(ScopeLifetime parent) {
+        this.parent = parent;
+    }
+
+    public synchronized ScopeLifetime Child() {
+        if (closing != null) {
+            throw new YsPanic("container is disposed", "");
+        }
+        ScopeLifetime child = new ScopeLifetime(this);
+        if (children == null) {
+            children = new WeakHashMap<>();
+        }
+        children.put(child, Boolean.TRUE);
+        return child;
+    }
+
+    private synchronized void forget(ScopeLifetime child) {
+        children.remove(child);
+    }
+
+    private boolean drained() {
+        Task terminal = closing;
+        return terminal != null && terminal.IsCompleted();
+    }
+
+    /** Called under the parent's own gate; never acquire a child monitor. */
+    private boolean hasLiveChildren() {
+        if (children == null) {
+            return false;
+        }
+        children.keySet().removeIf(ScopeLifetime::drained);
+        return !children.isEmpty();
+    }
 
     private synchronized void enter() {
         if (closing != null) {
@@ -77,8 +120,19 @@ public final class ScopeLifetime {
                 rejected.tryFail(new YsPanic("scope has active resolutions; retry disposal after completion", ""));
                 return rejected;
             }
+            if (hasLiveChildren()) {
+                Task rejected = new Task();
+                rejected.tryFail(new YsPanic("container has live scopes; dispose scopes before container", ""));
+                return rejected;
+            }
             completion = new Task();
             closing = completion;
+        }
+        // This continuation holds the child gate until its disposal has
+        // actually finished (including a failing asynchronous disposer).
+        // Parent close also sees the terminal state if it races this callback.
+        if (parent != null) {
+            completion.onDoneUncaptured(() -> parent.forget(this));
         }
         try {
             new ScopeDisposal(callbacks.Invoke(), completion).resume();

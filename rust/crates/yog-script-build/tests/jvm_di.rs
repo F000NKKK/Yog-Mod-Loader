@@ -280,9 +280,9 @@ fn sync_activation_also_holds_the_scope_open_and_rejections_do_not_poison_it() {
             try { builder.OnDisposeAsync(service, h -> dev.yog.script.threading.tasks.Task.CompletedTask()); return "duplicate accepted"; }
             catch (dev.yog.script.YsPanic expected) {}
             var invalid = new dev.yog.script.dependencyinjection.ContainerBuilder();
-            invalid.<t.AsyncDependencyInjectionScript.AsyncService>Register(service, dev.yog.script.dependencyinjection.Lifetime.Singleton,
+            invalid.<t.AsyncDependencyInjectionScript.AsyncService>Register(service, dev.yog.script.dependencyinjection.Lifetime.Transient,
                 () -> new dev.yog.script.Shared<>(new t.AsyncDependencyInjectionScript.AsyncService()));
-            try { invalid.OnDisposeAsync(service, h -> dev.yog.script.threading.tasks.Task.CompletedTask()); return "unsupported singleton accepted"; }
+            try { invalid.OnDisposeAsync(service, h -> dev.yog.script.threading.tasks.Task.CompletedTask()); return "unsupported transient accepted"; }
             catch (dev.yog.script.YsPanic expected) {}
             var scope = builder.Build().CreateScope();
             var pool = java.util.concurrent.Executors.newSingleThreadExecutor();

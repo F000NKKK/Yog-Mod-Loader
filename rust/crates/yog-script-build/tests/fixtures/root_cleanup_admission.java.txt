@@ -1,0 +1,28 @@
+((java.util.function.Supplier<String>) () -> {
+    var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+    try {
+        for (int round = 0; round < 128; round++) {
+            var root = new dev.yog.script.dependencyinjection.ContainerBuilder().Build();
+            var barrier = new java.util.concurrent.CyclicBarrier(2);
+            var admitted = executor.submit(() -> {
+                barrier.await();
+                try { return root.CreateScope(); }
+                catch (dev.yog.script.YsPanic rejected) { return null; }
+            });
+            var closed = executor.submit(() -> { barrier.await(); return root.DisposeAsync(); });
+            var scope = admitted.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            var terminal = closed.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            if (scope == null) {
+                if (!terminal.IsCompletedSuccessfully()) return "both admission and close rejected";
+            } else {
+                if (!terminal.IsFaulted()) return "admission raced past root close";
+                scope.Dispose();
+                root.Dispose();
+            }
+            try { root.CreateScope(); return "admitted after close"; }
+            catch (dev.yog.script.YsPanic expected) { }
+        }
+        return "PASS";
+    } catch (Throwable failure) { return failure.toString(); }
+    finally { executor.shutdownNow(); }
+}).get()

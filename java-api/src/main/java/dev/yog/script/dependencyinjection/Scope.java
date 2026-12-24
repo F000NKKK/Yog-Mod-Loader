@@ -26,8 +26,8 @@ public final class Scope implements dev.yog.script.IDisposable, dev.yog.script.I
     public dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot>> _scoped;
     public Scope(dev.yog.script.dependencyinjection.Container root) {
         super();
-        this._lifetime = new dev.yog.script.dependencyinjection.ScopeLifetime();
         _root = root;
+        _lifetime = root.CreateScopeLifetime();
         _scoped = dev.yog.script.Type.made(new dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot>>(root.CreateScopedSlots()), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) }) });
     }
     public <T> dev.yog.script.Shared<T> Resolve(dev.yog.script.Type $typeT) {
@@ -40,7 +40,7 @@ public final class Scope implements dev.yog.script.IDisposable, dev.yog.script.I
         final var entry = _root.Registration(key);
         final var slot = Slot(key, entry.Lifetime());
         if (_root.RequiresAsync(key)) {
-            dev.yog.script.Ys.panic(String.valueOf(("async activation required for " + key.Name())), "Scope.ys:24");
+            dev.yog.script.Ys.panic(String.valueOf(("async activation required for " + key.Name())), "Scope.ys:25");
         }
         return this.<T>ResolveSync($typeT, entry, slot);
     }
@@ -76,7 +76,7 @@ public final class Scope implements dev.yog.script.IDisposable, dev.yog.script.I
             case 4:
             case 5:
             if (java.util.Objects.equals(slot$v3, null)) {
-                dev.yog.script.Ys.panic(String.valueOf(("missing async activation slot " + key$v1.Name())), "Scope.ys:39");
+                dev.yog.script.Ys.panic(String.valueOf(("missing async activation slot " + key$v1.Name())), "Scope.ys:40");
             }
             $t2 = slot$v3.GetAsync(() -> {
     return entry$v2.CreateAsync(Scope.this);
@@ -92,7 +92,7 @@ public final class Scope implements dev.yog.script.IDisposable, dev.yog.script.I
     }
 }
             @Override
-            protected String $shape() { return "96ea6ea30f915b42"; }
+            protected String $shape() { return "b4afe09a2413dce6"; }
         }
         final var $m$t3 = new $Async$t3();
         $m$t3.run();
@@ -103,7 +103,7 @@ public final class Scope implements dev.yog.script.IDisposable, dev.yog.script.I
             return ((dev.yog.script.Shared<T>) entry.Create(this));
         }
         if (java.util.Objects.equals(slot, null)) {
-            dev.yog.script.Ys.panic(String.valueOf(("missing scoped slot " + entry.Service().Name())), "Scope.ys:45");
+            dev.yog.script.Ys.panic(String.valueOf(("missing scoped slot " + entry.Service().Name())), "Scope.ys:46");
         }
         return ((dev.yog.script.Shared<T>) slot.Get(() -> {
     return entry.Create(this);
@@ -114,7 +114,7 @@ public final class Scope implements dev.yog.script.IDisposable, dev.yog.script.I
         dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot> slots = $t4.Value();
         try {
             if (java.util.Objects.equals(slots, null)) {
-                dev.yog.script.Ys.panic(String.valueOf("scope is disposed"), "Scope.ys:51");
+                dev.yog.script.Ys.panic(String.valueOf("scope is disposed"), "Scope.ys:52");
             }
             return (java.util.Objects.equals(lifetime, dev.yog.script.dependencyinjection.Lifetime.Scoped) ? slots.get_Item(key) : (java.util.Objects.equals(lifetime, dev.yog.script.dependencyinjection.Lifetime.Singleton) ? _root.SingletonSlot(key) : null));
         }
@@ -129,23 +129,7 @@ public final class Scope implements dev.yog.script.IDisposable, dev.yog.script.I
         dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot> slots = $t5.Value();
         try {
             if (!java.util.Objects.equals(slots, null)) {
-                final var order = _root.ActivationOrder();
-                 {
-                    var index = ((order).length - 1);
-                    for (; (index >= 0); index -= 1) {
-                        final var key = order[index];
-                        final var slot = slots.TryGetValue(key);
-                        if (!java.util.Objects.equals(slot, null)) {
-                            final var value = slot.Activated();
-                            final var callback = _root.Registration(key).Disposer();
-                            if ((!java.util.Objects.equals(value, null) && !java.util.Objects.equals(callback, null))) {
-                                callbacks.Add(() -> {
-    return callback.Invoke(value);
-});
-                            }
-                        }
-                    }
-                }
+                callbacks = _root.DisposalCallbacks(slots);
             }
             slots = null;
         }

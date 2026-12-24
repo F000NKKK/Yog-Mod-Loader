@@ -1,0 +1,43 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        var consumerType = dev.yog.script.Type.Of(t.AsyncDependencyInjectionScript.AsyncConsumer.class);
+        var scopedType = dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class);
+        var activation = new dev.yog.script.threading.tasks.TaskCompletionSource1<dev.yog.script.Shared<t.AsyncDependencyInjectionScript.AsyncService>>();
+        var release = new dev.yog.script.threading.tasks.TaskCompletionSource();
+        var trace = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var root = t.RootCleanupScript.RootCleanup.Build(activation, release, trace::add);
+        var first = root.CreateScope();
+        var second = root.CreateScope();
+        if (!root.DisposeAsync().IsFaulted()) return "root closed while scopes live";
+        var value = first.<t.AsyncDependencyInjectionScript.AsyncConsumer>ResolveAsync(consumerType);
+        if (value.IsCompleted() || !root.DisposeAsync().IsFaulted() || !first.DisposeAsync().IsFaulted()) return "active singleton not protected";
+        var service = new dev.yog.script.Shared<>(new t.AsyncDependencyInjectionScript.AsyncService());
+        activation.SetResult(service);
+        var retained = value.Result();
+        if (second.<t.AsyncDependencyInjectionScript.AsyncConsumer>ResolveAsync(consumerType).Result() != retained) return "singleton identity";
+        first.Resolve(scopedType);
+        first.DisposeAsync().Wait();
+        if (!trace.equals(java.util.List.of("scoped")) || !root.DisposeAsync().IsFaulted()) return "wrong first disposal " + trace;
+        second.Dispose();
+        var terminal = root.DisposeAsync();
+        if (terminal.IsCompleted() || !trace.equals(java.util.List.of("scoped", "consumer"))) return "wrong root disposal order " + trace;
+        try { root.CreateScope(); return "scope admitted during root close"; }
+        catch (dev.yog.script.YsPanic expected) { }
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            var observations = new java.util.ArrayList<java.util.concurrent.Future<dev.yog.script.threading.tasks.Task>>();
+            for (int i = 0; i < 80; i++) observations.add(executor.submit(root::DisposeAsync));
+            for (var observation : observations)
+                if (observation.get(2, java.util.concurrent.TimeUnit.SECONDS) != terminal) return "root close repeated";
+        } finally { executor.shutdownNow(); }
+        release.SetResult();
+        terminal.Wait();
+        root.Dispose();
+        if (root.DisposeAsync() != terminal || !trace.equals(java.util.List.of("scoped", "consumer", "service"))) return "wrong final order " + trace;
+        if (retained.Value().Service().Value().Number() != 42) return "escaped handle invalid";
+        trace.clear();
+        if (t.RootCleanupScript.RootCleanup.Use(activation, release, trace::add).Result() != 42
+                || !trace.equals(java.util.List.of("consumer", "service"))) return "nested await using " + trace;
+        return "PASS";
+    } catch (Throwable failure) { return failure.toString(); }
+}).get()

@@ -35,9 +35,12 @@ i32 Run() {
     builder.Register<WorkbenchViewModel, Shared<IClock>>(
         Lifetime.Scoped, Dependencies.Of<IClock>(),
         clock => new Shared<WorkbenchViewModel>(new WorkbenchViewModel(clock)));
-    let scope = builder.Build().CreateScope();
-    let model = scope.Resolve<WorkbenchViewModel>();
-    return model.Value.Calculate();
+    using (let root = builder.Build()) {
+        using (let scope = root.CreateScope()) {
+            let model = scope.Resolve<WorkbenchViewModel>();
+            return model.Value.Calculate();
+        }
+    }
 }
 ```
 
@@ -63,25 +66,40 @@ fault releases the reservation and propagates the original failure to existing
 waiters. Later calls may retry. The native Rust `yog-di` contract follows the
 same rules, but the object-based Yog Script library is currently JVM-only.
 
-### Asynchronous scoped teardown (JVM)
+### Asynchronous scoped and singleton teardown (JVM)
 
 Register an explicitly owned cleanup operation with
 `builder.OnDisposeAsync<T>(handle => handle.Value.CloseAsync())` after a
-scoped registration. `await scope.DisposeAsync()` closes admission and
-drains only successfully activated scoped services, in reverse validated
-dependency order. A caller must first quiesce its active resolutions;
+scoped or singleton registration. `await scope.DisposeAsync()` closes
+admission and drains only successfully activated scoped services;
+`await container.DisposeAsync()` drains activated singletons. Both use a
+reverse dependency plan built at container construction, containing
+only registrations with cleanup callbacks. No factory is run during teardown. A caller must first quiesce its active resolutions;
 disposal during activation fails without closing the scope, so a later
 attempt may succeed. This is the JVM counterpart of the Rust exclusive
 borrow requirement. The drain never holds the lifetime/cache lock across
 a user callback or suspension, shares one terminal task with concurrent
 disposal callers, and collects callback failures without skipping later
-services. Disposers must not await their own scope's disposal. `Dispose()` explicitly waits for the same drain; use async where
-blocking is undesirable.
+services. Disposers must not await their own lifetime's disposal.
+`Dispose()` explicitly waits for the same drain; use async where blocking
+is undesirable.
+
+Close child scopes before closing the root. Root disposal fails without
+closing admission while a live child is open or draining. A concurrent
+scope creation either acquires a lifetime before closure (so root closure
+must be retried) or is rejected; it cannot cross an accepted root close.
+An already-terminal child disposal releases its root admission even when a
+cleanup callback failed. The root keeps weak references to live child
+gates, so an unreachable idle scope is not retained solely by the root.
+Pending activation and disposal continuations retain their own gate until
+completion. This is not implicit disposal by garbage collection: explicitly
+close scopes for deterministic cleanup, using nested `await using` where
+appropriate.
 
 A returned `Shared<T>` remains an owner even after the scoped cache is
 released. Explicit cleanup is logical resource teardown, not a forced
-destructor. Transient services remain caller-owned; registering cleanup on
-singleton services is rejected until root lifetime disposal is implemented.
+destructor. Transient services remain caller-owned; registering cleanup
+on a transient is rejected.
 
 This authored library currently requires the JVM compiler. The interpreter used
 by `yog test` cannot evaluate `typeof(T)` yet; it is not claimed to support DI.
@@ -102,6 +120,7 @@ changed: logical teardown is opt-in and explicitly awaited. The integration
 test runs this path on `yog-script-runtime` without coupling the published DI
 crate to a particular executor.
 
-The authored Yog Script JVM container now implements scoped asynchronous
-teardown. Root/singleton disposal and full native Yog Script object lowering
-remain distinct work; cross-backend disposal parity is not complete.
+The authored JVM container uses the same explicit scoped and singleton
+teardown contract, with live-scope admission rather than a Rust exclusive
+borrow. Full native Yog Script object lowering remains separate work; this
+does not imply cross-backend object ABI parity.

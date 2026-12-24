@@ -1,0 +1,43 @@
+using System.DependencyInjection;
+using System.Threading.Tasks;
+
+public readonly sealed class RootCleanup {
+    public static Container Build(TaskCompletionSource<Shared<AsyncService>> activation,
+            TaskCompletionSource release, Action<string> trace) {
+        let mut builder = new ContainerBuilder();
+        builder.RegisterAsync<AsyncService>(Lifetime.Singleton, () => activation.Task);
+        builder.Register<AsyncConsumer, Shared<AsyncService>>(Lifetime.Singleton, Dependencies.Of<AsyncService>(),
+            service => new Shared<AsyncConsumer>(new AsyncConsumer(service)));
+        builder.Register<i32>(Lifetime.Singleton, () => new Shared<i32>(42));
+        builder.Register<bool>(Lifetime.Scoped, () => new Shared<bool>(true));
+        builder.OnDisposeAsync<AsyncConsumer>(consumer => {
+            trace("consumer");
+            return release.Task;
+        });
+        builder.OnDisposeAsync<AsyncService>(service => {
+            trace("service");
+            return Task.CompletedTask;
+        });
+        builder.OnDisposeAsync<i32>(unused => {
+            trace("unused");
+            return Task.CompletedTask;
+        });
+        builder.OnDisposeAsync<bool>(scoped => {
+            trace("scoped");
+            return Task.CompletedTask;
+        });
+        return builder.Build();
+    }
+
+    public static async Task<i32> Use(TaskCompletionSource<Shared<AsyncService>> activation,
+            TaskCompletionSource release, Action<string> trace) {
+        let mut result = 0;
+        await using (let root = Build(activation, release, trace)) {
+            await using (let scope = root.CreateScope()) {
+                let consumer = await scope.ResolveAsync<AsyncConsumer>();
+                result = consumer.Value.Service.Value.Number;
+            }
+        }
+        return result;
+    }
+}

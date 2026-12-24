@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 [Threads(ThreadSafety.Guarded)]
 internal readonly sealed class ScopeLifetime {
     public ScopeLifetime() {}
+    internal readonly ScopeLifetime Child();
     internal readonly T Run<T>(Func<T> activate);
     internal readonly Task<T> RunAsync<T>(Func<Task<T>> activate);
     internal readonly Task CloseAsync(Func<List<Func<Task>>> callbacks);

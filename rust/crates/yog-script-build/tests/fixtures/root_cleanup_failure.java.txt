@@ -1,0 +1,47 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        var serviceType = dev.yog.script.Type.Of(t.AsyncDependencyInjectionScript.AsyncService.class);
+        var scopedType = dev.yog.script.Type.Of(dev.yog.script.host.Int32.class);
+        var builder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+        var singleton = dev.yog.script.dependencyinjection.Lifetime.Singleton;
+        var scoped = dev.yog.script.dependencyinjection.Lifetime.Scoped;
+        var transientLifetime = dev.yog.script.dependencyinjection.Lifetime.Transient;
+        var transientType = dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class);
+        builder.<t.AsyncDependencyInjectionScript.AsyncService>Register(serviceType, singleton,
+            () -> new dev.yog.script.Shared<>(new t.AsyncDependencyInjectionScript.AsyncService()));
+        builder.<Integer>Register(scopedType, scoped, () -> new dev.yog.script.Shared<>(1));
+        builder.<Boolean>Register(transientType, transientLifetime, () -> new dev.yog.script.Shared<>(true));
+        try { builder.OnDisposeAsync(transientType, handle -> dev.yog.script.threading.tasks.Task.CompletedTask()); return "transient cleanup accepted"; }
+        catch (dev.yog.script.YsPanic expected) { }
+        var childGate = new dev.yog.script.threading.tasks.Task();
+        var rootGate = new dev.yog.script.threading.tasks.Task();
+        var rootCalls = new java.util.concurrent.atomic.AtomicInteger();
+        builder.OnDisposeAsync(scopedType, handle -> childGate);
+        builder.OnDisposeAsync(serviceType, handle -> { rootCalls.incrementAndGet(); return rootGate; });
+        var root = builder.Build();
+        var scope = root.CreateScope();
+        scope.Resolve(serviceType);
+        scope.Resolve(scopedType);
+        var child = scope.DisposeAsync();
+        if (child.IsCompleted() || !root.DisposeAsync().IsFaulted() || rootCalls.get() != 0) return "root crossed pending scope cleanup";
+        childGate.fail(new dev.yog.script.YsPanic("child failure", ""));
+        if (!child.IsFaulted()) return "child failure lost";
+        var terminal = root.DisposeAsync();
+        if (terminal.IsCompleted() || rootCalls.get() != 1) return "failed child held root";
+        rootGate.fail(new dev.yog.script.YsPanic("root failure", ""));
+        if (!terminal.IsFaulted() || terminal.failureOf().getSuppressed().length != 1 || root.DisposeAsync() != terminal) return "root failure lost";
+        if (rootCalls.get() != 1) return "root callback repeated";
+        var selfBuilder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+        selfBuilder.<t.AsyncDependencyInjectionScript.AsyncService>Register(serviceType, singleton,
+            () -> new dev.yog.script.Shared<>(new t.AsyncDependencyInjectionScript.AsyncService()));
+        var self = new java.util.concurrent.atomic.AtomicReference<dev.yog.script.dependencyinjection.Container>();
+        selfBuilder.OnDisposeAsync(serviceType, handle -> self.get().DisposeAsync());
+        self.set(selfBuilder.Build());
+        var selfScope = self.get().CreateScope();
+        selfScope.Resolve(serviceType);
+        selfScope.Dispose();
+        var failed = self.get().DisposeAsync();
+        if (!failed.IsFaulted() || failed.failureOf().getSuppressed().length != 1) return "self-close deadlock";
+        return "PASS";
+    } catch (Throwable failure) { return failure.toString(); }
+}).get()

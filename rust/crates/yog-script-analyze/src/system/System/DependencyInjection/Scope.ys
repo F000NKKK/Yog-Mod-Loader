@@ -7,11 +7,12 @@ using System.Threading.Tasks;
 /// A scope's cache of activations. Returned Shared handles remain explicit owners.
 public readonly sealed class Scope : IDisposable, IAsyncDisposable {
     private readonly Container _root;
-    private readonly ScopeLifetime _lifetime = new ScopeLifetime();
+    private readonly ScopeLifetime _lifetime;
     private readonly Lock<Dictionary<Type, ActivationSlot>?> _scoped;
 
     internal Scope(Container root) {
         _root = root;
+        _lifetime = root.CreateScopeLifetime();
         _scoped = new Lock<Dictionary<Type, ActivationSlot>?>(root.CreateScopedSlots());
     }
 
@@ -56,21 +57,7 @@ public readonly sealed class Scope : IDisposable, IAsyncDisposable {
     private readonly List<Func<Task>> DisposalCallbacks() {
         let mut callbacks = new List<Func<Task>>();
         lock (_scoped, ref let slots) {
-            if (slots != null) {
-                let order = _root.ActivationOrder;
-                for (let mut index = order.Length - 1; index >= 0; index -= 1) {
-                    let key = order[index];
-                    let slot = slots.TryGetValue(key);
-                    if (slot != null) {
-                        let value = slot.Activated;
-                        let callback = _root.Registration(key).Disposer;
-                        if (value != null && callback != null) {
-                            callbacks.Add(() => callback(move value));
-                        }
-                    }
-                }
-
-            }
+            if (slots != null) { callbacks = _root.DisposalCallbacks(in slots); }
             slots = null;
         }
         return move callbacks;

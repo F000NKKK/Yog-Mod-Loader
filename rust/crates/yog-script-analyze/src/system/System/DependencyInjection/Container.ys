@@ -2,32 +2,40 @@ namespace System.DependencyInjection;
 
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 
 /// A validated registration graph with singleton ownership.
-public readonly sealed class Container {
+public readonly sealed class Container : IDisposable, IAsyncDisposable {
+    private readonly ScopeLifetime _lifetime = new ScopeLifetime();
     private readonly Lock<Dictionary<Type, Registration>> _registrations;
     private readonly Lock<Dictionary<Type, bool>> _asyncRequired;
-    private readonly Lock<Dictionary<Type, ActivationSlot>> _singletons;
-    private readonly Type[] _order;
+    private readonly Lock<Dictionary<Type, ActivationSlot>?> _singletons;
+    private readonly Registration[] _disposalOrder;
 
     internal Container(Dictionary<Type, Registration> registrations) {
         let plan = GraphValidation.Validate(registrations);
         let asyncRequirements = plan.AsyncRequirements;
-        _order = plan.Order;
+        let order = plan.Order;
+        let mut disposalOrder = new List<Registration>();
+        for (let mut index = order.Length - 1; index >= 0; index -= 1) {
+            let entry = registrations[order[index]];
+            if (entry.Disposer != null) { disposalOrder.Add(entry); }
+        }
+        _disposalOrder = disposalOrder.ToArray();
         let mut singletons = new Dictionary<Type, ActivationSlot>();
         foreach (let entry in registrations) {
             if (entry.Value.Lifetime == Lifetime.Singleton) {
                 singletons.Add(entry.Key, new ActivationSlot(asyncRequirements[entry.Key]));
             }
         }
-        _singletons = new Lock<Dictionary<Type, ActivationSlot>>(move singletons);
+        _singletons = new Lock<Dictionary<Type, ActivationSlot>?>(move singletons);
         _asyncRequired = new Lock<Dictionary<Type, bool>>(move asyncRequirements);
         _registrations = new Lock<Dictionary<Type, Registration>>(move registrations);
     }
 
     public readonly Scope CreateScope() => new Scope(this);
 
-    internal Type[] ActivationOrder => _order;
+    internal readonly ScopeLifetime CreateScopeLifetime() => _lifetime.Child();
 
     internal readonly Registration Registration(Type key) {
         lock (_registrations, ref let entries) {
@@ -45,6 +53,7 @@ public readonly sealed class Container {
 
     internal readonly ActivationSlot SingletonSlot(Type key) {
         lock (_singletons, ref let slots) {
+            if (slots == null) { panic!("container is disposed"); }
             return slots[key];
         }
     }
@@ -60,4 +69,35 @@ public readonly sealed class Container {
         }
         return scoped;
     }
+
+    /// The graph order is shared by every cache, not recomputed per scope.
+    internal readonly List<Func<Task>> DisposalCallbacks(in Dictionary<Type, ActivationSlot> slots) {
+        let mut callbacks = new List<Func<Task>>();
+        foreach (let entry in _disposalOrder) {
+            let slot = slots.TryGetValue(entry.Service);
+            if (slot != null) {
+                let value = slot.Activated;
+                let callback = entry.Disposer;
+                if (value != null && callback != null) {
+                    callbacks.Add(() => callback(move value));
+                }
+            }
+        }
+        return move callbacks;
+    }
+
+    private readonly List<Func<Task>> SingletonDisposalCallbacks() {
+        let mut callbacks = new List<Func<Task>>();
+        lock (_singletons, ref let slots) {
+            if (slots != null) { callbacks = DisposalCallbacks(in slots); }
+            slots = null;
+        }
+        return move callbacks;
+    }
+
+    /// Requires every live child scope to have completed disposal.
+    /// Activated singleton callbacks run once in reverse graph order.
+    public readonly Task DisposeAsync() => _lifetime.CloseAsync(() => SingletonDisposalCallbacks());
+
+    public void Dispose() { DisposeAsync().Wait(); }
 }

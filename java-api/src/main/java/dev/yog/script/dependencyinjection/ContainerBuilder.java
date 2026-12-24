@@ -127,8 +127,8 @@ public final class ContainerBuilder {
         if (java.util.Objects.equals(registration, null)) {
             dev.yog.script.Ys.panic(String.valueOf(("missing service " + key.Name())), "ContainerBuilder.ys:34");
         }
-        if (!java.util.Objects.equals(registration.Lifetime(), dev.yog.script.dependencyinjection.Lifetime.Scoped)) {
-            dev.yog.script.Ys.panic(String.valueOf("async disposal currently requires scoped lifetime"), "ContainerBuilder.ys:35");
+        if (java.util.Objects.equals(registration.Lifetime(), dev.yog.script.dependencyinjection.Lifetime.Transient)) {
+            dev.yog.script.Ys.panic(String.valueOf("async disposal requires a cached lifetime"), "ContainerBuilder.ys:35");
         }
         if (!java.util.Objects.equals(registration.Disposer(), null)) {
             dev.yog.script.Ys.panic(String.valueOf(("duplicate disposal callback " + key.Name())), "ContainerBuilder.ys:36");
