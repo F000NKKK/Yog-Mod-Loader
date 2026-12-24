@@ -71,11 +71,11 @@ fn actual_geometry_can_be_compiled_and_linked() {
 }
 
 #[test]
-fn borrowed_native_arrays_cannot_escape_or_mutate_and_other_borrows_are_rejected() {
+fn borrowed_native_arrays_cannot_escape_or_rebind_and_readonly_borrows_cannot_mutate() {
     for source in [
         "public sealed class A { public i32 Bad(in i32[] values) { values[0] = 4; return values[0]; } }",
         "public sealed class A { public readonly i32[] Expose(in i32[] values) => values; }",
-        "public sealed class A { public void Bad(ref i32[] values) { values[0] = 4; } }",
+        "public sealed class A { public void Bad(ref i32[] values) { values = new i32[2]; } }",
         "public sealed class A { private i32[] values = new i32[0]; public void Bad(in i32[] input) { this.values = input; } }",
         "public sealed class A { public readonly i32 Bad(in i32 value) => value; }",
     ] {

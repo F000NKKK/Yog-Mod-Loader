@@ -256,9 +256,26 @@ impl<'a> ClassSource<'a> {
             .transpose()?
             .unwrap_or_else(|| "()".into());
         let body = method.body.as_ref().ok_or("native method needs a body")?;
+        let mut method_scope = self.scope.clone();
+        method_scope.instance_receiver = !declaration.has(Modifier::Static);
+        method_scope.readonly_receiver = declaration.has(Modifier::Readonly);
+        method_scope.borrowed_parameters.extend(
+            method
+                .params
+                .iter()
+                .filter(|param| matches!(param.pass, Some(Pass::In | Pass::Ref)))
+                .map(|param| param.name.text.as_str()),
+        );
+        method_scope.mutable_borrowed_parameters.extend(
+            method
+                .params
+                .iter()
+                .filter(|param| param.pass == Some(Pass::Ref))
+                .map(|param| param.name.text.as_str()),
+        );
         let mut params = method_parameters(
             &method.params,
-            &self.scope,
+            &method_scope,
             declaration.has(Modifier::Private) && !declaration.has(Modifier::Static),
         )?;
         if !declaration.has(Modifier::Static) {
@@ -271,16 +288,6 @@ impl<'a> ClassSource<'a> {
                 },
             );
         }
-        let mut method_scope = self.scope.clone();
-        method_scope.instance_receiver = !declaration.has(Modifier::Static);
-        method_scope.readonly_receiver = declaration.has(Modifier::Readonly);
-        method_scope.borrowed_parameters.extend(
-            method
-                .params
-                .iter()
-                .filter(|param| param.pass == Some(Pass::In))
-                .map(|param| param.name.text.as_str()),
-        );
         let mut emitter = emit::Body::new(&self.checked.types, &method_scope, &result);
         match body {
             MethodBody::Block(block) => emitter.block(block)?,
@@ -437,6 +444,37 @@ fn method_parameter(
     scope: &emit::Scope<'_>,
     consuming_classes: bool,
 ) -> Result<String> {
+    if param.pass == Some(Pass::Ref) {
+        if !scope
+            .mutable_borrowed_parameters
+            .contains(param.name.text.as_str())
+            || param.extension
+            || param.params
+            || param.lifetime.is_some()
+            || param.default.is_some()
+            || !matches!(
+                &param.ty.kind,
+                yog_script_analyze::ast::TypeKind::Array { rank: 1, .. }
+            )
+        {
+            return Err(
+                "native ref parameters require a fixed-length flat array in a checked method"
+                    .into(),
+            );
+        }
+        let array = scope.decl_type(&param.ty)?;
+        let element = array
+            .strip_prefix("Vec<")
+            .and_then(|v| v.strip_suffix('>'))
+            .ok_or("native ref parameters require a flat array")?;
+        if !matches!(element, "u8" | "i32" | "i64" | "f64" | "bool") {
+            return Err("native ref arrays require scalar elements".into());
+        }
+        return Ok(format!(
+            "{}: &mut [{element}]",
+            emit::ident("v", &param.name.text)?
+        ));
+    }
     if param.pass != Some(Pass::In) {
         if let Some(class) = scope.sealed_class_decl(&param.ty) {
             if !consuming_classes

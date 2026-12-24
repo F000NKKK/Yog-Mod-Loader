@@ -1,0 +1,47 @@
+public sealed class ByteBuffer {
+    private i32 _effects = 0;
+    public readonly i32 Effects => _effects;
+    private i32 Index(i32 index) { _effects = _effects * 10 + 1; return index; }
+    private i32 Value(i32 value) { _effects = _effects * 10 + 2; return value; }
+
+    public void EffectfulSet(ref i32[] pixels, i32 index, i32 value) {
+        pixels[Index(index)] = Value(value);
+    }
+
+    public void EffectfulAdd(ref i32[] pixels, i32 index, i32 value) {
+        pixels[Index(index)] += Value(value);
+    }
+
+    public readonly void Paint(ref u8[] pixels, i32 offset, in u8[] color) {
+        pixels[offset] = color[0];
+        pixels[offset + 1] = color[1];
+        pixels[offset + 2] = color[2];
+        pixels[offset + 3] = color[3];
+    }
+
+    public readonly void PaintPair(ref u8[] pixels, i32 offset, in u8[] color) {
+        Paint(ref pixels, offset, in color);
+        Paint(ref pixels, offset + 4, in color);
+    }
+
+    public static u8 Read(in u8[] pixels, i32 index) => pixels[index];
+    public static u8 Maximum() => 255u8;
+
+    public readonly u8[] Build(in u8[] color) {
+        let mut pixels = new u8[8];
+        PaintPair(ref pixels, 0, in color);
+        return pixels;
+    }
+
+    public static u8[] Make(u8 value) {
+        let pixels = new u8[4];
+        pixels[1] = value;
+        return pixels;
+    }
+
+    public static void Increment(ref i32[] values) {
+        for (let mut index = 0; index < values.Length; index += 1) {
+            values[index] += 1;
+        }
+    }
+}

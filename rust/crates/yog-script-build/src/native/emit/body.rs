@@ -1,5 +1,5 @@
 //! Lower checked statements while preserving owned array moves and borrowed places.
-use super::{Result, Scope, binary, expression, ident, numeric_type, ty};
+use super::{Result, Scope, binary, expression, ident, local_scalar, numeric_type, ty};
 use yog_script_analyze::{
     Type, Types,
     ast::{Binding, Block, Expr, ExprKind, Stmt},
@@ -76,6 +76,7 @@ impl<'a> Body<'a> {
         // A borrowed contiguous sequence cannot escape or be mutated;
         // primitive elements are copied, not boxed or enumerator-owned.
         if !self.scope.borrowed_parameter(iter, self.types)
+            || self.scope.mutable_borrowed_parameter(iter, self.types)
             || self.types.conversion(iter).is_some()
             || self.types.recast(iter).is_some()
             || self.types.operator(iter).is_some()
@@ -106,6 +107,40 @@ impl<'a> Body<'a> {
         self.loops.push(false);
         self.enclosed(body)?;
         self.loops.pop();
+        Ok(())
+    }
+
+    /// The borrowed receiver cannot be rebound. Evaluate the index once
+    /// before the RHS, and for compound assignment read its old value once.
+    fn ref_index_assignment(
+        &mut self,
+        receiver: &Expr,
+        indexes: &[Expr],
+        op: Option<&yog_script_analyze::ast::BinOp>,
+        value: &Expr,
+        element: &Type,
+    ) -> Result<()> {
+        let [index] = indexes else {
+            return Err("native ref array requires one index".into());
+        };
+        if ty(self.types, index)? != &Type::I32 {
+            return Err("native ref array index must be i32".into());
+        }
+        let receiver = self.emit(receiver)?;
+        let index = self.emit(index)?;
+        let rhs = self.emit(value)?;
+        self.code
+            .push_str(&format!("{{ let index = ({index}) as usize; "));
+        if let Some(op) = op {
+            self.code
+                .push_str(&format!("let prior = {receiver}[index]; let rhs = {rhs}; "));
+            let result = binary(*op, element, "prior", "rhs")?;
+            self.code
+                .push_str(&format!("{receiver}[index] = {result}; }}\n"));
+        } else {
+            self.code
+                .push_str(&format!("let rhs = {rhs}; {receiver}[index] = rhs; }}\n"));
+        }
         Ok(())
     }
 
@@ -186,8 +221,11 @@ impl<'a> Body<'a> {
                 if self.scope.readonly_receiver && self.scope.instance_place(place, self.types) {
                     return Err("native readonly receiver cannot be mutated".into());
                 }
-                if self.scope.borrowed_place(place, self.types) {
-                    return Err("native in arrays cannot be mutated".into());
+                if self.scope.borrowed_write_forbidden(place, self.types) {
+                    return Err(
+                        "native borrowed arrays cannot be replaced or readonly elements mutated"
+                            .into(),
+                    );
                 }
                 if let ExprKind::Index { expr, .. } = &place.kind
                     && matches!(
@@ -247,7 +285,16 @@ impl<'a> Body<'a> {
                     ));
                     return Ok(());
                 }
-                numeric_type(t)?;
+                local_scalar(t)?;
+                if let ExprKind::Index {
+                    expr,
+                    args,
+                    safe: false,
+                } = &place.kind
+                    && self.scope.mutable_borrowed_parameter(expr, self.types)
+                {
+                    return self.ref_index_assignment(expr, args, op.as_ref(), value, t);
+                }
                 let dest = self.emit(place)?;
                 let value = self.emit(value)?;
                 let rhs = if let Some(op) = op {

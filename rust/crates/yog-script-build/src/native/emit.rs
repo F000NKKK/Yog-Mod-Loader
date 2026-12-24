@@ -21,8 +21,27 @@ pub(super) fn ident(prefix: &str, name: &str) -> Result<String> {
     Ok(format!("{prefix}_{name}"))
 }
 
+/// Local native byte storage is independent of the existing provider wire ABI.
+fn byte_type(ty: &ast::Type) -> bool {
+    matches!(&ty.kind, TypeKind::Path { path, args } if path.len() == 1 && path[0].text == "u8" && args.is_empty())
+}
+
 pub(super) fn decl_type(ty: &ast::Type) -> Result<String> {
+    if byte_type(ty) {
+        return Ok("u8".into());
+    }
+    if matches!(&ty.kind, TypeKind::Array { item, rank: 1 } if byte_type(item)) {
+        return Ok("Vec<u8>".into());
+    }
     Ok(super::WireType::parse(ty)?.to_string())
+}
+
+pub(super) fn local_scalar(ty: &Type) -> Result<&'static str> {
+    if *ty == Type::U8 {
+        Ok("u8")
+    } else {
+        numeric_type(ty)
+    }
 }
 
 fn ty<'a>(types: &'a Types, expr: &Expr) -> Result<&'a Type> {
@@ -33,8 +52,8 @@ fn ty<'a>(types: &'a Types, expr: &Expr) -> Result<&'a Type> {
 
 pub(super) fn checked_type(ty: &Type) -> Result<String> {
     match ty {
-        Type::Array(item, 1) => Ok(format!("Vec<{}>", numeric_type(item)?)),
-        _ => Ok(numeric_type(ty)?.into()),
+        Type::Array(item, 1) => Ok(format!("Vec<{}>", local_scalar(item)?)),
+        _ => Ok(local_scalar(ty)?.into()),
     }
 }
 
@@ -52,6 +71,7 @@ pub(super) struct Scope<'a> {
     pub instance_methods: BTreeSet<&'a str>,
     pub properties: BTreeSet<&'a str>,
     pub borrowed_parameters: BTreeSet<&'a str>,
+    pub mutable_borrowed_parameters: BTreeSet<&'a str>,
     pub public_constants: Option<&'a PublicConstants<'a>>,
     pub classes: Option<&'a PublicClassMembers<'a>>,
     pub record_parameters: Option<BTreeSet<&'a str>>,
@@ -62,6 +82,11 @@ impl Scope<'_> {
     pub(super) fn decl_type(&self, ty: &ast::Type) -> Result<String> {
         if let Some((_, item)) = self.collections.written(ty) {
             let item = decl_type(item)?;
+            if item == "u8" {
+                return Err(
+                    "native byte collection views are not supported yet; use a flat array".into(),
+                );
+            }
             return Ok(format!("Vec<{item}>"));
         }
         match &ty.kind {
@@ -136,6 +161,26 @@ impl Scope<'_> {
             || matches!(&expr.kind, ExprKind::Index { expr, .. } if self.borrowed_place(expr, types))
     }
 
+    pub(super) fn mutable_borrowed_parameter(&self, expr: &Expr, types: &Types) -> bool {
+        matches!(&expr.kind, ExprKind::Ident(name) if self.mutable_borrowed_parameters.contains(name.as_str()) && types.is_local(expr))
+    }
+
+    /// A fixed-length ref slice permits only element writes, not replacement,
+    /// escape or mutation of a readonly borrow.
+    fn borrowed_write_forbidden(&self, place: &Expr, types: &Types) -> bool {
+        if let ExprKind::Index {
+            expr,
+            args,
+            safe: false,
+        } = &place.kind
+            && args.len() == 1
+            && self.mutable_borrowed_parameter(expr, types)
+        {
+            return false;
+        }
+        self.borrowed_place(place, types)
+    }
+
     /// Resolve exactly the same declared field for explicit and implicit
     /// receiver syntax. A checked local/parameter always shadows the field.
     pub(super) fn instance_field<'e>(&self, e: &'e Expr, types: &Types) -> Option<&'e str> {
@@ -187,6 +232,15 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             Ok(format!("{n}i32"))
         }
         ExprKind::Int(n) if ty(types, e)? == &Type::I64 => Ok(format!("{n}i64")),
+        ExprKind::Int(n) if ty(types, e)? == &Type::U8 && u8::try_from(*n).is_ok() => {
+            Ok(format!("{n}u8"))
+        }
+        ExprKind::Unit { value, unit } if unit == "u8" && ty(types, e)? == &Type::U8 => {
+            let byte = value
+                .parse::<u8>()
+                .map_err(|_| "native byte literal requires an exact decimal u8")?;
+            Ok(format!("{byte}u8"))
+        }
         ExprKind::Float(n) if ty(types, e)? == &Type::F64 && n.is_finite() => {
             Ok(format!("{n:?}f64"))
         }
@@ -359,11 +413,15 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                     "native value-record arrays cannot yet contain uninitialized elements".into(),
                 );
             }
-            let zero = match super::Scalar::parse(elem)? {
-                super::Scalar::I32 => "0i32",
-                super::Scalar::I64 => "0i64",
-                super::Scalar::F64 => "0.0f64",
-                super::Scalar::Bool => "false",
+            let zero = if kind == "u8" {
+                "0u8"
+            } else {
+                match super::Scalar::parse(elem)? {
+                    super::Scalar::I32 => "0i32",
+                    super::Scalar::I64 => "0i64",
+                    super::Scalar::F64 => "0.0f64",
+                    super::Scalar::Bool => "false",
+                }
             };
             Ok(format!(
                 "vec![{zero}; usize::try_from({}).expect(\"negative Yog array length\")]",
@@ -421,6 +479,46 @@ fn nullable_binary(
     None
 }
 
+/// A ref argument is a unique array place. Do not retain, copy or rebind the
+/// caller's allocation; other arguments must not touch the same local.
+fn ref_argument(
+    index: usize,
+    args: &[ast::Arg],
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    let value = &args[index].value;
+    let ExprKind::Ident(name) = &value.kind else {
+        return Err("native ref arguments require an owned or mutably borrowed array local".into());
+    };
+    if !types.is_local(value)
+        || !matches!(ty(types, value)?, Type::Array(item, 1) if local_scalar(item).is_ok())
+        || types.conversion(value).is_some()
+        || types.recast(value).is_some()
+        || args
+            .iter()
+            .enumerate()
+            .any(|(other, arg)| other != index && mentions_local(&arg.value, name, types))
+    {
+        return Err("native ref array argument must be exact and exclusive".into());
+    }
+    let place = expression(value, types, scope)?;
+    if scope.mutable_borrowed_parameter(value, types) {
+        Ok(format!("&mut *{place}"))
+    } else if scope.borrowed_parameter(value, types) {
+        Err("native readonly array cannot be passed by ref".into())
+    } else {
+        Ok(format!("&mut {place}"))
+    }
+}
+
+fn mentions_local(expr: &Expr, name: &str, types: &Types) -> bool {
+    let mut found =
+        matches!(&expr.kind, ExprKind::Ident(other) if other == name && types.is_local(expr));
+    expr.each_child(|child| found |= mentions_local(child, name, types));
+    found
+}
+
 /// Only resolved exact calls, including public static members of selected native classes.
 fn call(
     expression_node: &Expr,
@@ -447,10 +545,9 @@ fn call(
         ExprKind::Ident(name) if !types.is_local(callee) => (None, name.as_str()),
         _ => return Err("unsupported native call receiver".into()),
     };
-    if args
-        .iter()
-        .any(|arg| arg.name.is_some() || !matches!(arg.pass, None | Some(Pass::In | Pass::Move)))
-    {
+    if args.iter().any(|arg| {
+        arg.name.is_some() || !matches!(arg.pass, None | Some(Pass::In | Pass::Ref | Pass::Move))
+    }) {
         return Err("unsupported native call arguments".into());
     }
     let resolved = types.method(expression_node);
@@ -458,6 +555,9 @@ fn call(
         .iter()
         .enumerate()
         .map(|(index, arg)| {
+            if arg.pass == Some(Pass::Ref) {
+                return ref_argument(index, args, types, scope);
+            }
             if let Some(wanted) = resolved.and_then(|m| m.taken.get(index))
                 && let Some(view) = collections::borrowed_view(arg, wanted, types, scope)
             {
@@ -609,7 +709,7 @@ fn call(
 }
 
 pub(super) fn binary(op: BinOp, ty: &Type, l: &str, r: &str) -> Result<String> {
-    numeric_type(ty)?;
+    local_scalar(ty)?;
     let plain = match op {
         BinOp::Eq => "==",
         BinOp::NotEq => "!=",

@@ -136,6 +136,27 @@ Exceptions aren't Yog Script's way: what fails gives a `Result` or `T?`
 go on panics (`list[99]` out of range, `Dequeue` on an empty queue) — a
 panic named as C#'s exception would be (`ArgumentOutOfRange`).
 
+### Fixed-length native mutable arrays
+
+A checked class method may take `ref T[]` when `T` is a supported scalar
+(`u8`, `i32`, `i64`, `f64`, `bool`). It is lowered to Rust
+`&mut [T]`, with element writes directly targeting the caller's allocation.
+A `ref` slice may be forwarded from an owned local or exclusive parameter
+to another checked native method, but cannot be rebound, moved into a field,
+returned, or aliased with another argument. Readonly `in` borrows remain
+immutable. For a mutable slice, the index is evaluated exactly once before
+the right-hand side, including compound assignments. The native backend
+rejects mutable-iterator and constructor/ref cases rather than silently
+changing ownership semantics.
+
+Native `u8` values and flat arrays support exact byte reads, writes, literals,
+allocation and comparisons as local code. The provider wire ABI and wider
+numeric conversions, byte arithmetic and arbitrary collection views are
+unchanged. JVM byte arrays use their established representation; the
+cross-backend fixture exercises all 256 byte values, forwarding, index/RHS
+order and allocation identity. This enables direct RGBA buffer borrowing
+without intermediate packed words or an array conversion.
+
 ### Native scalar dictionaries
 
 A fresh local or private owned `Dictionary<TKey, TValue>` can use unboxed
