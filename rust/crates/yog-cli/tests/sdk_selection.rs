@@ -101,3 +101,109 @@ fn explicit_sdk_missing_or_incompatible_fails_before_project_mutation() {
         assert!(!fixture.0.join("obj").exists());
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn launcher_forwards_original_arguments_and_exit_status_to_selected_cli() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.0.join("yog.toml"),
+        "[mod]\nid = 'fixture'\n[sdk]\nversion = '2.0.0'\n",
+    )
+    .unwrap();
+    let delegate = fixture.0.join("selected-yog");
+    // A test executable implements just the launcher boundary. Its protocol
+    // and Rust ABI deliberately differ: the selected CLI, not the launcher,
+    // determines whether this SDK generation is compatible.
+    fs::write(&delegate, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'yog 9.0.0'; exit 0; fi\nprintf '<%s>\\n' \"$@\"\nexit 23\n").unwrap();
+    fs::set_permissions(&delegate, fs::Permissions::from_mode(0o700)).unwrap();
+    let home = Home::at(fixture.0.join("home"));
+    let file = home.toolchain_sdk_file(&"2.0.0".parse().unwrap());
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(
+        &file,
+        "schema = 1\nversion = '2.0.0'\nprotocol = 99\n[components]\n'yog.cli' = '9.0.0'\n",
+    )
+    .unwrap();
+    let mut inventory = Components::default();
+    inventory.put(Installed {
+        id: "yog.cli".into(),
+        version: "9.0.0".into(),
+        path: delegate.clone(),
+    });
+    inventory.write(&home.components_file()).unwrap();
+    let cli = env!("CARGO_BIN_EXE_yog");
+    let result = fixture.run(cli, &["compile", "build", "argument with spaces"]);
+    assert_eq!(result.status.code(), Some(23));
+    assert_eq!(
+        String::from_utf8_lossy(&result.stdout),
+        "<compile>\n<build>\n<argument with spaces>\n"
+    );
+    assert!(!fixture.0.join("obj").exists());
+    // A changed identity must not run the operation, even with a valid path.
+    fs::write(&delegate, "#!/bin/sh\necho 'yog 9.1.0'\n").unwrap();
+    let result = fixture.run(cli, &["compile", "build"]);
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("does not report its receipt version")
+    );
+}
+
+#[test]
+fn actual_selected_cli_installation_runs_project_command() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.0.join("yog.toml"),
+        "[mod]\nid = 'fixture'\n[sdk]\nversion = '3.0.0'\n",
+    )
+    .unwrap();
+    let cli = env!("CARGO_BIN_EXE_yog");
+    let delegate = fixture
+        .0
+        .join(format!("yog-selected{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(cli, &delegate).unwrap();
+    let home = Home::at(fixture.0.join("home"));
+    let file = home.toolchain_sdk_file(&"3.0.0".parse().unwrap());
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let mut inventory = Components::default();
+    let mut manifest = String::from("schema = 1\nversion = '3.0.0'\nprotocol = 1\n[components]\n");
+    for (id, version, path) in [
+        ("yog.cli", env!("CARGO_PKG_VERSION"), delegate.clone()),
+        (
+            "yog.script.generator",
+            "0.1.0",
+            PathBuf::from(support::worker("yog-script-generator")),
+        ),
+        (
+            "yog.script.compiler",
+            "0.1.0",
+            PathBuf::from(support::worker("yog-script-compiler")),
+        ),
+        ("yog.script.analyzer", "0.1.2", PathBuf::from(cli)),
+        (
+            "rust.toolchain",
+            env!("CARGO_PKG_RUST_VERSION"),
+            PathBuf::from(cli),
+        ),
+    ] {
+        inventory.put(Installed {
+            id: id.into(),
+            version: version.into(),
+            path: path.canonicalize().unwrap(),
+        });
+        manifest.push_str(&format!("'{id}' = '{version}'\n"));
+    }
+    inventory.write(&home.components_file()).unwrap();
+    fs::write(file, manifest).unwrap();
+    let result = fixture.run(cli, &["tools", "schema", "yog.toml"]);
+    assert!(result.status.success(), "{result:?}");
+    let shape: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(shape["root"]["name"], "ManifestFile");
+    assert!(!fixture.0.join("obj").exists());
+    // The receipt does not fall back to the caller, even for the same version.
+    fs::remove_file(delegate).unwrap();
+    let result = fixture.run(cli, &["tools", "schema", "yog.toml"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("invalid or ambiguous receipt"));
+}

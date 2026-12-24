@@ -67,7 +67,9 @@ protocol = 1
 
 The selection reader, strict component receipt matching, project guard and
 per-SDK worker endpoint isolation are implemented in source. The installer
-still needs to acquire and persist complete SDK manifests, the CLI launcher
-needs to dispatch to an older selected CLI when necessary, and IDLE needs to
-use the SDK-selected analyzer for each project. Until then a mismatched CLI
-rejects the operation instead of building with the wrong SDK.
+still needs to acquire and persist complete SDK manifests, and IDLE needs to
+use the SDK-selected analyzer for each project. The launcher selects the exact
+installed CLI executable and probes its reported version before delegating the
+original arguments. On Unix this replaces the launcher process; on Windows
+the selected CLI inherits the caller standard streams. A missing or falsely
+labelled executable rejects the operation instead of falling back.

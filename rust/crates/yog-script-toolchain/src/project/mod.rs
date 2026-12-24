@@ -3,6 +3,7 @@
 
 pub mod bench;
 pub mod cargo_toml;
+pub(crate) mod dispatch;
 pub mod exports;
 pub mod manifest;
 pub(crate) mod rust_code;

@@ -301,6 +301,9 @@ async fn run(role: Role, build: &'static str, mut args: Vec<String>) -> Result<i
         && !(args.get(1).is_some_and(|s| s == "tools")
             && args.get(2).is_some_and(|s| s == "version"))
     {
+        if let Some(code) = crate::project::dispatch::dispatch(build, &args[1..]).await? {
+            return Ok(code);
+        }
         crate::project::sdk::require(role, build)?;
     }
     if args.get(1).is_some_and(|s| s == "services") {

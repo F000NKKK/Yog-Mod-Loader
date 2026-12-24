@@ -14,7 +14,9 @@ pub(crate) fn component(role: Role) -> &'static str {
     }
 }
 
-pub(crate) fn current() -> Result<Option<SdkSelection>, String> {
+/// Resolve receipts without interpreting the selected CLI's protocol or native
+/// ABI: a launcher must be able to dispatch even to a different SDK generation.
+pub(crate) fn selected() -> Result<Option<SdkSelection>, String> {
     let path = std::env::current_dir()
         .map_err(|e| e.to_string())?
         .join(MANIFEST);
@@ -25,32 +27,37 @@ pub(crate) fn current() -> Result<Option<SdkSelection>, String> {
     project
         .sdk_version
         .as_ref()
-        .map(|version| {
-            let sdk = Home::locate()?.toolchain_sdk(version)?;
-            for role in [
-                Role::Coordinator,
-                Role::Generator,
-                Role::Compiler,
-                Role::Analyzer,
-            ] {
-                sdk.component(component(role))?;
-            }
-            if sdk.protocol() != crate::service::WORKER_PROTOCOL_VERSION {
-                return Err(format!(
-                    "SDK {version}: unsupported worker protocol {}",
-                    sdk.protocol()
-                ));
-            }
-            let rust = sdk.component(yog_home::components::id::RUST_TOOLCHAIN)?;
-            if rust.version != crate::cli::RUST_TOOLCHAIN {
-                return Err(format!(
-                    "SDK {version}: requires Rust {}; use its matching CLI",
-                    rust.version
-                ));
-            }
-            Ok(sdk)
-        })
+        .map(|version| Home::locate()?.toolchain_sdk(version))
         .transpose()
+}
+
+pub(crate) fn current() -> Result<Option<SdkSelection>, String> {
+    let Some(sdk) = selected()? else {
+        return Ok(None);
+    };
+    for role in [
+        Role::Coordinator,
+        Role::Generator,
+        Role::Compiler,
+        Role::Analyzer,
+    ] {
+        sdk.component(component(role))?;
+    }
+    let version = sdk.version();
+    if sdk.protocol() != crate::service::WORKER_PROTOCOL_VERSION {
+        return Err(format!(
+            "SDK {version}: unsupported worker protocol {}",
+            sdk.protocol()
+        ));
+    }
+    let rust = sdk.component(yog_home::components::id::RUST_TOOLCHAIN)?;
+    if rust.version != crate::cli::RUST_TOOLCHAIN {
+        return Err(format!(
+            "SDK {version}: requires Rust {}; use its matching CLI",
+            rust.version
+        ));
+    }
+    Ok(Some(sdk))
 }
 
 pub(crate) fn require(role: Role, build: &str) -> Result<(), String> {
