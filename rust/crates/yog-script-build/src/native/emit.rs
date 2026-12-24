@@ -41,20 +41,39 @@ fn ty<'a>(types: &'a Types, expr: &Expr) -> Result<&'a Type> {
         .ok_or_else(|| "native expression has no checked type".into())
 }
 
-fn checked_type(ty: &Type) -> Result<String> {
+pub(super) fn checked_type(ty: &Type) -> Result<String> {
     match ty {
         Type::Array(item, 1) => Ok(format!("Vec<{}>", numeric_type(item)?)),
         _ => Ok(numeric_type(ty)?.into()),
     }
 }
 
-pub(super) fn expression(e: &Expr, types: &Types, constants: &BTreeSet<&str>) -> Result<String> {
+#[derive(Default)]
+pub(super) struct Scope<'a> {
+    pub owner: Option<&'a str>,
+    pub constants: BTreeSet<&'a str>,
+    pub fields: BTreeSet<&'a str>,
+    pub static_methods: BTreeSet<&'a str>,
+}
+
+impl Scope<'_> {
+    fn constant(&self, name: &str) -> Result<String> {
+        let symbol = ident("k", name)?;
+        Ok(if self.owner.is_some() {
+            format!("Self::{symbol}")
+        } else {
+            symbol
+        })
+    }
+}
+
+pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
     if types.operator(e).is_some() || types.conversion(e).is_some() {
         return Err(
             "overloaded operators and conversions are not supported in native lowering".into(),
         );
     }
-    let emit = |e| expression(e, types, constants);
+    let emit = |e| expression(e, types, scope);
     match &e.kind {
         ExprKind::Int(n) if ty(types, e)? == &Type::I32 && i32::try_from(*n).is_ok() => {
             Ok(format!("{n}i32"))
@@ -64,7 +83,45 @@ pub(super) fn expression(e: &Expr, types: &Types, constants: &BTreeSet<&str>) ->
         }
         ExprKind::Bool(v) => Ok(v.to_string()),
         ExprKind::Ident(name) if types.is_local(e) => ident("v", name),
-        ExprKind::Ident(name) if constants.contains(name.as_str()) => ident("k", name),
+        ExprKind::Ident(name) if scope.constants.contains(name.as_str()) => scope.constant(name),
+        ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } if matches!(expr.kind, ExprKind::This) && scope.fields.contains(name.text.as_str()) => {
+            Ok(format!("self.{}", ident("f", &name.text)?))
+        }
+        ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } if scope
+            .owner
+            .is_some_and(|owner| matches!(&expr.kind, ExprKind::Ident(s) if s == owner))
+            && scope.constants.contains(name.text.as_str())
+            && !types.is_local(expr) =>
+        {
+            scope.constant(&name.text)
+        }
+        ExprKind::Conditional {
+            cond,
+            then,
+            otherwise,
+        } => {
+            if ty(types, cond)? != &Type::Bool
+                || ty(types, then)? != ty(types, otherwise)?
+                || ty(types, e)? != ty(types, then)?
+            {
+                return Err("native conditional requires exact branch types".into());
+            }
+            checked_type(ty(types, e)?)?;
+            Ok(format!(
+                "(if {} {{ {} }} else {{ {} }})",
+                emit(cond)?,
+                emit(then)?,
+                emit(otherwise)?
+            ))
+        }
         ExprKind::Unary {
             op: UnOp::Neg,
             expr,
@@ -134,33 +191,82 @@ pub(super) fn expression(e: &Expr, types: &Types, constants: &BTreeSet<&str>) ->
                 emit(len)?
             ))
         }
-        ExprKind::Call { callee, args } => {
-            let [arg] = args.as_slice() else {
-                return Err("unsupported native call".into());
-            };
-            if let ExprKind::Member {
-                expr,
-                name,
-                safe: false,
-            } = &callee.kind
-                && matches!(&expr.kind, ExprKind::Ident(owner) if owner == "Math")
-                && !types.is_local(expr)
-                && name.text == "Ceiling"
-                && arg.name.is_none()
-                && arg.pass.is_none()
-                && ty(types, &arg.value)? == &Type::F64
-                && ty(types, e)? == &Type::F64
-            {
-                Ok(format!("({}).ceil()", emit(&arg.value)?))
-            } else {
-                Err("only numeric Math.Ceiling is supported by this native lowering pass".into())
-            }
-        }
+        ExprKind::Call { callee, args } => call(e, callee, args, types, scope),
         _ => Err(format!(
             "unsupported native expression at byte {}",
             e.span.start
         )),
     }
+}
+
+/// Only resolved, exact numeric intrinsics and same-class static calls.
+fn call(
+    expression_node: &Expr,
+    callee: &Expr,
+    args: &[ast::Arg],
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    let ExprKind::Member {
+        expr,
+        name,
+        safe: false,
+    } = &callee.kind
+    else {
+        return Err("unsupported native call receiver".into());
+    };
+    if types.is_local(expr)
+        || args
+            .iter()
+            .any(|arg| arg.name.is_some() || arg.pass.is_some())
+    {
+        return Err("unsupported native call arguments".into());
+    }
+    let ExprKind::Ident(owner) = &expr.kind else {
+        return Err("unsupported native call receiver".into());
+    };
+    let arguments = args
+        .iter()
+        .map(|arg| expression(&arg.value, types, scope))
+        .collect::<Result<Vec<_>>>()?;
+    let result_type = ty(types, expression_node)?;
+    if owner == "Math" {
+        return match (name.text.as_str(), args, arguments.as_slice(), result_type) {
+            ("Ceiling", [arg], [value], Type::F64) if ty(types, &arg.value)? == &Type::F64 => {
+                Ok(format!("({value}).ceil()"))
+            }
+            ("Max", [a, b], [x, y], Type::I32)
+                if ty(types, &a.value)? == &Type::I32 && ty(types, &b.value)? == &Type::I32 =>
+            {
+                Ok(format!("std::cmp::max({x}, {y})"))
+            }
+            _ => Err("unsupported native numeric intrinsic".into()),
+        };
+    }
+    let Some(method) = types.method(expression_node) else {
+        return Err("native call is not a resolved method".into());
+    };
+    if scope.owner != Some(owner.as_str())
+        || method.owner.as_deref() != scope.owner
+        || !scope.static_methods.contains(name.text.as_str())
+        || method.overload != 0
+        || method.rest_from.is_some()
+        || method.generics != 0
+        || method.extension
+        || method.taken.len() != args.len()
+        || args
+            .iter()
+            .zip(&method.taken)
+            .any(|(arg, expected)| types.of(&arg.value) != Some(expected))
+        || result_type != &method.ret
+    {
+        return Err("unsupported native static call".into());
+    }
+    Ok(format!(
+        "Self::{}({})",
+        ident("ys", &name.text)?,
+        arguments.join(", ")
+    ))
 }
 
 fn binary(op: BinOp, ty: &Type, l: &str, r: &str) -> Result<String> {
@@ -197,23 +303,23 @@ fn binary(op: BinOp, ty: &Type, l: &str, r: &str) -> Result<String> {
 
 pub(super) struct Body<'a> {
     types: &'a Types,
-    constants: &'a BTreeSet<&'a str>,
+    scope: &'a Scope<'a>,
     result: &'a str,
     pub code: String,
 }
 
 impl<'a> Body<'a> {
-    pub fn new(types: &'a Types, constants: &'a BTreeSet<&'a str>, result: &'a str) -> Self {
+    pub fn new(types: &'a Types, scope: &'a Scope<'a>, result: &'a str) -> Self {
         Self {
             types,
-            constants,
+            scope,
             result,
             code: String::new(),
         }
     }
 
     fn emit(&self, e: &Expr) -> Result<String> {
-        expression(e, self.types, self.constants)
+        expression(e, self.types, self.scope)
     }
 
     pub fn return_expr(&mut self, e: &Expr) -> Result<()> {
@@ -322,6 +428,7 @@ impl<'a> Body<'a> {
                 self.code.push_str("}\n");
             }
             Stmt::Return(Some(e), _) => self.return_expr(e)?,
+            Stmt::Return(None, _) if self.result == "()" => self.code.push_str("return;\n"),
             _ => return Err("unsupported native statement".into()),
         }
         Ok(())

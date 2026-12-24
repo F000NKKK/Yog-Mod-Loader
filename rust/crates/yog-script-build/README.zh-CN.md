@@ -10,6 +10,8 @@
 
 加载器与工具的内部组件。普通 Rust 模组使用 [yog-api](https://crates.io/crates/yog-api)。
 
+`native::lower_project` 共同检查明确选择进行原生编译的 `.ys` 源文件，并返回独立的 Rust 源代码单元；`native::lower` 处理单个文件。原生生成暂只支持有限数值子集：数值函数与拥有数值字段的类、直接构造函数、计算访问器和同类静态调用。不支持的语法会返回逐文件诊断，不生成部分源代码或回退到 JVM。命令行用法见 [yog-script](../yog-script/README.zh-CN.md)。
+
 ## 检查和源代码
 
 在仓库 rust/ 目录：

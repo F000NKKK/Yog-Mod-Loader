@@ -15,6 +15,16 @@ cargo install --locked yog-script --version 0.10.0
 yog-script --help
 ```
 
+## Native Rust emission
+
+From the repository’s `rust/` directory, select the authored native sources explicitly:
+
+```sh
+cargo run --locked -p yog-script -- emit-rust First.ys Second.ys > generated.rs
+```
+
+The compiler checks these files together before emitting one Rust source unit. It supports the bounded numeric subset and sealed classes with owned scalar fields, flat numeric arrays initialized by moves or fresh allocations, direct constructors, computed read-only properties/indexers and numeric methods. Unsupported constructs produce file-specific diagnostics and no Rust output. It does not silently compile them to Java. Generated source can be built with rustc; this is not yet a full mod build or a JNI binding.
+
 ## Source and verification
 
 From the repository’s rust/ directory:

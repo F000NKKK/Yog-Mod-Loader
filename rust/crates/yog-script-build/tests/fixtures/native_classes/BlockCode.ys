@@ -1,0 +1,46 @@
+// Canonical native block fingerprint encoding. Keep transport bits here,
+// not in simulation rules. These values match Rust BlockType::code().
+public class BlockCode {
+    public const i32 Air = 0;
+    public const i32 Solid = 1;
+    public const i32 Transparent = 2;
+    public const i32 Wire = 3;
+    public const i32 Torch = 4;
+    public const i32 Repeater = 5;
+    public const i32 Comparator = 6;
+    public const i32 Lamp = 7;
+    public const i32 RedstoneBlock = 8;
+    public const i32 Lever = 9;
+    public const i32 Button = 10;
+    public const i32 PressurePlate = 11;
+    public const i32 Observer = 12;
+    public const i32 Target = 13;
+    public const i32 Source = 14;
+    public const i32 Slime = 15;
+    public const i32 Honey = 16;
+    public const i32 Immovable = 17;
+    public const i32 Piston = 18;
+    public const i32 PistonHead = 19;
+    public const i32 Container = 20;
+    public const i32 Hopper = 21;
+    public const i32 Dropper = 22;
+    public const i32 Port = 23;
+    public const i32 Alu = 24;
+    public const i32 Cable = 25;
+    public const i32 RedstonePort = 26;
+    public const i32 Bus = 27;
+
+    public const i32 InputPort = 0;
+    public const i32 OutputPort = 1;
+    public const i32 BidirectionalPort = 2;
+
+    public static i32 Kind(i32 code) => code % 256;
+    public static bool Flag(i32 code) => code / 256 % 2 == 1;
+    public static i32 Face(i32 code) => code / 256 % 8;
+    public static i32 AttachedFace(i32 code) => code / 512 % 8;
+    public static i32 RepeaterFace(i32 code) => code / 65536 % 8;
+    public static i32 RepeaterDelay(i32 code) => code / 256 % 256;
+    public static i32 PortMode(i32 code) => code / 256 % 3;
+    public static bool SolidContainer(i32 code) => code / 65536 % 2 == 1;
+    public static i32 TorchState(i32 attach, bool lit) => BlockCode.Torch + attach * 512 + (lit ? 256 : 0);
+}

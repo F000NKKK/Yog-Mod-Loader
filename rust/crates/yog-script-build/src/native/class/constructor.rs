@@ -1,0 +1,172 @@
+//! Constructor lowering takes exactly one ownership-safe assignment per field.
+//! A Rust struct literal is emitted only after all initialization is proven.
+
+use super::{parameters, visibility};
+use crate::native::{Result, emit};
+use std::collections::{BTreeMap, BTreeSet};
+use yog_script_analyze::{
+    Checked, Types,
+    ast::{Ctor, Decl, DeclKind, Expr, ExprKind, Field, Modifier, Stmt},
+};
+
+#[derive(Default)]
+pub(super) struct Fields<'a> {
+    pub(super) layout: String,
+    kinds: BTreeMap<&'a str, String>,
+    initialized: BTreeSet<&'a str>,
+    expressions: Vec<String>,
+}
+
+impl<'a> Fields<'a> {
+    pub(super) fn add(
+        &mut self,
+        field: &'a Field,
+        declared: String,
+        types: &Types,
+        scope: &emit::Scope<'_>,
+    ) -> Result<()> {
+        let name = field.name.text.as_str();
+        let symbol = emit::ident("f", name)?;
+        self.layout.push_str(&format!("{symbol}: {declared},\n"));
+        self.kinds.insert(name, declared);
+        if let Some(value) = &field.value {
+            if !literal(value) {
+                return Err(
+                    "native field initializer requires scalar or fixed numeric array literal"
+                        .into(),
+                );
+            }
+            self.initialize(name, value, types, scope)?;
+        }
+        Ok(())
+    }
+
+    fn initialize(
+        &mut self,
+        name: &'a str,
+        value: &Expr,
+        types: &Types,
+        scope: &emit::Scope<'_>,
+    ) -> Result<()> {
+        let declared = self
+            .kinds
+            .get(name)
+            .ok_or("unknown native instance field")?;
+        let expected = types
+            .of(value)
+            .ok_or("native constructor value has no checked type")?;
+        if emit::checked_type(expected)? != *declared || !self.initialized.insert(name) {
+            return Err("native constructor requires exact, single field initialization".into());
+        }
+        let value = if declared.starts_with("Vec<") {
+            match &value.kind {
+                ExprKind::Move(source)
+                    if matches!(source.kind, ExprKind::Ident(_)) && types.is_local(source) =>
+                {
+                    source.as_ref()
+                }
+                ExprKind::NewArray { .. } => value,
+                _ => {
+                    return Err(
+                        "native array field must receive a move or a fresh allocation".into(),
+                    );
+                }
+            }
+        } else {
+            value
+        };
+        self.expressions.push(format!(
+            "{}: {}",
+            emit::ident("f", name)?,
+            emit::expression(value, types, scope)?
+        ));
+        Ok(())
+    }
+
+    pub(super) fn constructor(
+        &mut self,
+        body: &'a [Decl],
+        checked: &Checked,
+        scope: &emit::Scope<'_>,
+    ) -> Result<String> {
+        let constructors = body
+            .iter()
+            .filter_map(|decl| match &decl.kind {
+                DeclKind::Ctor(ctor) => Some((decl, ctor)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let (params, visibility) = match constructors.as_slice() {
+            [] => (Vec::new(), "pub "),
+            [(decl, ctor)] => {
+                if !decl.attributes.is_empty()
+                    || decl
+                        .modifiers
+                        .iter()
+                        .any(|m| !matches!(m, Modifier::Public | Modifier::Private))
+                    || ctor.chain.is_some()
+                {
+                    return Err("unsupported native constructor signature".into());
+                }
+                self.assignments(ctor, &checked.types, scope)?;
+                (parameters(&ctor.params)?, visibility(decl))
+            }
+            _ => return Err("native classes support one constructor".into()),
+        };
+        if self.initialized.len() != self.kinds.len() {
+            return Err("native constructor must initialize every owned field".into());
+        }
+        Ok(format!(
+            "{visibility}fn new({}) -> Self {{ Self {{ {} }} }}\n",
+            params.join(", "),
+            self.expressions.join(", ")
+        ))
+    }
+
+    fn assignments(&mut self, ctor: &Ctor, types: &Types, scope: &emit::Scope<'_>) -> Result<()> {
+        for statement in &ctor.body.stmts {
+            let Stmt::Assign {
+                place,
+                op: None,
+                value,
+            } = statement
+            else {
+                return Err("native constructor supports direct field initialization only".into());
+            };
+            let ExprKind::Member {
+                expr,
+                name,
+                safe: false,
+            } = &place.kind
+            else {
+                return Err("native constructor requires an instance field".into());
+            };
+            if !matches!(expr.kind, ExprKind::This) || !constructor_value(value, types) {
+                return Err(
+                    "native constructor requires an owned initializer without receiver access"
+                        .into(),
+                );
+            }
+            let (&name, _) = self
+                .kinds
+                .get_key_value(name.text.as_str())
+                .ok_or("unknown native constructor field")?;
+            self.initialize(name, value, types, scope)?;
+        }
+        Ok(())
+    }
+}
+
+fn literal(value: &Expr) -> bool {
+    matches!(
+        value.kind,
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_)
+    ) || matches!(&value.kind, ExprKind::NewArray { sizes, .. } if sizes.iter().all(|size| matches!(size.kind, ExprKind::Int(_))))
+}
+
+fn constructor_value(value: &Expr, types: &Types) -> bool {
+    literal(value)
+        || matches!(&value.kind, ExprKind::Ident(_) if types.is_local(value))
+        || matches!(&value.kind, ExprKind::Move(inner) if matches!(inner.kind, ExprKind::Ident(_)) && types.is_local(inner))
+        || matches!(&value.kind, ExprKind::NewArray { sizes, .. } if sizes.iter().all(|size| matches!(size.kind, ExprKind::Int(_)) || types.is_local(size)))
+}

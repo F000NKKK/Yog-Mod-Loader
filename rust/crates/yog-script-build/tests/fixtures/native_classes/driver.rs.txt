@@ -1,0 +1,23 @@
+fn main() {
+    let mut rule=YsRepeaterRule::new();
+    assert_eq!((rule.ys_Power(),rule.ys_Timer()),(0,0));
+    rule.ys_Evaluate(0,0,2,true,false);
+    assert_eq!((rule.ys_Power(),rule.ys_Timer()),(0,1));
+    rule.ys_Evaluate(0,1,2,true,false);
+    assert_eq!((rule.ys_Power(),rule.ys_Timer()),(15,0));
+    rule.ys_Evaluate(15,2,2,false,true);
+    assert_eq!((rule.ys_Power(),rule.ys_Timer()),(15,0));
+    rule.ys_Evaluate(15,i32::MIN,2,false,false);
+    assert_eq!((rule.ys_Power(),rule.ys_Timer()),(15,i32::MAX));
+    let rank=YsCellRankColumn::new(vec![10,-1,22],3);
+    assert_eq!(rank.ys_Count(),3);
+    assert_eq!(rank.ys_get_Item(1),-1);
+    assert_eq!(rank.ys_get_Item(2),22);
+    for face in 0..6 {
+        let bit=YsFaceDirection::ys_Bit(face);
+        assert!(YsFaceDirection::ys_Points(bit,face));
+        assert_eq!(YsFaceDirection::ys_Opposite(YsFaceDirection::ys_Opposite(face)),face);
+    }
+    assert_eq!(YsBlockCode::ys_Kind(YsBlockCode::ys_TorchState(5,true)),YsBlockCode::k_Torch);
+    assert_eq!(YsBlockCode::ys_AttachedFace(YsBlockCode::ys_TorchState(5,true)),5);
+}

@@ -1,0 +1,138 @@
+//! Project-aware native checking and emission. Resolve authored types using
+//! the normal Yog Script analyzer, before the Rust lowering pass sees them.
+//! The caller decides which authored files are native; no fallback to Java.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use yog_data::Diagnostic;
+use yog_script_analyze::{Checked, Env, ast::DeclKind};
+
+use super::{RustSource, native_error, source};
+
+/// One authored source file in a native compilation unit.
+#[derive(Clone, Copy)]
+pub struct NativeSource<'a> {
+    pub name: &'a str,
+    pub text: &'a str,
+}
+
+/// Check all selected native sources together and emit one Rust compilation
+/// unit. In particular a class can resolve types declared in other .ys files;
+/// unsupported lowering is reported with the original file and no partial
+/// Rust source is returned.
+pub fn lower_project(files: &[NativeSource<'_>]) -> Result<RustSource, Vec<Diagnostic>> {
+    if files.is_empty() {
+        return Err(native_error(
+            "<project>",
+            "native compilation requires authored sources",
+        ));
+    }
+    let mut files = files.to_vec();
+    files.sort_unstable_by_key(|file| file.name);
+    let mut names = BTreeSet::new();
+    let mut problems = Vec::new();
+    for file in &files {
+        if !names.insert(file.name) {
+            problems.extend(native_error(file.name, "duplicate native source filename"));
+        }
+        if yog_script_analyze::is_nanites(file.name) {
+            problems.extend(native_error(file.name, "Yog Nanite Script is JVM-only"));
+        }
+    }
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    let declared: Vec<_> = files
+        .iter()
+        .map(|file| yog_script_analyze::declarations(file.name, file.text, Env::default()))
+        .collect();
+    let mut checked = Vec::with_capacity(files.len());
+    for (index, file) in files.iter().enumerate() {
+        let others: Vec<_> = declared
+            .iter()
+            .enumerate()
+            .filter_map(|(other, decls)| (other != index).then_some(decls.as_slice()))
+            .collect();
+        let unit = yog_script_analyze::check_in(
+            file.name,
+            file.text,
+            Env {
+                others: &others,
+                ..Env::default()
+            },
+        );
+        if unit.problems.iter().any(Diagnostic::is_error) {
+            problems.extend(unit.problems);
+        } else {
+            checked.push((*file, unit));
+        }
+    }
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    lower_checked(&checked)
+}
+
+/// The current standalone numeric emitter flattens mod functions into the
+/// Rust unit. Reject collisions conservatively until namespace lowering is
+/// implemented; real class names are also unique within this unit.
+fn global_names(checked: &Checked) -> Vec<(u8, &str)> {
+    let mut names = Vec::new();
+    for decl in &checked.file.decls {
+        match &decl.kind {
+            DeclKind::Mod { body, .. } => {
+                for member in body {
+                    match &member.kind {
+                        DeclKind::Method(method) => names.push((0, method.name.text.as_str())),
+                        DeclKind::Field(field) => names.push((1, field.name.text.as_str())),
+                        _ => {}
+                    }
+                }
+            }
+            DeclKind::Type { name, .. } | DeclKind::Enum { name, .. } => {
+                names.push((2, name.text.as_str()));
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, Vec<Diagnostic>> {
+    let mut code = String::new();
+    let mut exports = BTreeMap::new();
+    let mut names = BTreeMap::new();
+    let mut problems = Vec::new();
+    for (file, unit) in checked {
+        for name in global_names(unit) {
+            if let Some(previous) = names.insert(name, file.name)
+                && previous != file.name
+            {
+                problems.extend(native_error(
+                    file.name,
+                    format!("native symbol {:?} also emitted by {previous}", name.1),
+                ));
+            }
+        }
+        match source(unit) {
+            Ok(output) => {
+                code.push_str(&output.code);
+                code.push('\n');
+                for (address, symbol) in output.exports {
+                    if exports.insert(address.clone(), symbol).is_some() {
+                        problems.extend(native_error(
+                            file.name,
+                            format!("duplicate native export address {address:?}"),
+                        ));
+                    }
+                }
+            }
+            Err(detail) => problems.extend(native_error(file.name, detail)),
+        }
+    }
+    if problems.is_empty() {
+        Ok(RustSource { code, exports })
+    } else {
+        Err(problems)
+    }
+}

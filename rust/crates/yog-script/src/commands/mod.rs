@@ -7,7 +7,7 @@ mod macros;
 mod source;
 mod test;
 
-pub(super) const USAGE: &str = "usage: yog-script check [--macros <file>]... <file>... | yog-script test [--macros <file>]... <file>... | yog-script index <minecraft version> | yog-script source <path> | yog-script emit-rust <file.ys>";
+pub(super) const USAGE: &str = "usage: yog-script check [--macros <file>]... <file>... | yog-script test [--macros <file>]... <file>... | yog-script index <minecraft version> | yog-script source <path> | yog-script emit-rust <file.ys>...";
 
 type Run = fn(&[String]) -> Result<(), String>;
 

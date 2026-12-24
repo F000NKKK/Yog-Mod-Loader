@@ -1,0 +1,37 @@
+// Board-owned typed repeater decision scratch. No allocation per cell or tick.
+public sealed class RepeaterRule {
+    private i32 _power = 0;
+    private i32 _timer = 0;
+
+    public i32 Power => this._power;
+    public i32 Timer => this._timer;
+
+    public void Evaluate(i32 oldPower, i32 oldTimer, i32 configuredDelay, bool input, bool locked) {
+        this._power = oldPower;
+        this._timer = locked ? 0 : oldTimer;
+        if (locked) {
+            return;
+        }
+        let delay = Math.Max(1, configuredDelay);
+        let on = oldPower > 0;
+        if (this._timer == 0 && input != on) {
+            this._timer = delay;
+        }
+        if (this._timer == 0) {
+            return;
+        }
+        this._timer -= 1;
+        if (this._timer > 0) {
+            return;
+        }
+        if (on && !input) {
+            this._power = 0;
+        }
+        else if (!on) {
+            this._power = 15;
+            if (!input) {
+                this._timer = delay;
+            }
+        }
+    }
+}

@@ -1,0 +1,24 @@
+// Canonical six-face ordering shared with native packed coordinates.
+public class FaceDirection {
+    public const i32 North = 0;
+    public const i32 South = 1;
+    public const i32 East = 2;
+    public const i32 West = 3;
+    public const i32 Up = 4;
+    public const i32 Down = 5;
+    public const i32 Count = 6;
+    public const i32 HorizontalCount = 4;
+    public const i32 All = 63;
+    public const i32 Horizontal = 15;
+
+    public static i32 FirstSide(i32 face) => face == FaceDirection.North || face == FaceDirection.South ? FaceDirection.East : FaceDirection.North;
+    public static i32 Opposite(i32 face) => face % 2 == 0 ? face + 1 : face - 1;
+    public static i32 Bit(i32 face) {
+        let mut bit = 1;
+        for (let mut i = 0; i < face; i += 1) {
+            bit *= 2;
+        }
+        return bit;
+    }
+    public static bool Points(i32 mask, i32 face) => mask / FaceDirection.Bit(face) % 2 == 1;
+}

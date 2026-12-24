@@ -1,0 +1,339 @@
+//! Native lowering of self-contained classes with owned numeric fields and
+//! computed properties. Unsupported reference semantics are rejected.
+
+mod constructor;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use yog_script_analyze::{
+    Checked,
+    ast::{
+        Decl, DeclKind, Expr, ExprKind, Field, Indexer, Method, MethodBody, Modifier, Param,
+        TypeHeader,
+    },
+};
+
+use super::{Result, RustSource, emit};
+use constructor::Fields;
+
+pub(super) fn source(checked: &Checked, declaration: &Decl) -> Result<RustSource> {
+    let DeclKind::Type {
+        word,
+        name,
+        value,
+        header,
+        body,
+    } = &declaration.kind
+    else {
+        return Err("expected native class".into());
+    };
+    if word.text != "class"
+        || name.text == "Math"
+        || *value
+        || *header != TypeHeader::default()
+        || !declaration.attributes.is_empty()
+        || declaration
+            .modifiers
+            .iter()
+            .any(|m| !matches!(m, Modifier::Public | Modifier::Sealed))
+    {
+        return Err("native class requires a non-generic class without bases".into());
+    }
+    emit::ident("Ys", &name.text)?;
+    let mut emitter = ClassSource::new(checked, &name.text);
+    emitter.collect(body)?;
+    if !declaration.has(Modifier::Sealed) && emitter.has_instance_members(body) {
+        return Err("native instance classes must be sealed".into());
+    }
+    emitter.render(body)
+}
+
+struct ClassSource<'a> {
+    checked: &'a Checked,
+    name: &'a str,
+    scope: emit::Scope<'a>,
+    fields: Fields<'a>,
+    constants: String,
+}
+
+impl<'a> ClassSource<'a> {
+    fn new(checked: &'a Checked, name: &'a str) -> Self {
+        Self {
+            checked,
+            name,
+            scope: emit::Scope {
+                owner: Some(name),
+                ..Default::default()
+            },
+            fields: Fields::default(),
+            constants: String::new(),
+        }
+    }
+
+    fn collect(&mut self, body: &'a [Decl]) -> Result<()> {
+        for member in body {
+            if let DeclKind::Field(field) = &member.kind {
+                self.field(member, field)?;
+            } else if let DeclKind::Method(method) = &member.kind
+                && member.has(Modifier::Static)
+            {
+                self.scope.static_methods.insert(&method.name.text);
+            }
+        }
+        Ok(())
+    }
+
+    fn has_instance_members(&self, body: &[Decl]) -> bool {
+        !self.scope.fields.is_empty()
+            || body.iter().any(|member| {
+                matches!(
+                    member.kind,
+                    DeclKind::Property { .. } | DeclKind::Ctor(_) | DeclKind::Indexer(_)
+                ) || matches!(member.kind, DeclKind::Method(_)) && !member.has(Modifier::Static)
+            })
+    }
+
+    fn field(&mut self, declaration: &'a Decl, field: &'a Field) -> Result<()> {
+        if !declaration.attributes.is_empty() || field.bound.is_some() || field.was.is_some() {
+            return Err("unsupported native class field".into());
+        }
+        let declared = emit::decl_type(&field.ty)?;
+        if declaration.has(Modifier::Const) {
+            let value = field
+                .value
+                .as_ref()
+                .ok_or("native class constant needs initialization")?;
+            if !matches!(value.kind, ExprKind::Int(_))
+                || declared != "i32"
+                || declaration
+                    .modifiers
+                    .iter()
+                    .any(|m| !matches!(m, Modifier::Public | Modifier::Private | Modifier::Const))
+                || !self.scope.constants.insert(&field.name.text)
+            {
+                return Err("native class constants require literal i32 declarations".into());
+            }
+            self.constants.push_str(&format!(
+                "{}const {}: i32 = {};\n",
+                visibility(declaration),
+                emit::ident("k", &field.name.text)?,
+                emit::expression(value, &self.checked.types, &self.scope)?
+            ));
+        } else {
+            if declaration
+                .modifiers
+                .iter()
+                .any(|m| !matches!(m, Modifier::Private | Modifier::Readonly))
+                || !self.scope.fields.insert(&field.name.text)
+            {
+                return Err("native instance fields must be private and owned".into());
+            }
+            self.fields
+                .add(field, declared, &self.checked.types, &self.scope)?;
+        }
+        Ok(())
+    }
+
+    fn render(mut self, body: &'a [Decl]) -> Result<RustSource> {
+        let class_name = format!("Ys{}", self.name);
+        let mut code = format!(
+            "#[allow(non_snake_case)]\npub struct {class_name} {{\n{}}}\n#[allow(non_snake_case, non_upper_case_globals, unused_mut, unused_parens)]\nimpl {class_name} {{\n{}",
+            self.fields.layout, self.constants
+        );
+        code.push_str(&self.fields.constructor(body, self.checked, &self.scope)?);
+        let mut members = BTreeSet::new();
+        for member in body {
+            match &member.kind {
+                DeclKind::Field(_) | DeclKind::Ctor(_) => {}
+                DeclKind::Method(method) => {
+                    if !members.insert(method.name.text.as_str()) {
+                        return Err("native classes do not yet support overloads".into());
+                    }
+                    code.push_str(&self.method(member, method)?);
+                }
+                DeclKind::Property { name, .. } => {
+                    if !members.insert(name.text.as_str()) {
+                        return Err("duplicate native property".into());
+                    }
+                    code.push_str(&self.property(member)?);
+                }
+                DeclKind::Indexer(indexer) => {
+                    if !members.insert("get_Item") {
+                        return Err("native classes support one indexer".into());
+                    }
+                    code.push_str(&self.indexer(member, indexer)?);
+                }
+                _ => return Err("unsupported native class declaration".into()),
+            }
+        }
+        code.push_str("}\n");
+        Ok(RustSource {
+            code,
+            exports: BTreeMap::new(),
+        })
+    }
+
+    fn method(&self, declaration: &Decl, method: &Method) -> Result<String> {
+        if !declaration.attributes.is_empty()
+            || declaration.modifiers.iter().any(|m| {
+                !matches!(
+                    m,
+                    Modifier::Public | Modifier::Private | Modifier::Static | Modifier::Readonly
+                )
+            })
+            || method.explicit.is_some()
+            || !method.generics.is_empty()
+            || !method.constraints.is_empty()
+            || method.requires.is_some()
+        {
+            return Err("unsupported native class method signature".into());
+        }
+        let result = method
+            .ret
+            .as_ref()
+            .map(emit::decl_type)
+            .transpose()?
+            .unwrap_or_else(|| "()".into());
+        if result.starts_with("Vec<") {
+            return Err("native class methods cannot yet return owned arrays".into());
+        }
+        let body = method.body.as_ref().ok_or("native method needs a body")?;
+        let mut params = parameters(&method.params)?;
+        if !declaration.has(Modifier::Static) {
+            params.insert(
+                0,
+                if declaration.has(Modifier::Readonly) {
+                    "&self".into()
+                } else {
+                    "&mut self".into()
+                },
+            );
+        }
+        let mut emitter = emit::Body::new(&self.checked.types, &self.scope, &result);
+        match body {
+            MethodBody::Block(block) => emitter.block(block)?,
+            MethodBody::Expr(expr) => emitter.return_expr(expr)?,
+        }
+        Ok(format!(
+            "{}fn {}({}) -> {result} {{\n{}}}\n",
+            visibility(declaration),
+            emit::ident("ys", &method.name.text)?,
+            params.join(", "),
+            emitter.code
+        ))
+    }
+
+    fn property(&self, declaration: &Decl) -> Result<String> {
+        let DeclKind::Property {
+            ty,
+            name,
+            accessors,
+            value,
+            explicit,
+        } = &declaration.kind
+        else {
+            return Err("expected native property".into());
+        };
+        if value.is_some() || explicit.is_some() || !computed_member(declaration) {
+            return Err("native class requires a computed read-only property".into());
+        }
+        let value = getter(accessors)?;
+        self.read_accessor(declaration, &name.text, &emit::decl_type(ty)?, value, &[])
+    }
+
+    fn indexer(&self, declaration: &Decl, indexer: &Indexer) -> Result<String> {
+        if !computed_member(declaration)
+            || indexer.params.len() != 1
+            || emit::decl_type(&indexer.params[0].ty)? != "i32"
+        {
+            return Err("native indexer requires a single i32 getter".into());
+        }
+        // The checker records expression types on the synthetic getter method.
+        let _ = getter(&indexer.accessors)?;
+        let method = indexer.getter().ok_or("native indexer requires a getter")?;
+        let Some(MethodBody::Expr(value)) = &method.body else {
+            return Err("native indexer requires a computed getter".into());
+        };
+        self.read_accessor(
+            declaration,
+            &method.name.text,
+            &emit::decl_type(&indexer.ty)?,
+            value,
+            &method.params,
+        )
+    }
+
+    fn read_accessor(
+        &self,
+        declaration: &Decl,
+        name: &str,
+        result: &str,
+        value: &Expr,
+        parameters_list: &[Param],
+    ) -> Result<String> {
+        if result.starts_with("Vec<") {
+            return Err("native getter cannot expose an owned array".into());
+        }
+        let mut params = parameters(parameters_list)?;
+        params.insert(0, "&self".into());
+        let mut emitter = emit::Body::new(&self.checked.types, &self.scope, result);
+        emitter.return_expr(value)?;
+        Ok(format!(
+            "{}fn {}({}) -> {result} {{\n{}}}\n",
+            visibility(declaration),
+            emit::ident("ys", name)?,
+            params.join(", "),
+            emitter.code
+        ))
+    }
+}
+
+fn computed_member(declaration: &Decl) -> bool {
+    declaration.attributes.is_empty()
+        && declaration
+            .modifiers
+            .iter()
+            .all(|m| matches!(m, Modifier::Public | Modifier::Private | Modifier::Readonly))
+}
+
+fn getter(accessors: &[yog_script_analyze::ast::Accessor]) -> Result<&Expr> {
+    let [accessor] = accessors else {
+        return Err("native property requires exactly one computed getter".into());
+    };
+    let Some(MethodBody::Expr(value)) = &accessor.body else {
+        return Err("native getter requires an expression".into());
+    };
+    if accessor.name.text != yog_script_analyze::words::get::WORD.text {
+        return Err("native property requires a computed getter".into());
+    }
+    Ok(value)
+}
+
+fn visibility(declaration: &Decl) -> &'static str {
+    if declaration.has(Modifier::Public) {
+        "pub "
+    } else {
+        ""
+    }
+}
+
+fn parameters(params: &[Param]) -> Result<Vec<String>> {
+    params
+        .iter()
+        .map(|p| {
+            if p.extension
+                || p.params
+                || p.pass.is_some()
+                || p.lifetime.is_some()
+                || p.default.is_some()
+            {
+                return Err("unsupported native parameter".into());
+            }
+            Ok(format!(
+                "mut {}: {}",
+                emit::ident("v", &p.name.text)?,
+                emit::decl_type(&p.ty)?
+            ))
+        })
+        .collect()
+}

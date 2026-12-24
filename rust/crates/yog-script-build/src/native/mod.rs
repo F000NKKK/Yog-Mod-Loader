@@ -1,7 +1,10 @@
 //! First native lowering pass: checked, standalone numeric Yog Script.
 //! Emits safe Rust and export names, without building a mod or binding JNI.
 
+mod class;
 mod emit;
+mod project;
+pub use project::{NativeSource, lower_project};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,7 +39,12 @@ fn native_error(name: &str, detail: impl std::fmt::Display) -> Vec<Diagnostic> {
 }
 
 fn source(checked: &Checked) -> Result<RustSource> {
-    let mut constants = BTreeSet::new();
+    if let [decl] = checked.file.decls.as_slice()
+        && matches!(decl.kind, DeclKind::Type { .. })
+    {
+        return class::source(checked, decl);
+    }
+    let mut scope = emit::Scope::default();
     let mut code = String::new();
     let mut exports = BTreeMap::new();
     let mut mods = checked.file.decls.iter().filter(|decl| {
@@ -73,11 +81,11 @@ fn source(checked: &Checked) -> Result<RustSource> {
             {
                 return Err("only literal i32 constants are supported by native lowering".into());
             }
-            constants.insert(field.name.text.as_str());
+            scope.constants.insert(field.name.text.as_str());
             code.push_str(&format!(
                 "#[allow(non_upper_case_globals)]\nconst {}: i32 = {};\n",
                 emit::ident("k", &field.name.text)?,
-                emit::expression(value, &checked.types, &constants)?
+                emit::expression(value, &checked.types, &scope)?
             ));
         }
     }
@@ -116,7 +124,7 @@ fn source(checked: &Checked) -> Result<RustSource> {
         {
             return Err("duplicate native export address".into());
         }
-        let mut emitter = emit::Body::new(&checked.types, &constants, &ret);
+        let mut emitter = emit::Body::new(&checked.types, &scope, &ret);
         match body {
             MethodBody::Block(block) => emitter.block(block)?,
             MethodBody::Expr(expr) => emitter.return_expr(expr)?,

@@ -1,0 +1,14 @@
+// Owned read-only dense cell-rank column. A caller cannot mutate its array.
+public sealed class CellRankColumn {
+    private readonly i32[] _ranks;
+    private readonly i32 _count;
+
+    public CellRankColumn(i32[] ranks, i32 count) {
+        this._ranks = move ranks;
+        this._count = count;
+    }
+
+    public i32 Count => this._count;
+    public i32 this[i32 index] {
+        get => this._ranks[index]; }
+}

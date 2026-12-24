@@ -15,6 +15,16 @@ cargo install --locked yog-script --version 0.10.0
 yog-script --help
 ```
 
+## 生成原生 Rust
+
+从仓库的 `rust/` 目录明确选择要进行原生编译的源文件：
+
+```sh
+cargo run --locked -p yog-script -- emit-rust First.ys Second.ys > generated.rs
+```
+
+编译器在输出一个 Rust 源代码单元之前共同检查这些文件。支持有限的数值子集和封闭类，包括拥有的标量字段、通过移动或新分配初始化的一维数值数组、直接构造函数、计算型只读属性和索引器，以及数值方法。不支持的结构会生成带文件名的诊断，不输出 Rust，也不会自动回退到 Java。生成的源代码可通过 rustc 编译；这尚不等同于完整模组构建或 JNI 绑定。
+
 ## 检查和源代码
 
 在仓库 rust/ 目录：

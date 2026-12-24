@@ -1,0 +1,90 @@
+//! Compile unchanged VLSI class sources to Rust with no JNI or host runtime.
+//! Fixtures are authored sources from Yog-VLSI d4c7344.
+
+use std::{fs, process::Command};
+use yog_script_build::native::{NativeSource, lower, lower_project};
+
+const FIXTURES: &[(&str, &str)] = &[
+    (
+        "RepeaterRule.ys",
+        include_str!("fixtures/native_classes/RepeaterRule.ys"),
+    ),
+    (
+        "FaceDirection.ys",
+        include_str!("fixtures/native_classes/FaceDirection.ys"),
+    ),
+    (
+        "BlockCode.ys",
+        include_str!("fixtures/native_classes/BlockCode.ys"),
+    ),
+    (
+        "CellRankColumn.ys",
+        include_str!("fixtures/native_classes/CellRankColumn.ys"),
+    ),
+];
+
+#[test]
+fn unchanged_vlsi_classes_compile_and_own_their_fields_without_a_runtime() {
+    let files: Vec<_> = FIXTURES
+        .iter()
+        .map(|(name, text)| NativeSource { name, text })
+        .collect();
+    let generated = lower_project(&files).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(generated.exports.is_empty());
+    assert!(!generated.code.contains("JNI"));
+    assert!(generated.code.contains("Vec<i32>"));
+    let run = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let work = std::env::temp_dir().join(format!("yog-native-class-{}-{run}", std::process::id()));
+    fs::create_dir(&work).unwrap();
+    let input = work.join("probe.rs");
+    fs::write(
+        &input,
+        format!(
+            "{}\n{}",
+            generated.code,
+            include_str!("fixtures/native_classes/driver.rs.txt")
+        ),
+    )
+    .unwrap();
+    let exe = work.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    for args in [&[][..], &["-O"][..]] {
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let build = Command::new(rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(args)
+            .arg(&input)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "generated Rust rejected:\n{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let result = Command::new(&exe).output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
+fn unsupported_class_semantics_do_not_emit_partial_rust() {
+    for source in [
+        "public class A { private i32 x = 1; public i32 X => this.x; }",
+        "public sealed class A { public i32 X { get; set; } }",
+        "public sealed class A { private i32[] x; public A(i32[] a) { this.x = a; } }",
+        "public sealed class A { private i32 x; public A(i32 a) { if (a > 0) { this.x = a; } else { this.x = 0; } } }",
+        "public sealed class A { private i32[] x = new i32[2]; public readonly i32[] Expose() => this.x; }",
+        "public sealed class A { public i32 F(i32 x) => Math.Min(x, 0); }",
+    ] {
+        assert!(lower("Refusal.ys", source).is_err(), "{source}");
+    }
+}
