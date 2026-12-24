@@ -56,8 +56,15 @@ jobs:
         with:
           run-id: ${{ needs.verify.outputs.run_id }}
           github-token: ${{ github.token }}
+          pattern: jar-*
           path: out
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ needs.verify.outputs.run_id }}
+          github-token: ${{ github.token }}
+          name: symbols
+          path: out
       - name: Publish exact artifacts on the reviewed commit
         env:
           GH_TOKEN: ${{ github.token }}

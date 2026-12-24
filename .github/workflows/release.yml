@@ -15,6 +15,9 @@ on:
       - ".github/workflows/release.yml"
       - "scripts/verify-binary-release-request.py"
       - "scripts/test-binary-release-request.py"
+      - "scripts/merge-runtime-artifacts.py"
+      - "scripts/test-merge-runtime-artifacts.py"
+      - "scripts/build-runtime-windows.ps1"
       - ".github/workflows/native-worker-tests.yml"
       - ".github/workflows/debugger.yml"
       - "docs/native-build*.md"
@@ -40,6 +43,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Verify the reviewed binary release request policy
         run: python3 scripts/test-binary-release-request.py
+      - name: Verify the runtime artifact merge policy
+        run: python3 scripts/test-merge-runtime-artifacts.py
       - name: Validate release version
         run: |
           set -euo pipefail
@@ -51,12 +56,15 @@ jobs:
             exit 1
           fi
 
-  runtime:
+  runtime-linux:
     needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Rust (the toolchain and targets rust-toolchain.toml pins)
         run: rustup show active-toolchain || rustup toolchain install
@@ -80,9 +88,10 @@ jobs:
           workspaces: rust
 
       # Natives into every loader, their debug info zipped apart.
-      - name: Build the runtime (all platforms)
+      - name: Build Linux and macOS runtimes (cross-link Darwin)
         env:
           YOG_REQUIRE_ALL_TARGETS: "1"
+          YOG_TARGETS: linux-x86_64,linux-aarch64,macos-x86_64,macos-aarch64
         run: |
           set -euo pipefail
           ./build.sh runtime 2>&1 | tee "$RUNNER_TEMP/yog-runtime-build.log"
@@ -91,18 +100,72 @@ jobs:
             echo "Unexpected Zig linker or Darwin SDK warning" >&2
             exit 1
           fi
-          test "$(find fabric/src/main/resources/natives -type f | wc -l)" -eq 5
+          test "$(find fabric/src/main/resources/natives -type f | wc -l)" -eq 4
+          mkdir runtime-part
+          cp -a fabric/src/main/resources/natives artifacts/symbols runtime-part/
+          git rev-parse HEAD > runtime-part/source-sha
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: runtime-linux-part
+          path: runtime-part/
+          if-no-files-found: error
+
+  runtime-windows:
+    needs: preflight
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Windows host toolchain (GNU)
+        shell: bash
+        run: rustup set default-host x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: runtime-windows-gnu
+      - name: Build Windows runtime with native Cargo and split debug information
+        shell: pwsh
+        run: ./scripts/build-runtime-windows.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: runtime-windows-part
+          path: runtime-part/
+          if-no-files-found: error
+
+  runtime:
+    needs: [runtime-linux, runtime-windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: runtime-linux-part
+          path: runtime-parts/linux/
+      - uses: actions/download-artifact@v8
+        with:
+          name: runtime-windows-part
+          path: runtime-parts/windows/
+      - name: Validate platform identity and combine artifacts
+        run: |
+          set -euo pipefail
+          python3 scripts/test-merge-runtime-artifacts.py
+          python3 scripts/merge-runtime-artifacts.py merge runtime-parts runtime-merged "$GITHUB_SHA"
       - uses: actions/upload-artifact@v7
         with:
           name: natives
-          path: fabric/src/main/resources/natives/
+          path: runtime-merged/natives/
           if-no-files-found: error
-
       - uses: actions/upload-artifact@v7
         with:
           name: symbols
-          path: artifacts/yog-runtime-symbols.zip
+          path: runtime-merged/yog-runtime-symbols.zip
           if-no-files-found: error
 
   jar:
@@ -170,6 +233,7 @@ jobs:
           set -euo pipefail
           ./build.sh publish "${{ matrix.loader }}" --mc "${{ matrix.mc }}"
           ls artifacts/${{ matrix.loader }}/${{ matrix.mc }}/*.jar
+          python3 scripts/merge-runtime-artifacts.py verify-jars "${{ matrix.loader }}/src/main/resources/natives" artifacts/${{ matrix.loader }}/${{ matrix.mc }}/*.jar
 
       - uses: actions/upload-artifact@v7
         with:
@@ -194,8 +258,13 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
+          pattern: jar-*
           path: out
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: symbols
+          path: out
 
       - name: Release
         env:
