@@ -27,4 +27,20 @@ public sealed class Query {
         return result.ToArray();
     }
     public static i32 FindFloating(in List<f64> values, f64 needle) => values.IndexOf(needle);
+    public static i32 Sum(in IEnumerable<i32> values) {
+        let mut result = 0;
+        foreach (let value in values) {
+            if (value < 0) { continue; }
+            if (value == 99) { break; }
+            result += value;
+        }
+        return result;
+    }
+    public static i32 FromArray(in i32[] values) => Sum(in values);
+    public static i32 FromList(in List<i32> values) => Sum(in values);
+    public static i32 Counted(in IReadOnlyCollection<i32> values) => values.Count + Sum(in values);
+    public static i32 CountedArray(in i32[] values) => Counted(in values);
+    public static i32 CountedList(in List<i32> values) => Counted(in values);
+    public static bool AnyEnumerable(in IEnumerable<i32> values) => values.Any();
+    public static i32[] CopyEnumerable(in IEnumerable<i32> values) => values.ToArray();
 }

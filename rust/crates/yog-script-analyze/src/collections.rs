@@ -2,13 +2,15 @@
 //! name supplied by an authored project.
 use crate::{Type, Types, ast};
 
-use yog_script_ids::system::READ_ONLY_LIST;
+use yog_script_ids::system::{ENUMERABLE, READ_ONLY_COLLECTION, READ_ONLY_LIST};
 
 /// The collection contracts with an explicit compiler storage model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CollectionKind {
     List,
     ReadOnlyList,
+    ReadOnlyCollection,
+    Enumerable,
 }
 
 /// Compact availability of the unshadowed library contracts in a checked file.
@@ -16,6 +18,8 @@ pub enum CollectionKind {
 pub struct CollectionKinds {
     list: bool,
     read_only_list: bool,
+    read_only_collection: bool,
+    enumerable: bool,
 }
 
 impl CollectionKinds {
@@ -23,6 +27,8 @@ impl CollectionKinds {
         Self {
             list: is_library(yog_script_ids::system::LIST),
             read_only_list: is_library(READ_ONLY_LIST),
+            read_only_collection: is_library(READ_ONLY_COLLECTION),
+            enumerable: is_library(ENUMERABLE),
         }
     }
 
@@ -30,6 +36,10 @@ impl CollectionKinds {
         match name {
             yog_script_ids::system::LIST if self.list => Some(CollectionKind::List),
             READ_ONLY_LIST if self.read_only_list => Some(CollectionKind::ReadOnlyList),
+            READ_ONLY_COLLECTION if self.read_only_collection => {
+                Some(CollectionKind::ReadOnlyCollection)
+            }
+            ENUMERABLE if self.enumerable => Some(CollectionKind::Enumerable),
             _ => None,
         }
     }

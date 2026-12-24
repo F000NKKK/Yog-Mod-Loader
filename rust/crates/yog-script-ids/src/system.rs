@@ -109,6 +109,7 @@ pub const MATH: &str = "Math";
 /// a dictionary's item.
 pub const LIST: &str = "List";
 pub const READ_ONLY_LIST: &str = "IReadOnlyList";
+pub const READ_ONLY_COLLECTION: &str = "IReadOnlyCollection";
 pub const DICTIONARY: &str = "Dictionary";
 pub const ENUMERABLE: &str = "IEnumerable";
 /// What an iterator may give besides an `IEnumerable<T>`: its walk, an
@@ -131,7 +132,7 @@ pub const ARRAY_INTERFACES: [&str; 5] = [
     "ICollection",
     ENUMERABLE,
     READ_ONLY_LIST,
-    "IReadOnlyCollection",
+    READ_ONLY_COLLECTION,
 ];
 
 /// What an array goes through where one of its interfaces is wanted:

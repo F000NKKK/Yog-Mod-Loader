@@ -1,4 +1,4 @@
-//! Direct native storage for a checked local List and borrowed indexed views.
+//! Direct native storage for a checked local List and borrowed sequence views.
 //! No aliases or dynamically dispatched interface implementations are inferred.
 use super::{Result, Scope, expression, numeric_type, ty};
 use yog_script_analyze::{
@@ -54,7 +54,12 @@ pub(super) fn property(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option
         }
         let place = expression(expr, types, scope)?;
         match (kind, name.text.as_str()) {
-            (_, yog_script_ids::members::COUNT) => Ok(format!(
+            (
+                CollectionKind::List
+                | CollectionKind::ReadOnlyList
+                | CollectionKind::ReadOnlyCollection,
+                yog_script_ids::members::COUNT,
+            ) => Ok(format!(
                 "i32::try_from(({place}).len()).expect(\"collection count exceeds i32\")"
             )),
             (CollectionKind::List, "IsReadOnly") => Ok("false".into()),
@@ -251,7 +256,7 @@ fn source_slice(arg: &Arg, element: &Type, types: &Types, scope: &Scope<'_>) -> 
     Ok(format!("&({})[..]", super::ident("v", name)?))
 }
 
-/// A checked in-argument that can borrow contiguous storage as an indexed
+/// A checked in-argument that can borrow contiguous storage as a sequence
 /// view. No interface object or copy is introduced.
 pub(super) fn borrowed_view(
     arg: &Arg,

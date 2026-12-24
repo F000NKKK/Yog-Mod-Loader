@@ -66,6 +66,49 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    fn foreach(
+        &mut self,
+        declared: Option<&yog_script_analyze::ast::Type>,
+        name: &yog_script_analyze::ast::Name,
+        iter: &Expr,
+        body: &Stmt,
+    ) -> Result<()> {
+        // A borrowed contiguous sequence cannot escape or be mutated;
+        // primitive elements are copied, not boxed or enumerator-owned.
+        if !self.scope.borrowed_parameter(iter, self.types)
+            || self.types.conversion(iter).is_some()
+            || self.types.recast(iter).is_some()
+            || self.types.operator(iter).is_some()
+        {
+            return Err("native foreach requires a borrowed contiguous sequence".into());
+        }
+        let item = match ty(self.types, iter)? {
+            Type::Array(item, 1) => item.as_ref(),
+            other => self
+                .scope
+                .collections
+                .checked(other)
+                .map(|(_, item)| item)
+                .ok_or("native foreach requires a contiguous collection")?,
+        };
+        let item = numeric_type(item)?;
+        if let Some(declared) = declared
+            && self.scope.decl_type(declared)? != item
+        {
+            return Err("native foreach requires the exact element type".into());
+        }
+        let depth = self.loops.len();
+        self.code.push_str(&format!(
+            "'ys_loop_{depth}: for &{} in ({}).iter() ",
+            ident("v", &name.text)?,
+            self.emit(iter)?
+        ));
+        self.loops.push(false);
+        self.enclosed(body)?;
+        self.loops.pop();
+        Ok(())
+    }
+
     fn statement(&mut self, statement: &Stmt) -> Result<()> {
         match statement {
             Stmt::Local {
@@ -199,6 +242,14 @@ impl<'a> Body<'a> {
                     self.enclosed(otherwise)?;
                 }
             }
+            Stmt::Foreach {
+                ty: declared,
+                binding: Binding::One(name),
+                iter,
+                body,
+                mutable: false,
+                awaits: false,
+            } => self.foreach(declared.as_ref(), name, iter, body)?,
             Stmt::While { cond, body } => {
                 let depth = self.loops.len();
                 self.code

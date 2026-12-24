@@ -10,6 +10,7 @@ fn native_list_and_readonly_indexed_view_compile_and_run() {
     assert!(code.contains("Vec::<i32>::new()"));
     assert!(code.contains("v_values: &[i32]"));
     assert!(!code.contains("Box<"));
+    assert!(code.contains("for &v_value in (v_values).iter()"));
     let work = std::env::temp_dir().join(format!("yog-native-collections-{}", std::process::id()));
     std::fs::create_dir(&work).unwrap();
     let input = work.join("probe.rs");
@@ -31,6 +32,13 @@ fn main() {{
     assert_eq!(YsQuery::ys_CopyAndAppend(&[12,8]), [8,8,12]);
     assert_eq!(YsQuery::ys_FindFloating(&[f64::NAN,-0.0,0.0], f64::from_bits(0x7ff0000000000001)), 0);
     assert_eq!(YsQuery::ys_FindFloating(&[f64::NAN,-0.0,0.0], 0.0), 2);
+    assert_eq!(YsQuery::ys_FromArray(&[1,-1,2,99,4]), 3);
+    assert_eq!(YsQuery::ys_FromList(&[1,2,3]), 6);
+    assert_eq!(YsQuery::ys_CountedArray(&[1,2,3]), 9);
+    assert_eq!(YsQuery::ys_CountedList(&[]), 0);
+    assert!(YsQuery::ys_AnyEnumerable(&[0]));
+    assert!(!YsQuery::ys_AnyEnumerable(&[]));
+    assert_eq!(YsQuery::ys_CopyEnumerable(&[5,7]), [5,7]);
 }}
 "#
         ),
@@ -61,6 +69,9 @@ fn native_list_rejects_aliasing_escape_and_borrowed_mutation() {
         "public sealed class Bad { public static void Mutate(in List<i32> list) { list.Add(1); } }",
         "public sealed class Bad { public static List<i32> Escape() => new List<i32>(); }",
         "public sealed class Bad { public static void Mutate(in IReadOnlyList<i32> list) { list[0] = 2; } }",
+        "public sealed class Bad { public static void Mutate(in i32[] values) { foreach (let mut value in values) { value = 2; } } }",
+        "public sealed class Bad { public static i32[] Escape(in IEnumerable<i32> values) { let other = values; return other.ToArray(); } }",
+        "public interface IEnumerable<T> {} public sealed class Bad { public static void Iterate(in IEnumerable<i32> values) { foreach (let value in values) {} } }",
     ] {
         assert!(lower("Bad.ys", source).is_err(), "{source}");
     }

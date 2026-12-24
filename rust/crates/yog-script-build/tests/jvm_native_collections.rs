@@ -21,6 +21,12 @@ fn list_and_indexed_view_match_native_fixture_on_jvm() {
         floats.Add(Double.NaN); floats.Add(-0.0); floats.Add(0.0);
         ok &= t.QueryScript.Query.FindFloating(floats,Double.longBitsToDouble(0x7ff0000000000001L)) == 0;
         ok &= t.QueryScript.Query.FindFloating(floats,0.0) == 2;
+        ok &= t.QueryScript.Query.FromArray(new int[]{1,-1,2,99,4}) == 3;
+        ok &= t.QueryScript.Query.FromList(values) == 20;
+        ok &= t.QueryScript.Query.CountedArray(new int[]{1,2,3}) == 9;
+        ok &= t.QueryScript.Query.CountedList(new dev.yog.script.collections.generic.List<Integer>()) == 0;
+        ok &= t.QueryScript.Query.AnyEnumerable(values) && !t.QueryScript.Query.AnyEnumerable(new dev.yog.script.collections.generic.List<Integer>());
+        ok &= java.util.Arrays.equals(t.QueryScript.Query.CopyEnumerable(values),new int[]{12,8});
         return ok ? "PASS" : "FAIL";
     }).get()"#,
     ) else {
