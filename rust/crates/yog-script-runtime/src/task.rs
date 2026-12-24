@@ -47,6 +47,17 @@ impl<T> Task<T> {
         }
     }
 
+    /// Eagerly execute a compiled async frame up to its first suspension.
+    /// Pending work uses the scheduler entered by its host; a ready frame
+    /// does not require a scheduler. Awaiting the returned task is repeatable.
+    pub fn start<F>(future: F) -> Self
+    where
+        T: Send + Sync + 'static,
+        F: Future<Output = Result<T, TaskError>> + Send + 'static,
+    {
+        crate::scheduler::start_current(future)
+    }
+
     /// A task already successfully completed. No pending state or wait queue.
     #[must_use]
     pub fn from_result(value: T) -> Self {

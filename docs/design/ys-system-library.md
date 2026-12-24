@@ -181,6 +181,30 @@ this pass. The JVM retains its general async state machine and scheduler.
 The same ready-task fixture is run on a real JVM and on native Rust to
 check completion, repeated reads and integer overflow semantics.
 
+### Native pending Task inputs (experimental runtime link)
+
+The standalone generator accepts `script --runtime File.ys`. A linked
+host supplies the local `yog-script-runtime` crate, not an unpublished
+registry dependency automatically added to a mod. Static async methods
+can take ordinary owned scalar `Task<T>` parameters, await them repeatedly,
+store scalar results in immutable locals and return a scalar result.
+Rust compiles each generated `async move` into a typed stackless resume
+frame. The generated `yog_scheduler_plan(workers)` is a const compute-only
+plan: these input observers require wakeups but no I/O or timer driver.
+The caller selects worker count and enters its scheduler with
+`Scheduler::with_context` when creating pending work.
+
+A frame begins eagerly on its caller and, if it suspends, the same pinned
+future is scheduled on the entered multi-threaded runtime. An already-ready
+frame completes immediately; faults and cancellation propagate to all
+observers. Runtime-linked units expose one `Task<T>` type, including proven
+ready methods; ordinary ready-only units still elide the runtime. The
+pending frame currently uses a pinned allocation. Native delays, yield,
+arbitrary generic values, captured instance receivers and general async
+method calls remain separate compiler work. The JVM and native fixture
+exercise identical authored code, completion order and repeated observation.
+
+
 ## On the JVM
 
 - The collections are the runtime's, by hand (`[Intrinsic]`), in

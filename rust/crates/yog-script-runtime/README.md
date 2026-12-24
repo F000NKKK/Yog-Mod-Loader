@@ -13,8 +13,8 @@ without cancelling the producer or other observers.
 `Scheduler` runs stackless futures on a configured M:N worker pool, backed by
 Tokio's work-stealing executor. A constant `SchedulerPlan` selects worker count
 and a compute-only, timer, I/O or full event-driver configuration; drivers
-not required by the plan are not enabled. The actual generated async compiler
-will supply that plan; host code can already construct it with `const fn`. A scheduled frame receives one
+not required by the plan are not enabled. The experimental runtime-linked generator emits a compute-only plan for
+scalar Task input continuations; the host supplies worker count. A scheduled frame receives one
 executor task, not one thread or a second supervisor task. Its failure or
 cancellation is published to every observer. For unwinding builds, panics are
 caught at the poll boundary; aborting builds cannot catch panics. Cancellation
@@ -22,8 +22,15 @@ is cooperative at suspension points: blocking calls and CPU-only code are not
 forcibly interrupted. The host owns the scheduler and may explicitly shut it down
 with a timeout at the synchronous application boundary.
 
-This crate is not yet wired into general generated Yog Script async methods.
-The separately proven ready-only native lowering still elides the runtime.
+The experimental `yog-script-generator script --runtime File.ys` path
+links this source-built crate for static scalar Task-input continuations.
+`Task::start` eagerly polls the compiled frame, then schedules the same
+pinned future on an entered multi-threaded runtime if it is pending.
+The host enters it through `Scheduler::with_context` at synchronous task
+creation; there is no hidden thread-per-call runtime. A pending frame
+without a scheduler faults rather than blocking. General generated async
+methods remain future work; ordinary ready-only native lowering still elides
+the runtime.
 The compiler will generate the typed state machine and execution route; I/O,
 wakeup order and thread assignment are decided dynamically, so scheduling cannot
 be a fixed compile-time timeline. A `CancellationSource` broadcasts cancellation to independently cloned tokens;

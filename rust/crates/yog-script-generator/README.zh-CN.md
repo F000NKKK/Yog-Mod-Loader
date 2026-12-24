@@ -11,6 +11,14 @@ yog-script-generator --help
 yog-script-generator --version
 ```
 
+实验性异步代码生成（链接本地运行时）：
+
+```sh
+yog-script-generator script --runtime PendingWork.ys > PendingWork.g.rs
+```
+
+生成的 Rust 需要链接本地 `yog-script-runtime`。标量 Task 输入的状态机使用纯计算调度计划，不启动 I/O 或计时驱动。常规模组构建不会引入这一尚未发布的依赖。
+
 [`yog-script-toolchain`](../yog-script-toolchain/README.md).
 
 **MIT OR Apache-2.0**. [LICENSING.md](../../../LICENSING.md).

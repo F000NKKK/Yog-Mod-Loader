@@ -8,14 +8,14 @@ use std::{
     io,
     num::NonZeroUsize,
     panic::{AssertUnwindSafe, catch_unwind},
-    pin::pin,
-    task::Poll,
+    pin::{Pin, pin},
+    task::{Context, Poll, Waker},
     time::Duration,
 };
 
 use crate::{CancellationToken, DriverPlan, SchedulerPlan, Task, TaskCompletionSource, TaskError};
 use tokio::{
-    runtime::{Builder, Runtime},
+    runtime::{Builder, Handle, Runtime, RuntimeFlavor},
     task::AbortHandle,
 };
 use yog_sync::Arc;
@@ -78,18 +78,16 @@ impl Scheduler {
         T: Send + Sync + 'static,
         F: Future<Output = Result<T, TaskError>> + Send + 'static,
     {
-        let completion = TaskCompletionSource::new();
-        let task = completion.task();
-        let guard = ScheduledCompletion {
-            completion: Some(completion),
-        };
-        // One executor task owns the frame and completion guard. No extra
-        // supervisor task or OS thread is allocated for every continuation.
-        let Some(runtime) = self.runtime.as_ref() else {
-            unreachable!("only a consuming shutdown can remove the scheduler")
-        };
-        let abort = runtime.spawn(run(future, guard)).abort_handle();
-        ScheduledTask { task, abort }
+        let runtime = self.runtime.as_ref().expect("active scheduler");
+        spawn_on(runtime.handle(), future)
+    }
+
+    /// Enter this scheduler only for synchronous creation of compiled tasks.
+    /// No new pool is created per call, and nested entries restore the caller.
+    pub fn with_context<R>(&self, action: impl FnOnce() -> R) -> R {
+        let runtime = self.runtime.as_ref().expect("active scheduler");
+        let _entered = runtime.enter();
+        action()
     }
 
     /// Schedule a state machine under a cooperative cancellation context.
@@ -149,6 +147,46 @@ impl<T> ScheduledTask<T> {
     }
 }
 
+/// Poll an eagerly invoked generated frame once on its caller, then transfer
+/// the same pinned state to the current scheduler only if it suspends.
+pub(crate) fn start_current<T, F>(future: F) -> Task<T>
+where
+    T: Send + Sync + 'static,
+    F: Future<Output = Result<T, TaskError>> + Send + 'static,
+{
+    let mut future = Box::pin(future);
+    // The first worker poll always refreshes any registered waker. Completion
+    // between this poll and scheduling is observed on that worker poll.
+    let mut context = Context::from_waker(Waker::noop());
+    match poll_frame(future.as_mut(), &mut context) {
+        Poll::Ready(Ok(value)) => Task::from_result(value),
+        Poll::Ready(Err(error)) => Task::from_error(error),
+        Poll::Pending => match Handle::try_current() {
+            Ok(handle) if handle.runtime_flavor() == RuntimeFlavor::MultiThread => {
+                spawn_on(&handle, future).task()
+            }
+            _ => Task::from_error(TaskError::fault(
+                "pending task requires an entered Yog scheduler",
+            )),
+        },
+    }
+}
+
+fn spawn_on<T, F>(handle: &Handle, future: F) -> ScheduledTask<T>
+where
+    T: Send + Sync + 'static,
+    F: Future<Output = Result<T, TaskError>> + Send + 'static,
+{
+    let completion = TaskCompletionSource::new();
+    let task = completion.task();
+    let guard = ScheduledCompletion {
+        completion: Some(completion),
+    };
+    // A single worker task owns the frame and completion guard.
+    let abort = handle.spawn(run(future, guard)).abort_handle();
+    ScheduledTask { task, abort }
+}
+
 struct ScheduledCompletion<T> {
     completion: Option<TaskCompletionSource<T>>,
 }
@@ -175,17 +213,18 @@ where
     F: Future<Output = Result<T, TaskError>>,
 {
     let mut future = pin!(future);
-    let outcome = poll_fn(|cx| {
-        // An unwinding failure is captured at the poll boundary, so all
-        // observers see the same fault. The generated frame stays in place.
-        match catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(cx))) {
-            Ok(Poll::Ready(result)) => Poll::Ready(result),
-            Ok(Poll::Pending) => Poll::Pending,
-            Err(panic) => Poll::Ready(Err(TaskError::Fault(panic_text(&*panic)))),
-        }
-    })
-    .await;
+    let outcome = poll_fn(|cx| poll_frame(future.as_mut(), cx)).await;
     guard.finish(outcome.map(Arc::new));
+}
+
+fn poll_frame<T, F>(future: Pin<&mut F>, cx: &mut Context<'_>) -> Poll<Result<T, TaskError>>
+where
+    F: Future<Output = Result<T, TaskError>>,
+{
+    match catch_unwind(AssertUnwindSafe(|| future.poll(cx))) {
+        Ok(result) => result,
+        Err(panic) => Poll::Ready(Err(TaskError::Fault(panic_text(&*panic)))),
+    }
 }
 
 fn panic_text(payload: &(dyn Any + Send)) -> Arc<str> {

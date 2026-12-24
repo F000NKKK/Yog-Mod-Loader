@@ -1,0 +1,62 @@
+use std::{
+    future::Future, num::NonZeroUsize, pin::pin, sync::Arc,
+    task::{Context, Poll, Wake, Waker}, thread, time::{Duration, Instant},
+};
+use yog_script_runtime::{DriverPlan, Scheduler, SchedulerPlan, TaskCompletionSource, TaskError};
+
+struct ThreadWake(thread::Thread);
+impl Wake for ThreadWake { fn wake(self: Arc<Self>) { self.0.unpark(); } }
+fn wait<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future);
+    let waker = Waker::from(Arc::new(ThreadWake(thread::current())));
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut Context::from_waker(&waker)) { return value; }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(!remaining.is_zero(), "scheduler failed to wake observer");
+        thread::park_timeout(remaining);
+    }
+}
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+fn main() {
+    let ready = YsPendingWork::ys_Twice(YsPendingWork::ys_Ready(7), 2);
+    assert!(ready.is_completed_successfully());
+    assert_eq!(*ready.result().unwrap().unwrap(), 16);
+    assert_eq!(PLAN.drivers, DriverPlan::Compute);
+    let scheduler = Scheduler::from_plan(PLAN).unwrap();
+    let gate = TaskCompletionSource::new();
+    let outputs = scheduler.with_context(|| (0..256).map(|offset| YsPendingWork::ys_Twice(gate.task(), offset)).collect::<Vec<_>>());
+    assert!(outputs.iter().all(|task| !task.is_completed()));
+    gate.try_set_result(21);
+    for (offset, result) in outputs.iter().enumerate() {
+        assert_eq!(*wait(result.observe()).unwrap(), 42 + offset as i32);
+        assert_eq!(*wait(result.observe()).unwrap(), 42 + offset as i32);
+    }
+    let first = TaskCompletionSource::new();
+    let second = TaskCompletionSource::new();
+    let combined = scheduler.with_context(|| YsPendingWork::ys_Combine(first.task(), second.task()));
+    second.try_set_result(5);
+    assert!(!combined.is_completed());
+    first.try_set_result(i64::MAX);
+    assert_eq!(*wait(combined.observe()).unwrap(), i64::MIN + 4);
+
+    let fault = TaskCompletionSource::new();
+    let observed = scheduler.with_context(|| YsPendingWork::ys_Twice(fault.task(), 0));
+    let error = TaskError::fault("upstream");
+    fault.try_set_error(error.clone());
+    assert_eq!(wait(observed.observe()).unwrap_err(), error);
+    assert_eq!(wait(observed.observe()).unwrap_err(), error);
+
+    let cancellation = TaskCompletionSource::new();
+    let observed = scheduler.with_context(|| YsPendingWork::ys_Twice(cancellation.task(), 0));
+    cancellation.try_cancel();
+    assert_eq!(wait(observed.observe()).unwrap_err(), TaskError::Cancelled);
+
+    let no_context = TaskCompletionSource::new();
+    let rejected = YsPendingWork::ys_Twice(no_context.task(), 0);
+    assert!(rejected.is_faulted());
+    let unfinished = TaskCompletionSource::new();
+    let interrupted = scheduler.with_context(|| YsPendingWork::ys_Twice(unfinished.task(), 0));
+    scheduler.shutdown(Duration::from_secs(1));
+    assert_eq!(wait(interrupted.observe()).unwrap_err(), TaskError::Cancelled);
+}

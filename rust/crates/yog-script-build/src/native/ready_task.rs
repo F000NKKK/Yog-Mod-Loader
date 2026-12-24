@@ -1,8 +1,8 @@
 //! Eager native lowering for the provably non-throwing, already-ready Task
-//! subset. Pending work, user callbacks, identity and failure paths must not
-//! silently become synchronous native execution.
+//! subset, and opt-in pending Task input continuations. Runtime-backed
+//! state machines observe a shared task, not a single-consumption future.
 
-use std::{collections::BTreeSet, fmt::Write};
+use std::{cell::Cell, collections::BTreeSet, fmt::Write};
 
 use yog_script_analyze::{
     Type, Types,
@@ -17,7 +17,7 @@ use super::{Result, emit, numeric_type};
 /// Shared exactly once per output, not once per authored file. The result is
 /// borrowed so a completed task can be awaited repeatedly without reexecution.
 pub(super) const PRELUDE: &str = r#"
-/// An eager, proven-successful Yog Script task. Pending tasks are not yet lowered.
+/// An eager, proven-successful Yog Script task. No shared completion is needed.
 #[derive(Clone, Debug)]
 pub struct YogTask<T> { value: T }
 impl<T: Copy> YogTask<T> {
@@ -29,13 +29,23 @@ impl<T: Copy> YogTask<T> {
 }
 "#;
 
+/// Every currently supported pending input only needs in-memory wakeups.
+/// The host chooses worker count, while the driver requirements are fixed
+/// at source generation. Emitted once for the runtime-linked unit.
+pub(super) const RUNTIME_PLAN: &str = r#"
+pub const fn yog_scheduler_plan(workers: ::std::num::NonZeroUsize) -> ::yog_script_runtime::SchedulerPlan {
+    ::yog_script_runtime::SchedulerPlan::new(workers, ::yog_script_runtime::DriverPlan::Compute)
+}
+"#;
+
 pub(super) fn render(
     declaration: &Decl,
     method: &Method,
     types: &Types,
     scope: &emit::Scope<'_>,
     visibility: &str,
-) -> Result<String> {
+    allow_pending: bool,
+) -> Result<(String, bool)> {
     validate_signature(declaration, method, types)?;
     let scalar = result_scalar(method)?;
     let mut body = ReadyBody {
@@ -43,8 +53,14 @@ pub(super) fn render(
         scope,
         locals: BTreeSet::new(),
         tasks: BTreeSet::new(),
+        pending_inputs: BTreeSet::new(),
+        uses_ready: Cell::new(false),
+        runtime_linked: allow_pending,
     };
-    let mut params = body.parameters(method)?;
+    let mut params = body.parameters(method, allow_pending)?;
+    if !body.pending_inputs.is_empty() && scope.instance_receiver {
+        return Err("native pending task requires a static method until owned receiver frames are supported".into());
+    }
     if scope.instance_receiver {
         params = if params.is_empty() {
             "&self".into()
@@ -57,10 +73,25 @@ pub(super) fn render(
         .as_ref()
         .ok_or("native ready task requires a body")?;
     let code = body.method_body(method_body, &scalar)?;
-    Ok(format!(
-        "{visibility}fn {}({params}) -> YogTask<{scalar}> {{\n{code}}}\n",
-        emit::ident("ys", &method.name.text)?
-    ))
+    let name = emit::ident("ys", &method.name.text)?;
+    if body.pending_inputs.is_empty() {
+        let result = if allow_pending {
+            "::yog_script_runtime::Task"
+        } else {
+            "YogTask"
+        };
+        Ok((
+            format!("{visibility}fn {name}({params}) -> {result}<{scalar}> {{\n{code}}}\n"),
+            !allow_pending || body.uses_ready.get(),
+        ))
+    } else {
+        Ok((
+            format!(
+                "{visibility}fn {name}({params}) -> ::yog_script_runtime::Task<{scalar}> {{\n::yog_script_runtime::Task::start(async move {{\n{code}}})\n}}\n"
+            ),
+            body.uses_ready.get(),
+        ))
+    }
 }
 
 fn validate_signature(declaration: &Decl, method: &Method, types: &Types) -> Result<()> {
@@ -114,15 +145,37 @@ fn is_scalar(ty: &str) -> bool {
     matches!(ty, "i32" | "i64" | "f64" | "bool")
 }
 
+/// Only ordinary, owned scalar Task parameters may enter the experimental
+/// shared runtime ABI; no references or arbitrary generic values escape.
+fn scalar_task_input(ty: &yog_script_analyze::ast::Type) -> Result<Option<String>> {
+    let TypeKind::Path { path, args } = &ty.kind else {
+        return Ok(None);
+    };
+    if path.len() != 1 || path[0].text != TASK {
+        return Ok(None);
+    }
+    let [item] = args.as_slice() else {
+        return Err("native pending task requires Task<T> input".into());
+    };
+    let scalar = emit::decl_type(item)?;
+    if !is_scalar(&scalar) {
+        return Err("native pending task input requires a scalar result".into());
+    }
+    Ok(Some(scalar))
+}
+
 struct ReadyBody<'a> {
     types: &'a Types,
     scope: &'a emit::Scope<'a>,
     locals: BTreeSet<String>,
     tasks: BTreeSet<String>,
+    pending_inputs: BTreeSet<String>,
+    uses_ready: Cell<bool>,
+    runtime_linked: bool,
 }
 
 impl ReadyBody<'_> {
-    fn parameters(&mut self, method: &Method) -> Result<String> {
+    fn parameters(&mut self, method: &Method, allow_pending: bool) -> Result<String> {
         method
             .params
             .iter()
@@ -134,6 +187,16 @@ impl ReadyBody<'_> {
                     || p.default.is_some()
                 {
                     return Err("native ready tasks only take ordinary scalar parameters".into());
+                }
+                if let Some(scalar) = scalar_task_input(&p.ty)? {
+                    if !allow_pending {
+                        return Err("native pending Task inputs require explicit runtime-linked generation (--runtime)".into());
+                    }
+                    self.pending_inputs.insert(p.name.text.clone());
+                    return Ok(format!(
+                        "{}: ::yog_script_runtime::Task<{scalar}>",
+                        emit::ident("v", &p.name.text)?
+                    ));
                 }
                 let ty = emit::decl_type(&p.ty)?;
                 if !is_scalar(&ty) {
@@ -168,7 +231,16 @@ impl ReadyBody<'_> {
             return Err("native ready task return must keep the exact checked scalar type".into());
         }
         let value = self.scalar(value)?;
-        let _ = writeln!(code, "YogTask::ready({value})");
+        if self.pending_inputs.is_empty() {
+            let constructor = if self.runtime_linked {
+                "::yog_script_runtime::Task::from_result"
+            } else {
+                "YogTask::ready"
+            };
+            let _ = writeln!(code, "{constructor}({value})");
+        } else {
+            let _ = writeln!(code, "Ok({value})");
+        }
         Ok(code)
     }
 
@@ -182,7 +254,10 @@ impl ReadyBody<'_> {
         else {
             return Err("native ready task only supports immutable inferred locals".into());
         };
-        if self.locals.contains(&name.text) || self.tasks.contains(&name.text) {
+        if self.locals.contains(&name.text)
+            || self.tasks.contains(&name.text)
+            || self.pending_inputs.contains(&name.text)
+        {
             return Err("native ready task locals must not shadow one another".into());
         }
         let rendered = if let Type::Own(task, _) = self.checked(value)? {
@@ -261,6 +336,16 @@ impl ReadyBody<'_> {
     }
 
     fn await_ready(&self, task: &Expr) -> Result<String> {
+        if let ExprKind::Ident(name) = &task.kind
+            && self.pending_inputs.contains(name)
+            && self.types.is_local(task)
+        {
+            if !matches!(self.checked(task)?, Type::Own(owner, args) if owner == TASK && args.len() == 1 && numeric_type(&args[0]).is_ok())
+            {
+                return Err("native pending await requires an exact checked Task<T> input".into());
+            }
+            return Ok(format!("(*{}.observe().await?)", emit::ident("v", name)?));
+        }
         let rendered = match &task.kind {
             ExprKind::Ident(name) if self.tasks.contains(name) && self.types.is_local(task) => {
                 emit::ident("v", name)?
@@ -309,6 +394,7 @@ impl ReadyBody<'_> {
         {
             return Err("native ready task requires an exact scalar result".into());
         }
+        self.uses_ready.set(true);
         Ok(format!("YogTask::ready({})", self.scalar(&arg.value)?))
     }
 }

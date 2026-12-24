@@ -72,7 +72,7 @@ fn usage(group: &str, name: &str) -> &'static str {
         ("project", "add") => "<crate>    Add a Rust dependency",
         ("project", "remove") => "<crate>    Remove a Rust dependency",
         ("generate", "script") => {
-            "<file.ys>...    Generate a standalone native Rust compilation unit"
+            "[--runtime] <file.ys>...    Generate a standalone native Rust compilation unit"
         }
         ("generate", "workspace") => "[--json]    Generate the IDE workspace and bindings",
         ("generate", "ui") => "[files]    Generate UI source from YUI",

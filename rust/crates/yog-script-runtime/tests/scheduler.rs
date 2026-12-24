@@ -242,3 +242,58 @@ fn constant_scheduler_plan_selects_only_required_drivers() {
         .task();
     assert_eq!(*wait(elapsed.observe()).unwrap(), 7);
 }
+
+#[test]
+fn eager_start_runs_prefix_on_caller_and_moves_only_suspended_frames() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let caller = thread::current().id();
+    let gate = TaskCompletionSource::new();
+    let scheduler = scheduler(2);
+    let task = scheduler.with_context(|| {
+        let calls = Arc::clone(&calls);
+        let gate = gate.task();
+        yog_script_runtime::Task::start(async move {
+            assert_eq!(thread::current().id(), caller);
+            calls.fetch_add(1, Ordering::SeqCst);
+            gate.observe().await?;
+            assert_ne!(thread::current().id(), caller);
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(17)
+        })
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(!task.is_completed());
+    gate.try_set_result(());
+    assert_eq!(*wait(task.observe()).unwrap(), 17);
+    assert_eq!(*wait(task.observe()).unwrap(), 17);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    scheduler.shutdown(Duration::from_secs(1));
+}
+
+#[test]
+fn eager_start_without_a_scheduler_only_allows_completed_frames() {
+    let ready = yog_script_runtime::Task::start(async { Ok(3) });
+    assert!(ready.is_completed_successfully());
+    assert_eq!(*ready.result().unwrap().unwrap(), 3);
+    let failed =
+        yog_script_runtime::Task::<i32>::start(async { Err(TaskError::fault("initial failure")) });
+    assert_eq!(
+        failed.result().unwrap().unwrap_err(),
+        TaskError::fault("initial failure")
+    );
+    let pending = yog_script_runtime::Task::<i32>::start(pending());
+    assert!(pending.is_faulted());
+    let panicked = yog_script_runtime::Task::<i32>::start(async { panic!("eager unwind") });
+    assert_eq!(
+        panicked.result().unwrap().unwrap_err(),
+        TaskError::fault("eager unwind")
+    );
+
+    // A single-threaded executor is not the native M:N host contract.
+    let single = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let _entered = single.enter();
+    let rejected = yog_script_runtime::Task::<i32>::start(std::future::pending());
+    assert!(rejected.is_faulted());
+}

@@ -8,8 +8,8 @@ mod project;
 mod provider;
 mod ready_task;
 mod record;
-pub use files::lower_paths;
-pub use project::{NativeSource, lower_project};
+pub use files::{lower_paths, lower_paths_with_runtime};
+pub use project::{NativeSource, lower_project, lower_project_with_runtime};
 pub use provider::{Provider, ProviderParameter, Scalar, WireType};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +24,7 @@ type Result<T> = std::result::Result<T, String>;
 type PublicConstants<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
 #[derive(Default)]
 struct PublicClassMembers<'a> {
+    pending_tasks: bool,
     static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     readonly_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     mutating_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
@@ -49,6 +50,7 @@ pub struct RustSource {
     pub exports: BTreeMap<String, String>,
     providers: BTreeMap<String, Provider>,
     ready_tasks: bool,
+    runtime_plan: bool,
 }
 
 impl RustSource {
@@ -62,10 +64,14 @@ impl RustSource {
             exports,
             providers,
             ready_tasks: false,
+            runtime_plan: false,
         }
     }
 
     fn finish(mut self) -> Self {
+        if self.runtime_plan {
+            self.code.insert_str(0, ready_task::RUNTIME_PLAN);
+        }
         if self.ready_tasks {
             self.code.insert_str(0, ready_task::PRELUDE);
         }

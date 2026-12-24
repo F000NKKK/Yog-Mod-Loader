@@ -11,6 +11,14 @@ yog-script-generator --help
 yog-script-generator --version
 ```
 
+Экспериментальная генерация асинхронного кода с локальным рантаймом:
+
+```sh
+yog-script-generator script --runtime PendingWork.ys > PendingWork.g.rs
+```
+
+Сгенерированный Rust требует локальный `yog-script-runtime`. Планировщик получает план без I/O и таймеров для продолжений скалярных Task. Обычная сборка модов не добавляет эту неопубликованную зависимость.
+
 [`yog-script-toolchain`](../yog-script-toolchain/README.md).
 
 **MIT OR Apache-2.0**. [LICENSING.md](../../../LICENSING.md).

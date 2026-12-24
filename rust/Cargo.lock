@@ -2927,6 +2927,7 @@ dependencies = [
  "yog-script-ids",
  "yog-script-java",
  "yog-script-run",
+ "yog-script-runtime",
  "zip",
 ]
 

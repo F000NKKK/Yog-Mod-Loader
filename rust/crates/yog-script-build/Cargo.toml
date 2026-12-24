@@ -24,6 +24,8 @@ yog-ids = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
+# Source-only generated-frame integration; no runtime in the compiler dependency graph.
+yog-script-runtime = { path = "../yog-script-runtime" }
 criterion = { workspace = true, features = ["cargo_bench_support"] }
 
 [[bench]]

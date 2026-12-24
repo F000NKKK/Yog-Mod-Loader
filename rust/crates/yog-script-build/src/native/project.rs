@@ -26,6 +26,21 @@ pub struct NativeSource<'a> {
 /// unsupported lowering is reported with the original file and no partial
 /// Rust source is returned.
 pub fn lower_project(files: &[NativeSource<'_>]) -> Result<RustSource, Vec<Diagnostic>> {
+    lower_project_inner(files, false)
+}
+
+/// Explicit experimental code generation for hosts that link the source-built
+/// yog-script-runtime. Ordinary mod builds do not enable unpublished dependencies.
+pub fn lower_project_with_runtime(
+    files: &[NativeSource<'_>],
+) -> Result<RustSource, Vec<Diagnostic>> {
+    lower_project_inner(files, true)
+}
+
+fn lower_project_inner(
+    files: &[NativeSource<'_>],
+    pending_tasks: bool,
+) -> Result<RustSource, Vec<Diagnostic>> {
     if files.is_empty() {
         return Err(native_error(
             "<project>",
@@ -75,7 +90,7 @@ pub fn lower_project(files: &[NativeSource<'_>]) -> Result<RustSource, Vec<Diagn
     if !problems.is_empty() {
         return Err(problems);
     }
-    lower_checked(&checked)
+    lower_checked(&checked, pending_tasks)
 }
 
 /// The current standalone numeric emitter flattens mod functions into the
@@ -103,7 +118,10 @@ fn global_names(checked: &Checked) -> Vec<(u8, &str)> {
     names
 }
 
-fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, Vec<Diagnostic>> {
+fn lower_checked(
+    checked: &[(NativeSource<'_>, Checked)],
+    pending_tasks: bool,
+) -> Result<RustSource, Vec<Diagnostic>> {
     let mut code = String::new();
     let mut ready_tasks = false;
     let mut providers = BTreeMap::new();
@@ -114,7 +132,10 @@ fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, 
     for (class, field) in checked.iter().flat_map(|(_, unit)| class_constants(unit)) {
         public_constants.entry(class).or_default().insert(field);
     }
-    let mut classes = PublicClassMembers::default();
+    let mut classes = PublicClassMembers {
+        pending_tasks,
+        ..Default::default()
+    };
     for (_, unit) in checked {
         classes.collect(unit);
     }
@@ -152,6 +173,7 @@ fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, 
     if problems.is_empty() {
         let mut output = RustSource::new(code, providers);
         output.ready_tasks = ready_tasks;
+        output.runtime_plan = pending_tasks;
         Ok(output.finish())
     } else {
         Err(problems)
