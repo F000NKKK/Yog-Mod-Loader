@@ -49,6 +49,29 @@ def gh_api(path):
     return json.loads(subprocess.check_output(["gh", "api", path], text=True))
 
 
+def require_crate_release_chain(source, parent, repo, git_read, api):
+    """Allow only explicitly successful, linear publication requests after source."""
+    workflows = {
+        "rust/release-request.json": ".github/workflows/publish-crates.yml",
+        ".github/bootstrap-crates-request.json": ".github/workflows/bootstrap-crates.yml",
+    }
+    commits = git_read("rev-list", "--reverse", "--first-parent", f"{source}..{parent}").splitlines()
+    require(bool(commits) and commits[-1] == parent, "Missing publication request chain")
+    previous = source
+    for commit in commits:
+        require(git_read("rev-list", "--parents", "-n1", commit).split() == [commit, previous],
+                "Publication requests must follow the reviewed source linearly")
+        changed = git_read("diff", "--name-only", previous, commit).splitlines()
+        require(len(changed) == 1 and changed[0] in workflows, "Only crate release requests may follow the reviewed source")
+        path = changed[0]
+        request = json.loads(git_read("show", f"{commit}:{path}"))
+        require(request.get("expected_sha") == previous and request.get("publish") is True,
+                "Invalid crate publication request identity")
+        runs = api(f"repos/{repo}/actions/runs?head_sha={commit}&event=push&per_page=100")["workflow_runs"]
+        require_workflow(runs, commit, workflows[path])
+        previous = commit
+
+
 def verify(request, repo, git_read=git, api=gh_api):
     source = request["source_sha"]
     parent = request["expected_sha"]
@@ -60,10 +83,7 @@ def verify(request, repo, git_read=git, api=gh_api):
         spec.loader.exec_module(fallback)
         fallback.verify(request, repo, git_read, api, validate_run)
     elif source != parent:
-        require(git_read("rev-parse", parent + "^") == source, "Source is not the reviewed parent")
-        require(git_read("diff", "--name-only", source, parent).splitlines() == ["rust/release-request.json"], "Only a crate release request may follow the reviewed source")
-        crate_runs = api(f"repos/{repo}/actions/runs?head_sha={parent}&event=push&per_page=100")["workflow_runs"]
-        require_workflow(crate_runs, parent, ".github/workflows/publish-crates.yml")
+        require_crate_release_chain(source, parent, repo, git_read, api)
     version = request["version"]
     require(f"mod_version={version}" in git_read("show", f"{source}:version.properties").splitlines(), "Version does not match the reviewed source")
     require(bool(git_read("show", f"{source}:docs/releases/{version}.md")), "Missing release notes")

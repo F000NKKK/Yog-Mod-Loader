@@ -13,6 +13,8 @@ on:
       - "version.properties"
       - "docs/releases/**"
       - ".github/workflows/release.yml"
+      - "scripts/verify-binary-release-request.py"
+      - "scripts/test-binary-release-request.py"
   workflow_dispatch:
 
 # Each version tag is independent. User-triggered release runs are not cancelled.
