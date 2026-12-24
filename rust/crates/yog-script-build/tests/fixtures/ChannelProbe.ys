@@ -1,0 +1,7 @@
+using System.Threading.Channels;
+
+public static class ChannelProbe {
+    public static Channel<i32> Bounded(i32 capacity, BoundedChannelFullMode fullMode) =>
+        Channel.CreateBounded<i32>(capacity, fullMode);
+    public static Channel<i32> Unbounded() => Channel.CreateUnbounded<i32>();
+}

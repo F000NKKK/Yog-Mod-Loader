@@ -1,0 +1,78 @@
+((java.util.function.Supplier<String>) () -> {
+    var modes = new dev.yog.script.threading.channels.BoundedChannelFullMode[]{
+        dev.yog.script.threading.channels.BoundedChannelFullMode.Wait,
+        dev.yog.script.threading.channels.BoundedChannelFullMode.DropNewest,
+        dev.yog.script.threading.channels.BoundedChannelFullMode.DropOldest,
+        dev.yog.script.threading.channels.BoundedChannelFullMode.DropWrite};
+    int[][] expected = {{1,2},{1,3},{2,3},{1,2}};
+    for(int mode=0;mode<4;mode++){
+        var c=t.ChannelProbeScript.ChannelProbe.Bounded(2,modes[mode]);
+        if(!c.Writer().TryWrite(1)||!c.Writer().TryWrite(2)||c.Writer().TryWrite(3)!=(mode!=0))return "admission";
+        c.Writer().Complete();c.Writer().Complete();
+        if(c.Writer().TryWrite(4)||!c.Writer().WriteAsync(4).IsFaulted()||c.Reader().Completion().IsCompleted())return "close";
+        for(int item:expected[mode]) if(c.Reader().Read()!=item)return "fifo";
+        if(c.Reader().WaitToReadAsync().Result()||!c.Reader().Completion().IsCompletedSuccessfully()
+            ||!c.Reader().ReadAsync().IsFaulted())return "drain";
+    }
+    var pending=t.ChannelProbeScript.ChannelProbe.Bounded(1,modes[0]);
+    pending.Writer().TryWrite(10);
+    var w1=pending.Writer().WriteAsync(20);
+    var w2=pending.Writer().WriteAsync(30);
+    if(w1.IsCompleted()||w2.IsCompleted())return "backpressure";
+    w1.onDoneUncaptured(()->{throw new IllegalStateException("observer");});
+    try{pending.Writer().Complete();return "observer ignored";}catch(IllegalStateException expectedFailure){}
+    if(!w1.IsFaulted()||!w2.IsFaulted()||pending.Reader().Completion().IsCompleted())return "pending close";
+    if(pending.Reader().Read()!=10||pending.Reader().TryRead()!=null||!pending.Reader().Completion().IsCompletedSuccessfully())return "accepted only";
+    var empty=t.ChannelProbeScript.ChannelProbe.Bounded(1,modes[0]);
+    var wait1=empty.Reader().WaitToReadAsync();var wait2=empty.Reader().WaitToReadAsync();
+    wait1.onDoneUncaptured(()->{throw new IllegalArgumentException("observer");});
+    try{empty.Writer().Complete();return "reader observer ignored";}catch(IllegalArgumentException expectedFailure){}
+    if(wait1.Result()||wait2.Result()||!empty.Reader().Completion().IsCompletedSuccessfully())return "all readers settled";
+
+    var pool=java.util.concurrent.Executors.newFixedThreadPool(8);
+    try {
+        for(int iteration=0;iteration<256;iteration++){
+            var channel=t.ChannelProbeScript.ChannelProbe.Bounded(1,modes[0]);
+            channel.Writer().TryWrite(-1);
+            var barrier=new java.util.concurrent.CyclicBarrier(3);
+            var first=pool.submit(()->{barrier.await();return channel.Writer().WriteAsync(1);});
+            var second=pool.submit(()->{barrier.await();return channel.Reader().Read();});
+            barrier.await();
+            channel.Writer().Complete();
+            var write=first.get(8,java.util.concurrent.TimeUnit.SECONDS);
+            if(second.get(8,java.util.concurrent.TimeUnit.SECONDS)!=-1)return "race read";
+            var last=channel.Reader().TryRead();
+            if(!write.IsCompleted()||((last!=null)!=write.IsCompletedSuccessfully())||(last!=null&&last!=1)
+                ||!channel.Reader().Completion().IsCompletedSuccessfully())return "race close";
+        }
+        var channel=t.ChannelProbeScript.ChannelProbe.Bounded(1,modes[0]);
+        var readers=new java.util.ArrayList<java.util.concurrent.Future<java.util.List<Integer>>>();
+        for(int i=0;i<4;i++) readers.add(pool.submit(()->{
+            var output=new java.util.ArrayList<Integer>();
+            while(channel.Reader().WaitToReadAsync().Result()){
+                var value=channel.Reader().TryRead();
+                if(value!=null)output.add(value);
+            }
+            return output;
+        }));
+        var writers=new java.util.ArrayList<java.util.concurrent.Future<?>>();
+        for(int producer=0;producer<4;producer++){
+            final int base=producer*1024;
+            writers.add(pool.submit(()->{for(int j=0;j<1024;j++)channel.Writer().WriteAsync(base+j).Wait();}));
+        }
+        for(var writer:writers)writer.get(8,java.util.concurrent.TimeUnit.SECONDS);
+        channel.Writer().Complete();
+        var output=new java.util.ArrayList<Integer>();
+        for(var reader:readers)output.addAll(reader.get(8,java.util.concurrent.TimeUnit.SECONDS));
+        java.util.Collections.sort(output);
+        if(output.size()!=4096)return "lost/duplicate";
+        for(int i=0;i<4096;i++)if(output.get(i)!=i)return "item";
+        if(!channel.Reader().Completion().IsCompletedSuccessfully())return "completion";
+    }catch(Exception failure){throw new RuntimeException(failure);}
+    finally{pool.shutdownNow();}
+    var unbounded=t.ChannelProbeScript.ChannelProbe.Unbounded();
+    for(int i=0;i<1024;i++)if(!unbounded.Writer().TryWrite(i))return "unbounded";
+    unbounded.Writer().Complete();
+    for(int i=0;i<1024;i++)if(unbounded.Reader().Read()!=i)return "unbounded fifo";
+    return "PASS";
+}).get()

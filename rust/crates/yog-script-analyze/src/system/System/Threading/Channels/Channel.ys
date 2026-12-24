@@ -29,16 +29,16 @@ public readonly class Channel<T> {
 [Intrinsic]
 [Threads(ThreadSafety.Guarded)]
 public readonly class ChannelWriter<T> {
-    /// Writes `item` unless it's full or completed: whether it did.
+    /// Writes `item` according to the full mode; false in Wait mode when full, or when completed.
     [Crosses(nameof(item), Crossing.Moved)]
     public bool TryWrite(T item);
-    /// Writes `item`, waiting for room (a full bounded channel).
+    /// Writes `item`, waiting for room (a full bounded channel); faults if closed before admission.
     [Crosses(nameof(item), Crossing.Moved)]
     public Task WriteAsync(T item);
     /// Writes `item`, blocking for room.
     [Crosses(nameof(item), Crossing.Moved)]
     public void Write(T item);
-    /// No more items: readers end once they've read the rest.
+    /// No new admissions: pending writes fault and readers drain accepted items.
     public void Complete();
 }
 

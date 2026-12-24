@@ -51,12 +51,43 @@ generation supports the bundled `CancellationToken` parameter and explicit
 `ThrowIfCancellationRequested()` statements before/after scalar awaits; no
 implicit cancellation of an upstream task is added. A checked body without
 suspension directly constructs a completed or cancelled task, without a
-pinned future. JVM cancellation currently reports a panic through the task's
-fault path; native reports a distinct cancelled outcome. Native host deadlines
+pinned future. Both JVM and native tasks distinguish cancellation from
+ordinary faults. Native host deadlines
 use `CancellationTokenSource::cancel_after(&scheduler, duration)` and
 `clear_deadline()`. They reuse the existing timer-enabled
 scheduler, atomically revoke a superseded registration, and publish
 cancellation outside the source gate. Scheduler shutdown drops pending
 timers; a live source can be rearmed. Native callback registration,
-language-level source/deadline construction, channels and general select
+language-level source/deadline construction and general select
 remain subsequent layers.
+
+## In-memory channels
+
+`Channel<T>::bounded(NonZeroUsize, BoundedChannelFullMode)` and
+`Channel<T>::unbounded()` provide shared reader and writer endpoints without a
+second executor. The buffer owns arbitrary native values and moves each item
+out once. Wait, DropNewest, DropOldest and DropWrite modes use the same
+linearized admission lock; an unsuccessful immediate write returns its original
+item (`TryWriteError::Full/Closed`). The discard paths release the lock before
+dropping the payload, which may itself use the channel.
+
+Native `writer.write`, `reader.read`, `reader.read_next` and
+`reader.wait_to_read` are fused awaitable operations, beginning on their first
+poll; they are not yet the eager, repeatably observable YS Task-returning
+methods. They suspend on Tokio Notify using the existing compute scheduler,
+without a child task, a forwarding thread or busy polling. Notifications
+at empty/nonempty, full/room and close transitions are registered before
+observing queue state. Competing waiters retry the condition; FIFO is for
+admitted items, not a strict fairness guarantee between suspended producers.
+The optional cancellation wrappers use the existing CancellationToken race
+and remove the suspended registration when dropped. A pending cancelled
+write drops its still-owned item; an accepted write is not rolled back.
+
+`complete` closes admission, rejects blocked sends and wakes all relevant
+waiters. Accepted items drain in FIFO order; `read_next` returns None only
+once drained, and reader completion settles once through the existing
+TaskCompletionSource. Endpoints are clonable but closing is explicit; dropping
+one endpoint does not close the others. If all endpoints disappear before
+closure, an outstanding standalone completion is abandoned. The JVM channel
+uses the same close/admission policy; native source-level generic Channel
+lowering and nullable JVM payload semantics remain separate work.

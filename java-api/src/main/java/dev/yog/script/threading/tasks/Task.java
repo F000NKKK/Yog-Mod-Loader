@@ -5,6 +5,7 @@ import dev.yog.script.YsPanic;
 import dev.yog.script.threading.SynchronizationContext;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Yog Script's {@code System.Threading.Tasks.Task}: work that finishes
@@ -336,16 +337,17 @@ public class Task {
             woken = waiting;
             waiting = List.of();
         }
-        notifyWaiters(woken);
+        publishObservers(woken, Runnable::run);
         return true;
     }
 
-    /** Every observer sees the winning outcome even if another throws. */
-    private static void notifyWaiters(List<Runnable> woken) {
+    /** Runtime completion batch: every observer is notified even if another
+     * throws. Call only after releasing the producer's state lock. */
+    public static <T> void publishObservers(Iterable<T> observers, Consumer<T> publish) {
         Throwable first = null;
-        for (Runnable waiter : woken) {
+        for (T observer : observers) {
             try {
-                waiter.run();
+                publish.accept(observer);
             } catch (RuntimeException | java.lang.Error failure) {
                 if (first == null) {
                     first = failure;

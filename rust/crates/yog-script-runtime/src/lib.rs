@@ -2,6 +2,7 @@
 //! machines. Ready-only compiler elision is independent of the pending path.
 
 mod cancellation;
+mod channel;
 mod completion;
 mod deadline;
 mod error;
@@ -11,6 +12,7 @@ mod shared;
 mod task;
 
 pub use cancellation::{CancellationSource, CancellationToken, CancellationTokenSource};
+pub use channel::{BoundedChannelFullMode, Channel, ChannelReader, ChannelWriter, TryWriteError};
 pub use completion::TaskCompletionSource;
 pub use error::{TaskError, TaskStatus};
 pub use plan::{DriverPlan, SchedulerPlan};

@@ -369,12 +369,56 @@ signals (deduplicated at construction) instead of launching forwarding
 tasks. Each observer unregisters its own wakers on drop. A fused
 `CancellationToken::race` provides cancellation-first selection at suspension
 points, with a direct path for None; it does not roll back side effects.
-Native source drop cancels its lifetime. The JVM currently represents an
-explicit cancellation panic as a task failure; native exposes
-`TaskError::Cancelled`. The control flow is tested on both backends, but
-terminal status taxonomy is not yet unified. Native source construction in
+Native source drop cancels its lifetime. Both backends now distinguish
+terminal cancellation from ordinary faults. Native source construction in
 YS, callback registration, and general channel/select lowering are not
 part of this subset.
+
+### Native in-memory channel foundation
+
+The runtime supplies typed bounded and unbounded many-producer,
+many-consumer channels and clonable reader/writer endpoints. Four full modes
+(Wait, DropNewest, DropOldest, DropWrite) share a single admission and buffer
+lock. Wait-mode `try_write` returns the original owned item on failure.
+Accepted values move out once in FIFO order. Drop modes publish the new
+state before disposing the displaced value outside the lock. A channel can
+therefore carry move-only native payloads without boxing or copying them.
+
+Fused native send/receive/readiness futures use the existing Tokio Notify
+and compute-only worker scheduler, not a second pool. Notify's broadcast
+generation is captured before examining the condition; wakeups occur at
+empty-to-readable, full-to-writable and close transitions. No lost wakeup
+between checking state and first polling the notification, no worker
+blocking or busy-wait. The existing cancellation token's selection
+unregisters dropped waiters. Accepted items cannot be rolled back;
+not-yet-admitted cancelled/dropped sends dispose their owned payload.
+A competing producer can win admission after a notification; strict FIFO
+fairness between waiting producers is not promised.
+
+Completion closes admission, rejects blocked writes and releases all
+observers outside the lock; already accepted items drain before the shared
+TaskCompletionSource settles. The JVM previously had a split
+try-write/register race and admitted pending writes after completion; it
+now performs admission atomically, captures readiness under the monitor,
+rejects waiting writers and uses Task's existing all-observer publication
+to prevent one failing observer from stranding the others.
+
+Tests cover native move-only values, all four overflow modes, 256
+concurrent close/admission/drain races, cancellation and discarded-value
+reentrancy; 8 producers and 4 consumers exchange exactly 8192 items with a
+17-item buffer on two real workers; 25 parallel release repetitions.
+The actual JVM fixture compiles YS Channel construction and checks all
+four modes, 256 close races, failing observers, 4096 exact deliveries with
+4 producers/4 consumers and a capacity-one channel. Native compute-mode
+throughput on AMD EPYC 9V45/Rust 1.100, CPUs 3/4, two runs, median seven
+samples of 65536 delivered values: capacity 1, 2.578/3.655 million items/s;
+64, 12.450/9.942 million; 1024, 13.827/10.273 million. These are native
+host measurements, not comparisons with the JVM or a full-game benchmark.
+
+This is the host foundation; generated YS immediately-awaited channel
+calls, eager separately observable Task handles, strict waiter fairness,
+language-level select and nullable payload parity are still work to do.
+Existing Java signatures and the generated provider ABI are unchanged.
 
 ### Reschedulable cancellation deadlines
 

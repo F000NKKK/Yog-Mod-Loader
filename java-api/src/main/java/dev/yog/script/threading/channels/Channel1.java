@@ -40,65 +40,91 @@ public final class Channel1<T> extends TypedObject {
 
     private record Pending<T>(T item, Task done) {}
 
-    /** {@code item} written now, as the full mode says when there's no room: whether it went in. */
+    private enum Admission { Accepted, Dropped, Full, Closed }
+
+    /** Admission and pending registration use the same monitor. */
+    private Admission admit(T item) {
+        if (completed) {
+            return Admission.Closed;
+        }
+        if (items.size() >= capacity) {
+            if (fullMode == BoundedChannelFullMode.DropWrite) {
+                return Admission.Dropped;
+            }
+            if (fullMode == BoundedChannelFullMode.DropNewest) {
+                items.pollLast();
+            } else if (fullMode == BoundedChannelFullMode.DropOldest) {
+                items.pollFirst();
+            } else {
+                return Admission.Full;
+            }
+        }
+        items.addLast(item);
+        return Admission.Accepted;
+    }
+
+    /** {@code item} written now, as the full mode says when there's no room. */
     boolean tryWrite(T item) {
+        Admission admission;
         List<Task1<Boolean>> woken;
         synchronized (this) {
-            if (completed) {
-                return false;
-            }
-            if (items.size() >= capacity) {
-                if (fullMode == BoundedChannelFullMode.DropWrite) {
-                    return true;
-                }
-                if (fullMode == BoundedChannelFullMode.DropNewest) {
-                    items.pollLast();
-                } else if (fullMode == BoundedChannelFullMode.DropOldest) {
-                    items.pollFirst();
-                } else {
-                    return false;
-                }
-            }
-            items.addLast(item);
-            woken = takeReaders();
+            admission = admit(item);
+            woken = admission == Admission.Accepted ? takeReaders() : List.of();
         }
-        woken.forEach(t -> t.finish(true));
-        return true;
+        Task.publishObservers(woken, t -> t.finish(true));
+        return admission == Admission.Accepted || admission == Admission.Dropped;
     }
 
     /** {@code item} written once there's room. */
     Task writeAsync(T item) {
-        if (tryWrite(item)) {
-            return Task.CompletedTask();
-        }
-        Task done = new Task();
+        Admission admission;
+        List<Task1<Boolean>> woken;
         synchronized (this) {
-            if (completed) {
-                done.fail(new dev.yog.script.YsPanic("the channel is completed", "ChannelWriter.WriteAsync"));
+            admission = admit(item);
+            if (admission == Admission.Full) {
+                Task done = new Task();
+                writers.addLast(new Pending<>(item, done));
                 return done;
             }
-            if (items.size() < capacity) {
-                // Room came between.
-                items.addLast(item);
-                done.finish();
-            } else {
-                writers.addLast(new Pending<>(item, done));
-            }
+            woken = admission == Admission.Accepted ? takeReaders() : List.of();
         }
-        return done;
+        if (admission == Admission.Closed) {
+            Task done = new Task();
+            done.fail(closedWrite());
+            return done;
+        }
+        Task.publishObservers(woken, t -> t.finish(true));
+        return Task.CompletedTask();
+    }
+
+    private dev.yog.script.YsPanic closedWrite() {
+        return new dev.yog.script.YsPanic("the channel is completed", "ChannelWriter.WriteAsync");
     }
 
     void complete() {
         List<Task1<Boolean>> woken;
+        List<Pending<T>> rejected;
+        boolean readable;
         synchronized (this) {
             if (completed) {
                 return;
             }
             completed = true;
+            readable = !items.isEmpty();
             woken = takeReaders();
+            rejected = new ArrayList<>(writers);
+            writers.clear();
         }
-        woken.forEach(t -> t.finish(!items.isEmpty()));
-        finishIfDrained();
+        // Only admitted items drain. Pending writes cannot enter after closure.
+        try {
+            Task.publishObservers(rejected, pending -> pending.done().fail(closedWrite()));
+        } finally {
+            try {
+                Task.publishObservers(woken, t -> t.finish(readable));
+            } finally {
+                finishIfDrained();
+            }
+        }
     }
 
     /** The next item, if there's one now (a waiting writer's moving in after it). */
@@ -107,7 +133,7 @@ public final class Channel1<T> extends TypedObject {
         Pending<T> moved = null;
         synchronized (this) {
             item = items.pollFirst();
-            if (item != null && !writers.isEmpty()) {
+            if (item != null && !completed && !writers.isEmpty()) {
                 moved = writers.pollFirst();
                 items.addLast(moved.item());
             }
@@ -144,6 +170,9 @@ public final class Channel1<T> extends TypedObject {
     }
 
     private List<Task1<Boolean>> takeReaders() {
+        if (readers.isEmpty()) {
+            return List.of();
+        }
         List<Task1<Boolean>> woken = new ArrayList<>(readers);
         readers.clear();
         return woken;
