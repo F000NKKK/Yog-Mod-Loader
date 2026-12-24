@@ -1,0 +1,171 @@
+//! Lower checked statements while preserving owned array moves and borrowed places.
+use super::{Result, Scope, binary, expression, ident, numeric_type, ty};
+use yog_script_analyze::{
+    Type, Types,
+    ast::{Binding, Block, Expr, ExprKind, Stmt},
+};
+
+pub(in crate::native) struct Body<'a> {
+    types: &'a Types,
+    scope: &'a Scope<'a>,
+    result: &'a str,
+    pub code: String,
+}
+
+impl<'a> Body<'a> {
+    pub fn new(types: &'a Types, scope: &'a Scope<'a>, result: &'a str) -> Self {
+        Self {
+            types,
+            scope,
+            result,
+            code: String::new(),
+        }
+    }
+
+    fn emit(&self, e: &Expr) -> Result<String> {
+        expression(e, self.types, self.scope)
+    }
+
+    pub fn return_expr(&mut self, e: &Expr) -> Result<()> {
+        if self.scope.checked_type(ty(self.types, e)?)? != self.result {
+            return Err("native return requires an exact result type".into());
+        }
+        self.code.push_str(&format!("return {};\n", self.emit(e)?));
+        Ok(())
+    }
+
+    pub fn block(&mut self, block: &Block) -> Result<()> {
+        for statement in &block.stmts {
+            self.statement(statement)?;
+        }
+        Ok(())
+    }
+
+    fn enclosed(&mut self, statement: &Stmt) -> Result<()> {
+        self.code.push_str("{\n");
+        if let Stmt::Block(block) = statement {
+            self.block(block)?;
+        } else {
+            self.statement(statement)?;
+        }
+        self.code.push_str("}\n");
+        Ok(())
+    }
+
+    fn statement(&mut self, statement: &Stmt) -> Result<()> {
+        match statement {
+            Stmt::Local {
+                ty: declared,
+                binding: Binding::One(name),
+                value: Some(value),
+                mutable,
+            } => {
+                let t = ty(self.types, value)?;
+                if matches!(t, Type::Array(_, 1))
+                    && !matches!(value.kind, ExprKind::NewArray { .. })
+                {
+                    return Err("aliased local arrays are not supported by native lowering".into());
+                }
+                let keyword = if *mutable || matches!(t, Type::Array(_, 1)) {
+                    "mut "
+                } else {
+                    ""
+                };
+                let declared = declared
+                    .as_ref()
+                    .map(|t| self.scope.decl_type(t))
+                    .transpose()?;
+                let value_type = self.scope.checked_type(t)?;
+                if declared.as_deref().is_some_and(|ty| ty != value_type) {
+                    return Err("native local initialization requires an exact type".into());
+                }
+                let annotation = declared.map(|t| format!(": {t}")).unwrap_or_default();
+                self.code.push_str(&format!(
+                    "let {keyword}{}{annotation} = {};\n",
+                    ident("v", &name.text)?,
+                    self.emit(value)?
+                ));
+            }
+            Stmt::Assign { place, op, value } => {
+                if self.scope.borrowed_place(place, self.types) {
+                    return Err("native in arrays cannot be mutated".into());
+                }
+                let t = ty(self.types, place)?;
+                if ty(self.types, value)? != t || self.types.assigned(place).is_some() {
+                    return Err(
+                        "native assignment requires a scalar without implicit conversion".into(),
+                    );
+                }
+                if matches!(t, Type::Array(_, 1)) {
+                    let ExprKind::Move(source) = &value.kind else {
+                        return Err("owned native array replacement requires move".into());
+                    };
+                    if op.is_some()
+                        || !matches!(&place.kind, ExprKind::Member { expr, name, safe: false } if matches!(expr.kind, ExprKind::This) && self.scope.fields.contains(name.text.as_str()))
+                        || !matches!(source.kind, ExprKind::Ident(_))
+                        || !self.types.is_local(source)
+                        || self.scope.borrowed_parameter(source, self.types)
+                    {
+                        return Err(
+                            "native array move requires an owned field and local source".into()
+                        );
+                    }
+                    self.code.push_str(&format!(
+                        "{} = {};\n",
+                        self.emit(place)?,
+                        self.emit(source)?
+                    ));
+                    return Ok(());
+                }
+                numeric_type(t)?;
+                let dest = self.emit(place)?;
+                let value = self.emit(value)?;
+                let rhs = if let Some(op) = op {
+                    binary(*op, t, &dest, &value)?
+                } else {
+                    value
+                };
+                self.code.push_str(&format!("{dest} = {rhs};\n"));
+            }
+            Stmt::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.code.push_str(&format!("if {} ", self.emit(cond)?));
+                self.enclosed(then)?;
+                if let Some(otherwise) = otherwise {
+                    self.code.push_str("else ");
+                    self.enclosed(otherwise)?;
+                }
+            }
+            Stmt::While { cond, body } => {
+                self.code.push_str(&format!("while {} ", self.emit(cond)?));
+                self.enclosed(body)?;
+            }
+            Stmt::For {
+                init: Some(init),
+                cond: Some(cond),
+                step: Some(step),
+                body,
+            } => {
+                self.code.push_str("{\n");
+                self.statement(init)?;
+                self.code
+                    .push_str(&format!("while {} {{\n", self.emit(cond)?));
+                self.enclosed(body)?;
+                self.statement(step)?;
+                self.code.push_str("}\n}\n");
+            }
+            Stmt::Block(block) => {
+                self.code.push_str("{\n");
+                self.block(block)?;
+                self.code.push_str("}\n");
+            }
+            Stmt::Return(Some(e), _) => self.return_expr(e)?,
+            Stmt::Return(None, _) if self.result == "()" => self.code.push_str("return;\n"),
+            _ => return Err("unsupported native statement".into()),
+        }
+        Ok(())
+    }
+}

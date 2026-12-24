@@ -8,18 +8,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use yog_script_analyze::{
     Checked,
     ast::{
-        Decl, DeclKind, Expr, ExprKind, Field, Indexer, Method, MethodBody, Modifier, Param,
+        Decl, DeclKind, Expr, ExprKind, Field, Indexer, Method, MethodBody, Modifier, Param, Pass,
         TypeHeader,
     },
 };
 
-use super::{Result, RustSource, emit, record::Records};
+use super::{PublicConstants, Result, RustSource, emit, record::Records};
 use constructor::Fields;
 
 pub(super) fn source<'a>(
     checked: &'a Checked,
     declaration: &'a Decl,
     records: &Records<'a>,
+    public_constants: &'a PublicConstants<'a>,
 ) -> Result<RustSource> {
     let DeclKind::Type {
         word,
@@ -46,6 +47,7 @@ pub(super) fn source<'a>(
     emit::ident("Ys", &name.text)?;
     let mut emitter = ClassSource::new(checked, &name.text);
     emitter.scope.record_types.extend(records.names());
+    emitter.scope.public_constants = Some(public_constants);
     emitter.collect(body)?;
     if !declaration.has(Modifier::Sealed) && emitter.has_instance_members(body) {
         return Err("native instance classes must be sealed".into());
@@ -79,10 +81,14 @@ impl<'a> ClassSource<'a> {
         for member in body {
             if let DeclKind::Field(field) = &member.kind {
                 self.field(member, field)?;
-            } else if let DeclKind::Method(method) = &member.kind
-                && member.has(Modifier::Static)
-            {
-                self.scope.static_methods.insert(&method.name.text);
+            } else if let DeclKind::Method(method) = &member.kind {
+                if member.has(Modifier::Static) {
+                    self.scope.static_methods.insert(&method.name.text);
+                } else {
+                    self.scope.instance_methods.insert(&method.name.text);
+                }
+            } else if let DeclKind::Property { name, .. } = &member.kind {
+                self.scope.properties.insert(&name.text);
             }
         }
         Ok(())
@@ -203,7 +209,7 @@ impl<'a> ClassSource<'a> {
             return Err("native class methods cannot yet return owned arrays".into());
         }
         let body = method.body.as_ref().ok_or("native method needs a body")?;
-        let mut params = parameters(&method.params, &self.scope)?;
+        let mut params = method_parameters(&method.params, &self.scope)?;
         if !declaration.has(Modifier::Static) {
             params.insert(
                 0,
@@ -214,7 +220,15 @@ impl<'a> ClassSource<'a> {
                 },
             );
         }
-        let mut emitter = emit::Body::new(&self.checked.types, &self.scope, &result);
+        let mut method_scope = self.scope.clone();
+        method_scope.borrowed_parameters.extend(
+            method
+                .params
+                .iter()
+                .filter(|param| param.pass == Some(Pass::In))
+                .map(|param| param.name.text.as_str()),
+        );
+        let mut emitter = emit::Body::new(&self.checked.types, &method_scope, &result);
         match body {
             MethodBody::Block(block) => emitter.block(block)?,
             MethodBody::Expr(expr) => emitter.return_expr(expr)?,
@@ -331,20 +345,47 @@ fn visibility(declaration: &Decl) -> &'static str {
 fn parameters(params: &[Param], scope: &emit::Scope<'_>) -> Result<Vec<String>> {
     params
         .iter()
-        .map(|p| {
-            if p.extension
-                || p.params
-                || p.pass.is_some()
-                || p.lifetime.is_some()
-                || p.default.is_some()
-            {
-                return Err("unsupported native parameter".into());
-            }
-            Ok(format!(
-                "mut {}: {}",
-                emit::ident("v", &p.name.text)?,
-                scope.decl_type(&p.ty)?
-            ))
-        })
+        .map(|param| owned_parameter(param, scope))
         .collect()
+}
+
+fn owned_parameter(param: &Param, scope: &emit::Scope<'_>) -> Result<String> {
+    if param.extension
+        || param.params
+        || param.pass.is_some()
+        || param.lifetime.is_some()
+        || param.default.is_some()
+    {
+        return Err("unsupported native parameter".into());
+    }
+    Ok(format!(
+        "mut {}: {}",
+        emit::ident("v", &param.name.text)?,
+        scope.decl_type(&param.ty)?
+    ))
+}
+
+fn method_parameters(params: &[Param], scope: &emit::Scope<'_>) -> Result<Vec<String>> {
+    params
+        .iter()
+        .map(|param| method_parameter(param, scope))
+        .collect()
+}
+
+fn method_parameter(param: &Param, scope: &emit::Scope<'_>) -> Result<String> {
+    if param.pass != Some(Pass::In) {
+        return owned_parameter(param, scope);
+    }
+    if param.extension || param.params || param.lifetime.is_some() || param.default.is_some() {
+        return Err("unsupported native borrowed parameter".into());
+    }
+    let array = scope.decl_type(&param.ty)?;
+    let element = array
+        .strip_prefix("Vec<")
+        .and_then(|v| v.strip_suffix('>'))
+        .ok_or("native in parameters require a flat array")?;
+    Ok(format!(
+        "{}: &[{element}]",
+        emit::ident("v", &param.name.text)?
+    ))
 }

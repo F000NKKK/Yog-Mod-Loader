@@ -1,11 +1,14 @@
+mod body;
+pub(super) use body::Body;
+
 use std::collections::BTreeSet;
 
 use yog_script_analyze::{
     Type, Types,
-    ast::{self, BinOp, Binding, Block, Expr, ExprKind, Stmt, TypeKind, UnOp},
+    ast::{self, BinOp, Expr, ExprKind, Pass, TypeKind, UnOp},
 };
 
-use super::{Result, numeric_type};
+use super::{PublicConstants, Result, numeric_type};
 
 pub(super) fn ident(prefix: &str, name: &str) -> Result<String> {
     if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
@@ -48,12 +51,16 @@ pub(super) fn checked_type(ty: &Type) -> Result<String> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Scope<'a> {
     pub owner: Option<&'a str>,
     pub constants: BTreeSet<&'a str>,
     pub fields: BTreeSet<&'a str>,
     pub static_methods: BTreeSet<&'a str>,
+    pub instance_methods: BTreeSet<&'a str>,
+    pub properties: BTreeSet<&'a str>,
+    pub borrowed_parameters: BTreeSet<&'a str>,
+    pub public_constants: Option<&'a PublicConstants<'a>>,
     pub record_parameters: Option<BTreeSet<&'a str>>,
     pub record_types: BTreeSet<&'a str>,
 }
@@ -92,6 +99,15 @@ impl Scope<'_> {
             _ => checked_type(ty),
         }
     }
+    fn borrowed_parameter(&self, expr: &Expr, types: &Types) -> bool {
+        matches!(&expr.kind, ExprKind::Ident(name) if self.borrowed_parameters.contains(name.as_str()) && types.is_local(expr))
+    }
+
+    fn borrowed_place(&self, expr: &Expr, types: &Types) -> bool {
+        self.borrowed_parameter(expr, types)
+            || matches!(&expr.kind, ExprKind::Index { expr, .. } if self.borrowed_place(expr, types))
+    }
+
     fn constant(&self, name: &str) -> Result<String> {
         let symbol = ident("k", name)?;
         Ok(if self.owner.is_some() {
@@ -144,6 +160,27 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             && !types.is_local(expr) =>
         {
             scope.constant(&name.text)
+        }
+        ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } if matches!(expr.kind, ExprKind::This)
+            && scope.properties.contains(name.text.as_str()) =>
+        {
+            Ok(format!("self.{}()", ident("ys", &name.text)?))
+        }
+        ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } if matches!(&expr.kind, ExprKind::Ident(owner) if scope.public_constants.is_some_and(|constants| constants.get(owner.as_str()).is_some_and(|fields| fields.contains(name.text.as_str()))) && !types.is_local(expr))
+            && ty(types, e)? == &Type::I32 =>
+        {
+            let ExprKind::Ident(owner) = &expr.kind else {
+                unreachable!()
+            };
+            Ok(format!("Ys{}::{}", owner, ident("k", &name.text)?))
         }
         ExprKind::Conditional {
             cond,
@@ -266,22 +303,33 @@ fn call(
     else {
         return Err("unsupported native call receiver".into());
     };
-    if types.is_local(expr)
-        || args
-            .iter()
-            .any(|arg| arg.name.is_some() || arg.pass.is_some())
+    if args
+        .iter()
+        .any(|arg| arg.name.is_some() || !matches!(arg.pass, None | Some(Pass::In)))
     {
         return Err("unsupported native call arguments".into());
     }
-    let ExprKind::Ident(owner) = &expr.kind else {
-        return Err("unsupported native call receiver".into());
-    };
     let arguments = args
         .iter()
-        .map(|arg| expression(&arg.value, types, scope))
+        .map(|arg| {
+            let value = expression(&arg.value, types, scope)?;
+            if arg.pass == Some(Pass::In) {
+                if !matches!(ty(types, &arg.value)?, Type::Array(_, 1)) {
+                    return Err("native in arguments require a flat array".into());
+                }
+                Ok(format!("&{value}"))
+            } else if scope.borrowed_parameter(&arg.value, types) {
+                Err("native borrowed arrays cannot be passed by value".into())
+            } else {
+                Ok(value)
+            }
+        })
         .collect::<Result<Vec<_>>>()?;
     let result_type = ty(types, expression_node)?;
-    if owner == "Math" {
+    if matches!(&expr.kind, ExprKind::Ident(owner) if owner == "Math")
+        && !types.is_local(expr)
+        && args.iter().all(|arg| arg.pass.is_none())
+    {
         return match (name.text.as_str(), args, arguments.as_slice(), result_type) {
             ("Ceiling", [arg], [value], Type::F64) if ty(types, &arg.value)? == &Type::F64 => {
                 Ok(format!("({value}).ceil()"))
@@ -297,9 +345,18 @@ fn call(
     let Some(method) = types.method(expression_node) else {
         return Err("native call is not a resolved method".into());
     };
-    if scope.owner != Some(owner.as_str())
-        || method.owner.as_deref() != scope.owner
-        || !scope.static_methods.contains(name.text.as_str())
+    let receiver = match &expr.kind {
+        ExprKind::This if scope.instance_methods.contains(name.text.as_str()) => "self.",
+        ExprKind::Ident(owner)
+            if !types.is_local(expr)
+                && scope.owner == Some(owner.as_str())
+                && scope.static_methods.contains(name.text.as_str()) =>
+        {
+            "Self::"
+        }
+        _ => return Err("unsupported native call receiver".into()),
+    };
+    if method.owner.as_deref() != scope.owner
         || method.overload != 0
         || method.rest_from.is_some()
         || method.generics != 0
@@ -311,10 +368,10 @@ fn call(
             .any(|(arg, expected)| types.of(&arg.value) != Some(expected))
         || result_type != &method.ret
     {
-        return Err("unsupported native static call".into());
+        return Err("unsupported native resolved call".into());
     }
     Ok(format!(
-        "Self::{}({})",
+        "{receiver}{}({})",
         ident("ys", &name.text)?,
         arguments.join(", ")
     ))
@@ -350,141 +407,4 @@ fn binary(op: BinOp, ty: &Type, l: &str, r: &str) -> Result<String> {
         _ => return Err("unsupported native operator".into()),
     };
     Ok(format!("({l} {plain} {r})"))
-}
-
-pub(super) struct Body<'a> {
-    types: &'a Types,
-    scope: &'a Scope<'a>,
-    result: &'a str,
-    pub code: String,
-}
-
-impl<'a> Body<'a> {
-    pub fn new(types: &'a Types, scope: &'a Scope<'a>, result: &'a str) -> Self {
-        Self {
-            types,
-            scope,
-            result,
-            code: String::new(),
-        }
-    }
-
-    fn emit(&self, e: &Expr) -> Result<String> {
-        expression(e, self.types, self.scope)
-    }
-
-    pub fn return_expr(&mut self, e: &Expr) -> Result<()> {
-        if self.scope.checked_type(ty(self.types, e)?)? != self.result {
-            return Err("native return requires an exact result type".into());
-        }
-        self.code.push_str(&format!("return {};\n", self.emit(e)?));
-        Ok(())
-    }
-
-    pub fn block(&mut self, block: &Block) -> Result<()> {
-        for statement in &block.stmts {
-            self.statement(statement)?;
-        }
-        Ok(())
-    }
-
-    fn enclosed(&mut self, statement: &Stmt) -> Result<()> {
-        self.code.push_str("{\n");
-        if let Stmt::Block(block) = statement {
-            self.block(block)?;
-        } else {
-            self.statement(statement)?;
-        }
-        self.code.push_str("}\n");
-        Ok(())
-    }
-
-    fn statement(&mut self, statement: &Stmt) -> Result<()> {
-        match statement {
-            Stmt::Local {
-                ty: declared,
-                binding: Binding::One(name),
-                value: Some(value),
-                mutable,
-            } => {
-                let t = ty(self.types, value)?;
-                if matches!(t, Type::Array(_, 1))
-                    && !matches!(value.kind, ExprKind::NewArray { .. })
-                {
-                    return Err("aliased local arrays are not supported by native lowering".into());
-                }
-                let keyword = if *mutable || matches!(t, Type::Array(_, 1)) {
-                    "mut "
-                } else {
-                    ""
-                };
-                let declared = declared
-                    .as_ref()
-                    .map(|t| self.scope.decl_type(t))
-                    .transpose()?;
-                let value_type = self.scope.checked_type(t)?;
-                if declared.as_deref().is_some_and(|ty| ty != value_type) {
-                    return Err("native local initialization requires an exact type".into());
-                }
-                let annotation = declared.map(|t| format!(": {t}")).unwrap_or_default();
-                self.code.push_str(&format!(
-                    "let {keyword}{}{annotation} = {};\n",
-                    ident("v", &name.text)?,
-                    self.emit(value)?
-                ));
-            }
-            Stmt::Assign { place, op, value } => {
-                let t = ty(self.types, place)?;
-                if ty(self.types, value)? != t || self.types.assigned(place).is_some() {
-                    return Err(
-                        "native assignment requires a scalar without implicit conversion".into(),
-                    );
-                }
-                numeric_type(t)?;
-                let dest = self.emit(place)?;
-                let value = self.emit(value)?;
-                let rhs = if let Some(op) = op {
-                    binary(*op, t, &dest, &value)?
-                } else {
-                    value
-                };
-                self.code.push_str(&format!("{dest} = {rhs};\n"));
-            }
-            Stmt::If {
-                cond,
-                then,
-                otherwise,
-            } => {
-                self.code.push_str(&format!("if {} ", self.emit(cond)?));
-                self.enclosed(then)?;
-                if let Some(otherwise) = otherwise {
-                    self.code.push_str("else ");
-                    self.enclosed(otherwise)?;
-                }
-            }
-            Stmt::For {
-                init: Some(init),
-                cond: Some(cond),
-                step: Some(step),
-                body,
-            } => {
-                self.code.push_str("{\n");
-                self.statement(init)?;
-                self.code
-                    .push_str(&format!("while {} {{\n", self.emit(cond)?));
-                self.enclosed(body)?;
-                self.statement(step)?;
-                self.code.push_str("}\n}\n");
-            }
-            Stmt::Block(block) => {
-                self.code.push_str("{\n");
-                self.block(block)?;
-                self.code.push_str("}\n");
-            }
-            Stmt::Return(Some(e), _) => self.return_expr(e)?,
-            Stmt::Return(None, _) if self.result == "()" => self.code.push_str("return;\n"),
-            _ => return Err("unsupported native statement".into()),
-        }
-        Ok(())
-    }
 }

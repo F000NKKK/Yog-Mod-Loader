@@ -5,9 +5,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use yog_data::Diagnostic;
-use yog_script_analyze::{Checked, Env, ast::DeclKind};
+use yog_script_analyze::{
+    Checked, Env,
+    ast::{DeclKind, Modifier},
+};
 
-use super::{RustSource, native_error, record::Records, source};
+use super::{PublicConstants, RustSource, native_error, record::Records, source};
 
 /// One authored source file in a native compilation unit.
 #[derive(Clone, Copy)]
@@ -104,6 +107,10 @@ fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, 
     let mut names = BTreeMap::new();
     let mut problems = Vec::new();
     let records = Records::collect(checked.iter().map(|(_, unit)| unit));
+    let mut public_constants = PublicConstants::new();
+    for (class, field) in checked.iter().flat_map(|(_, unit)| class_constants(unit)) {
+        public_constants.entry(class).or_default().insert(field);
+    }
     for (file, unit) in checked {
         for name in global_names(unit) {
             if let Some(previous) = names.insert(name, file.name)
@@ -115,7 +122,7 @@ fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, 
                 ));
             }
         }
-        match source(unit, &records) {
+        match source(unit, &records, &public_constants) {
             Ok(output) => {
                 code.push_str(&output.code);
                 code.push('\n');
@@ -136,4 +143,31 @@ fn lower_checked(checked: &[(NativeSource<'_>, Checked)]) -> Result<RustSource, 
     } else {
         Err(problems)
     }
+}
+
+/// Only constants from classes in the checked native unit can be referenced.
+fn class_constants(checked: &Checked) -> Vec<(&str, &str)> {
+    let [decl] = checked.file.decls.as_slice() else {
+        return Vec::new();
+    };
+    let DeclKind::Type {
+        word, name, body, ..
+    } = &decl.kind
+    else {
+        return Vec::new();
+    };
+    if word.text != "class" {
+        return Vec::new();
+    }
+    body.iter()
+        .filter_map(|member| {
+            if !member.has(Modifier::Public) || !member.has(Modifier::Const) {
+                return None;
+            }
+            let DeclKind::Field(field) = &member.kind else {
+                return None;
+            };
+            Some((name.text.as_str(), field.name.text.as_str()))
+        })
+        .collect()
 }

@@ -18,6 +18,7 @@ use yog_script_analyze::{
 };
 
 type Result<T> = std::result::Result<T, String>;
+type PublicConstants<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
 
 /// Rust source and the symbols intended for a later host binding.
 pub struct RustSource {
@@ -34,22 +35,30 @@ pub fn lower(name: &str, text: &str) -> std::result::Result<RustSource, Vec<Diag
     if checked.problems.iter().any(Diagnostic::is_error) {
         return Err(checked.problems);
     }
-    source(&checked, &record::Records::collect([&checked]))
-        .map_err(|detail| native_error(name, detail))
+    source(
+        &checked,
+        &record::Records::collect([&checked]),
+        &BTreeMap::new(),
+    )
+    .map_err(|detail| native_error(name, detail))
 }
 
 fn native_error(name: &str, detail: impl std::fmt::Display) -> Vec<Diagnostic> {
     vec![Diagnostic::error(Atom::new(yog_ids::script_problem::NOT_COMPILED), detail).in_file(name)]
 }
 
-fn source(checked: &Checked, records: &record::Records<'_>) -> Result<RustSource> {
+fn source<'a>(
+    checked: &'a Checked,
+    records: &record::Records<'a>,
+    public_constants: &'a PublicConstants<'a>,
+) -> Result<RustSource> {
     if let [decl] = checked.file.decls.as_slice()
         && matches!(decl.kind, DeclKind::Type { .. })
     {
         if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "record") {
             return records.source(checked, decl);
         }
-        return class::source(checked, decl, records);
+        return class::source(checked, decl, records, public_constants);
     }
     let mut scope = emit::Scope::default();
     let mut code = String::new();

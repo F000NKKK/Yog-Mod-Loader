@@ -817,9 +817,13 @@ target = "jvm"
 ```
 
 The project build validates the selection but does not package Rust-target
-scripts yet. The standalone command `yog-script emit-rust <file.ys>` lowers
-the first pure numeric subset to safe Rust, including the unmodified VLSI
-fabrication quote. It emits source, not a loaded mod or Java/Rust bridge. The
+scripts yet. `yog generate script <file.ys>...` (or `yog-script emit-rust`)
+checks the selected compilation unit and emits standalone Rust, including the
+unmodified VLSI fabrication quote and owned board geometry. `yog compile native`
+compiles that unit into a library for a separate Rust caller. Read-only `in`
+flat arrays become Rust slices, owned arrays move into their owner, and the
+compiler rejects attempts to mutate or escape a borrow. The standalone stages
+are not a complete native VM, a loaded mod, or a Java/Rust bridge. The
 project build reports such files before invoking the compiler; it does not
 package them as JVM scripts. Overrides cannot name nanites, generated files,
 or files outside `src/`. A different target is a build setting, not a

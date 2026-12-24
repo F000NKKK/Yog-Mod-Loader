@@ -1,0 +1,104 @@
+// Owned sparse board geometry. Packed cell IDs remain native-compatible;
+// dense ranks, direct neighbors and vertical slopes are independent columns.
+// Replacing topology validates and builds the candidate before publication.
+public sealed class BoardGeometry {
+    private i32 _size = 0;
+    private i32 _layer = 0;
+    private i32[] _indices = new i32[0];
+    private i32[] _direct = new i32[0];
+    private i32[] _above = new i32[0];
+    private i32[] _below = new i32[0];
+
+    public i32 Count => this._indices.Length;
+    public readonly i32 Index(i32 rank) => this._indices[rank];
+    public readonly i32 Rank(i32 index) => this.Find(in this._indices, index);
+    // A movement may pass through air: a valid packed ID is not a dense rank.
+    public readonly bool Contains(i32 index) => index >= 0 && index < this._layer * this._size;
+    public readonly i32 AdjacentCell(i32 index, i32 face) {
+        if (!this.Contains(index) || face < 0 || face >= FaceDirection.Count) { return -1; }
+        return this.AdjacentIndex(index, face, this._size, this._layer);
+    }
+    public readonly i32 Neighbor(i32 rank, i32 face) => this._direct[rank * FaceDirection.Count + face];
+    public readonly i32 Above(i32 rank, i32 face) => this._above[rank * FaceDirection.HorizontalCount + face];
+    public readonly i32 Below(i32 rank, i32 face) => this._below[rank * FaceDirection.HorizontalCount + face];
+
+    public bool Replace(i32 size, in i32[] cells) {
+        let layer = this.LayerLength(size);
+        let count = cells.Length;
+        if (layer == 0 || count > 2147483647 / 14 || !this.ValidIndices(in cells, layer * size)) {
+            return false;
+        }
+        let mut indices = new i32[count];
+        let mut direct = new i32[count * FaceDirection.Count];
+        let mut above = new i32[count * FaceDirection.HorizontalCount];
+        let mut below = new i32[count * FaceDirection.HorizontalCount];
+        for (let mut i = 0; i < count; i += 1) {
+            let index = cells[i];
+            indices[i] = index;
+            for (let mut face = 0; face < FaceDirection.Count; face += 1) {
+                let neighbor = this.AdjacentIndex(index, face, size, layer);
+                direct[i * FaceDirection.Count + face] = neighbor < 0 ? -1 : this.Find(in cells, neighbor);
+                // Keep geometric coordinates until both offsets have been
+                // applied: a slope may traverse an empty cell.
+                if (face < FaceDirection.HorizontalCount) {
+                    let up = this.AdjacentIndex(neighbor, FaceDirection.Up, size, layer);
+                    let down = this.AdjacentIndex(neighbor, FaceDirection.Down, size, layer);
+                    above[i * FaceDirection.HorizontalCount + face] = up < 0 ? -1 : this.Find(in cells, up);
+                    below[i * FaceDirection.HorizontalCount + face] = down < 0 ? -1 : this.Find(in cells, down);
+                }
+            }
+        }
+        this._size = size;
+        this._layer = layer;
+        this._indices = move indices;
+        this._direct = move direct;
+        this._above = move above;
+        this._below = move below;
+        return true;
+    }
+
+    private readonly i32 Find(in i32[] cells, i32 index) {
+        let count = cells.Length;
+        let mut low = 0;
+        let mut high = count;
+        while (low < high) {
+            let mid = low + (high - low) / 2;
+            if (cells[mid] < index) { low = mid + 1; }
+            else { high = mid; }
+        }
+        return low < count && cells[low] == index ? low : -1;
+    }
+
+    private readonly i32 LayerLength(i32 size) {
+        if (size <= 0) { return 0; }
+        let mut dimension = size;
+        while (dimension > 1 && dimension % 2 == 0) { dimension /= 2; }
+        if (dimension != 1 || size > 2147483647 / size / size) { return 0; }
+        return size * size;
+    }
+
+    private readonly bool ValidIndices(in i32[] cells, i32 volume) {
+        let count = cells.Length;
+        for (let mut i = 0; i < count; i += 1) {
+            if (cells[i] < 0 || cells[i] >= volume || (i > 0 && cells[i] <= cells[i - 1])) { return false; }
+        }
+        return true;
+    }
+
+    // Canonical packed coordinates shared by CSR and the six-face geometry.
+    // -1 means outside the board, not an absent cell inside the board.
+    private readonly i32 AdjacentIndex(i32 index, i32 direction, i32 size, i32 layer) {
+        if (index < 0) { return -1; }
+        let x = index % size;
+        let z = (index / size) % size;
+        let y = index / layer;
+        if (direction == 0 && z > 0) { return index - size; }
+        if (direction == 1 && z + 1 < size) { return index + size; }
+        if (direction == 2 && x + 1 < size) { return index + 1; }
+        if (direction == 3 && x > 0) { return index - 1; }
+        if (direction == 4 && y + 1 < size) { return index + layer; }
+        if (direction == 5 && y > 0) { return index - layer; }
+        return -1;
+    }
+
+}

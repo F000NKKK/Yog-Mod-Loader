@@ -1,0 +1,42 @@
+use geometry::YsBoardGeometry;
+fn adjacent(index: i32, face: i32, size: i32) -> i32 {
+    if index < 0 {return -1;}
+    let x = index % size;
+    let z = index / size % size;
+    let y = index / (size * size);
+    let (dx,dy,dz) = [(0,0,-1),(0,0,1),(1,0,0),(-1,0,0),(0,1,0),(0,-1,0)][face as usize];
+    let (x,y,z)=(x+dx,y+dy,z+dz);
+    if [x,y,z].iter().any(|&v| v < 0 || v >= size) {-1} else {x+z*size+y*size*size}
+}
+fn main() {
+    let mut geometry = YsBoardGeometry::new();
+    let mut checked = 0;
+    for size in [1,2,4,8,16,32] {
+        for seed in 0..8 {
+            let cells: Vec<i32> = (0..size*size*size).filter(|i| (i*37+seed*13)%11 < 3).collect();
+            assert!(geometry.ys_Replace(size, &cells));
+            assert_eq!(geometry.ys_Count(), cells.len() as i32);
+            let rank = |i| cells.binary_search(&i).map(|r| r as i32).unwrap_or(-1);
+            for (r, &index) in cells.iter().enumerate() {
+                assert_eq!(geometry.ys_Index(r as i32), index);
+                assert_eq!(geometry.ys_Rank(index), r as i32);
+                for face in 0..6 {
+                    let neighbor = adjacent(index, face, size);
+                    assert_eq!(geometry.ys_AdjacentCell(index, face), neighbor);
+                    assert_eq!(geometry.ys_Neighbor(r as i32, face), rank(neighbor));
+                    checked += 2;
+                    if face < 4 {
+                        assert_eq!(geometry.ys_Above(r as i32, face), rank(adjacent(neighbor, 4, size)));
+                        assert_eq!(geometry.ys_Below(r as i32, face), rank(adjacent(neighbor, 5, size)));
+                        checked += 2;
+                    }
+                }
+            }
+            assert!(!geometry.ys_Replace(size, &[size*size*size]));
+            assert_eq!(geometry.ys_Count(), cells.len() as i32);
+            assert!(!geometry.ys_Replace(3, &[]));
+            assert_eq!(geometry.ys_Count(), cells.len() as i32);
+        }
+    }
+    println!("{checked} native geometry comparisons");
+}
