@@ -1,0 +1,89 @@
+use std::{future::Future, num::NonZeroUsize};
+use tokio::sync::mpsc::{UnboundedReceiver, error::TryRecvError};
+use yog_script_runtime::{TaskCompletionSource, TaskError};
+
+use super::{
+    LogEvent,
+    batch::{Batch, ReservedEvent},
+};
+
+/// An explicitly configured target. Borrowed batches remain valid through
+/// the returned future; static dispatch avoids boxing a future per event.
+pub trait LogTarget: Send + 'static {
+    /// Write every event in the batch in order. A failure is terminal.
+    /// # Errors
+    /// The target could not complete its write.
+    fn write_batch(
+        &mut self,
+        entries: &[LogEvent],
+    ) -> impl Future<Output = Result<(), TaskError>> + Send;
+}
+
+pub(super) enum Work {
+    Event(ReservedEvent),
+    Flush(TaskCompletionSource<()>),
+    Close,
+}
+
+pub(super) struct Worker<T> {
+    target: T,
+    receiver: UnboundedReceiver<Work>,
+    batch_size: NonZeroUsize,
+    batch: Batch,
+}
+
+impl<T: LogTarget> Worker<T> {
+    pub(super) fn new(
+        target: T,
+        receiver: UnboundedReceiver<Work>,
+        batch_size: NonZeroUsize,
+    ) -> Self {
+        Self {
+            target,
+            receiver,
+            batch_size,
+            batch: Batch::default(),
+        }
+    }
+
+    pub(super) async fn run(mut self) -> Result<(), TaskError> {
+        while let Some(work) = self.receiver.recv().await {
+            match work {
+                Work::Event(event) => self.write_available(event).await?,
+                Work::Flush(marker) => {
+                    marker.try_set_result(());
+                }
+                Work::Close => self.receiver.close(),
+            }
+        }
+        Ok(())
+    }
+
+    async fn write_available(&mut self, first: ReservedEvent) -> Result<(), TaskError> {
+        self.batch.push(first);
+        let barrier = self.gather();
+        self.target.write_batch(self.batch.entries()).await?;
+        self.batch.clear();
+        if let Some(marker) = barrier {
+            marker.try_set_result(());
+        }
+        Ok(())
+    }
+
+    /// Take immediately available events, but never cross a flush barrier.
+    /// Close stops new sends; all accepted work is still drained.
+    fn gather(&mut self) -> Option<TaskCompletionSource<()>> {
+        while self.batch.entries().len() < self.batch_size.get() {
+            match self.receiver.try_recv() {
+                Ok(Work::Event(event)) => self.batch.push(event),
+                Ok(Work::Flush(marker)) => return Some(marker),
+                Ok(Work::Close) => {
+                    self.receiver.close();
+                    break;
+                }
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            }
+        }
+        None
+    }
+}

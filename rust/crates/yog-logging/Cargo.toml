@@ -8,5 +8,11 @@ rust-version = { workspace = true }
 license = "MIT OR Apache-2.0"
 description = "Yog logging — lightweight, zero-overhead logging macros."
 
+[features]
+default = []
+queued = ["dep:tokio", "dep:yog-script-runtime"]
+
 [dependencies]
 yog-sync = { workspace = true }
+tokio = { version = "1.55.0", default-features = false, features = ["sync"], optional = true }
+yog-script-runtime = { version = "0.1.0", path = "../yog-script-runtime", optional = true }

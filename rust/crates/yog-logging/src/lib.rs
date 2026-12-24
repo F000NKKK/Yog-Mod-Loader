@@ -10,6 +10,9 @@
 //! yog_logging::error!("failed: {}", "boom");
 //! ```
 
+#[cfg(feature = "queued")]
+pub mod queued;
+
 use std::io::Write;
 use yog_sync::OnceLock;
 

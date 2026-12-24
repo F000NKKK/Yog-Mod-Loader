@@ -579,3 +579,25 @@ an interpreter of the nodes.
    `readonly` (thread-safe); the builder's extensions chain as .NET's
    (`b.SetMinimumLevel(…).AddFilter(…)`), each a copy of it. Yog's provider is `Yog.GameLogProvider`
    (`builder.AddGameLog()`): the game's log, a logger per category.
+
+   Native hosts may now opt into the source SDK's `yog-logging/queued`
+   feature. `QueuedLogger` shares one caller-supplied native Scheduler,
+   Tokio MPSC and the runtime's repeatable Task completions; no extra worker
+   pool. The queue accounts events from producer reservation through target
+   completion, while flush/close markers remain reliable control messages.
+   Targets receive a borrowed contiguous batch with unboxed, statically
+   dispatched futures; the worker reuses the buffer and releases reservations
+   as a group. No locks are held across I/O. Dropped events are counted only
+   for capacity; the lazy formatter is skipped on Full/Closed. The existing
+   native log macros, sink and default dependency graph are unchanged.
+   Native levels still use the existing three-level host ABI; general
+   System.Logging codegen and target/rule/layout configuration are not yet
+   implemented. Real local Rust tests cover concurrent capacity (1001 events
+   from eight producers, 257 accepted, 744 dropped, nine target calls),
+   flush barriers, target panics/fault/cancellation, scheduler shutdown,
+   in-flight producer close races, and numeric EventId equality. On AMD EPYC
+   9V45/Rust 1.100, pinned release producer benchmark (4096 entries per
+   sample, median of nine) measured 102.61 ns/accepted formatted event,
+   6.70 ns/full lazy attempt versus 33.69 ns/full eagerly formatted attempt.
+   Repeat: 122.56 / 6.76 / 31.01 ns respectively.
+   This compares admission/formatting only, not sink I/O or full mod latency.
