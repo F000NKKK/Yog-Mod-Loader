@@ -29,6 +29,8 @@ type PublicConstants<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
 #[derive(Default)]
 struct PublicClassMembers<'a> {
     pending_tasks: bool,
+    uses_di: std::cell::Cell<bool>,
+    async_di: std::cell::Cell<bool>,
     static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     readonly_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     mutating_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
@@ -55,6 +57,7 @@ pub struct RustSource {
     providers: BTreeMap<String, Provider>,
     tasks: ready_task::Requirements,
     runtime_plan: bool,
+    requires_di: bool,
     fragments: BTreeMap<String, std::ops::Range<usize>>,
 }
 
@@ -70,6 +73,7 @@ impl RustSource {
             providers,
             tasks: ready_task::Requirements::default(),
             runtime_plan: false,
+            requires_di: false,
             fragments: BTreeMap::new(),
         }
     }
@@ -90,6 +94,16 @@ impl RustSource {
             range.end += prefix;
         }
         self
+    }
+
+    /// The generated unit uses the published runtime task ABI.
+    pub fn requires_runtime(&self) -> bool {
+        self.runtime_plan
+    }
+
+    /// The generated unit uses the published host dependency injection API.
+    pub fn requires_di(&self) -> bool {
+        self.requires_di
     }
 
     /// Shared code preceding the first authored fragment of a project.
@@ -122,21 +136,7 @@ impl RustSource {
 
 /// Lower a self-contained file. Unsupported syntax fails before publishing any source.
 pub fn lower(name: &str, text: &str) -> std::result::Result<RustSource, Vec<Diagnostic>> {
-    if yog_script_analyze::is_nanites(name) {
-        return Err(native_error(name, "Yog Nanite Script is JVM-only"));
-    }
-    let checked = yog_script_analyze::check(name, text);
-    if checked.problems.iter().any(Diagnostic::is_error) {
-        return Err(checked.problems);
-    }
-    source(
-        &checked,
-        &record::Records::collect([&checked]),
-        &BTreeMap::new(),
-        &PublicClassMembers::default(),
-    )
-    .map(RustSource::finish)
-    .map_err(|detail| native_error(name, detail))
+    lower_project(&[NativeSource { name, text }])
 }
 
 fn native_error(name: &str, detail: impl std::fmt::Display) -> Vec<Diagnostic> {

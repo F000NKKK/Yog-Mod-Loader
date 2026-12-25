@@ -72,7 +72,7 @@ fn usage(group: &str, name: &str) -> &'static str {
         ("project", "add") => "<crate>    Add a Rust dependency",
         ("project", "remove") => "<crate>    Remove a Rust dependency",
         ("generate", "script") => {
-            "[--runtime] <file.ys>...    Generate a standalone native Rust compilation unit"
+            "<file.ys>...    Generate a standalone native Rust compilation unit"
         }
         ("generate", "workspace") => "[--json]    Generate the IDE workspace and bindings",
         ("generate", "ui") => "[files]    Generate UI source from YUI",
@@ -447,20 +447,28 @@ pub(crate) fn main(role: Role, build: &'static str) {
         );
         std::process::exit(1);
     }
-    yog_logging::set_sink(|level, message| {
-        let said = match level {
-            yog_logging::Level::Info => "note",
-            yog_logging::Level::Warn => "warning",
-            yog_logging::Level::Error => "error",
-        };
-        eprintln!("{said}: {message}");
-    });
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build();
-    let result = runtime
-        .map_err(|e| e.to_string())
-        .and_then(|runtime| runtime.block_on(run(role, build, std::env::args().collect())));
+    let result = runtime.map_err(|e| e.to_string()).and_then(|runtime| {
+        runtime.block_on(async {
+            let logging = yog_logging::install_current(|level, message| {
+                let said = match level {
+                    yog_logging::Level::Info => "note",
+                    yog_logging::Level::Warn => "warning",
+                    yog_logging::Level::Error => "error",
+                };
+                eprintln!("{said}: {message}");
+            })
+            .map_err(|error| error.to_string())?;
+            let result = run(role, build, std::env::args().collect()).await;
+            logging
+                .shutdown()
+                .await
+                .map_err(|error| error.to_string())?;
+            result
+        })
+    });
     let code = result.unwrap_or_else(|e| {
         eprintln!("{}: error: {e}", worker_name(role));
         1

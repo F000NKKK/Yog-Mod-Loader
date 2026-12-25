@@ -11,13 +11,13 @@
 ## Подключение
 
 ```sh
-cargo add yog-api@0.110.0
+cargo add yog-api@0.110.1
 ```
 
 ## Первый мод
 
 ```sh
-cargo install --locked yog-cli --version 0.63.0
+cargo install --locked yog-cli --version 0.63.1
 yog new my-mod
 cd my-mod
 yog build

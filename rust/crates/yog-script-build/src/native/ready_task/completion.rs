@@ -103,7 +103,9 @@ impl ReadyBody<'_> {
             || !initializers.is_empty()
             || self.types.constructor(value) != Some(0)
         {
-            return Err("native completion source requires the bundled parameterless constructor (--runtime)".into());
+            return Err(
+                "native completion source requires the bundled parameterless constructor".into(),
+            );
         }
         let item = match items.as_slice() {
             [] => "()",
@@ -202,7 +204,7 @@ impl ReadyBody<'_> {
             return Ok(None);
         }
         if !self.runtime_linked || !self.types.library_error() {
-            return Err("native Error local requires the bundled type and --runtime".into());
+            return Err("native Error local requires the bundled type".into());
         }
         self.completion_error(value).map(Some)
     }

@@ -41,9 +41,7 @@ impl<'a> Plan<'a> {
             || method.extension
             || method.rest_from != Some(0)
         {
-            return Err(
-                "native task combination requires the bundled params overload (--runtime)".into(),
-            );
+            return Err("native task combination requires the bundled params overload".into());
         }
         let item = match (method.generics, method.type_args.as_slice()) {
             (0, []) => None,

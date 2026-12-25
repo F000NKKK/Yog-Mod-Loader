@@ -161,8 +161,14 @@ fn runtime(blocking_threads: usize) -> io::Result<tokio::runtime::Runtime> {
         .build()
 }
 
+fn install_logging() -> io::Result<yog_logging::ProcessLog> {
+    yog_logging::install_current(|level, message| eprintln!("{level:?}: {message}"))
+        .map_err(io::Error::other)
+}
+
 pub(super) fn run() -> io::Result<()> {
     let runtime = runtime(CPU_LANES)?;
+    let logging = runtime.block_on(async { install_logging() })?;
     let (events, input) = mpsc::channel(EVENT_CAPACITY);
     let lifetime = SessionLifetime::new();
     let cpu = Arc::new(Semaphore::new(CPU_LANES));
@@ -171,13 +177,20 @@ pub(super) fn run() -> io::Result<()> {
     // The calling thread owns the protocol state, not an async worker.
     let result = dispatch(input, workers, Arc::clone(&lifetime), io::stdout().lock());
     lifetime.close();
+    let drained = runtime
+        .block_on(logging.shutdown())
+        .map_err(io::Error::other);
     runtime.shutdown_background();
-    result
+    result.and(drained)
 }
 
 pub(super) fn listen(endpoint: &str, health: Option<&str>) -> io::Result<()> {
     let runtime = runtime(CPU_LANES + MAX_SESSIONS)?;
-    let result = runtime.block_on(transport::listen(endpoint, health));
+    let result = runtime.block_on(async {
+        let logging = install_logging()?;
+        let result = transport::listen(endpoint, health).await;
+        result.and(logging.shutdown().await.map_err(io::Error::other))
+    });
     runtime.shutdown_background();
     result
 }

@@ -8,7 +8,7 @@ fn authored_when_all_lowers_to_shared_runtime() {
         name: "JoinWork.ys",
         text: SOURCE,
     };
-    assert!(lower_project(&[source]).is_err());
+    assert!(lower_project(&[source]).is_ok());
     let code = lower_project_with_runtime(&[source]).unwrap().code;
     assert!(code.contains("Task::when_all_void(&["));
     assert!(code.contains("Task<()>"));
@@ -39,7 +39,7 @@ fn authored_scalar_combinations_use_dense_results_and_original_winners() {
         name: "GenericJoinWork.ys",
         text: GENERIC,
     };
-    assert!(lower_project(&[source]).is_err());
+    assert!(lower_project(&[source]).is_ok());
     let code = lower_project_with_runtime(&[source])
         .unwrap_or_else(|e| panic!("{e:#?}"))
         .code;

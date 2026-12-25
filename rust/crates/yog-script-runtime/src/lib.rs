@@ -8,6 +8,7 @@ mod completion;
 mod deadline;
 mod error;
 mod join;
+mod parallel_batch;
 mod plan;
 mod scheduler;
 mod semaphore;

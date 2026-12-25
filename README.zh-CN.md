@@ -161,7 +161,7 @@ yog_api::export_mod!(MyMod);
 
 
 > [!NOTE]
-> 加载器仅加载 ABI major 相同且 minor 不高于自身的模组。没有显式版本时，yog build 查询 crates.io 的 yog-api；离线使用 CLI 内置版本。API crate 可能早于兼容加载器发布。对兼容的运行时，可在 [dependencies] 中固定 yog_api = "0.110.0"；构建前确认实际安装加载器的 ABI。
+> 加载器仅加载 ABI major 相同且 minor 不高于自身的模组。没有显式版本时，yog build 查询 crates.io 的 yog-api；离线使用 CLI 内置版本。API crate 可能早于兼容加载器发布。对兼容的运行时，可在 [dependencies] 中固定 yog_api = "0.110.1"；构建前确认实际安装加载器的 ABI。
 
 ### 使用 Yog Script
 

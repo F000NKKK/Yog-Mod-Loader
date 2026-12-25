@@ -2,7 +2,7 @@
 readme = "README.md"
 repository = { workspace = true }
 name = "yog-api"
-version = "0.110.0"
+version = "0.110.1"
 edition = { workspace = true }
 rust-version = { workspace = true }
 authors = { workspace = true }

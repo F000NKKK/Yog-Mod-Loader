@@ -7,15 +7,22 @@
 mod commands;
 
 fn main() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .build()
+        .expect("initialize script runtime");
     // Warnings and errors go to stderr, said as the Yog CLI says them.
-    yog_logging::set_sink(|level, message| {
-        let said = match level {
-            yog_logging::Level::Info => "note",
-            yog_logging::Level::Warn => "warning",
-            yog_logging::Level::Error => "error",
-        };
-        eprintln!("{said}: {message}");
-    });
+    let logging = runtime
+        .block_on(async {
+            yog_logging::install_current(|level, message| {
+                let said = match level {
+                    yog_logging::Level::Info => "note",
+                    yog_logging::Level::Warn => "warning",
+                    yog_logging::Level::Error => "error",
+                };
+                eprintln!("{said}: {message}");
+            })
+        })
+        .expect("initialize process logging");
     let args: Vec<String> = std::env::args().collect();
     let rest = args.get(2..).unwrap_or_default();
     let word = args.get(1).map(String::as_str);
@@ -27,7 +34,10 @@ fn main() {
             commands::USAGE
         )),
     };
-    if let Err(e) = result {
+    let drained = runtime
+        .block_on(logging.shutdown())
+        .map_err(|error| error.to_string());
+    if let Err(e) = result.and(drained) {
         eprintln!("{}: error: {e}", yog_ids::program::SCRIPT);
         std::process::exit(1);
     }

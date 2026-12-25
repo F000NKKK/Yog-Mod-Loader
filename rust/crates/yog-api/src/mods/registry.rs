@@ -138,10 +138,10 @@ impl Registry {
     /// the process.
     pub unsafe fn from_raw(api: *const YogApi) -> Self {
         GLOBAL_API.store(api as *mut YogApi, yog_sync::atomic::Ordering::Release);
-        // The mod's records go to the game's log, through the runtime.
-        yog_logging::set_sink(log_to_host);
         // The actions' functions and handles (`player::give_item`, `Player`) reach the bus through it.
         yog_event::set_caller(crate::messages::service::call_at);
+        // Drain early records through the game-owned asynchronous route.
+        yog_logging::set_forwarder(log_to_host);
         // Atoms number the same in every mod: the runtime's table.
         if !yog_data::atom::install(crate::messages::service::ATOMS) {
             yog_logging::warn!(

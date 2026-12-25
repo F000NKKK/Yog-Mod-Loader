@@ -275,7 +275,7 @@ has the Yog loader jar installed. The log confirms it:
 > a major bump means rebuilding. With no explicit version, `yog build` looks
 > up `yog-api` on crates.io (or uses its bundled fallback offline). API crates
 > may be published before the matching loader. Pin the version in
-> `[dependencies]` as `yog_api = "0.110.0"` when using a compatible runtime;
+> `[dependencies]` as `yog_api = "0.110.1"` when using a compatible runtime;
 > check the installed loader's ABI before building a mod.
 
 ### The same mod in Yog Script

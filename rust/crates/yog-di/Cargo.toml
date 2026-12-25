@@ -14,4 +14,4 @@ yog-sync = { workspace = true }
 
 [dev-dependencies]
 # The native scheduler is used only for the integration test.
-yog-script-runtime = { version = "0.1.0", path = "../yog-script-runtime" }
+yog-script-runtime = { version = "0.1.1", path = "../yog-script-runtime" }

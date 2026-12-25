@@ -61,14 +61,35 @@ impl<E: Send + 'static> QueuedLogger<E> {
         capacity: NonZeroUsize,
         batch_size: NonZeroUsize,
     ) -> Result<Self, QueueConfigError> {
+        Self::start(target, capacity, batch_size, |worker| {
+            scheduler.spawn_fallible(worker.run()).task()
+        })
+    }
+
+    /// Use the already-entered multi-thread Tokio runtime of an application
+    /// instead of constructing a second scheduler.
+    pub(crate) fn new_current(
+        target: impl LogTarget<E>,
+        capacity: NonZeroUsize,
+        batch_size: NonZeroUsize,
+    ) -> Result<Self, QueueConfigError> {
+        Self::start(target, capacity, batch_size, |worker| {
+            Task::start(worker.run())
+        })
+    }
+
+    fn start<T: LogTarget<E>>(
+        target: T,
+        capacity: NonZeroUsize,
+        batch_size: NonZeroUsize,
+        spawn: impl FnOnce(Worker<T, E>) -> Task<()>,
+    ) -> Result<Self, QueueConfigError> {
         if batch_size > capacity {
             return Err(QueueConfigError);
         }
         let (sender, receiver) = unbounded_channel();
         let accounting = Arc::new(Accounting::new(capacity));
-        let completion = scheduler
-            .spawn_fallible(Worker::new(target, receiver, batch_size).run())
-            .task();
+        let completion = spawn(Worker::new(target, receiver, batch_size));
         Ok(Self {
             accounting,
             sender,

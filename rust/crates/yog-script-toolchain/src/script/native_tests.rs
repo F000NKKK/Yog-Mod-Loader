@@ -501,3 +501,39 @@ fn loaded_native_owns_its_map_after_check_regenerates_workspace() {
             .is_none()
     );
 }
+
+#[test]
+fn async_source_selects_the_runtime_dependency_without_a_user_switch() {
+    let f = Fixture::new();
+    let config = format!("{CONFIG}'src/Pending.ys'='rust'\n");
+    fs::write(
+        f.0.join("src/Pending.ys"),
+        "using System.Threading.Tasks; public sealed class Pending { public static async Task<i32> Run(Task<i32> input) => await input; }",
+    ).unwrap();
+    f.generate(&config).unwrap();
+    let unit = f.0.join(yog_ids::project::SCRIPT_NATIVE);
+    let manifest = fs::read_to_string(unit.join(MANIFEST)).unwrap();
+    assert!(manifest.contains("yog-script-runtime = \"0.1.1\""));
+    assert!(!manifest.contains("yog-di"));
+    let generated = fs::read_to_string(unit.join(SOURCE)).unwrap();
+    assert_eq!(
+        generated.matches("pub const fn yog_scheduler_plan").count(),
+        1
+    );
+    let fragment =
+        f.0.join(yog_ids::project::SCRIPT_GENERATED)
+            .join("rust/src/Pending.g.rs");
+    assert!(
+        fs::read_to_string(fragment)
+            .unwrap()
+            .contains("::yog_script_runtime::Task::start")
+    );
+    f.generate(CONFIG).unwrap();
+    let manifest = fs::read_to_string(unit.join(MANIFEST)).unwrap();
+    assert!(!manifest.contains("yog-script-runtime"));
+    assert!(
+        !fs::read_to_string(unit.join(SOURCE))
+            .unwrap()
+            .contains("yog_scheduler_plan")
+    );
+}

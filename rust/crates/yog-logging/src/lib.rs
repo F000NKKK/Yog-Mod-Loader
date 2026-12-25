@@ -1,8 +1,8 @@
 //! Yog logging — lightweight logging macros with a consistent `[yog]` format.
 //!
-//! The macros forward to [`log`], which does the formatting. Because they expand
-//! to a single call that only formats its arguments when actually invoked, there
-//! is no cost at a call site that is compiled out or behind a disabled level.
+//! The macros submit to a process-owned asynchronous queue. Formatting is
+//! deferred until admission, and destination I/O runs outside the producer.
+//! A game mod forwards through its host rather than creating a worker.
 //!
 //! ```
 //! yog_logging::info!("loaded {} mods", 3);
@@ -10,11 +10,9 @@
 //! yog_logging::error!("failed: {}", "boom");
 //! ```
 
-#[cfg(feature = "queued")]
+mod global;
 pub mod queued;
-
-use std::io::Write;
-use yog_sync::OnceLock;
+pub use global::{ProcessLog, ProcessLogError, install_current, set_forwarder};
 
 /// Severity of a log record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,15 +24,6 @@ pub enum Level {
 }
 
 impl Level {
-    #[inline]
-    const fn tag(self) -> &'static str {
-        match self {
-            Level::Info => "INFO",
-            Level::Warn => "WARN",
-            Level::Error => "ERROR",
-        }
-    }
-
     /// The level a host passes as a number ([`Level`] as `u32`); unknown
     /// numbers are errors, so nothing is quieter than it was meant to be.
     pub const fn from_u32(n: u32) -> Level {
@@ -46,35 +35,15 @@ impl Level {
     }
 }
 
-/// Where records go once a host has a log of its own (the game's): the
-/// runtime and every mod install it once at start, so their records land in
-/// the game's log with everything else.
+/// A process-owned log destination. Standalone applications install it on
+/// their existing scheduler; game mods install an enqueue-only host forwarder.
 pub type Sink = fn(Level, &str);
 
-static SINK: OnceLock<Sink> = OnceLock::new();
-
-/// Sends every record from now on to `sink` instead of stdout/stderr. The
-/// first call wins: a process has one log.
-pub fn set_sink(sink: Sink) {
-    let _ = SINK.set(sink);
-}
-
-/// Formats and writes one record — to the installed [`Sink`], or, before
-/// there is one, to stderr (errors) or stdout.
+/// Submit a record. The producer never performs destination I/O.
 #[doc(hidden)]
 #[inline]
 pub fn log(level: Level, args: std::fmt::Arguments<'_>) {
-    if let Some(sink) = SINK.get() {
-        sink(level, &args.to_string());
-        return;
-    }
-    let line = format_args!("[yog] [{}] {}", level.tag(), args);
-    // Nowhere else to report a failed write of a log line.
-    if matches!(level, Level::Error) {
-        let _ = writeln!(std::io::stderr().lock(), "{line}");
-    } else {
-        let _ = writeln!(std::io::stdout().lock(), "{line}");
-    }
+    global::submit(level, args);
 }
 
 /// Log at INFO level.

@@ -1,5 +1,3 @@
-#![cfg(feature = "queued")]
-
 use std::{
     future::Future,
     num::NonZeroUsize,

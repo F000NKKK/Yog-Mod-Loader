@@ -86,7 +86,9 @@ fn validate_signature(
         || parameter.lifetime.is_some()
         || parameter.default.is_some()
     {
-        return Err("native async DI requires an owned Shared<Scope> and explicit runtime linking (--runtime)".into());
+        return Err(
+            "native async DI requires an owned Shared<Scope> and runtime-backed lowering".into(),
+        );
     }
     Ok(())
 }

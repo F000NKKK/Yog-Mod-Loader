@@ -172,8 +172,7 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
         await foreach (let q in _queue.Reader.ReadAllAsync()) {
             if (q.Entry != null) {
                 if (_batchSize == 1) {
-                    if (q.Structured != null) { await WriteStructuredAsync(q.Structured); }
-                    else { await WriteAsync(q.Entry); }
+                    await Dispatch(() => WriteOne(q));
                     ReleaseEntry();
                 } else {
                     await WriteAvailableBatch(q);
@@ -181,6 +180,19 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
             }
             q.Flushed?.TrySetResult();
         }
+    }
+
+    /// A channel wake can resume the drain on a producer. Dispatch actual
+    /// target work onto the shared pool before invoking user code.
+    private async Task Dispatch(Func<Task> write) {
+        let pending = await Task.Run(write).ConfigureAwait(false);
+        await pending.ConfigureAwait(false);
+    }
+
+    private Task WriteOne(Queued entry) {
+        if (entry.Structured != null) { return WriteStructuredAsync(entry.Structured); }
+        if (entry.Entry != null) { return WriteAsync(entry.Entry); }
+        return Task.CompletedTask;
     }
 
     /// Gather only immediately available entries, stopping at the first
@@ -203,8 +215,8 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
             if (next.Structured != null) { snapshots?.Add(next.Structured); }
             count += 1;
         }
-        if (snapshots != null) { await WriteStructuredBatchAsync(move snapshots); }
-        if (entries != null) { await WriteBatchAsync(move entries); }
+        if (snapshots != null) { await Dispatch(() => WriteStructuredBatchAsync(move snapshots)); }
+        if (entries != null) { await Dispatch(() => WriteBatchAsync(move entries)); }
         ReleaseEntries(count);
         barrier?.TrySetResult();
     }

@@ -129,7 +129,7 @@ fn validate_signature(declaration: &Decl, method: &Method, scope: &emit::Scope<'
         || method.requires.is_some()
         || method.explicit.is_some()
     {
-        return Err("native DI requires checked borrowed host Scope or Shared inputs and explicit runtime linking (--runtime)".into());
+        return Err("native DI requires checked borrowed host Scope or Shared inputs and runtime-backed lowering".into());
     }
     Ok(())
 }

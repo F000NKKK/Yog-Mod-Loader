@@ -4,14 +4,14 @@
 
 [![crates.io](https://img.shields.io/crates/v/yog-logging.svg)](https://crates.io/crates/yog-logging) [![docs.rs](https://docs.rs/yog-logging/badge.svg)](https://docs.rs/yog-logging)
 
-Yog logging — lightweight logging macros with a consistent `[yog]` format.
+Yog logging — asynchronous logging macros with a consistent `[yog]` format.
 
 Requires Rust 1.100.0.
 
 ## Dependency
 
 ```sh
-cargo add yog-logging@0.8.0
+cargo add yog-logging@0.9.0
 ```
 
 Ordinary mods usually only need the [yog-api](https://crates.io/crates/yog-api) facade.
@@ -37,13 +37,18 @@ Direct workspace dependencies: [`yog-sync`](../yog-sync/README.md).
 Documentation: [docs.rs](https://docs.rs/yog-logging), [Yog](../../../README.md).
 
 
-## Optional queued targets (source SDK)
+## Asynchronous routes and queued targets
 
-Enable the `queued` Cargo feature to use `queued::QueuedLogger` with
-a caller-owned `yog_script_runtime::Scheduler`. It reuses the scheduler's
-workers and Tokio's single-reader channel; the synchronous macros, sink
-and default dependency graph are unchanged. This source SDK path depends
-on yog-script-runtime 0.1.0; it is not yet a published package feature.
+The macros are always asynchronous. A standalone executable installs its
+destination once with `install_current` on its existing multi-thread Tokio
+runtime, then awaits `ProcessLog::shutdown` at process exit. Game mods
+automatically install an enqueue-only host forwarder through Yog API; only
+the game owns the logging queue. No per-mod executor or synchronous
+destination fallback is created. Before initialization, a bounded
+nonblocking startup buffer admits records and the chosen route drains it.
+
+The typed `queued::QueuedLogger` API uses the same queue mechanics on an
+existing `yog_script_runtime::Scheduler` (published 0.1.0).
 
 A `LogTarget` implements asynchronous `write_batch(&mut self, &[LogEvent])`.
 An owned event carries the existing native level, category, event
@@ -110,8 +115,7 @@ The structured binding accepts the six emitting `LogLevel` values
 the original template and ordered named `LogField` values (null, bool,
 i32/i64/u64, f32/f64 and static/owned text). Bound categories use shared
 immutable strings. Duplicate field names are retained; lookup selects
-the last occurrence. The legacy `LogEvent` struct and synchronous sink
-are unchanged.
+the last occurrence. The legacy `LogEvent` struct and severity ABI are unchanged.
 
 Compile a small NLog-inspired text layout once, for example:
 
@@ -134,11 +138,11 @@ message string. Automatic YS-to-Rust System.Logging lowering and full
 NLog-compatible configuration/targets remain future work.
 
 ```sh
-cargo test --locked -p yog-logging --features queued
-cargo test --locked -p yog-logging --features queued --release
-cargo test --locked -p yog-logging --features queued --release --test queued local_admission_cost -- --ignored --nocapture --test-threads=1
-cargo test --locked -p yog-logging --features queued --release --test queued local_disabled_filter_cost -- --ignored --nocapture --test-threads=1
-cargo test --locked -p yog-logging --features queued --release --test queued local_compiled_layout_cost -- --ignored --nocapture --test-threads=1
+cargo test --locked -p yog-logging
+cargo test --locked -p yog-logging --release
+cargo test --locked -p yog-logging --release --test queued local_admission_cost -- --ignored --nocapture --test-threads=1
+cargo test --locked -p yog-logging --release --test queued local_disabled_filter_cost -- --ignored --nocapture --test-threads=1
+cargo test --locked -p yog-logging --release --test queued local_compiled_layout_cost -- --ignored --nocapture --test-threads=1
 ```
 
 ## License

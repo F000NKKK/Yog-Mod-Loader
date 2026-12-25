@@ -18,7 +18,10 @@ pub(in crate::native) fn field_type(
         return Ok(None);
     };
     if !scope.classes.is_some_and(|classes| classes.pending_tasks) {
-        return Err("native Shared storage requires explicit runtime linking (--runtime)".into());
+        return Err("native Shared storage requires runtime-backed lowering".into());
+    }
+    if let Some(classes) = scope.classes {
+        classes.uses_di.set(true);
     }
     let item = match scope.sealed_class_decl(item) {
         Some(class) => format!("Ys{class}"),

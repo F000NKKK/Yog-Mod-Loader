@@ -43,7 +43,7 @@ impl ReadyBody<'_> {
                 || name.text != "Linked"
                 || !self.runtime_linked
             {
-                return Err("native Linked requires the bundled factory (--runtime)".into());
+                return Err("native Linked requires the bundled factory".into());
             }
             let [a, b] = args.as_slice() else {
                 return Err("native Linked requires two tokens".into());
@@ -77,7 +77,9 @@ impl ReadyBody<'_> {
             || !items.is_empty()
             || self.types.constructor(value) != Some(0)
         {
-            return Err("native cancellation source requires the bundled parameterless constructor (--runtime)".into());
+            return Err(
+                "native cancellation source requires the bundled parameterless constructor".into(),
+            );
         }
         Ok(Some(
             "::yog_script_runtime::ScriptCancellationSource::new()".into(),

@@ -5,6 +5,7 @@ on:
     branches: [master]
     paths:
       - "rust/**"
+      - "java-api/**"
       - "rust-toolchain.toml"
       - "version.properties"
       - "docs/releases/**"
@@ -25,6 +26,7 @@ on:
     branches: [master]
     paths:
       - "rust/**"
+      - "java-api/**"
       - "rust-toolchain.toml"
       - "version.properties"
       - "docs/releases/**"
@@ -172,3 +174,32 @@ jobs:
           workspaces: rust
       - name: Actual Linux IPC and managed workers
         run: bash scripts/check-native-workers.sh
+
+
+  script-parity:
+    name: Yog Script native and JVM parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: F000NKKK/Substrate-Data
+          ref: 908920c087c15b0ac1ed5efc9d89cdfb296bffb8
+          path: substrate-data
+          persist-credentials: false
+      - run: ln -s "$GITHUB_WORKSPACE/substrate-data" "$GITHUB_WORKSPACE/../../Substrate-Data"
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: "21" }
+      - name: Build the Java 17 API and exercise host logging
+        run: ./fabric/gradlew --no-daemon -p "$GITHUB_WORKSPACE/java-api" -Pjava_release=17 jar hostLogProbe
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Native and JVM execution with no skipped runtime tests
+        working-directory: rust
+        env:
+          YOG_REQUIRE_JVM_TESTS: "1"
+        run: cargo test --locked -p yog-script-build -p yog-script-java -p yog-script-runtime -p yog-di -p yog-logging -p yog-script-toolchain --all-features -- --test-threads=4

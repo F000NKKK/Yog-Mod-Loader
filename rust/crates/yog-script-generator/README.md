@@ -11,16 +11,17 @@ yog-script-generator --help
 yog-script-generator --version
 ```
 
-Experimental source-linked async generation:
+Automatic native async generation:
 
 ```sh
-yog-script-generator script --runtime PendingWork.ys > PendingWork.g.rs
+yog-script-generator script PendingWork.ys > PendingWork.g.rs
 ```
 
-The generated Rust must link the local `yog-script-runtime` crate.
-It emits a compute-only scheduler plan and scalar Task-input state machines.
-Normal mod builds and the default `script` command do not enable this
-unpublished runtime dependency.
+The compiler selects the supported runtime-backed Task ABI automatically.
+A purely ready unit keeps its allocation-free task representation. Native mod
+generation adds the published `yog-script-runtime` dependency only when needed.
+Standalone hosts link it and enter the generated scheduler plan explicitly;
+the supported scalar state machines are not general async lowering.
 
 The same experimental source-linked mode supports a borrowed host DI scope
 for a direct `Shared<T>` resolution from the bundled System.DependencyInjection

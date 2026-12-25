@@ -20,7 +20,7 @@ const SOURCES: &[NativeSource<'_>] = &[
 
 #[test]
 fn injected_constructor_moves_existing_host_dependencies() {
-    assert!(lower_project(SOURCES).is_err());
+    assert!(lower_project(SOURCES).is_ok());
     let code = lower_project_with_runtime(SOURCES).unwrap().code;
     assert!(code.contains("f__clock: ::yog_di::Arc<YsClock>"), "{code}");
     assert!(code.contains("v_clock: ::yog_di::Arc<YsClock>"), "{code}");
@@ -101,7 +101,7 @@ fn composition_sources(source: &str) -> Vec<NativeSource<'_>> {
 #[test]
 fn authored_composition_transfers_resolved_handles_to_constructor() {
     let sources = composition_sources(COMPOSITION);
-    assert!(lower_project(&sources).is_err());
+    assert!(lower_project(&sources).is_ok());
     let code = lower_project_with_runtime(&sources)
         .unwrap_or_else(|e| panic!("{e:#?}"))
         .code;

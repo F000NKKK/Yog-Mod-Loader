@@ -11,13 +11,13 @@ yog-script-generator --help
 yog-script-generator --version
 ```
 
-Экспериментальная генерация асинхронного кода с локальным рантаймом:
+Автоматическая нативная генерация асинхронного кода:
 
 ```sh
-yog-script-generator script --runtime PendingWork.ys > PendingWork.g.rs
+yog-script-generator script PendingWork.ys > PendingWork.g.rs
 ```
 
-Сгенерированный Rust требует локальный `yog-script-runtime`. Планировщик получает план без I/O и таймеров для продолжений скалярных Task. Обычная сборка модов не добавляет эту неопубликованную зависимость.
+Компилятор автоматически выбирает поддерживаемый runtime-backed Task ABI. Готовые задачи сохраняют представление без аллокаций. Сборка мода добавляет опубликованный `yog-script-runtime` только при необходимости. Отдельный Rust-хост подключает его и явно входит в сгенерированный планировщик; это пока не полный async lowering.
 
 Этот режим также поддерживает прямое разрешение `Shared<T>` через переданный
 хостом `in Scope` из System.DependencyInjection. В Rust-хосте нужно подключить

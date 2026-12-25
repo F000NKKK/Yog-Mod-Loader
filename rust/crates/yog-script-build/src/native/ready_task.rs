@@ -46,12 +46,14 @@ impl<T: Copy> YogTask<T> {
 #[derive(Default)]
 pub(super) struct Requirements {
     pub ready: bool,
+    pub runtime: bool,
     pub timers: bool,
 }
 
 impl Requirements {
     pub fn merge(&mut self, other: Self) {
         self.ready |= other.ready;
+        self.runtime |= other.runtime;
         self.timers |= other.timers;
     }
 
@@ -115,6 +117,7 @@ pub(super) fn render(
     }
     let requirements = Requirements {
         ready: (!pending && !allow_pending) || body.uses_ready.get(),
+        runtime: allow_pending,
         timers: body.timers,
     };
     if !pending && body.checks_failure {
@@ -317,7 +320,7 @@ impl ReadyBody<'_> {
                 }
                 if let Some(scalar) = scalar_task_input(&p.ty)? {
                     if !allow_pending {
-                        return Err("native pending Task inputs require explicit runtime-linked generation (--runtime)".into());
+                        return Err("native pending Task inputs require runtime-backed lowering".into());
                     }
                     self.pending_inputs.insert(p.name.text.clone());
                     return Ok(format!(
@@ -327,7 +330,7 @@ impl ReadyBody<'_> {
                 }
                 if let Some(endpoint) = channel::Binding::from_source(&p.ty)? {
                     if !self.runtime_linked || !endpoint.bundled(self.types) {
-                        return Err("native channel endpoints require bundled channels and runtime-linked generation (--runtime)".into());
+                        return Err("native channel endpoints require bundled channels and runtime-backed lowering".into());
                     }
                     let rust_type = endpoint.rust_type();
                     self.channel_bindings.insert(p.name.text.clone(), endpoint);
@@ -335,7 +338,7 @@ impl ReadyBody<'_> {
                 }
                 if cancellation::is_token_type(&p.ty) {
                     if !self.runtime_linked || !self.types.library_cancellation_token() {
-                        return Err("native CancellationToken requires the bundled token and runtime-linked generation (--runtime)".into());
+                        return Err("native CancellationToken requires the bundled token and runtime-backed lowering".into());
                     }
                     self.cancellation_tokens.insert(p.name.text.clone());
                     return Ok(format!(
@@ -345,7 +348,7 @@ impl ReadyBody<'_> {
                 }
                 if semaphore::is_type(&p.ty) {
                     if !self.runtime_linked || !self.types.library_semaphore() {
-                        return Err("native Semaphore requires bundled type and runtime linking (--runtime)".into());
+                        return Err("native Semaphore requires bundled type and runtime-backed lowering".into());
                     }
                     self.semaphores.insert(p.name.text.clone());
                     self.checks_failure = true;
@@ -353,7 +356,7 @@ impl ReadyBody<'_> {
                 }
                 if let Some(input) = delay::DelayInput::from_source(&p.ty) {
                     if !self.runtime_linked || !input.bundled(self.types) {
-                        return Err("native dynamic delay requires the bundled duration and runtime-linked generation (--runtime)".into());
+                        return Err("native dynamic delay requires the bundled duration and runtime-backed lowering".into());
                     }
                     self.delay_inputs.insert(p.name.text.clone(), input);
                     return Ok(format!("{}: {}", emit::ident("v", &p.name.text)?, input.rust_type()));

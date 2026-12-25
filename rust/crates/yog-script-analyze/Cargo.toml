@@ -2,7 +2,7 @@
 readme = "README.md"
 repository = { workspace = true }
 name = "yog-script-analyze"
-version = "0.8.3"
+version = "0.8.4"
 edition = { workspace = true }
 rust-version = { workspace = true }
 authors = { workspace = true }

@@ -25,6 +25,7 @@ use yog_sync::Arc;
 pub struct Scheduler {
     runtime: Option<Runtime>,
     drivers: DriverPlan,
+    workers: NonZeroUsize,
 }
 
 impl Scheduler {
@@ -61,6 +62,7 @@ impl Scheduler {
         Ok(Self {
             runtime: Some(runtime),
             drivers: plan.drivers,
+            workers: plan.workers,
         })
     }
 
@@ -95,6 +97,25 @@ impl Scheduler {
     {
         let runtime = self.runtime.as_ref().expect("active scheduler");
         spawn_on(runtime.handle(), future)
+    }
+
+    /// Compute independent owned jobs in at most the configured number of
+    /// worker groups and return their results in submission order. A small
+    /// unit or a one-worker plan uses the direct route. There is no separate
+    /// executor, and no partial result is published after a failure.
+    ///
+    /// # Errors
+    /// The operation faults, panics or a scheduled group is cancelled.
+    /// Dropping the barrier aborts pending groups; CPU-bound work already
+    /// running is not preempted.
+    pub async fn map_owned<T, R, F>(&self, input: Vec<T>, operation: F) -> Result<Vec<R>, TaskError>
+    where
+        T: Send + 'static,
+        R: Send + 'static,
+        F: Fn(T) -> Result<R, TaskError> + Send + Sync + 'static,
+    {
+        let runtime = self.runtime.as_ref().expect("active scheduler");
+        crate::parallel_batch::map_owned(runtime.handle(), self.workers, input, operation).await
     }
 
     /// Enter this scheduler only for synchronous creation of compiled tasks.
@@ -300,7 +321,7 @@ where
     }
 }
 
-fn panic_text(payload: &(dyn Any + Send)) -> Arc<str> {
+pub(crate) fn panic_text(payload: &(dyn Any + Send)) -> Arc<str> {
     if let Some(message) = payload.downcast_ref::<String>() {
         Arc::from(message.as_str())
     } else if let Some(message) = payload.downcast_ref::<&str>() {

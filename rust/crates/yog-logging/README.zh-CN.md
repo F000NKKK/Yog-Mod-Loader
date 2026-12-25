@@ -11,7 +11,7 @@
 ## 依赖
 
 ```sh
-cargo add yog-logging@0.8.0
+cargo add yog-logging@0.9.0
 ```
 
 普通模组通常只需 [yog-api](https://crates.io/crates/yog-api) facade。
@@ -37,11 +37,14 @@ cargo test --locked -p yog-logging
 文档：[docs.rs](https://docs.rs/yog-logging), [Yog](../../../README.zh-CN.md)。
 
 
-## 可选异步队列（源码 SDK）
+## 异步路由与队列
 
-启用 Cargo 的 `queued` 功能，将 `queued::QueuedLogger` 连接到调用方已有的
-`yog_script_runtime::Scheduler`，复用同一工作线程池和 Tokio 单消费者通道。
-默认同步日志宏和依赖不变；此功能尚未随包发布。
+日志宏始终异步。独立程序在现有多线程 Tokio 运行时通过
+`install_current` 安装一次目标，退出时等待 `ProcessLog::shutdown`。
+游戏模组通过 Yog API 自动转发到宿主的队列，不为每个模组创建执行器，
+也不退回同步输出。初始化前使用有界非阻塞缓冲区。
+类型化 `queued::QueuedLogger` 使用同一机制和已发布的
+`yog_script_runtime::Scheduler` 0.1.0。
 
 `LogTarget` 实现异步 `write_batch(&mut self, &[LogEvent])`。容量包括生产者预留、
 排队和写入中的事件。`try_log_with(|| event)` 先预留容量，再格式化；满时丢弃最新
@@ -67,8 +70,8 @@ cargo test --locked -p yog-logging
 完整 YS System.Logging 原生降级和 NLog 配置仍待实现。
 
 ```sh
-cargo test --locked -p yog-logging --features queued
-cargo test --locked -p yog-logging --features queued --release
+cargo test --locked -p yog-logging
+cargo test --locked -p yog-logging --release
 ```
 
 ## 许可证

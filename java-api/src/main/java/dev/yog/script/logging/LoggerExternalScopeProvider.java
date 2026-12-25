@@ -81,7 +81,8 @@ public final class LoggerExternalScopeProvider implements dev.yog.script.logging
         }
         public void Dispose() {
             if ((!_disposed.Replace(true))) {
-                _provider._current.set_Value(Parent);
+                var $t3 = _provider._current;
+                $t3.set_Value(Parent);
             }
         }
         @Override

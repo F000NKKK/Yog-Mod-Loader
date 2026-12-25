@@ -34,3 +34,18 @@ jar {
     archiveBaseName = 'yog-java-api'
     archiveVersion = ''
 }
+
+// Exercise the actual host log provider, including a stalled destination.
+// No test framework or Minecraft installation is needed.
+sourceSets.test.java.srcDir 'tests'
+dependencies {
+    testImplementation 'org.slf4j:slf4j-api:2.0.9'
+}
+tasks.register('hostLogProbe', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.yog.HostLogProviderProbe'
+}
+tasks.named('check') {
+    dependsOn hostLogProbe
+}

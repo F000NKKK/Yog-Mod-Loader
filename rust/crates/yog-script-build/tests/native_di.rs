@@ -28,7 +28,7 @@ const SOURCES: &[NativeSource<'_>] = &[
 
 #[test]
 fn native_host_scope_uses_the_existing_rust_graph() {
-    assert!(lower_project(SOURCES).is_err());
+    assert!(lower_project(SOURCES).is_ok());
     let code = lower_project_with_runtime(SOURCES)
         .unwrap_or_else(|e| panic!("{e:#?}"))
         .code;
@@ -225,7 +225,7 @@ fn borrowed_shared_handle_does_not_authorize_mutation_or_unchecked_escape() {
         name: "Consumer.ys",
         text: source,
     };
-    assert!(lower_project(&[input]).is_err());
+    assert!(lower_project(&[input]).is_ok());
     assert!(lower_project_with_runtime(&[input]).is_ok());
     for method in [
         "public readonly i32 Read(Shared<i32> value) => value.Value;",

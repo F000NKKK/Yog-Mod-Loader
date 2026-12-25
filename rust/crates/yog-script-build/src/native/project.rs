@@ -26,20 +26,20 @@ pub struct NativeSource<'a> {
 /// unsupported lowering is reported with the original file and no partial
 /// Rust source is returned.
 pub fn lower_project(files: &[NativeSource<'_>]) -> Result<RustSource, Vec<Diagnostic>> {
-    lower_project_inner(files, false)
+    lower_project_inner(files, None)
 }
 
-/// Explicit experimental code generation for hosts that link the source-built
-/// yog-script-runtime. Ordinary mod builds do not enable unpublished dependencies.
+/// Explicitly use the runtime-backed task ABI for a host that needs it.
+/// Ordinary lowering selects it automatically when checked work requires it.
 pub fn lower_project_with_runtime(
     files: &[NativeSource<'_>],
 ) -> Result<RustSource, Vec<Diagnostic>> {
-    lower_project_inner(files, true)
+    lower_project_inner(files, Some(true))
 }
 
 fn lower_project_inner(
     files: &[NativeSource<'_>],
-    pending_tasks: bool,
+    force_runtime: Option<bool>,
 ) -> Result<RustSource, Vec<Diagnostic>> {
     if files.is_empty() {
         return Err(native_error(
@@ -90,7 +90,13 @@ fn lower_project_inner(
     if !problems.is_empty() {
         return Err(problems);
     }
-    lower_checked(&checked, pending_tasks)
+    match force_runtime {
+        Some(runtime) => lower_checked(&checked, runtime),
+        None => match lower_checked(&checked, false) {
+            Ok(ready) => Ok(ready),
+            Err(_) => lower_checked(&checked, true),
+        },
+    }
 }
 
 /// The current standalone numeric emitter flattens mod functions into the
@@ -176,8 +182,9 @@ fn lower_checked(
     if problems.is_empty() {
         let mut output = RustSource::new(code, providers);
         output.fragments = fragments;
+        output.runtime_plan = tasks.runtime || classes.async_di.get();
         output.tasks = tasks;
-        output.runtime_plan = pending_tasks;
+        output.requires_di = classes.uses_di.get();
         Ok(output.finish())
     } else {
         Err(problems)

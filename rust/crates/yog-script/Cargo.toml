@@ -2,7 +2,7 @@
 readme = "README.md"
 repository = { workspace = true }
 name = "yog-script"
-version = "0.10.2"
+version = "0.10.3"
 edition = { workspace = true }
 rust-version = { workspace = true }
 license = { workspace = true }
@@ -21,3 +21,4 @@ yog-data = { workspace = true }
 substrate-data = { workspace = true }
 yog-ids = { workspace = true }
 yog-logging = { workspace = true }
+tokio = { version = "1.55.0", default-features = false, features = ["rt-multi-thread"] }

@@ -167,7 +167,7 @@ impl ReadyBody<'_> {
             return Err("native await requires the bundled Task.Delay overload".into());
         }
         if !self.runtime_linked {
-            return Err("native await of Task.Delay requires explicit runtime-linked generation (--runtime)".into());
+            return Err("native await of Task.Delay requires runtime-backed lowering".into());
         }
         let token = cancellation
             .map(|token| self.delay_token(token, &token_type))

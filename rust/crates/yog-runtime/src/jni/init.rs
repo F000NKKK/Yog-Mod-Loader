@@ -23,7 +23,7 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeInit<'l>(
             let _ = JAVA_VM.set(vm);
         }
         // From here on the runtime's records go to the game's log.
-        yog_logging::set_sink(host_log);
+        yog_logging::set_forwarder(host_log);
 
         let dir = mods_dir.try_to_string(env).unwrap_or_default();
 

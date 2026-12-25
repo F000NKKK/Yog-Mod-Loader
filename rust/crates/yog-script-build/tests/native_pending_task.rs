@@ -7,12 +7,12 @@ use yog_script_build::native::{NativeSource, lower_project, lower_project_with_r
 const SOURCE: &str = include_str!("fixtures/native_async/PendingWork.ys");
 
 #[test]
-fn pending_tasks_require_an_explicit_runtime_link() {
+fn pending_tasks_select_runtime_automatically() {
     let source = [NativeSource {
         name: "PendingWork.ys",
         text: SOURCE,
     }];
-    assert!(lower_project(&source).is_err());
+    assert!(lower_project(&source).is_ok());
     let code = lower_project_with_runtime(&source).unwrap().code;
     assert!(code.contains("::yog_script_runtime::Task::start(async move"));
     assert!(code.contains("observe().await?"));
@@ -64,7 +64,7 @@ fn pending_frames_are_eager_and_resume_on_the_native_scheduler() {
 }
 
 fn run_native(name: &str, source: &str, driver: &str) {
-    let code = lower_project_with_runtime(&[NativeSource { name, text: source }])
+    let code = lower_project(&[NativeSource { name, text: source }])
         .unwrap()
         .code;
     let work =
@@ -152,7 +152,7 @@ fn literal_delay_selects_timer_driver_without_a_child_task() {
         name: "TimedWork.ys",
         text: TIMED,
     };
-    assert!(lower_project(&[source]).is_err());
+    assert!(lower_project(&[source]).is_ok());
     let code = lower_project_with_runtime(&[
         source,
         NativeSource {
@@ -227,7 +227,7 @@ fn explicit_cancellation_checks_use_the_runtime_token() {
         name: "CancellableWork.ys",
         text: CANCELLABLE,
     };
-    assert!(lower_project(&[source]).is_err());
+    assert!(lower_project(&[source]).is_ok());
     let code = lower_project_with_runtime(&[source]).unwrap().code;
     assert!(code.contains("DriverPlan::Compute"));
     assert_eq!(
@@ -296,7 +296,7 @@ fn cancellable_delay_fuses_into_the_timer_frame_and_uses_the_existing_token() {
         name: "CancellableDelayWork.ys",
         text: CANCELLABLE_DELAY,
     };
-    assert!(lower_project(&[source]).is_err());
+    assert!(lower_project(&[source]).is_ok());
     let code = lower_project_with_runtime(&[source]).unwrap().code;
     assert!(code.contains("DriverPlan::Timers"));
     assert_eq!(code.matches("await_cancellable_delay(").count(), 3);
@@ -343,7 +343,7 @@ fn channel_awaits_share_the_compiled_frame_and_compute_driver() {
         name: "ChannelWork.ys",
         text: CHANNEL_WORK,
     };
-    assert!(lower_project(&[source]).is_err());
+    assert!(lower_project(&[source]).is_ok());
     let code = lower_project_with_runtime(&[source]).unwrap().code;
     assert!(code.contains("DriverPlan::Compute"));
     assert_eq!(code.matches("Task::start(async move").count(), 5);
@@ -408,7 +408,7 @@ fn native_channel_factories_create_shared_endpoints_inside_the_frame() {
         name: "ChannelFactoryWork.ys",
         text: CHANNEL_FACTORY,
     };
-    assert!(lower_project(&[source]).is_err());
+    assert!(lower_project(&[source]).is_ok());
     let code = lower_project_with_runtime(&[source]).unwrap().code;
     assert!(code.contains("DriverPlan::Compute"));
     assert!(code.contains("Channel::<i32>::create_bounded("));
@@ -462,7 +462,7 @@ fn materialized_channel_operations_remain_eager_and_repeatably_observable() {
         name: "ChannelTaskWork.ys",
         text: CHANNEL_TASKS,
     };
-    assert!(lower_project(&[source]).is_err());
+    assert!(lower_project(&[source]).is_ok());
     let code = lower_project_with_runtime(&[source]).unwrap().code;
     assert!(code.contains(".read_task()"));
     assert!(code.contains(".wait_to_read_task()"));
@@ -497,7 +497,7 @@ fn native_binary32_tasks_and_channel_frames_preserve_bits_and_outcomes() {
         name: "ChannelFloatWork.ys",
         text: FLOAT_CHANNEL,
     };
-    assert!(lower_project(&[source]).is_err());
+    assert!(lower_project(&[source]).is_ok());
     let code = lower_project_with_runtime(&[source])
         .unwrap_or_else(|e| panic!("{e:#?}"))
         .code;
@@ -532,7 +532,7 @@ fn dynamic_durations_use_typed_timer_frames_and_exact_cancellation() {
         name: "DynamicDelayWork.ys",
         text: DYNAMIC_DELAY,
     };
-    assert!(lower_project(&[source]).is_err());
+    assert!(lower_project(&[source]).is_ok());
     let code = lower_project_with_runtime(&[source]).unwrap().code;
     assert!(code.contains("DriverPlan::Timers"));
     for intrinsic in [
@@ -585,7 +585,7 @@ fn materialized_timers_start_independently_and_validate_synchronously() {
         name: "DelayTaskWork.ys",
         text: DELAY_TASKS,
     };
-    assert!(lower_project(&[source]).is_err());
+    assert!(lower_project(&[source]).is_ok());
     let code = lower_project_with_runtime(&[source]).unwrap().code;
     assert!(code.contains("DriverPlan::Timers"));
     for intrinsic in [
@@ -633,7 +633,7 @@ fn authored_source_owns_deadline_and_preserves_disposal_semantics() {
         name: "CancellationSourceWork.ys",
         text: SOURCE_WORK,
     };
-    assert!(lower_project(&[source]).is_err());
+    assert!(lower_project(&[source]).is_ok());
     let code = lower_project_with_runtime(&[source])
         .unwrap_or_else(|e| panic!("{e:#?}"))
         .code;
@@ -710,7 +710,7 @@ fn authored_completion_sources_preserve_eager_shared_terminal_state() {
         name: "CompletionSourceWork.ys",
         text: COMPLETION_WORK,
     };
-    assert!(lower_project(&[source]).is_err());
+    assert!(lower_project(&[source]).is_ok());
     let code = lower_project_with_runtime(&[source])
         .unwrap_or_else(|e| panic!("{e:#?}"))
         .code;
@@ -784,7 +784,7 @@ fn semaphore_uses_the_same_eager_materialized_task_runtime() {
         name: "SemaphoreWork.ys",
         text: SEMAPHORE_WORK,
     }];
-    assert!(lower_project(&source).is_err());
+    assert!(lower_project(&source).is_ok());
     let code = lower_project_with_runtime(&source).unwrap().code;
     assert!(code.contains(".wait_async()"), "{code}");
     assert!(code.contains(".acquire().await?"), "{code}");

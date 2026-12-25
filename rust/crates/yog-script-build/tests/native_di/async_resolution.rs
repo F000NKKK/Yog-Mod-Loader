@@ -29,7 +29,7 @@ fn sources(adapter: &str) -> Vec<NativeSource<'_>> {
 #[test]
 fn asynchronous_scope_lease_keeps_the_existing_graph_and_shared_identity() {
     let source = sources(ADAPTER);
-    assert!(lower_project(&source).is_err());
+    assert!(lower_project(&source).is_ok());
     let code = lower_project_with_runtime(&source)
         .unwrap_or_else(|e| panic!("{e:#?}"))
         .code;

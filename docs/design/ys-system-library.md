@@ -706,9 +706,9 @@ unsupported.
 
 ### Native pending Task inputs (experimental runtime link)
 
-The standalone generator accepts `script --runtime File.ys`. A linked
-host supplies the local `yog-script-runtime` crate, not an unpublished
-registry dependency automatically added to a mod. Static async methods
+The standalone generator selects the supported runtime ABI automatically with
+`script File.ys`; mod generation adds the published `yog-script-runtime`
+dependency when its checked source needs it. Static async methods
 can take ordinary owned scalar `Task<T>` parameters, await them repeatedly,
 store scalar results in immutable locals and return a scalar result.
 Rust compiles each generated `async move` into a typed stackless resume
@@ -1257,8 +1257,9 @@ an interpreter of the nodes.
    measured. An earlier monitor-per-add design was rejected after
    substantially slower local measurements.
 
-   Native hosts may now opt into the source SDK's `yog-logging/queued`
-   feature. `QueuedLogger` shares one caller-supplied native Scheduler,
+   The native macro path is always asynchronous. A game-host forwarder admits
+   into the single JVM queue; executable logging reuses its entered Tokio
+   runtime. `QueuedLogger` shares one caller-supplied native Scheduler,
    Tokio MPSC and the runtime's repeatable Task completions; no extra worker
    pool. The queue accounts events from producer reservation through target
    completion, while flush/close markers remain reliable control messages.
@@ -1266,7 +1267,8 @@ an interpreter of the nodes.
    dispatched futures; the worker reuses the buffer and releases reservations
    as a group. No locks are held across I/O. Dropped events are counted only
    for capacity; the lazy formatter is skipped on Full/Closed. The existing
-   native log macros, sink and default dependency graph are unchanged.
+   native macro syntax and severity ABI are unchanged; destination I/O is
+   deferred into the installed route and shutdown drains accepted work.
    Native category bindings now select `LoggerFilterRule` once from
    `LoggerFilterOptions`. Exact provider/alias names, case-insensitive
    prefix or one non-overlapping wildcard, original UTF-16 pattern length

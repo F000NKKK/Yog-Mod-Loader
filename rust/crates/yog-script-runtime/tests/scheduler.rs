@@ -481,3 +481,48 @@ fn a_deadline_can_be_rearmed_after_its_original_scheduler_shuts_down() {
     .unwrap();
     assert!(source.is_cancelled());
 }
+
+#[test]
+fn independent_owned_batch_runs_on_shared_workers_and_preserves_order() {
+    // All four groups must start concurrently. They finish in an intentionally
+    // different order, but the externally visible barrier retains source order.
+    let scheduler = scheduler(4);
+    let gate = Arc::new(std::sync::Barrier::new(4));
+    let ids = Arc::new(Mutex::new(HashSet::new()));
+    let results = wait(scheduler.map_owned((0..16).collect::<Vec<_>>(), {
+        let gate = Arc::clone(&gate);
+        let ids = Arc::clone(&ids);
+        move |value| {
+            ids.lock().insert(thread::current().id());
+            if value % 4 == 0 {
+                gate.wait();
+            }
+            if value < 4 {
+                thread::sleep(Duration::from_millis(1));
+            }
+            Ok(value * value)
+        }
+    }))
+    .unwrap();
+    assert_eq!(results, (0..16).map(|v| v * v).collect::<Vec<_>>());
+    assert_eq!(ids.lock().len(), 4);
+}
+
+#[test]
+fn owned_batch_has_empty_sequential_and_fault_routes() {
+    let scheduler = scheduler(2);
+    let empty = wait(scheduler.map_owned(Vec::<u32>::new(), |_| Ok(1))).unwrap();
+    assert!(empty.is_empty());
+    assert_eq!(
+        wait(scheduler.map_owned(vec![5], |v| Ok(v + 1))).unwrap(),
+        [6]
+    );
+    let failure = wait(scheduler.map_owned(vec![1, 2, 3, 4], |v| {
+        if v == 2 {
+            Err(TaskError::fault("child failed"))
+        } else {
+            Ok(v)
+        }
+    }));
+    assert_eq!(failure, Err(TaskError::fault("child failed")));
+}

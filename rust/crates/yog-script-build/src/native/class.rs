@@ -272,6 +272,12 @@ impl<'a> ClassSource<'a> {
             &self.scope,
             visibility(declaration),
         )? {
+            if let Some(classes) = self.scope.classes {
+                classes.uses_di.set(true);
+                if declaration.has(Modifier::Async) {
+                    classes.async_di.set(true);
+                }
+            }
             return Ok(code);
         }
         if declaration.has(Modifier::Async) {

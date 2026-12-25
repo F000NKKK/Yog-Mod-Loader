@@ -11,7 +11,7 @@
 ## Подключение
 
 ```sh
-cargo add yog-logging@0.8.0
+cargo add yog-logging@0.9.0
 ```
 
 Модам обычно достаточно фасада [yog-api](https://crates.io/crates/yog-api).
@@ -37,13 +37,16 @@ cargo test --locked -p yog-logging
 Документация: [docs.rs](https://docs.rs/yog-logging), [Yog](../../../README.ru.md).
 
 
-## Опциональная очередь targets (исходный SDK)
+## Асинхронный маршрут и очередь targets
 
-Фича Cargo `queued` включает `queued::QueuedLogger` поверх уже
-созданного `yog_script_runtime::Scheduler` и канала Tokio с одним
-читателем. Обычные синхронные макросы, sink и зависимости по умолчанию не
-меняются. Эта возможность пока доступна из исходников SDK, не через
-опубликованный пакет.
+Макросы всегда асинхронны. Приложение один раз вызывает `install_current`
+в существующем многопоточном Tokio runtime и ожидает `ProcessLog::shutdown`
+при завершении. Игровые моды через Yog API передают запись в очередь хоста:
+без отдельного worker на мод и синхронного резервного вывода. До инициализации
+действует ограниченный неблокирующий буфер старта.
+
+Типизированный `queued::QueuedLogger` переиспользует тот же механизм
+на существующем `yog_script_runtime::Scheduler` (опубликованный 0.1.0).
 
 `LogTarget` реализует асинхронный `write_batch(&mut self, &[LogEvent])`.
 Событие хранит существующий native Level, категорию, EventId/имя, сообщение
@@ -83,8 +86,8 @@ Accepted, Full (отброшено новое) или Closed; поток не ж
 конфигурация NLog ещё не реализованы.
 
 ```sh
-cargo test --locked -p yog-logging --features queued
-cargo test --locked -p yog-logging --features queued --release
+cargo test --locked -p yog-logging
+cargo test --locked -p yog-logging --release
 ```
 
 ## Лицензия

@@ -35,8 +35,9 @@ is cooperative at suspension points: blocking calls and CPU-only code are not
 forcibly interrupted. The host owns the scheduler and may explicitly shut it down
 with a timeout at the synchronous application boundary.
 
-The experimental `yog-script-generator script --runtime File.ys` path
-links this source-built crate for static scalar Task-input continuations
+The `yog-script-generator script File.ys` native path automatically
+links this crate when a checked continuation needs a scheduler, including
+static scalar Task-input continuations
 (`i32`, `i64`, `f32`, `f64`, `bool`). Binary32 tasks and channel payloads
 keep their original width and raw transport bits; the ready-only generated
 `YogTask<f32>` is four bytes without a runtime allocation. IEEE floating
@@ -197,7 +198,7 @@ nested generics are not implied by this slice.
 ## Asynchronous semaphore
 
 The bundled `System.Threading.Semaphore` supports checked native
-`--runtime` lowering of an owned semaphore parameter or an immutable local
+runtime-backed lowering of an owned semaphore parameter or an immutable local
 created with one/two i32 counts. `WaitAsync()`, `CurrentCount` and
 `Release([count])` use the same reference-counted native semaphore state.
 The JVM and Rust implementations validate initial/maximum counts and

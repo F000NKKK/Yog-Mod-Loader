@@ -1,5 +1,5 @@
-//! Opt-in buffered targets, scheduled on a caller-owned Yog worker pool.
-//! The existing synchronous macros and installed host sink are unchanged.
+//! Buffered targets, scheduled on a caller-owned Yog worker pool.
+//! The process macro route uses the same queue and drain.
 
 mod accounting;
 mod batch;

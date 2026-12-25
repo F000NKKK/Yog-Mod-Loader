@@ -6,7 +6,6 @@ const USAGE: &str = "Usage: yog-script-analyzer [--stdio | --listen <endpoint> [
 
 fn main() -> ExitCode {
     // Never mix logging with the framed JSON-RPC stream.
-    yog_logging::set_sink(|level, message| eprintln!("{level:?}: {message}"));
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let result = match args.as_slice() {
         [] => yog_script_analyzer::lsp::run(),

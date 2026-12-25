@@ -11,13 +11,13 @@ yog-script-generator --help
 yog-script-generator --version
 ```
 
-实验性异步代码生成（链接本地运行时）：
+自动原生异步代码生成：
 
 ```sh
-yog-script-generator script --runtime PendingWork.ys > PendingWork.g.rs
+yog-script-generator script PendingWork.ys > PendingWork.g.rs
 ```
 
-生成的 Rust 需要链接本地 `yog-script-runtime`。标量 Task 输入的状态机使用纯计算调度计划，不启动 I/O 或计时驱动。常规模组构建不会引入这一尚未发布的依赖。
+编译器自动选择受支持的运行时 Task ABI；已完成任务保持无分配表示。模组构建仅在需要时引入已发布的 `yog-script-runtime`。独立 Rust 宿主链接运行时并显式进入生成的调度计划；尚非完整异步降级。
 
 此模式还支持从宿主传入的 `in Scope` 直接解析 `Shared<T>`。Rust 宿主需
 链接 `yog-di` 和 `yog-script-runtime`，一并生成服务和限定类型。

@@ -98,10 +98,18 @@ pub(crate) fn generate(
         "[package]\nname = {CRATE:?}\nversion = {:?}\nedition = \"2024\"\npublish = false\n\n[lib]\npath = {SOURCE:?}\n",
         env!("CARGO_PKG_VERSION")
     );
+    if services.is_some() || output.requires_runtime() || output.requires_di() {
+        manifest.push_str("\n[dependencies]\n");
+    }
+    if output.requires_runtime() {
+        manifest.push_str("yog-script-runtime = \"0.1.1\"\n");
+    }
+    if output.requires_di() {
+        manifest.push_str("yog-di = \"0.1.1\"\n");
+    }
     let unit = match services {
         Some(services) => {
             code.push_str(&services);
-            manifest.push_str("\n[dependencies]\n");
             manifest.push_str(&meta.api_line());
             manifest.push('\n');
             NativeUnit::Services

@@ -17,10 +17,10 @@ The root help lists command groups; use `yog generate --help`, `yog compile --he
 Commands for the upcoming release (these versions are not yet published):
 
 ```sh
-cargo install --locked yog-cli --version 0.63.0
-cargo install --locked yog-script-generator --version 0.1.0
-cargo install --locked yog-script-compiler --version 0.1.0
-cargo install --locked yog-script-analyzer --version 0.1.3
+cargo install --locked yog-cli --version 0.63.1
+cargo install --locked yog-script-generator --version 0.1.1
+cargo install --locked yog-script-compiler --version 0.1.1
+cargo install --locked yog-script-analyzer --version 0.1.4
 yog --help
 ```
 
