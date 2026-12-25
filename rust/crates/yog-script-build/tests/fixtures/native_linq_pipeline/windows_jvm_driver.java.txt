@@ -1,0 +1,30 @@
+((java.util.function.Supplier<String>) () -> {
+    var q = new t.PrimitiveWindowsScript.PrimitiveWindows();
+    for(int n:new int[]{0,1,2,17,64,1024,65536}){
+        int[] values=new int[n];for(int i=0;i<n;i++)values[i]=i%13-6;
+        for(int skip:new int[]{Integer.MIN_VALUE,-1,0,1,13,1024,Integer.MAX_VALUE}){
+            for(int take:new int[]{Integer.MIN_VALUE,-1,0,1,17,1024,Integer.MAX_VALUE}){
+                int start=Math.min(Math.max(0,skip),n),end=start+Math.min(Math.max(0,take),n-start);
+                int[] window=java.util.Arrays.copyOfRange(values,start,end);
+                if(!java.util.Arrays.equals(q.Copy(values,skip,take),window)||q.Any(values,skip,take)!=(window.length>0))return "window";
+                if(q.Count(values,skip,take)!=Math.max(0,Math.min(n,Math.max(0,take))-Math.max(0,skip)))return "count";
+                if(q.LongCount(dev.yog.script.host.Array.AsList(values),skip,take)!=window.length)return "list count";
+                if(q.Sum(values,skip,take)!=java.util.Arrays.stream(window).sum())return "sum";
+                try{if(q.First(values,skip,take)!=window[0])return "first";}catch(IllegalStateException e){if(window.length!=0)return "first empty";}
+                int[] expected=java.util.Arrays.stream(values).filter(x->x>0).skip(Math.max(skip,0)).limit(Math.max(take,0)).map(x->x*3).toArray();
+                if(!java.util.Arrays.equals(q.Filtered(values,skip,take),expected))return "filter";
+            }
+        }
+        int[] expected=java.util.Arrays.stream(values).takeWhile(x->x!=0).dropWhile(x->x>0).toArray();
+        if(!java.util.Arrays.equals(q.While(values),expected)||q.All(values)!=java.util.Arrays.stream(expected).allMatch(x->x<0))return "while";
+    }
+    if(!java.util.Arrays.equals(q.While(new int[]{1,2,-3,4,0,5}),new int[]{-3,4}))return "while resumes";
+    try{q.SumWhile(new int[]{Integer.MAX_VALUE,1,-1,0});return "overflow while";}catch(ArithmeticException expected){}
+    try{q.Sum(new int[]{0,Integer.MAX_VALUE,1,-1},1,3);return "overflow window";}catch(ArithmeticException expected){}
+    if(q.Sum(new int[]{Integer.MAX_VALUE,1,-1},1,2)!=0)return "omitted overflow";
+    if(Double.doubleToLongBits(q.SumDouble(new double[]{-0d,-0d,Double.NaN},0))!=0 || q.SumDouble(new double[]{1e16,1,-1e16},0)!=0)return "IEEE";
+    float[] f=q.Float(new float[]{1,-0f,Float.NaN},1,2);
+    if(Float.floatToIntBits(f[0])!=0x80000000||!Float.isNaN(f[1]))return "float";
+    if(q.FloatCount(new float[]{1,2},Integer.MAX_VALUE)!=2||q.BoolAny(new boolean[]{true,false},2)||!q.BoolAny(new boolean[]{false},Integer.MIN_VALUE))return "scalar cardinality";
+    return "PASS";
+}).get()

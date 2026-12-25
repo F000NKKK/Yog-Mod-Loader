@@ -1,7 +1,8 @@
 //! JVM rendering of the checked array query plan; no language decisions here.
 use super::Gen;
 use yog_script_analyze::{
-    PipelineTerminal, PrimitiveLinqOperation, PrimitiveStage, SequenceStorage, Type,
+    PipelineTerminal, PrimitiveLinqOperation, PrimitivePipeline, PrimitiveStage, SequenceStorage,
+    Type,
     ast::{Arg, Expr},
 };
 
@@ -58,6 +59,9 @@ impl Gen<'_> {
         let Type::Array(item, 1) = self.types.of(plan.source)? else {
             return None;
         };
+        if let Some(cardinality) = self.window_cardinality(&plan) {
+            return Some(cardinality);
+        }
         primitive_stream(item)?;
         // Validate every result before rendering any source or callback.
         for stage in &plan.stages {
@@ -72,6 +76,22 @@ impl Gen<'_> {
                 PrimitiveStage::Filter(callback) => {
                     let lambda = self.expr(callback.lambda);
                     code.push_str(&format!(".filter({lambda})"));
+                }
+                PrimitiveStage::Take(count) => {
+                    let count = self.expr(count);
+                    code.push_str(&format!(".limit(java.lang.Math.max(0, {count}))"));
+                }
+                PrimitiveStage::Skip(count) => {
+                    let count = self.expr(count);
+                    code.push_str(&format!(".skip(java.lang.Math.max(0, {count}))"));
+                }
+                PrimitiveStage::TakeWhile(callback) => {
+                    let lambda = self.expr(callback.lambda);
+                    code.push_str(&format!(".takeWhile({lambda})"));
+                }
+                PrimitiveStage::SkipWhile(callback) => {
+                    let lambda = self.expr(callback.lambda);
+                    code.push_str(&format!(".dropWhile({lambda})"));
                 }
                 PrimitiveStage::Map(callback) => {
                     let target = self.types.of(callback.body)?;
@@ -103,6 +123,44 @@ impl Gen<'_> {
             },
             PipelineTerminal::ToArray => format!("{code}.toArray()"),
         })
+    }
+    /// A chain of count-only windows neither visits nor changes items.
+    /// Its cardinality is an exact scalar expression, even for JVM arrays
+    /// without a matching primitive stream (bool and f32).
+    fn window_cardinality(&mut self, plan: &PrimitivePipeline<'_>) -> Option<String> {
+        if !plan.stages.is_empty()
+            && matches!(
+                plan.terminal,
+                PipelineTerminal::Count | PipelineTerminal::LongCount | PipelineTerminal::Any
+            )
+            && plan
+                .stages
+                .iter()
+                .all(|stage| matches!(stage, PrimitiveStage::Take(_) | PrimitiveStage::Skip(_)))
+        {
+            let source = self.raw_linq_array(plan.source);
+            let mut length = format!("({source}).length");
+            for stage in &plan.stages {
+                length = match stage {
+                    PrimitiveStage::Take(count) => format!(
+                        "java.lang.Math.min({length}, java.lang.Math.max(0, {}))",
+                        self.expr(count)
+                    ),
+                    PrimitiveStage::Skip(count) => format!(
+                        "java.lang.Math.max(0, {length} - java.lang.Math.max(0, {}))",
+                        self.expr(count)
+                    ),
+                    _ => unreachable!("only count windows were selected"),
+                };
+            }
+            return Some(match plan.terminal {
+                PipelineTerminal::Count => length,
+                PipelineTerminal::LongCount => format!("((long) {length})"),
+                PipelineTerminal::Any => format!("({length} != 0)"),
+                _ => unreachable!("only cardinality terminals were selected"),
+            });
+        }
+        None
     }
 }
 

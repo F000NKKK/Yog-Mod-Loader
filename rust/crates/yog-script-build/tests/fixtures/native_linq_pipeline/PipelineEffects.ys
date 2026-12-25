@@ -39,4 +39,25 @@ public sealed class PipelineEffects {
         });
         return sum + visits;
     }
+
+    public readonly i32 TakeVisits(in i32[] values) {
+        let mut visits = 0;
+        let count = values.TakeWhile(x => {
+            visits += 1;
+            return x > 0;
+        }).Count();
+        return count * 100 + visits;
+    }
+
+    public readonly i32 SkipVisits(in i32[] values) {
+        let mut visits = 0;
+        let count = values.SkipWhile(x => {
+            visits += 1;
+            return x > 0;
+        }).Count();
+        return count * 100 + visits;
+    }
+
+    public readonly i32 CountWindow(in i32[] values, in i32[] counts) =>
+        values.Take(counts[0]).Count();
 }

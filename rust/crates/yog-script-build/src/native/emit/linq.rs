@@ -90,43 +90,121 @@ pub(super) fn detached_array(value: &Expr, types: &yog_script_analyze::Types) ->
         .is_some_and(|plan| matches!(plan.operation, PrimitiveLinqOperation::ToArray))
 }
 
-/// Each iterator adapter is monomorphized into the consumer. Only ToArray
-/// materializes results; the scalar terminals allocate nothing.
+/// Each iterator adapter is monomorphized into the consumer. Initial
+/// contiguous windows slice the existing storage directly, and only ToArray
+/// materializes results; scalar terminals allocate nothing.
 pub(super) fn emit_pipeline(
-    plan: PrimitivePipeline<'_>,
+    mut plan: PrimitivePipeline<'_>,
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
     let source = local(plan.source)?;
-    let terminal = match plan.terminal {
-        PipelineTerminal::Sum(ty) => return emit_sum(&source, plan.stages, &ty, types, scope),
-        other => other,
+    let mut prefix = String::new();
+    let window = plan
+        .stages
+        .iter()
+        .take_while(|stage| matches!(stage, PrimitiveStage::Take(_) | PrimitiveStage::Skip(_)))
+        .count();
+    let source = if window == 0 {
+        source
+    } else {
+        prefix = format!("let ys_window = &({source})[..];");
+        for stage in plan.stages.drain(..window) {
+            let (count, take) = match stage {
+                PrimitiveStage::Take(count) => (count, true),
+                PrimitiveStage::Skip(count) => (count, false),
+                _ => unreachable!("only initial count windows were selected"),
+            };
+            let count = window_count(count, types, scope)?;
+            let range = if take { "..ys_count" } else { "ys_count.." };
+            prefix.push_str(&format!("let ys_count = ({count}).min(ys_window.len()); let ys_window = &ys_window[{range}];"));
+        }
+        "ys_window".into()
     };
+    let result = if plan.stages.is_empty() && window != 0 {
+        match &plan.terminal {
+            PipelineTerminal::Count => {
+                format!("i32::try_from({source}.len()).expect(\"LINQ count exceeds i32\")")
+            }
+            PipelineTerminal::LongCount => {
+                format!("i64::try_from({source}.len()).expect(\"LINQ count exceeds i64\")")
+            }
+            PipelineTerminal::Any => format!("!{source}.is_empty()"),
+            PipelineTerminal::ToArray => format!("{source}.to_vec()"),
+            PipelineTerminal::First => {
+                format!("*{source}.first().expect(\"the sequence has no items\")")
+            }
+            _ => emit_terminal(&source, plan.stages, plan.terminal, types, scope)?,
+        }
+    } else {
+        emit_terminal(&source, plan.stages, plan.terminal, types, scope)?
+    };
+    Ok(if prefix.is_empty() {
+        result
+    } else {
+        format!("{{ {prefix} {result} }}")
+    })
+}
+
+fn window_count(count: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
+    Ok(format!(
+        "(({}).max(0) as usize)",
+        expression(count, types, scope)?
+    ))
+}
+
+fn iterator_chain(
+    source: &str,
+    stages: Vec<PrimitiveStage<'_>>,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
     let mut code = format!("({source}).iter().copied()");
-    for stage in plan.stages {
-        let (callback, filter) = match stage {
-            PrimitiveStage::Filter(callback) => (callback, true),
-            PrimitiveStage::Map(callback) => (callback, false),
+    for stage in stages {
+        let (callback, method, borrowed) = match stage {
+            PrimitiveStage::Filter(callback) => (callback, "filter", true),
+            PrimitiveStage::Map(callback) => (callback, "map", false),
+            PrimitiveStage::TakeWhile(callback) => (callback, "take_while", true),
+            PrimitiveStage::SkipWhile(callback) => (callback, "skip_while", true),
+            PrimitiveStage::Take(count) => {
+                code.push_str(&format!(".take({})", window_count(count, types, scope)?));
+                continue;
+            }
+            PrimitiveStage::Skip(count) => {
+                code.push_str(&format!(".skip({})", window_count(count, types, scope)?));
+                continue;
+            }
         };
         let parameter = ident("v", callback.parameter)?;
         let input = collection_scalar::scalar(&callback.input)?;
         let body = expression(callback.body, types, scope)?;
-        if filter {
-            code.push_str(&format!(
-                ".filter(|&{parameter}: &{input}| {{ let _ = {parameter}; {body} }})"
-            ));
-        } else {
-            code.push_str(&format!(
-                ".map(|{parameter}: {input}| {{ let _ = {parameter}; {body} }})"
-            ));
-        }
+        let borrow = if borrowed { "&" } else { "" };
+        code.push_str(&format!(
+            ".{method}(|{borrow}{parameter}: {borrow}{input}| {{ let _ = {parameter}; {body} }})"
+        ));
     }
+    Ok(code)
+}
+
+fn emit_terminal(
+    source: &str,
+    stages: Vec<PrimitiveStage<'_>>,
+    terminal: PipelineTerminal<'_>,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    if let PipelineTerminal::Sum(ty) = &terminal
+        && stages
+            .iter()
+            .all(|stage| matches!(stage, PrimitiveStage::Filter(_) | PrimitiveStage::Map(_)))
+    {
+        return emit_sum(source, stages, ty, types, scope);
+    }
+    let code = iterator_chain(source, stages, types, scope)?;
     Ok(match terminal {
         PipelineTerminal::Count => {
-            // Each filter/map yields at most one element per input. On a
-            // slice that fits i32 the reduction cannot overflow, so LLVM
-            // can use the narrower SIMD accumulator. Keep the wide checked
-            // path for an arbitrary host-supplied slice.
+            // Each stage yields at most one item per input, including
+            // Take/Skip. Keep the wide checked path for arbitrary slices.
             format!(
                 "{{ let ys_iter = {code}; if ({source}).len() <= i32::MAX as usize {{ \
                  ys_iter.fold(0i32, |count, _| count.wrapping_add(1)) \
@@ -144,7 +222,18 @@ pub(super) fn emit_pipeline(
             format!("{code}.all(|{parameter}: {input}| {{ let _ = {parameter}; {body} }})")
         }
         PipelineTerminal::First => format!("{code}.next().expect(\"the sequence has no items\")"),
-        PipelineTerminal::Sum(_) => unreachable!("sum has its own sequential reduction"),
+        PipelineTerminal::Sum(ty) => {
+            let scalar = collection_scalar::scalar(&ty)?;
+            match ty {
+                Type::I32 | Type::I64 => format!(
+                    "{code}.try_fold(0{scalar}, {scalar}::checked_add).expect(\"LINQ sum overflow\")"
+                ),
+                Type::F32 | Type::F64 => {
+                    format!("{code}.fold(0.0{scalar}, |sum, item| sum + item)")
+                }
+                _ => return Err("unsupported native LINQ sum type".into()),
+            }
+        }
         PipelineTerminal::ToArray => format!("{code}.collect::<Vec<_>>()"),
     })
 }
@@ -174,6 +263,7 @@ fn emit_sum(
         let (callback, filter) = match stage {
             PrimitiveStage::Filter(callback) => (callback, true),
             PrimitiveStage::Map(callback) => (callback, false),
+            _ => unreachable!("only straight-line filters and maps use the explicit sum loop"),
         };
         let parameter = ident("v", callback.parameter)?;
         let input = collection_scalar::scalar(&callback.input)?;

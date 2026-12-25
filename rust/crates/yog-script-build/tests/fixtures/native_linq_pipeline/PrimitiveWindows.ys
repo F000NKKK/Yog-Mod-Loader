@@ -1,0 +1,31 @@
+using System.Linq;
+
+public sealed class PrimitiveWindows {
+    public readonly i32[] Copy(in i32[] values, i32 skip, i32 take) =>
+        values.Skip(skip).Take(take).ToArray();
+    public readonly i32 Count(in i32[] values, i32 skip, i32 take) =>
+        values.Take(take).Skip(skip).Count();
+    public readonly i64 LongCount(in IReadOnlyList<i32> values, i32 skip, i32 take) =>
+        values.Skip(skip).Take(take).LongCount();
+    public readonly bool Any(in i32[] values, i32 skip, i32 take) =>
+        values.Skip(skip).Take(take).Any();
+    public readonly i32 First(in i32[] values, i32 skip, i32 take) =>
+        values.Skip(skip).Take(take).First();
+    public readonly i32[] Filtered(in i32[] values, i32 skip, i32 take) =>
+        values.Where(x => x > 0).Skip(skip).Take(take).Select(x => x * 3).ToArray();
+    public readonly i32[] While(in i32[] values) =>
+        values.TakeWhile(x => x != 0).SkipWhile(x => x > 0).ToArray();
+    public readonly bool All(in i32[] values) =>
+        values.TakeWhile(x => x != 0).SkipWhile(x => x > 0).All(x => x < 0);
+    public readonly i32 Sum(in i32[] values, i32 skip, i32 take) =>
+        values.Skip(skip).Take(take).Sum();
+    public readonly i32 SumWhile(in i32[] values) =>
+        values.TakeWhile(x => x != 0).Sum();
+    public readonly f64 SumDouble(in f64[] values, i32 skip) =>
+        values.Skip(skip).TakeWhile(x => x == x).Sum();
+    public readonly f32[] Float(in f32[] values, i32 skip, i32 take) =>
+        values.Skip(skip).Take(take).ToArray();
+
+    public readonly i64 FloatCount(in f32[] values, i32 take) => values.Take(take).LongCount();
+    public readonly bool BoolAny(in bool[] values, i32 skip) => values.Skip(skip).Any();
+}

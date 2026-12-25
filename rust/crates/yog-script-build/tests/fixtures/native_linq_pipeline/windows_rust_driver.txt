@@ -1,0 +1,37 @@
+fn main() {
+    let q = YsPrimitiveWindows::new();
+    for n in [0,1,2,17,64,1024,65536] {
+        let values = (0..n).map(|i| i%13-6).collect::<Vec<i32>>();
+        for skip in [i32::MIN,-1,0,1,13,1024,i32::MAX] {
+            for take in [i32::MIN,-1,0,1,17,1024,i32::MAX] {
+                let start=(skip.max(0) as usize).min(values.len());
+                let end=start+(take.max(0) as usize).min(values.len()-start);
+                let window=&values[start..end];
+                assert_eq!(q.ys_Copy(&values,skip,take),window);
+                assert_eq!(q.ys_LongCount(&values,skip,take),window.len() as i64);
+                assert_eq!(q.ys_Any(&values,skip,take),!window.is_empty());
+                assert_eq!(std::panic::catch_unwind(||q.ys_First(&values,skip,take)).ok(),window.first().copied());
+                assert_eq!(q.ys_Sum(&values,skip,take),window.iter().sum());
+                let taken=(take.max(0) as usize).min(values.len());
+                assert_eq!(q.ys_Count(&values,skip,take),taken.saturating_sub(skip.max(0) as usize) as i32);
+                let filtered=values.iter().copied().filter(|x|*x>0).skip(skip.max(0) as usize).take(take.max(0) as usize).map(|x|x*3).collect::<Vec<_>>();
+                assert_eq!(q.ys_Filtered(&values,skip,take),filtered);
+            }
+        }
+        let w=values.iter().copied().take_while(|x|*x!=0).skip_while(|x|*x>0).collect::<Vec<_>>();
+        assert_eq!(q.ys_While(&values),w);
+        assert_eq!(q.ys_All(&values),w.iter().all(|x|*x<0));
+    }
+    assert_eq!(q.ys_While(&[1,2,-3,4,0,5]),[-3,4]);
+    assert!(std::panic::catch_unwind(||q.ys_SumWhile(&[i32::MAX,1,-1,0])).is_err());
+    assert!(std::panic::catch_unwind(||q.ys_Sum(&[0,i32::MAX,1,-1],1,3)).is_err());
+    assert_eq!(q.ys_Sum(&[i32::MAX,1,-1],1,2),0);
+    assert_eq!(q.ys_SumDouble(&[-0.0,-0.0,f64::NAN],0).to_bits(),0);
+    assert_eq!(q.ys_SumDouble(&[1e16,1.0,-1e16],0),0.0);
+    assert_eq!(q.ys_Float(&[1.0,-0.0,f32::NAN],1,2)[0].to_bits(),0x80000000);
+    assert!(q.ys_Float(&[1.0,-0.0,f32::NAN],1,2)[1].is_nan());
+
+    assert_eq!(q.ys_FloatCount(&[1.0,2.0],i32::MAX),2);
+    assert!(!q.ys_BoolAny(&[true,false],2));
+    assert!(q.ys_BoolAny(&[false],i32::MIN));
+}

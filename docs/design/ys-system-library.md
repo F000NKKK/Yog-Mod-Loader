@@ -166,7 +166,7 @@ compile with `rustc --edition 2024 -O` and optionally
 ### Fused primitive LINQ pipelines
 
 The checked shared pipeline plan recognizes an immediately consumed chain
-of bundled `Where` and `Select` extensions, followed by `Count`,
+of bundled `Where`, `Select`, `Take`, `Skip`, `TakeWhile` and `SkipWhile` extensions, followed by `Count`,
 `LongCount`, `Any`, `All`, `First`, `Sum` or `ToArray` (including direct
 predicate overloads of `Count`, `Any`, `All`, `First` and selector overloads
 of numeric `Sum`). It proves a local contiguous storage source and
@@ -184,13 +184,13 @@ general enumerable.
 Rust lowers i32/i64/f32/f64/bool array or supported list/view pipelines to
 one monomorphized iterator chain (or a sequential checked sum loop), with
 no intermediate collection or boxed callbacks. Count uses a narrow i32 accumulator only when the source length
-fits i32: no filter/map can increase the number of items. A larger
+fits i32: no supported stage can increase the number of items. A larger
 host-provided slice uses the original wide checked count. Any and First
 exit on a match, All exits on the first failure and is true for an empty
 sequence; First panics for no item. ToArray alone materializes the output. JVM array chains
 with i32/i64/f64 stages use corresponding primitive streams (including
-cross-width maps); f32, bool, list or arbitrary interface pipelines retain
-the generic path. The public collection API and provider ABI do not change.
+cross-width maps); f32 and bool retain the generic path except for proven
+window cardinality. Lists and arbitrary interface pipelines remain generic on JVM. The public collection API and provider ABI do not change.
 
 The same authored `PrimitiveQueries.ys` runs on a real JDK 21 and in
 generated Rust debug/release, including empty inputs, signed extremes,
@@ -249,6 +249,52 @@ Native initial iterator candidate 2.98–3.91 vs final checked loop
 0.17–0.25 for the direct loop. Integer overflow checks remain;
 no SIMD speedup is claimed for sums. Reproduce with `terminals_bench.java.txt`
 and `terminals_rust_bench.txt` beside the actual authored fixture.
+
+#### Bounded windows and cardinality
+
+The checked window stages accept pure i32 count expressions and total
+primitive predicates only. Negative Take counts select no items; negative
+Skip counts skip nothing. TakeWhile stops at the first rejection; SkipWhile
+resumes at the first rejection without retesting later items. The order of
+all filters, projections and windows remains intact. Rust uses a borrowed
+subslice for an initial run of Take/Skip; Count, LongCount and Any over
+that pure window are scalar length operations, First reads only the first
+item and ToArray copies only the selected range. Subsequent stateful
+stages become a single iterator traversal, and ordered checked Sum retains
+intermediate overflow and IEEE addition semantics.
+
+JVM pure array windows with Count/LongCount/Any generate nested min/max
+arithmetic, no stream or boxing, for i32/i64/f32/f64/bool. Other supported
+primitive pipelines use limit/skip/takeWhile/dropWhile on primitive streams.
+Indexed reads, effectful callbacks and potentially throwing count expressions
+retain general JVM behavior; native unsupported chains diagnose instead.
+Escaping query objects, trailing windows and indexed callback overloads
+are not added by this specialization.
+
+The same authored `PrimitiveWindows.ys` runs in real JDK 21 and generated
+Rust debug/release against independent references: 343 combinations of
+length/skip/take (including signed extremes), both window orders, filtering,
+short-circuit predicates, borrowed readonly lists, empty First, overflow and
+floating-point edge cases. The effects fixture validates callback visits and
+failure of an indexed count even on empty input.
+
+AMD EPYC 9V45, CPU 3/4, nine-sample medians for
+`values.Take(take).Skip(skip).Count()` (ns/query):
+
+| Array length | JVM generic runtime | Generated JVM | Native direct scalar | Generated Rust |
+|---|---:|---:|---:|---:|
+| 1024 | 1445.56–1448.54 | 2.30–2.64 | 2.17–2.32 | 2.31–2.58 |
+| 65536 | 87757.55–88692.06 | 2.34–2.42 | 2.14–2.15 | 2.16–2.17 |
+
+Generated JVM allocated 0 B/query (ThreadMXBean) versus 903–943 B/query
+on the generic runtime path. Generic repeats are reduced for large arrays;
+the generated path is warmed with one million queries per sample. Native
+reference is direct handwritten cardinality, not a prior native backend.
+Optimized native x86-64 disassembly uses sar/andn, cmp/cmov and sub with no
+loop, element loads or allocation; the source length cannot affect
+cardinality cost. These are isolated query measurements, not VLSI or
+Minecraft performance claims. Reproduce using `windows_bench.java.txt` and
+`windows_rust_bench.txt` beside the actual source fixture.
 
 Native sealed classes can initialize private list storage at declaration and run a checked constructor body on the fresh instance. Multiple constructors use the checked overload index; the original first constructor remains `new`, and subsequent overloads have distinct `new_overload_N` entry points. Borrowed flat-array arguments are passed as slices, and ownership checks still reject incomplete fields, aliasing and constructor chains outside this subset.
 

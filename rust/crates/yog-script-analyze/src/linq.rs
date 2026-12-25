@@ -138,6 +138,10 @@ pub struct PrimitivePipeline<'a> {
 pub enum PrimitiveStage<'a> {
     Filter(PrimitiveCallback<'a>),
     Map(PrimitiveCallback<'a>),
+    Take(&'a Expr),
+    Skip(&'a Expr),
+    TakeWhile(PrimitiveCallback<'a>),
+    SkipWhile(PrimitiveCallback<'a>),
 }
 
 pub struct PrimitiveCallback<'a> {
@@ -295,24 +299,37 @@ impl Types {
             return None;
         }
         let used = self.method(source)?;
-        match name {
-            "Where"
-                if output == &input
-                    && used.type_args.as_slice() == std::slice::from_ref(&input) =>
-            {
-                stages.push(PrimitiveStage::Filter(self.primitive_callback(
-                    callback,
-                    &input,
-                    &Type::Bool,
-                )?));
+        let same_item =
+            output == &input && used.type_args.as_slice() == std::slice::from_ref(&input);
+        let stage = match name {
+            "Where" if same_item => {
+                PrimitiveStage::Filter(self.primitive_callback(callback, &input, &Type::Bool)?)
             }
             "Select" if used.type_args.as_slice() == [input.clone(), output.clone()] => {
-                stages.push(PrimitiveStage::Map(
-                    self.primitive_callback(callback, &input, output)?,
-                ));
+                PrimitiveStage::Map(self.primitive_callback(callback, &input, output)?)
+            }
+            "Take" | "Skip"
+                if same_item
+                    && callback.name.is_none()
+                    && callback.pass.is_none()
+                    && self.of(&callback.value) == Some(&Type::I32)
+                    && self.total_scalar_expression(&callback.value) =>
+            {
+                if name == "Take" {
+                    PrimitiveStage::Take(&callback.value)
+                } else {
+                    PrimitiveStage::Skip(&callback.value)
+                }
+            }
+            "TakeWhile" if same_item => {
+                PrimitiveStage::TakeWhile(self.primitive_callback(callback, &input, &Type::Bool)?)
+            }
+            "SkipWhile" if same_item => {
+                PrimitiveStage::SkipWhile(self.primitive_callback(callback, &input, &Type::Bool)?)
             }
             _ => return None,
-        }
+        };
+        stages.push(stage);
         Some((root, output.clone()))
     }
 

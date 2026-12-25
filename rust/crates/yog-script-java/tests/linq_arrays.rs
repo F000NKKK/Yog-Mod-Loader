@@ -116,3 +116,48 @@ public sealed class Query {
         "{java}"
     );
 }
+
+#[test]
+fn primitive_windows_preserve_the_general_path_for_unproven_counts_and_callbacks() {
+    let source = r#"
+using System.Linq;
+public sealed class Query {
+    public readonly i32[] Copy(in i32[] a, i32 skip, i32 take) =>
+        a.Skip(skip).Take(take).ToArray();
+    public readonly i32 Sum(in i32[] a) =>
+        a.TakeWhile(x => x != 0).SkipWhile(x => x > 0).Sum();
+    public readonly i32 Risk(in i32[] a, i32 divisor) => a.Take(1 / divisor).Count();
+    public readonly i32 Indexed(in i32[] a) => a.Skip(a[0]).Count();
+    public readonly f32[] Float(in f32[] a) => a.Take(2).ToArray();
+}
+"#;
+    let java = support::java(source).unwrap();
+    assert!(java.contains(".limit(java.lang.Math.max(0,"));
+    assert!(java.contains(".skip(java.lang.Math.max(0,"));
+    assert!(java.contains(".takeWhile(") && java.contains(".dropWhile("));
+    assert!(java.contains("Enumerable.Take(") && java.contains("Enumerable.Skip("));
+    assert_eq!(
+        java.matches("java.util.Arrays.stream(a)").count(),
+        2,
+        "{java}"
+    );
+}
+
+#[test]
+fn window_cardinality_is_constant_time_for_every_supported_primitive_array() {
+    let source = r#"
+using System.Linq;
+public sealed class Query {
+    public readonly i32 Count(in i32[] a, i32 skip, i32 take) =>
+        a.Skip(skip).Take(take).Count();
+    public readonly i64 Wide(in f32[] a, i32 take) => a.Take(take).LongCount();
+    public readonly bool Any(in bool[] a, i32 skip) => a.Skip(skip).Any();
+}
+"#;
+    let java = support::java(source).unwrap();
+    assert!(java.contains("java.lang.Math.min(java.lang.Math.max(0, (a).length - java.lang.Math.max(0, skip)), java.lang.Math.max(0, take))"), "{java}");
+    assert!(java.contains("((long) java.lang.Math.min((a).length"));
+    assert!(java.contains("java.lang.Math.max(0, (a).length - java.lang.Math.max(0, skip)) != 0"));
+    assert!(!java.contains("java.util.Arrays.stream("));
+    assert!(!java.contains("Enumerable.Take(") && !java.contains("Enumerable.Skip("));
+}

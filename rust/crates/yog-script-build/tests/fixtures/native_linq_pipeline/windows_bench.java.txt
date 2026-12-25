@@ -1,0 +1,33 @@
+// Both paths use the same runtime and source array; no prebuilt intermediate
+// sequence is reused between queries.
+import java.lang.management.ManagementFactory;
+import dev.yog.script.host.Array;
+import dev.yog.script.linq.Enumerable;
+
+public class LinqWindowsBench {
+    private static volatile long sink;
+    private static void measure(t.PrimitiveWindowsScript.PrimitiveWindows q, int[] values,
+        int repeats, long expected, boolean generic, boolean report) {
+        var allocations = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+        long id = Thread.currentThread().threadId();
+        long startBytes = allocations.getThreadAllocatedBytes(id), start=System.nanoTime(), result=0;
+        for(int i=0;i<repeats;i++){
+            int skip=i%89-10,take=values.length/2+i%71-35;
+            result += generic
+                ? Enumerable.Count(Enumerable.Skip(Enumerable.Take(Array.AsList(values),take),skip))
+                : q.Count(values,skip,take);
+        }
+        long elapsed=System.nanoTime()-start, bytes=allocations.getThreadAllocatedBytes(id)-startBytes;
+        sink=result;
+        if(result!=expected) throw new AssertionError(result);
+        if(report) System.out.printf(java.util.Locale.ROOT,"%.3f ns/query, %.3f B/query%n",(double)elapsed/repeats,(double)bytes/repeats);
+    }
+    public static void main(String[] args) {
+        int n=Integer.parseInt(args[0]); boolean generic=args[1].equals("generic");
+        int[] values=new int[n]; int repeats=generic ? Math.max(1024,100_000*1024/n) : 1_000_000; long expected=0;
+        for(int i=0;i<repeats;i++)expected+=Math.max(0,Math.min(n,Math.max(0,n/2+i%71-35))-Math.max(0,i%89-10));
+        var q=new t.PrimitiveWindowsScript.PrimitiveWindows();
+        for(int i=0;i<12;i++)measure(q,values,repeats,expected,generic,false);
+        for(int i=0;i<9;i++)measure(q,values,repeats,expected,generic,true);
+    }
+}

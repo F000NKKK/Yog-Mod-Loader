@@ -29,6 +29,10 @@ fn effectful_and_potentially_throwing_queries_keep_general_jvm_semantics() {
             if (query.AllVisits(new int[]{3, 0, 4}) != -2 || query.AllVisits(new int[]{2, 3}) != 2) return "All effects";
             if (query.FirstVisits(new int[]{-3, 0, 4, 5}) != 7) return "First effects";
             if (query.SumVisits(new int[]{1, 2, 3}) != 9) return "Sum effects";
+            if (query.TakeVisits(new int[]{1, 2, 0, 3}) != 203 || query.SkipVisits(new int[]{1, 2, 0, 3}) != 203) return "window effects";
+            if (query.CountWindow(new int[]{1, 2, 3}, new int[]{2}) != 2) return "window count";
+            try { query.CountWindow(new int[]{}, new int[]{}); return "window count failure skipped"; }
+            catch (IndexOutOfBoundsException expected) {}
             try { query.CountDivided(new int[]{1}, 0); }
             catch (ArithmeticException expected) { return "PASS"; }
             return "projection failure was skipped";
@@ -47,6 +51,20 @@ fn same_authored_terminals_preserve_checked_sums_and_first_on_jvm() {
             include_str!("fixtures/native_linq_pipeline/PrimitiveTerminals.ys"),
         )],
         include_str!("fixtures/native_linq_pipeline/terminals_jvm_driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn same_authored_windows_match_jvm_and_reference() {
+    let Some(result) = support::run(
+        &[(
+            "PrimitiveWindows.ys",
+            include_str!("fixtures/native_linq_pipeline/PrimitiveWindows.ys"),
+        )],
+        include_str!("fixtures/native_linq_pipeline/windows_jvm_driver.java.txt"),
     ) else {
         return;
     };
