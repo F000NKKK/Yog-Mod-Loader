@@ -936,6 +936,8 @@ fn native_channel_iteration_fuses_receives_and_retains_scalar_frame_state() {
     assert!(code.contains("let ys_reader = &v_channel.reader()"));
     assert!(code.contains("break;"));
     assert!(code.contains("continue;"));
+    assert!(code.contains("return Ok(v_value);"));
+    assert!(code.contains("if let Some(v_value) = ys_reader.read_next().await"));
     assert!(!code.contains(".read_task()"));
     assert!(code.contains("DriverPlan::Compute"));
     run_native(
@@ -961,7 +963,8 @@ fn channel_iteration_does_not_infer_arbitrary_async_iterators_or_escaping_state(
     for method in [
         "public static async Task<i32> Run(IAsyncEnumerable<i32> items) { let mut n = 0; await foreach (let x in items) { n += x; } return n; }",
         "public static async Task<i32> Run(ChannelReader<i32> reader) { let items = reader.ReadAllAsync(); let mut n = 0; await foreach (let x in items) { n += x; } return n; }",
-        "public static async Task<i32> Run(ChannelReader<i32> reader) { await foreach (let value in reader.ReadAllAsync()) { return value; } return 0; }",
+        "public static async Task<i64> Run(ChannelReader<i32> reader) { await foreach (let value in reader.ReadAllAsync()) { return value; } return 0i64; }",
+        "public static async Task<i64> Run(ChannelReader<i32> reader) { await foreach (i64 value in reader.ReadAllAsync()) { return value; } return 0i64; }",
         "public static async Task<i32> Run(ChannelReader<i32> reader) { let mut value = reader.TryRead(); return value ?? 0; }",
     ] {
         let source = format!(

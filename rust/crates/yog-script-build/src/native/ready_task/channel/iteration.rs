@@ -18,7 +18,7 @@ impl ReadyBody<'_> {
         code: &mut String,
     ) -> Result<bool> {
         let Stmt::Foreach {
-            ty: None,
+            ty,
             binding: Binding::One(name),
             iter,
             body,
@@ -45,7 +45,12 @@ impl ReadyBody<'_> {
                 "native await foreach requires the exact bundled scalar channel sequence".into(),
             );
         }
-        task_scalar(call.item)?;
+        let scalar = task_scalar(call.item)?;
+        if let Some(written) = ty
+            && emit::decl_type(written)? != scalar
+        {
+            return Err("native await foreach binding requires the exact scalar item type".into());
+        }
         let receiver = call.receiver;
         self.check_new_local(&name.text)?;
         let local = emit::ident("v", &name.text)?;
@@ -53,9 +58,12 @@ impl ReadyBody<'_> {
         // handle. Borrow it throughout the loop instead of cloning on each
         // iteration. Break/continue drop no pending receive.
         self.suspends.set(true);
+        // A body consisting solely of a return cannot visit a second
+        // element. Lower the one receive directly, avoiding a never-loop.
+        let control = if single_return(body) { "if" } else { "while" };
         let _ = writeln!(
             code,
-            "{{ let ys_reader = &{receiver};\nwhile let Some({local}) = ys_reader.read_next().await {{"
+            "{{ let ys_reader = &{receiver};\n{control} let Some({local}) = ys_reader.read_next().await {{"
         );
         self.locals.insert(name.text.clone());
         let result = self.channel_loop_scope(body, code);
@@ -123,10 +131,28 @@ impl ReadyBody<'_> {
                 code.push_str("continue;\n");
                 Ok(())
             }
+            Stmt::Return(Some(value), _) => {
+                // A channel loop already requires the enclosing runtime
+                // frame. Returning settles it directly (no child Task,
+                // no second receive, and no fall-through work).
+                let value = self.return_scalar(value)?;
+                let _ = writeln!(code, "return Ok({value});");
+                Ok(())
+            }
             Stmt::Assign { .. } | Stmt::Expr(_) | Stmt::Foreach { awaits: true, .. } => {
                 self.statement(statement, code)
             }
             _ => Err("unsupported native statement in channel await foreach".into()),
         }
+    }
+}
+
+/// Only exact single-return bodies are short-circuited. Other bodies may
+/// continue or execute condition-dependent work and keep their loop.
+fn single_return(body: &Stmt) -> bool {
+    match body {
+        Stmt::Return(Some(_), _) => true,
+        Stmt::Block(block) => matches!(block.stmts.as_slice(), [Stmt::Return(Some(_), _)]),
+        _ => false,
     }
 }

@@ -40,5 +40,68 @@
     if(task.IsCompleted())return "gate early";
     gate.SetResult(3);
     if(task.Result()!=5)return "gate result";
+    var matched=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    var output=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    for(int x:new int[]{-2,0,9,11})matched.Writer().TryWrite(x);
+    var returned=t.ChannelIterationWorkScript.ChannelIterationWork.Find(matched.Reader(),output.Writer(),-50);
+    if(!returned.IsCompletedSuccessfully()||returned.Result()!=9||returned.Result()!=9||
+        matched.Reader().TryRead()!=11||output.Reader().TryRead()!=-2||output.Reader().TryRead()!=0||
+        !output.Writer().TryWrite(123)||output.Reader().TryRead()!=123)return "early return or post-loop effect";
+    var exhausted=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    var drained=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    exhausted.Writer().TryWrite(-4);exhausted.Writer().Complete();
+    if(t.ChannelIterationWorkScript.ChannelIterationWork.Find(exhausted.Reader(),drained.Writer(),-50).Result()!=-50||
+        drained.Reader().TryRead()!=-4||!drained.Reader().Completion().IsCompletedSuccessfully())return "fallback or closure";
+
+    for(int mode=0;mode<3;mode++) {
+        var input=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+        input.Writer().TryWrite(2);input.Writer().TryWrite(3);
+        var returnGate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var result=t.ChannelIterationWorkScript.ChannelIterationWork.FindAwait(input.Reader(),returnGate.Task());
+        if(result.IsCompleted()||input.Reader().TryRead()!=3)return "pending return consumed more";
+        input.Writer().TryWrite(4);
+        if(mode==0) {
+            returnGate.SetResult(Integer.MAX_VALUE);
+            if(result.Result()!=Integer.MIN_VALUE+1)return "return wrapping";
+        } else {
+            if(mode==1)returnGate.SetException(new dev.yog.script.Error("return gate failed"));
+            else returnGate.SetCanceled();
+            try {result.Result();return "return failure lost";}
+            catch(java.util.concurrent.CancellationException expected) {if(mode!=2||!result.IsCanceled())return "return cancellation";}
+            catch(RuntimeException expected) {if(mode!=1||!result.IsFaulted()||!String.valueOf(result.failureOf()).contains("return gate failed"))return "return fault";}
+        }
+        if(input.Reader().TryRead()!=4)return "pending return tail lost";
+    }
+
+    var enclosing=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    var nestedInput=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    for(int x:new int[]{1,2})enclosing.Writer().TryWrite(x);
+    for(int x:new int[]{0,5,7})nestedInput.Writer().TryWrite(x);
+    if(t.ChannelIterationWorkScript.ChannelIterationWork.FindNested(enclosing.Reader(),nestedInput.Reader()).Result()!=6||
+        enclosing.Reader().TryRead()!=2||nestedInput.Reader().TryRead()!=7)return "nested return";
+
+    var firstFloat=dev.yog.script.threading.channels.Channel.<Float>CreateUnbounded();
+    firstFloat.Writer().TryWrite(-0.0f);firstFloat.Writer().TryWrite(Float.intBitsToFloat(0x7fc00042));
+    if(Float.floatToRawIntBits(t.ChannelIterationWorkScript.ChannelIterationWork.FirstFloat(firstFloat.Reader(),1.0f).Result())!=0x80000000||
+        Float.floatToRawIntBits(t.ChannelIterationWorkScript.ChannelIterationWork.FirstFloat(firstFloat.Reader(),1.0f).Result())!=0x7fc00042)return "early float return";
+    firstFloat.Writer().Complete();
+    if(Float.floatToRawIntBits(t.ChannelIterationWorkScript.ChannelIterationWork.FirstFloat(firstFloat.Reader(),-0.0f).Result())!=0x80000000)return "float fallback";
+    var pair=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    for(int x:new int[]{5,7,9})pair.Writer().TryWrite(x);
+    if(t.ChannelIterationWorkScript.ChannelIterationWork.FirstPair(pair.Reader()).Result()!=12||
+        pair.Reader().TryRead()!=9)return "fused return receive";
+    pair.Writer().TryWrite(3);pair.Writer().Complete();
+    var incomplete=t.ChannelIterationWorkScript.ChannelIterationWork.FirstPair(pair.Reader());
+    try {incomplete.Result();return "missing second receive fault";}
+    catch(RuntimeException expected) {if(!incomplete.IsFaulted())return "wrong second receive fault";}
+    if(t.ChannelIterationWorkScript.ChannelIterationWork.FirstPair(pair.Reader()).Result()!=0)return "empty pair fallback";
+    var pendingPair=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    pendingPair.Writer().TryWrite(8);
+    var pendingPairResult=t.ChannelIterationWorkScript.ChannelIterationWork.FirstPair(pendingPair.Reader());
+    if(pendingPairResult.IsCompleted())return "second receive did not suspend";
+    pendingPair.Writer().TryWrite(13);
+    if(pendingPairResult.Result()!=21)return "second receive did not resume";
+    pendingPair.Writer().TryWrite(22);
+    if(pendingPair.Reader().TryRead()!=22)return "resumed pair tail lost";
     return "PASS";
 }).get()

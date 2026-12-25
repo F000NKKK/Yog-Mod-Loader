@@ -56,11 +56,97 @@ fn main() {
     assert!(!task.is_completed());
     gate.try_set_result(3);
     assert_eq!(*wait(task.observe()).unwrap(),5);
+    // A scalar return exits the enclosing machine, not just the loop.
+    // The writer is deliberately left open on a match.
+    let matched = Channel::<i32>::unbounded();
+    let output = Channel::<i32>::unbounded();
+    for x in [-2,0,9,11] { matched.writer().try_write(x).unwrap(); }
+    let returned = YsChannelIterationWork::ys_Find(matched.reader(),output.writer(),-50);
+    assert!(returned.is_completed_successfully());
+    assert_eq!(*wait(returned.observe()).unwrap(),9);
+    assert_eq!(*wait(returned.observe()).unwrap(),9);
+    assert_eq!(matched.reader().try_read(),Some(11));
+    assert_eq!(output.reader().try_read(),Some(-2));
+    assert_eq!(output.reader().try_read(),Some(0));
+    output.writer().try_write(123).unwrap();
+    assert_eq!(output.reader().try_read(),Some(123));
+
+    let exhausted = Channel::<i32>::unbounded();
+    let drained = Channel::<i32>::unbounded();
+    exhausted.writer().try_write(-4).unwrap(); exhausted.writer().complete();
+    let fallback=YsChannelIterationWork::ys_Find(exhausted.reader(),drained.writer(),-50);
+    assert_eq!(*wait(fallback.observe()).unwrap(),-50);
+    assert_eq!(drained.reader().try_read(),Some(-4));
+    assert_eq!(wait(drained.reader().read_next()),None);
+
+    // Awaiting a return expression preserves the original success, fault,
+    // or cancellation and must not consume another channel element.
+    for mode in 0..3 {
+        let input=Channel::<i32>::unbounded();
+        input.writer().try_write(2).unwrap(); input.writer().try_write(3).unwrap();
+        let gate=TaskCompletionSource::new();
+        let result=scheduler.with_context(|| YsChannelIterationWork::ys_FindAwait(input.reader(),gate.task()));
+        assert!(!result.is_completed());
+        assert_eq!(input.reader().try_read(),Some(3));
+        input.writer().try_write(4).unwrap();
+        let failure=TaskError::fault("return gate failed");
+        match mode {
+            0 => { gate.try_set_result(i32::MAX); assert_eq!(*wait(result.observe()).unwrap(),i32::MIN+1); }
+            1 => { gate.try_set_error(failure.clone()); assert_eq!(wait(result.observe()).unwrap_err(),failure); }
+            _ => { gate.try_set_error(TaskError::Cancelled); assert_eq!(wait(result.observe()).unwrap_err(),TaskError::Cancelled); }
+        }
+        assert_eq!(input.reader().try_read(),Some(4));
+    }
+
+    let outer=Channel::<i32>::unbounded(); let inner=Channel::<i32>::unbounded();
+    for x in [1,2] { outer.writer().try_write(x).unwrap(); }
+    for x in [0,5,7] { inner.writer().try_write(x).unwrap(); }
+    let nested=YsChannelIterationWork::ys_FindNested(outer.reader(),inner.reader());
+    assert_eq!(*wait(nested.observe()).unwrap(),6);
+    assert_eq!(outer.reader().try_read(),Some(2));
+    assert_eq!(inner.reader().try_read(),Some(7));
+
+    let first_float=Channel::<f32>::unbounded();
+    first_float.writer().try_write(-0.0).unwrap();
+    first_float.writer().try_write(f32::from_bits(0x7fc00042)).unwrap();
+    assert_eq!(wait(YsChannelIterationWork::ys_FirstFloat(first_float.reader(),1.0).observe()).unwrap().to_bits(),0x80000000);
+    assert_eq!(wait(YsChannelIterationWork::ys_FirstFloat(first_float.reader(),1.0).observe()).unwrap().to_bits(),0x7fc00042);
+    first_float.writer().complete();
+    assert_eq!(wait(YsChannelIterationWork::ys_FirstFloat(first_float.reader(),-0.0).observe()).unwrap().to_bits(),0x80000000);
+
+    // A receive in the return expression is fused too; only the two
+    // requested elements may be removed.
+    let pair=Channel::<i32>::unbounded();
+    for x in [5,7,9] { pair.writer().try_write(x).unwrap(); }
+    assert_eq!(*wait(YsChannelIterationWork::ys_FirstPair(pair.reader()).observe()).unwrap(),12);
+    assert_eq!(pair.reader().try_read(),Some(9));
+    pair.writer().try_write(3).unwrap(); pair.writer().complete();
+    assert!(matches!(wait(YsChannelIterationWork::ys_FirstPair(pair.reader()).observe()),Err(TaskError::Fault(_))));
+    assert_eq!(*wait(YsChannelIterationWork::ys_FirstPair(pair.reader()).observe()).unwrap(),0);
+
+    let pending_pair=Channel::<i32>::unbounded();
+    pending_pair.writer().try_write(8).unwrap();
+    let result=scheduler.with_context(||YsChannelIterationWork::ys_FirstPair(pending_pair.reader()));
+    assert!(!result.is_completed());
+    pending_pair.writer().try_write(13).unwrap();
+    assert_eq!(*wait(result.observe()).unwrap(),21);
+    pending_pair.writer().try_write(22).unwrap();
+    assert_eq!(pending_pair.reader().try_read(),Some(22));
+
+    let returning=Channel::<i32>::unbounded();
+    returning.writer().try_write(1).unwrap();
+    let pending_gate=TaskCompletionSource::new();
+    let pending_return=scheduler.with_context(||YsChannelIterationWork::ys_FindAwait(returning.reader(),pending_gate.task()));
+    assert!(!pending_return.is_completed());
+    returning.writer().try_write(5).unwrap();
     let interrupted=Channel::<i32>::unbounded();
     let task=scheduler.with_context(||YsChannelIterationWork::ys_Sum(interrupted.reader()));
     assert!(!task.is_completed());
     scheduler.shutdown(Duration::from_secs(1));
     assert_eq!(wait(task.observe()).unwrap_err(),TaskError::Cancelled);
+    assert_eq!(wait(pending_return.observe()).unwrap_err(),TaskError::Cancelled);
+    pending_gate.try_set_result(10);
+    assert_eq!(returning.reader().try_read(),Some(5));
     interrupted.writer().try_write(42).unwrap();
     assert_eq!(interrupted.reader().try_read(),Some(42));
 }

@@ -962,20 +962,33 @@ without busy-waiting; closure drains accepted items and terminates
 normally. Mutable inferred scalar frame locals, exact primitive
 assignments, scoped scalar locals, conditional branches, nested
 channel loops, break/continue and supported awaits are checked.
-Breaking leaves unread values in the shared channel; cancellation
-of a pending receive does not reserve a later arrival. Arbitrary
-async iterator parameters/aliases, iterator generation, non-scalar
-objects, typed/mutable foreach bindings and nested return remain
-outside this subset. The JVM retains its existing general async
-iterator implementation. A common authored fixture verifies eager
-completion, wrapping, shared endpoint lifetime, ordered bounded
-relay, an awaited gate, nested loops, early break and raw floating
-payload on both backends; native scheduler shutdown cancels a
-suspended reader without consuming a later value.
+An explicit readonly scalar binding must match the checked channel item
+exactly. A scalar return from any depth of those channel loops settles
+the enclosing frame directly; a supported await in its expression uses
+the same frame and propagates the original fault or cancellation.
+A body containing only a return lowers to one conditional receive rather
+than an artificial loop. No subsequent item or fall-through statement
+is evaluated after a return. Breaking likewise leaves unread values
+in the shared channel; cancellation of a pending receive does not
+reserve a later arrival. Arbitrary async iterator parameters/aliases,
+iterator generation, non-scalar objects, mutable foreach bindings and
+non-channel early-return lowering remain outside this subset. The JVM
+retains its existing general async iterator implementation. The bundled
+channel iterator has no resource-owning disposal work on early return;
+this is not general async iterator disposal parity. A common authored
+fixture verifies eager completion, wrapping, shared endpoint lifetime,
+ordered bounded relay, an awaited gate, nested loops, early break and
+return, lazy fall-through, a second explicit awaited receive, pending
+return success/fault/cancellation, and raw floating payload on both
+backends. Native scheduler shutdown cancels a suspended reader or return
+expression without consuming a later value.
 The editor now classifies an applicable resolved bundled method (such
 as ReadAllAsync) as a method when it lacks a project declaration;
 it does not fabricate a definition/navigation location. Semantic
 regression checks await/async, the reader and scoped variable binding.
+The explicit scalar binding and awaited return also preserve declaration
+references in the real stdio LSP server's semantic tokens and document
+highlights.
 
 An isolated native generated-frame benchmark uses a prefilled closed
 channel (creation/fill excluded), compared with a reference loop

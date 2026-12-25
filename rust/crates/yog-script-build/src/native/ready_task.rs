@@ -79,6 +79,7 @@ pub(super) fn render(
     let mut body = ReadyBody {
         types,
         scope,
+        result_scalar: &scalar,
         locals: BTreeSet::new(),
         mutable_scalars: BTreeSet::new(),
         nullable_channel_locals: BTreeMap::new(),
@@ -112,7 +113,7 @@ pub(super) fn render(
         .body
         .as_ref()
         .ok_or("native ready task requires a body")?;
-    let code = body.method_body(method_body, &scalar)?;
+    let code = body.method_body(method_body)?;
     let name = emit::ident("ys", &method.name.text)?;
     let pending = body.requires_frame();
     if pending && scope.instance_receiver {
@@ -239,6 +240,7 @@ fn scalar_task_input(ty: &yog_script_analyze::ast::Type) -> Result<Option<String
 struct ReadyBody<'a> {
     types: &'a Types,
     scope: &'a emit::Scope<'a>,
+    result_scalar: &'a str,
     locals: BTreeSet<String>,
     mutable_scalars: BTreeSet<String>,
     nullable_channel_locals: BTreeMap<String, Type>,
@@ -395,7 +397,7 @@ impl ReadyBody<'_> {
             .map(|parts| parts.join(", "))
     }
 
-    fn method_body(&mut self, body: &MethodBody, scalar: &str) -> Result<String> {
+    fn method_body(&mut self, body: &MethodBody) -> Result<String> {
         let mut code = String::new();
         let value = match body {
             MethodBody::Expr(value) => value,
@@ -413,10 +415,7 @@ impl ReadyBody<'_> {
                 value
             }
         };
-        if task_scalar(self.checked(value)?)? != scalar {
-            return Err("native ready task return must keep the exact checked scalar type".into());
-        }
-        let value = self.scalar(value)?;
+        let value = self.return_scalar(value)?;
         if !self.returns_outcome() {
             let constructor = if self.runtime_linked {
                 "::yog_script_runtime::Task::from_result"
@@ -428,6 +427,15 @@ impl ReadyBody<'_> {
             let _ = writeln!(code, "Ok({value})");
         }
         Ok(code)
+    }
+
+    /// Exact result type at every return site; awaiting the result can
+    /// itself suspend or propagate a fault/cancellation in the same frame.
+    fn return_scalar(&self, value: &Expr) -> Result<String> {
+        if task_scalar(self.checked(value)?)? != self.result_scalar {
+            return Err("native ready task return must keep the exact checked scalar type".into());
+        }
+        self.scalar(value)
     }
 
     fn local(&mut self, statement: &Stmt, code: &mut String) -> Result<()> {

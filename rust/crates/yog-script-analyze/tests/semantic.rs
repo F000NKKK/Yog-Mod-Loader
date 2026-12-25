@@ -908,3 +908,50 @@ public sealed class Worker {
             && token.definition == Some(definition)
     }));
 }
+
+#[test]
+fn explicit_channel_binding_and_awaited_return_keep_semantic_references() {
+    let source = r#"using System.Threading.Channels;
+using System.Threading.Tasks;
+public sealed class Worker {
+    public static async Task<i32> First(ChannelReader<i32> reader, Task<i32> gate) {
+        await foreach (i32 item in reader.ReadAllAsync()) {
+            return item + await gate;
+        }
+        return 0;
+    }
+}"#;
+    let (diagnostics, tokens) =
+        yog_script_analyze::check_with_semantics("Worker.ys", source, Env::default());
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let role = |name| {
+        tokens.iter().filter(move |token| {
+            &source[token.span.start as usize..token.span.end as usize] == name
+        })
+    };
+    // Ordinary control keywords are colored lexically; the contextual
+    // async and await keywords need semantic tokens.
+    assert_eq!(
+        role("async")
+            .filter(|token| token.kind == SemanticKind::Keyword)
+            .count(),
+        1
+    );
+    assert_eq!(
+        role("await")
+            .filter(|token| token.kind == SemanticKind::Keyword)
+            .count(),
+        2
+    );
+    for (name, kind) in [
+        ("item", SemanticKind::Variable),
+        ("gate", SemanticKind::Parameter),
+    ] {
+        let declaration = role(name).find(|token| token.is_declaration).unwrap();
+        assert_eq!(declaration.kind, kind);
+        assert!(role(name).any(|token| token.definition == Some(declaration.span)));
+    }
+    let method = role("ReadAllAsync").next().unwrap();
+    assert_eq!(method.kind, SemanticKind::Method);
+    assert!(method.definition.is_none() && method.project_definition.is_none());
+}

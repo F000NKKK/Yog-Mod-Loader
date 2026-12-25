@@ -72,4 +72,46 @@ public sealed class ChannelIterationWork {
         }
         return sum;
     }
+
+    public static async Task<i32> Find(ChannelReader<i32> reader, ChannelWriter<i32> output, i32 fallback) {
+        await foreach (i32 value in reader.ReadAllAsync()) {
+            if (value > 0) { return value; }
+            await output.WriteAsync(value);
+        }
+        output.Complete();
+        return fallback;
+    }
+
+    public static async Task<i32> FindAwait(ChannelReader<i32> reader, Task<i32> gate) {
+        await foreach (let value in reader.ReadAllAsync()) {
+            if (value > 0) { return value + await gate; }
+        }
+        return -1;
+    }
+
+    public static async Task<i32> FindNested(ChannelReader<i32> outer, ChannelReader<i32> inner) {
+        await foreach (let first in outer.ReadAllAsync()) {
+            await foreach (let second in inner.ReadAllAsync()) {
+                if (second > first) {
+                    let result = first + second;
+                    return result;
+                }
+            }
+        }
+        return 0;
+    }
+
+    public static async Task<f32> FirstFloat(ChannelReader<f32> reader, f32 fallback) {
+        await foreach (let value in reader.ReadAllAsync()) {
+            return value;
+        }
+        return fallback;
+    }
+
+    public static async Task<i32> FirstPair(ChannelReader<i32> reader) {
+        await foreach (let first in reader.ReadAllAsync()) {
+            return first + await reader.ReadAsync();
+        }
+        return 0;
+    }
 }

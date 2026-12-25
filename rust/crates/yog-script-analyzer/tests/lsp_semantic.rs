@@ -1369,3 +1369,81 @@ fn stdio_distinguishes_accessor_keywords_constants_and_user_identifiers() {
     drop(input);
     assert!(process.wait().unwrap().success());
 }
+
+#[test]
+fn stdio_highlights_typed_channel_binding_and_awaited_return() {
+    let source = r#"using System.Threading.Channels;
+using System.Threading.Tasks;
+public sealed class Worker {
+    public static async Task<i32> First(ChannelReader<i32> reader, Task<i32> gate) {
+        await foreach (i32 item in reader.ReadAllAsync()) {
+            return item + await gate;
+        }
+        return 0;
+    }
+}"#;
+    let uri = file_uri(std::env::temp_dir().join("typed-channel-return.ys")).unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+    )
+    .unwrap();
+    let initialized = reply(&mut output);
+    let legend =
+        initialized["result"]["capabilities"]["semanticTokensProvider"]["legend"]["tokenTypes"]
+            .as_array()
+            .unwrap();
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+    )
+    .unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}})).unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":uri}}})).unwrap();
+    let response = reply(&mut output);
+    assert_eq!(response["id"], 2);
+    let result: SemanticTokens = serde_json::from_value(response["result"].clone()).unwrap();
+    let marks = decode_marks(source, &result, legend);
+    for (row, name, role) in [
+        (3, "async", "keyword"),
+        (4, "await", "keyword"),
+        (4, "ReadAllAsync", "method"),
+        (4, "item", "variable"),
+        (5, "item", "variable"),
+        (5, "await", "keyword"),
+        (5, "gate", "parameter"),
+    ] {
+        assert!(
+            marks.contains(&(row, name.into(), role.into())),
+            "{marks:?}"
+        );
+    }
+    let declaration = source.lines().nth(4).unwrap().find("item").unwrap();
+    let usage = source.lines().nth(5).unwrap().find("item").unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":3,"method":"textDocument/documentHighlight","params":{"textDocument":{"uri":uri},"position":{"line":5,"character":usage}}})).unwrap();
+    let highlights = reply(&mut output);
+    assert_eq!(highlights["id"], 3);
+    assert_eq!(
+        highlights["result"],
+        json!([
+            {"range":{"start":{"line":4,"character":declaration},"end":{"line":4,"character":declaration+4}}},
+            {"range":{"start":{"line":5,"character":usage},"end":{"line":5,"character":usage+4}}}
+        ])
+    );
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}),
+    )
+    .unwrap();
+    assert_eq!(reply(&mut output)["id"], 4);
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"exit"})).unwrap();
+    drop(input);
+    assert!(process.wait().unwrap().success());
+}
