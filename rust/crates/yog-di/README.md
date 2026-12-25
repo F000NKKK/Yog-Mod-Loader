@@ -155,7 +155,7 @@ callback/poll panics in unwinding builds, while the remaining services drain.
 Synchronous `Drop` still only releases handles: it never secretly blocks,
 starts an executor or runs async callbacks. Explicitly await disposal before
 dropping the owner to guarantee teardown. DI reuses the caller's executor;
-the existing source-built `yog-script-runtime` scheduler is covered by an
+the existing `yog-script-runtime` scheduler is covered by an
 integration test, without adding it as a production dependency.
 
 - **Transient:** each resolve constructs a new service handle.
