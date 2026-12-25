@@ -420,12 +420,21 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             op: UnOp::Not,
             expr,
         } if ty(types, expr)? == &Type::Bool => Ok(format!("(!({}))", emit(expr)?)),
+        ExprKind::Unary {
+            op: UnOp::BitNot,
+            expr,
+        } if matches!(ty(types, expr)?, Type::I32 | Type::I64) => {
+            Ok(format!("(!({}))", emit(expr)?))
+        }
         ExprKind::Binary { op, left, right } => {
             if let Some(result) = nullable_binary(*op, left, right, types, scope) {
                 return result;
             }
             let kind = ty(types, left)?;
-            if ty(types, right)? != kind {
+            let count = matches!(op, BinOp::Shl | BinOp::Shr)
+                && matches!(kind, Type::I32 | Type::I64)
+                && ty(types, right)? == &Type::I32;
+            if ty(types, right)? != kind && !count {
                 return Err(
                     "mixed operand types require an explicit conversion in native lowering".into(),
                 );
@@ -916,6 +925,18 @@ pub(super) fn binary(op: BinOp, ty: &Type, l: &str, r: &str) -> Result<String> {
         BinOp::GtEq if *ty != Type::Bool => ">=",
         BinOp::And if *ty == Type::Bool => "&&",
         BinOp::Or if *ty == Type::Bool => "||",
+        BinOp::BitAnd if matches!(ty, Type::I32 | Type::I64 | Type::Bool) => "&",
+        BinOp::BitOr if matches!(ty, Type::I32 | Type::I64 | Type::Bool) => "|",
+        BinOp::BitXor if matches!(ty, Type::I32 | Type::I64 | Type::Bool) => "^",
+        BinOp::Shl | BinOp::Shr if matches!(ty, Type::I32 | Type::I64) => {
+            let method = if op == BinOp::Shl {
+                "wrapping_shl"
+            } else {
+                "wrapping_shr"
+            };
+            // Yog/C# and JVM mask the signed shift count by the operand width.
+            return Ok(format!("({l}).{method}(({r}) as u32)"));
+        }
         _ if matches!(ty, Type::I32 | Type::I64) => {
             let method = match op {
                 BinOp::Add => "wrapping_add",

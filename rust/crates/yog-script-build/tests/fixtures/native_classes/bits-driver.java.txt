@@ -1,0 +1,21 @@
+((java.util.function.Supplier<String>) () -> {
+    var bits = new t.BitsScript.Bits();
+    if(bits.EagerAnd() || !bits.EagerOr() || bits.EagerXor() || bits.Effects()!=3) return "eager boolean";
+    int[] values = {Integer.MIN_VALUE,Integer.MAX_VALUE,-1234567,-1,0,1,1234567};
+    long[] wide = {Long.MIN_VALUE,Long.MAX_VALUE,-1234567890123L,-1,0,1,1234567890123L};
+    int[] counts = java.util.stream.IntStream.concat(java.util.stream.IntStream.rangeClosed(-130,130),java.util.stream.IntStream.of(Integer.MIN_VALUE,Integer.MAX_VALUE)).toArray();
+    for(int leftValue:values) {
+        if(bits.Not(leftValue)!=~leftValue) return "not";
+        for(int rightValue:values) if(bits.And(leftValue,rightValue)!=(leftValue&rightValue) || bits.Or(leftValue,rightValue)!=(leftValue|rightValue) || bits.Xor(leftValue,rightValue)!=(leftValue^rightValue)) return "bits";
+        for(int n:counts) if(bits.Left(leftValue,n)!=(leftValue<<n) || bits.Right(leftValue,n)!=(leftValue>>n)) return "shift";
+    }
+    for(long leftValue:wide) {
+        if(bits.WideNot(leftValue)!=~leftValue) return "wide not";
+        for(long rightValue:wide) if(bits.WideAnd(leftValue,rightValue)!=(leftValue&rightValue) || bits.WideOr(leftValue,rightValue)!=(leftValue|rightValue) || bits.WideXor(leftValue,rightValue)!=(leftValue^rightValue)) return "wide bits";
+        for(int n:counts) if(bits.WideLeft(leftValue,n)!=(leftValue<<n) || bits.WideRight(leftValue,n)!=(leftValue>>n)) return "wide shift";
+    }
+    for(boolean leftValue:new boolean[]{false,true}) for(boolean rightValue:new boolean[]{false,true}) {
+        if(bits.Both(leftValue,rightValue)!=(leftValue&rightValue) || bits.Either(leftValue,rightValue)!=(leftValue|rightValue) || bits.Exclusive(leftValue,rightValue)!=(leftValue^rightValue)) return "bool bits";
+    }
+    return "PASS";
+}).get()

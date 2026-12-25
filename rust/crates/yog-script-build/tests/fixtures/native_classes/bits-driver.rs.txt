@@ -1,0 +1,38 @@
+fn main() {
+    let mut bits = YsBits::new();
+    assert!(!bits.ys_EagerAnd());
+    assert!(bits.ys_EagerOr());
+    assert!(!bits.ys_EagerXor());
+    assert_eq!(bits.ys_Effects(), 3);
+    let values = [i32::MIN, i32::MAX, -1234567, -1, 0, 1, 1234567];
+    let wide = [i64::MIN, i64::MAX, -1234567890123, -1, 0, 1, 1234567890123];
+    for a in values {
+        assert_eq!(bits.ys_Not(a), !a);
+        for b in values {
+            assert_eq!(bits.ys_And(a,b), a & b);
+            assert_eq!(bits.ys_Or(a,b), a | b);
+            assert_eq!(bits.ys_Xor(a,b), a ^ b);
+        }
+        for n in (-130..=130).chain([i32::MIN,i32::MAX]) {
+            assert_eq!(bits.ys_Left(a,n), a << (n & 31));
+            assert_eq!(bits.ys_Right(a,n), a >> (n & 31));
+        }
+    }
+    for a in wide {
+        assert_eq!(bits.ys_WideNot(a), !a);
+        for b in wide {
+            assert_eq!(bits.ys_WideAnd(a,b), a & b);
+            assert_eq!(bits.ys_WideOr(a,b), a | b);
+            assert_eq!(bits.ys_WideXor(a,b), a ^ b);
+        }
+        for n in (-130..=130).chain([i32::MIN,i32::MAX]) {
+            assert_eq!(bits.ys_WideLeft(a,n), a << (n & 63));
+            assert_eq!(bits.ys_WideRight(a,n), a >> (n & 63));
+        }
+    }
+    for a in [false,true] { for b in [false,true] {
+        assert_eq!(bits.ys_Both(a,b), a & b);
+        assert_eq!(bits.ys_Either(a,b), a | b);
+        assert_eq!(bits.ys_Exclusive(a,b), a ^ b);
+    }}
+}
