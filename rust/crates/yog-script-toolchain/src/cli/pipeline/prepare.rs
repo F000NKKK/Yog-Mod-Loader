@@ -24,7 +24,7 @@ pub(crate) struct Prepared {
     pub(super) resources: yres::Compiled,
     /// `content/**/*.yblock|*.yitem` — blocks and items.
     pub(super) content: content::Compiled,
-    pub(super) targets: crate::script::targets::TargetPlan,
+    pub(super) jvm: yog_script_build::JvmSources,
 }
 
 /// What every command that compiles does first (`yog build`, `yog check`):
@@ -54,6 +54,7 @@ pub(crate) fn prepare() -> Result<Prepared, String> {
     // Yog Script: read and resolved, its errors stop the build.
     generate_screens(&root)?;
     crate::script::check_project(&root, &content.ids, &targets)?;
+    let jvm = crate::script::jvm::generate(&root, &meta, &content.ids, &targets)?;
     script_lib::write(&root, content.source.is_some(), native)?;
     let build_dir = write_build_dir(&root, &meta, native)?;
     settle_lock(&root, &build_dir)?;
@@ -63,7 +64,7 @@ pub(crate) fn prepare() -> Result<Prepared, String> {
         build_dir,
         resources,
         content,
-        targets,
+        jvm,
     })
 }
 

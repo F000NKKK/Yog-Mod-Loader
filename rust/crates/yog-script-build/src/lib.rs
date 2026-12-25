@@ -17,7 +17,10 @@ mod versions;
 use yog_data::Diagnostic;
 
 pub use files::FilesBeside;
-pub use jvm::{JvmBuild, build_jar};
+pub use jvm::{
+    GeneratedJava, JvmBuild, JvmCompile, JvmProject, JvmSources, build_jar, compile_generated_jar,
+    generate_java,
+};
 pub use macros::MacroLibrary;
 pub use yog_script_analyze::versions::targeted;
 

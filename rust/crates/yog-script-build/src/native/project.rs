@@ -125,6 +125,7 @@ fn lower_checked(
     let mut code = String::new();
     let mut tasks = super::ready_task::Requirements::default();
     let mut providers = BTreeMap::new();
+    let mut fragments = BTreeMap::new();
     let mut names = BTreeMap::new();
     let mut problems = Vec::new();
     let records = Records::collect(checked.iter().map(|(_, unit)| unit));
@@ -156,7 +157,9 @@ fn lower_checked(
         match source(unit, &records, &public_constants, &classes) {
             Ok(output) => {
                 tasks.merge(output.tasks);
+                let start = code.len();
                 code.push_str(&output.code);
+                fragments.insert(file.name.to_owned(), start..code.len());
                 code.push('\n');
                 for (address, provider) in output.providers {
                     if providers.insert(address.clone(), provider).is_some() {
@@ -172,6 +175,7 @@ fn lower_checked(
     }
     if problems.is_empty() {
         let mut output = RustSource::new(code, providers);
+        output.fragments = fragments;
         output.tasks = tasks;
         output.runtime_plan = pending_tasks;
         Ok(output.finish())

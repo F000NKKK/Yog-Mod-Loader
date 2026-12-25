@@ -36,10 +36,98 @@ pub struct JvmBuild<'a> {
     pub content: &'a [(String, String)],
 }
 
-/// `sources` (name, text) built into the jar `jar`, or what's wrong.
-pub fn build_jar(
+/// Checked, target-independent JVM generation context. Java releases
+/// affect javac, not the emitted source, so a project only lowers once.
+pub struct JvmProject<'a> {
+    pub package: &'a str,
+    pub to_server: bool,
+    pub files: Option<&'a dyn yog_script_analyze::macros::ModFiles>,
+    pub mod_id: &'a str,
+    pub content: &'a [(String, String)],
+}
+
+/// One actual Java class, with its originating Yog Script path.
+pub struct GeneratedJava {
+    pub source_path: String,
+    pub class: yog_script_java::JavaClass,
+}
+
+/// Checked source snapshot, reused for all requested Java releases.
+pub struct JvmSources {
+    package: String,
+    files: Vec<GeneratedJava>,
+}
+
+impl JvmSources {
+    /// The exact code that is passed to javac.
+    pub fn files(&self) -> &[GeneratedJava] {
+        &self.files
+    }
+}
+
+/// Generate each source once, preserving its actual project-relative path.
+pub fn generate_java(
     sources: &[(String, String)],
-    b: &JvmBuild<'_>,
+    project: &JvmProject<'_>,
+) -> Result<JvmSources, Vec<Diagnostic>> {
+    let env = yog_script_analyze::Env {
+        to_server: project.to_server,
+        files: project.files,
+        content: Some(project.content),
+        ..Default::default()
+    };
+    let decls: Vec<Vec<yog_script_analyze::ast::Decl>> = sources
+        .iter()
+        .map(|(name, text)| yog_script_analyze::declarations(name, text, env))
+        .collect();
+    let mut files = Vec::with_capacity(sources.len());
+    for (i, (name, text)) in sources.iter().enumerate() {
+        let others: Vec<&[yog_script_analyze::ast::Decl]> =
+            project_but(&decls, i).map(|(_, d)| d).collect();
+        let checked = yog_script_analyze::check_in(
+            name,
+            text,
+            yog_script_analyze::Env {
+                others: &others,
+                ..env
+            },
+        );
+        if checked.problems.iter().any(Diagnostic::is_error) {
+            return Err(checked.problems);
+        }
+        let named: Vec<(&str, &[yog_script_analyze::ast::Decl])> = project_but(&decls, i)
+            .map(|(j, d)| (sources[j].0.as_str(), d))
+            .collect();
+        let target = yog_script_java::Target {
+            package: project.package,
+            mod_id: Some(project.mod_id),
+            others: &named,
+        };
+        let class = yog_script_java::compile_in((name, text), &checked, &target)?;
+        files.push(GeneratedJava {
+            source_path: name.clone(),
+            class,
+        });
+    }
+    Ok(JvmSources {
+        package: project.package.to_owned(),
+        files,
+    })
+}
+
+/// The external Java compiler and its release-specific build directory.
+pub struct JvmCompile<'a> {
+    pub javac: &'a Path,
+    pub release: u32,
+    pub classpath: &'a [PathBuf],
+    pub work: &'a Path,
+}
+
+/// Compile the exact generated snapshot. javac requires a public class to
+/// have its ordinary Class.java filename; inspection copies are separate.
+pub fn compile_generated_jar(
+    generated: &JvmSources,
+    b: &JvmCompile<'_>,
     jar: &Path,
 ) -> Result<(), Vec<Diagnostic>> {
     let src = b.work.join("java");
@@ -52,53 +140,50 @@ pub fn build_jar(
     };
     let _ = std::fs::remove_dir_all(b.work);
     std::fs::create_dir_all(&classes).map_err(fail)?;
-    let mut files = Vec::new();
+    let dir = generated
+        .package
+        .split(DOT)
+        .fold(src, |path, part| path.join(part));
+    std::fs::create_dir_all(&dir).map_err(fail)?;
+    let mut files = Vec::with_capacity(generated.files.len());
     let mut mods = Vec::new();
-    let env = yog_script_analyze::Env {
-        to_server: b.to_server,
-        files: b.files,
-        content: Some(b.content),
-        ..Default::default()
-    };
-    // Every source's declarations first: each source reaches the others'
-    // types, as a C# project's files do.
-    let decls: Vec<Vec<yog_script_analyze::ast::Decl>> = sources
-        .iter()
-        .map(|(name, text)| yog_script_analyze::declarations(name, text, env))
-        .collect();
-    for (i, (name, text)) in sources.iter().enumerate() {
-        let others: Vec<&[yog_script_analyze::ast::Decl]> =
-            project_but(&decls, i).map(|(_, d)| d).collect();
-        let env = yog_script_analyze::Env {
-            others: &others,
-            ..env
-        };
-        let checked = yog_script_analyze::check_in(name, text, env);
-        if checked.problems.iter().any(Diagnostic::is_error) {
-            return Err(checked.problems);
-        }
-        let named: Vec<(&str, &[yog_script_analyze::ast::Decl])> = project_but(&decls, i)
-            .map(|(j, d)| (sources[j].0.as_str(), d))
-            .collect();
-        let target = yog_script_java::Target {
-            package: b.package,
-            mod_id: Some(b.mod_id),
-            others: &named,
-        };
-        let class = yog_script_java::compile_in((name, text), &checked, &target)?;
-        // The package's folders, joined as the platform joins them.
-        let dir = b
-            .package
-            .split(DOT)
-            .fold(src.clone(), |path, part| path.join(part));
-        std::fs::create_dir_all(&dir).map_err(fail)?;
+    for generated in &generated.files {
+        let class = &generated.class;
         let file = dir.join(format!("{}.java", class.name));
         std::fs::write(&file, &class.source).map_err(fail)?;
         files.push(file);
-        mods.extend(class.mods);
+        mods.extend(class.mods.iter().cloned());
     }
     javac(b, &files, &classes)?;
     write_jar(&classes, &mods, jar).map_err(fail)
+}
+
+/// Compatibility entry point: generate and compile one Java release.
+pub fn build_jar(
+    sources: &[(String, String)],
+    b: &JvmBuild<'_>,
+    jar: &Path,
+) -> Result<(), Vec<Diagnostic>> {
+    let generated = generate_java(
+        sources,
+        &JvmProject {
+            package: b.package,
+            to_server: b.to_server,
+            files: b.files,
+            mod_id: b.mod_id,
+            content: b.content,
+        },
+    )?;
+    compile_generated_jar(
+        &generated,
+        &JvmCompile {
+            javac: b.javac,
+            release: b.release,
+            classpath: b.classpath,
+            work: b.work,
+        },
+        jar,
+    )
 }
 
 /// Every source's declarations but the `skip`th's, each with its index.
@@ -114,7 +199,7 @@ fn project_but(
 }
 
 /// `javac` on `files`, its classes into `classes`.
-fn javac(b: &JvmBuild<'_>, files: &[PathBuf], classes: &Path) -> Result<(), Vec<Diagnostic>> {
+fn javac(b: &JvmCompile<'_>, files: &[PathBuf], classes: &Path) -> Result<(), Vec<Diagnostic>> {
     let classpath = std::env::join_paths(b.classpath).map_err(|e| {
         vec![Diagnostic::error(
             yog_data::Atom::new(script_problem::NOT_COMPILED),

@@ -4,7 +4,10 @@
 use std::{fs, io, path::Path};
 use yog_script_build::native::lower_project;
 
-use super::targets::TargetPlan;
+use super::{
+    artifacts::{self, Backend},
+    targets::TargetPlan,
+};
 use crate::project::manifest::YogToml;
 
 const CRATE: &str = "yog-script-native";
@@ -48,6 +51,7 @@ pub(crate) fn generate(
         for name in [MANIFEST, SOURCE] {
             remove_generated(&directory.join(name))?;
         }
+        artifacts::publish(root, Backend::Rust, std::iter::empty())?;
         return Ok(NativeUnit::Absent);
     }
     if meta.id.replace('_', "-") == CRATE
@@ -98,6 +102,7 @@ pub(crate) fn generate(
     verify_file(&directory.join(MANIFEST))?;
     crate::write_if_changed(&directory.join(SOURCE), code)?;
     crate::write_if_changed(&directory.join(MANIFEST), manifest)?;
+    artifacts::publish(root, Backend::Rust, output.fragments())?;
     Ok(unit)
 }
 

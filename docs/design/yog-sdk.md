@@ -129,3 +129,17 @@ worker. The installer lifecycle uses `yog services stop-all` to stop the
 current product and exact CLI version's default and every SDK-specific
 supervisor before changing shared files. The maintenance lease prevents
 concurrent starts; SDK supervisors restart lazily on the next project request.
+
+### Generated source inspection
+
+A successful project generation publishes read-only inspection copies under
+`obj/script-generated/rust/` and `obj/script-generated/jvm/`, preserving the
+Yog Script source-relative directory structure and using the suffixes
+`.g.rs` and `.g.java`. Project Explorer groups these under their original
+`.ys` files. They are not additional compiler inputs: Rust links the actual
+`obj/yog-script-native/native.g.rs` unit, and javac receives the original Java
+class filenames. The inspection copies contain the corresponding exact
+generated source bytes. Successful regeneration removes obsolete copies and
+does not rewrite unchanged files; generation failure does not fabricate a new
+source view. Source-level debugger mapping and selectable generated-code
+stepping are separate from these inspection artifacts.

@@ -55,6 +55,26 @@ fn mixed_project_links_the_generated_public_rust_surface() {
     let generated = fs::read_to_string(&native).unwrap();
     assert!(generated.contains("pub struct YsCellState"));
     assert!(!generated.contains("Ui"));
+    let preview =
+        f.0.join(yog_ids::project::SCRIPT_GENERATED)
+            .join("rust/src/CellState.g.rs");
+    let fragment = fs::read_to_string(&preview).unwrap();
+    assert!(generated.contains(&fragment));
+    assert!(fragment.contains("pub struct YsCellState"));
+    let java = crate::script::jvm::generate(&f.0, &meta, &[], &plan).unwrap();
+    let java_preview =
+        f.0.join(yog_ids::project::SCRIPT_GENERATED)
+            .join("jvm/src/Ui.g.java");
+    assert_eq!(
+        fs::read_to_string(&java_preview).unwrap(),
+        java.files()[0].class.source
+    );
+    assert!(
+        !f.0.join(yog_ids::project::SCRIPT_GENERATED)
+            .join("jvm/src/CellState.g.java")
+            .exists()
+    );
+
     // The dependency line is exactly the one the mod's Cargo graph gets.
     // Compile it from a separate authored crate, without downloading APIs.
     fs::write(obj.join(MANIFEST), format!("[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\n{}\n[[bin]]\nname='probe'\npath='../src/probe.rs'\n",unit.dependency())).unwrap();
@@ -80,6 +100,15 @@ fn mixed_project_links_the_generated_public_rust_surface() {
     let absent = f.generate("[mod]\nid='mixed-probe'\n").unwrap();
     assert!(absent.dependency().is_empty());
     assert!(!native.exists());
+    assert!(!preview.exists());
+    let meta = parse_yog_toml("[mod]\nid='mixed-probe'").unwrap();
+    let plan = TargetPlan::read(&f.0, &meta).unwrap();
+    crate::script::jvm::generate(&f.0, &meta, &[], &plan).unwrap();
+    assert!(
+        f.0.join(yog_ids::project::SCRIPT_GENERATED)
+            .join("jvm/src/CellState.g.java")
+            .exists()
+    );
     assert!(!obj.join(CRATE).join(MANIFEST).exists());
 }
 
@@ -143,27 +172,32 @@ fn mixed_project_jar_executes_only_the_jvm_partition() {
     };
     let jar = f.0.join("mixed.jar");
     let work = f.0.join("jvm");
-    let build = yog_script_build::JvmBuild {
+    let generated = crate::script::jvm::generate(&f.0, &meta, &[], &plan).unwrap();
+    let build = yog_script_build::JvmCompile {
         javac: &java_tool("javac"),
         release: 17,
         classpath: std::slice::from_ref(&api),
-        package: "probe",
         work: &work,
-        to_server: false,
-        files: None,
-        mod_id: "mixed-probe",
-        content: &[],
     };
-    yog_script_build::build_jar(&plan.jvm_sources(&f.0).unwrap(), &build, &jar).unwrap();
+    yog_script_build::compile_generated_jar(&generated, &build, &jar).unwrap();
+    let preview =
+        f.0.join(yog_ids::project::SCRIPT_GENERATED)
+            .join("jvm/src/Ui.g.java");
+    let compiled = work.join("java/yogscript/mixed_probe/UiScript.java");
+    assert_eq!(fs::read(&preview).unwrap(), fs::read(&compiled).unwrap());
     let mut archive = zip::ZipArchive::new(fs::File::open(&jar).unwrap()).unwrap();
-    assert!(archive.by_name("probe/UiScript$Ui.class").is_ok());
+    assert!(
+        archive
+            .by_name("yogscript/mixed_probe/UiScript$Ui.class")
+            .is_ok()
+    );
     assert!(
         archive
             .file_names()
             .all(|name| !name.unwrap().contains("CellState"))
     );
     let caller = f.0.join("Probe.java");
-    fs::write(&caller, "class Probe { public static void main(String[] args) { if (probe.UiScript.Ui.Run() != 23) throw new AssertionError(); } }").unwrap();
+    fs::write(&caller, "class Probe { public static void main(String[] args) { if (yogscript.mixed_probe.UiScript.Ui.Run() != 23) throw new AssertionError(); } }").unwrap();
     let output = Command::new(java_tool("java"))
         .arg("--class-path")
         .arg(std::env::join_paths([&jar, &api]).unwrap())

@@ -687,3 +687,17 @@ fn authored_cancellation_sources_match_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn inspection_fragment_preserves_exact_pending_frame_after_prelude() {
+    let source = NativeSource {
+        name: "src/CancellationSourceWork.ys",
+        text: SOURCE_WORK,
+    };
+    let generated = lower_project_with_runtime(&[source]).unwrap();
+    let (name, fragment) = generated.fragments().next().unwrap();
+    assert_eq!(name, source.name);
+    assert!(fragment.contains("fn ys_AcrossLinkedGate"));
+    assert!(!fragment.contains("pub const fn yog_scheduler_plan"));
+    assert!(generated.code.contains(fragment));
+}

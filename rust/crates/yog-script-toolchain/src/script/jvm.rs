@@ -5,9 +5,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use yog_script_build::{JvmBuild, build_jar};
+use yog_script_build::{JvmCompile, JvmProject, JvmSources, compile_generated_jar, generate_java};
 
-use super::targets::TargetPlan;
+use super::{
+    artifacts::{self, Backend},
+    targets::TargetPlan,
+};
 use crate::diagnostics;
 use crate::project::manifest::YogToml;
 
@@ -22,17 +25,50 @@ const JAVAC: &str = "javac";
 /// Where a JDK keeps its tools.
 const JDK_BIN: &str = "bin";
 
-/// The mod's scripts' jars as `.yog` entries, their content declarations
-/// bound to `content` (each file's (kind, id)); none when it has no `.ys`.
-pub(crate) fn jars(
+/// Generate JVM source once after the project's normal source checks, and
+/// publish the exact text to its stable inspection paths. No JDK required.
+pub(crate) fn generate(
     root: &Path,
     meta: &YogToml,
-    build_dir: &Path,
     content: &[(String, String)],
     targets: &TargetPlan,
-) -> Result<Vec<(String, Vec<u8>)>, String> {
+) -> Result<JvmSources, String> {
     let sources = targets.jvm_sources(root)?;
-    if sources.is_empty() {
+    let files = yog_script_build::FilesBeside {
+        base: root.to_path_buf(),
+    };
+    let package = format!("{PACKAGE_ROOT}.{}", yog_ids::mod_lib_name(&meta.id));
+    let project = JvmProject {
+        package: &package,
+        to_server: meta.to_server,
+        files: Some(&files),
+        mod_id: &meta.id,
+        content,
+    };
+    let generated = generate_java(&sources, &project).map_err(|problems| {
+        diagnostics::report_all(&problems);
+        problems.iter().for_each(|d| yog_logging::error!("{d}"));
+        "the Yog Script did not generate JVM source".to_owned()
+    })?;
+    artifacts::publish(
+        root,
+        Backend::Java,
+        generated
+            .files()
+            .iter()
+            .map(|file| (file.source_path.as_str(), file.class.source.as_str())),
+    )?;
+    Ok(generated)
+}
+
+/// The mod's scripts' jars as `.yog` entries. Every Java release compiles
+/// the same checked source snapshot published by the generator.
+pub(crate) fn jars(
+    meta: &YogToml,
+    build_dir: &Path,
+    generated: &JvmSources,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    if generated.files().is_empty() {
         return Ok(Vec::new());
     }
     let home = yog_home::Home::locate()?;
@@ -40,10 +76,6 @@ pub(crate) fn jars(
     let api = resolver.java_api_jar().ok_or(
         "Yog Script needs the loader SDK's java-api jar: `./build.sh build api` in the SDK",
     )?;
-    let files = yog_script_build::FilesBeside {
-        base: root.to_path_buf(),
-    };
-    let package = format!("{PACKAGE_ROOT}.{}", yog_ids::mod_lib_name(&meta.id));
     let mut out = Vec::new();
     for (mc, java) in versions(&resolver)? {
         let javac = resolver.jdk(java)?.map_or_else(
@@ -57,18 +89,13 @@ pub(crate) fn jars(
         let jar = build_dir
             .join(WORK_DIR)
             .join(format!("{mc}-{}.jar", meta.id));
-        let b = JvmBuild {
+        let b = JvmCompile {
             javac: &javac,
             release: java,
             classpath: std::slice::from_ref(&api),
-            package: &package,
             work: &work,
-            to_server: meta.to_server,
-            files: Some(&files),
-            mod_id: &meta.id,
-            content,
         };
-        if let Err(problems) = build_jar(&sources, &b, &jar) {
+        if let Err(problems) = compile_generated_jar(generated, &b, &jar) {
             diagnostics::report_all(&problems);
             problems.iter().for_each(|d| yog_logging::error!("{d}"));
             return Err(format!("the Yog Script didn't build for {mc}"));

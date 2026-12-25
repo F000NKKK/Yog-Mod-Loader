@@ -52,6 +52,7 @@ pub struct RustSource {
     providers: BTreeMap<String, Provider>,
     tasks: ready_task::Requirements,
     runtime_plan: bool,
+    fragments: BTreeMap<String, std::ops::Range<usize>>,
 }
 
 impl RustSource {
@@ -66,17 +67,35 @@ impl RustSource {
             providers,
             tasks: ready_task::Requirements::default(),
             runtime_plan: false,
+            fragments: BTreeMap::new(),
         }
     }
 
     fn finish(mut self) -> Self {
+        let mut prefix = 0;
         if self.runtime_plan {
-            self.code.insert_str(0, &self.tasks.scheduler_plan());
+            let plan = self.tasks.scheduler_plan();
+            prefix += plan.len();
+            self.code.insert_str(0, &plan);
         }
         if self.tasks.ready {
+            prefix += ready_task::PRELUDE.len();
             self.code.insert_str(0, ready_task::PRELUDE);
         }
+        for range in self.fragments.values_mut() {
+            range.start += prefix;
+            range.end += prefix;
+        }
         self
+    }
+
+    /// Exact per-source slices of the linked compilation unit (without
+    /// the shared prelude or host registration glue). These are inspection
+    /// artifacts, not standalone Rust compilation units.
+    pub fn fragments(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.fragments
+            .iter()
+            .map(|(name, range)| (name.as_str(), &self.code[range.clone()]))
     }
 
     /// The typed, JVM-compatible request and reply contract of every provider.

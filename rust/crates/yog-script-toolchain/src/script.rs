@@ -1,6 +1,7 @@
 //! Yog Script build commands. Editor analysis and project snapshots belong to
 //! `yog-script-analyzer`, shared by the standalone language server and this CLI.
 
+mod artifacts;
 pub mod jvm;
 pub(crate) mod native;
 mod native_services;

@@ -94,6 +94,10 @@ names! {
         TARGET = crate::concatcp!(crate::project::OBJ, crate::sep::PATH, crate::word::TARGET),
         /// The code and data the build generates, under `obj/`.
         GENERATED = crate::concatcp!(crate::project::OBJ, crate::sep::PATH, "generated"),
+        /// Per-source inspection copies of checked Yog Script code.
+        SCRIPT_GENERATED = crate::concatcp!(crate::project::OBJ, crate::sep::PATH, "script-generated"),
+        /// The actual linked native script unit.
+        SCRIPT_NATIVE = crate::concatcp!(crate::project::OBJ, crate::sep::PATH, "yog-script-native"),
         /// What `yog build` makes (as .NET's `bin/`): the `.yog`, one a
         /// platform, split debug info.
         BIN = "bin",
