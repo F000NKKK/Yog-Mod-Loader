@@ -287,3 +287,66 @@ fn module_collision_is_atomic_by_exact_key() {
     );
     assert!(scope.resolve_keyed::<dyn Clock, Secondary>().is_err());
 }
+
+#[test]
+fn registration_probes_are_exact_metadata_and_never_activate_services() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut builder = ContainerBuilder::new();
+    builder
+        .register_keyed_async::<dyn Clock, Tagged<Tagged<Primary>>, _, _, _>(
+            Lifetime::Singleton,
+            (),
+            {
+                let calls = calls.clone();
+                move |()| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    async { Arc::new(Fixed(4)) as Arc<dyn Clock> }
+                }
+            },
+        )
+        .unwrap();
+    builder
+        .register::<u32, _, _>(Lifetime::Scoped, (), {
+            let calls = calls.clone();
+            move |()| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Arc::new(7)
+            }
+        })
+        .unwrap();
+    let mut root = builder.build().unwrap();
+    let mut scope = root.scope();
+    assert!(root.is_registered_keyed::<dyn Clock, Tagged<Tagged<Primary>>>());
+    assert!(scope.is_registered_keyed::<dyn Clock, Tagged<Tagged<Primary>>>());
+    assert!(!root.is_registered::<dyn Clock>());
+    assert!(!scope.is_registered::<dyn Clock>());
+    assert!(root.is_registered::<u32>());
+    assert!(scope.is_registered::<u32>());
+    assert!(!root.is_registered_keyed::<dyn Clock, Tagged<Primary>>());
+    assert!(!scope.is_registered_keyed::<dyn Clock, Tagged<Tagged<Secondary>>>());
+    std::thread::scope(|threads| {
+        for _ in 0..8 {
+            let scope = &scope;
+            threads.spawn(move || {
+                for _ in 0..1000 {
+                    assert!(scope.is_registered_keyed::<dyn Clock, Tagged<Tagged<Primary>>>());
+                    assert!(!scope.is_registered::<dyn Clock>());
+                }
+            });
+        }
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    run(scope.dispose_async()).unwrap();
+    assert!(scope.is_registered_keyed::<dyn Clock, Tagged<Tagged<Primary>>>());
+    assert_eq!(
+        scope
+            .resolve_keyed::<dyn Clock, Tagged<Tagged<Primary>>>()
+            .err(),
+        Some(Error::ScopeDisposed)
+    );
+    drop(scope);
+    run(root.dispose_async()).unwrap();
+    assert!(root.is_registered_keyed::<dyn Clock, Tagged<Tagged<Primary>>>());
+    assert_eq!(root.try_scope().err(), Some(Error::ContainerDisposed));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}

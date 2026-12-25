@@ -16,6 +16,11 @@ public readonly sealed class Scope : IDisposable, IAsyncDisposable {
         _scoped = new Lock<Dictionary<Type, ActivationSlot>?>(root.CreateScopedSlots());
     }
 
+    /// Registration metadata, not activation or a liveness check.
+    public readonly bool IsRegistered<T>() => _root.IsRegistered<T>();
+
+    public readonly bool IsRegisteredKeyed<T, TKey>() => _root.IsRegisteredKeyed<T, TKey>();
+
     public readonly Shared<T> Resolve<T>() => ResolveAt<T>(typeof(T));
 
     public readonly Shared<T> ResolveKeyed<T, TKey>() => ResolveAt<T>(typeof(KeyedService<T, TKey>));

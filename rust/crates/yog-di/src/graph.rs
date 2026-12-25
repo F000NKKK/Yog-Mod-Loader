@@ -96,6 +96,10 @@ impl Graph {
             .await
     }
 
+    pub(crate) fn contains(&self, key: ServiceKey) -> bool {
+        self.indexes.contains_key(&key)
+    }
+
     pub(crate) fn index(&self, key: ServiceKey) -> Result<usize, Error> {
         self.indexes
             .get(&key)

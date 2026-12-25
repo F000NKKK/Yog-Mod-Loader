@@ -29,6 +29,20 @@ impl Scope {
         }
     }
 
+    /// Tests membership of the immutable registration graph. This is not
+    /// activation or a liveness check; the metadata remains available after
+    /// disposal, and registrations requiring async activation count as present.
+    #[must_use]
+    pub fn is_registered<T: ?Sized + 'static>(&self) -> bool {
+        self.graph.contains(ServiceKey::of::<T>())
+    }
+
+    /// Tests an exact qualified registration, without default fallback.
+    #[must_use]
+    pub fn is_registered_keyed<T: ?Sized + 'static, K: ?Sized + 'static>(&self) -> bool {
+        self.graph.contains(ServiceKey::keyed::<T, K>())
+    }
+
     /// Activates a service with its declared lifetime and returns a typed handle.
     /// Prefer importing this handle into a constructor once rather than
     /// looking it up repeatedly.

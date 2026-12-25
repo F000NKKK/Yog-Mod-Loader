@@ -1,7 +1,7 @@
 //! A validated composition root and its shared singleton graph.
 
 use crate::graph::Graph;
-use crate::{Arc, Error, Scope};
+use crate::{Arc, Error, Scope, ServiceKey};
 
 /// A validated composition graph and its singleton owner.
 ///
@@ -16,6 +16,20 @@ impl Container {
         Self {
             graph: Arc::new(graph),
         }
+    }
+
+    /// Tests membership of the immutable registration graph. This is not
+    /// activation or a liveness check; the metadata remains available after
+    /// disposal, and registrations requiring async activation count as present.
+    #[must_use]
+    pub fn is_registered<T: ?Sized + 'static>(&self) -> bool {
+        self.graph.contains(ServiceKey::of::<T>())
+    }
+
+    /// Tests an exact qualified registration, without default fallback.
+    #[must_use]
+    pub fn is_registered_keyed<T: ?Sized + 'static, K: ?Sized + 'static>(&self) -> bool {
+        self.graph.contains(ServiceKey::keyed::<T, K>())
     }
 
     /// Starts an independent scope, sharing only this container's singletons.

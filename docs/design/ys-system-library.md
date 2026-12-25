@@ -1768,3 +1768,40 @@ Reproduce by copying `di-resolve-plan-bench.java.txt` to
 `DiResolvePlanBench.java`, compiling against the relevant API jar and
 running the same class separately against each jar with
 `java -Xbatch -Xms256m -Xmx512m -cp <classes>:<api.jar> DiResolvePlanBench`.
+
+### Exact optional service discovery
+
+`Container` and `Scope` expose `IsRegistered<T>()` and
+`IsRegisteredKeyed<T, TKey>()` on the authored System.DependencyInjection
+surface. Rust hosts expose matching `is_registered` and
+`is_registered_keyed` methods on the same immutable graph. A probe checks
+only registration metadata: no activation (including async factories),
+cache slot access, scope creation, or default-key fallback. It returns
+true for an existing asynchronous registration even when synchronous
+resolution would fail. Metadata remains available after disposal; this
+is not an indication that the lifetime is still open. Actual resolution
+continues to enforce lifetime, async and failure rules.
+
+A checked native Yog Script consumer with an `in Scope` argument uses the
+host Rust graph directly, with the same exact bundled generic call proof
+as resolution. Supported native concrete generated services/keys and
+scalar services are checked; arbitrary native generic storage/interfaces
+are not implied. The JVM uses the compiled registration map and supports
+nested generic qualifier identity. Example:
+
+```csharp
+public readonly i32 OptionalCount(in Scope scope) {
+    if (scope.IsRegistered<i32>()) {
+        return scope.Resolve<i32>().Value + _offset;
+    }
+    return _offset;
+}
+```
+
+The Rust graph tests cover exact default/keyed membership, nested typed
+qualifiers of trait objects, eight simultaneous readers, sync/async
+non-activation and closed-lifetime metadata. The same native-host fixture
+runs as generated Rust in debug and release and on the actual JVM; the
+JVM keyed fixture also verifies detached builder snapshots and nested
+qualifier identity. This is registration discovery, not a nullable
+`TryResolve` ABI or a new performance benchmark.

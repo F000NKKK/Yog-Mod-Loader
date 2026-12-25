@@ -40,4 +40,11 @@ public sealed class HostServices {
     public static Shared<Clock> Clock(in Scope scope) => scope.Resolve<Clock>();
     public static Shared<Clock> PrimaryClock(in Scope scope) { return scope.ResolveKeyed<Clock, Primary>(); }
     public static Shared<i32> Count(in Scope scope) => scope.Resolve<i32>();
+    public static bool HasClock(in Scope scope) => scope.IsRegistered<Clock>();
+    public static bool HasPrimaryClock(in Scope scope) => scope.IsRegisteredKeyed<Clock, Primary>();
+    public static bool HasSettings(in Scope scope) => scope.IsRegistered<Settings>();
+    public readonly i32 OptionalCount(in Scope scope) {
+        if (scope.IsRegistered<i32>()) { return scope.Resolve<i32>().Value + _offset; }
+        return _offset;
+    }
 }

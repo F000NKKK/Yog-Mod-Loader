@@ -1,6 +1,8 @@
 ((java.util.function.Supplier<String>) () -> {
     try {
         if (!t.QualifiedProbeScript.QualifiedProbe.Lifetimes()) return "lifetimes";
+        var probes=new java.util.concurrent.atomic.AtomicInteger();
+        if(!t.QualifiedProbeScript.QualifiedProbe.Queries(()->probes.incrementAndGet())||probes.get()!=0)return "metadata probes";
         var service=dev.yog.script.Type.Of(t.IQualifiedClockScript.IQualifiedClock.class);
         var consumer=dev.yog.script.Type.Of(t.QualifiedConsumerScript.QualifiedConsumer.class);
         var primary=dev.yog.script.Type.Of(t.PrimaryKeyScript.PrimaryKey.class);
@@ -11,11 +13,15 @@
         var root=t.QualifiedProbeScript.QualifiedProbe.BuildAsync(gate,events::add,()->calls.incrementAndGet());
         var scopes=new java.util.ArrayList<dev.yog.script.dependencyinjection.Scope>();
         for(int i=0;i<8;i++)scopes.add(root.CreateScope());
+        if(!root.IsRegisteredKeyed(service,primary)||root.IsRegistered(service)||calls.get()!=0)return "async probe";
         try{scopes.get(0).ResolveKeyed(consumer,primary);return "sync accepted";}catch(dev.yog.script.YsPanic expected){}
         var pool=java.util.concurrent.Executors.newFixedThreadPool(8);
         var started=new java.util.ArrayList<java.util.concurrent.Future<dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<t.QualifiedConsumerScript.QualifiedConsumer>>>>();
         try {
-            for(var scope:scopes)started.add(pool.submit(()->scope.<t.QualifiedConsumerScript.QualifiedConsumer,t.PrimaryKeyScript.PrimaryKey>ResolveKeyedAsync(consumer,primary)));
+            for(var scope:scopes)started.add(pool.submit(()->{
+                for(int n=0;n<1000;n++)if(!scope.IsRegisteredKeyed(service,primary)||scope.IsRegistered(service))throw new AssertionError("concurrent probe");
+                return scope.<t.QualifiedConsumerScript.QualifiedConsumer,t.PrimaryKeyScript.PrimaryKey>ResolveKeyedAsync(consumer,primary);
+            }));
             var tasks=new java.util.ArrayList<dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<t.QualifiedConsumerScript.QualifiedConsumer>>>();
             for(var start:started){var task=start.get(2,java.util.concurrent.TimeUnit.SECONDS);if(task.IsCompleted())return "completed before gate";tasks.add(task);}
             if(calls.get()!=1)return "activation count "+calls;

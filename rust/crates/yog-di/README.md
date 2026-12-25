@@ -71,6 +71,15 @@ implementation. Module merge, dependency cycles and disposal ordering
 are checked per exact identity. Keys use a private composite TypeId,
 with no diagnostic-string hashing, no extra allocation or lookup table.
 
+### Registration checks
+
+`container.is_registered::<T>()` and `scope.is_registered::<T>()` query
+immutable registration metadata without invoking factories. Use
+`is_registered_keyed::<T, Key>()` for an exact qualifier. Async services
+are reported as registered, with no default fallback. These queries remain
+valid after disposal; resolution still requires an open lifetime and the
+correct activation mode.
+
 ### Feature modules
 
 Implement `Module::load(&self, builder: &mut ContainerBuilder)` to describe a

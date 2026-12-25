@@ -19,6 +19,13 @@
 限定符可以是嵌套泛型类型，不使用字符串键，也不回退到其他实现。
 原有的图、缓存、模块及逆序释放机制根据精确类型对运行；TypeId 不对名字进行哈希。
 
+### 注册检查
+
+`container.is_registered::<T>()` 和 `scope.is_registered::<T>()` 查询不可变的注册元数据，
+不调用工厂。使用 `is_registered_keyed::<T, Key>()` 查询精确的限定键。
+异步服务也视为已注册，不回退到默认键。释放后仍可查询元数据；解析服务仍要求
+生命周期处于打开状态并使用正确的激活模式。
+
 ### 功能模块
 
 实现 `Module::load(&self, builder: &mut ContainerBuilder)` 来声明模块的类型安全服务。

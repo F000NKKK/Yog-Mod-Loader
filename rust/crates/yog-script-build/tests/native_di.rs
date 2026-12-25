@@ -34,6 +34,11 @@ fn native_host_scope_uses_the_existing_rust_graph() {
         .code;
     assert!(code.contains(".resolve::<YsClock>()"), "{code}");
     assert!(code.contains(".resolve::<i32>()"), "{code}");
+    assert!(code.contains(".is_registered::<YsClock>()"), "{code}");
+    assert!(
+        code.contains(".is_registered_keyed::<YsClock, YsPrimary>()"),
+        "{code}"
+    );
     assert!(
         code.contains("fn ys_Read(&self, v_scope: &::yog_di::Scope, v_delta: i32)"),
         "{code}"

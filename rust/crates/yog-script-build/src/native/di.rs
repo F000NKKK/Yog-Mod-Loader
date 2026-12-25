@@ -12,7 +12,7 @@ mod async_resolution;
 pub(in crate::native) mod injection;
 mod shared;
 pub(in crate::native) use shared::{
-    argument, borrowed_class, constructor_argument, expression, local, shared_place,
+    argument, borrowed_class, constructor_argument, local, shared_place,
 };
 
 pub(super) fn render(
@@ -194,6 +194,7 @@ fn returned_expression(method: &Method) -> Result<&Expr> {
 enum ResolutionKind {
     Sync,
     Async,
+    Probe,
 }
 
 impl ResolutionKind {
@@ -202,6 +203,7 @@ impl ResolutionKind {
         match self {
             Self::Sync => shared,
             Self::Async => Type::Own(yog_script_ids::system::TASK.to_owned(), vec![shared]),
+            Self::Probe => Type::Bool,
         }
     }
 }
@@ -213,7 +215,16 @@ struct Resolution<'a> {
 
 impl<'a> Resolution<'a> {
     fn checked(value: &Expr, types: &'a Types, parameter: &str) -> Result<Self> {
-        let (plan, receiver) = Self::checked_operation(value, types, ResolutionKind::Sync)?;
+        Self::checked_kind(value, types, parameter, ResolutionKind::Sync)
+    }
+
+    fn checked_kind(
+        value: &Expr,
+        types: &'a Types,
+        parameter: &str,
+        kind: ResolutionKind,
+    ) -> Result<Self> {
+        let (plan, receiver) = Self::checked_operation(value, types, kind)?;
         if !matches!(&receiver.kind, ExprKind::Ident(owner) if owner == parameter)
             || !types.is_local(receiver)
         {
@@ -250,13 +261,13 @@ impl<'a> Resolution<'a> {
             .ok_or("native DI requires a resolved method")?;
         let (service, key) = match (kind, name.text.as_str(), resolved.type_args.as_slice()) {
             (ResolutionKind::Sync, "Resolve", [service])
-            | (ResolutionKind::Async, "ResolveAsync", [service]) => (service, None),
+            | (ResolutionKind::Async, "ResolveAsync", [service])
+            | (ResolutionKind::Probe, "IsRegistered", [service]) => (service, None),
             (ResolutionKind::Sync, "ResolveKeyed", [service, key])
-            | (ResolutionKind::Async, "ResolveKeyedAsync", [service, key]) => (service, Some(key)),
+            | (ResolutionKind::Async, "ResolveKeyedAsync", [service, key])
+            | (ResolutionKind::Probe, "IsRegisteredKeyed", [service, key]) => (service, Some(key)),
             _ => {
-                return Err(
-                    "native DI requires exact synchronous or asynchronous Scope resolution".into(),
-                );
+                return Err("native DI requires an exact bundled Scope operation".into());
             }
         };
         if types.of(expr) != Some(&Type::own(DI_SCOPE))
@@ -277,23 +288,24 @@ impl<'a> Resolution<'a> {
             || types.recast(value).is_some()
             || types.of(value) != Some(&kind.result_type(service))
         {
-            return Err("native DI requires the exact checked bundled Scope resolution".into());
+            return Err("native DI requires the exact checked bundled Scope operation".into());
         }
         Ok((Self { service, key }, expr))
     }
 
     fn lookup(&self, scope: &emit::Scope<'_>, kind: ResolutionKind) -> Result<String> {
         let service = native_type(self.service, scope)?;
-        let suffix = match kind {
-            ResolutionKind::Sync => "",
-            ResolutionKind::Async => "_async",
+        let (method, suffix) = match kind {
+            ResolutionKind::Sync => ("resolve", ""),
+            ResolutionKind::Async => ("resolve", "_async"),
+            ResolutionKind::Probe => ("is_registered", ""),
         };
         match self.key {
             Some(key) => Ok(format!(
-                "resolve_keyed{suffix}::<{service}, {}>()",
+                "{method}_keyed{suffix}::<{service}, {}>()",
                 native_type(key, scope)?
             )),
-            None => Ok(format!("resolve{suffix}::<{service}>()")),
+            None => Ok(format!("{method}{suffix}::<{service}>()")),
         }
     }
 
@@ -317,6 +329,31 @@ impl<'a> Resolution<'a> {
         }
         Ok(())
     }
+}
+
+/// A registration probe uses the same checked bundled call provenance as
+/// resolution, but renders a direct metadata query without acquiring a handle.
+pub(in crate::native) fn expression(
+    value: &Expr,
+    types: &Types,
+    scope: &emit::Scope<'_>,
+) -> Option<Result<String>> {
+    if let Some(parameter) = scope.host_di_scope
+        && types.method(value).is_some_and(|method| {
+            method.owner.as_deref() == Some(DI_SCOPE)
+                && matches!(method.name.as_str(), "IsRegistered" | "IsRegisteredKeyed")
+        })
+    {
+        return Some((|| {
+            let plan = Resolution::checked_kind(value, types, parameter, ResolutionKind::Probe)?;
+            Ok(format!(
+                "{}.{}",
+                emit::ident("v", parameter)?,
+                plan.lookup(scope, ResolutionKind::Probe)?
+            ))
+        })());
+    }
+    shared::expression(value, types, scope)
 }
 
 fn named_type(ty: &yog_script_analyze::ast::Type, name: &str) -> bool {

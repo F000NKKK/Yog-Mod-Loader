@@ -48,6 +48,16 @@ public readonly sealed class Container : IDisposable, IAsyncDisposable {
         _registrations = new Lock<Dictionary<Type, RegistrationPlan>>(move compiled);
     }
 
+    /// Registration metadata, independent of activation and lifetime state.
+    public readonly bool IsRegistered<T>() => ContainsRegistration(typeof(T));
+
+    /// Tests exactly this service and qualifier without default fallback.
+    public readonly bool IsRegisteredKeyed<T, TKey>() => ContainsRegistration(typeof(KeyedService<T, TKey>));
+
+    private readonly bool ContainsRegistration(Type key) {
+        lock (_registrations, ref let entries) { return entries.ContainsKey(key); }
+    }
+
     public readonly Scope CreateScope() => new Scope(this);
 
     internal readonly ScopeLifetime CreateScopeLifetime() => _lifetime.Child();

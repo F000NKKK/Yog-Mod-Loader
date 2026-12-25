@@ -8,6 +8,9 @@ fn main() {
     let root = builder.build().unwrap();
     let mut first = root.scope();
     let second = root.scope();
+    assert!(YsHostServices::ys_HasClock(&first));
+    assert!(YsHostServices::ys_HasPrimaryClock(&first));
+    assert!(!YsHostServices::ys_HasSettings(&first));
     let ys = YsHostServices::ys_Clock(&first);
     assert!(Arc::ptr_eq(&clock,&ys));
     assert_eq!(ys.ys_Ticks(),42);
@@ -30,6 +33,7 @@ fn main() {
     assert_eq!(consumer.ys_ReadSettings(&settings),23);
     assert_eq!(consumer.ys_ReadPrimary(&first), 79);
     assert_eq!(consumer.ys_ReadCount(&first), 23);
+    assert_eq!(consumer.ys_OptionalCount(&first), 23);
     assert_eq!(consumer.ys_Direct(&first), 42);
     assert_eq!(consumer.ys_FromService(&first), 48);
     std::thread::scope(|threads| {
@@ -56,6 +60,10 @@ fn main() {
     }).unwrap();
     let transient_root = transient_builder.build().unwrap();
     let transient = transient_root.scope();
+    assert!(YsHostServices::ys_HasClock(&transient));
+    assert!(!YsHostServices::ys_HasPrimaryClock(&transient));
+    assert_eq!(consumer.ys_OptionalCount(&transient),6);
+    assert_eq!(transient_calls.load(std::sync::atomic::Ordering::Relaxed),0);
     for n in 0..128 {
         assert_eq!(consumer.ys_Read(&transient,3), 2*n+9);
     }
@@ -69,6 +77,8 @@ fn main() {
     }).unwrap();
     let async_root = asynchronous.build().unwrap();
     let async_scope = async_root.scope();
+    assert!(YsHostServices::ys_HasClock(&async_scope));
+    assert!(!YsHostServices::ys_HasPrimaryClock(&async_scope));
     let Err(failure) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| YsHostServices::ys_Clock(&async_scope))) else { panic!("async lookup incorrectly accepted"); };
     assert!(failure.downcast_ref::<String>().unwrap().contains("async activation required"));
     assert_eq!(activations.load(std::sync::atomic::Ordering::Relaxed),0);
@@ -79,6 +89,8 @@ fn main() {
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     assert!(matches!(std::future::Future::poll(closed.as_mut(), &mut context), std::task::Poll::Ready(Ok(()))));
     }
+    assert!(YsHostServices::ys_HasClock(&first));
+    assert!(YsHostServices::ys_HasPrimaryClock(&first));
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| YsHostServices::ys_Clock(&first))).is_err());
     // External Arc remains live after scope closure.
     assert_eq!(ys.ys_Ticks(),42);

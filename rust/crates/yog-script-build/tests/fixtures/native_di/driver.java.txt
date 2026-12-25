@@ -11,6 +11,7 @@
         var root=builder.Build();
         var first=root.CreateScope();
         var second=root.CreateScope();
+        if(!t.HostServicesScript.HostServices.HasClock(first)||!t.HostServicesScript.HostServices.HasPrimaryClock(first)||t.HostServicesScript.HostServices.HasSettings(first))return "registration probes";
         var ys=t.HostServicesScript.HostServices.Clock(first);
         if(!dev.yog.script.Shared.Same(clock,ys)||ys.Value().Ticks()!=42)return "singleton";
         if(!dev.yog.script.Shared.Same(ys,second.Resolve(clockType)))return "shared identity";
@@ -45,17 +46,21 @@
         transientBuilder.Register(clockType,dev.yog.script.dependencyinjection.Lifetime.Transient,
             ()->new dev.yog.script.Shared<>(new t.ClockScript.Clock(calls.getAndIncrement())));
         var transientScope=transientBuilder.Build().CreateScope();
+        if(!t.HostServicesScript.HostServices.HasClock(transientScope)||t.HostServicesScript.HostServices.HasPrimaryClock(transientScope)||consumer.OptionalCount(transientScope)!=6||calls.get()!=0)return "probe activated transient";
+        if(consumer.OptionalCount(first)!=23)return "optional registered";
         for(int n=0;n<128;n++)if(consumer.Read(transientScope,3)!=2*n+9)return "transient result";
         if(calls.get()!=128)return "duplicate resolution";
         var asyncBuilder=new dev.yog.script.dependencyinjection.ContainerBuilder();
         asyncBuilder.RegisterAsync(clockType,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->{throw new AssertionError("sync lookup activated async service");});
         var asyncScope=asyncBuilder.Build().CreateScope();
+        if(!t.HostServicesScript.HostServices.HasClock(asyncScope)||t.HostServicesScript.HostServices.HasPrimaryClock(asyncScope))return "async registration probe";
         try { t.HostServicesScript.HostServices.Clock(asyncScope); return "async accepted"; }
         catch(dev.yog.script.YsPanic expected){if(!expected.getMessage().contains("async activation required"))return expected.getMessage();}
         var missing=new dev.yog.script.dependencyinjection.ContainerBuilder().Build().CreateScope();
         try { t.HostServicesScript.HostServices.Clock(missing);return "missing accepted"; }
         catch(dev.yog.script.YsPanic expected){}
         first.Dispose();
+        if(!t.HostServicesScript.HostServices.HasClock(first)||!t.HostServicesScript.HostServices.HasPrimaryClock(first))return "closed metadata";
         try { t.HostServicesScript.HostServices.Clock(first); return "disposed accepted"; }
         catch(dev.yog.script.YsPanic expected){}
         if(ys.Value().Ticks()!=42)return "external reference";

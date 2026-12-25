@@ -74,4 +74,28 @@ public class QualifiedProbe {
         builder.RegisterKeyed<IQualifiedClock, PrimaryKey>(Lifetime.Singleton, () => new Shared<IQualifiedClock>(new QualifiedClock(9)));
         return builder.Build();
     }
+    public static bool Queries(Action started) {
+        let mut builder = new ContainerBuilder();
+        builder.RegisterKeyedAsync<IQualifiedClock, QualifiedKey<QualifiedKey<SecondaryKey>>>(Lifetime.Singleton, () => {
+            started();
+            return Task.FromResult(new Shared<IQualifiedClock>(new QualifiedClock(1)));
+        });
+        let root = builder.Build();
+        builder.Register<IQualifiedClock>(Lifetime.Scoped, () => {
+            started();
+            return new Shared<IQualifiedClock>(new QualifiedClock(2));
+        });
+        let newer = builder.Build();
+        let scope = root.CreateScope();
+        let present = root.IsRegisteredKeyed<IQualifiedClock, QualifiedKey<QualifiedKey<SecondaryKey>>>()
+            && scope.IsRegisteredKeyed<IQualifiedClock, QualifiedKey<QualifiedKey<SecondaryKey>>>()
+            && !root.IsRegistered<IQualifiedClock>() && !scope.IsRegistered<IQualifiedClock>()
+            && !scope.IsRegisteredKeyed<IQualifiedClock, QualifiedKey<SecondaryKey>>()
+            && newer.IsRegistered<IQualifiedClock>();
+        scope.Dispose();
+        root.Dispose();
+        newer.Dispose();
+        return present && root.IsRegisteredKeyed<IQualifiedClock, QualifiedKey<QualifiedKey<SecondaryKey>>>()
+            && scope.IsRegisteredKeyed<IQualifiedClock, QualifiedKey<QualifiedKey<SecondaryKey>>>();
+    }
 }
