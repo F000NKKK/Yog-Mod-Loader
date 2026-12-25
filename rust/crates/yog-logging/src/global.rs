@@ -3,6 +3,7 @@
 use std::{
     fmt::{Arguments, Display, Formatter},
     num::NonZeroUsize,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     sync::{Mutex, OnceLock},
 };
 
@@ -145,10 +146,16 @@ pub(crate) fn submit(level: Level, args: Arguments<'_>) {
             drop(startup);
             route.submit(level, args);
         } else if startup.len() < STARTUP_CAPACITY {
-            startup.push(Record {
-                level,
-                message: args.to_string(),
-            });
+            // Formatting is caller code and may unwind. The buffer has not
+            // changed yet, so release its guard before propagating a panic.
+            // Otherwise a single bad startup message poisons installation.
+            match catch_unwind(AssertUnwindSafe(|| args.to_string())) {
+                Ok(message) => startup.push(Record { level, message }),
+                Err(payload) => {
+                    drop(startup);
+                    resume_unwind(payload);
+                }
+            }
         }
     }
 }
