@@ -916,6 +916,13 @@ item nor creates a worker/Task. The actual generated native and JVM
 factory fixtures compare counts before a write, while another write is
 pending, after admission, at closure and after the drain. The property is
 not a reservation and remains an observation under concurrent reads.
+Checked immutable aliases of a channel root, reader, or writer now clone
+only the reference-counted native handle, not the queue. A shared capacity,
+pending admission, count and completion remain visible through both names.
+The dual-backend factory regression fills a one-item channel through one
+writer alias, awaits admission via the reader alias, closes through the root
+alias and drains through the original root. Other object aliases are not
+implicitly promoted to native channel handles.
 
 Completion authority is allocated only on first observation. Publication
 precedes the observer's closed-and-drained check: a drain before

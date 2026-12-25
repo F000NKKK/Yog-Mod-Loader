@@ -153,6 +153,13 @@ impl ReadyBody<'_> {
     }
 
     pub(super) fn channel_local(&mut self, value: &Expr) -> Result<Option<(Binding, String)>> {
+        // A checked local alias has reference semantics; move only the
+        // new handle into the frame, never consume the original endpoint.
+        if matches!(value.kind, ExprKind::Ident(_))
+            && let Some((binding, receiver)) = self.channel_receiver(value)?
+        {
+            return Ok(Some((binding, format!("{receiver}.clone()"))));
+        }
         if let Some(factory) = self.channel_factory(value)? {
             return Ok(Some(factory));
         }

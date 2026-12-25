@@ -408,7 +408,7 @@ fn native_channel_factories_create_shared_endpoints_inside_the_frame() {
         name: "ChannelFactoryWork.ys",
         text: CHANNEL_FACTORY,
     };
-    assert!(lower_project(&[source]).is_ok());
+    let _ = lower_project(&[source]).unwrap();
     let code = lower_project_with_runtime(&[source]).unwrap().code;
     assert!(code.contains("DriverPlan::Compute"));
     assert!(code.contains("Channel::<i32>::create_bounded("));
@@ -418,12 +418,14 @@ fn native_channel_factories_create_shared_endpoints_inside_the_frame() {
     assert!(code.contains("BoundedChannelFullMode::DropNewest"));
     assert!(code.contains("BoundedChannelFullMode::DropOldest"));
     assert!(code.contains("BoundedChannelFullMode::DropWrite"));
-    assert_eq!(code.matches("Task::start(async move").count(), 11);
+    assert_eq!(code.matches("Task::start(async move").count(), 12);
+    assert!(code.contains("v_channel.clone()"));
+    assert!(code.contains("v_reader.clone()"));
+    assert!(code.contains("v_writer.clone()"));
     assert!(code.contains("i32::try_from(v_reader.count())"));
     assert!(code.contains("i32::try_from(v_channel.reader().count())"));
     for method in [
         "public static async Task<i32> Run(BoundedChannelFullMode mode) { let c = Channel.CreateBounded<i32>(1, mode); return await c.Reader.ReadAsync(); }",
-        "public static async Task<i32> Run() { let c = Channel.CreateBounded<i32>(1); let alias = c; return await alias.Reader.ReadAsync(); }",
         "public static async Task<i32> Run() { let c = Channel.CreateBounded<i32>(1); let pending = c.Reader.ReadAsync(); let alias = pending; return await alias; }",
     ] {
         let source = format!(

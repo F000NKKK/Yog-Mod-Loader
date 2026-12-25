@@ -107,6 +107,25 @@ public sealed class ChannelFactoryWork {
             && closed == 1 && drained == 0 && value == 10 && next == 20;
     }
 
+    public static async Task<bool> AliasesShareChannelState() {
+        let channel = Channel.CreateBounded<i32>(1);
+        let rootAlias = channel;
+        let reader = channel.Reader;
+        let readerAlias = reader;
+        let writer = rootAlias.Writer;
+        let writerAlias = writer;
+        let accepted = writerAlias.TryWrite(17);
+        let pending = writer.WriteAsync(29);
+        let first = await readerAlias.ReadAsync();
+        await pending;
+        let count = reader.Count;
+        rootAlias.Writer.Complete();
+        let second = await channel.Reader.ReadAsync();
+        await readerAlias.Completion;
+        return accepted && first == 17 && second == 29 && count == 1
+            && reader.Count == 0;
+    }
+
     public static async Task<i32> FailedReceive() {
         let channel = Channel.CreateUnbounded<i32>();
         channel.Writer.Complete();
