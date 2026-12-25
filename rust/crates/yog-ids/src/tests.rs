@@ -49,6 +49,21 @@ fn the_exports_name_every_group() {
 }
 
 #[test]
+fn the_generated_script_paths_are_shared_by_compiler_and_ide() {
+    assert_eq!(project::SCRIPT_GENERATED, "obj/script-generated");
+    assert_eq!(project::SCRIPT_NATIVE, "obj/yog-script-native");
+    let ts = export::typescript();
+    let java = export::java(export::JAVA_PACKAGE, export::JAVA_CLASS);
+    for (name, value) in [
+        ("SCRIPT_GENERATED", project::SCRIPT_GENERATED),
+        ("SCRIPT_NATIVE", project::SCRIPT_NATIVE),
+    ] {
+        assert!(ts.contains(&format!("  {name}: \"{value}\",")));
+        assert!(java.contains(&format!("String {name} = \"{value}\";")));
+    }
+}
+
+#[test]
 fn a_font_alias_stands_for_the_games_font() {
     assert_eq!(
         game_font_of(&font_alias(game_font::UNIFORM)).as_deref(),

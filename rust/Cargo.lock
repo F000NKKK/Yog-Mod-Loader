@@ -2726,7 +2726,7 @@ dependencies = [
 
 [[package]]
 name = "yog-ids"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "const_format",
  "yog-codegen",
