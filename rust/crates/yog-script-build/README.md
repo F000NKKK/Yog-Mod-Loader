@@ -62,3 +62,13 @@ are currently consumed inline by `??` or comparison with `null`; this
 does not extend the native nullable storage or provider ABI. A fallback
 is evaluated only when the item is missing. JVM queries with potentially
 throwing/effectful callbacks or indices retain the ordinary LINQ path.
+
+`FirstOrDefault`, `LastOrDefault`, and `SingleOrDefault` use the same
+checked nullable plan. Contiguous windows select an endpoint (or check
+cardinality) directly; a proven filter/map pipeline visits elements in
+encounter order without intermediate collections. Native contiguous
+`List<T>` and checked read-only primitive views use the same path.
+JVM primitive streams box only the selected scalar. Empty sequences yield
+null; `SingleOrDefault` still fails on a second match, before evaluating
+a fallback. Potentially effectful/failing callbacks remain on the
+general JVM path. No new native nullable storage/ABI is implied.

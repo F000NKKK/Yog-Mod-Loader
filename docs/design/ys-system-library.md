@@ -1456,3 +1456,36 @@ once, including when every component is discarded. Ordinary declarations
 and foreach deconstruction use the same semantics, including the
 interpreter. A standalone underscore binding is still a name and is
 escaped consistently in Java, whose single underscore is reserved.
+
+### Checked nullable sequence endpoints
+
+`FirstOrDefault`, `LastOrDefault` and `SingleOrDefault` now share the
+checked primitive pipeline and nullable consumption contract with
+`ElementAtOrDefault`. The two backends select endpoints of contiguous
+windows directly; reversed direction, empty windows, and exact scalar
+payloads are retained. The native backend also uses its existing
+contiguous list and read-only view storage. A safe filtered/projected
+pipeline uses a single traversal (first stops at the first match; single
+stops on the second). Single on an empty sequence yields null, but a
+second item still raises the existing cardinality error. Native `Option`
+results are consumed inline by null tests and lazy coalescing; no general
+nullable storage or provider ABI is added. Direct JVM primitive arrays
+box only an existing result; fused JVM primitive streams return an
+optional scalar and box only the final result. Effectful/faulting
+callbacks and unsupported JVM stream element types remain on general
+LINQ. Actual generated native debug/optimized Rust and JVM tests cover
+all five scalar types, empty and reversed windows, MIN/MAX counts, raw
+float NaN/signed-zero payloads, owned and read-only lists, fallback
+failure ordering and callback side effects; 35 tests including Java
+codegen and negative acceptance checks.
+
+Isolated JVM timing of `LastOrDefault() ?? fallback` against the bundled
+generic array view (AMD EPYC 9V45, JDK 21, 4096 calls per batch, seven
+alternating samples, varying arrays including an empty one) on
+16/1024/16384-element sources: 83.84 ns / 2.30 µs / 21.52 µs versus
+27.11 / 4.45 / 2.09 ns per call averaged over the batch on CPU 3.
+A separate unpinned run yielded 153.77 ns / 1.89 µs / 30.74 µs versus
+31.06 / 3.10 / 2.11 ns. These are batch throughput measurements, not
+individual latency or a game benchmark.
+Reproduce with `cargo test --locked -p yog-script-build --test
+jvm_linq_pipeline local_jvm_last_or_default_cost -- --ignored --nocapture`.

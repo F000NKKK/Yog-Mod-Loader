@@ -34,3 +34,10 @@ cargo test --locked -p yog-script-build
 本机后端目前仅支持在 `??` 或与 `null` 的比较中直接消费可空结果，不扩展
 本机可空存储或提供程序 ABI。仅在元素缺失时计算备用表达式。可能抛出异常
 或具有副作用的 JVM 表达式仍使用通用 LINQ 路径。
+
+`FirstOrDefault`、`LastOrDefault` 和 `SingleOrDefault` 使用相同的经检查
+可空查询计划。连续窗口直接选择端点或检查元素数量；安全的筛选和映射链
+不创建中间集合。本机连续 `List<T>` 和经检查的只读基本类型视图也使用同一路径。
+JVM 基本类型流仅对选中的标量装箱。空序列返回 null；`SingleOrDefault`
+在出现第二个匹配项时仍然报错，不计算备用表达式。可能失败或有副作用的
+回调保留通用 JVM LINQ 路径。本机可空存储和 ABI 未扩展。

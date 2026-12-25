@@ -211,6 +211,9 @@ pub enum PipelineTerminal<'a> {
     First,
     Last,
     Single,
+    FirstOrDefault,
+    LastOrDefault,
+    SingleOrDefault,
     ElementAt(&'a Expr),
     ElementAtOrDefault(&'a Expr),
     Sum(Type),
@@ -250,6 +253,9 @@ impl Types {
                     | PipelineTerminal::First
                     | PipelineTerminal::Last
                     | PipelineTerminal::Single
+                    | PipelineTerminal::FirstOrDefault
+                    | PipelineTerminal::LastOrDefault
+                    | PipelineTerminal::SingleOrDefault
                     | PipelineTerminal::ElementAt(_)
                     | PipelineTerminal::ElementAtOrDefault(_)
                     | PipelineTerminal::Sum(_)
@@ -374,6 +380,15 @@ impl Types {
             ("First", ty) if ty == item => PipelineTerminal::First,
             ("Last", ty) if ty == item => PipelineTerminal::Last,
             ("Single", ty) if ty == item => PipelineTerminal::Single,
+            ("FirstOrDefault", Type::Nullable(inner)) if inner.as_ref() == item => {
+                PipelineTerminal::FirstOrDefault
+            }
+            ("LastOrDefault", Type::Nullable(inner)) if inner.as_ref() == item => {
+                PipelineTerminal::LastOrDefault
+            }
+            ("SingleOrDefault", Type::Nullable(inner)) if inner.as_ref() == item => {
+                PipelineTerminal::SingleOrDefault
+            }
             ("ToArray", Type::Array(element, 1)) if element.as_ref() == item => {
                 PipelineTerminal::ToArray
             }
@@ -389,6 +404,9 @@ impl Types {
                         | PipelineTerminal::First
                         | PipelineTerminal::Last
                         | PipelineTerminal::Single
+                        | PipelineTerminal::FirstOrDefault
+                        | PipelineTerminal::LastOrDefault
+                        | PipelineTerminal::SingleOrDefault
                 ) =>
             {
                 Some(PrimitiveStage::Filter(self.primitive_callback(

@@ -594,6 +594,9 @@ fn nullable_scalar_lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Res
         && matches!(
             plan.terminal,
             yog_script_analyze::PipelineTerminal::ElementAtOrDefault(_)
+                | yog_script_analyze::PipelineTerminal::FirstOrDefault
+                | yog_script_analyze::PipelineTerminal::LastOrDefault
+                | yog_script_analyze::PipelineTerminal::SingleOrDefault
         )
     {
         return linq::emit_pipeline(plan, types, scope);

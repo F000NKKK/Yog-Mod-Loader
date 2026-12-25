@@ -93,6 +93,29 @@ impl Gen<'_> {
             return Some(self.array_window(&source, &plan.stages).single(&source));
         }
         if prefix == plan.stages.len()
+            && matches!(
+                plan.terminal,
+                PipelineTerminal::FirstOrDefault
+                    | PipelineTerminal::LastOrDefault
+                    | PipelineTerminal::SingleOrDefault
+            )
+        {
+            let window = self.array_window(&source, &plan.stages);
+            let index = match plan.terminal {
+                PipelineTerminal::FirstOrDefault => "0".into(),
+                PipelineTerminal::LastOrDefault => format!("({} - 1)", window.length),
+                PipelineTerminal::SingleOrDefault => format!(
+                    "dev.yog.script.host.Array.singleWindowIndexOrMissing({})",
+                    window.length
+                ),
+                _ => unreachable!("checked optional element terminal"),
+            };
+            return Some(format!(
+                "dev.yog.script.host.Array.windowElementOrDefault({source}, {}, {}, {}, {index})",
+                window.start, window.length, window.reversed
+            ));
+        }
+        if prefix == plan.stages.len()
             && let PipelineTerminal::ElementAt(index) = &plan.terminal
         {
             let index = self.expr(index);
@@ -187,6 +210,15 @@ impl Gen<'_> {
             ),
             PipelineTerminal::Single => format!(
                 "{code}.reduce(($ysLinqLeft,$ysLinqRight) -> {{ throw new java.lang.IllegalStateException(\"the sequence has more than one item\"); }}).orElseThrow(() -> new java.lang.IllegalStateException(\"the sequence has no items\"))"
+            ),
+            PipelineTerminal::FirstOrDefault => {
+                format!("dev.yog.script.host.Array.optionalValue({code}.findFirst())")
+            }
+            PipelineTerminal::LastOrDefault => format!(
+                "dev.yog.script.host.Array.optionalValue({code}.reduce(($ysLinqLeft,$ysLinqRight) -> $ysLinqRight))"
+            ),
+            PipelineTerminal::SingleOrDefault => format!(
+                "dev.yog.script.host.Array.optionalValue({code}.reduce(($ysLinqLeft,$ysLinqRight) -> {{ throw new java.lang.IllegalStateException(\"the sequence has more than one item\"); }}))"
             ),
             PipelineTerminal::ElementAt(index) => {
                 let index = self.expr(index);

@@ -1,0 +1,56 @@
+using System.Linq;
+
+public sealed class PrimitiveDefaultTerminal {
+    public readonly i32 First(in i32[] values, i32 fallback) =>
+        values.FirstOrDefault() ?? fallback;
+
+    public readonly i32 Last(in i32[] values, i32 fallback) =>
+        values.LastOrDefault() ?? fallback;
+
+    public readonly i32 Single(in i32[] values, i32 fallback) =>
+        values.SingleOrDefault() ?? fallback;
+
+    public readonly i32 FirstWindow(in i32[] values, i32 take) =>
+        values.TakeLast(take).Reverse().FirstOrDefault() ?? -42;
+
+    public readonly i32 LastWindow(in i32[] values, i32 take) =>
+        values.TakeLast(take).Reverse().LastOrDefault() ?? -42;
+
+    public readonly i32 FirstFused(in i32[] values, i32 take) =>
+        values.TakeLast(take).Reverse().Where(x => x > 0).Select(x => x * 3).FirstOrDefault() ?? -42;
+
+    public readonly i32 LastFused(in i32[] values, i32 take) =>
+        values.TakeLast(take).Reverse().Where(x => x > 0).Select(x => x * 3).LastOrDefault() ?? -42;
+
+    public readonly i32 SingleFiltered(in i32[] values) =>
+        values.SingleOrDefault(x => x > 0) ?? -42;
+
+    public readonly bool Missing(in i32[] values) =>
+        values.FirstOrDefault() == null;
+
+    public readonly bool Present(in bool[] values) =>
+        null != values.LastOrDefault();
+
+    public readonly bool BoolValue(in bool[] values) =>
+        values.SingleOrDefault() ?? true;
+
+    public readonly f32 FloatWindow(in f32[] values) =>
+        values.TakeLast(1).Reverse().FirstOrDefault() ?? 99.0f32;
+
+    public readonly f64 DoubleValue(in f64[] values) =>
+        values.Where(x => true).LastOrDefault() ?? 99.0;
+
+    public readonly i64 LongValue(in i64[] values, i64 fallback) =>
+        values.Where(x => true).FirstOrDefault() ?? fallback;
+
+    public readonly i32 ReadOnly(in IReadOnlyList<i32> values) =>
+        values.LastOrDefault(x => x > 0) ?? -42;
+
+    public readonly i32 Local(in i32[] values) {
+        let mut list = new List<i32>(in values);
+        return list.SingleOrDefault() ?? -42;
+    }
+
+    public readonly i32 LazyFallback(in i32[] values, i32 divisor) =>
+        values.SingleOrDefault() ?? (10 / divisor);
+}

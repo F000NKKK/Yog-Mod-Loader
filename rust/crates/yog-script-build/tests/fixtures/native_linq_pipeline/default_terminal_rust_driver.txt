@@ -1,0 +1,54 @@
+fn many(f: impl FnOnce() -> i32 + std::panic::UnwindSafe) {
+    let fault = std::panic::catch_unwind(f).unwrap_err();
+    let message = fault.downcast_ref::<&str>().copied().or_else(|| fault.downcast_ref::<String>().map(String::as_str));
+    assert_eq!(message, Some("the sequence has more than one item"));
+}
+fn main() {
+    let q = YsPrimitiveDefaultTerminal::new();
+    for n in 0..20 {
+        for seed in 0..7 {
+            let values: Vec<i32> = (0..n).map(|i| (i * 3 + seed) % 7 - 3).collect();
+            assert_eq!(q.ys_First(&values, 123), values.first().copied().unwrap_or(123));
+            assert_eq!(q.ys_Last(&values, 123), values.last().copied().unwrap_or(123));
+            assert_eq!(q.ys_Missing(&values), values.is_empty());
+            if n <= 1 {
+                assert_eq!(q.ys_Single(&values, 123), values.first().copied().unwrap_or(123));
+            } else {
+                many(|| q.ys_Single(&values, 123));
+            }
+            let filtered: Vec<_> = values.iter().copied().filter(|x| *x > 0).collect();
+            if filtered.len() <= 1 {
+                assert_eq!(q.ys_SingleFiltered(&values), filtered.first().copied().unwrap_or(-42));
+            } else {
+                many(|| q.ys_SingleFiltered(&values));
+            }
+            for take in [i32::MIN, -1, 0, 1, 2, 7, 30, i32::MAX] {
+                let window: Vec<_> = values.iter().rev().take(take.max(0) as usize).copied().collect();
+                assert_eq!(q.ys_FirstWindow(&values,take), window.first().copied().unwrap_or(-42));
+                assert_eq!(q.ys_LastWindow(&values,take), window.last().copied().unwrap_or(-42));
+                let mapped: Vec<_> = window.iter().copied().filter(|x| *x > 0).map(|x| x*3).collect();
+                assert_eq!(q.ys_FirstFused(&values,take), mapped.first().copied().unwrap_or(-42));
+                assert_eq!(q.ys_LastFused(&values,take), mapped.last().copied().unwrap_or(-42));
+            }
+        }
+    }
+    assert_eq!(q.ys_ReadOnly(&[1, 7, -1]), 7);
+    assert_eq!(q.ys_ReadOnly(&[-1, 0]), -42);
+    assert_eq!(q.ys_Local(&[0]), 0);
+    assert_eq!(q.ys_Local(&[]), -42);
+    many(|| q.ys_Local(&[1,2]));
+    assert!(q.ys_Present(&[false]));
+    assert!(!q.ys_Present(&[]));
+    assert!(!q.ys_BoolValue(&[false]));
+    assert!(q.ys_BoolValue(&[]));
+    assert_eq!(q.ys_FloatWindow(&[1.0, -0.0]).to_bits(), 0x80000000);
+    assert_eq!(q.ys_FloatWindow(&[f32::from_bits(0x7fc01234)]).to_bits(), 0x7fc01234);
+    assert_eq!(q.ys_DoubleValue(&[1.0, f64::from_bits(0x7ff8000000001234)]).to_bits(), 0x7ff8000000001234);
+    assert_eq!(q.ys_DoubleValue(&[]), 99.0);
+    assert_eq!(q.ys_LongValue(&[i64::MIN], 7), i64::MIN);
+    assert_eq!(q.ys_LongValue(&[], 7), 7);
+    assert_eq!(q.ys_LazyFallback(&[7], 0), 7);
+    assert_eq!(q.ys_LazyFallback(&[], 2), 5);
+    assert!(std::panic::catch_unwind(|| q.ys_LazyFallback(&[], 0)).is_err());
+    many(|| q.ys_LazyFallback(&[1,2], 0));
+}

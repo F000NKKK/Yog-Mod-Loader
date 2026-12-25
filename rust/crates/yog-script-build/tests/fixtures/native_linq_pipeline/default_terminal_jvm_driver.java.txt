@@ -1,0 +1,35 @@
+((java.util.function.Supplier<String>) () -> {
+    var q = new t.PrimitiveDefaultTerminalScript.PrimitiveDefaultTerminal();
+    for(int n=0;n<20;n++)for(int seed=0;seed<7;seed++){
+        int[] values=new int[n];for(int i=0;i<n;i++)values[i]=(i*3+seed)%7-3;
+        if(q.First(values,123)!=(n==0?123:values[0])||q.Last(values,123)!=(n==0?123:values[n-1])||q.Missing(values)!=(n==0))return "direct";
+        if(n<=1){if(q.Single(values,123)!=(n==0?123:values[0]))return "single";}else{
+            try{q.Single(values,123);return "many direct";}catch(IllegalStateException expected){if(!"the sequence has more than one item".equals(expected.getMessage()))return "many message";}
+        }
+        var filtered=java.util.Arrays.stream(values).filter(x->x>0).toArray();
+        if(filtered.length<=1){if(q.SingleFiltered(values)!=(filtered.length==0?-42:filtered[0]))return "filtered single";}else{
+            try{q.SingleFiltered(values);return "many filtered";}catch(IllegalStateException expected){if(!"the sequence has more than one item".equals(expected.getMessage()))return "filtered message";}
+        }
+        for(int take:new int[]{Integer.MIN_VALUE,-1,0,1,2,7,30,Integer.MAX_VALUE}){
+            var window=new java.util.ArrayList<Integer>();
+            for(int i=values.length-1;i>=Math.max(0,values.length-Math.max(0,take));i--)window.add(values[i]);
+            if(q.FirstWindow(values,take)!=(window.isEmpty()?-42:window.get(0))||q.LastWindow(values,take)!=(window.isEmpty()?-42:window.get(window.size()-1)))return "window";
+            var mapped=window.stream().filter(x->x>0).map(x->x*3).toList();
+            if(q.FirstFused(values,take)!=(mapped.isEmpty()?-42:mapped.get(0))||q.LastFused(values,take)!=(mapped.isEmpty()?-42:mapped.get(mapped.size()-1)))return "fused";
+        }
+    }
+    if(q.ReadOnly(dev.yog.script.host.Array.AsList(new int[]{1,7,-1}))!=7||q.ReadOnly(dev.yog.script.host.Array.AsList(new int[]{-1,0}))!=-42)return "readonly list";
+    if(q.Local(new int[]{0})!=0||q.Local(new int[]{})!=-42)return "owned list";
+    try{q.Local(new int[]{1,2});return "many local";}catch(IllegalStateException expected){}
+    if(!q.Present(new boolean[]{false})||q.Present(new boolean[]{})||q.BoolValue(new boolean[]{false})||!q.BoolValue(new boolean[]{}))return "bool";
+    if(Float.floatToRawIntBits(q.FloatWindow(new float[]{1,-0.0f}))!=0x80000000)return "signed zero";
+    if(Float.floatToRawIntBits(q.FloatWindow(new float[]{Float.intBitsToFloat(0x7fc01234)}))!=0x7fc01234)return "float nan";
+    if(Double.doubleToRawLongBits(q.DoubleValue(new double[]{1,Double.longBitsToDouble(0x7ff8000000001234L)}))!=0x7ff8000000001234L||q.DoubleValue(new double[]{})!=99.0)return "double nan";
+    if(q.LongValue(new long[]{Long.MIN_VALUE},7)!=Long.MIN_VALUE||q.LongValue(new long[]{},7)!=7)return "long";
+    if(q.LazyFallback(new int[]{7},0)!=7||q.LazyFallback(new int[]{},2)!=5)return "fallback";
+    try{q.LazyFallback(new int[]{},0);return "fallback fault";}catch(ArithmeticException expected){}
+    try{q.LazyFallback(new int[]{1,2},0);return "many fallback";}catch(IllegalStateException expected){}
+    try{q.First(null,123);return "null direct";}catch(NullPointerException expected){}
+    try{q.LastFused(null,4);return "null fused";}catch(NullPointerException expected){}
+    return "PASS";
+}).get()

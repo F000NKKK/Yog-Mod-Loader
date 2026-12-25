@@ -78,6 +78,12 @@ fn refuses_effectful_fallible_or_escaping_pipelines() {
         "public readonly i32 Default(in i32[] a, i32 d) => a.Where(x => x / d > 0).ElementAtOrDefault(0) ?? 0;",
         "public readonly i32 Default(in i32[] a, i32 d) => a.ElementAtOrDefault(1 / d) ?? 0;",
         "public readonly i32? Default(in i32[] a) => a.ElementAtOrDefault(0);",
+        "public readonly i32? Default(in i32[] a) => a.FirstOrDefault();",
+        "public readonly i32? Default(in i32[] a) => a.LastOrDefault();",
+        "public readonly i32? Default(in i32[] a) => a.SingleOrDefault();",
+        "public readonly i32 Default(in i32[] a, i32 d) => a.FirstOrDefault(x => x / d > 0) ?? 0;",
+        "public readonly i32 Default(in i32[] a, i32 d) => a.LastOrDefault(x => x / d > 0) ?? 0;",
+        "public readonly i32 Default(in i32[] a, i32 d) => a.SingleOrDefault(x => x / d > 0) ?? 0;",
     ] {
         let code = format!("using System.Linq; public sealed class Queries {{ {source} }}");
         assert!(lower("Queries.ys", &code).is_err(), "{source}");
@@ -423,6 +429,59 @@ fn checked_default_index_consumes_nullable_inline_without_new_abi() {
             String::from_utf8_lossy(&build.stderr)
         );
         assert!(Command::new(&exe).status().unwrap().success());
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn checked_default_terminals_preserve_nullable_and_cardinality() {
+    let code = lower(
+        "PrimitiveDefaultTerminal.ys",
+        include_str!("fixtures/native_linq_pipeline/PrimitiveDefaultTerminal.ys"),
+    )
+    .unwrap_or_else(|e| panic!("{e:#?}"))
+    .code;
+    assert!(code.contains(".first().copied()"), "{code}");
+    assert!(code.contains(".last().copied()"), "{code}");
+    assert!(
+        code.contains("ys_one.is_none() || ys_iter.next().is_none()"),
+        "{code}"
+    );
+    assert!(!code.contains(".collect::<Vec<_>>()"), "{code}");
+    let directory =
+        std::env::temp_dir().join(format!("yog-default-terminal-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let input = directory.join("main.rs");
+    std::fs::write(
+        &input,
+        format!(
+            "{code}\n{}",
+            include_str!("fixtures/native_linq_pipeline/default_terminal_rust_driver.txt")
+        ),
+    )
+    .unwrap();
+    let exe = directory.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    for flags in [&[][..], &["-O"][..]] {
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let build = Command::new(rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&input)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let output = Command::new(&exe).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
     std::fs::remove_dir_all(directory).unwrap();
 }

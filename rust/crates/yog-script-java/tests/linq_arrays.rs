@@ -317,3 +317,45 @@ public sealed class Query {
         "{java}"
     );
 }
+
+#[test]
+fn nullable_element_terminals_only_lower_checked_callbacks_and_windows() {
+    let source = r#"
+using System.Linq;
+public sealed class Query {
+    public readonly bool? Direct(in bool[] a) => a.FirstOrDefault();
+    public readonly f32? Window(in f32[] a, i32 take) => a.TakeLast(take).Reverse().LastOrDefault();
+    public readonly i32? Single(in i32[] a) => a.SingleOrDefault();
+    public readonly i32? FirstFilter(in i32[] a) => a.FirstOrDefault(x => x > 0);
+    public readonly i32? LastFilter(in i32[] a) => a.LastOrDefault(x => x > 0);
+    public readonly i32? SingleFilter(in i32[] a) => a.SingleOrDefault(x => x > 0);
+    public readonly i32? RiskFirst(in i32[] a, i32 divisor) => a.FirstOrDefault(x => x / divisor > 0);
+    public readonly i32? RiskLast(in i32[] a, i32 divisor) => a.LastOrDefault(x => x / divisor > 0);
+    public readonly i32? RiskSingle(in i32[] a, i32 divisor) => a.SingleOrDefault(x => x / divisor > 0);
+    public readonly bool? BoolFilter(in bool[] a) => a.FirstOrDefault(x => x);
+}
+"#;
+    let java = support::java(source).unwrap();
+    assert_eq!(
+        java.matches("Array.windowElementOrDefault(").count(),
+        3,
+        "{java}"
+    );
+    assert!(java.contains("Array.singleWindowIndexOrMissing("), "{java}");
+    assert_eq!(java.matches("Array.optionalValue(").count(), 3, "{java}");
+    assert_eq!(
+        java.matches("Enumerable.FirstOrDefault(").count(),
+        2,
+        "{java}"
+    );
+    assert_eq!(
+        java.matches("Enumerable.LastOrDefault(").count(),
+        1,
+        "{java}"
+    );
+    assert_eq!(
+        java.matches("Enumerable.SingleOrDefault(").count(),
+        1,
+        "{java}"
+    );
+}

@@ -58,6 +58,27 @@ public final class Array {
         return at < 0 ? null : array[at];
     }
 
+    /** A nullable Single still faults when a second item exists. */
+    public static int singleWindowIndexOrMissing(int length) {
+        if (length > 1) {
+            throw new IllegalStateException("the sequence has more than one item");
+        }
+        return length == 1 ? 0 : -1;
+    }
+
+    /** Box only the result of a primitive terminal, not the traversed items. */
+    public static java.lang.Integer optionalValue(java.util.OptionalInt value) {
+        return value.isPresent() ? value.getAsInt() : null;
+    }
+
+    public static java.lang.Long optionalValue(java.util.OptionalLong value) {
+        return value.isPresent() ? value.getAsLong() : null;
+    }
+
+    public static java.lang.Double optionalValue(java.util.OptionalDouble value) {
+        return value.isPresent() ? value.getAsDouble() : null;
+    }
+
     /** Internal primitive encounter-order stream for checked generated LINQ
      * windows. No reversed array, interface view or boxed element is made.
      * The range is checked before constructing the stream, as Arrays.stream. */

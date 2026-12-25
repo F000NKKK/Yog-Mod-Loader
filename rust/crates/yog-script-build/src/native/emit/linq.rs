@@ -124,6 +124,14 @@ impl WindowSource {
             PipelineTerminal::Single => format!(
                 "match &({source})[..] {{ [value] => *value, [] => panic!(\"the sequence has no items\"), _ => panic!(\"the sequence has more than one item\") }}"
             ),
+            PipelineTerminal::FirstOrDefault | PipelineTerminal::LastOrDefault => {
+                let last = matches!(terminal, PipelineTerminal::LastOrDefault) != self.reversed;
+                let end = if last { "last" } else { "first" };
+                format!("{source}.{end}().copied()")
+            }
+            PipelineTerminal::SingleOrDefault => format!(
+                "match &({source})[..] {{ [value] => Some(*value), [] => None, _ => panic!(\"the sequence has more than one item\") }}"
+            ),
             _ => return None,
         })
     }
@@ -175,7 +183,12 @@ pub(super) fn emit_pipeline(
         && (window != 0
             || matches!(
                 plan.terminal,
-                PipelineTerminal::Last | PipelineTerminal::First | PipelineTerminal::Single
+                PipelineTerminal::Last
+                    | PipelineTerminal::First
+                    | PipelineTerminal::Single
+                    | PipelineTerminal::FirstOrDefault
+                    | PipelineTerminal::LastOrDefault
+                    | PipelineTerminal::SingleOrDefault
             ))
         && let Some(result) = source.cardinality_or_copy(&plan.terminal)
     {
@@ -314,6 +327,11 @@ fn emit_terminal(
         PipelineTerminal::Last => format!("{code}.last().expect(\"the sequence has no items\")"),
         PipelineTerminal::Single => format!(
             "{{ let mut ys_iter = {code}; let ys_one = ys_iter.next().expect(\"the sequence has no items\"); assert!(ys_iter.next().is_none(), \"the sequence has more than one item\"); ys_one }}"
+        ),
+        PipelineTerminal::FirstOrDefault => format!("{code}.next()"),
+        PipelineTerminal::LastOrDefault => format!("{code}.last()"),
+        PipelineTerminal::SingleOrDefault => format!(
+            "{{ let mut ys_iter = {code}; let ys_one = ys_iter.next(); assert!(ys_one.is_none() || ys_iter.next().is_none(), \"the sequence has more than one item\"); ys_one }}"
         ),
         PipelineTerminal::ElementAt(index) => {
             let index = expression(index, types, scope)?;

@@ -298,3 +298,99 @@ fn local_jvm_default_index_cost() {
     );
     eprintln!("{result}");
 }
+
+#[test]
+fn same_authored_default_terminals_match_real_jvm() {
+    let Some(result) = support::run(
+        &[(
+            "PrimitiveDefaultTerminal.ys",
+            include_str!("fixtures/native_linq_pipeline/PrimitiveDefaultTerminal.ys"),
+        )],
+        include_str!("fixtures/native_linq_pipeline/default_terminal_jvm_driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+#[ignore = "local JVM timing; checked nullable last versus bundled generic traversal"]
+fn local_jvm_last_or_default_cost() {
+    let Some(result) = support::run(
+        &[(
+            "PrimitiveDefaultTerminal.ys",
+            include_str!("fixtures/native_linq_pipeline/PrimitiveDefaultTerminal.ys"),
+        )],
+        r#"((java.util.function.Supplier<String>) () -> {
+            var q = new t.PrimitiveDefaultTerminalScript.PrimitiveDefaultTerminal();
+            var out = new StringBuilder();
+            for(int n:new int[]{16,1024,16384}){
+                int[][] values=new int[16][];
+                for(int v=0;v<values.length;v++){
+                    values[v]=new int[v==0?0:n];
+                    for(int i=0;i<values[v].length;i++)values[v][i]=i*3-v;
+                }
+                java.util.function.ToIntFunction<int[]> generic=seq->{Integer v=dev.yog.script.linq.Enumerable.LastOrDefault(dev.yog.script.host.Array.AsList(seq));return v==null?-42:v;};
+                java.util.function.ToIntFunction<int[]> direct=seq->q.Last(seq,-42);
+                long checksum=0;for(int warm=0;warm<3;warm++)for(int i=0;i<4096;i++){var seq=values[i&15];checksum+=generic.applyAsInt(seq);checksum-=direct.applyAsInt(seq);}
+                if(checksum!=0)return "invalid";
+                double[][] times={new double[7],new double[7]};
+                for(int run=0;run<7;run++)for(int turn=0;turn<2;turn++){
+                    int path=(turn+run)%2;var f=path==0?generic:direct;
+                    long sum=0,start=System.nanoTime();
+                    for(int i=0;i<4096;i++)sum+=f.applyAsInt(values[i&15]);
+                    times[path][run]=(System.nanoTime()-start)/4096.0;
+                    checksum+=path==0?sum:-sum;
+                }
+                if(checksum!=0)return "checksum mismatch";
+                java.util.Arrays.sort(times[0]);java.util.Arrays.sort(times[1]);
+                out.append(n).append(": ").append(times[0][3]).append(" -> ").append(times[1][3]).append(" ns; ");
+            }
+            return out.toString();
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert!(
+        !result.contains("invalid") && !result.contains("mismatch"),
+        "{result}"
+    );
+    eprintln!("{result}");
+}
+
+#[test]
+fn nullable_terminals_keep_generic_callback_order_and_faults() {
+    let source = r#"
+using System.Linq;
+public sealed class DefaultCallbackOrder {
+    public readonly i32 First(in i32[] values) => values.FirstOrDefault(x => 10 / x > 0) ?? -42;
+    public readonly i32 Last(in i32[] values) => values.LastOrDefault(x => 10 / x > 0) ?? -42;
+    public readonly i32 Single(in i32[] values) => values.SingleOrDefault(x => 10 / x > 0) ?? -42;
+    public readonly i32 Visits(in i32[] values) {
+        let mut visits = 0;
+        let item = values.Where(x => {
+            visits += 1;
+            return x > 0;
+        }).FirstOrDefault() ?? -1;
+        return item * 100 + visits;
+    }
+}
+"#;
+    let Some(result) = support::run(
+        &[("DefaultCallbackOrder.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> {
+            var q=new t.DefaultCallbackOrderScript.DefaultCallbackOrder();
+            if(q.First(new int[]{1,0})!=1||q.First(new int[]{})!=-42)return "first short circuit";
+            if(q.Visits(new int[]{-1,2,3})!=202||q.Visits(new int[]{-1,0})!=-98)return "visits";
+            try{q.Last(new int[]{1,0});return "last fault lost";}catch(ArithmeticException expected){}
+            try{q.Single(new int[]{1,0});return "single fault lost";}catch(ArithmeticException expected){}
+            try{q.Single(new int[]{1,2,0});return "single many lost";}catch(IllegalStateException expected){
+                if(!"the sequence has more than one item".equals(expected.getMessage()))return "single many message";
+            }
+            return "PASS";
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
