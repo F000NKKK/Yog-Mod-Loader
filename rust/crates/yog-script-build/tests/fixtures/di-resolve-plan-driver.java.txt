@@ -1,0 +1,60 @@
+((java.util.function.Supplier<String>) () -> {
+    var service=dev.yog.script.Type.Of(t.AsyncDependencyInjectionScript.AsyncService.class);
+    var consumer=dev.yog.script.Type.Of(t.AsyncDependencyInjectionScript.AsyncConsumer.class);
+    var attempts=new java.util.concurrent.atomic.AtomicInteger();
+    var disposals=new java.util.concurrent.atomic.AtomicInteger();
+    var builder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+    builder.<t.AsyncDependencyInjectionScript.AsyncService>Register(service,dev.yog.script.dependencyinjection.Lifetime.Scoped,()->{
+        if(attempts.incrementAndGet()==1)throw new dev.yog.script.YsPanic("sync factory failed","");
+        return new dev.yog.script.Shared<>(new t.AsyncDependencyInjectionScript.AsyncService());
+    });
+    builder.OnDisposeAsync(service,value->{disposals.incrementAndGet();return dev.yog.script.threading.tasks.Task.CompletedTask();});
+    var firstRoot=builder.Build();
+    var scope=firstRoot.CreateScope();
+    // Public ResolveAsync must capture a synchronous activation failure,
+    // release the lifetime lease, and permit retry without poisoning its cell.
+    var fault=scope.ResolveAsync(service);
+    if(!fault.IsFaulted()||!String.valueOf(fault.failureOf()).contains("sync factory failed"))return "wrong fault";
+    try{fault.Result();return "fault lost";}catch(dev.yog.script.YsPanic expected){}
+    var ready=scope.<t.AsyncDependencyInjectionScript.AsyncService>ResolveAsync(service);
+    if(!ready.IsCompletedSuccessfully()||ready.Result()!=scope.<t.AsyncDependencyInjectionScript.AsyncService>Resolve(service)||attempts.get()!=2)return "ready or cached identity";
+    var missing=scope.ResolveAsync(consumer);
+    if(!missing.IsFaulted()||!String.valueOf(missing.failureOf()).contains("missing service"))return "missing did not fault";
+    // Changing the builder after the first validated graph was compiled
+    // must not change its plan or add registrations to that container.
+    builder.<t.AsyncDependencyInjectionScript.AsyncConsumer, dev.yog.script.Shared<t.AsyncDependencyInjectionScript.AsyncService>>Register(
+        consumer,dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[]{service}),
+        dev.yog.script.dependencyinjection.Lifetime.Scoped,
+        dev.yog.script.dependencyinjection.Dependencies.<t.AsyncDependencyInjectionScript.AsyncService>Of(service),
+        value->new dev.yog.script.Shared<>(new t.AsyncDependencyInjectionScript.AsyncConsumer(value)));
+    var secondRoot=builder.Build();
+    var second=secondRoot.CreateScope();
+    var next=second.<t.AsyncDependencyInjectionScript.AsyncConsumer>ResolveAsync(consumer);
+    if(!next.IsCompletedSuccessfully()||next.Result().Value().Service()!=second.<t.AsyncDependencyInjectionScript.AsyncService>Resolve(service)||next.Result().Value().Service()==ready.Result())return "second plan identity";
+    if(!scope.ResolveAsync(consumer).IsFaulted())return "first plan changed";
+    scope.Dispose();firstRoot.Dispose();
+    second.Dispose();secondRoot.Dispose();
+    if(disposals.get()!=2||attempts.get()!=3)return "disposal or attempts";
+    if(!scope.ResolveAsync(service).IsFaulted())return "disposed accepted";
+    var activationCalls=new java.util.concurrent.atomic.AtomicInteger();
+    var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<dev.yog.script.Shared<t.AsyncDependencyInjectionScript.AsyncService>>();
+    var asyncBuilder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+    asyncBuilder.<t.AsyncDependencyInjectionScript.AsyncService>RegisterAsync(service,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->{
+        if(activationCalls.incrementAndGet()==1)return gate.Task();
+        return dev.yog.script.threading.tasks.Task.FromResult(new dev.yog.script.Shared<>(new t.AsyncDependencyInjectionScript.AsyncService()));
+    });
+    var asyncRoot=asyncBuilder.Build();var firstScope=asyncRoot.CreateScope();var secondScope=asyncRoot.CreateScope();
+    var one=firstScope.<t.AsyncDependencyInjectionScript.AsyncService>ResolveAsync(service);
+    var two=secondScope.<t.AsyncDependencyInjectionScript.AsyncService>ResolveAsync(service);
+    if(one.IsCompleted()||two.IsCompleted()||activationCalls.get()!=1)return "activation did not share pending";
+    gate.SetCanceled();
+    for(var task:java.util.List.of(one,two)){
+        try{task.Result();return "cancellation lost";}catch(java.util.concurrent.CancellationException expected){}
+        if(!task.IsCanceled()||task.IsFaulted())return "wrong cancellation status";
+    }
+    var recovered=firstScope.<t.AsyncDependencyInjectionScript.AsyncService>ResolveAsync(service);
+    var cached=secondScope.<t.AsyncDependencyInjectionScript.AsyncService>ResolveAsync(service);
+    if(!recovered.IsCompletedSuccessfully()||!cached.IsCompletedSuccessfully()||recovered.Result()!=cached.Result()||activationCalls.get()!=2)return "cancelled slot not recovered";
+    firstScope.Dispose();secondScope.Dispose();asyncRoot.Dispose();
+    return "PASS";
+}).get()

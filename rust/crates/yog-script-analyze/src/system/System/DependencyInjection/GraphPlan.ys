@@ -3,7 +3,7 @@ namespace System.DependencyInjection;
 using System.Collections.Generic;
 
 /// Validated dependency order and propagated activation requirements.
-internal readonly sealed class GraphPlan(Dictionary<Type, bool> asyncRequirements, Type[] order) {
-    internal Dictionary<Type, bool> AsyncRequirements => asyncRequirements;
+internal readonly sealed class GraphPlan(Dictionary<Type, RegistrationPlan> registrations, Type[] order) {
+    internal Dictionary<Type, RegistrationPlan> Registrations => registrations;
     internal Type[] Order => order;
 }

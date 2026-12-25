@@ -7,17 +7,16 @@ using System.Threading.Tasks;
 /// A validated registration graph with singleton ownership.
 public readonly sealed class Container : IDisposable, IAsyncDisposable {
     private readonly ScopeLifetime _lifetime = new ScopeLifetime();
-    private readonly Lock<Dictionary<Type, Registration>> _registrations;
-    private readonly Lock<Dictionary<Type, bool>> _asyncRequired;
+    private readonly Lock<Dictionary<Type, RegistrationPlan>> _registrations;
     private readonly Lock<Dictionary<Type, ActivationSlot>?> _singletons;
     private readonly Registration[] _singletonDisposalOrder;
     private readonly Registration[] _scopedDisposalOrder;
     private readonly Type[] _scopedServices;
     private readonly bool[] _scopedAsync;
 
-    internal Container(Dictionary<Type, Registration> registrations) {
+    internal Container(in Dictionary<Type, Registration> registrations) {
         let plan = GraphValidation.Validate(registrations);
-        let asyncRequirements = plan.AsyncRequirements;
+        let compiled = plan.Registrations;
         let order = plan.Order;
         let mut singletonDisposalOrder = new List<Registration>();
         let mut scopedDisposalOrder = new List<Registration>();
@@ -37,34 +36,27 @@ public readonly sealed class Container : IDisposable, IAsyncDisposable {
         let mut scopedAsync = new List<bool>();
         foreach (let entry in registrations) {
             if (entry.Value.Lifetime == Lifetime.Singleton) {
-                singletons.Add(entry.Key, new ActivationSlot(asyncRequirements[entry.Key]));
+                singletons.Add(entry.Key, new ActivationSlot(compiled[entry.Key].RequiresAsync));
             } else if (entry.Value.Lifetime == Lifetime.Scoped) {
                 scopedServices.Add(entry.Key);
-                scopedAsync.Add(asyncRequirements[entry.Key]);
+                scopedAsync.Add(compiled[entry.Key].RequiresAsync);
             }
         }
         _scopedServices = scopedServices.ToArray();
         _scopedAsync = scopedAsync.ToArray();
         _singletons = new Lock<Dictionary<Type, ActivationSlot>?>(move singletons);
-        _asyncRequired = new Lock<Dictionary<Type, bool>>(move asyncRequirements);
-        _registrations = new Lock<Dictionary<Type, Registration>>(move registrations);
+        _registrations = new Lock<Dictionary<Type, RegistrationPlan>>(move compiled);
     }
 
     public readonly Scope CreateScope() => new Scope(this);
 
     internal readonly ScopeLifetime CreateScopeLifetime() => _lifetime.Child();
 
-    internal readonly Registration Registration(Type key) {
+    internal readonly RegistrationPlan Plan(Type key) {
         lock (_registrations, ref let entries) {
             let entry = entries.TryGetValue(key);
             if (entry == null) { panic!("missing service " + (key.FullName ?? key.Name)); }
             return entry;
-        }
-    }
-
-    internal readonly bool RequiresAsync(Type key) {
-        lock (_asyncRequired, ref let entries) {
-            return entries[key];
         }
     }
 

@@ -1675,3 +1675,59 @@ These are workload-specific local JVM results, not native timing or
 overall game performance; no particular instruction set is promised.
 Reproduce with `cargo test --locked -p yog-script-build --test
 jvm_linq_pipeline local_jvm_contains_cost -- --ignored --nocapture`.
+
+### One compiled activation lookup and eager DI completion
+
+The authored JVM DI graph validator now constructs an immutable
+`RegistrationPlan` for each service, holding the descriptor together
+with its transitive async requirement. The container uses one guarded
+lookup on resolution instead of separate registration and Boolean
+dictionaries. A builder can validate its borrowed descriptor map and
+publish the detached compiled plan, avoiding a redundant copy of the
+whole registration map at each build. Subsequent changes to a builder
+do not modify either a previously built graph or its activation caches.
+Singleton/scoped slot ownership, admission gates, missing-service
+diagnostics and reverse disposal order remain unchanged.
+
+`ResolveAsync` still returns a Task for every request. A proven
+synchronous registration returns a completed Task without constructing
+an async state machine. For an asynchronous registration, an already
+successful activation is read directly from its terminal task; a
+pending, faulted or cancelled activation still follows the generated
+uncaptured await. All paths remain inside the existing lifetime gate,
+so synchronous factory failures become faulted public Tasks, pending
+activation ownership is preserved, and closed scopes reject requests.
+The focused JVM regression covers retry after synchronous factory
+failure, missing/disposed services, independent builds after builder
+mutation, shared pending singleton cancellation, successful retry and
+disposal. 19 actual JVM DI tests plus exact library generation, 39 native
+DI regression tests (7 ignored) and strict Clippy/fmt pass.
+
+Local public-API benchmark using the full previous and current
+java-api jars, AMD EPYC 9V45, JDK 21, `-Xbatch`, CPU 3/4 ABBA, 128
+registrations (one resolved, 127 distinct unused keyed registrations),
+8 warmups and seven batches of 65 536 hot calls. Completed results or
+tasks escape to a fixed ring. Median per call below; true-async
+factories return successful Tasks (pending work is not timed).
+
+| Operation | Old ns CPU3/4 | New ns CPU3/4 | Old→new bytes/call |
+|---|---:|---:|---:|
+| Singleton Resolve | 70.25 / 68.88 | 58.24 / 59.18 | 96→72 |
+| Singleton ResolveAsync, sync factory | 133.40 / 128.50 | 86.55 / 90.64 | 240→152 |
+| Singleton ResolveAsync, async factory | 144.26 / 141.02 | 84.61 / 84.04 | 296→152 |
+| Scoped Resolve | 57.88 / 57.71 | 47.46 / 47.12 | 72→48 |
+| Scoped ResolveAsync, sync factory | 122.78 / 116.74 | 81.45 / 74.01 | 192→128 |
+| Scoped ResolveAsync, async factory | 134.04 / 130.21 | 75.51 / 74.72 | 272→152 |
+| Transient Resolve | 67.11 / 59.50 | 48.28 / 50.10 | 96→72 |
+| Transient ResolveAsync, sync factory | 127.69 / 121.69 | 82.13 / 73.81 | 240→152 |
+| Transient ResolveAsync, async factory | 205.41 / 197.63 | 154.01 / 145.55 | 440→288 |
+
+Cold build/first scoped resolve/dispose on the same prebuilt builder
+(5 warmups, seven batches of 1024): CPU 3/4 old 21.407/21.160 µs
+versus new 19.491/20.715 µs, allocation 60 960→52 888 bytes per build.
+This is isolated DI infrastructure, not arbitrary asynchronous service
+work or game performance; native DI implementation is unchanged.
+Reproduce by copying `di-resolve-plan-bench.java.txt` to
+`DiResolvePlanBench.java`, compiling against the relevant API jar and
+running the same class separately against each jar with
+`java -Xbatch -Xms256m -Xmx512m -cp <classes>:<api.jar> DiResolvePlanBench`.

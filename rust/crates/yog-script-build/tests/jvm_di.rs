@@ -400,3 +400,17 @@ fn lifetime_disposal_plans_ignore_unactivated_slots_and_other_lifetimes() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn compiled_activation_plan_keeps_sync_fast_path_faults_and_container_isolation() {
+    let Some(result) = support::run(
+        &[(
+            "AsyncDependencyInjection.ys",
+            include_str!("fixtures/AsyncDependencyInjection.ys"),
+        )],
+        include_str!("fixtures/di-resolve-plan-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

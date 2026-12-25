@@ -1,0 +1,8 @@
+namespace System.DependencyInjection;
+
+/// A descriptor and its transitive activation requirement, proved together
+/// during graph validation and immutable for the container's lifetime.
+internal readonly sealed class RegistrationPlan(Registration registration, bool requiresAsync) {
+    internal Registration Registration => registration;
+    internal bool RequiresAsync => requiresAsync;
+}

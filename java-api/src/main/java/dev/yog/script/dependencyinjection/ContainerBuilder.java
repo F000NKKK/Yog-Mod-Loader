@@ -200,10 +200,6 @@ public final class ContainerBuilder {
         }
     }
     public dev.yog.script.dependencyinjection.Container Build() {
-        var registrations = dev.yog.script.Type.made(new dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) });
-        for (var entry : _registrations) {
-            registrations.Add(entry.Key(), entry.Value());
-        }
-        return new dev.yog.script.dependencyinjection.Container(registrations);
+        return new dev.yog.script.dependencyinjection.Container(_registrations);
     }
 }

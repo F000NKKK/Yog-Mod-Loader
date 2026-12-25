@@ -99,11 +99,7 @@ public sealed class ContainerBuilder {
         }
     }
 
-    public Container Build() {
-        let mut registrations = new Dictionary<Type, Registration>();
-        foreach (let entry in _registrations) {
-            registrations.Add(entry.Key, entry.Value);
-        }
-        return new Container(move registrations);
-    }
+    /// Validation compiles a detached immutable plan. The builder's
+    /// original descriptors remain available for independent builds.
+    public Container Build() => new Container(in _registrations);
 }

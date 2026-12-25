@@ -19,7 +19,7 @@ internal static class GraphValidation {
             Visit(entries, pair.Key, ref active, ref done, ref order);
         }
         CaptiveDependencies(entries, order);
-        return new GraphPlan(AsyncRequirements(entries, order), order.ToArray());
+        return new GraphPlan(CompileRegistrations(entries, order), order.ToArray());
     }
 
     private static void Visit(in Dictionary<Type, Registration> entries, Type service, ref HashSet<Type> active, ref HashSet<Type> done, ref List<Type> order) {
@@ -33,17 +33,17 @@ internal static class GraphValidation {
         order.Add(service);
     }
 
-    private static Dictionary<Type, bool> AsyncRequirements(in Dictionary<Type, Registration> entries, in List<Type> order) {
-        let mut asyncRequirements = new Dictionary<Type, bool>();
+    private static Dictionary<Type, RegistrationPlan> CompileRegistrations(in Dictionary<Type, Registration> entries, in List<Type> order) {
+        let mut registrations = new Dictionary<Type, RegistrationPlan>();
         foreach (let service in order) {
             let entry = entries[service];
             let mut asynchronous = entry.IsAsync;
             foreach (let dependency in entry.Dependencies) {
-                asynchronous = asynchronous || asyncRequirements[dependency];
+                asynchronous = asynchronous || registrations[dependency].RequiresAsync;
             }
-            asyncRequirements.Add(service, asynchronous);
+            registrations.Add(service, new RegistrationPlan(entry, asynchronous));
         }
-        return asyncRequirements;
+        return registrations;
     }
 
     private static void CaptiveDependencies(in Dictionary<Type, Registration> entries, in List<Type> order) {

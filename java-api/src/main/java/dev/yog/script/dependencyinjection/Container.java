@@ -8,8 +8,7 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
         d.Interface(dev.yog.script.Type.Of(dev.yog.script.IDisposable.class));
         d.Interface(dev.yog.script.Type.Of(dev.yog.script.IAsyncDisposable.class));
         d.Field("_lifetime", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ScopeLifetime.class), o -> ((dev.yog.script.dependencyinjection.Container) o)._lifetime, null);
-        d.Field("_registrations", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Lock.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) }) }), o -> ((dev.yog.script.dependencyinjection.Container) o)._registrations, null);
-        d.Field("_asyncRequired", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Lock.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) }) }), o -> ((dev.yog.script.dependencyinjection.Container) o)._asyncRequired, null);
+        d.Field("_registrations", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Lock.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.RegistrationPlan.class) }) }), o -> ((dev.yog.script.dependencyinjection.Container) o)._registrations, null);
         d.Field("_singletons", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Lock.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) }) }), o -> ((dev.yog.script.dependencyinjection.Container) o)._singletons, null);
         d.Field("_singletonDisposalOrder", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class).MakeArrayType(1), o -> ((dev.yog.script.dependencyinjection.Container) o)._singletonDisposalOrder, null);
         d.Field("_scopedDisposalOrder", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class).MakeArrayType(1), o -> ((dev.yog.script.dependencyinjection.Container) o)._scopedDisposalOrder, null);
@@ -18,8 +17,7 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
         d.Constructor(0, a -> new dev.yog.script.dependencyinjection.Container((dev.yog.script.collections.generic.Dictionary) a[0])).Takes("registrations", dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) }), false);
         d.Method("CreateScope", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).CreateScope()).Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Scope.class));
         d.Method("CreateScopeLifetime", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).CreateScopeLifetime()).Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ScopeLifetime.class));
-        d.Method("Registration", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).Registration((dev.yog.script.Type) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class)).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false);
-        d.Method("RequiresAsync", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).RequiresAsync((dev.yog.script.Type) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class)).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false);
+        d.Method("Plan", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).Plan((dev.yog.script.Type) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.RegistrationPlan.class)).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false);
         d.Method("SingletonSlot", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).SingletonSlot((dev.yog.script.Type) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class)).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false);
         d.Method("CreateScopedSlots", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).CreateScopedSlots()).Returns(dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) }));
         d.Method("DisposalCallbacks", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.Container) o).DisposalCallbacks((dev.yog.script.collections.generic.Dictionary) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.collections.generic.List.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Func1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }) })).Takes("slots", dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) }), false);
@@ -29,8 +27,7 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
         d.Method("Dispose", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.dependencyinjection.Container) o).Dispose(); return null; }).Returns(dev.yog.script.Type.Of(Void.class));
     }
     public dev.yog.script.dependencyinjection.ScopeLifetime _lifetime;
-    public dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration>> _registrations;
-    public dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, Boolean>> _asyncRequired;
+    public dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.RegistrationPlan>> _registrations;
     public dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot>> _singletons;
     public dev.yog.script.dependencyinjection.Registration[] _singletonDisposalOrder;
     public dev.yog.script.dependencyinjection.Registration[] _scopedDisposalOrder;
@@ -40,7 +37,7 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
         super();
         this._lifetime = new dev.yog.script.dependencyinjection.ScopeLifetime();
         final var plan = dev.yog.script.dependencyinjection.GraphValidation.Validate(registrations);
-        final var asyncRequirements = plan.AsyncRequirements();
+        final var compiled = plan.Registrations();
         final var order = plan.Order();
         var singletonDisposalOrder = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.dependencyinjection.Registration>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) });
         var scopedDisposalOrder = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.dependencyinjection.Registration>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) });
@@ -68,20 +65,19 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
         var scopedAsync = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<Boolean>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         for (var entry : registrations) {
             if (java.util.Objects.equals(entry.Value().Lifetime(), dev.yog.script.dependencyinjection.Lifetime.Singleton)) {
-                singletons.Add(entry.Key(), new dev.yog.script.dependencyinjection.ActivationSlot(asyncRequirements.get_Item(entry.Key())));
+                singletons.Add(entry.Key(), new dev.yog.script.dependencyinjection.ActivationSlot(compiled.get_Item(entry.Key()).RequiresAsync()));
             }
             else {
                 if (java.util.Objects.equals(entry.Value().Lifetime(), dev.yog.script.dependencyinjection.Lifetime.Scoped)) {
                     scopedServices.Add(entry.Key());
-                    scopedAsync.Add(asyncRequirements.get_Item(entry.Key()));
+                    scopedAsync.Add(compiled.get_Item(entry.Key()).RequiresAsync());
                 }
             }
         }
         _scopedServices = dev.yog.script.host.Array.Of(scopedServices.ToArray(), dev.yog.script.Type[].class);
         _scopedAsync = dev.yog.script.host.Array.Of(scopedAsync.ToArray(), boolean[].class);
         _singletons = dev.yog.script.Type.made(new dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot>>(singletons), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) }) });
-        _asyncRequired = dev.yog.script.Type.made(new dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, Boolean>>(asyncRequirements), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) }) });
-        _registrations = dev.yog.script.Type.made(new dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration>>(registrations), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) }) });
+        _registrations = dev.yog.script.Type.made(new dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.RegistrationPlan>>(compiled), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.RegistrationPlan.class) }) });
     }
     public dev.yog.script.dependencyinjection.Scope CreateScope() {
         return new dev.yog.script.dependencyinjection.Scope(this);
@@ -89,13 +85,13 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
     public dev.yog.script.dependencyinjection.ScopeLifetime CreateScopeLifetime() {
         return _lifetime.Child();
     }
-    public dev.yog.script.dependencyinjection.Registration Registration(dev.yog.script.Type key) {
+    public dev.yog.script.dependencyinjection.RegistrationPlan Plan(dev.yog.script.Type key) {
         var $t1 = _registrations.Enter();
-        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration> entries = $t1.Value();
+        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.RegistrationPlan> entries = $t1.Value();
         try {
             final var entry = entries.TryGetValue(key);
             if (java.util.Objects.equals(entry, null)) {
-                dev.yog.script.Ys.panic(String.valueOf(("missing service " + (((Object) (key.FullName()) instanceof String $t2) ? $t2 : key.Name()))), "Container.ys:60");
+                dev.yog.script.Ys.panic(String.valueOf(("missing service " + (((Object) (key.FullName()) instanceof String $t2) ? $t2 : key.Name()))), "Container.ys:58");
             }
             return entry;
         }
@@ -104,29 +100,18 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
             $t1.Dispose();
         }
     }
-    public boolean RequiresAsync(dev.yog.script.Type key) {
-        var $t3 = _asyncRequired.Enter();
-        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, Boolean> entries = $t3.Value();
-        try {
-            return entries.get_Item(key);
-        }
-        finally {
-            $t3.set_Value(entries);
-            $t3.Dispose();
-        }
-    }
     public dev.yog.script.dependencyinjection.ActivationSlot SingletonSlot(dev.yog.script.Type key) {
-        var $t4 = _singletons.Enter();
-        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot> slots = $t4.Value();
+        var $t3 = _singletons.Enter();
+        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot> slots = $t3.Value();
         try {
             if (java.util.Objects.equals(slots, null)) {
-                dev.yog.script.Ys.panic(String.valueOf("container is disposed"), "Container.ys:73");
+                dev.yog.script.Ys.panic(String.valueOf("container is disposed"), "Container.ys:65");
             }
             return slots.get_Item(key);
         }
         finally {
-            $t4.set_Value(slots);
-            $t4.Dispose();
+            $t3.set_Value(slots);
+            $t3.Dispose();
         }
     }
     public dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot> CreateScopedSlots() {
@@ -160,8 +145,8 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
     }
     private dev.yog.script.collections.generic.List<dev.yog.script.Func1<dev.yog.script.threading.tasks.Task>> SingletonDisposalCallbacks() {
         var callbacks = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.Func1<dev.yog.script.threading.tasks.Task>>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Func1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }) });
-        var $t5 = _singletons.Enter();
-        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot> slots = $t5.Value();
+        var $t4 = _singletons.Enter();
+        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot> slots = $t4.Value();
         try {
             if (!java.util.Objects.equals(slots, null)) {
                 callbacks = CollectDisposalCallbacks(slots, _singletonDisposalOrder);
@@ -169,8 +154,8 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
             slots = null;
         }
         finally {
-            $t5.set_Value(slots);
-            $t5.Dispose();
+            $t4.set_Value(slots);
+            $t4.Dispose();
         }
         return callbacks;
     }

@@ -23,9 +23,10 @@ public readonly sealed class Scope : IDisposable, IAsyncDisposable {
     internal readonly Shared<T> ResolveAt<T>(Type key) => _lifetime.Run<Shared<T>>(() => ActivateSync<T>(key));
 
     private readonly Shared<T> ActivateSync<T>(Type key) {
-        let entry = _root.Registration(key);
+        let plan = _root.Plan(key);
+        let entry = plan.Registration;
         let slot = Slot(key, entry.Lifetime);
-        if (_root.RequiresAsync(key)) { panic!("async activation required for " + (key.FullName ?? key.Name)); }
+        if (plan.RequiresAsync) { panic!("async activation required for " + (key.FullName ?? key.Name)); }
         return ResolveSync<T>(entry, slot);
     }
 
@@ -36,16 +37,31 @@ public readonly sealed class Scope : IDisposable, IAsyncDisposable {
     internal readonly Task<Shared<T>> ResolveAsyncAt<T>(Type key) =>
         _lifetime.RunAsync<Shared<T>>(() => ActivateAsync<T>(key));
 
-    private readonly async Task<Shared<T>> ActivateAsync<T>(Type key) {
-        let entry = _root.Registration(key);
+    private readonly Task<Shared<T>> ActivateAsync<T>(Type key) {
+        let plan = _root.Plan(key);
+        let entry = plan.Registration;
         let slot = Slot(key, entry.Lifetime);
-        if (!_root.RequiresAsync(key)) { return ResolveSync<T>(entry, slot); }
-        if (entry.Lifetime == Lifetime.Transient) {
-            return (Shared<T>)await entry.CreateAsync(this).ConfigureAwait(false);
-        }
-        if (slot == null) { panic!("missing async activation slot " + (key.FullName ?? key.Name)); }
-        return (Shared<T>)await slot.GetAsync(() => entry.CreateAsync(this)).ConfigureAwait(false);
+        if (!plan.RequiresAsync) { return Task.FromResult(ResolveSync<T>(entry, slot)); }
+        return ActivateRequiredAsync<T>(entry, slot);
     }
+
+    private readonly Task<Shared<T>> ActivateRequiredAsync<T>(Registration entry, ActivationSlot? slot) {
+        if (entry.Lifetime == Lifetime.Transient) {
+            return ObserveActivation<T>(entry.CreateAsync(this));
+        }
+        if (slot == null) { panic!("missing async activation slot " + (entry.Service.FullName ?? entry.Service.Name)); }
+        return ObserveActivation<T>(slot.GetAsync(() => entry.CreateAsync(this)));
+    }
+
+    /// An already successful activation requires no suspended machine.
+    /// A pending, failed or cancelled activation follows normal await.
+    private readonly Task<Shared<T>> ObserveActivation<T>(Task<object> activation) {
+        if (activation.IsCompletedSuccessfully) { return Task.FromResult((Shared<T>)activation.Result); }
+        return AwaitActivation<T>(activation);
+    }
+
+    private readonly async Task<Shared<T>> AwaitActivation<T>(Task<object> activation) =>
+        (Shared<T>)await activation.ConfigureAwait(false);
 
     private readonly Shared<T> ResolveSync<T>(Registration entry, ActivationSlot? slot) {
         if (entry.Lifetime == Lifetime.Transient) { return (Shared<T>)entry.Create(this); }

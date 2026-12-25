@@ -1,0 +1,99 @@
+import dev.yog.script.Shared;
+import dev.yog.script.Type;
+import dev.yog.script.collections.generic.KeyValuePair;
+import dev.yog.script.dependencyinjection.*;
+import java.lang.management.ManagementFactory;
+
+public final class DiResolvePlanBench {
+    private static final Type SERVICE = Type.Of(dev.yog.script.host.Int32.class);
+    private static final Shared<Integer> VALUE = new Shared<>(123);
+    private static volatile Object escaped;
+    private static final Object[] RING = new Object[1024];
+
+    private static ContainerBuilder builder(Lifetime lifetime, boolean asynchronous) {
+        var builder = new ContainerBuilder();
+        if (asynchronous) {
+            builder.<Integer>RegisterAsync(SERVICE, lifetime,
+                () -> dev.yog.script.threading.tasks.Task.FromResult(VALUE));
+        } else {
+            builder.<Integer>Register(SERVICE, lifetime,
+                lifetime == Lifetime.Transient ? () -> new Shared<>(123) : () -> VALUE);
+        }
+        // 127 unused registrations with distinct closed qualifier types.
+        Type[] kinds = {
+            Type.Of(dev.yog.script.host.Object.class), Type.Of(dev.yog.script.host.Int32.class),
+            Type.Of(dev.yog.script.host.Int64.class), Type.Of(dev.yog.script.host.Boolean.class),
+            Type.Of(dev.yog.script.host.Double.class), Type.Of(dev.yog.script.host.Single.class),
+            Type.Of(dev.yog.script.host.String.class), Type.Of(dev.yog.script.host.Byte.class),
+            Type.Of(dev.yog.script.host.UInt32.class), Type.Of(dev.yog.script.host.UInt64.class),
+            Type.Of(dev.yog.script.host.Int16.class), Type.Of(dev.yog.script.host.Char.class)
+        };
+        for (int i=0;i<127;i++) {
+            var qualifier=Type.Of(KeyValuePair.class).MakeGenericType(new Type[]{kinds[i/12],kinds[i%12]});
+            builder.<Integer,Object>RegisterKeyed(SERVICE,qualifier,Lifetime.Transient,()->VALUE);
+        }
+        return builder;
+    }
+
+    private static long run(Scope scope, int n, boolean async) {
+        long sum=0;
+        if (async) {
+            for(int i=0;i<n;i++) {
+                var task=scope.<Integer>ResolveAsync(SERVICE);
+                RING[i&1023]=task;
+                sum+=task.Result().Value();
+            }
+        } else {
+            for(int i=0;i<n;i++) {
+                var handle=scope.<Integer>Resolve(SERVICE);
+                RING[i&1023]=handle;
+                sum+=handle.Value();
+            }
+        }
+        escaped=RING;
+        return sum;
+    }
+
+    private static long cold(ContainerBuilder builder, int n) {
+        long sum=0;
+        for(int i=0;i<n;i++) {
+            var root=builder.Build();
+            var scope=root.CreateScope();
+            sum+=scope.<Integer>Resolve(SERVICE).Value();
+            scope.Dispose();root.Dispose();
+        }
+        return sum;
+    }
+
+    public static void main(String[] args) {
+        var mx=(com.sun.management.ThreadMXBean)ManagementFactory.getThreadMXBean();
+        mx.setThreadAllocatedMemoryEnabled(true);
+        final int coldCount=1024;
+        var coldBuilder=builder(Lifetime.Scoped,false);
+        for(int i=0;i<5;i++)if(cold(coldBuilder,coldCount)!=123L*coldCount)throw new AssertionError();
+        for(int i=0;i<7;i++){
+            long bytes=mx.getCurrentThreadAllocatedBytes(),start=System.nanoTime();
+            long sum=cold(coldBuilder,coldCount);
+            long elapsed=System.nanoTime()-start,allocated=mx.getCurrentThreadAllocatedBytes()-bytes;
+            if(sum!=123L*coldCount)throw new AssertionError();
+            System.out.printf("Cold,0,%.3f,%.3f%n",elapsed/(double)coldCount,allocated/(double)coldCount);
+        }
+        final int count=65536;
+        for(var lifetime: new Lifetime[]{Lifetime.Singleton,Lifetime.Scoped,Lifetime.Transient}) {
+            for(int mode=0;mode<3;mode++) {
+                boolean async=mode!=0, asynchronous=mode==2;
+                var root=builder(lifetime,asynchronous).Build();
+                var scope=root.CreateScope();
+                for(int i=0;i<8;i++)if(run(scope,count,async)!=123L*count)throw new AssertionError();
+                for(int i=0;i<7;i++){
+                    long bytes=mx.getCurrentThreadAllocatedBytes(),start=System.nanoTime();
+                    long sum=run(scope,count,async);
+                    long elapsed=System.nanoTime()-start,allocated=mx.getCurrentThreadAllocatedBytes()-bytes;
+                    if(sum!=123L*count)throw new AssertionError();
+                    System.out.printf("%s,%d,%.3f,%.3f%n",lifetime,mode,elapsed/(double)count,allocated/(double)count);
+                }
+                scope.Dispose();root.Dispose();
+            }
+        }
+    }
+}

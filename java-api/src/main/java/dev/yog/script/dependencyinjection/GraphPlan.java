@@ -5,19 +5,19 @@ public final class GraphPlan {
     public static final dev.yog.script.Type $TYPE = dev.yog.script.Type.Declare(dev.yog.script.dependencyinjection.GraphPlan.class, "System.DependencyInjection.GraphPlan", dev.yog.script.Type.CLASS | dev.yog.script.Type.SEALED, new String[] {  }, dev.yog.script.dependencyinjection.GraphPlan::$describe);
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void $describe(dev.yog.script.reflection.TypeDescription d) {
-        d.Property("AsyncRequirements", 0, dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) }), o -> ((dev.yog.script.dependencyinjection.GraphPlan) o).AsyncRequirements(), null);
+        d.Property("Registrations", 0, dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.RegistrationPlan.class) }), o -> ((dev.yog.script.dependencyinjection.GraphPlan) o).Registrations(), null);
         d.Property("Order", 0, dev.yog.script.Type.Of(dev.yog.script.Type.class).MakeArrayType(1), o -> ((dev.yog.script.dependencyinjection.GraphPlan) o).Order(), null);
-        d.Constructor(0, a -> new dev.yog.script.dependencyinjection.GraphPlan((dev.yog.script.collections.generic.Dictionary) a[0], (dev.yog.script.Type[]) a[1])).Takes("asyncRequirements", dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) }), false).Takes("order", dev.yog.script.Type.Of(dev.yog.script.Type.class).MakeArrayType(1), false);
+        d.Constructor(0, a -> new dev.yog.script.dependencyinjection.GraphPlan((dev.yog.script.collections.generic.Dictionary) a[0], (dev.yog.script.Type[]) a[1])).Takes("registrations", dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.RegistrationPlan.class) }), false).Takes("order", dev.yog.script.Type.Of(dev.yog.script.Type.class).MakeArrayType(1), false);
     }
-    private final dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, Boolean> asyncRequirements;
+    private final dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.RegistrationPlan> registrations;
     private final dev.yog.script.Type[] order;
-    public GraphPlan(dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, Boolean> asyncRequirements, dev.yog.script.Type[] order) {
+    public GraphPlan(dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.RegistrationPlan> registrations, dev.yog.script.Type[] order) {
         super();
-        this.asyncRequirements = asyncRequirements;
+        this.registrations = registrations;
         this.order = order;
     }
-    public dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, Boolean> AsyncRequirements() {
-        return asyncRequirements;
+    public dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.RegistrationPlan> Registrations() {
+        return registrations;
     }
     public dev.yog.script.Type[] Order() {
         return order;
