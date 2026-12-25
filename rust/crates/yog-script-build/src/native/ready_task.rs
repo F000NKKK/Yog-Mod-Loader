@@ -80,6 +80,8 @@ pub(super) fn render(
         cancellation_tokens: BTreeSet::new(),
         cancellation_sources: BTreeSet::new(),
         completion_sources: BTreeSet::new(),
+        completion_errors: BTreeSet::new(),
+        message_inputs: BTreeSet::new(),
         delay_inputs: BTreeMap::new(),
         channel_bindings: BTreeMap::new(),
         suspends: Cell::new(false),
@@ -230,6 +232,8 @@ struct ReadyBody<'a> {
     cancellation_tokens: BTreeSet<String>,
     cancellation_sources: BTreeSet<String>,
     completion_sources: BTreeSet<String>,
+    completion_errors: BTreeSet<String>,
+    message_inputs: BTreeSet<String>,
     delay_inputs: BTreeMap<String, delay::DelayInput>,
     channel_bindings: BTreeMap<String, channel::Binding>,
     suspends: Cell<bool>,
@@ -330,6 +334,13 @@ impl ReadyBody<'_> {
                     self.delay_inputs.insert(p.name.text.clone(), input);
                     return Ok(format!("{}: {}", emit::ident("v", &p.name.text)?, input.rust_type()));
                 }
+                if matches!(&p.ty.kind, TypeKind::Path { path, args } if path.len() == 1 && path[0].text == "string" && args.is_empty()) {
+                    if !self.runtime_linked || !self.types.library_error() {
+                        return Err("native fault messages require runtime-linked generation and bundled Error".into());
+                    }
+                    self.message_inputs.insert(p.name.text.clone());
+                    return Ok(format!("{}: ::std::string::String", emit::ident("v", &p.name.text)?));
+                }
                 let ty = emit::decl_type(&p.ty)?;
                 if !is_scalar(&ty) {
                     return Err("native ready tasks only take ordinary scalar parameters".into());
@@ -393,6 +404,8 @@ impl ReadyBody<'_> {
             || self.cancellation_tokens.contains(&name.text)
             || self.cancellation_sources.contains(&name.text)
             || self.completion_sources.contains(&name.text)
+            || self.completion_errors.contains(&name.text)
+            || self.message_inputs.contains(&name.text)
             || self.delay_inputs.contains_key(&name.text)
             || self.channel_bindings.contains_key(&name.text)
         {
@@ -400,6 +413,9 @@ impl ReadyBody<'_> {
         }
         let rendered = if let Some(rendered) = self.completion_source_local(value)? {
             self.completion_sources.insert(name.text.clone());
+            rendered
+        } else if let Some(rendered) = self.completion_error_local(value)? {
+            self.completion_errors.insert(name.text.clone());
             rendered
         } else if let Some(rendered) = self.completion_task(value)? {
             self.materialized_tasks.insert(name.text.clone());
@@ -521,16 +537,6 @@ impl ReadyBody<'_> {
             self.suspends.set(true);
             return Ok(format!("(*{task}.observe().await?)"));
         }
-        if let ExprKind::Ident(name) = &task.kind
-            && self.pending_inputs.contains(name)
-            && self.types.is_local(task)
-        {
-            if !matches!(self.checked(task)?, Type::Own(owner, args) if owner == TASK && args.len() == 1 && task_scalar(&args[0]).is_ok())
-            {
-                return Err("native pending await requires an exact checked Task<T> input".into());
-            }
-            return Ok(format!("(*{}.observe().await?)", emit::ident("v", name)?));
-        }
         let rendered = match &task.kind {
             ExprKind::Ident(name) if self.tasks.contains(name) && self.types.is_local(task) => {
                 emit::ident("v", name)?
@@ -552,7 +558,9 @@ impl ReadyBody<'_> {
         let ExprKind::Ident(name) = &value.kind else {
             return Ok(None);
         };
-        if !self.materialized_tasks.contains(name) || !self.types.is_local(value) {
+        if !(self.materialized_tasks.contains(name) || self.pending_inputs.contains(name))
+            || !self.types.is_local(value)
+        {
             return Ok(None);
         }
         let Type::Own(owner, args) = self.checked(value)? else {

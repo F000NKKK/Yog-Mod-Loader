@@ -11,10 +11,13 @@
 
 Конструкторы локальных `TaskCompletionSource` и скалярных
 `TaskCompletionSource<T>` используют общую реализацию `ScriptCompletionSource<T>`.
-Поддержаны Task, SetResult/TrySetResult, SetCanceled/TrySetCanceled, повторный
+Поддержаны Task, SetResult/TrySetResult, SetCanceled/TrySetCanceled,
+SetException/TrySetException с библиотечным Error (строковый литерал или
+владеющий параметр string), повторный
 await и состояние. Удаление исходного объекта не завершает опубликованную
-ожидающую задачу. Повторный отвергнутый TrySetResult не выделяет память для
-значения; произвольные алиасы и SetException с Error пока не поддержаны.
+ожидающую задачу. Отвергнутые TrySetResult и TrySetException не выделяют
+память для результата. Произвольные выходящие алиасы, идентичность Error
+и общие строковые вычисления пока не поддержаны.
 
 `Scheduler` запускает скомпилированные futures на многопоточном Tokio.
 `CancellationSource` и `CancellationToken` передают общий сигнал отмены;

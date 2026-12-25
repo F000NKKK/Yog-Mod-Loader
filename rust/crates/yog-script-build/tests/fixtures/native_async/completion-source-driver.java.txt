@@ -13,6 +13,34 @@
             if(Double.doubleToRawLongBits(t.CompletionSourceWorkScript.CompletionSourceWork.Double(Double.longBitsToDouble(bits)).Result())!=bits)return "f64 bits";
         for(boolean value:new boolean[]{true,false})
             if(t.CompletionSourceWorkScript.CompletionSourceWork.Boolean(value).Result()!=value)return "bool";
+        if(!t.CompletionSourceWorkScript.CompletionSourceWork.FaultStatus(7L).Result())return "fault status";
+        var failed=t.CompletionSourceWorkScript.CompletionSourceWork.FaultAwait();
+        if(!failed.IsFaulted() || !failed.failureOf().getMessage().equals("ошибка: \"quoted\" ()"))return "fault message";
+        var empty=t.CompletionSourceWorkScript.CompletionSourceWork.FaultVoid();
+        if(!empty.IsFaulted() || !empty.failureOf().getMessage().equals(" ()"))return "empty fault";
+        var duplicateFault=t.CompletionSourceWorkScript.CompletionSourceWork.FaultDuplicate();
+        if(!duplicateFault.IsFaulted() || !duplicateFault.failureOf().getMessage().contains("the task is settled already"))return "fault duplicate";
+        var faultGate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var pendingFault=t.CompletionSourceWorkScript.CompletionSourceWork.FaultAcrossGate(faultGate.Task());
+        if(pendingFault.IsCompleted())return "fault gate eager";
+        faultGate.SetResult(5);
+        for(int i=0;i<2;i++) {
+            try{pendingFault.Result();return "lost fault";}catch(RuntimeException expected){
+                if(!expected.getMessage().equals("after gate ()"))return "pending fault message";
+            }
+        }
+        if(!pendingFault.IsFaulted())return "pending fault status";
+        for(String message:new String[]{"","dynamic","🙂\n\0"}) {
+            var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+            var task=t.CompletionSourceWorkScript.CompletionSourceWork.DynamicFault(gate.Task(),message);
+            if(task.IsCompleted())return "dynamic gate eager";
+            gate.SetResult(1);
+            for(int i=0;i<2;i++) {
+                try{task.Result();return "lost dynamic fault";}catch(RuntimeException expected){
+                    if(!expected.getMessage().equals(message+" ()"))return "dynamic fault message";
+                }
+            }
+        }
         var gates=new java.util.ArrayList<dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>>();
         var tasks=new java.util.ArrayList<dev.yog.script.threading.tasks.Task1<Integer>>();
         for(int i=0;i<256;i++){

@@ -148,13 +148,18 @@ stepping are separate from these inspection artifacts.
 
 Runtime-linked scalar async methods support owned local `TaskCompletionSource`
 and `TaskCompletionSource<T>` constructors with the bundled Task property,
-successful completion and cancellation (including Try variants). The shared
+successful completion, cancellation and SetException/TrySetException with
+a checked bundled Error (literal or owned string parameter; optionally held
+in an immutable local). The shared
 completion authority is the existing runtime object, not a second scheduler or
 an independent promise implementation. Unlike host producer leases, dropping
 a source does not fault a published pending task. Generated code preserves
 repeatable observations and checks duplicate terminal transitions. Arbitrary
-escaping completion-source aliases and authored Error payloads remain unsupported
-by the native compiler and are rejected rather than approximated.
+escaping completion-source aliases, arbitrary Error object identity and general
+string computation remain unsupported by the native compiler and are rejected
+rather than approximated. A losing exception transition does not allocate
+a message. The Rust host input for an owned message is String, so it remains
+valid across suspension; no transient JVM/Rust string bridge is required.
 
 ### Shared Rust host DI
 

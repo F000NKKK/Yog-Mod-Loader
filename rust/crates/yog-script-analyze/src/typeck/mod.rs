@@ -320,6 +320,13 @@ fn check_with_editor<'d>(
                     .map(String::as_str)
                     .eq(yog_script_ids::system::THREADING_TASKS)
             });
+    let library_error = own
+        .get(yog_script_ids::system::ERROR, 0)
+        .is_some_and(|ty| ty.library)
+        && own
+            .namespaces
+            .get(yog_script_ids::system::ERROR)
+            .is_some_and(|ns| ns == &[yog_script_ids::system::ROOT]);
     let library_time_span = own
         .get(yog_script_ids::system::TIME_SPAN, 0)
         .is_some_and(|ty| ty.library)
@@ -412,6 +419,7 @@ fn check_with_editor<'d>(
             types.library_tasks = library_tasks;
             types.library_di_scope = library_di_scope;
             types.library_completion_sources = library_completion_sources;
+            types.library_error = library_error;
             types.library_time_span = library_time_span;
             types.library_cancellation_token = library_cancellation_token;
             types.library_cancellation_source = library_cancellation_source;

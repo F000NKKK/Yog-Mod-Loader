@@ -181,3 +181,57 @@ fn authored_completion_source_race_keeps_one_winner_and_one_result() {
     drop(source);
     assert_eq!(task.status(), before);
 }
+
+#[test]
+fn authored_exception_wakes_observers_and_shares_terminal_message() {
+    use yog_script_runtime::ScriptCompletionSource;
+    let source = ScriptCompletionSource::<i32>::new();
+    let task = source.task();
+    let wake = Arc::new(WakeCount::default());
+    let mut first = pin!(task.observe());
+    let mut second = pin!(task.observe());
+    assert!(poll(first.as_mut(), &wake).is_pending());
+    assert!(poll(second.as_mut(), &wake).is_pending());
+    assert!(source.try_set_exception("failed"));
+    assert_eq!(wake.0.load(Ordering::SeqCst), 2);
+    let Poll::Ready(Err(TaskError::Fault(first))) = poll(first.as_mut(), &wake) else {
+        panic!("first fault");
+    };
+    let Poll::Ready(Err(TaskError::Fault(second))) = poll(second.as_mut(), &wake) else {
+        panic!("second fault");
+    };
+    assert!(Arc::ptr_eq(&first, &second));
+    assert_eq!(&*first, "failed");
+    assert!(task.is_faulted());
+    assert!(!source.try_set_exception("late"));
+    assert!(!source.try_set_result(1));
+    assert!(!source.try_cancel());
+    assert_eq!(
+        source.set_exception("late").unwrap_err().to_string(),
+        "the task is settled already"
+    );
+}
+
+#[test]
+fn authored_exception_races_result_and_cancel_without_overwriting_winner() {
+    use yog_script_runtime::ScriptCompletionSource;
+    for _ in 0..256 {
+        let source = ScriptCompletionSource::<i32>::new();
+        let task = source.task();
+        let wins = thread::scope(|threads| {
+            let fault = threads.spawn(|| source.try_set_exception("failed"));
+            let result = threads.spawn(|| source.try_set_result(42));
+            let cancel = threads.spawn(|| source.try_cancel());
+            [
+                fault.join().unwrap(),
+                result.join().unwrap(),
+                cancel.join().unwrap(),
+            ]
+        });
+        assert_eq!(wins.iter().filter(|&&won| won).count(), 1);
+        assert!(task.is_completed());
+        assert_eq!(task.is_faulted(), wins[0]);
+        assert_eq!(task.is_completed_successfully(), wins[1]);
+        assert_eq!(task.is_cancelled(), wins[2]);
+    }
+}

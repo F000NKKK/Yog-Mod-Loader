@@ -18,6 +18,26 @@ fn main() {
     for value in [true, false] {
         assert_eq!(*YsCompletionSourceWork::ys_Boolean(value).result().unwrap().unwrap(),value);
     }
+    assert!(*YsCompletionSourceWork::ys_FaultStatus(7).result().unwrap().unwrap());
+    assert_eq!(YsCompletionSourceWork::ys_FaultAwait().result().unwrap().unwrap_err().to_string(), "ошибка: \"quoted\"");
+    assert_eq!(YsCompletionSourceWork::ys_FaultVoid().result().unwrap().unwrap_err().to_string(), "");
+    assert_eq!(YsCompletionSourceWork::ys_FaultDuplicate().result().unwrap().unwrap_err().to_string(), "the task is settled already");
+    let gate = TaskCompletionSource::new();
+    let fault = scheduler.with_context(|| YsCompletionSourceWork::ys_FaultAcrossGate(gate.task()));
+    assert!(!fault.is_completed());
+    gate.try_set_result(5);
+    for _ in 0..2 {
+        assert_eq!(wait(fault.observe()).unwrap_err().to_string(), "after gate");
+    }
+    assert!(fault.is_faulted());
+    for message in ["", "dynamic", "🙂\n\0"] {
+        let gate = TaskCompletionSource::new();
+        let task = scheduler.with_context(|| YsCompletionSourceWork::ys_DynamicFault(gate.task(), message.to_owned()));
+        assert!(!task.is_completed());
+        gate.try_set_result(1);
+        assert_eq!(wait(task.observe()).unwrap_err().to_string(), message);
+        assert_eq!(wait(task.observe()).unwrap_err().to_string(), message);
+    }
     let mut tasks = Vec::new();
     for value in 0..256 {
         let gate = TaskCompletionSource::new();

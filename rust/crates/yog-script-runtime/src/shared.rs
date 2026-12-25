@@ -6,7 +6,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-use crate::{TaskOutcome, TaskStatus};
+use crate::{TaskError, TaskOutcome, TaskStatus};
 use yog_sync::{Arc, Mutex};
 
 enum State<T> {
@@ -56,6 +56,10 @@ impl<T> Shared<T> {
     /// value is moved into an Arc, under the same terminal admission gate.
     pub(crate) fn complete_value(&self, value: T) -> bool {
         self.complete_with(|| Ok(Arc::new(value)))
+    }
+
+    pub(crate) fn complete_fault(&self, message: &str) -> bool {
+        self.complete_with(|| Err(TaskError::fault(message)))
     }
 
     fn complete_with(&self, outcome: impl FnOnce() -> TaskOutcome<T>) -> bool {

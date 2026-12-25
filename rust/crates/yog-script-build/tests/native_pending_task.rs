@@ -717,9 +717,15 @@ fn authored_completion_sources_preserve_eager_shared_terminal_state() {
     assert!(code.contains("ScriptCompletionSource::<i32>::new()"));
     assert!(code.contains("ScriptCompletionSource::<()>::new()"));
     assert!(code.contains("DriverPlan::Compute"));
+    assert!(code.contains(".try_set_exception(\"broken\")"));
+    assert!(code.contains("v_message: ::std::string::String"));
+    assert!(code.contains("v_error = v_message.as_str()"));
+    assert!(code.contains("let _ = v_gate.observe().await?;"));
     for body in [
         "let source = new TaskCompletionSource<i32>(); let alias = source; return 0;",
-        "let source = new TaskCompletionSource<i32>(); source.SetException(new Error(\"bad\")); return 0;",
+        "let source = new TaskCompletionSource<i32>(); source.SetException(new Error(\"bad\" + \"message\")); return 0;",
+        "let error = new Error(\"bad\"); return error.Message.Length;",
+        "let source = new TaskCompletionSource<i32>(); let error = new Error(\"bad\"); source.SetException(error); return error.Message.Length;",
     ] {
         let unsupported = format!(
             "using System.Threading.Tasks; public sealed class Unsupported {{ public static async Task<i32> Run() {{ {body} }} }}"
@@ -732,6 +738,23 @@ fn authored_completion_sources_preserve_eager_shared_terminal_state() {
             .is_err()
         );
     }
+    let shadowed = r#"using System.Threading.Tasks;
+        public sealed class Error(string message) {}
+        public sealed class Work {
+            public static async Task<i32> Run() {
+                let source = new TaskCompletionSource<i32>();
+                source.SetException(new Error("not bundled"));
+                return 0;
+            }
+        }
+    "#;
+    assert!(
+        lower_project_with_runtime(&[NativeSource {
+            name: "Work.ys",
+            text: shadowed
+        }])
+        .is_err()
+    );
     run_native(
         "CompletionSourceWork.ys",
         COMPLETION_WORK,

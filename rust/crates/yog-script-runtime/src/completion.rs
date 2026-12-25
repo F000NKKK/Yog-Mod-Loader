@@ -117,6 +117,23 @@ impl<T> ScriptCompletionSource<T> {
             .ok_or_else(settled_already)
     }
 
+    /// An authored Error is lowered to its immutable message. A rejected
+    /// transition does not allocate the shared failure payload.
+    pub fn try_set_exception(&self, message: &str) -> bool {
+        self.source
+            .shared
+            .as_ref()
+            .is_some_and(|shared| shared.complete_fault(message))
+    }
+
+    /// # Errors
+    /// The task has already been settled.
+    pub fn set_exception(&self, message: &str) -> Result<(), TaskError> {
+        self.try_set_exception(message)
+            .then_some(())
+            .ok_or_else(settled_already)
+    }
+
     pub fn try_cancel(&self) -> bool {
         self.source.try_cancel()
     }

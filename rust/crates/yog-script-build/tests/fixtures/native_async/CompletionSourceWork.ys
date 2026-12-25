@@ -67,4 +67,47 @@ public sealed class CompletionSourceWork {
         source.SetResult(value);
         return await task;
     }
+    public static async Task<bool> FaultStatus(i64 value) {
+        let source = new TaskCompletionSource<i64>();
+        let task = source.Task;
+        let first = source.TrySetException(new Error("broken"));
+        let once = !source.TrySetException(new Error("ignored")) && !source.TrySetCanceled() && !source.TrySetResult(value);
+        return first && once && task.IsCompleted && task.IsFaulted && !task.IsCanceled && !task.IsCompletedSuccessfully;
+    }
+
+    public static async Task<i32> FaultAwait() {
+        let source = new TaskCompletionSource<i32>();
+        source.SetException(new Error("ошибка: \"quoted\""));
+        return await source.Task;
+    }
+
+    public static async Task<bool> FaultVoid() {
+        let source = new TaskCompletionSource();
+        source.SetException(new Error(""));
+        await source.Task;
+        return true;
+    }
+
+    public static async Task<bool> FaultDuplicate() {
+        let source = new TaskCompletionSource();
+        source.SetResult();
+        source.SetException(new Error("ignored"));
+        return true;
+    }
+
+    public static async Task<i32> FaultAcrossGate(Task<i32> gate) {
+        let source = new TaskCompletionSource<i32>();
+        let task = source.Task;
+        await gate;
+        source.SetException(new Error("after gate"));
+        return await task;
+    }
+    public static async Task<i32> DynamicFault(Task<i32> gate, string message) {
+        let source = new TaskCompletionSource<i32>();
+        let task = source.Task;
+        let error = new Error(message);
+        await gate;
+        source.SetException(error);
+        return await task;
+    }
 }

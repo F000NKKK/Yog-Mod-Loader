@@ -50,3 +50,69 @@ fn rejected_scalar_completions_do_not_allocate_a_payload() {
     );
     assert_eq!(*task.result().unwrap().unwrap(), 42);
 }
+
+#[test]
+fn only_the_winning_exception_allocates_its_message() {
+    let source = ScriptCompletionSource::<i32>::new();
+    let task = source.task();
+    assert_eq!(
+        allocations(|| assert!(source.try_set_exception("original"))),
+        1
+    );
+    assert_eq!(
+        allocations(|| {
+            for _ in 0..4096 {
+                assert!(!black_box(source.try_set_exception(black_box("late"))));
+            }
+        }),
+        0
+    );
+    assert_eq!(task.result().unwrap().unwrap_err().to_string(), "original");
+}
+
+#[test]
+#[ignore = "local release-mode microbenchmark"]
+fn rejected_exception_admission_benchmark() {
+    use std::time::Instant;
+    use yog_script_runtime::{TaskCompletionSource, TaskError};
+    const CALLS: usize = 1 << 20;
+    let eager = TaskCompletionSource::<i32>::new();
+    let lazy = ScriptCompletionSource::<i32>::new();
+    assert!(eager.try_set_result(0));
+    assert!(lazy.try_set_result(0));
+    fn measure(work: impl Fn() -> bool) -> f64 {
+        let start = Instant::now();
+        for _ in 0..CALLS {
+            assert!(!black_box(work()));
+        }
+        start.elapsed().as_secs_f64() * 1e9 / CALLS as f64
+    }
+    let eager_call = || eager.try_set_error(TaskError::fault(black_box("rejected failure")));
+    let lazy_call = || lazy.try_set_exception(black_box("rejected failure"));
+    assert_eq!(
+        allocations(|| {
+            assert!(!eager_call());
+        }),
+        1
+    );
+    assert_eq!(
+        allocations(|| {
+            assert!(!lazy_call());
+        }),
+        0
+    );
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    for _ in 0..9 {
+        before.push(measure(eager_call));
+        after.push(measure(lazy_call));
+        after.push(measure(lazy_call));
+        before.push(measure(eager_call));
+    }
+    before.sort_by(f64::total_cmp);
+    after.sort_by(f64::total_cmp);
+    eprintln!(
+        "rejected native exception, ns/op: eager allocation reference p50 {:.3}; lazy p50 {:.3}; samples {before:?} {after:?}",
+        before[9], after[9]
+    );
+}

@@ -16,6 +16,7 @@ pub struct Types {
     pub(super) library_tasks: bool,
     pub(super) library_di_scope: bool,
     pub(super) library_completion_sources: bool,
+    pub(super) library_error: bool,
     pub(super) library_time_span: bool,
     pub(super) library_cancellation_token: bool,
     pub(super) library_cancellation_source: bool,
@@ -148,6 +149,11 @@ impl Types {
     /// True only when both arities of the bundled completion source are unshadowed.
     pub fn library_completion_sources(&self) -> bool {
         self.library_completion_sources
+    }
+
+    /// True only for the unshadowed bundled System.Error.
+    pub fn library_error(&self) -> bool {
+        self.library_error
     }
 
     /// True only for the unshadowed bundled System.TimeSpan.
