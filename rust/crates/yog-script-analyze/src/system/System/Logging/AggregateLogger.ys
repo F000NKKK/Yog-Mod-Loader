@@ -56,7 +56,7 @@ public readonly sealed class AggregateLogger : ILogger {
     public readonly IDisposable? BeginScope<TState>(TState state) {
         // The group owns each scope immediately. If a provider fails before
         // acquisition finishes, local ownership unwinds the earlier scopes.
-        let mut begun = new AggregateLogScope();
+        let mut begun = new DisposalGroup();
         if (_scopes != null) {
             begun.Add(_scopes.Push(state));
         }
@@ -70,6 +70,7 @@ public readonly sealed class AggregateLogger : ILogger {
                 }
             }
         }
+        begun.CompleteAcquisition();
         return begun;
     }
 }

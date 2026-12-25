@@ -63,8 +63,9 @@ public final class AggregateLogger implements dev.yog.script.logging.ILogger {
         return false;
     }
     public <TState> dev.yog.script.IDisposable BeginScope(dev.yog.script.Type $typeTState, TState state) {
-        var begun = new dev.yog.script.logging.AggregateLogScope();
+        var begun = new dev.yog.script.DisposalGroup();
         boolean $t1 = true;
+        java.lang.Throwable $dropPrimary1 = null;
         try {
             if (!java.util.Objects.equals(_scopes, null)) {
                 begun.Add(_scopes.Push(state));
@@ -77,21 +78,47 @@ public final class AggregateLogger implements dev.yog.script.logging.ILogger {
                     if ((java.util.Objects.equals(_scopes, null) || l.KeepsOwnScopes)) {
                         final var scope = l.Logger.BeginScope($typeTState, state);
                         boolean $t2 = true;
+                        java.lang.Throwable $dropPrimary2 = null;
                         try {
                             if (!java.util.Objects.equals(scope, null)) {
                                 begun.Add((($t2 = false) ? null : scope));
                             }
                         }
+                        catch (java.lang.RuntimeException | java.lang.Error $dropBodyError2) {
+                            $dropPrimary2 = $dropBodyError2;
+                            throw $dropBodyError2;
+                        }
                         finally {
-                            if ($t2 && scope != null) scope.Dispose();
+                            if ($t2 && scope != null) {
+                                try {
+                                    scope.Dispose();
+                                }
+                                catch (java.lang.RuntimeException | java.lang.Error $dropCleanupError2) {
+                                    if ($dropPrimary2 == null) throw $dropCleanupError2;
+                                    if ($dropPrimary2 != $dropCleanupError2) $dropPrimary2.addSuppressed($dropCleanupError2);
+                                }
+                            }
                         }
                     }
                 }
             }
+            begun.CompleteAcquisition();
             return (($t1 = false) ? null : begun);
         }
+        catch (java.lang.RuntimeException | java.lang.Error $dropBodyError1) {
+            $dropPrimary1 = $dropBodyError1;
+            throw $dropBodyError1;
+        }
         finally {
-            if ($t1 && begun != null) begun.Dispose();
+            if ($t1 && begun != null) {
+                try {
+                    begun.Dispose();
+                }
+                catch (java.lang.RuntimeException | java.lang.Error $dropCleanupError1) {
+                    if ($dropPrimary1 == null) throw $dropCleanupError1;
+                    if ($dropPrimary1 != $dropCleanupError1) $dropPrimary1.addSuppressed($dropCleanupError1);
+                }
+            }
         }
     }
 }

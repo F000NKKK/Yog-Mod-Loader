@@ -222,6 +222,9 @@ pub(crate) struct Gen<'c> {
     machine: Option<machine::Machine>,
     /// The method's names that are its machine's fields, innermost last.
     renamed: Vec<(String, String)>,
+    /// Synchronous cleanup names use their own sequence, so adding a
+    /// catch does not rename existing async machine fields/classes.
+    drop_ids: usize,
     /// Conditional ownership flags for synchronous disposable locals.
     drop_flags: Vec<(String, String)>,
     /// The method's names a pattern binds to a generic type (`x is
@@ -306,6 +309,7 @@ impl<'c> Gen<'c> {
             machine: None,
             renamed: Vec::new(),
             raw_bound: std::collections::HashSet::new(),
+            drop_ids: 0,
             drop_flags: Vec::new(),
             goto_labels: Vec::new(),
             hoisted: std::collections::HashSet::new(),

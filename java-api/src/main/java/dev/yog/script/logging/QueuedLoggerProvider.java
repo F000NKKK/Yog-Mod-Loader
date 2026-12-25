@@ -224,6 +224,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         }
          {
             var reservation = ((((int) (_capacity)) != ((int) (0))) ? new dev.yog.script.logging.LogReservation(_accepted) : null);
+            java.lang.Throwable $dropPrimary1 = null;
             try {
                  {
                     final var message = formatter.Invoke(state, error);
@@ -235,8 +236,20 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
                     }
                 }
             }
+            catch (java.lang.RuntimeException | java.lang.Error $dropBodyError1) {
+                $dropPrimary1 = $dropBodyError1;
+                throw $dropBodyError1;
+            }
             finally {
-                if (reservation != null) reservation.Dispose();
+                if (reservation != null) {
+                    try {
+                        reservation.Dispose();
+                    }
+                    catch (java.lang.RuntimeException | java.lang.Error $dropCleanupError1) {
+                        if ($dropPrimary1 == null) throw $dropCleanupError1;
+                        if ($dropPrimary1 != $dropCleanupError1) $dropPrimary1.addSuppressed($dropCleanupError1);
+                    }
+                }
             }
         }
     }

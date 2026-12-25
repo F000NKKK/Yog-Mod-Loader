@@ -39,6 +39,12 @@ public sealed class ScopeTransferProbe {
         return null;
     }
 
+    public static void DropPair(Action firstDrop, Action secondDrop, Action body) {
+        let first = new ScopeOwnershipProbe(firstDrop);
+        let second = new ScopeOwnershipProbe(secondDrop);
+        body();
+    }
+
     public static IDisposable MoveLocal(Action drop) {
         let scope = new ScopeOwnershipProbe(drop);
         let owner = move scope;

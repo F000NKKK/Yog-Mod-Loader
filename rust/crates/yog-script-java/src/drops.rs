@@ -51,7 +51,7 @@ impl Gen<'_> {
     }
 
     /// A flag is only needed when the source can transfer ownership.
-    /// No-transfer scopes keep their original allocation-free finally.
+    /// No-transfer scopes need no ownership flag; normal cleanup stays allocation-free.
     pub(crate) fn dropping(&mut self, plan: DropLocal<'_>, rest: impl FnOnce(&mut Self)) {
         let local = self.disposable_reference(plan.name);
         let flag = plan.transfers.then(|| self.temp());
@@ -59,16 +59,43 @@ impl Gen<'_> {
             self.code.line(format!("boolean {flag} = true;"));
             self.drop_flags.push((plan.name.to_owned(), flag.clone()));
         }
+        // Keep the initiating failure when a cleanup also fails. The
+        // normal path still needs no exception wrapper or allocation.
+        self.drop_ids += 1;
+        let id = self.drop_ids;
+        let primary = format!("$dropPrimary{id}");
+        let body_error = format!("$dropBodyError{id}");
+        let cleanup_error = format!("$dropCleanupError{id}");
+        self.code
+            .line(format!("java.lang.Throwable {primary} = {NULL};"));
         self.code.open(TRY);
         rest(self);
+        self.code.close("");
+        self.code.open(format!(
+            "catch (java.lang.RuntimeException | java.lang.Error {body_error})"
+        ));
+        self.code.line(format!("{primary} = {body_error};"));
+        self.code.line(format!("throw {body_error};"));
         self.code.close("");
         self.code.open(FINALLY);
         let condition = flag.as_ref().map_or_else(
             || format!("{local} != {NULL}"),
             |flag| format!("{flag} && {local} != {NULL}"),
         );
+        self.code.open(format!("{IF} ({condition})"));
+        self.code.open(TRY);
+        self.code.line(format!("{local}.{DISPOSE}();"));
+        self.code.close("");
+        self.code.open(format!(
+            "catch (java.lang.RuntimeException | java.lang.Error {cleanup_error})"
+        ));
         self.code
-            .line(format!("{IF} ({condition}) {local}.{DISPOSE}();"));
+            .line(format!("{IF} ({primary} == {NULL}) throw {cleanup_error};"));
+        self.code.line(format!(
+            "{IF} ({primary} != {cleanup_error}) {primary}.addSuppressed({cleanup_error});"
+        ));
+        self.code.close("");
+        self.code.close("");
         self.code.close("");
         if flag.is_some() {
             self.drop_flags.pop();

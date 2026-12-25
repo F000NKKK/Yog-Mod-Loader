@@ -30,12 +30,25 @@ public final class LoggerExternalScopeProvider implements dev.yog.script.logging
     public dev.yog.script.IDisposable Push(Object state) {
         final var scope = new dev.yog.script.logging.LoggerExternalScopeProvider.LogScope(this, state, _current.Value());
         boolean $t1 = true;
+        java.lang.Throwable $dropPrimary1 = null;
         try {
             _current.set_Value(scope);
             return (($t1 = false) ? null : scope);
         }
+        catch (java.lang.RuntimeException | java.lang.Error $dropBodyError1) {
+            $dropPrimary1 = $dropBodyError1;
+            throw $dropBodyError1;
+        }
         finally {
-            if ($t1 && scope != null) scope.Dispose();
+            if ($t1 && scope != null) {
+                try {
+                    scope.Dispose();
+                }
+                catch (java.lang.RuntimeException | java.lang.Error $dropCleanupError1) {
+                    if ($dropPrimary1 == null) throw $dropCleanupError1;
+                    if ($dropPrimary1 != $dropCleanupError1) $dropPrimary1.addSuppressed($dropCleanupError1);
+                }
+            }
         }
     }
     public static final class LogScope implements dev.yog.script.IDisposable {

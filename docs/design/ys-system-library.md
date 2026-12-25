@@ -1111,7 +1111,7 @@ an interpreter of the nodes.
    `yog-script-build/tests/fixtures/logging-snapshot-bench.java.txt`.
 
    JVM aggregate BeginScope transfers each successful provider scope into
-   a single owned `AggregateLogScope` rather than disposing it in the loop.
+   a single owned internal `DisposalGroup` rather than disposing it in the loop.
    The group is published only on success: if acquisition of a later
    provider faults, the local owner unwinds previous scopes in reverse
    order, including the external flow scope. Normal disposal is reverse
@@ -1119,8 +1119,16 @@ an interpreter of the nodes.
    disposer atomically, and null provider scopes are skipped. The public
    ILogger scope signature remains unchanged. This does not make an
    AsyncLocal flow scope transferable across unrelated execution contexts.
-   If a provider's own Dispose throws, the current authored reverse drain
-   stops; full aggregation of disposal failures is separate work.
+   The JVM disposal group exclusively acquires resources on its constructing
+   thread, then publishes once and atomically detaches its acquired list
+   on disposal. Neither registration nor reverse drain takes a monitor.
+   Runtime exceptions and Java errors are collected as suppressed causes
+   on one aggregate failure in actual disposal order. Temporary resources
+   are removed from the owned list as they are released; no provider
+   callback runs under a lock. A failed acquisition still restores the
+   external scope and retains its original exception; cleanup failures
+   are suppressed on it. Reentrant or concurrent disposal cannot repeat
+   resource release. Native YS object lowering is not implied.
 
    The synchronous JVM emitter uses scalar ownership flags only for
    disposable locals that may move or return. Explicit expression moves,
@@ -1129,12 +1137,32 @@ an interpreter of the nodes.
    one-argument moves add no allocation or helper call. For a regular call
    with further arguments, ownership is disarmed after their successful
    evaluation, so a later failing argument cannot leak the local.
-   Scope-only locals keep their original finally, and adjacent direct
-   returns avoid a redundant guard. This is not general async/captured
+   Scope-only locals require no transfer flag, and adjacent direct
+   returns avoid a redundant guard. The generated synchronous cleanup now
+   retains a thrown body exception, attaching later disposal failures as
+   suppressed causes instead of replacing it. This adds only scalar
+   references on the normal path; cleanup temporaries have a separate
+   naming sequence so unrelated saved async frame fields do not change.
+   Self-suppression is skipped. This is not general async/captured
    lifetime analysis. Real JVM authored scope tests reproduce the former
    premature closure, verify normal reverse order, null scopes, 64 racing
-   disposers/32 provider scopes, rollback of partially acquired scopes,
-   nested conditional transfers and a failing later argument.
+   disposers/32 provider scopes, rollback including multiple cleanup
+   failures, nested local exceptions and conditional transfers.
+
+   Local `logging-scope-bench.java.txt` (copy to `ScopeBench.java`,
+   compile with javac --release 17 against the old API jar and run against
+   both old/new jars) measures successful BeginScope/Dispose pairs with
+   no-op provider scopes. JDK 21.0.2, AMD EPYC 9V45, 262,144 pairs per
+   sample, one ABBA sequence per pinned CPU (3/4), 18 samples per version
+   and provider count. With 8 providers, measured allocation was
+   200 → 104 bytes per pair; 32 providers, 536 → 440 bytes. Median time
+   across CPU 3/4 was 48.6/36.2 → 50.7/41.9 ns for 8 providers and
+   136.8/110.2 → 172.4/151.3 ns for 32. Timings varied between runs
+   while the allocation reductions were stable. The additional
+   failure/ownership guarantees cost time in this microbenchmark,
+   rather than providing a universal speedup. No event I/O or game throughput is
+   measured. An earlier monitor-per-add design was rejected after
+   substantially slower local measurements.
 
    Native hosts may now opt into the source SDK's `yog-logging/queued`
    feature. `QueuedLogger` shares one caller-supplied native Scheduler,

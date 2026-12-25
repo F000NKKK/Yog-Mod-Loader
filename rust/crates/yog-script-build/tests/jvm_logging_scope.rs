@@ -45,3 +45,14 @@ fn conditional_disposable_transfers_only_disarm_the_executed_path() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn aggregate_scope_drains_all_resources_and_preserves_acquisition_failure() {
+    let Some(result) = support::run(
+        SOURCES,
+        include_str!("fixtures/logging-scope-fault-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

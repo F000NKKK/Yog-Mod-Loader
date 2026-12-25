@@ -1,0 +1,138 @@
+((java.util.function.Supplier<String>) () -> {
+    var events = new java.util.ArrayList<String>();
+    var type = dev.yog.script.Type.Of(dev.yog.script.host.String.class);
+    var options = new dev.yog.script.logging.LoggerFilterOptions();
+    var external = new dev.yog.script.logging.LoggerExternalScopeProvider();
+    var parent = external.Push("parent");
+    var logger = new dev.yog.script.logging.AggregateLogger("Scope", external);
+    var first = new IllegalStateException("a");
+    var last = new AssertionError("c");
+    for (var name : new String[]{"a", "b", "c"}) {
+        logger.Add(new dev.yog.script.logging.ProviderLogger(
+            new t.ScopeProbeProviderScript.ScopeProbeProvider(() ->
+                new t.ScopeOwnershipProbeScript.ScopeOwnershipProbe(() -> {
+                    events.add(name);
+                    if (name.equals("a")) throw first;
+                    if (name.equals("c")) throw last;
+                })), "Scope", options));
+    }
+    var group = logger.BeginScope(type, "child");
+    try {
+        group.Dispose();
+        return "missing disposal failure";
+    } catch (RuntimeException failure) {
+        if (!java.util.Arrays.equals(failure.getSuppressed(), new Throwable[]{last, first}))
+            return "failure order " + java.util.Arrays.toString(failure.getSuppressed());
+    }
+    group.Dispose();
+    if (!events.equals(java.util.List.of("c", "b", "a"))) return "incomplete or repeated drain " + events;
+    var active = new java.util.ArrayList<Object>();
+    external.ForEachScope(type, (state, ignored) -> active.add(state), "");
+    if (!active.equals(java.util.List.of("parent"))) return "external context not restored " + active;
+
+    // BeginScope failure must remain the original exception, even when
+    // reverse cleanup also fails (and still restore the external context).
+    events.clear();
+    var primary = new IllegalArgumentException("acquire");
+    logger.Add(new dev.yog.script.logging.ProviderLogger(
+        new t.ScopeProbeProviderScript.ScopeProbeProvider(() -> { throw primary; }), "Scope", options));
+    try {
+        logger.BeginScope(type, "child");
+        return "missing acquisition failure";
+    } catch (IllegalArgumentException failure) {
+        if (failure != primary || failure.getSuppressed().length != 1) return "primary not preserved";
+        if (!java.util.Arrays.equals(failure.getSuppressed()[0].getSuppressed(), new Throwable[]{last, first}))
+            return "rollback errors missing";
+    }
+    if (!events.equals(java.util.List.of("c", "b", "a"))) return "incomplete rollback " + events;
+    active.clear();
+    external.ForEachScope(type, (state, ignored) -> active.add(state), "");
+    if (!active.equals(java.util.List.of("parent"))) return "rollback external context not restored";
+    parent.Dispose();
+
+    // Ordinary compiler-owned local drops use the same primary/suppressed
+    // semantics without a logging-specific catch or an additional object.
+    var body = new IllegalStateException("body");
+    try {
+        t.ScopeTransferProbeScript.ScopeTransferProbe.DropPair(() -> { throw first; },
+            () -> { throw last; }, () -> { throw body; });
+        return "missing body failure";
+    } catch (IllegalStateException failure) {
+        if (failure != body || !java.util.Arrays.equals(failure.getSuppressed(), new Throwable[]{last, first}))
+            return "nested local failure order";
+    }
+    var outer = new IllegalStateException("outer");
+    var inner = new IllegalStateException("inner");
+    try {
+        t.ScopeTransferProbeScript.ScopeTransferProbe.DropPair(() -> { throw outer; },
+            () -> { throw inner; }, () -> {});
+        return "missing cleanup failure";
+    } catch (IllegalStateException failure) {
+        if (failure != inner || !java.util.Arrays.equals(failure.getSuppressed(), new Throwable[]{outer}))
+            return "normal body cleanup primary";
+    }
+    var same = new IllegalStateException("same");
+    try {
+        t.ScopeTransferProbeScript.ScopeTransferProbe.FaultBeforeTransfer(
+            () -> { throw same; }, () -> { throw same; }, ignored -> {});
+        return "missing repeated identity";
+    } catch (IllegalStateException failure) {
+        if (failure != same || failure.getSuppressed().length != 0) return "self suppression";
+    }
+    // Before publication only the acquiring thread may add or detach.
+    var building = new dev.yog.script.DisposalGroup();
+    var released = new java.util.concurrent.atomic.AtomicInteger();
+    building.Add(released::incrementAndGet);
+    var wrongOwner = new java.util.concurrent.atomic.AtomicInteger();
+    var alien = new Thread(() -> {
+        try { building.Add(released::incrementAndGet); }
+        catch (IllegalStateException expected) { wrongOwner.incrementAndGet(); }
+        try { building.Dispose(); }
+        catch (IllegalStateException expected) { wrongOwner.incrementAndGet(); }
+    });
+    try { alien.start(); alien.join(5000); }
+    catch (InterruptedException error) { return "ownership test interrupted"; }
+    if (alien.isAlive() || wrongOwner.get() != 2 || released.get() != 0) return "premature publication";
+    building.CompleteAcquisition();
+    try { building.Add(released::incrementAndGet); return "late add accepted"; }
+    catch (IllegalStateException expected) {}
+    var closer = new Thread(building::Dispose);
+    try { closer.start(); closer.join(5000); }
+    catch (InterruptedException error) { return "publication test interrupted"; }
+    if (closer.isAlive() || released.get() != 1) return "published group not disposed";
+    // Exactly one caller owns the failed drain, including reentrant
+    // disposal; every registered resource is attempted exactly once.
+    var concurrent = new dev.yog.script.logging.AggregateLogger("Scope", null);
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var faults = new java.util.concurrent.atomic.AtomicInteger();
+    var held = new java.util.concurrent.atomic.AtomicReference<dev.yog.script.IDisposable>();
+    for (int i = 0; i < 32; i++) {
+        final int index = i;
+        concurrent.Add(new dev.yog.script.logging.ProviderLogger(
+            new t.ScopeProbeProviderScript.ScopeProbeProvider(() ->
+                new t.ScopeOwnershipProbeScript.ScopeOwnershipProbe(() -> {
+                    calls.incrementAndGet();
+                    if (index == 31) {
+                        held.get().Dispose();
+                        throw new IllegalStateException("concurrent");
+                    }
+                })), "Scope", options));
+    }
+    held.set(concurrent.BeginScope(type, "concurrent"));
+    var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+    try {
+        var jobs = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+        for (int i = 0; i < 64; i++) jobs.add(pool.submit(() -> {
+            try { held.get().Dispose(); }
+            catch (RuntimeException failure) {
+                if (failure.getSuppressed().length != 1) throw failure;
+                faults.incrementAndGet();
+            }
+        }));
+        for (var job : jobs) job.get(5, java.util.concurrent.TimeUnit.SECONDS);
+    } catch (Exception failure) {
+        return "concurrent drain failed " + failure;
+    } finally { pool.shutdownNow(); }
+    if (calls.get() != 32 || faults.get() != 1) return "concurrent drain count";
+    return "PASS";
+}).get()

@@ -50,6 +50,7 @@ public final class Library {
             java.util.Map.entry(dev.yog.script.host.Decimal.class, () -> DecimalCompanion.TYPE),
             java.util.Map.entry(java.math.BigDecimal.class, () -> DecimalCompanion.TYPE),
             java.util.Map.entry(dev.yog.script.dependencyinjection.ScopeLifetime.class, () -> ScopeLifetimeCompanion.TYPE),
+            java.util.Map.entry(dev.yog.script.DisposalGroup.class, () -> DisposalGroupCompanion.TYPE),
             java.util.Map.entry(dev.yog.script.host.Double.class, () -> DoubleCompanion.TYPE),
             java.util.Map.entry(double.class, () -> DoubleCompanion.TYPE),
             java.util.Map.entry(Double.class, () -> DoubleCompanion.TYPE),

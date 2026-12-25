@@ -1,0 +1,13 @@
+namespace System;
+
+/// Owns resources acquired in order and releases them in reverse.
+/// Only the constructing thread may acquire resources or roll back before
+/// CompleteAcquisition. The completed group is concurrently disposable.
+/// A failed resource must not prevent the remaining resources from closing.
+[Intrinsic]
+internal sealed class DisposalGroup : IDisposable {
+    public DisposalGroup() {}
+    public void Add(IDisposable resource);
+    public void CompleteAcquisition();
+    public void Dispose();
+}
