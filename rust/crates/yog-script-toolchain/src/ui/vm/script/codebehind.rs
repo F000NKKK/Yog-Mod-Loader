@@ -24,6 +24,7 @@ impl Handlers {
     pub(super) fn read(el: &Element) -> Result<Self, Diagnostic> {
         let click = Self::name(el, at::ON_CLICK)?;
         let change = Self::name(el, at::ON_CHANGE)?;
+        let submit = Self::name(el, at::ON_SUBMIT)?;
         if click.is_some()
             && (!matches!(el.name.as_str(), y::BUTTON | y::TOGGLE_BUTTON)
                 || el.attr(v::COMMAND).is_some()
@@ -36,6 +37,16 @@ impl Handlers {
         }
         if change.is_some() && el.name != y::TEXT_BOX {
             return err(el, "on_change requires a TextBox with a text binding");
+        }
+        if submit.is_some()
+            && (el.name != y::TEXT_BOX
+                || el.attr(v::COMMAND).is_some()
+                || el.attr(v::COMMAND_PARAMETER).is_some())
+        {
+            return err(
+                el,
+                "on_submit requires a TextBox without a command or command_parameter",
+            );
         }
         Ok(Self { click, change })
     }
@@ -53,6 +64,7 @@ impl Handlers {
     pub(super) fn consumes(&self, attr: &str) -> bool {
         (self.click.is_some() && attr == at::ON_CLICK)
             || (self.change.is_some() && matches!(attr, at::ON_CHANGE | at::TEXT))
+            || attr == at::ON_SUBMIT
     }
 
     pub(super) fn rewrite(self, bridge: &mut Bridge, el: &mut Element) -> Result<(), Diagnostic> {
@@ -101,4 +113,27 @@ impl Handlers {
         }
         Ok(())
     }
+}
+
+/// Assign submit operations after existing bindings and commands so adding
+/// keyboard submission never renumbers an existing screen's frame operations.
+pub(super) fn rewrite_submits(bridge: &mut Bridge, el: &mut Element) -> Result<(), Diagnostic> {
+    if super::list::is_list(&el.name) {
+        return Ok(());
+    }
+    if let Some(method) = Handlers::name(el, at::ON_SUBMIT)? {
+        bridge.has_code_behind_handler = true;
+        let event = bridge.events.len() + 1;
+        bridge.events.push(Event {
+            statement: format!("view.{method}(text);"),
+            input: EventInput::Submit,
+        });
+        el.attrs.retain(|(key, _)| key != at::ON_SUBMIT);
+        el.attrs
+            .push((v::COMMAND.into(), format!("{{x:Bind submit_{event}()}}")));
+    }
+    for child in &mut el.children {
+        rewrite_submits(bridge, child)?;
+    }
+    Ok(())
 }

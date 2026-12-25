@@ -49,6 +49,8 @@ impl Ctx {
 pub(super) struct VmGen<'a> {
     pub(super) file: String,
     pub(super) script_bridge: bool,
+    /// Typed generated event methods accepting the submitted text payload.
+    pub(super) script_submit_methods: Vec<String>,
     pub(super) mod_id: Option<&'a str>,
     /// `<Screen theme>`: element defaults under its own attributes and styles.
     pub(super) theme: Option<yog_ui::theme::Theme>,
@@ -89,6 +91,7 @@ impl<'a> VmGen<'a> {
         VmGen {
             file,
             script_bridge: false,
+            script_submit_methods: Vec::new(),
             mod_id,
             theme,
             resources: HashMap::new(),

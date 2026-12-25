@@ -91,6 +91,7 @@ struct Event {
 enum EventInput {
     Empty,
     Text,
+    Submit,
     Row(usize),
 }
 
@@ -278,6 +279,12 @@ impl Bridge {
             let index = i + 1;
             // Each event is generated from a typed command or text assignment.
             match event.input {
+                EventInput::Submit => {
+                    let _ = writeln!(
+                        out,
+                        "    fn submit_{index}(&mut self, text: String) {{ let _ = self.invoke({index}, text); }}"
+                    );
+                }
                 EventInput::Text => {
                     let _ = writeln!(
                         out,
@@ -402,11 +409,22 @@ pub(crate) fn generate(
         ..Bridge::default()
     };
     bridge.rewrite(&mut rewritten)?;
+    if class.is_some() {
+        codebehind::rewrite_submits(&mut bridge, &mut rewritten)?;
+    }
     rewritten
         .attrs
         .push((at::X_VIEW_MODEL.into(), PROXY.into()));
     let prefix = bridge.update_prefix();
-    let (mut rust, warnings) = super::generate_impl(&rewritten, name, Some(id), &prefix)?;
+    let submit_methods = bridge
+        .events
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| matches!(event.input, EventInput::Submit))
+        .map(|(i, _)| format!("submit_{}", i + 1))
+        .collect::<Vec<_>>();
+    let (mut rust, warnings) =
+        super::generate_impl(&rewritten, name, Some(id), &prefix, &submit_methods)?;
     rust.push_str(&bridge.rust_source(id, &service));
     let export = module.to_ascii_lowercase();
     let _ = writeln!(

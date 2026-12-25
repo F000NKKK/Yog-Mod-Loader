@@ -371,7 +371,7 @@ The codegen rejects TwoWay on non-place expressions, with the line number.
 - `command="{x:Bind set_filter(Filter::Yog)}"` and `command="{x:Bind cx.close()}"`. Arguments are evaluated at click time.
 - In templates, `item.*` arguments are cloned (`Clone` required) before the `&mut vm` call.
 - `enabled` is bound separately (there is no CanExecute).
-- `on_click`/`on_change`/`on_submit` are compile errors in VM screens: use `command=` and `Mode=TwoWay`.
+- Rust VM screens use `command=` and `Mode=TwoWay`; raw event names are rejected. Authored Yog Script screens with `x:Class` also support checked screen handlers, including TextBox `on_submit` with its exact submitted string (see [YS MVVM](ys-mvvm.md)).
 
 **New elements:**
 

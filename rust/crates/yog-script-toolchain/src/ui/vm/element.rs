@@ -323,10 +323,22 @@ impl VmGen<'_> {
             }
         }
         if let Some(c) = &r.command {
-            let stmt = self.command(el, c, Scope::Screen, None)?;
+            let body = match c.expr() {
+                Some(Ex::Post(Head::Ident(method, Some(args)), segments))
+                    if args.is_empty()
+                        && segments.is_empty()
+                        && self.script_submit_methods.contains(method) =>
+                {
+                    format!("vm.{method}(text);")
+                }
+                _ => format!(
+                    "let _ = text; {}",
+                    self.command(el, c, Scope::Screen, None)?
+                ),
+            };
             self.dispatch.push((
                 format!("::yog_kit::ViewEvent::TextSubmitted {{ slot: {tb}, text }}"),
-                format!("let _ = text; {stmt}"),
+                body,
             ));
         }
         Ok(())

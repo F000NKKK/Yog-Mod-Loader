@@ -77,7 +77,7 @@ pub(crate) fn generate(
     name: &str,
     mod_id: Option<&str>,
 ) -> Result<(String, Vec<Diagnostic>), Diagnostic> {
-    generate_impl(root, name, mod_id, "")
+    generate_impl(root, name, mod_id, "", &[])
 }
 
 pub(super) fn generate_impl(
@@ -85,11 +85,14 @@ pub(super) fn generate_impl(
     name: &str,
     mod_id: Option<&str>,
     update_prefix: &str,
+    script_submit_methods: &[String],
 ) -> Result<(String, Vec<Diagnostic>), Diagnostic> {
     let Root { id, vm, create } = read_root(root)?;
     let frame = yui::screen_frame(root)?;
     let mut g = VmGen::new(format!("{name}.yui"), mod_id, yui::screen_theme(root)?);
     g.script_bridge = !update_prefix.is_empty();
+    g.script_submit_methods
+        .extend_from_slice(script_submit_methods);
     for c in root
         .children
         .iter()

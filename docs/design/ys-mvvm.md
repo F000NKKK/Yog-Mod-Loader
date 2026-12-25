@@ -121,7 +121,7 @@ and components do not accept `x:Class`.
 ```xml
 <Screen id="demo:workbench" x:Class="WorkbenchView"
         x:ViewModel="WorkbenchViewModel" width="176" height="166">
-    <TextBox text="{x:Bind Text}" on_change="Changed"/>
+    <TextBox text="{x:Bind Text}" on_change="Changed" on_submit="Submitted"/>
     <Button enabled="{x:Bind Enabled}" on_click="Submit"/>
 </Screen>
 ```
@@ -131,6 +131,7 @@ public class WorkbenchView {
     private readonly WorkbenchViewModel _model;
     public WorkbenchView(WorkbenchViewModel model) { _model = move model; }
     public void Changed(string text) { _model.Text = text; }
+    public void Submitted(string text) { _model.Text = text; Submit(); }
     public void Submit() { _model.Submit(); }
 }
 ```
@@ -140,12 +141,18 @@ instance handler and cannot be paired with `command`/`command_parameter`.
 On TextBox, `on_change` names a handler receiving the new string, with a
 bound `text` for rendering. The handler is the write-back operation, not a
 second event in addition to an automatic setter, and cannot be paired with
-`BindBack` or `Fallback`. The generated bridge invokes the actual checked
+`BindBack` or `Fallback`. A screen-level TextBox can also name an
+`on_submit` instance handler taking one string. Enter/keypad Enter passes
+the actual text from the native TextSubmitted event, even without a text
+binding; it is not a second TextChanged event and never auto-writes the
+model. It cannot be combined with command/command_parameter. This extension
+appends new operations after existing commands and writebacks, retaining
+their operation numbers and snapshot fields. The generated bridge invokes the actual checked
 class method and snapshots the same model afterward. Row handlers, partial
 class augmentation, named-widget fields and lifecycle events are not yet
 part of this path. Existing MVVM command bindings and their keyed row
-behavior remain unchanged. The native generated adapter retains its same
-operation and snapshot layout; no additional bus or JNI call is required.
+behavior remain unchanged. The native generated adapter retains its existing public operations and
+snapshot layout, with new submit operations appended; no additional bus or JNI call per submit is required.
 The script-only native registration uses the same root selector as codegen.
 
 

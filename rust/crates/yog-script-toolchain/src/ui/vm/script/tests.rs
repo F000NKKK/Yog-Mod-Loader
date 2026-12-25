@@ -422,7 +422,7 @@ fn command_parameter_rejects_unpaired_or_non_one_way_bindings() {
 
 const CODE_BEHIND_SCREEN: &str = r#"<Screen id="demo:class" x:Class="WorkbenchView" x:ViewModel="WorkbenchViewModel">
     <Label text="{x:Bind Text}"/>
-    <TextBox text="{x:Bind Text}" on_change="Changed"/>
+    <TextBox text="{x:Bind Text}" on_change="Changed" on_submit="Submitted"/>
     <Button enabled="{x:Bind Enabled}" on_click="Submit"/>
 </Screen>"#;
 const CODE_BEHIND_SOURCE: &str = r#"
@@ -430,6 +430,7 @@ public class WorkbenchView {
     private readonly WorkbenchViewModel _model;
     public WorkbenchView(WorkbenchViewModel model) { _model = move model; }
     public void Changed(string text) { _model.Text = text; }
+    public void Submitted(string text) { _model.Text = text; }
     public void Submit() { _model.Submit(); }
 }
 "#;
@@ -444,6 +445,10 @@ fn code_behind_handlers_and_view_model_share_the_checked_instance() {
     assert!(script.contains("WorkbenchView CodeBehind = new WorkbenchView(Model)"));
     assert!(script.contains("view.Changed(text);"));
     assert!(script.contains("view.Submit();"));
+    assert!(native.contains(
+        "ViewEvent::TextSubmitted { slot: 0, text } => {\n                vm.submit_3(text);"
+    ));
+    assert!(script.contains("if (operation == 3) { view.Submitted(text); }"));
     assert!(native.contains("vm.set_1(text)"));
     assert!(native.contains("vm.dispatch_2()"));
     assert_eq!(native.matches("::yog_api::call_export").count(), 1);
@@ -492,6 +497,11 @@ fn bare_code_behind_selects_script_and_invalid_event_attributes_are_rejected() {
         r#"<Screen id="t:s" x:Class="Vm"><Button on_click="Submit" command="{x:Bind Submit()}"/></Screen>"#,
         r#"<Screen id="t:s" x:Class="Vm"><TextBox on_change="Changed"/></Screen>"#,
         r#"<Screen id="t:s" x:Class="Vm"><TextBox on_change="Changed" text="{x:Bind Text, BindBack=Other}"/></Screen>"#,
+        r#"<Screen id="t:s" x:Class="Vm"><Button on_submit="Submit"/></Screen>"#,
+        r#"<Screen id="t:s" x:Class="Vm"><TextBox on_submit="Submit()"/></Screen>"#,
+        r#"<Screen id="t:s" x:Class="Vm"><TextBox on_submit="Submit" command="{x:Bind Submit()}"/></Screen>"#,
+        r#"<Screen id="t:s" x:Class="Vm"><TextBox on_submit="Submit" command_parameter="{x:Bind Text}"/></Screen>"#,
+        r#"<Screen id="t:s" x:Language="YogScript" x:ViewModel="Vm"><TextBox on_submit="Submit"/></Screen>"#,
     ] {
         assert!(
             crate::ui::yui::generate_sources(invalid, "Invalid", Some("demo"), &[]).is_err(),
@@ -539,8 +549,9 @@ fn code_behind_executes_on_the_real_jvm_with_native_snapshot_schema() {
             method.setAccessible(true);
             var a=(t.BridgeScript.{module}.Snapshot)method.invoke(null,0,"");
             var b=(t.BridgeScript.{module}.Snapshot)method.invoke(null,1,"edited");
+            var submitted=(t.BridgeScript.{module}.Snapshot)method.invoke(null,3,"enter");
             var c=(t.BridgeScript.{module}.Snapshot)method.invoke(null,2,"");
-            if(!a.Binding0().equals("initial") || !a.Binding2() || !b.Binding0().equals("edited") || !b.Binding1().equals("edited") || !c.Binding0().equals("edited!") || c.Binding2()) throw new AssertionError(c);
+            if(!a.Binding0().equals("initial") || !a.Binding2() || !b.Binding0().equals("edited") || !b.Binding1().equals("edited") || !submitted.Binding0().equals("enter") || !c.Binding0().equals("enter!") || c.Binding2()) throw new AssertionError(c);
             System.out.print(java.util.HexFormat.of().formatHex(dev.yog.api.YogBus.bytes(c)));
         }}
     }}"#)).unwrap();
@@ -575,8 +586,37 @@ fn code_behind_executes_on_the_real_jvm_with_native_snapshot_schema() {
     use yog_event::Message;
     let read = Snapshot::from_bytes(&bytes).unwrap();
     assert!(read.present);
-    assert_eq!(read.label, "edited!");
-    assert_eq!(read.text, "edited!");
+    assert_eq!(read.label, "enter!");
+    assert_eq!(read.text, "enter!");
     assert!(!read.enabled);
     std::fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
+fn submit_without_a_binding_is_typed_and_does_not_accept_wrong_payload() {
+    let source = r#"<Screen id="t:s" x:Class="View"><TextBox text="initial" on_submit="Submitted"/></Screen>"#;
+    let (native, script, _) =
+        crate::ui::yui::generate_sources(source, "SubmitView", Some("demo"), &[]).unwrap();
+    let script = script.unwrap();
+    assert!(native.contains("vm.submit_1(text);"));
+    assert!(script.contains("view.Submitted(text);"));
+    for (parameter, should_fail) in [("string", false), ("i32", true)] {
+        let authored =
+            format!("public class View {{ public void Submitted({parameter} payload) {{ }} }}");
+        let view = declarations("View.ys", &authored, Env::default());
+        let checked = yog_script_analyze::check_in(
+            "Bridge.ys",
+            &script,
+            Env {
+                others: &[&view],
+                ..Env::default()
+            },
+        );
+        assert_eq!(
+            checked.problems.iter().any(Diagnostic::is_error),
+            should_fail,
+            "{:#?}",
+            checked.problems
+        );
+    }
 }
