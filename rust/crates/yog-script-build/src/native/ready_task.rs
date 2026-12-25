@@ -20,6 +20,7 @@ mod cancellation;
 mod channel;
 mod completion;
 mod delay;
+mod join;
 
 use super::{Result, emit};
 
@@ -211,6 +212,9 @@ fn scalar_task_input(ty: &yog_script_analyze::ast::Type) -> Result<Option<String
     };
     if path.len() != 1 || path[0].text != TASK {
         return Ok(None);
+    }
+    if args.is_empty() {
+        return Ok(Some("()".into()));
     }
     let [item] = args.as_slice() else {
         return Err("native pending task requires Task<T> input".into());
@@ -432,6 +436,9 @@ impl ReadyBody<'_> {
         } else if let Some(rendered) = self.channel_task(value)? {
             self.materialized_tasks.insert(name.text.clone());
             rendered
+        } else if let Some(rendered) = self.joined_void_task(value)? {
+            self.materialized_tasks.insert(name.text.clone());
+            rendered
         } else if let Some(rendered) = self.delay_task(value)? {
             self.materialized_tasks.insert(name.text.clone());
             rendered
@@ -549,6 +556,9 @@ impl ReadyBody<'_> {
     /// A materialized operation uses the runtime Task result, not the
     /// always-ready inline value representation used by Task.FromResult.
     fn materialized_task(&self, value: &Expr) -> Result<Option<(String, bool)>> {
+        if let Some(task) = self.joined_void_task(value)? {
+            return Ok(Some((task, false)));
+        }
         if let Some(task) = self.completion_task(value)? {
             let Type::Own(_, args) = self.checked(value)? else {
                 unreachable!("checked completion Task")

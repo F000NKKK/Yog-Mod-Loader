@@ -116,3 +116,36 @@ fn rejected_exception_admission_benchmark() {
         before[9], after[9]
     );
 }
+
+#[test]
+fn ready_combinations_do_not_allocate_observation_state() {
+    use yog_script_runtime::Task;
+    let tasks = [
+        Task::from_result(1),
+        Task::from_result(2),
+        Task::from_result(3),
+    ];
+    let units = [Task::from_result(()), Task::from_result(())];
+    assert_eq!(
+        allocations(|| {
+            let any = Task::when_any(black_box(&tasks));
+            assert_eq!(
+                *any.result().unwrap().unwrap().result().unwrap().unwrap(),
+                1
+            );
+        }),
+        1
+    );
+    assert_eq!(
+        allocations(|| {
+            assert!(Task::when_all_void(black_box(&units)).is_completed_successfully());
+        }),
+        1
+    );
+    let count = allocations(|| {
+        let all = Task::when_all(black_box(&tasks));
+        assert_eq!(all.result().unwrap().unwrap().len(), 3);
+    });
+    // The result vector and its shared handle, with no scheduler/observer.
+    assert!(count <= 3, "ready combination allocated {count} times");
+}

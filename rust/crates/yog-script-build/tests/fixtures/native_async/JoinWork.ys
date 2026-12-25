@@ -1,0 +1,47 @@
+using System.Threading.Tasks;
+
+public sealed class JoinWork {
+    public static async Task<bool> Empty() {
+        let joined = Task.WhenAll();
+        await joined;
+        return joined.IsCompletedSuccessfully;
+    }
+
+    public static async Task<bool> Manual() {
+        let first = new TaskCompletionSource();
+        let other = new TaskCompletionSource();
+        let joined = Task.WhenAll(first.Task, other.Task, first.Task);
+        let pending = !joined.IsCompleted;
+        first.SetResult();
+        let stillPending = !joined.IsCompleted;
+        other.SetResult();
+        await joined;
+        return pending && stillPending && joined.IsCompletedSuccessfully;
+    }
+
+    public static async Task<bool> FailFast() {
+        let first = new TaskCompletionSource();
+        let other = new TaskCompletionSource();
+        let joined = Task.WhenAll(first.Task, other.Task);
+        first.SetException(new Error("broken"));
+        let failed = joined.IsFaulted && !other.Task.IsCompleted;
+        other.SetResult();
+        return failed && joined.IsFaulted;
+    }
+
+    public static async Task<bool> Cancel() {
+        let first = new TaskCompletionSource();
+        let other = new TaskCompletionSource();
+        let joined = Task.WhenAll(first.Task, other.Task);
+        first.SetCanceled();
+        await joined;
+        return false;
+    }
+
+    public static async Task<bool> AcrossGates(Task first, Task other) {
+        let joined = Task.WhenAll(first, other, first);
+        await joined;
+        await joined;
+        return joined.IsCompletedSuccessfully;
+    }
+}

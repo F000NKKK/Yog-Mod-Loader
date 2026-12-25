@@ -1,0 +1,159 @@
+use std::{
+    future::Future,
+    pin::Pin,
+    task::{Context, Poll, Wake, Waker},
+};
+
+use crate::{Task, TaskError, TaskFuture, TaskOutcome, shared::Shared};
+use yog_sync::{Arc, Mutex, Weak};
+
+pub(super) trait Combination<T>: Send + 'static {
+    type Output: Send + Sync + 'static;
+
+    fn completed(
+        &mut self,
+        index: usize,
+        task: &Task<T>,
+        outcome: &TaskOutcome<T>,
+    ) -> Option<Result<Self::Output, TaskError>>;
+}
+
+struct Entry<T> {
+    task: Task<T>,
+    observer: TaskFuture<T>,
+}
+
+struct Observations<T, P> {
+    entries: Vec<Option<Entry<T>>>,
+    policy: P,
+}
+
+pub(super) struct Coordinator<T, P: Combination<T>> {
+    output: Weak<Shared<P::Output>>,
+    observations: Mutex<Option<Observations<T, P>>>,
+}
+
+impl<T: Send + Sync + 'static, P: Combination<T>> Coordinator<T, P> {
+    pub(super) fn start(tasks: &[Task<T>], mut policy: P) -> Task<P::Output> {
+        // Process only the terminal prefix. Once a pending input is found,
+        // register it before inspecting later inputs (first-completion order).
+        let mut start = 0;
+        for (index, task) in tasks.iter().enumerate() {
+            let Some(outcome) = task.result() else { break };
+            if let Some(result) = policy.completed(index, task, &outcome) {
+                return match result {
+                    Ok(value) => Task::from_result(value),
+                    Err(error) => Task::from_error(error),
+                };
+            }
+            start = index + 1;
+        }
+        Self::subscribe(tasks, policy, start)
+    }
+
+    pub(super) fn subscribe(tasks: &[Task<T>], policy: P, start: usize) -> Task<P::Output> {
+        let shared = Arc::new(Shared::pending());
+        if !tasks.is_empty() {
+            let coordinator = Arc::new(Self {
+                output: Arc::downgrade(&shared),
+                observations: Mutex::new(Some(Observations {
+                    entries: tasks
+                        .iter()
+                        .enumerate()
+                        .map(|(index, task)| {
+                            (index >= start).then(|| Entry {
+                                task: task.clone(),
+                                observer: task.observe(),
+                            })
+                        })
+                        .collect(),
+                    policy,
+                })),
+            });
+            shared.retain_join(coordinator.clone());
+            for index in start..tasks.len() {
+                if coordinator.observe(index) {
+                    break;
+                }
+            }
+        }
+        Task::pending(shared)
+    }
+
+    /// Returns true once the result has been selected. A per-input waker
+    /// reports only its own completion, so a later input cannot replace an
+    /// already observed winner and an all-combination is linear in input size.
+    fn observe(self: &Arc<Self>, index: usize) -> bool {
+        let (entry, outcome, remaining, selected) = {
+            let mut guard = self.observations.lock();
+            let Some(state) = guard.as_mut() else {
+                return true;
+            };
+            let Some(entry) = state.entries[index].as_mut() else {
+                return false;
+            };
+            let Some(outcome) = self.poll_entry(index, entry) else {
+                return false;
+            };
+            let selected = state.policy.completed(index, &entry.task, &outcome);
+            let entry = state.entries[index].take();
+            let remaining = if selected.is_some() {
+                guard.take()
+            } else {
+                None
+            };
+            (entry, outcome, remaining, selected)
+        };
+        // Input results may own user objects. Never drop those objects or
+        // notify downstream observers while holding the coordinator lock.
+        drop(entry);
+        drop(outcome);
+        drop(remaining);
+        if let Some(result) = selected {
+            if let Some(output) = self.output.upgrade() {
+                match result {
+                    Ok(value) => {
+                        output.complete_value(value);
+                    }
+                    Err(error) => {
+                        output.complete(Err(error));
+                    }
+                }
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    fn poll_entry(self: &Arc<Self>, index: usize, entry: &mut Entry<T>) -> Option<TaskOutcome<T>> {
+        if let Some(outcome) = entry.task.result() {
+            return Some(outcome);
+        }
+        let waker = Waker::from(Arc::new(InputWake {
+            coordinator: Arc::downgrade(self),
+            index,
+        }));
+        match Pin::new(&mut entry.observer).poll(&mut Context::from_waker(&waker)) {
+            Poll::Ready(outcome) => Some(outcome),
+            Poll::Pending => None,
+        }
+    }
+}
+
+struct InputWake<T, P: Combination<T>> {
+    coordinator: Weak<Coordinator<T, P>>,
+    index: usize,
+}
+
+impl<T: Send + Sync + 'static, P: Combination<T>> Wake for InputWake<T, P> {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        if let Some(coordinator) = self.coordinator.upgrade() {
+            coordinator.observe(self.index);
+        }
+    }
+}

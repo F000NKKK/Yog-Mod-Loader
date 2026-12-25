@@ -7,6 +7,7 @@ mod channel;
 mod completion;
 mod deadline;
 mod error;
+mod join;
 mod plan;
 mod scheduler;
 mod shared;

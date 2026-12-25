@@ -151,3 +151,29 @@ handles can be awaited repeatedly and inspected through nonblocking Task
 status properties. Dynamic full-mode arguments, arbitrary generic payload
 lowering, escaping task aliases, select and nullable JVM payload
 semantics remain separate work.
+
+## Task combinations
+
+`Task::when_all` collects homogeneous results in input order without cloning
+the user's values; `Task::when_all_void` avoids a result vector entirely.
+Both fail as soon as the first observed input faults or cancels. Duplicate
+inputs occupy duplicate result positions. `Task::when_any` succeeds with
+the original first observed terminal task, even if that task failed or was
+cancelled. Already-completed inputs are considered in input order. Empty
+WhenAll succeeds immediately; empty WhenAny remains pending.
+
+The terminal prefix completes without observer or scheduling allocations.
+After the first pending input, each input has a detachable indexed observer
+on the existing shared completion. The output owns the coordinator; its
+callbacks and output back-reference are weak. Completion detaches losing
+observers before publishing the result, without cancelling their producers.
+Discarding the combined task and all its observers releases its pending
+subscriptions. No worker, timer driver, forwarding thread, or polling loop
+is required for externally completed inputs.
+
+The runtime-linked compiler supports the exact bundled non-generic
+`Task.WhenAll(a, b, ...)` overload for materialized void Task handles
+(including owned void Task parameters and completion-source Task properties).
+The checked handle can be inspected or repeatedly awaited. Generic task
+arrays, mixed void/result task inputs, and nested task results (including
+authored WhenAny) are not yet lowered by this native compiler subset.

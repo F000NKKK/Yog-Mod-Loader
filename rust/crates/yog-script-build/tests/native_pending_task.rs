@@ -772,3 +772,6 @@ fn authored_completion_sources_match_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[path = "native_task_join/tests.rs"]
+mod task_join;

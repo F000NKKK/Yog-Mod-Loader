@@ -1,0 +1,36 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        if (!t.JoinWorkScript.JoinWork.Empty().Result()) return "authored empty";
+        if (!t.JoinWorkScript.JoinWork.Manual().Result()) return "manual";
+        if (!t.JoinWorkScript.JoinWork.FailFast().Result()) return "fault";
+        if (!t.JoinWorkScript.JoinWork.Cancel().IsCanceled()) return "cancel";
+        for (int i=0;i<256;i++) {
+            var left=new dev.yog.script.threading.tasks.TaskCompletionSource();
+            var right=new dev.yog.script.threading.tasks.TaskCompletionSource();
+            var joined=t.JoinWorkScript.JoinWork.AcrossGates(left.Task(), right.Task());
+            if(joined.IsCompleted()) return "early";
+            right.SetResult();
+            if(joined.IsCompleted()) return "early B";
+            left.SetResult();
+            if(!joined.Result() || !joined.Result()) return "result";
+        }
+        var left=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var right=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var ordered=dev.yog.script.threading.tasks.Task.WhenAll(int.class,new dev.yog.script.threading.tasks.Task1[]{left.Task(),right.Task(),left.Task()});
+        var first=dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task1[]{left.Task(),right.Task()});
+        right.SetResult(2);
+        if(first.Result()!=right.Task() || ordered.IsCompleted()) return "winner";
+        left.SetResult(1);
+        if(!java.util.Arrays.equals((int[])ordered.Result(),new int[]{1,2,1}))return "order";
+        var x=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var y=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var failed=dev.yog.script.threading.tasks.Task.WhenAll(int.class,new dev.yog.script.threading.tasks.Task1[]{x.Task(),y.Task()});
+        var any=dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task1[]{x.Task(),y.Task()});
+        y.SetCanceled();
+        if(!failed.IsCanceled() || any.Result()!=y.Task() || x.Task().IsCompleted())return "cancelled winner";
+        var empty=dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[]{});
+        var emptyAny=dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[]{});
+        if(!empty.IsCompletedSuccessfully() || emptyAny.IsCompleted())return "empty";
+        return "PASS";
+    } catch (Throwable ex) { return ex.toString(); }
+}).get()

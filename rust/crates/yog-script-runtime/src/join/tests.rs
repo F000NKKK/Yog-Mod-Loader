@@ -1,0 +1,184 @@
+use std::{sync::Barrier, thread};
+
+use crate::{ScriptCompletionSource, Task, TaskCompletionSource, TaskError, TaskStatus};
+use yog_sync::Arc;
+
+#[test]
+fn all_preserves_input_order_and_shared_nonclone_payloads() {
+    struct Payload(i32);
+    let first = TaskCompletionSource::new();
+    let second = TaskCompletionSource::new();
+    let a = first.task();
+    let b = second.task();
+    let joined = Task::when_all(&[a.clone(), b.clone(), a.clone()]);
+    assert_eq!(a.observer_count(), 2);
+    assert_eq!(b.observer_count(), 1);
+    assert!(second.try_set_result(Payload(2)));
+    assert_eq!(joined.status(), TaskStatus::Pending);
+    assert!(first.try_set_result(Payload(1)));
+    let result = joined.result().unwrap().unwrap();
+    assert_eq!(
+        result.iter().map(|item| item.0).collect::<Vec<_>>(),
+        [1, 2, 1]
+    );
+    assert!(Arc::ptr_eq(&result[0], &result[2]));
+    assert!(Arc::ptr_eq(&result[0], &a.result().unwrap().unwrap()));
+    assert!(Arc::ptr_eq(&result, &joined.result().unwrap().unwrap()));
+}
+
+#[test]
+fn all_fails_fast_and_detaches_without_cancelling_other_tasks() {
+    for error in [
+        TaskError::fault("first"),
+        TaskError::Cancelled,
+        TaskError::Abandoned,
+    ] {
+        let first = TaskCompletionSource::<i32>::new();
+        let other = TaskCompletionSource::<i32>::new();
+        let a = first.task();
+        let b = other.task();
+        let joined = Task::when_all(&[a, b.clone(), b.clone()]);
+        assert_eq!(b.observer_count(), 2);
+        assert!(first.try_set_error(error.clone()));
+        assert_eq!(joined.result().unwrap().unwrap_err(), error);
+        assert_eq!(b.observer_count(), 0);
+        assert_eq!(b.status(), TaskStatus::Pending);
+        assert!(other.try_set_result(9));
+        assert_eq!(joined.result().unwrap().unwrap_err(), error);
+    }
+}
+
+#[test]
+fn any_returns_original_terminal_task_including_failures() {
+    for error in [TaskError::fault("winner"), TaskError::Cancelled] {
+        let first = TaskCompletionSource::<i32>::new();
+        let second = TaskCompletionSource::<i32>::new();
+        let a = first.task();
+        let b = second.task();
+        let joined = Task::when_any(&[a.clone(), b.clone(), b.clone()]);
+        assert!(second.try_set_error(error.clone()));
+        assert!(joined.is_completed_successfully());
+        let winner = joined.result().unwrap().unwrap();
+        assert_eq!(winner.pending_identity(), b.pending_identity());
+        assert_eq!(winner.result().unwrap().unwrap_err(), error);
+        assert_eq!(a.observer_count(), 0);
+        assert!(first.try_set_result(5));
+        assert_eq!(
+            joined.result().unwrap().unwrap().pending_identity(),
+            b.pending_identity()
+        );
+    }
+}
+
+#[test]
+fn ready_and_empty_contracts_match_jvm() {
+    let empty = Task::<i32>::when_all(&[]);
+    assert!(empty.result().unwrap().unwrap().is_empty());
+    assert!(Task::when_all_void(&[]).is_completed_successfully());
+    assert!(!Task::<i32>::when_any(&[]).is_completed());
+    let ready = Task::when_any(&[Task::from_result(3), Task::from_error(TaskError::Cancelled)]);
+    assert_eq!(
+        *ready.result().unwrap().unwrap().result().unwrap().unwrap(),
+        3
+    );
+    let joined = Task::when_all(&[
+        Task::<i32>::from_error(TaskError::Cancelled),
+        Task::from_error(TaskError::fault("later")),
+    ]);
+    assert_eq!(joined.result().unwrap().unwrap_err(), TaskError::Cancelled);
+    let void = ScriptCompletionSource::<()>::new();
+    let joined = Task::when_all_void(&[void.task(), void.task()]);
+    void.set_result(()).unwrap();
+    assert!(joined.is_completed_successfully());
+}
+
+#[test]
+fn combined_handle_or_observer_keeps_subscriptions_alive_only_as_needed() {
+    let first = ScriptCompletionSource::<i32>::new();
+    let task = first.task();
+    let joined = Task::when_any(std::slice::from_ref(&task));
+    let observer = joined.observe();
+    drop(joined);
+    assert_eq!(task.observer_count(), 1);
+    drop(observer);
+    assert_eq!(task.observer_count(), 0);
+    let joined = Task::when_all(std::slice::from_ref(&task));
+    drop(first);
+    assert!(!joined.is_completed());
+    assert_eq!(task.observer_count(), 1);
+    drop(joined);
+    assert_eq!(task.observer_count(), 0);
+}
+
+#[test]
+fn registration_and_completion_races_have_one_winner_and_no_stranded_observer() {
+    for iteration in 0..256 {
+        let sources = [TaskCompletionSource::new(), TaskCompletionSource::new()];
+        let tasks = [sources[0].task(), sources[1].task()];
+        let barrier = Barrier::new(3);
+        let (any, all) = thread::scope(|threads| {
+            threads.spawn(|| {
+                barrier.wait();
+                sources[0].try_set_result(iteration);
+            });
+            threads.spawn(|| {
+                barrier.wait();
+                sources[1].try_set_result(-iteration);
+            });
+            barrier.wait();
+            let any = Task::when_any(&tasks);
+            let all = Task::when_all(&tasks);
+            (any, all)
+        });
+        let winner = any.result().unwrap().unwrap();
+        assert!(
+            tasks
+                .iter()
+                .any(|task| task.pending_identity() == winner.pending_identity())
+        );
+        let values = all.result().unwrap().unwrap();
+        assert_eq!((*values[0], *values[1]), (iteration, -iteration));
+        assert!(tasks.iter().all(|task| task.observer_count() == 0));
+    }
+}
+
+#[test]
+#[ignore = "local release-mode microbenchmark"]
+fn ready_void_join_bypasses_pending_coordinator() {
+    use std::{hint::black_box, time::Instant};
+
+    use super::{coordinator::Coordinator, unit::AllUnit};
+    let tasks = [
+        Task::from_result(()),
+        Task::from_result(()),
+        Task::from_result(()),
+    ];
+    const CALLS: usize = 1 << 17;
+    let sample = |reference: bool| {
+        let time = Instant::now();
+        for _ in 0..CALLS {
+            let tasks = black_box(&tasks);
+            let result = if reference {
+                Coordinator::subscribe(tasks, AllUnit::new(tasks.len()), 0)
+            } else {
+                Task::when_all_void(tasks)
+            };
+            assert!(black_box(result.is_completed_successfully()));
+        }
+        time.elapsed().as_secs_f64() * 1e9 / CALLS as f64
+    };
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    for _ in 0..9 {
+        before.push(sample(true));
+        after.push(sample(false));
+        after.push(sample(false));
+        before.push(sample(true));
+    }
+    before.sort_by(f64::total_cmp);
+    after.sort_by(f64::total_cmp);
+    eprintln!(
+        "ready void combination (3 inputs), ns/op: forced subscription p50 {:.3}; terminal-prefix p50 {:.3}; samples {before:?} {after:?}",
+        before[9], after[9],
+    );
+}

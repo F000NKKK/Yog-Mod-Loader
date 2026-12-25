@@ -11,7 +11,23 @@ use yog_sync::{Arc, Mutex};
 
 enum State<T> {
     Pending(Vec<Option<Waker>>),
+    Joined(Box<JoinedWaiters>),
     Complete(TaskOutcome<T>),
+}
+
+struct JoinedWaiters {
+    waiters: Vec<Option<Waker>>,
+    owner: Arc<dyn Send + Sync>,
+}
+
+impl<T> State<T> {
+    fn waiters(&mut self) -> Option<&mut Vec<Option<Waker>>> {
+        match self {
+            Self::Pending(waiters) => Some(waiters),
+            Self::Joined(joined) => Some(&mut joined.waiters),
+            Self::Complete(_) => None,
+        }
+    }
 }
 
 pub(crate) struct Shared<T> {
@@ -25,24 +41,36 @@ impl<T> Shared<T> {
         }
     }
 
+    /// Retain the coordinator only while its combined result is pending.
+    /// The coordinator holds a Weak back-reference to this output.
+    pub(crate) fn retain_join(&self, owner: Arc<dyn Send + Sync>) {
+        let mut state = self.state.lock();
+        if let State::Pending(waiters) = &mut *state {
+            *state = State::Joined(Box::new(JoinedWaiters {
+                waiters: mem::take(waiters),
+                owner,
+            }));
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn observer_count(&self) -> usize {
-        match &*self.state.lock() {
-            State::Pending(waiters) => waiters.iter().flatten().count(),
-            State::Complete(_) => 0,
-        }
+        self.state
+            .lock()
+            .waiters()
+            .map_or(0, |waiters| waiters.iter().flatten().count())
     }
 
     pub(crate) fn status(&self) -> TaskStatus {
         match &*self.state.lock() {
-            State::Pending(_) => TaskStatus::Pending,
+            State::Pending(_) | State::Joined(_) => TaskStatus::Pending,
             State::Complete(outcome) => TaskStatus::outcome(outcome),
         }
     }
 
     pub(crate) fn result(&self) -> Option<TaskOutcome<T>> {
         match &*self.state.lock() {
-            State::Pending(_) => None,
+            State::Pending(_) | State::Joined(_) => None,
             State::Complete(outcome) => Some(outcome.clone()),
         }
     }
@@ -63,15 +91,21 @@ impl<T> Shared<T> {
     }
 
     fn complete_with(&self, outcome: impl FnOnce() -> TaskOutcome<T>) -> bool {
-        let waiters = {
+        let pending = {
             let mut state = self.state.lock();
             if matches!(&*state, State::Complete(_)) {
                 return false;
             }
-            match mem::replace(&mut *state, State::Complete(outcome())) {
-                State::Pending(waiters) => waiters,
-                State::Complete(_) => unreachable!("checked pending"),
+            mem::replace(&mut *state, State::Complete(outcome()))
+        };
+        let waiters = match pending {
+            State::Pending(waiters) => waiters,
+            State::Joined(joined) => {
+                let JoinedWaiters { waiters, owner } = *joined;
+                drop(owner);
+                waiters
             }
+            State::Complete(_) => unreachable!("checked pending"),
         };
         for waker in waiters.into_iter().flatten() {
             waker.wake();
@@ -90,8 +124,10 @@ impl<T> Shared<T> {
                 *registration = None;
                 Poll::Ready(outcome.clone())
             }
-            State::Pending(waiters) => {
-                register(waiters, registration, cx.waker());
+            pending => {
+                if let Some(waiters) = pending.waiters() {
+                    register(waiters, registration, cx.waker());
+                }
                 Poll::Pending
             }
         }
@@ -102,7 +138,7 @@ impl<T> Shared<T> {
             return;
         };
         let mut state = self.state.lock();
-        if let State::Pending(waiters) = &mut *state {
+        if let Some(waiters) = state.waiters() {
             waiters[index] = None;
             while waiters.last().is_some_and(Option::is_none) {
                 waiters.pop();

@@ -1,0 +1,24 @@
+fn main() {
+    assert!(*YsJoinWork::ys_Empty().result().unwrap().unwrap());
+    assert!(*YsJoinWork::ys_Manual().result().unwrap().unwrap());
+    assert!(*YsJoinWork::ys_FailFast().result().unwrap().unwrap());
+    assert_eq!(YsJoinWork::ys_Cancel().result().unwrap(), Err(TaskError::Cancelled));
+    let plan: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+    assert_eq!(plan.drivers, DriverPlan::Compute);
+    let scheduler = Scheduler::from_plan(plan).unwrap();
+    let mut tasks = Vec::new();
+    for _ in 0..256 {
+        let a = TaskCompletionSource::new();
+        let b = TaskCompletionSource::new();
+        let joined = scheduler.with_context(|| YsJoinWork::ys_AcrossGates(a.task(), b.task()));
+        assert!(!joined.is_completed());
+        tasks.push((a,b,joined));
+    }
+    for (a,b,joined) in tasks.into_iter().rev() {
+        assert!(b.try_set_result(()));
+        assert!(!joined.is_completed());
+        assert!(a.try_set_result(()));
+        assert!(*wait(joined.observe()).unwrap());
+        assert!(*wait(joined.observe()).unwrap());
+    }
+}
