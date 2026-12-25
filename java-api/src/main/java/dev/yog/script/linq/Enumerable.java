@@ -339,7 +339,8 @@ public final class Enumerable {
     }
 
     public static <T> T ElementAt(IEnumerable<T> source, int index) {
-        return first(stream(source).skip(Math.max(0, index)), index >= 0);
+        // Invalid indices must not enumerate or evaluate a lazy source.
+        return index < 0 ? none(true) : first(stream(source).skip(index), true);
     }
 
     public static <T> T ElementAtOrDefault(IEnumerable<T> source, int index) {

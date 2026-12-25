@@ -130,3 +130,50 @@ fn same_authored_single_matches_cardinality_and_fused_pipeline() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn element_at_rejects_negative_indices_before_enumerating() {
+    let source = r#"
+using System.Linq;
+public sealed class IndexQueries {
+    public readonly i32 At(in i32[] values, i32 index) => values.ElementAt(index);
+    public readonly i32? Default(in i32[] values, i32 index) => values.ElementAtOrDefault(index);
+    public readonly i32 Lazy(in i32[] values, i32 index) =>
+        values.Where(x => 10 / x > 0).ElementAt(index);
+    public readonly i32? LazyDefault(in i32[] values, i32 index) =>
+        values.Where(x => 10 / x > 0).ElementAtOrDefault(index);
+    public readonly i32 Visits(in i32[] values, i32 index) {
+        let mut visits = 0;
+        let item = values.Where(x => {
+            visits += 1;
+            return x > 0;
+        }).ElementAt(index);
+        return item * 100 + visits;
+    }
+}
+"#;
+    let Some(result) = support::run(
+        &[("IndexQueries.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> {
+            var q = new t.IndexQueriesScript.IndexQueries();
+            for (int index : new int[]{Integer.MIN_VALUE,-1,3,Integer.MAX_VALUE}) {
+                try { q.At(new int[]{3,4,5}, index); return "invalid index accepted"; }
+                catch (IllegalStateException ex) { if (!ex.getMessage().equals("the sequence has no items")) return "inconsistent error"; }
+                if (q.Default(new int[]{3,4,5},index)!=null) return "default invalid";
+            }
+            try { q.At(new int[]{},0); return "empty accepted"; }
+            catch (IllegalStateException expected) {}
+            if (q.At(new int[]{3,4,5},0)!=3 || q.At(new int[]{3,4,5},2)!=5 || q.Default(new int[]{3,4,5},1)!=4) return "valid index";
+            try { q.Lazy(new int[]{0},-1); return "negative lazy index accepted"; }
+            catch (IllegalStateException expected) {}
+            if(q.LazyDefault(new int[]{0},-1)!=null)return "negative default";
+            try { q.Lazy(new int[]{0},0); return "callback fault skipped"; }
+            catch (ArithmeticException expected) {}
+            if(q.Visits(new int[]{-1,2,-3,4,5},1)!=404)return "visited too much";
+            return "PASS";
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
