@@ -11,7 +11,7 @@ use yog_script_ids::{
 };
 
 use super::{
-    Resolution, ResolutionKind, Result, authored_name, emit, named_type, native_type,
+    Resolution, ResolutionKind, Result, authored_name, emit, named_type, native_type, optional,
     returned_expression, shared_item,
 };
 
@@ -35,19 +35,53 @@ pub(super) fn render(
     if let Some(result) = scalar_task(method) {
         return scalar_consumer(method, types, scope, visibility, result).map(Some);
     }
-    let awaited = returned_expression(method)?;
-    let plan = checked_await(awaited, types, &parameter.name.text)?;
-    validate_return(method, &plan)?;
-    let service = native_type(plan.service, scope)?;
-    let lookup = plan.lookup(scope, ResolutionKind::Async)?;
-    let name = emit::ident("ys", &method.name.text)?;
-    let lease = emit::ident("v", &parameter.name.text)?;
-    Ok(Some(format!(
-        "{visibility}fn {name}({lease}: ::yog_di::Arc<::yog_di::Scope>) -> ::yog_script_runtime::Task<{service}> {{\n::yog_script_runtime::Task::start_shared(async move {{\nlet resolved = {lease}.{lookup}.await.map_err(|error| ::yog_script_runtime::TaskError::fault(error.to_string()));\n::std::mem::drop({lease});\nresolved\n}})\n}}\n"
-    )))
+    let item = task_item(method).ok_or("native async DI requires an explicit Task return")?;
+    let (kind, written) = if let Some(item) = optional::written_item(item) {
+        (ResolutionKind::OptionalAsync, item)
+    } else {
+        (
+            ResolutionKind::Async,
+            shared_item(item).ok_or("native async DI requires Shared<T> or Shared<T>?")?,
+        )
+    };
+    let plan = checked_await(
+        returned_expression(method)?,
+        types,
+        &parameter.name.text,
+        kind,
+    )?;
+    if !named_type(written, authored_name(plan.service)?) {
+        return Err("native async DI requires the exact declared Task result".into());
+    }
+    render_adapter(method, scope, visibility, &plan, kind).map(Some)
 }
 
-fn checked_await<'a>(awaited: &Expr, types: &'a Types, parameter: &str) -> Result<Resolution<'a>> {
+fn render_adapter(
+    method: &Method,
+    scope: &emit::Scope<'_>,
+    visibility: &str,
+    plan: &Resolution<'_>,
+    kind: ResolutionKind,
+) -> Result<String> {
+    let service = native_type(plan.service, scope)?;
+    let (result, start) = match kind {
+        ResolutionKind::OptionalAsync => (format!("Option<::yog_di::Arc<{service}>>"), "start"),
+        _ => (service, "start_shared"),
+    };
+    let lookup = plan.lookup(scope, kind)?;
+    let name = emit::ident("ys", &method.name.text)?;
+    let lease = emit::ident("v", &method.params[0].name.text)?;
+    Ok(format!(
+        "{visibility}fn {name}({lease}: ::yog_di::Arc<::yog_di::Scope>) -> ::yog_script_runtime::Task<{result}> {{\n::yog_script_runtime::Task::{start}(async move {{\nlet resolved = {lease}.{lookup}.await.map_err(|error| ::yog_script_runtime::TaskError::fault(error.to_string()));\n::std::mem::drop({lease});\nresolved\n}})\n}}\n"
+    ))
+}
+
+fn checked_await<'a>(
+    awaited: &Expr,
+    types: &'a Types,
+    parameter: &str,
+    kind: ResolutionKind,
+) -> Result<Resolution<'a>> {
     let ExprKind::Unary {
         op: UnOp::Await,
         expr: call,
@@ -55,9 +89,14 @@ fn checked_await<'a>(awaited: &Expr, types: &'a Types, parameter: &str) -> Resul
     else {
         return Err("native async DI must directly await Scope resolution".into());
     };
-    let (plan, receiver) = Resolution::checked_operation(call, types, ResolutionKind::Async)?;
+    let (plan, receiver) = Resolution::checked_operation(call, types, kind)?;
     validate_receiver(receiver, types, parameter)?;
-    if types.of(awaited) != Some(&Type::Own(SHARED.to_owned(), vec![plan.service.clone()]))
+    let expected = match kind {
+        ResolutionKind::OptionalAsync => ResolutionKind::Optional,
+        _ => ResolutionKind::Sync,
+    }
+    .result_type(plan.service);
+    if types.of(awaited) != Some(&expected)
         || types.conversion(awaited).is_some()
         || types.recast(awaited).is_some()
     {
@@ -66,16 +105,19 @@ fn checked_await<'a>(awaited: &Expr, types: &'a Types, parameter: &str) -> Resul
     Ok(plan)
 }
 
-fn scalar_task(method: &Method) -> Option<String> {
+fn task_item(method: &Method) -> Option<&yog_script_analyze::ast::Type> {
     let ret = method.ret.as_ref()?;
     let TypeKind::Path { path, args } = &ret.kind else {
         return None;
     };
-    if path.len() != 1 || path[0].text != TASK {
-        return None;
+    match (path.as_slice(), args.as_slice()) {
+        ([name], [item]) if name.text == TASK => Some(item),
+        _ => None,
     }
-    let [item] = args.as_slice() else { return None };
-    super::scalar_decl(item).ok()
+}
+
+fn scalar_task(method: &Method) -> Option<String> {
+    super::scalar_decl(task_item(method)?).ok()
 }
 
 /// Lower a straight-line consumer of owned Shared<T> results over successive
@@ -114,7 +156,7 @@ fn scalar_consumer(
                 "native async DI scalar consumer requires immutable awaited Shared locals".into(),
             );
         };
-        let plan = checked_await(value, types, parameter)?;
+        let plan = checked_await(value, types, parameter, ResolutionKind::Async)?;
         if binding.text == *parameter
             || !scalar_scope
                 .host_di_owned_locals
@@ -203,17 +245,6 @@ fn validate_receiver(receiver: &Expr, types: &Types, parameter: &str) -> Result<
         || types.recast(receiver).is_some()
     {
         return Err("native async DI must use the exact bundled scope lease".into());
-    }
-    Ok(())
-}
-
-fn validate_return(method: &Method, plan: &Resolution<'_>) -> Result<()> {
-    let item = authored_name(plan.service)?;
-    if !method.ret.as_ref().is_some_and(|ret| {
-        matches!(&ret.kind, TypeKind::Path { path, args } if path.len() == 1 && path[0].text == TASK
-            && matches!(args.as_slice(), [ty] if shared_item(ty).is_some_and(|service| named_type(service, item))))
-    }) {
-        return Err("native async DI requires the exact Task<Shared<T>> return".into());
     }
     Ok(())
 }

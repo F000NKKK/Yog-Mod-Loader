@@ -23,6 +23,8 @@
         var lease=new dev.yog.script.Shared<>(scope);
         var first=t.AsyncHostServicesScript.AsyncHostServices.Clock(lease);
         var read=t.AsyncHostServicesScript.AsyncHostServices.Read(lease);
+        var optional=t.AsyncHostServicesScript.AsyncHostServices.OptionalClock(lease);
+        if(optional.IsCompleted())return "optional early";
         if(first.IsCompleted()||read.IsCompleted()||calls.get()!=1)return "activation";
         if(!scope.DisposeAsync().IsFaulted())return "closed during activation";
         var pool=java.util.concurrent.Executors.newFixedThreadPool(8);
@@ -40,7 +42,11 @@
         if(!dev.yog.script.Shared.Same(settings,t.AsyncHostServicesScript.AsyncHostServices.Settings(lease).Result()))return "settings";
         var keyed=t.AsyncHostServicesScript.AsyncHostServices.PrimaryClock(lease).Result();
         if(!dev.yog.script.Shared.Same(keyed,scope.ResolveKeyed(clockType,primaryType))||keyed.Value().Ticks()!=73)return "keyed";
+        if(!dev.yog.script.Shared.Same(count,t.AsyncHostServicesScript.AsyncHostServices.OptionalCount(lease).Result()))return "optional count";
+        if(!dev.yog.script.Shared.Same(settings,t.AsyncHostServicesScript.AsyncHostServices.OptionalSettings(lease).Result()))return "optional settings";
+        if(!dev.yog.script.Shared.Same(keyed,t.AsyncHostServicesScript.AsyncHostServices.OptionalPrimary(lease).Result()))return "optional keyed";
         gate.SetResult(clock);
+        if(!dev.yog.script.Shared.Same(clock,optional.Result())||optional.Result()!=optional.Result())return "optional identity";
         if(!dev.yog.script.Shared.Same(clock,first.Result()))return "identity";
         for(var task:tasks)if(!dev.yog.script.Shared.Same(clock,task.Result()))return "shared";
         if(read.Result()!=132)return "scalar async DI";
@@ -48,8 +54,12 @@
         scope.Dispose();
         if(!t.AsyncHostServicesScript.AsyncHostServices.Clock(lease).IsFaulted()||clock.Value().Ticks()!=42)return "closed";
         root.Dispose();
+        if(!t.AsyncHostServicesScript.AsyncHostServices.OptionalClock(lease).IsFaulted())return "optional closed";
         var missing=new dev.yog.script.dependencyinjection.ContainerBuilder().Build().CreateScope();
         if(!t.AsyncHostServicesScript.AsyncHostServices.Clock(new dev.yog.script.Shared<>(missing)).IsFaulted())return "missing";
+        var missingLease=new dev.yog.script.Shared<>(missing);
+        if(t.AsyncHostServicesScript.AsyncHostServices.OptionalClock(missingLease).Result()!=null||
+            t.AsyncHostServicesScript.AsyncHostServices.OptionalPrimary(missingLease).Result()!=null)return "optional absence";
         var partialBuilder = new dev.yog.script.dependencyinjection.ContainerBuilder();
         var keyedCalls = new java.util.concurrent.atomic.AtomicInteger();
         partialBuilder.Register(clockType,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->clock);
@@ -64,6 +74,37 @@
         partial.Dispose();
         partialRoot.Dispose();
 
+        var failures=new java.util.concurrent.atomic.AtomicInteger();
+        var failingBuilder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+        failingBuilder.<t.ClockScript.Clock>RegisterAsync(clockType,dev.yog.script.dependencyinjection.Lifetime.Scoped,()-> {
+            if(failures.incrementAndGet()==1)throw new dev.yog.script.YsPanic("missing service from factory","");
+            return dev.yog.script.threading.tasks.Task.FromResult(clock);
+        });
+        var failingRoot=failingBuilder.Build();var failingScope=failingRoot.CreateScope();
+        var failingLease=new dev.yog.script.Shared<>(failingScope);
+        var failed=t.AsyncHostServicesScript.AsyncHostServices.OptionalClock(failingLease);
+        if(!failed.IsFaulted()||!String.valueOf(failed.failureOf()).contains("missing service from factory"))return "optional swallowed factory error";
+        if(t.AsyncHostServicesScript.AsyncHostServices.OptionalClock(failingLease).Result()!=clock||failures.get()!=2)return "optional retry";
+        failingScope.Dispose();failingRoot.Dispose();
+        var cancellationGate=new dev.yog.script.threading.tasks.TaskCompletionSource1<dev.yog.script.Shared<t.ClockScript.Clock>>();
+        var starts=new java.util.concurrent.atomic.AtomicInteger();
+        var cancellingBuilder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+        cancellingBuilder.<t.ClockScript.Clock>RegisterAsync(clockType,dev.yog.script.dependencyinjection.Lifetime.Scoped,()-> {
+            if(starts.incrementAndGet()==1)return cancellationGate.Task();
+            return dev.yog.script.threading.tasks.Task.FromResult(clock);
+        });
+        var cancellingRoot=cancellingBuilder.Build();var cancellingScope=cancellingRoot.CreateScope();
+        var cancellingLease=new dev.yog.script.Shared<>(cancellingScope);
+        var cancelled=t.AsyncHostServicesScript.AsyncHostServices.OptionalClock(cancellingLease);
+        var follower=t.AsyncHostServicesScript.AsyncHostServices.Clock(cancellingLease);
+        if(cancelled.IsCompleted()||follower.IsCompleted()||starts.get()!=1)return "optional concurrent owner";
+        cancellationGate.SetCanceled();
+        for(var task:java.util.List.of(cancelled,follower)){
+            try{task.Result();return "optional cancel lost";}catch(java.util.concurrent.CancellationException expected){}
+            if(!task.IsCanceled()||task.IsFaulted())return "optional cancel status";
+        }
+        if(t.AsyncHostServicesScript.AsyncHostServices.OptionalClock(cancellingLease).Result()!=clock||starts.get()!=2)return "optional cancel retry";
+        cancellingScope.Dispose();cancellingRoot.Dispose();
         return "PASS";
     }catch(Throwable failure){return failure.toString();}
 }).get()

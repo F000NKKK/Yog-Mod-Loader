@@ -214,6 +214,7 @@ enum ResolutionKind {
     Async,
     Probe,
     Optional,
+    OptionalAsync,
 }
 
 impl ResolutionKind {
@@ -224,6 +225,10 @@ impl ResolutionKind {
             Self::Async => Type::Own(yog_script_ids::system::TASK.to_owned(), vec![shared]),
             Self::Probe => Type::Bool,
             Self::Optional => Type::Nullable(Box::new(shared)),
+            Self::OptionalAsync => Type::Own(
+                yog_script_ids::system::TASK.to_owned(),
+                vec![Type::Nullable(Box::new(shared))],
+            ),
         }
     }
 }
@@ -283,10 +288,12 @@ impl<'a> Resolution<'a> {
             (ResolutionKind::Sync, "Resolve", [service])
             | (ResolutionKind::Async, "ResolveAsync", [service])
             | (ResolutionKind::Probe, "IsRegistered", [service])
+            | (ResolutionKind::OptionalAsync, "TryResolveAsync", [service])
             | (ResolutionKind::Optional, "TryResolve", [service]) => (service, None),
             (ResolutionKind::Sync, "ResolveKeyed", [service, key])
             | (ResolutionKind::Async, "ResolveKeyedAsync", [service, key])
             | (ResolutionKind::Probe, "IsRegisteredKeyed", [service, key])
+            | (ResolutionKind::OptionalAsync, "TryResolveKeyedAsync", [service, key])
             | (ResolutionKind::Optional, "TryResolveKeyed", [service, key]) => (service, Some(key)),
             _ => {
                 return Err("native DI requires an exact bundled Scope operation".into());
@@ -322,6 +329,7 @@ impl<'a> Resolution<'a> {
             ResolutionKind::Async => ("resolve", "_async"),
             ResolutionKind::Probe => ("is_registered", ""),
             ResolutionKind::Optional => ("try_resolve", ""),
+            ResolutionKind::OptionalAsync => ("try_resolve", "_async"),
         };
         match self.key {
             Some(key) => Ok(format!(

@@ -50,6 +50,8 @@ fn main() {
     let first = pool.with_context(|| YsAsyncHostServices::ys_Clock(scope.clone()));
     assert!(!first.is_completed());
     let read = pool.with_context(|| YsAsyncHostServices::ys_Read(scope.clone()));
+    let optional = pool.with_context(|| YsAsyncHostServices::ys_OptionalClock(scope.clone()));
+    assert!(!optional.is_completed());
     assert!(!read.is_completed());
     assert_eq!(calls.load(Ordering::SeqCst),1);
     assert!(Arc::get_mut(&mut scope).is_none());
@@ -76,7 +78,14 @@ fn main() {
     let keyed = YsAsyncHostServices::ys_PrimaryClock(scope.clone()).result().unwrap().unwrap();
     assert!(Arc::ptr_eq(&keyed,&scope.resolve_keyed::<YsClock,YsPrimary>().unwrap()));
     assert_eq!(keyed.ys_Ticks(),73);
+    let optional_count = YsAsyncHostServices::ys_OptionalCount(scope.clone());
+    assert!(Arc::ptr_eq(&count, optional_count.result().unwrap().unwrap().as_ref().as_ref().unwrap()));
+    assert!(Arc::ptr_eq(&settings, YsAsyncHostServices::ys_OptionalSettings(scope.clone()).result().unwrap().unwrap().as_ref().as_ref().unwrap()));
+    assert!(Arc::ptr_eq(&keyed,YsAsyncHostServices::ys_OptionalPrimary(scope.clone()).result().unwrap().unwrap().as_ref().as_ref().unwrap()));
     gate.try_set_result(());
+    let saved = wait(optional.observe()).unwrap();
+    assert!(Arc::ptr_eq(&clock,saved.as_ref().as_ref().unwrap()));
+    assert!(Arc::ptr_eq(&saved,&wait(optional.observe()).unwrap()));
     assert!(Arc::ptr_eq(&clock,&wait(first.observe()).unwrap()));
     for task in results { assert!(Arc::ptr_eq(&clock,&wait(task.observe()).unwrap())); }
     assert_eq!(*wait(read.observe()).unwrap(),132);
@@ -88,11 +97,34 @@ fn main() {
     pool.shutdown(Duration::from_secs(1));
     wait(Arc::get_mut(&mut scope).unwrap().dispose_async()).unwrap();
     assert!(YsAsyncHostServices::ys_Clock(scope.clone()).is_faulted());
+    assert!(YsAsyncHostServices::ys_OptionalClock(scope.clone()).is_faulted());
     assert_eq!(clock.ys_Ticks(),42);
     drop(scope);
     wait(root.dispose_async()).unwrap();
     let missing = Arc::new(ContainerBuilder::new().build().unwrap().scope());
-    assert!(YsAsyncHostServices::ys_Clock(missing).is_faulted());
+    assert!(YsAsyncHostServices::ys_Clock(missing.clone()).is_faulted());
+    assert!(YsAsyncHostServices::ys_OptionalClock(missing.clone()).result().unwrap().unwrap().is_none());
+    assert!(YsAsyncHostServices::ys_OptionalPrimary(missing.clone()).result().unwrap().unwrap().is_none());
+    assert_eq!(Arc::strong_count(&missing),1);
+    // A real registered factory error is not absence; the cache permits retry.
+    let mut builder = ContainerBuilder::new();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let called = attempts.clone();
+    let held = clock.clone();
+    builder.try_register_async::<YsClock,_,_,_>(Lifetime::Scoped, (), move |()| {
+        let called = called.clone();
+        let held = held.clone();
+        async move {
+            if called.fetch_add(1,Ordering::SeqCst)==0 {
+                Err(Error::MissingService {service:yog_di::ServiceKey::of::<i32>(), required_by:None})
+            } else { Ok(held) }
+        }
+    }).unwrap();
+    let failing = Arc::new(builder.build().unwrap().scope());
+    assert!(YsAsyncHostServices::ys_OptionalClock(failing.clone()).is_faulted());
+    assert!(Arc::ptr_eq(&clock,YsAsyncHostServices::ys_OptionalClock(failing.clone()).result().unwrap().unwrap().as_ref().as_ref().unwrap()));
+    assert_eq!(attempts.load(Ordering::SeqCst),2);
+    assert_eq!(Arc::strong_count(&failing),1);
     // First resolution succeeds; the second is absent. A later keyed
     // factory must not run and the consumer must release its owned lease.
     let mut builder = ContainerBuilder::new();
@@ -172,7 +204,7 @@ fn main() {
     }).unwrap();
     let scope = Arc::new(builder.build().unwrap().scope());
     let pool = scheduler();
-    let cancelled = pool.with_context(|| YsAsyncHostServices::ys_Clock(scope.clone()));
+    let cancelled = pool.with_context(|| YsAsyncHostServices::ys_OptionalClock(scope.clone()));
     assert_eq!(calls.load(Ordering::SeqCst),1);
     pool.shutdown(Duration::from_secs(1));
     assert!(matches!(wait(cancelled.observe()), Err(TaskError::Cancelled)));

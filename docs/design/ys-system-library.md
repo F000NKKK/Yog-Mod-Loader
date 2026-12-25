@@ -1914,8 +1914,24 @@ existing native resolution failure path. The equivalent source runs on
 native Rust debug/release and the actual JVM; native fixtures also
 check transient activation counts, external handle identity and retry.
 Arbitrary nullable aliases, mutable/escaping nullable locals,
-ambiguous local shadowing and native async optional lowering remain
-outside this checked subset.
+ambiguous local shadowing remain outside this checked subset.
+
+The checked direct asynchronous adapter also supports the same authored
+`Task<Shared<T>?>` return for an owned `Shared<Scope>` lease and an exact
+`await scope.Value.TryResolveAsync<T>()` or keyed variant. Native lowering
+returns `Task<Option<Arc<T>>>`, with the normal runtime task result owner
+around the optional payload and the existing service Arc inside it.
+There is one activation lookup and one compiled frame, not an extra
+forwarding task, metadata probe or cache. The lease is dropped on
+settlement or cancellation, and observing success repeatedly preserves
+the service identity. Absence, activation failure and cancellation
+remain distinct. Required `Task<Shared<T>>` retains its existing
+`start_shared` fast path. Arbitrary optional async locals, nullable
+payloads in other native async methods and generic service ABIs remain
+outside this subset. The authored fixture is run on native debug/release
+and the actual JVM, including pending shared activation, keyed/scalar/
+record results, missing/closed scopes, factory failure/retry and
+cancellation/retry.
 
 The native fixture `native_di/benchmark.rs.txt` compares the actual
 generated IsRegistered + Resolve consumer with the TryResolve consumer

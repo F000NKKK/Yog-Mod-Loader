@@ -41,6 +41,15 @@ fn asynchronous_scope_lease_keeps_the_existing_graph_and_shared_identity() {
     );
     assert!(code.contains("Task<YsClock>"), "{code}");
     assert!(!code.contains("Task<::yog_di::Arc"), "{code}");
+    assert!(
+        code.contains("Task<Option<::yog_di::Arc<YsClock>>>"),
+        "{code}"
+    );
+    assert!(
+        code.contains("try_resolve_keyed_async::<YsClock, YsPrimary>()"),
+        "{code}"
+    );
+    assert!(code.contains("try_resolve_async::<YsClock>()"), "{code}");
     let probe = NativeProbe::new(
         &code,
         include_str!("../fixtures/native_di/async-driver.rs.txt"),
@@ -79,6 +88,18 @@ fn asynchronous_scope_rejects_borrowed_or_unchecked_resolution() {
             "await Task.FromResult(scope.Value.Resolve<Clock>())",
         ),
         ADAPTER.replace("public static async", "public readonly async"),
+        ADAPTER.replace(
+            "=> await scope.Value.TryResolveAsync<Clock>();",
+            "=> await Task.FromResult(scope.Value.TryResolve<Clock>());",
+        ),
+        ADAPTER.replace(
+            "Task<Shared<Clock>?> OptionalClock",
+            "Task<Shared<Clock>> OptionalClock",
+        ),
+        ADAPTER.replace(
+            "Task<Shared<Clock>?> OptionalClock",
+            "Task<Shared<Settings>?> OptionalClock",
+        ),
     ] {
         assert!(
             lower_project_with_runtime(&sources(&source)).is_err(),

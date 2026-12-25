@@ -20,4 +20,17 @@ public sealed class AsyncHostServices {
         let keyed = await scope.Value.ResolveKeyedAsync<Clock, Primary>();
         return clock.Value.Ticks + count.Value + keyed.Value.Ticks;
     }
+
+    public static async Task<Shared<Clock>?> OptionalClock(Shared<Scope> scope)
+        => await scope.Value.TryResolveAsync<Clock>();
+
+    public static async Task<Shared<Clock>?> OptionalPrimary(Shared<Scope> scope) {
+        return await scope.Value.TryResolveKeyedAsync<Clock, Primary>();
+    }
+
+    public static async Task<Shared<i32>?> OptionalCount(Shared<Scope> scope)
+        => await scope.Value.TryResolveAsync<i32>();
+
+    public static async Task<Shared<Settings>?> OptionalSettings(Shared<Scope> scope)
+        => await scope.Value.TryResolveAsync<Settings>();
 }
