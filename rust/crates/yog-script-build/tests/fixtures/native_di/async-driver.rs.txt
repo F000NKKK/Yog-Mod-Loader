@@ -49,6 +49,8 @@ fn main() {
     let pool = scheduler();
     let first = pool.with_context(|| YsAsyncHostServices::ys_Clock(scope.clone()));
     assert!(!first.is_completed());
+    let read = pool.with_context(|| YsAsyncHostServices::ys_Read(scope.clone()));
+    assert!(!read.is_completed());
     assert_eq!(calls.load(Ordering::SeqCst),1);
     assert!(Arc::get_mut(&mut scope).is_none());
     assert_eq!(wait(root.dispose_async()), Err(Error::ContainerInUse));
@@ -77,6 +79,7 @@ fn main() {
     gate.try_set_result(());
     assert!(Arc::ptr_eq(&clock,&wait(first.observe()).unwrap()));
     for task in results { assert!(Arc::ptr_eq(&clock,&wait(task.observe()).unwrap())); }
+    assert_eq!(*wait(read.observe()).unwrap(),132);
     assert_eq!(calls.load(Ordering::SeqCst),1);
     assert!(Arc::ptr_eq(&clock,&wait(scope.resolve_async::<YsClock>()).unwrap()));
     // A terminal task does not retain its scope lease; explicit Rust lifetime
@@ -90,6 +93,66 @@ fn main() {
     wait(root.dispose_async()).unwrap();
     let missing = Arc::new(ContainerBuilder::new().build().unwrap().scope());
     assert!(YsAsyncHostServices::ys_Clock(missing).is_faulted());
+    // First resolution succeeds; the second is absent. A later keyed
+    // factory must not run and the consumer must release its owned lease.
+    let mut builder = ContainerBuilder::new();
+    builder.instance::<YsClock>(clock.clone()).unwrap();
+    let keyed_calls = Arc::new(AtomicUsize::new(0));
+    let observed = keyed_calls.clone();
+    builder.register_keyed::<YsClock,YsPrimary,_,_>(Lifetime::Scoped,(),move |()| {
+        observed.fetch_add(1,Ordering::SeqCst);
+        Arc::new(YsClock::new(73))
+    }).unwrap();
+    let mut root = builder.build().unwrap();
+    let mut partial = Arc::new(root.scope());
+    assert!(YsAsyncHostServices::ys_Read(partial.clone()).is_faulted());
+    assert_eq!(keyed_calls.load(Ordering::SeqCst),0);
+    assert_eq!(Arc::strong_count(&partial),1);
+    wait(Arc::get_mut(&mut partial).unwrap().dispose_async()).unwrap();
+    drop(partial);
+    wait(root.dispose_async()).unwrap();
+
+    // Cancellation after a successful first resolution must drop the frame's
+    // lease and the in-flight second activation, without starting the third.
+    let gate = TaskCompletionSource::new();
+    let pending = gate.task();
+    let counts = Arc::new(AtomicUsize::new(0));
+    let attempts = counts.clone();
+    let keyed_calls = Arc::new(AtomicUsize::new(0));
+    let keyed_activations = keyed_calls.clone();
+    let mut builder = ContainerBuilder::new();
+    builder.instance::<YsClock>(clock.clone()).unwrap();
+    builder.register_async::<i32,_,_,_>(Lifetime::Scoped,(),move |()| {
+        let pending = pending.clone();
+        let attempts = attempts.clone();
+        async move {
+            attempts.fetch_add(1,Ordering::SeqCst);
+            pending.observe().await.unwrap();
+            Arc::new(17)
+        }
+    }).unwrap();
+    builder.register_keyed::<YsClock,YsPrimary,_,_>(Lifetime::Scoped,(),move |()| {
+        keyed_activations.fetch_add(1,Ordering::SeqCst);
+        Arc::new(YsClock::new(73))
+    }).unwrap();
+    let scope = Arc::new(builder.build().unwrap().scope());
+    let pool = scheduler();
+    let read = pool.with_context(|| YsAsyncHostServices::ys_Read(scope.clone()));
+    assert!(!read.is_completed());
+    assert_eq!(counts.load(Ordering::SeqCst),1);
+    pool.shutdown(Duration::from_secs(1));
+    assert!(matches!(wait(read.observe()), Err(TaskError::Cancelled)));
+    let deadline = Instant::now()+Duration::from_secs(2);
+    while Arc::strong_count(&scope)!=1 { assert!(Instant::now()<deadline);thread::yield_now(); }
+    assert_eq!(keyed_calls.load(Ordering::SeqCst),0);
+    let pool = scheduler();
+    let retry = pool.with_context(|| YsAsyncHostServices::ys_Read(scope.clone()));
+    assert_eq!(counts.load(Ordering::SeqCst),2);
+    gate.try_set_result(());
+    assert_eq!(*wait(retry.observe()).unwrap(),132);
+    assert_eq!(keyed_calls.load(Ordering::SeqCst),1);
+    pool.shutdown(Duration::from_secs(1));
+
 
     // Cancellation of a scheduler-owned frame drops its Arc<Scope> lease
     // and the graph's activation reservation; a new runtime can retry it.

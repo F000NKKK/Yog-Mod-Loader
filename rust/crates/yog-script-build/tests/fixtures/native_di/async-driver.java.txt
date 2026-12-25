@@ -22,7 +22,8 @@
         var scope=root.CreateScope();
         var lease=new dev.yog.script.Shared<>(scope);
         var first=t.AsyncHostServicesScript.AsyncHostServices.Clock(lease);
-        if(first.IsCompleted()||calls.get()!=1)return "activation";
+        var read=t.AsyncHostServicesScript.AsyncHostServices.Read(lease);
+        if(first.IsCompleted()||read.IsCompleted()||calls.get()!=1)return "activation";
         if(!scope.DisposeAsync().IsFaulted())return "closed during activation";
         var pool=java.util.concurrent.Executors.newFixedThreadPool(8);
         var futures=new java.util.ArrayList<java.util.concurrent.Future<java.util.ArrayList<dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<t.ClockScript.Clock>>>>>();
@@ -42,12 +43,27 @@
         gate.SetResult(clock);
         if(!dev.yog.script.Shared.Same(clock,first.Result()))return "identity";
         for(var task:tasks)if(!dev.yog.script.Shared.Same(clock,task.Result()))return "shared";
+        if(read.Result()!=132)return "scalar async DI";
         if(calls.get()!=1)return "duplicate activation";
         scope.Dispose();
         if(!t.AsyncHostServicesScript.AsyncHostServices.Clock(lease).IsFaulted()||clock.Value().Ticks()!=42)return "closed";
         root.Dispose();
         var missing=new dev.yog.script.dependencyinjection.ContainerBuilder().Build().CreateScope();
         if(!t.AsyncHostServicesScript.AsyncHostServices.Clock(new dev.yog.script.Shared<>(missing)).IsFaulted())return "missing";
+        var partialBuilder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+        var keyedCalls = new java.util.concurrent.atomic.AtomicInteger();
+        partialBuilder.Register(clockType,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->clock);
+        partialBuilder.RegisterKeyed(clockType,primaryType,dev.yog.script.dependencyinjection.Lifetime.Scoped,()-> {
+            keyedCalls.incrementAndGet();
+            return new dev.yog.script.Shared<>(new t.ClockScript.Clock(73));
+        });
+        var partialRoot=partialBuilder.Build();
+        var partial=partialRoot.CreateScope();
+        if(!t.AsyncHostServicesScript.AsyncHostServices.Read(new dev.yog.script.Shared<>(partial)).IsFaulted())return "missing second";
+        if(keyedCalls.get()!=0)return "resolution continued after fault";
+        partial.Dispose();
+        partialRoot.Dispose();
+
         return "PASS";
     }catch(Throwable failure){return failure.toString();}
 }).get()

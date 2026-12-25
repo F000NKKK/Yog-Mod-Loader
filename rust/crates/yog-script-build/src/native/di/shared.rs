@@ -132,6 +132,7 @@ pub(in crate::native) fn shared_place(
 fn enabled(scope: &emit::Scope<'_>) -> bool {
     scope.host_di_scope.is_some()
         || !scope.host_di_shared_parameters.is_empty()
+        || !scope.host_di_owned_locals.is_empty()
         || (scope.instance_receiver && !scope.host_di_shared_fields.is_empty())
 }
 
@@ -149,7 +150,9 @@ fn handle(receiver: &Expr, types: &Types, scope: &emit::Scope<'_>) -> Result<Str
     }
     if let ExprKind::Ident(name) = &receiver.kind
         && types.is_local(receiver)
-        && (scope.host_di_scope.is_some() || borrowed_parameter(receiver, types, scope))
+        && (scope.host_di_scope.is_some()
+            || scope.host_di_owned_locals.contains(name.as_str())
+            || borrowed_parameter(receiver, types, scope))
     {
         emit::ident("v", name)
     } else {

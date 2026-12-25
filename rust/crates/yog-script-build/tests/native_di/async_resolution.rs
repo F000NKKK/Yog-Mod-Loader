@@ -86,3 +86,27 @@ fn asynchronous_scope_rejects_borrowed_or_unchecked_resolution() {
         );
     }
 }
+
+#[test]
+fn scalar_scope_rejects_mutable_aliases_and_unchecked_control_flow() {
+    for source in [
+        ADAPTER.replace("let clock = await", "let mut clock = await"),
+        ADAPTER.replace(
+            "let count: Shared<i32> = await scope.Value.ResolveAsync<i32>();",
+            "let count = clock;",
+        ),
+        ADAPTER.replace(
+            "return clock.Value.Ticks + count.Value + keyed.Value.Ticks;",
+            "if (count.Value > 0) { return clock.Value.Ticks; } return keyed.Value.Ticks;",
+        ),
+        ADAPTER.replace(
+            "let keyed = await scope.Value.ResolveKeyedAsync<Clock, Primary>();",
+            "let keyed = await Task.FromResult(scope.Value.ResolveKeyed<Clock, Primary>());",
+        ),
+    ] {
+        assert!(
+            lower_project_with_runtime(&sources(&source)).is_err(),
+            "{source}"
+        );
+    }
+}

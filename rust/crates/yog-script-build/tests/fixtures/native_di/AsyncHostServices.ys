@@ -14,4 +14,10 @@ public sealed class AsyncHostServices {
 
     public static async Task<Shared<Settings>> Settings(Shared<Scope> scope)
         => await scope.Value.ResolveAsync<Settings>();
+    public static async Task<i32> Read(Shared<Scope> scope) {
+        let clock = await scope.Value.ResolveAsync<Clock>();
+        let count: Shared<i32> = await scope.Value.ResolveAsync<i32>();
+        let keyed = await scope.Value.ResolveKeyedAsync<Clock, Primary>();
+        return clock.Value.Ticks + count.Value + keyed.Value.Ticks;
+    }
 }

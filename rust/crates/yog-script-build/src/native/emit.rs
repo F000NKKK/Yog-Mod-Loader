@@ -81,6 +81,7 @@ pub(super) struct Scope<'a> {
     pub host_di_shared_parameters: BTreeSet<&'a str>,
     pub host_di_shared_fields: BTreeSet<&'a str>,
     pub host_di_owned_parameters: BTreeSet<&'a str>,
+    pub host_di_owned_locals: BTreeSet<&'a str>,
     pub constants: BTreeSet<&'a str>,
     pub fields: BTreeSet<&'a str>,
     pub readonly_fields: BTreeSet<&'a str>,
