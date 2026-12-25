@@ -30,9 +30,11 @@
 //! address -> line, and breakpoint placement needs the reverse (line ->
 //! address), which means walking the DWARF line program ourselves anyway.
 
+mod native_source_map;
 mod unwinding;
 mod values;
 
+pub use native_source_map::native_script_source_map;
 pub use unwinding::arch;
 
 use std::path::{Path, PathBuf};
@@ -116,6 +118,8 @@ pub struct SymbolTable {
     dwarf: gimli::Dwarf<R>,
     ctx: addr2line::Context<R>,
     functions: Vec<FunctionSymbol>,
+    /// Immutable map from the very same object bytes as the native symbols.
+    script_source_map: Option<String>,
     /// Parsed compilation units, built on the first locals lookup.
     units: OnceLock<Vec<values::locals::UnitInfo>>,
     /// Statics by qualified name, built on the first watch expression
@@ -233,6 +237,13 @@ fn frame_tables(object: &object::File<'_>, endian: RunTimeEndian) -> FrameTables
 }
 
 impl SymbolTable {
+    /// The Yog Script map recorded by this loaded native, independent of
+    /// any later workspace generation. Ordinary/older binaries return None.
+    #[must_use]
+    pub fn script_source_map(&self) -> Option<&str> {
+        self.script_source_map.as_deref()
+    }
+
     /// What every address this table takes or gives (`offset`s) is relative
     /// to, for a module loaded at runtime address `base`: `base` less the
     /// address the file was linked to load at. Pass it wherever a
@@ -312,6 +323,7 @@ impl SymbolTable {
             dwarf,
             ctx,
             functions,
+            script_source_map: native_source_map::from_object(&object)?,
             units: OnceLock::new(),
             globals: OnceLock::new(),
             statements: OnceLock::new(),

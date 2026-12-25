@@ -3030,6 +3030,7 @@ dependencies = [
  "yog-script-analyze",
  "yog-script-analyzer",
  "yog-script-build",
+ "yog-symbols",
  "yog-sync",
  "yog-ui",
  "yog-worker-channel",

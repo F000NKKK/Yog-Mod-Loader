@@ -111,10 +111,23 @@ pub(crate) fn generate(
     verify_file(&directory.join(SOURCE))?;
     verify_file(&directory.join(MANIFEST))?;
     artifacts::publish(root, Backend::Rust, output.fragments())?;
-    super::native_map::publish(root, &sources, &output)?;
+    let maps = super::native_map::publish(root, &sources, &output)?;
+    code.push_str(&super::native_map::embedded_source(&maps)?);
+    manifest.push_str(&format!(
+        "\n[features]\n{} = []\n",
+        yog_ids::native_debug::SOURCE_MAP_FEATURE
+    ));
     crate::write_if_changed(&directory.join(SOURCE), code)?;
     crate::write_if_changed(&directory.join(MANIFEST), manifest)?;
     Ok(unit)
+}
+
+pub(crate) fn debug_feature(build_dir: &Path) -> Option<String> {
+    build_dir
+        .join(CRATE)
+        .join(MANIFEST)
+        .is_file()
+        .then(|| format!("{CRATE}/{}", yog_ids::native_debug::SOURCE_MAP_FEATURE))
 }
 
 fn remove_generated(path: &Path) -> Result<(), String> {

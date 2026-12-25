@@ -91,6 +91,11 @@ impl Builder {
             .env("CARGO_TARGET_DIR", root.join(yog_ids::project::TARGET))
             .args(["--release", "--target", triple]);
         cmd.envs(symbols.profile().iter().copied());
+        if symbols == super::symbols::Symbols::Kept
+            && let Some(feature) = crate::script::native::debug_feature(build_dir)
+        {
+            cmd.args(["--features", &feature]);
+        }
         match super::cargo_out::run(&mut cmd, build_dir, root) {
             Ok(true) => Ok(()),
             _ => Err(()),

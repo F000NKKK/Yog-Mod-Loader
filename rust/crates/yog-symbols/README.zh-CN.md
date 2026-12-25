@@ -25,3 +25,13 @@ cargo test --locked -p yog-symbols
 ## 许可证
 
 **AGPL-3.0-only**. [LICENSING.md](../../../LICENSING.md).
+
+### 原生 Yog Script 源映射
+
+`yog compile build debug` 将版本 1 的 JSON 源映射写入原生模块自身的节。
+`SymbolTable::script_source_map()` 从与符号表相同的对象字节读取映射，
+`native_script_source_map(path)` 无需加载 DWARF 即可读取该节。
+普通或旧版构建返回 `None`。元数据不包含源文本。
+调试器应使用实际加载的唯一模块文件，按模块代次保留映射，
+并在跳转到当前工作区之前验证源文件和生成文件的指纹。
+`yog check` 不会修改已加载原生库中的映射。

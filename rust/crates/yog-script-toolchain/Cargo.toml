@@ -90,5 +90,6 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Stora
 [build-dependencies]
 
 [dev-dependencies]
+yog-symbols = { workspace = true }
 criterion = { workspace = true, features = ["cargo_bench_support"] }
 yog-worldgen = { workspace = true }

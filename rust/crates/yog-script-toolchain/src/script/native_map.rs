@@ -10,7 +10,7 @@ pub(super) fn publish(
     root: &Path,
     sources: &[NativeSource<'_>],
     output: &RustSource,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let texts: BTreeMap<_, _> = sources
         .iter()
         .map(|source| (source.name, source.text))
@@ -51,7 +51,45 @@ pub(super) fn publish(
         root,
         Backend::RustMap,
         maps.iter().map(|(name, map)| (*name, map.as_str())),
-    )
+    )?;
+    // The same maps that were published next to the compilation inputs,
+    // serialized once into an immutable copy linked into a debug binary.
+    Ok(format!(
+        "{{\"version\":1,\"maps\":[{}]}}",
+        maps.iter()
+            .map(|(_, map)| map.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
+    ))
+}
+
+pub(super) fn embedded_source(payload: &str) -> Result<String, String> {
+    use yog_ids::native_debug as ids;
+    let length = u32::try_from(payload.len()).map_err(|_| "native source map too large")?;
+    let framed = ids::SOURCE_MAP_MAGIC
+        .iter()
+        .copied()
+        .chain(length.to_le_bytes())
+        .chain(payload.bytes())
+        .collect::<Vec<_>>();
+    let literal: String = framed
+        .iter()
+        .copied()
+        .flat_map(std::ascii::escape_default)
+        .map(char::from)
+        .collect();
+    let mach_section = format!(
+        "{},{}",
+        ids::SOURCE_MAP_MACH_SEGMENT,
+        ids::SOURCE_MAP_MACH_SECTION
+    );
+    Ok(format!(
+        "\n#[cfg(feature = {:?})]\n#[used]\n#[cfg_attr(target_vendor = \"apple\", unsafe(link_section = {mach_section:?}))]\n#[cfg_attr(not(target_vendor = \"apple\"), unsafe(link_section = {:?}))]\n#[unsafe(no_mangle)]\npub static {}: [u8; {}] = *b\"{literal}\";\n",
+        ids::SOURCE_MAP_FEATURE,
+        ids::SOURCE_MAP_SECTION,
+        ids::SOURCE_MAP_SYMBOL,
+        framed.len()
+    ))
 }
 
 // FNV-1a, stable across toolchains. This detects accidental source/artifact

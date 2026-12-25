@@ -8,7 +8,7 @@ mod measures;
 mod tooling;
 
 pub use measures::{time, units};
-pub use tooling::{env, export, platform, versions};
+pub use tooling::{env, export, native_debug, platform, versions};
 
 pub use const_format::concatcp;
 

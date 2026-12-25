@@ -4,5 +4,6 @@
 pub mod env;
 pub mod export;
 pub(crate) mod formats;
+pub mod native_debug;
 pub mod platform;
 pub mod versions;

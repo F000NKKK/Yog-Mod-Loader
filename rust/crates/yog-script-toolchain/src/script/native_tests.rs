@@ -385,3 +385,119 @@ fn actual_native_fragment_has_precise_debug_anchors_and_prunes_them() {
     f.generate("[mod]\nid='mixed-probe'\n").unwrap();
     assert!(!mapping.exists());
 }
+
+#[test]
+fn loaded_native_owns_its_map_after_check_regenerates_workspace() {
+    let f = Fixture::new();
+    let first = "public sealed class CellState { public i32 Run(i32 input) { return input + 1; } }";
+    fs::write(f.0.join("src/CellState.ys"), first).unwrap();
+    let unit = f.generate(CONFIG).unwrap();
+    let obj = f.0.join(yog_ids::project::OBJ);
+    fs::write(obj.join(MANIFEST), format!(
+        "[package]\nname='map-probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\n{}\n[lib]\ncrate-type=['cdylib']\npath='../src/probe.rs'\n",
+        unit.dependency()
+    )).unwrap();
+    fs::write(f.0.join("src/probe.rs"),
+        "#[unsafe(no_mangle)] pub extern \"C\" fn probe(input: i32) -> i32 { yog_script_native::YsCellState::new().ys_Run(input) }"
+    ).unwrap();
+    let feature = debug_feature(&obj).unwrap();
+    let native = obj.join("target/release").join(format!(
+        "{}map_probe{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    ));
+    let build = |debug: bool, action: &str| {
+        let mut cargo = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+        cargo
+            .current_dir(&obj)
+            .env("CARGO_TARGET_DIR", obj.join("target"))
+            .args([action, "--release", "--offline", "--quiet"]);
+        if debug {
+            cargo
+                .env("CARGO_PROFILE_RELEASE_DEBUG", "true")
+                .env("CARGO_PROFILE_RELEASE_STRIP", "none")
+                .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "0")
+                .env("CARGO_PROFILE_RELEASE_LTO", "false");
+            cargo.args(["--features", &feature]);
+        }
+        let output = cargo.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let read = |path: &Path| -> serde_json::Value {
+        serde_json::from_str(
+            &yog_symbols::native_script_source_map(path)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let sidecar = obj.join("script-generated/rust/src/CellState.g.rs.map.json");
+    let current =
+        || -> serde_json::Value { serde_json::from_slice(&fs::read(&sidecar).unwrap()).unwrap() };
+    build(true, "build");
+    let snapshot_a = obj.join(format!("loaded-a{}", std::env::consts::DLL_SUFFIX));
+    fs::copy(&native, &snapshot_a).unwrap();
+    let map_a = read(&snapshot_a);
+    let symbols_a = yog_symbols::SymbolTable::load(&snapshot_a).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(symbols_a.script_source_map().unwrap()).unwrap(),
+        map_a
+    );
+    // SAFETY: this test built the library above and owns its exported C ABI.
+    let loaded_a = unsafe { libloading::Library::new(&snapshot_a) }.unwrap();
+    let probe_a = unsafe { loaded_a.get::<unsafe extern "C" fn(i32) -> i32>(b"probe") }.unwrap();
+    assert_eq!(unsafe { probe_a(10) }, 11);
+    assert_eq!(map_a["maps"][0], current());
+    let a_bytes = fs::read(&snapshot_a).unwrap();
+
+    // A check updates both text fingerprints and the on-disk sidecar, but
+    // cannot change the metadata linked into the loaded native A.
+    let second = format!("// edited before reload\n{}", first.replace("+ 1", "+ 7"));
+    fs::write(f.0.join("src/CellState.ys"), second).unwrap();
+    f.generate(CONFIG).unwrap();
+    build(true, "check");
+    let map_b = current();
+    assert_ne!(
+        map_a["maps"][0]["sourceFingerprint"],
+        map_b["sourceFingerprint"]
+    );
+    assert_ne!(
+        map_a["maps"][0]["generatedFingerprint"],
+        map_b["generatedFingerprint"]
+    );
+    assert_eq!(read(&snapshot_a), map_a);
+    assert_eq!(fs::read(&native).unwrap(), a_bytes);
+    build(true, "build");
+    let snapshot_b = obj.join(format!("loaded-b{}", std::env::consts::DLL_SUFFIX));
+    fs::copy(&native, &snapshot_b).unwrap();
+    let loaded_b = unsafe { libloading::Library::new(&snapshot_b) }.unwrap();
+    let probe_b = unsafe { loaded_b.get::<unsafe extern "C" fn(i32) -> i32>(b"probe") }.unwrap();
+    assert_eq!(unsafe { probe_a(10) }, 11);
+    assert_eq!(unsafe { probe_b(10) }, 17);
+    let symbols_b = yog_symbols::SymbolTable::load(&snapshot_b).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(symbols_b.script_source_map().unwrap()).unwrap()
+            ["maps"][0],
+        map_b
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(symbols_a.script_source_map().unwrap()).unwrap(),
+        map_a
+    );
+    assert_eq!(read(&snapshot_b)["maps"][0], map_b);
+    assert_eq!(read(&snapshot_a), map_a);
+    drop(loaded_b);
+    drop(loaded_a);
+
+    // Normal builds do not export the debug-map section.
+    build(false, "build");
+    assert!(
+        yog_symbols::native_script_source_map(&native)
+            .unwrap()
+            .is_none()
+    );
+}
