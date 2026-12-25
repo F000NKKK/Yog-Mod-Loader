@@ -178,6 +178,7 @@ source = { kind = "github", repo = "F000NKKK/Yog-Mod-Loader", assets = { "linux-
 [[component]]
 id = "yog.sdk.loader"
 parallel_versions = true
+archive_required_files = ["java-api/build/libs/yog-java-api.jar"]
 name = "Yog Mod Loader SDK"
 localized = { "ru" = { name = "Пакет SDK Yog Mod Loader", description = "Выпуск загрузчика со всеми загрузчиками и версиями Minecraft — игры, которые запускает yog run." }, "zh-CN" = { name = "Yog Mod Loader SDK", description = "包含该发行版支持的所有加载器和 Minecraft 版本，供 yog run 启动游戏时使用。" } }
 description = "A release of the loader, its every loader and Minecraft version: the games yog run starts."
