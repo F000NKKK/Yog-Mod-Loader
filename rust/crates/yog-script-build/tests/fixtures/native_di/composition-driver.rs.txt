@@ -1,0 +1,36 @@
+fn main() {
+    use yog_di::{Arc, ContainerBuilder, Lifetime};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let activated = calls.clone();
+    let offset = Arc::new(7);
+    let settings = Arc::new(YsSettings::new(-8, 15));
+    let mut builder = ContainerBuilder::new();
+    builder.register::<YsClock, _, _>(Lifetime::Transient, (), move |()| {
+        Arc::new(YsClock::new(activated.fetch_add(1, Ordering::Relaxed) as i32))
+    }).unwrap();
+    builder.instance::<i32>(offset.clone()).unwrap();
+    builder.instance::<YsSettings>(settings.clone()).unwrap();
+    let root = builder.build().unwrap();
+    let scope = root.scope();
+    // Warmup populates the singleton slots. No handle remains in a reader.
+    assert_eq!(YsReaderComposition::ys_Read(&scope, 1), 31);
+    let offsets = Arc::strong_count(&offset);
+    let setting_handles = Arc::strong_count(&settings);
+    let total = std::thread::scope(|threads| {
+        let mut workers = Vec::new();
+        for _ in 0..8 {
+            let scope = &scope;
+            workers.push(threads.spawn(move || {
+                (0..256).map(|_| YsReaderComposition::ys_Read(scope, 1) as i64).sum::<i64>()
+            }));
+        }
+        workers.into_iter().map(|worker| worker.join().unwrap()).sum::<i64>()
+    });
+    assert_eq!(calls.load(Ordering::Relaxed), 2049);
+    assert_eq!(total, (1..=2048).map(|n| n+31).sum::<i64>());
+    assert_eq!(Arc::strong_count(&offset), offsets);
+    assert_eq!(Arc::strong_count(&settings), setting_handles);
+    println!("PASS");
+}

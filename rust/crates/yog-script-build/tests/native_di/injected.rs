@@ -86,3 +86,72 @@ fn injected_read_matches_direct_borrow() {
     );
     eprintln!("{}", probe.run(&["--release"]));
 }
+
+const COMPOSITION: &str = include_str!("../fixtures/native_di/ReaderComposition.ys");
+
+fn composition_sources(source: &str) -> Vec<NativeSource<'_>> {
+    let mut sources = SOURCES.to_vec();
+    sources.push(NativeSource {
+        name: "ReaderComposition.ys",
+        text: source,
+    });
+    sources
+}
+
+#[test]
+fn authored_composition_transfers_resolved_handles_to_constructor() {
+    let sources = composition_sources(COMPOSITION);
+    assert!(lower_project(&sources).is_err());
+    let code = lower_project_with_runtime(&sources)
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(
+        code.contains("YsInjectedReader::new(v_clock, v_offset, v_settings)"),
+        "{code}"
+    );
+    assert!(!code.contains(".clone()"), "{code}");
+    let probe = NativeProbe::new(
+        &code,
+        include_str!("../fixtures/native_di/composition-driver.rs.txt"),
+        "composition",
+    );
+    for flags in [&[][..], &["--release"][..]] {
+        assert_eq!(probe.run(flags).trim(), "PASS");
+    }
+}
+
+#[test]
+fn authored_composition_matches_real_jvm() {
+    let Some(result) = support::run(
+        &[
+            ("Clock.ys", CLOCK),
+            ("Settings.ys", SETTINGS),
+            ("InjectedReader.ys", READER),
+            ("ReaderComposition.ys", COMPOSITION),
+        ],
+        include_str!("../fixtures/native_di/composition-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn composition_rejects_non_owned_or_implicit_transfers() {
+    for source in [
+        COMPOSITION.replace("move clock", "clock"),
+        COMPOSITION
+            .replace("let clock = scope.Resolve<Clock>();", "")
+            .replace("in Scope scope,", "in Scope scope, in Shared<Clock> clock,"),
+        COMPOSITION.replace("let clock =", "let mut clock ="),
+        COMPOSITION.replace(
+            "return reader.Read(delta)",
+            "return clock.Value.Ticks + reader.Read(delta)",
+        ),
+    ] {
+        assert!(
+            lower_project_with_runtime(&composition_sources(&source)).is_err(),
+            "{source}"
+        );
+    }
+}

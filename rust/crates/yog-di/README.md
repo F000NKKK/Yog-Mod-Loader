@@ -239,8 +239,22 @@ builder.register::<YsReader, _, _>(
 )?;
 ```
 
-General aliasing, mutable or escaping shared service values, and native
-source-level construction with Shared arguments are not supported yet. Missing/disposed/async-required services retain the
+The same constructor may be called directly from a native YS scalar consumer
+with an in Scope parameter:
+
+```csharp
+public readonly i32 Read(in Scope scope) {
+    let clock = scope.Resolve<Clock>();
+    let reader = new Reader(move clock);
+    return reader.Ticks;
+}
+```
+
+The generated constructor consumes the already resolved, immutable local
+handle without another lookup, clone or heap allocation for the reader.
+Implicit copies, moves from borrowed handles, and uses after transfer are
+rejected. General aliasing, mutable or escaping shared service values are
+not supported yet. Missing/disposed/async-required services retain the
 existing resolution failure; an authored adapter faults rather than
 fabricating a value. JVM uses its existing independent YS container; sharing
 objects between a JVM and Rust process or runtime is not supported by this

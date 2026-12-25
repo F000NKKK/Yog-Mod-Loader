@@ -1,0 +1,34 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        var builder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var clock = dev.yog.script.Type.Of(t.ClockScript.Clock.class);
+        var offset = dev.yog.script.Type.Of(dev.yog.script.host.Int32.class);
+        var settings = dev.yog.script.Type.Of(t.SettingsScript.Settings.class);
+        builder.Register(clock, dev.yog.script.dependencyinjection.Lifetime.Transient,
+            () -> new dev.yog.script.Shared<>(new t.ClockScript.Clock(calls.getAndIncrement())));
+        builder.Register(offset, dev.yog.script.dependencyinjection.Lifetime.Singleton,
+            () -> new dev.yog.script.Shared<>(7));
+        builder.Register(settings, dev.yog.script.dependencyinjection.Lifetime.Singleton,
+            () -> new dev.yog.script.Shared<>(new t.SettingsScript.Settings(-8, 15)));
+        var root = builder.Build();
+        var scope = root.CreateScope();
+        if (t.ReaderCompositionScript.ReaderComposition.Read(scope,1) != 31) return "warmup";
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            var results = new java.util.ArrayList<java.util.concurrent.Future<Long>>();
+            for (int i=0; i<8; i++) results.add(pool.submit(() -> {
+                long sum=0;
+                for (int n=0; n<256; n++)
+                    sum += t.ReaderCompositionScript.ReaderComposition.Read(scope,1);
+                return sum;
+            }));
+            long total=0;
+            for (var result:results) total += result.get();
+            if (total != 2048L*2049/2 + 2048L*31 || calls.get()!=2049) return "count";
+        } finally { pool.shutdown(); }
+        scope.Dispose();
+        root.Dispose();
+        return "PASS";
+    } catch (Throwable ex) { return ex.toString(); }
+}).get()

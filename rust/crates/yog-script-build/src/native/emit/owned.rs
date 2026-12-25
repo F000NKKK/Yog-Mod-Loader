@@ -98,7 +98,8 @@ pub(super) fn is_owned_class_call(value: &Expr, types: &Types, scope: &Scope<'_>
 }
 
 /// A fresh object can only invoke one known public constructor with exact
-/// scalar arguments. No object initializers, conversions or dynamic allocation
+/// scalar arguments or explicit moves of resolved Shared locals. No object
+/// initializers, conversions or dynamic allocation
 /// identity are introduced.
 pub(super) fn new_class(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
     let ExprKind::New {
@@ -134,6 +135,10 @@ pub(super) fn new_class(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<St
     }
     let mut values = Vec::new();
     for (arg, param) in args.iter().zip(params) {
+        if let Some(value) = crate::native::di::constructor_argument(arg, param, types, scope) {
+            values.push(value?);
+            continue;
+        }
         let actual = ty(types, &arg.value)?;
         if arg.name.is_some() || param.params || param.default.is_some() || arg.pass != param.pass {
             return Err("native class constructor needs exact arguments".into());

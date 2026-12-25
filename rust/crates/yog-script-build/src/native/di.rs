@@ -10,7 +10,9 @@ use super::{Result, emit};
 
 pub(in crate::native) mod injection;
 mod shared;
-pub(in crate::native) use shared::{argument, borrowed_class, expression, local, shared_place};
+pub(in crate::native) use shared::{
+    argument, borrowed_class, constructor_argument, expression, local, shared_place,
+};
 
 pub(super) fn render(
     declaration: &Decl,

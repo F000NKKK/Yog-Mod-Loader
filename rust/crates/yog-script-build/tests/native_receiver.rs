@@ -1,6 +1,6 @@
 //! Native lowering treats a checked implicit receiver like its explicit form,
 //! without treating a local or parameter as a field.
-use yog_script_build::native::lower;
+use yog_script_build::native::{lower, source_anchors};
 
 #[test]
 fn explicit_and_implicit_class_receivers_lower_identically() {
@@ -45,7 +45,30 @@ public sealed class Receiver {
         .replace("Receiver.Add(n)", "Add(n)");
     let a = lower("Receiver.ys", explicit).unwrap();
     let b = lower("Receiver.ys", &implicit).unwrap();
-    assert_eq!(a.code, b.code);
+    // Equivalent source has identical instructions but different byte spans.
+    let a_anchors = source_anchors(explicit, &a.code).unwrap();
+    let b_anchors = source_anchors(&implicit, &b.code).unwrap();
+    assert_ne!(a_anchors, b_anchors);
+    assert_eq!(
+        a_anchors
+            .iter()
+            .map(|anchor| anchor.generated_line)
+            .collect::<Vec<_>>(),
+        b_anchors
+            .iter()
+            .map(|anchor| anchor.generated_line)
+            .collect::<Vec<_>>()
+    );
+    let instructions = |code: &str| {
+        code.lines()
+            .map(|line| {
+                line.strip_prefix("/*yog-source:")
+                    .map_or(line, |anchor| anchor.split_once("*/ ").unwrap().1)
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(instructions(&a.code), instructions(&b.code));
     assert!(b.code.contains("self.f_x"));
     assert!(b.code.contains("self.ys_Count()"));
     assert!(b.code.contains("self.ys_Mix(v_n)"));

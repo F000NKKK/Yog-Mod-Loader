@@ -1,0 +1,11 @@
+using System.DependencyInjection;
+
+public sealed class ReaderComposition {
+    public static i32 Read(in Scope scope, i32 delta) {
+        let clock = scope.Resolve<Clock>();
+        let offset = scope.Resolve<i32>();
+        let settings = scope.Resolve<Settings>();
+        let reader = new InjectedReader(move clock, move offset, move settings);
+        return reader.Read(delta) + reader.Range;
+    }
+}

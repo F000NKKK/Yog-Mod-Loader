@@ -73,6 +73,10 @@ ContainerBuilder 中注册同一个生成类型；两个调用方共享同一个
 值记录和受支持的标量的直接同步解析。私有 readonly Shared<T> 字段可通过
 构造函数注入，使用 move 一次转移拥有的参数。生成的 Rust 构造函数保存类型化
 工厂输入的原始 Arc<T>，只读成员直接借用，不需要 Scope、额外解析或克隆。
-任意别名、从原生 YS 调用此类构造函数、通用原生 YS 注册、异步解析及 JVM 与 Rust
+带 in Scope 参数且返回标量的原生 YS 方法也可以调用此类构造函数，
+例如 `new Reader(move clock)`，其中 clock 是 Resolve 或 ResolveKeyed
+获得的不可变局部句柄。该转移不复制、不重复解析，也不为 Reader 单独分配堆内存。
+隐式复制、移动借用句柄及移动后访问均会被拒绝。
+任意别名、通用原生 YS 注册、异步解析及 JVM 与 Rust
 之间的对象共享尚未实现；
 JVM 仍使用独立的现有容器。

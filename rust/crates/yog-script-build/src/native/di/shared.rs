@@ -1,7 +1,7 @@
 //! Checked borrowed service projection over the one host Arc.
 use yog_script_analyze::{
     Type, Types,
-    ast::{Arg, Binding, Expr, ExprKind, Pass, Stmt, TypeKind},
+    ast::{Arg, Binding, Expr, ExprKind, Param, Pass, Stmt, TypeKind},
 };
 use yog_script_ids::{members::VALUE, system::SHARED};
 
@@ -185,5 +185,49 @@ pub(in crate::native) fn argument(
         } else {
             Ok(format!("&({receiver})"))
         }
+    })())
+}
+
+/// Transfer an independently resolved local directly into a checked native
+/// constructor. A borrowed handle or a field is never implicitly cloned.
+pub(in crate::native) fn constructor_argument(
+    arg: &Arg,
+    param: &Param,
+    types: &Types,
+    scope: &emit::Scope<'_>,
+) -> Option<Result<String>> {
+    let written = super::shared_item(&param.ty)?;
+    Some((|| {
+        let Some(Type::Own(owner, items)) = types.of(&arg.value) else {
+            return Err("native Shared constructor needs a checked service".into());
+        };
+        let [service] = items.as_slice() else {
+            return Err("native Shared constructor needs one concrete service".into());
+        };
+        let ExprKind::Ident(name) = &arg.value.kind else {
+            return Err("native Shared constructor requires an owned local".into());
+        };
+        if scope.host_di_scope.is_none()
+            || !types.library_di_scope()
+            || owner != SHARED
+            || !named_type(written, authored_name(service)?)
+            || arg.pass != Some(Pass::Move)
+            || param.pass.is_some()
+            || arg.name.is_some()
+            || param.params
+            || param.default.is_some()
+            || !types.is_local(&arg.value)
+            || borrowed_parameter(&arg.value, types, scope)
+            || types.conversion(&arg.value).is_some()
+            || types.recast(&arg.value).is_some()
+        {
+            return Err(
+                "native Shared constructor requires an explicit move of an exact owned local"
+                    .into(),
+            );
+        }
+        super::injection::field_type(&param.ty, types, scope)?
+            .ok_or("native Shared constructor requires explicit runtime linking")?;
+        emit::ident("v", name)
     })())
 }
