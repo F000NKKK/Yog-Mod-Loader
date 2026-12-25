@@ -1,0 +1,20 @@
+using System.Logging;
+using System.Threading;
+
+public readonly sealed class SnapshotLogger : ILogger {
+    public readonly Atomic<i32> Calls = new Atomic<i32>(0);
+
+    private readonly Action? _onLog;
+
+    public SnapshotLogger() : this(null) {}
+    public SnapshotLogger(Action? onLog) { _onLog = onLog; }
+
+    public readonly bool IsEnabled(LogLevel logLevel) => true;
+
+    public readonly void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Error? error, Func<TState, Error?, string> formatter) {
+        Calls.Increment();
+        if (_onLog != null) { _onLog(); }
+    }
+
+    public readonly IDisposable? BeginScope<TState>(TState state) => null;
+}

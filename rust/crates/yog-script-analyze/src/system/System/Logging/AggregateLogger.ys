@@ -8,7 +8,7 @@ using System.Threading;
 /// in the factory's scope provider and in the providers keeping their own.
 public readonly sealed class AggregateLogger : ILogger {
     public readonly string Category;
-    private readonly Lock<List<ProviderLogger>> _loggers = new Lock<List<ProviderLogger>>(new List<ProviderLogger>());
+    private readonly Atomic<ProviderSnapshot> _loggers = new Atomic<ProviderSnapshot>(new ProviderSnapshot());
     private readonly IExternalScopeProvider? _scopes;
 
     public AggregateLogger(string category, IExternalScopeProvider? scopes) {
@@ -18,20 +18,25 @@ public readonly sealed class AggregateLogger : ILogger {
 
     /// The providers' loggers now (a copy: one added meanwhile isn't in it).
     public ProviderLogger[] Loggers() {
-        lock (_loggers, ref let all) {
-            return all.ToArray();
-        }
+        return _loggers.Load().Copy();
     }
 
-    /// `logger` writing its entries from now on.
+    /// Publish an immutable provider snapshot. Concurrent additions retry
+    /// against the latest snapshot; readers never lock or copy it.
     public void Add(ProviderLogger logger) {
-        lock (_loggers, ref let all) {
-            all.Add(logger);
+        while (true) {
+            let current = _loggers.Load();
+            let next = current.Append(logger);
+            if (_loggers.CompareExchange(current, next) == current) {
+                return;
+            }
         }
     }
 
     public readonly void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Error? error, Func<TState, Error?, string> formatter) {
-        foreach (let l in Loggers()) {
+        let snapshot = _loggers.Load();
+        for (let mut i = 0; i < snapshot.Count; i += 1) {
+            let l = snapshot[i];
             if (l.Lets(logLevel) && l.Logger.IsEnabled(logLevel)) {
                 l.Logger.Log(logLevel, eventId, state, error, formatter);
             }
@@ -39,7 +44,9 @@ public readonly sealed class AggregateLogger : ILogger {
     }
 
     public readonly bool IsEnabled(LogLevel logLevel) {
-        foreach (let l in Loggers()) {
+        let snapshot = _loggers.Load();
+        for (let mut i = 0; i < snapshot.Count; i += 1) {
+            let l = snapshot[i];
             if (l.Lets(logLevel) && l.Logger.IsEnabled(logLevel)) {
                 return true;
             }
@@ -52,7 +59,9 @@ public readonly sealed class AggregateLogger : ILogger {
         if (_scopes != null) {
             begun.Add(_scopes.Push(state));
         }
-        foreach (let l in Loggers()) {
+        let snapshot = _loggers.Load();
+        for (let mut i = 0; i < snapshot.Count; i += 1) {
+            let l = snapshot[i];
             if (_scopes == null || l.KeepsOwnScopes) {
                 let scope = l.Logger.BeginScope(state);
                 if (scope != null) {

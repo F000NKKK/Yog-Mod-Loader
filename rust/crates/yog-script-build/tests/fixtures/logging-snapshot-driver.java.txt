@@ -1,0 +1,84 @@
+((java.util.function.Supplier<String>) () -> {
+    var aggregate = new dev.yog.script.logging.AggregateLogger("App", null);
+    var options = new dev.yog.script.logging.LoggerFilterOptions();
+    var start = new java.util.concurrent.CountDownLatch(1);
+    var finished = new java.util.concurrent.CountDownLatch(8);
+    var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+    var providers = new dev.yog.script.logging.ProviderLogger[256];
+    var pool = java.util.concurrent.Executors.newFixedThreadPool(9);
+    try {
+        for (int i = 0; i < providers.length; i++) {
+            providers[i] = new dev.yog.script.logging.ProviderLogger(
+                new t.SnapshotProviderScript.SnapshotProvider(), "App", options);
+        }
+        for (int lane = 0; lane < 8; lane++) {
+            final int offset = lane;
+            pool.execute(() -> {
+                try {
+                    start.await();
+                    for (int i = offset; i < providers.length; i += 8) aggregate.Add(providers[i]);
+                } catch (Throwable e) { failure.compareAndSet(null, e); }
+                finally { finished.countDown(); }
+            });
+        }
+        var reader = pool.submit(() -> {
+            start.await();
+            int previous = 0;
+            while (finished.getCount() != 0) {
+                var snapshot = aggregate.Loggers();
+                if (snapshot.length < previous) throw new AssertionError("snapshot shrank");
+                for (var entry : snapshot) if (entry == null) throw new AssertionError("partial publication");
+                previous = snapshot.length;
+                aggregate.IsEnabled(dev.yog.script.logging.LogLevel.Trace);
+            }
+            return previous;
+        });
+        start.countDown();
+        if (!finished.await(10, java.util.concurrent.TimeUnit.SECONDS)) return "writer timeout";
+        reader.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        if (failure.get() != null) return failure.get().toString();
+        var copy = aggregate.Loggers();
+        if (copy.length != providers.length) return "lost additions: " + copy.length;
+        var identities = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<dev.yog.script.logging.ProviderLogger, Boolean>());
+        identities.addAll(java.util.Arrays.asList(copy));
+        if (identities.size() != providers.length || !identities.containsAll(java.util.Arrays.asList(providers))) return "duplicate or missing provider";
+        java.util.Arrays.fill(copy, null);
+        if (aggregate.Loggers()[0] == null) return "public array mutated the current snapshot";
+        if (aggregate.IsEnabled(dev.yog.script.logging.LogLevel.Trace)) return "disabled level";
+        aggregate.Log(dev.yog.script.Type.Of(dev.yog.script.host.String.class),
+            dev.yog.script.logging.LogLevel.Information, new dev.yog.script.logging.EventId(1, "test"),
+            "value", null, (s, e) -> s);
+        for (var provider : providers) {
+            var logger = (t.SnapshotLoggerScript.SnapshotLogger) provider.Logger;
+            if (logger.Calls.Load() != 1) return "incorrect fan-out";
+        }
+        // An invocation keeps the snapshot it started with, even when a
+        // provider registers another provider reentrantly on the hot path.
+        var reentrant = new dev.yog.script.logging.AggregateLogger("App", null);
+        var added = new t.SnapshotProviderScript.SnapshotProvider();
+        var once = new java.util.concurrent.atomic.AtomicBoolean();
+        var first = new t.SnapshotProviderScript.SnapshotProvider(() -> {
+            if (once.compareAndSet(false, true)) {
+                reentrant.Add(new dev.yog.script.logging.ProviderLogger(added, "App", options));
+            }
+        });
+        reentrant.Add(new dev.yog.script.logging.ProviderLogger(first, "App", options));
+        var stateType = dev.yog.script.Type.Of(dev.yog.script.host.String.class);
+        var event = new dev.yog.script.logging.EventId(2, "reentrant");
+        for (int i = 0; i < 2; i++) {
+            reentrant.Log(stateType, dev.yog.script.logging.LogLevel.Information, event, "value", null, (s, e) -> s);
+            if (first.Logger.Calls.Load() != i + 1 || added.Logger.Calls.Load() != i) return "dispatch crossed snapshot boundary";
+        }
+        // The real factory must update loggers made before registration.
+        var factory = new dev.yog.script.logging.LoggerFactory();
+        var existing = factory.CreateLogger("App");
+        var lateProvider = new t.SnapshotProviderScript.SnapshotProvider();
+        factory.AddProvider(lateProvider);
+        if (existing != factory.CreateLogger("App")) return "category mapping changed";
+        existing.Log(stateType, dev.yog.script.logging.LogLevel.Information, event, "value", null, (s, e) -> s);
+        if (lateProvider.Logger.Calls.Load() != 1) return "late provider missed existing category";
+        factory.Dispose();
+        return "PASS";
+    } catch (Exception e) { throw new RuntimeException(e); }
+    finally { pool.shutdownNow(); }
+}).get()

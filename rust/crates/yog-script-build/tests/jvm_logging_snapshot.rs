@@ -1,0 +1,23 @@
+//! Concurrent publication and defensive snapshots of the real System.Logging
+//! provider fan-out, using authored YS providers on the JVM.
+mod support;
+
+#[test]
+fn aggregate_logger_publishes_all_providers_without_exposing_its_snapshot() {
+    let Some(result) = support::run(
+        &[
+            (
+                "SnapshotLogger.ys",
+                include_str!("fixtures/SnapshotLogger.ys"),
+            ),
+            (
+                "SnapshotProvider.ys",
+                include_str!("fixtures/SnapshotProvider.ys"),
+            ),
+        ],
+        include_str!("fixtures/logging-snapshot-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

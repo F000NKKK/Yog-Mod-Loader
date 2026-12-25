@@ -787,6 +787,23 @@ an interpreter of the nodes.
    (`b.SetMinimumLevel(…).AddFilter(…)`), each a copy of it. Yog's provider is `Yog.GameLogProvider`
    (`builder.AddGameLog()`): the game's log, a logger per category.
 
+   JVM aggregate categories publish immutable provider-order snapshots using
+   the existing `Atomic<T>` contract. Adding a provider copies the old
+   references once per successful publication (retrying competing updates);
+   the hot `IsEnabled`, `Log` and scope fan-out paths load one snapshot and
+   walk its typed array, with no snapshot lock, defensive copy or reflective
+   array conversion. A provider added during a call participates in the next
+   call, not the current traversal. The public `Loggers()` still returns a
+   detached array. This also applies to categories created before a factory
+   registers another provider. On JDK 21/AMD EPYC 9V45, 262,144 warmed
+   `IsEnabled` calls per sample (63/64 disabled, 1/64 enabled), median of 9,
+   pinned to CPUs 3 and 4 in alternating before/after JVMs: with 8 providers,
+   the old path took 332.6–358.1 ns/call and allocated 120 B/call; the new
+   path took 4.4–8.7 ns/call and allocated 0 B/call, measured using
+   ThreadMXBean. This is the aggregate filtering path, not output or queue
+   throughput. The authored fixture and local driver are in
+   `yog-script-build/tests/fixtures/logging-snapshot-bench.java.txt`.
+
    Native hosts may now opt into the source SDK's `yog-logging/queued`
    feature. `QueuedLogger` shares one caller-supplied native Scheduler,
    Tokio MPSC and the runtime's repeatable Task completions; no extra worker

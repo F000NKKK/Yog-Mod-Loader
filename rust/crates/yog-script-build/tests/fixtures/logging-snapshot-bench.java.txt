@@ -1,0 +1,37 @@
+// Local A/B: compile this driver once against the authored fixture classes
+// and run against the before/after real yog-java-api jars in fresh JVMs.
+import dev.yog.script.logging.*;
+import java.lang.management.ManagementFactory;
+
+public class LoggingSnapshotBench {
+    private static volatile int sink;
+
+    private static void measure(AggregateLogger logger, int attempts,
+                                com.sun.management.ThreadMXBean allocations, boolean report) {
+        long id = java.lang.Thread.currentThread().threadId();
+        long bytesBefore = allocations.getThreadAllocatedBytes(id);
+        long start = System.nanoTime();
+        int enabled = 0;
+        for (int i = 0; i < attempts; i++) {
+            if (logger.IsEnabled((i & 63) == 0 ? LogLevel.Information : LogLevel.Trace)) enabled++;
+        }
+        long elapsed = System.nanoTime() - start;
+        long bytes = allocations.getThreadAllocatedBytes(id) - bytesBefore;
+        sink = enabled;
+        if (report) System.out.printf(java.util.Locale.ROOT, "%.3f ns/op, %.3f B/op%n",
+            (double) elapsed / attempts, (double) bytes / attempts);
+    }
+
+    public static void main(String[] args) {
+        int count = Integer.parseInt(args[0]);
+        var aggregate = new AggregateLogger("App", null);
+        var options = new LoggerFilterOptions();
+        for (int i = 0; i < count; i++) {
+            aggregate.Add(new ProviderLogger(new t.SnapshotProviderScript.SnapshotProvider(), "App", options));
+        }
+        var allocations = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+        for (int i = 0; i < 12; i++) measure(aggregate, 262144, allocations, false);
+        for (int i = 0; i < 9; i++) measure(aggregate, 262144, allocations, true);
+        if (sink != (count == 0 ? 0 : 4096)) throw new AssertionError(sink);
+    }
+}

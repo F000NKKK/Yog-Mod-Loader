@@ -1,0 +1,12 @@
+using System.Logging;
+
+public readonly sealed class SnapshotProvider : ILoggerProvider {
+    public readonly SnapshotLogger Logger;
+
+    public SnapshotProvider() : this(null) {}
+    public SnapshotProvider(Action? onLog) { Logger = new SnapshotLogger(onLog); }
+
+    public readonly ILogger CreateLogger(string categoryName) => Logger;
+
+    public void Dispose() {}
+}

@@ -7,7 +7,7 @@ public final class AggregateLogger implements dev.yog.script.logging.ILogger {
     private static void $describe(dev.yog.script.reflection.TypeDescription d) {
         d.Interface(dev.yog.script.Type.Of(dev.yog.script.logging.ILogger.class));
         d.Field("Category", dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.host.String.class), o -> ((dev.yog.script.logging.AggregateLogger) o).Category, null);
-        d.Field("_loggers", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Lock.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.List.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.ProviderLogger.class) }) }), o -> ((dev.yog.script.logging.AggregateLogger) o)._loggers, null);
+        d.Field("_loggers", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Atomic.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.ProviderSnapshot.class) }), o -> ((dev.yog.script.logging.AggregateLogger) o)._loggers, null);
         d.Field("_scopes", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.logging.IExternalScopeProvider.class), o -> ((dev.yog.script.logging.AggregateLogger) o)._scopes, null);
         d.Constructor(0, a -> new dev.yog.script.logging.AggregateLogger((String) a[0], (dev.yog.script.logging.IExternalScopeProvider) a[1])).Takes("category", dev.yog.script.Type.Of(dev.yog.script.host.String.class), false).Takes("scopes", dev.yog.script.Type.Of(dev.yog.script.logging.IExternalScopeProvider.class), false);
         d.Method("Loggers", 0, new String[] {  }, (o, a) -> ((dev.yog.script.logging.AggregateLogger) o).Loggers()).Returns(dev.yog.script.Type.Of(dev.yog.script.logging.ProviderLogger.class).MakeArrayType(1));
@@ -17,47 +17,47 @@ public final class AggregateLogger implements dev.yog.script.logging.ILogger {
         d.Method("BeginScope", 0, new String[] { "TState" }, (o, a) -> ((dev.yog.script.logging.AggregateLogger) o).BeginScope((dev.yog.script.Type) a[0], a[1])).TakesTypes().Returns(dev.yog.script.Type.Of(dev.yog.script.IDisposable.class)).Takes("state", d.MethodParameter(0), false);
     }
     public String Category;
-    public dev.yog.script.threading.Lock<dev.yog.script.collections.generic.List<dev.yog.script.logging.ProviderLogger>> _loggers;
+    public dev.yog.script.threading.Atomic<dev.yog.script.logging.ProviderSnapshot> _loggers;
     public dev.yog.script.logging.IExternalScopeProvider _scopes;
     public AggregateLogger(String category, dev.yog.script.logging.IExternalScopeProvider scopes) {
         super();
-        this._loggers = dev.yog.script.Type.made(new dev.yog.script.threading.Lock<dev.yog.script.collections.generic.List<dev.yog.script.logging.ProviderLogger>>(dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.logging.ProviderLogger>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.ProviderLogger.class) })), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.List.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.ProviderLogger.class) }) });
+        this._loggers = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<dev.yog.script.logging.ProviderSnapshot>(new dev.yog.script.logging.ProviderSnapshot()), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.ProviderSnapshot.class) });
         Category = category;
         _scopes = scopes;
     }
     public dev.yog.script.logging.ProviderLogger[] Loggers() {
-        var $t1 = _loggers.Enter();
-        dev.yog.script.collections.generic.List<dev.yog.script.logging.ProviderLogger> all = $t1.Value();
-        try {
-            return dev.yog.script.host.Array.Of(all.ToArray(), dev.yog.script.logging.ProviderLogger[].class);
-        }
-        finally {
-            $t1.set_Value(all);
-            $t1.Dispose();
-        }
+        return _loggers.Load(dev.yog.script.threading.MemoryOrder.SeqCst).Copy();
     }
     public void Add(dev.yog.script.logging.ProviderLogger logger) {
-        var $t2 = _loggers.Enter();
-        dev.yog.script.collections.generic.List<dev.yog.script.logging.ProviderLogger> all = $t2.Value();
-        try {
-            all.Add(logger);
-        }
-        finally {
-            $t2.set_Value(all);
-            $t2.Dispose();
+        while (true) {
+            final var current = _loggers.Load(dev.yog.script.threading.MemoryOrder.SeqCst);
+            final var next = current.Append(logger);
+            if (java.util.Objects.equals(_loggers.CompareExchange(current, next, dev.yog.script.threading.MemoryOrder.SeqCst), current)) {
+                return;
+            }
         }
     }
     public <TState> void Log(dev.yog.script.Type $typeTState, dev.yog.script.logging.LogLevel logLevel, dev.yog.script.logging.EventId eventId, TState state, dev.yog.script.Error error, dev.yog.script.Func3<TState, dev.yog.script.Error, String> formatter) {
-        for (var l : Loggers()) {
-            if ((l.Lets(logLevel) && l.Logger.IsEnabled(logLevel))) {
-                l.Logger.Log($typeTState, logLevel, eventId.copy(), state, error, formatter);
+        final var snapshot = _loggers.Load(dev.yog.script.threading.MemoryOrder.SeqCst);
+         {
+            var i = 0;
+            for (; (i < snapshot.Count()); i += 1) {
+                final var l = snapshot.get_Item(i);
+                if ((l.Lets(logLevel) && l.Logger.IsEnabled(logLevel))) {
+                    l.Logger.Log($typeTState, logLevel, eventId.copy(), state, error, formatter);
+                }
             }
         }
     }
     public boolean IsEnabled(dev.yog.script.logging.LogLevel logLevel) {
-        for (var l : Loggers()) {
-            if ((l.Lets(logLevel) && l.Logger.IsEnabled(logLevel))) {
-                return true;
+        final var snapshot = _loggers.Load(dev.yog.script.threading.MemoryOrder.SeqCst);
+         {
+            var i = 0;
+            for (; (i < snapshot.Count()); i += 1) {
+                final var l = snapshot.get_Item(i);
+                if ((l.Lets(logLevel) && l.Logger.IsEnabled(logLevel))) {
+                    return true;
+                }
             }
         }
         return false;
@@ -67,16 +67,21 @@ public final class AggregateLogger implements dev.yog.script.logging.ILogger {
         if (!java.util.Objects.equals(_scopes, null)) {
             begun.Add(_scopes.Push(state));
         }
-        for (var l : Loggers()) {
-            if ((java.util.Objects.equals(_scopes, null) || l.KeepsOwnScopes)) {
-                final var scope = l.Logger.BeginScope($typeTState, state);
-                try {
-                    if (!java.util.Objects.equals(scope, null)) {
-                        begun.Add(scope);
+        final var snapshot = _loggers.Load(dev.yog.script.threading.MemoryOrder.SeqCst);
+         {
+            var i = 0;
+            for (; (i < snapshot.Count()); i += 1) {
+                final var l = snapshot.get_Item(i);
+                if ((java.util.Objects.equals(_scopes, null) || l.KeepsOwnScopes)) {
+                    final var scope = l.Logger.BeginScope($typeTState, state);
+                    try {
+                        if (!java.util.Objects.equals(scope, null)) {
+                            begun.Add(scope);
+                        }
                     }
-                }
-                finally {
-                    if (scope != null) scope.Dispose();
+                    finally {
+                        if (scope != null) scope.Dispose();
+                    }
                 }
             }
         }

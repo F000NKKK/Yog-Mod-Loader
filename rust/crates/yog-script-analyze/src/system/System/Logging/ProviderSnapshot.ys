@@ -1,0 +1,32 @@
+namespace System.Logging;
+
+/// Published provider order: existing snapshots remain valid when a
+/// provider is registered. Only a detached array can leave this model.
+internal readonly sealed class ProviderSnapshot {
+    private readonly ProviderLogger[] _entries;
+
+    public ProviderSnapshot() {
+        _entries = new ProviderLogger[0];
+    }
+
+    private ProviderSnapshot(ProviderLogger[] entries) {
+        _entries = move entries;
+    }
+
+    public i32 Count => _entries.Length;
+
+    public ProviderLogger this[i32 index] { get { return _entries[index]; } }
+
+    public ProviderLogger[] Copy() {
+        let mut copy = new ProviderLogger[Count];
+        Array.Copy(in _entries, ref copy, Count);
+        return copy;
+    }
+
+    public ProviderSnapshot Append(ProviderLogger logger) {
+        let mut next = new ProviderLogger[Count + 1];
+        Array.Copy(in _entries, ref next, Count);
+        next[Count] = logger;
+        return new ProviderSnapshot(move next);
+    }
+}
