@@ -272,3 +272,124 @@ fn local_compiled_layout_cost() {
         samples[0][4], samples[1][4]
     );
 }
+
+#[test]
+fn rendered_metadata_size_preserves_empty_repeated_and_unicode_text() {
+    let mut event = event_with_fields(i32::MIN);
+    event.message = "Йог 🧊".repeat(256);
+    event.event_id.name = None;
+    event.error = None;
+    event.template = None;
+    let layout = LogLayout::compile(
+        "$${level} ${logger}:${event-id} ${message}/${message} ${event-name}${exception}${message-template}",
+    ).unwrap();
+    // The formatting route is unchanged, including repeats, Unicode bytes,
+    // a signed minimum ID and missing optional text.
+    let mut expected = String::new();
+    layout.write_to(&event, &mut expected).unwrap();
+    let rendered = layout.render(&event);
+    assert_eq!(rendered, expected);
+    assert_eq!(rendered.capacity(), rendered.len());
+
+    let layout =
+        LogLayout::compile("${event-properties:item=Empty}/${event-properties:item=Count}")
+            .unwrap();
+    assert_eq!(layout.render(&event), format!("null/{}", i32::MIN + 1));
+    let layout = LogLayout::compile("").unwrap();
+    assert_eq!(layout.render(&event).capacity(), 0);
+}
+
+#[test]
+fn every_single_renderer_matches_the_streaming_path() {
+    let mut event = event_with_fields(21);
+    for id in [i32::MIN, -1, 0, 1, 9, 10, i32::MAX] {
+        event.event_id.id = id;
+        for pattern in [
+            "",
+            "literal",
+            "${level}",
+            "${logger}",
+            "${message}",
+            "${event-id}",
+            "${event-name}",
+            "${exception}",
+            "${message-template}",
+            "${event-properties:item=Text}",
+            "${event-properties:item=Missing}",
+            "${event-properties:item=Empty}",
+            "${event-properties:item=Signed}",
+            "${event-properties:item=Unsigned}",
+            "${event-properties:item=NegativeZero}",
+            "${event-properties:item=Float}",
+            "${event-properties:item=Alive}",
+        ] {
+            let layout = LogLayout::compile(pattern).unwrap();
+            let mut expected = String::new();
+            layout.write_to(&event, &mut expected).unwrap();
+            assert_eq!(layout.render(&event), expected, "{pattern}/{id}");
+        }
+        event.event_id.name = None;
+        event.error = None;
+        event.template = None;
+    }
+}
+
+#[test]
+#[ignore = "local timing; compare owned render with previous String::new path"]
+fn local_owned_layout_cost() {
+    use std::{hint::black_box, time::Instant};
+    let mut event = event_with_fields(21);
+    for (label, bytes, pattern) in [
+        (
+            "metadata32",
+            32,
+            "${level} [${logger}] ${event-id}:${event-name} ${message} ${exception} ${message-template}",
+        ),
+        (
+            "metadata256",
+            256,
+            "${level} [${logger}] ${event-id}:${event-name} ${message} ${exception} ${message-template}",
+        ),
+        (
+            "metadata4096",
+            4096,
+            "${level} [${logger}] ${event-id}:${event-name} ${message} ${exception} ${message-template}",
+        ),
+        ("message", 32, "${message}"),
+        ("field", 32, "${event-properties:item=Count}"),
+        ("literal", 32, "constant"),
+    ] {
+        event.message = "x".repeat(bytes);
+        let layout = LogLayout::compile(pattern).unwrap();
+        let mut old = Vec::new();
+        let mut new = Vec::new();
+        for run in 0..7 {
+            let measure = |legacy| {
+                let start = Instant::now();
+                for _ in 0..65536 {
+                    let output = if legacy {
+                        let mut output = String::new();
+                        black_box(&layout)
+                            .write_to(black_box(&event), &mut output)
+                            .unwrap();
+                        output
+                    } else {
+                        black_box(&layout).render(black_box(&event))
+                    };
+                    black_box(output);
+                }
+                start.elapsed().as_nanos() as f64 / 65536.0
+            };
+            if run % 2 == 0 {
+                old.push(measure(true));
+                new.push(measure(false));
+            } else {
+                new.push(measure(false));
+                old.push(measure(true));
+            }
+        }
+        old.sort_by(f64::total_cmp);
+        new.sort_by(f64::total_cmp);
+        eprintln!("{label}: old {:.2} ns, sized {:.2} ns", old[3], new[3]);
+    }
+}

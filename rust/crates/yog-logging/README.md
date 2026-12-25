@@ -134,7 +134,10 @@ Selectors: `${level}`, `${logger}`, `${message}`, `${event-id}`,
 or unterminated selectors fail at configuration time. Missing values
 render empty, explicit null fields as `null`. `write_to` appends to a
 target-owned reusable buffer without reparsing or constructing a new
-message string. Automatic YS-to-Rust System.Logging lowering and full
+message string. When an owned string is needed, `render` sizes its initial
+buffer from the compiled metadata selectors; structured fields are still
+looked up only when written. A single renderer produces its value directly.
+Automatic YS-to-Rust System.Logging lowering and full
 NLog-compatible configuration/targets remain future work.
 
 ```sh
@@ -143,6 +146,7 @@ cargo test --locked -p yog-logging --release
 cargo test --locked -p yog-logging --release --test queued local_admission_cost -- --ignored --nocapture --test-threads=1
 cargo test --locked -p yog-logging --release --test queued local_disabled_filter_cost -- --ignored --nocapture --test-threads=1
 cargo test --locked -p yog-logging --release --test queued local_compiled_layout_cost -- --ignored --nocapture --test-threads=1
+cargo test --locked -p yog-logging --release --test queued local_owned_layout_cost -- --ignored --nocapture --test-threads=1
 ```
 
 Buffered targets may override the asynchronous `LogTarget::flush` method.

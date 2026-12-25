@@ -2,6 +2,9 @@ use std::fmt;
 
 use super::{LogLevel, StructuredLogEvent};
 
+mod size;
+use size::LayoutSize;
+
 /// One precompiled selector; formatting does not parse the layout again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Part {
@@ -21,6 +24,7 @@ enum Part {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogLayout {
     parts: Vec<Part>,
+    size: LayoutSize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,7 +95,8 @@ impl LogLayout {
         if !literal.is_empty() {
             parts.push(Part::Literal(literal));
         }
-        Ok(Self { parts })
+        let size = LayoutSize::compile(&parts);
+        Ok(Self { parts, size })
     }
 
     /// Append to a target-owned reusable buffer. Missing optional metadata
@@ -127,7 +132,26 @@ impl LogLayout {
 
     #[must_use]
     pub fn render(&self, event: &StructuredLogEvent) -> String {
-        let mut output = String::new();
+        // A sole textual renderer can allocate the result directly.
+        match self.parts.as_slice() {
+            [] => return String::new(),
+            [Part::Literal(value)] => return value.clone(),
+            [Part::Message] => return event.message.clone(),
+            [Part::Category] => return event.category.to_string(),
+            [Part::Level] => return level_name(event.level).to_owned(),
+            [Part::EventName] => return event.event_id.name.clone().unwrap_or_default(),
+            [Part::Error] => return event.error.clone().unwrap_or_default(),
+            [Part::Template] => return event.template.as_deref().unwrap_or_default().to_owned(),
+            [Part::EventId] => return event.event_id.id.to_string(),
+            [Part::Field(name)] => {
+                return event
+                    .field(name)
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
+            }
+            _ => {}
+        }
+        let mut output = String::with_capacity(self.size.lower_bound(event));
         self.write_to(event, &mut output)
             .expect("String formatting is infallible");
         output

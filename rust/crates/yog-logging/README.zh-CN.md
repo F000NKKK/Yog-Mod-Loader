@@ -66,7 +66,9 @@ cargo test --locked -p yog-logging
 复用同一队列、批次和完成机制，并支持六个可输出的 LogLevel、原始模板以及
 有类型的命名字段。旧的 LogEvent 和 Level ABI 不变。
 `LogLayout::compile` 预先解析类似 NLog 的文本布局；`write_to` 使用目标端
-复用的缓冲区，不重复解析。未知的布局选择器在配置阶段拒绝。
+复用的缓冲区，不重复解析。需要独立字符串时，`render` 按预编译的元数据
+选择器预留初始缓冲区；结构化字段仅在写入时查找。单个选择器直接生成字符串。
+未知的布局选择器在配置阶段拒绝。
 完整 YS System.Logging 原生降级和 NLog 配置仍待实现。
 
 ```sh
