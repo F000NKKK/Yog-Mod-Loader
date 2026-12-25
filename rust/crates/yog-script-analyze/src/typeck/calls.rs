@@ -207,6 +207,12 @@ impl Checker<'_, '_, '_> {
                 if let (Some(span), Some(origin)) = (name_span, context.method_origin) {
                     self.types
                         .mark_applicable_call_definition(span, &m.name, origin);
+                } else if let Some(span) = name_span {
+                    // A resolved bundled/runtime method has no editable
+                    // source declaration in the project. Classify the
+                    // call without inventing a navigation location.
+                    self.types
+                        .mark(span, crate::SemanticKind::Method, &m.name.text);
                 }
                 self.capture_parameter_hints(
                     &m.params,

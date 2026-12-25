@@ -24,6 +24,7 @@ pub struct Types {
     pub(super) library_math: bool,
     pub(super) library_channels: bool,
     pub(super) library_channel_factory: bool,
+    pub(super) library_channel_iteration: bool,
     types: HashMap<usize, Type>,
     /// Only requested by an editor, never allocated during normal builds.
     semantic: Option<crate::semantic::Marks>,
@@ -206,6 +207,11 @@ impl Types {
     /// True only when the bundled channel factory, root and full mode are unshadowed.
     pub fn library_channel_factory(&self) -> bool {
         self.library_channel_factory
+    }
+
+    /// True only for the bundled channel endpoints and both async iterator interfaces.
+    pub fn library_channel_iteration(&self) -> bool {
+        self.library_channel_iteration
     }
 
     /// True only for the unshadowed bundled System.Math contract.

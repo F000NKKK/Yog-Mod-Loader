@@ -859,3 +859,52 @@ public sealed class Worker {
     assert_eq!(keywords.iter().filter(|word| **word == "async").count(), 2);
     assert_eq!(keywords.iter().filter(|word| **word == "await").count(), 2);
 }
+
+#[test]
+fn channel_async_iteration_highlights_checked_reader_and_scalar_bindings() {
+    let source = r#"using System.Threading.Channels;
+using System.Threading.Tasks;
+public sealed class Worker {
+    public static async Task<i32> Sum(ChannelReader<i32> reader) {
+        let mut total = 0;
+        await foreach (let value in reader.ReadAllAsync()) {
+            total += value;
+        }
+        return total;
+    }
+}"#;
+    let (diagnostics, tokens) =
+        yog_script_analyze::check_with_semantics("Worker.ys", source, Env::default());
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let roles: Vec<_> = tokens
+        .iter()
+        .map(|t| (&source[t.span.start as usize..t.span.end as usize], t.kind))
+        .collect();
+    for (name, role) in [
+        ("async", SemanticKind::Keyword),
+        ("await", SemanticKind::Keyword),
+        ("ReadAllAsync", SemanticKind::Method),
+        ("reader", SemanticKind::Parameter),
+        ("value", SemanticKind::Variable),
+        ("total", SemanticKind::Variable),
+    ] {
+        assert!(roles.contains(&(name, role)), "{roles:#?}");
+    }
+    let library_call = tokens
+        .iter()
+        .find(|token| &source[token.span.start as usize..token.span.end as usize] == "ReadAllAsync")
+        .unwrap();
+    assert!(library_call.definition.is_none() && library_call.project_definition.is_none());
+    let definition = tokens
+        .iter()
+        .find(|token| {
+            &source[token.span.start as usize..token.span.end as usize] == "value"
+                && token.is_declaration
+        })
+        .unwrap()
+        .span;
+    assert!(tokens.iter().any(|token| {
+        &source[token.span.start as usize..token.span.end as usize] == "value"
+            && token.definition == Some(definition)
+    }));
+}

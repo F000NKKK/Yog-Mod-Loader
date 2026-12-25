@@ -80,6 +80,7 @@ pub(super) fn render(
         types,
         scope,
         locals: BTreeSet::new(),
+        mutable_scalars: BTreeSet::new(),
         nullable_channel_locals: BTreeMap::new(),
         tasks: BTreeSet::new(),
         pending_inputs: BTreeSet::new(),
@@ -239,6 +240,7 @@ struct ReadyBody<'a> {
     types: &'a Types,
     scope: &'a emit::Scope<'a>,
     locals: BTreeSet<String>,
+    mutable_scalars: BTreeSet<String>,
     nullable_channel_locals: BTreeMap<String, Type>,
     tasks: BTreeSet<String>,
     pending_inputs: BTreeSet<String>,
@@ -269,6 +271,9 @@ impl ReadyBody<'_> {
     }
 
     fn statement(&mut self, statement: &Stmt, code: &mut String) -> Result<()> {
+        if self.channel_foreach(statement, code)? || self.scalar_assignment(statement, code)? {
+            return Ok(());
+        }
         if let Stmt::Expr(Expr {
             kind:
                 ExprKind::Unary {
@@ -430,26 +435,14 @@ impl ReadyBody<'_> {
             ty: None,
             binding: Binding::One(name),
             value: Some(value),
-            mutable: false,
+            mutable,
         } = statement
         else {
-            return Err("native ready task only supports immutable inferred locals".into());
+            return Err("native ready task requires inferred locals".into());
         };
-        if self.locals.contains(&name.text)
-            || self.tasks.contains(&name.text)
-            || self.pending_inputs.contains(&name.text)
-            || self.materialized_tasks.contains(&name.text)
-            || self.joined_arrays.contains(&name.text)
-            || self.cancellation_tokens.contains(&name.text)
-            || self.cancellation_sources.contains(&name.text)
-            || self.completion_sources.contains(&name.text)
-            || self.completion_errors.contains(&name.text)
-            || self.message_inputs.contains(&name.text)
-            || self.delay_inputs.contains_key(&name.text)
-            || self.channel_bindings.contains_key(&name.text)
-            || self.semaphores.contains(&name.text)
-        {
-            return Err("native ready task locals must not shadow one another".into());
+        self.check_new_local(&name.text)?;
+        if *mutable {
+            return self.scalar_local(&name.text, value, true, code);
         }
         let rendered = if let Some(rendered) = self.completion_source_local(value)? {
             self.completion_sources.insert(name.text.clone());
@@ -515,6 +508,82 @@ impl ReadyBody<'_> {
         };
         let _ = writeln!(code, "let {} = {rendered};", emit::ident("v", &name.text)?);
         Ok(())
+    }
+
+    fn check_new_local(&self, name: &str) -> Result<()> {
+        if self.locals.contains(name)
+            || self.tasks.contains(name)
+            || self.pending_inputs.contains(name)
+            || self.materialized_tasks.contains(name)
+            || self.joined_arrays.contains(name)
+            || self.cancellation_tokens.contains(name)
+            || self.cancellation_sources.contains(name)
+            || self.completion_sources.contains(name)
+            || self.completion_errors.contains(name)
+            || self.message_inputs.contains(name)
+            || self.delay_inputs.contains_key(name)
+            || self.channel_bindings.contains_key(name)
+            || self.semaphores.contains(name)
+        {
+            return Err("native ready task locals must not shadow one another".into());
+        }
+        Ok(())
+    }
+
+    /// Scalar state is stored in the enclosing frame, not in a separate
+    /// task. Mutable references, nullable and object locals are excluded.
+    fn scalar_local(
+        &mut self,
+        name: &str,
+        value: &Expr,
+        mutable: bool,
+        code: &mut String,
+    ) -> Result<()> {
+        self.check_new_local(name)?;
+        task_scalar(self.checked(value)?)?;
+        let rendered = self.scalar(value)?;
+        self.locals.insert(name.to_owned());
+        if mutable {
+            self.mutable_scalars.insert(name.to_owned());
+        }
+        let mutability = if mutable { "mut " } else { "" };
+        let _ = writeln!(
+            code,
+            "let {mutability}{} = {rendered};",
+            emit::ident("v", name)?
+        );
+        Ok(())
+    }
+
+    fn scalar_assignment(&self, statement: &Stmt, code: &mut String) -> Result<bool> {
+        let Stmt::Assign { place, op, value } = statement else {
+            return Ok(false);
+        };
+        let ExprKind::Ident(name) = &place.kind else {
+            return Err("native async assignment requires a scalar local".into());
+        };
+        if !self.mutable_scalars.contains(name)
+            || !self.types.is_local(place)
+            || self.types.assigned(place).is_some()
+        {
+            return Err("native async assignment requires a checked mutable scalar local".into());
+        }
+        let ty = self.checked(place)?;
+        task_scalar(ty)?;
+        if self.checked(value)? != ty {
+            return Err("native async assignment requires an exact scalar type".into());
+        }
+        let dest = emit::ident("v", name)?;
+        let value = self.scalar(value)?;
+        let rhs = match op {
+            Some(BinOp::Div | BinOp::Rem) if !matches!(ty, Type::F32 | Type::F64) => {
+                return Err("native async assignment rejects possibly failing division".into());
+            }
+            Some(op) => emit::binary(*op, ty, &dest, &value)?,
+            None => value,
+        };
+        let _ = writeln!(code, "{dest} = {rhs};");
+        Ok(true)
     }
 
     fn checked<'a>(&'a self, value: &Expr) -> Result<&'a Type> {

@@ -1,0 +1,79 @@
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::hint::black_box;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use yog_script_runtime::{Channel, ChannelReader, Task};
+
+struct CountAlloc;
+static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+unsafe impl GlobalAlloc for CountAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.realloc(ptr, layout, size) }
+    }
+}
+#[global_allocator]
+static ALLOCATOR: CountAlloc = CountAlloc;
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+
+fn materialized(reader: ChannelReader<i32>) -> Task<i32> {
+    Task::start(async move {
+        let mut sum = 0i32;
+        while *reader.wait_to_read_task().observe().await? {
+            sum = sum.wrapping_add(*reader.read_task().observe().await?);
+        }
+        Ok::<i32,TaskError>(sum)
+    })
+}
+
+fn main() {
+    // The test harness also compiles the generated frame without optimization.
+    if cfg!(debug_assertions) { return; }
+    assert_eq!(PLAN.drivers, DriverPlan::Compute);
+    let scheduler = Scheduler::from_plan(PLAN).unwrap();
+    let _unused = TaskCompletionSource::<i32>::new();
+    for size in [16i32, 256, 4096] {
+        let iterations=128;
+        let mut timings=[[0.0;7];2];
+        let mut allocations=[[0.0;7];2];
+        for sample in 0..7 {
+            for turn in 0..2 {
+                let path=(sample+turn)%2;
+                let mut elapsed=0u128;
+                let mut alloc=0usize;
+                for _ in 0..iterations {
+                    let channel=Channel::<i32>::unbounded();
+                    for value in 0..size { channel.writer().try_write(value).unwrap(); }
+                    channel.writer().complete();
+                    // Only consumption, not channel creation or filling, is timed.
+                    let reader=channel.reader();
+                    let before=ALLOCATIONS.load(Ordering::Relaxed);
+                    let start=Instant::now();
+                    let task=scheduler.with_context(|| {
+                        if path==0 { materialized(black_box(reader)) }
+                        else { YsChannelIterationWork::ys_Sum(black_box(reader)) }
+                    });
+                    let sum=*wait(task.observe()).unwrap();
+                    drop(task);
+                    elapsed+=start.elapsed().as_nanos();
+                    alloc+=ALLOCATIONS.load(Ordering::Relaxed)-before;
+                    assert_eq!(black_box(sum),(size-1)*size/2);
+                }
+                timings[path][sample]=elapsed as f64/(iterations*size as usize) as f64;
+                allocations[path][sample]=alloc as f64/(iterations*size as usize) as f64;
+            }
+        }
+        for i in 0..2 {
+            timings[i].sort_by(f64::total_cmp);
+            allocations[i].sort_by(f64::total_cmp);
+        }
+        println!("{size} items: {:.3} -> {:.3} ns/item; {:.5} -> {:.5} allocation operations/item",
+            timings[0][3],timings[1][3],allocations[0][3],allocations[1][3]);
+    }
+}

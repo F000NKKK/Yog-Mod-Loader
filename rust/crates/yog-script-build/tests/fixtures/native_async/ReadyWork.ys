@@ -12,6 +12,12 @@ public sealed class ReadyWork {
         return await task + await task;
     }
 
+    public static async Task<i32> Mutable(i32 n) {
+        let mut value = n;
+        value += 1;
+        return await Task.FromResult(value);
+    }
+
     public static async Task<i32> Twice(i32 value) => await Task.FromResult(value * 2);
 
     public static async Task<i64> Repeat(i64 value) {

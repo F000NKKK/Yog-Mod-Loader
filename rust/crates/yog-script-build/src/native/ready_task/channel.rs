@@ -2,6 +2,7 @@
 //! the enclosing frame; observable operations belong to the shared channel.
 
 mod factory;
+mod iteration;
 
 use std::fmt::Write;
 use yog_script_analyze::{

@@ -927,6 +927,43 @@ escaping nullable ABI, arbitrary object item, or general async iterator
 support is implied. Generated Rust and the real JVM library are exercised
 with the same source, including zero/false, floating-point raw bits,
 backpressure, completion, shared endpoints and lazy fallback.
+Checked direct `await foreach (let item in reader.ReadAllAsync())`
+now lowers to a single native frame with an eager initial poll and a
+`while let Some(item) = reader.read_next().await` loop. The bundled
+channel and both async iterator interfaces must be unshadowed; the
+element type must match the checked scalar item. The endpoint is
+bound once. No async iterator object, per-item completion Task or
+pending receive registration is introduced. Empty channels suspend
+without busy-waiting; closure drains accepted items and terminates
+normally. Mutable inferred scalar frame locals, exact primitive
+assignments, scoped scalar locals, conditional branches, nested
+channel loops, break/continue and supported awaits are checked.
+Breaking leaves unread values in the shared channel; cancellation
+of a pending receive does not reserve a later arrival. Arbitrary
+async iterator parameters/aliases, iterator generation, non-scalar
+objects, typed/mutable foreach bindings and nested return remain
+outside this subset. The JVM retains its existing general async
+iterator implementation. A common authored fixture verifies eager
+completion, wrapping, shared endpoint lifetime, ordered bounded
+relay, an awaited gate, nested loops, early break and raw floating
+payload on both backends; native scheduler shutdown cancels a
+suspended reader without consuming a later value.
+The editor now classifies an applicable resolved bundled method (such
+as ReadAllAsync) as a method when it lacks a project declaration;
+it does not fabricate a definition/navigation location. Semantic
+regression checks await/async, the reader and scoped variable binding.
+
+An isolated native generated-frame benchmark uses a prefilled closed
+channel (creation/fill excluded), compared with a reference loop
+materializing readiness and read Tasks through the same runtime.
+AMD EPYC 9V45/Rust 1.100, CPU 3, 7 alternating samples of 128 drains,
+instrumented allocator counts included in timings. 16/256/4096 items:
+129.70/116.05/107.48 ns/item versus 29.74/20.70/19.63 ns/item.
+Allocation/reallocation operations per 4096-item drain are 8196 versus
+3 (outer task/observer); no per-item completion allocation. This is
+not an earlier product implementation comparison or game throughput.
+Reproduce with `cargo test --locked -p yog-script-build --test
+native_pending_task local_native_channel_iteration_cost -- --ignored --nocapture`.
 Checked immutable aliases of a channel root, reader, or writer now clone
 only the reference-counted native handle, not the queue. A shared capacity,
 pending admission, count and completion remain visible through both names.

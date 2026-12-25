@@ -1,0 +1,132 @@
+//! Direct consumption of a checked bundled channel async sequence. The
+//! reader's existing receive future owns the wait; no iterator Task or
+//! per-element completion allocation is introduced by this lowering.
+
+use std::fmt::Write;
+use yog_script_analyze::{
+    Type,
+    ast::{Binding, Stmt},
+};
+use yog_script_ids::system::{ASYNC_ENUMERABLE, CHANNEL_READER};
+
+use super::{ReadyBody, Result, emit, task_scalar};
+
+impl ReadyBody<'_> {
+    pub(in crate::native::ready_task) fn channel_foreach(
+        &mut self,
+        statement: &Stmt,
+        code: &mut String,
+    ) -> Result<bool> {
+        let Stmt::Foreach {
+            ty: None,
+            binding: Binding::One(name),
+            iter,
+            body,
+            mutable: false,
+            awaits: true,
+        } = statement
+        else {
+            return Ok(false);
+        };
+        let Some(call) = self.endpoint_call(iter)? else {
+            return Err(
+                "native await foreach requires a bundled ChannelReader.ReadAllAsync call".into(),
+            );
+        };
+        if !self.types.library_channel_iteration()
+            || call.endpoint.owner != CHANNEL_READER
+            || call.name != "ReadAllAsync"
+            || !call.args.is_empty()
+            || !call.taken.is_empty()
+            || *call.result != Type::Own(ASYNC_ENUMERABLE.into(), vec![call.item.clone()])
+            || self.types.item(iter) != Some(call.item)
+        {
+            return Err(
+                "native await foreach requires the exact bundled scalar channel sequence".into(),
+            );
+        }
+        task_scalar(call.item)?;
+        let receiver = call.receiver;
+        self.check_new_local(&name.text)?;
+        let local = emit::ident("v", &name.text)?;
+        // Bind the checked endpoint once, including a temporary root.Reader
+        // handle. Borrow it throughout the loop instead of cloning on each
+        // iteration. Break/continue drop no pending receive.
+        self.suspends.set(true);
+        let _ = writeln!(
+            code,
+            "{{ let ys_reader = &{receiver};\nwhile let Some({local}) = ys_reader.read_next().await {{"
+        );
+        self.locals.insert(name.text.clone());
+        let result = self.channel_loop_scope(body, code);
+        self.locals.remove(&name.text);
+        result?;
+        code.push_str("}\n}\n");
+        Ok(true)
+    }
+
+    /// The supported control-flow subset uses only scalar scoped locals;
+    /// all outer mutable scalars remain in the enclosing frame. Restoring
+    /// bindings is a compiler operation, not a runtime copy.
+    fn channel_loop_scope(&mut self, body: &Stmt, code: &mut String) -> Result<()> {
+        let locals = self.locals.clone();
+        let mutable_scalars = self.mutable_scalars.clone();
+        let result = match body {
+            Stmt::Block(block) => block
+                .stmts
+                .iter()
+                .try_for_each(|statement| self.channel_loop_statement(statement, code)),
+            statement => self.channel_loop_statement(statement, code),
+        };
+        self.locals = locals;
+        self.mutable_scalars = mutable_scalars;
+        result
+    }
+
+    fn channel_loop_statement(&mut self, statement: &Stmt, code: &mut String) -> Result<()> {
+        match statement {
+            Stmt::Local {
+                ty: None,
+                binding: Binding::One(name),
+                value: Some(value),
+                mutable,
+            } => self.scalar_local(&name.text, value, *mutable, code),
+            Stmt::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                if self.checked(cond)? != &Type::Bool {
+                    return Err("native async loop condition must be bool".into());
+                }
+                let _ = writeln!(code, "if {} {{", self.scalar(cond)?);
+                self.channel_loop_scope(then, code)?;
+                code.push_str("}\n");
+                if let Some(otherwise) = otherwise {
+                    code.push_str("else {\n");
+                    self.channel_loop_scope(otherwise, code)?;
+                    code.push_str("}\n");
+                }
+                Ok(())
+            }
+            Stmt::Block(_) => {
+                code.push_str("{\n");
+                self.channel_loop_scope(statement, code)?;
+                code.push_str("}\n");
+                Ok(())
+            }
+            Stmt::Break(_) => {
+                code.push_str("break;\n");
+                Ok(())
+            }
+            Stmt::Continue(_) => {
+                code.push_str("continue;\n");
+                Ok(())
+            }
+            Stmt::Assign { .. } | Stmt::Expr(_) | Stmt::Foreach { awaits: true, .. } => {
+                self.statement(statement, code)
+            }
+            _ => Err("unsupported native statement in channel await foreach".into()),
+        }
+    }
+}

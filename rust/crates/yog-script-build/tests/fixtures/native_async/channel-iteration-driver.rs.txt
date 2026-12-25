@@ -1,0 +1,66 @@
+use yog_script_runtime::{BoundedChannelFullMode, Channel};
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+fn main() {
+    assert_eq!(PLAN.drivers, DriverPlan::Compute);
+    assert_eq!(*wait(YsChannelIterationWork::ys_Mutate(yog_script_runtime::Task::from_result(i32::MAX)).observe()).unwrap(), i32::MIN);
+    let ready = Channel::<i32>::unbounded();
+    ready.writer().try_write(i32::MAX).unwrap();
+    ready.writer().try_write(1).unwrap();
+    ready.writer().complete();
+    let sum = YsChannelIterationWork::ys_Sum(ready.reader());
+    assert!(sum.is_completed_successfully());
+    assert_eq!(*wait(sum.observe()).unwrap(), i32::MIN);
+    assert_eq!(*wait(sum.observe()).unwrap(), i32::MIN);
+    assert_eq!(*wait(YsChannelIterationWork::ys_Sum(ready.reader()).observe()).unwrap(),0);
+    let early = Channel::<i32>::unbounded();
+    for x in [-1,0,3,7,9] { early.writer().try_write(x).unwrap(); }
+    assert_eq!(*wait(YsChannelIterationWork::ys_FirstPositive(early.clone()).observe()).unwrap(),13);
+    assert_eq!(early.reader().try_read(),Some(9));
+    assert_eq!(early.reader().try_read(),None);
+    let floats = Channel::<f32>::unbounded();
+    floats.writer().try_write(1.0).unwrap();
+    floats.writer().try_write(f32::from_bits(0x7fc00042)).unwrap();
+    floats.writer().complete();
+    assert_eq!(wait(YsChannelIterationWork::ys_LastFloat(floats.reader(),0.0).observe()).unwrap().to_bits(),0x7fc00042);
+    assert_eq!(wait(YsChannelIterationWork::ys_LastFloat(floats.reader(),-0.0).observe()).unwrap().to_bits(),0x80000000);
+    let outer=Channel::<i32>::unbounded();let inner=Channel::<i32>::unbounded();
+    for x in [2,3] {outer.writer().try_write(x).unwrap();}
+    for x in [5,7,11] {inner.writer().try_write(x).unwrap();}
+    outer.writer().complete();inner.writer().complete();
+    assert_eq!(*wait(YsChannelIterationWork::ys_Nested(outer.reader(),inner.reader()).observe()).unwrap(),31);
+    assert_eq!(inner.reader().try_read(),Some(11));
+
+    let scheduler = Scheduler::from_plan(PLAN).unwrap();
+    let source=Channel::<i32>::bounded(NonZeroUsize::new(1).unwrap(),BoundedChannelFullMode::Wait);
+    let destination=Channel::<i32>::bounded(NonZeroUsize::new(1).unwrap(),BoundedChannelFullMode::Wait);
+    destination.writer().try_write(-1).unwrap();
+    let relay=scheduler.with_context(||YsChannelIterationWork::ys_Relay(source.reader(),destination.writer()));
+    assert!(!relay.is_completed());
+    // Eager writer tasks own pending admission. Relay consumes in order,
+    // but output backpressure prevents it from draining the input early.
+    let writes: Vec<_>=(1..=64).map(|x|source.writer().write_task(x)).collect();
+    assert!(!relay.is_completed());
+    assert_eq!(wait(destination.reader().read()).unwrap(),-1);
+    for value in 1..=64 {
+        assert_eq!(wait(destination.reader().read()).unwrap(),value*2);
+    }
+    for write in writes { assert!(wait(write.observe()).is_ok()); }
+    source.writer().complete();
+    assert_eq!(*wait(relay.observe()).unwrap(),64);
+    assert_eq!(wait(destination.reader().read_next()),None);
+    let delayed=Channel::<i32>::unbounded();
+    delayed.writer().try_write(4).unwrap();delayed.writer().try_write(-1).unwrap();
+    delayed.writer().complete();
+    let gate=TaskCompletionSource::new();
+    let task=scheduler.with_context(||YsChannelIterationWork::ys_AwaitInside(delayed.reader(),gate.task()));
+    assert!(!task.is_completed());
+    gate.try_set_result(3);
+    assert_eq!(*wait(task.observe()).unwrap(),5);
+    let interrupted=Channel::<i32>::unbounded();
+    let task=scheduler.with_context(||YsChannelIterationWork::ys_Sum(interrupted.reader()));
+    assert!(!task.is_completed());
+    scheduler.shutdown(Duration::from_secs(1));
+    assert_eq!(wait(task.observe()).unwrap_err(),TaskError::Cancelled);
+    interrupted.writer().try_write(42).unwrap();
+    assert_eq!(interrupted.reader().try_read(),Some(42));
+}

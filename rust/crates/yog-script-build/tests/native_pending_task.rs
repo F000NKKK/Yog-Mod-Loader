@@ -37,7 +37,7 @@ fn pending_tasks_select_runtime_automatically() {
 
     for method in [
         "public readonly async Task<i32> Run(Task<i32> input) => await input;",
-        "public static async Task<i32> Run(Task<i32> input) { let mut n = await input; n += 1; return n; }",
+        "public static async Task<i32> Run(Task<i32> input) { let mut n = await input; n /= 0; return n; }",
     ] {
         let source = format!(
             "using System.Threading.Tasks; public sealed class UnsafePending {{ {method} }}"
@@ -103,6 +103,9 @@ fn run_native(name: &str, source: &str, driver: &str) {
             String::from_utf8_lossy(&output.stderr),
             code
         );
+        if !output.stdout.is_empty() {
+            eprint!("{}", String::from_utf8_lossy(&output.stdout));
+        }
     }
     std::fs::remove_dir_all(&work).unwrap();
 }
@@ -915,4 +918,72 @@ fn immediate_channel_read_matches_real_jvm() {
         return;
     };
     assert_eq!(result, "PASS");
+}
+
+const CHANNEL_ITERATION: &str = include_str!("fixtures/native_async/ChannelIterationWork.ys");
+
+#[test]
+fn native_channel_iteration_fuses_receives_and_retains_scalar_frame_state() {
+    let source = NativeSource {
+        name: "ChannelIterationWork.ys",
+        text: CHANNEL_ITERATION,
+    };
+    let code = lower_project_with_runtime(&[source])
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(code.contains("while let Some(v_value) = ys_reader.read_next().await"));
+    assert!(code.contains("let mut v_total = 0i32"));
+    assert!(code.contains("let ys_reader = &v_channel.reader()"));
+    assert!(code.contains("break;"));
+    assert!(code.contains("continue;"));
+    assert!(!code.contains(".read_task()"));
+    assert!(code.contains("DriverPlan::Compute"));
+    run_native(
+        "ChannelIterationWork.ys",
+        CHANNEL_ITERATION,
+        include_str!("fixtures/native_async/channel-iteration-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn channel_iteration_matches_real_jvm() {
+    let Some(result) = support::run(
+        &[("ChannelIterationWork.ys", CHANNEL_ITERATION)],
+        include_str!("fixtures/native_async/channel-iteration-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn channel_iteration_does_not_infer_arbitrary_async_iterators_or_escaping_state() {
+    for method in [
+        "public static async Task<i32> Run(IAsyncEnumerable<i32> items) { let mut n = 0; await foreach (let x in items) { n += x; } return n; }",
+        "public static async Task<i32> Run(ChannelReader<i32> reader) { let items = reader.ReadAllAsync(); let mut n = 0; await foreach (let x in items) { n += x; } return n; }",
+        "public static async Task<i32> Run(ChannelReader<i32> reader) { await foreach (let value in reader.ReadAllAsync()) { return value; } return 0; }",
+        "public static async Task<i32> Run(ChannelReader<i32> reader) { let mut value = reader.TryRead(); return value ?? 0; }",
+    ] {
+        let source = format!(
+            "using System.Threading.Channels; using System.Threading.Tasks; public sealed class Unsupported {{ {method} }}"
+        );
+        assert!(
+            lower_project_with_runtime(&[NativeSource {
+                name: "Unsupported.ys",
+                text: &source,
+            }])
+            .is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "local generated channel traversal benchmark with allocation counting"]
+fn local_native_channel_iteration_cost() {
+    run_native(
+        "ChannelIterationWork.ys",
+        CHANNEL_ITERATION,
+        include_str!("fixtures/native_async/channel-iteration-bench.rs.txt"),
+    );
 }

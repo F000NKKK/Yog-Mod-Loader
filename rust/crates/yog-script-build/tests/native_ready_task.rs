@@ -45,6 +45,7 @@ fn main() {{
     assert_eq!(task.result(), 42);
     assert_eq!(task.result(), 42);
     assert_eq!(YsReadyWork::ys_Twice(i32::MAX).result(), -2);
+    assert_eq!(YsReadyWork::ys_Mutable(i32::MAX).result(), i32::MIN);
     let task = YsReadyWork::ys_Repeat(5_000_000_000);
     assert!(task.is_completed());
     assert_eq!(task.result(), 10_000_000_000);
@@ -91,6 +92,7 @@ fn ready_tasks_match_jvm_eager_and_repeated_observation() {
         var task = t.ReadyWorkScript.ReadyWork.Twice(21);
         boolean success = task.IsCompletedSuccessfully() && task.Result() == 42 && task.Result() == 42;
         success &= t.ReadyWorkScript.ReadyWork.Twice(Integer.MAX_VALUE).Result() == -2;
+        success &= t.ReadyWorkScript.ReadyWork.Mutable(Integer.MAX_VALUE).Result() == Integer.MIN_VALUE;
         var longTask = t.ReadyWorkScript.ReadyWork.Repeat(5_000_000_000L);
         success &= longTask.IsCompletedSuccessfully() && longTask.Result() == 10_000_000_000L && longTask.Result() == 10_000_000_000L;
         success &= t.ReadyWorkScript.ReadyWork.Repeat(Long.MAX_VALUE).Result() == -2;
@@ -111,7 +113,7 @@ fn ready_only_lowering_refuses_pending_and_faulting_work() {
         "return await Task.Run(() => 1);",
         "return await Task.FromResult(1 / n);",
         "return await Task.FromResult(checked(n + 1));",
-        "let mut value = n; value += 1; return await Task.FromResult(value);",
+        "let mut value = n; value += checked(n + 1); return await Task.FromResult(value);",
         "let task = Task.FromResult(n); let alias = task; return await alias;",
     ] {
         let source = format!(

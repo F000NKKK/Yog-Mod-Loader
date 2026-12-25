@@ -1,0 +1,44 @@
+((java.util.function.Supplier<String>) () -> {
+    var mutation=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    mutation.SetResult(Integer.MAX_VALUE);
+    if(t.ChannelIterationWorkScript.ChannelIterationWork.Mutate(mutation.Task()).Result()!=Integer.MIN_VALUE)return "mutable frame";
+    var ready=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    ready.Writer().TryWrite(Integer.MAX_VALUE);ready.Writer().TryWrite(1);ready.Writer().Complete();
+    var sum=t.ChannelIterationWorkScript.ChannelIterationWork.Sum(ready.Reader());
+    if(!sum.IsCompletedSuccessfully()||sum.Result()!=Integer.MIN_VALUE||sum.Result()!=Integer.MIN_VALUE||
+       t.ChannelIterationWorkScript.ChannelIterationWork.Sum(ready.Reader()).Result()!=0)return "eager sum";
+    var early=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    for(int x:new int[]{-1,0,3,7,9})early.Writer().TryWrite(x);
+    if(t.ChannelIterationWorkScript.ChannelIterationWork.FirstPositive(early).Result()!=13||
+       early.Reader().TryRead()!=9||early.Reader().TryRead()!=null)return "early break";
+    var floats=dev.yog.script.threading.channels.Channel.<Float>CreateUnbounded();
+    floats.Writer().TryWrite(1.0f);floats.Writer().TryWrite(Float.intBitsToFloat(0x7fc00042));floats.Writer().Complete();
+    if(Float.floatToRawIntBits(t.ChannelIterationWorkScript.ChannelIterationWork.LastFloat(floats.Reader(),0.0f).Result())!=0x7fc00042||
+       Float.floatToRawIntBits(t.ChannelIterationWorkScript.ChannelIterationWork.LastFloat(floats.Reader(),-0.0f).Result())!=0x80000000)return "float payload";
+    var outer=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    var inner=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    for(int x:new int[]{2,3})outer.Writer().TryWrite(x);
+    for(int x:new int[]{5,7,11})inner.Writer().TryWrite(x);
+    outer.Writer().Complete();inner.Writer().Complete();
+    if(t.ChannelIterationWorkScript.ChannelIterationWork.Nested(outer.Reader(),inner.Reader()).Result()!=31||inner.Reader().TryRead()!=11)return "nested loops";
+    var source=dev.yog.script.threading.channels.Channel.<Integer>CreateBounded(1);
+    var destination=dev.yog.script.threading.channels.Channel.<Integer>CreateBounded(1);
+    destination.Writer().TryWrite(-1);
+    var relay=t.ChannelIterationWorkScript.ChannelIterationWork.Relay(source.Reader(),destination.Writer());
+    if(relay.IsCompleted())return "relay early";
+    var writes=new java.util.ArrayList<dev.yog.script.threading.tasks.Task>();
+    for(int x=1;x<=64;x++)writes.add(source.Writer().WriteAsync(x));
+    if(relay.IsCompleted()||destination.Reader().Read()!=-1)return "backpressure";
+    for(int x=1;x<=64;x++)if(destination.Reader().Read()!=x*2)return "relay order";
+    for(var write:writes)write.Wait();
+    source.Writer().Complete();
+    if(relay.Result()!=64||destination.Reader().TryRead()!=null||!destination.Reader().Completion().IsCompletedSuccessfully())return "relay closed";
+    var delayed=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    delayed.Writer().TryWrite(4);delayed.Writer().TryWrite(-1);delayed.Writer().Complete();
+    var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var task=t.ChannelIterationWorkScript.ChannelIterationWork.AwaitInside(delayed.Reader(),gate.Task());
+    if(task.IsCompleted())return "gate early";
+    gate.SetResult(3);
+    if(task.Result()!=5)return "gate result";
+    return "PASS";
+}).get()
