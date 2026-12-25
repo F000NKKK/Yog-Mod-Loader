@@ -130,7 +130,9 @@ pub(in crate::native) fn shared_place(
 }
 
 fn enabled(scope: &emit::Scope<'_>) -> bool {
-    scope.host_di_scope.is_some() || !scope.host_di_shared_parameters.is_empty()
+    scope.host_di_scope.is_some()
+        || !scope.host_di_shared_parameters.is_empty()
+        || (scope.instance_receiver && !scope.host_di_shared_fields.is_empty())
 }
 
 fn borrowed_parameter(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> bool {
@@ -139,6 +141,12 @@ fn borrowed_parameter(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> b
 }
 
 fn handle(receiver: &Expr, types: &Types, scope: &emit::Scope<'_>) -> Result<String> {
+    if scope.instance_receiver
+        && let Some(field) = scope.instance_field(receiver, types)
+        && scope.host_di_shared_fields.contains(field)
+    {
+        return Ok(format!("self.{}", emit::ident("f", field)?));
+    }
     if let ExprKind::Ident(name) = &receiver.kind
         && types.is_local(receiver)
         && (scope.host_di_scope.is_some() || borrowed_parameter(receiver, types, scope))

@@ -15,6 +15,7 @@ pub(super) struct Fields<'a> {
     kinds: BTreeMap<&'a str, String>,
     initialized: BTreeSet<&'a str>,
     expressions: Vec<String>,
+    moved_dependencies: BTreeSet<String>,
 }
 
 impl<'a> Fields<'a> {
@@ -68,6 +69,18 @@ impl<'a> Fields<'a> {
             .kinds
             .get(name)
             .ok_or("unknown native instance field")?;
+        if scope.host_di_shared_fields.contains(name) {
+            let (parameter, rendered) =
+                super::super::di::injection::initializer(value, types, scope, declared)?;
+            if !self.initialized.insert(name)
+                || !self.moved_dependencies.insert(parameter.to_owned())
+            {
+                return Err("native constructor requires exactly one move per dependency".into());
+            }
+            self.expressions
+                .push(format!("{}: {rendered}", emit::ident("f", name)?));
+            return Ok(());
+        }
         let expected = types
             .of(value)
             .ok_or("native constructor value has no checked type")?;
@@ -186,7 +199,29 @@ impl<'a> Fields<'a> {
                 .filter(|param| param.pass == Some(Pass::In))
                 .map(|param| param.name.text.as_str()),
         );
-        let params = method_parameters(&ctor.params, &constructor_scope, false)?;
+        let mut params = Vec::new();
+        for param in &ctor.params {
+            if let Some(rendered) = super::super::di::injection::parameter(
+                param,
+                &checked.types,
+                &mut constructor_scope,
+            )? {
+                params.push(rendered);
+            } else {
+                params.extend(method_parameters(
+                    std::slice::from_ref(param),
+                    &constructor_scope,
+                    false,
+                )?);
+            }
+        }
+        if !constructor_scope.host_di_owned_parameters.is_empty()
+            && self.initialized.len() == self.kinds.len()
+        {
+            return Err(
+                "native Shared constructor inputs must initialize dependency fields".into(),
+            );
+        }
         let symbol = constructor_symbol(index);
         let visibility = visibility(decl);
         // If a struct is already fully initialized, the body operates on a
@@ -213,6 +248,9 @@ impl<'a> Fields<'a> {
             ));
         }
         self.assignments(ctor, &checked.types, &constructor_scope)?;
+        if self.moved_dependencies.len() != constructor_scope.host_di_owned_parameters.len() {
+            return Err("native constructor must store every owned Shared dependency".into());
+        }
         Ok(format!(
             "{visibility}fn {symbol}({}) -> Self {{ {} }}\n",
             params.join(", "),

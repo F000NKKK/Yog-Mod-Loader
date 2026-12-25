@@ -1,0 +1,72 @@
+fn main() {
+    use yog_di::{Arc, ContainerBuilder, Lifetime, dependency};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let clock = Arc::new(YsClock::new(42));
+    let offset = Arc::new(7);
+    let settings = Arc::new(YsSettings::new(-8, 15));
+    let activations = Arc::new(AtomicUsize::new(0));
+    let calls = activations.clone();
+
+    let mut builder = ContainerBuilder::new();
+    builder.instance::<YsClock>(clock.clone()).unwrap();
+    builder.instance::<i32>(offset.clone()).unwrap();
+    builder.instance::<YsSettings>(settings.clone()).unwrap();
+    builder.register::<YsInjectedReader, _, _>(
+        Lifetime::Scoped,
+        (dependency::<YsClock>(), (dependency::<i32>(), dependency::<YsSettings>())),
+        move |(clock, (offset, settings))| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Arc::new(YsInjectedReader::new(clock, offset, settings))
+        },
+    ).unwrap();
+    let root = builder.build().unwrap();
+    let first = root.scope();
+    let second = root.scope();
+    let one = first.resolve::<YsInjectedReader>().unwrap();
+    assert!(Arc::ptr_eq(&clock, &one.f__clock));
+    assert!(Arc::ptr_eq(&offset, &one.f__offset));
+    assert!(Arc::ptr_eq(&settings, &one.f__settings));
+    assert!(Arc::ptr_eq(&one, &first.resolve::<YsInjectedReader>().unwrap()));
+    assert!(!Arc::ptr_eq(&one, &second.resolve::<YsInjectedReader>().unwrap()));
+    assert_eq!(activations.load(Ordering::Relaxed), 2);
+    let before = Arc::strong_count(&clock);
+    std::thread::scope(|threads| {
+        for _ in 0..8 {
+            let one = &one;
+            threads.spawn(move || {
+                for n in 0..256 {
+                    assert_eq!(one.ys_Read(n), 49+n);
+                    assert_eq!(one.ys_Relay(n), 42+n);
+                    assert_eq!(one.ys_Range(), 23);
+                    assert_eq!(one.ys_Ticks(), 42);
+                }
+            });
+        }
+    });
+    assert_eq!(Arc::strong_count(&clock), before);
+    drop(first);
+    drop(second);
+    drop(root);
+    assert_eq!(one.ys_Read(1),50);
+    let counter=Arc::new(AtomicUsize::new(0));
+    let copied=counter.clone();
+    let mut transient=ContainerBuilder::new();
+    transient.register::<YsClock,_,_>(Lifetime::Transient, (), move |()| {
+        Arc::new(YsClock::new(copied.fetch_add(1,Ordering::Relaxed) as i32))
+    }).unwrap();
+    transient.instance::<i32>(offset).unwrap();
+    transient.instance::<YsSettings>(settings).unwrap();
+    transient.register::<YsInjectedReader,_,_>(Lifetime::Transient,
+        (dependency::<YsClock>(), (dependency::<i32>(), dependency::<YsSettings>())),
+        |(clock,(offset,settings))| Arc::new(YsInjectedReader::new(clock,offset,settings))
+    ).unwrap();
+    let transient=transient.build().unwrap().scope();
+    for n in 0..128 {
+        let reader=transient.resolve::<YsInjectedReader>().unwrap();
+        assert_eq!(reader.ys_Read(1), n+8);
+        assert_eq!(reader.ys_Read(2), n+9);
+    }
+    assert_eq!(counter.load(Ordering::Relaxed),128);
+    println!("PASS");
+}

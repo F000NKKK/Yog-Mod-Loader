@@ -79,6 +79,8 @@ pub(super) struct Scope<'a> {
     pub readonly_receiver: bool,
     pub host_di_scope: Option<&'a str>,
     pub host_di_shared_parameters: BTreeSet<&'a str>,
+    pub host_di_shared_fields: BTreeSet<&'a str>,
+    pub host_di_owned_parameters: BTreeSet<&'a str>,
     pub constants: BTreeSet<&'a str>,
     pub fields: BTreeSet<&'a str>,
     pub readonly_fields: BTreeSet<&'a str>,

@@ -152,7 +152,20 @@ impl<'a> ClassSource<'a> {
         {
             return Err("native collection fields require owned List storage".into());
         }
-        let declared = if self
+        let shared = super::di::injection::field_type(&field.ty, &self.checked.types, &self.scope)?;
+        let declared = if let Some(declared) = shared {
+            if !declaration.has(Modifier::Private)
+                || !declaration.has(Modifier::Readonly)
+                || declaration.has(Modifier::Const)
+                || field.value.is_some()
+            {
+                return Err(
+                    "native Shared fields must be private readonly constructor dependencies".into(),
+                );
+            }
+            self.scope.host_di_shared_fields.insert(&field.name.text);
+            declared
+        } else if self
             .scope
             .collections
             .written_dictionary(&field.ty)

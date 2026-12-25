@@ -212,8 +212,35 @@ read-only borrow (or read a scalar or value record). A method receiving
 without lookup, cloning, or reference-count traffic. The handle remains
 the host Arc: no extra allocation/registry or duplicate resolution is
 introduced.
-Constructor-injected Shared fields, general aliasing and mutable/escaping
-class values are not supported yet. Missing/disposed/async-required services retain the
+A concrete sealed class can also store private readonly `Shared<T>` fields
+initialized by a single explicit move from an owned constructor parameter.
+The generated Rust constructor consumes the original `Arc<T>` from the
+host's typed factory inputs, retaining no Scope or service locator.
+Readonly methods and computed properties borrow that field directly.
+For example:
+
+```csharp
+public sealed class Reader {
+    private readonly Shared<Clock> _clock;
+
+    public Reader(Shared<Clock> clock) {
+        _clock = move clock;
+    }
+
+    public readonly i32 Ticks => _clock.Value.Ticks;
+}
+```
+
+```rust,ignore
+builder.register::<YsReader, _, _>(
+    Lifetime::Scoped,
+    dependency::<YsClock>(),
+    |clock| Arc::new(YsReader::new(clock)),
+)?;
+```
+
+General aliasing, mutable or escaping shared service values, and native
+source-level construction with Shared arguments are not supported yet. Missing/disposed/async-required services retain the
 existing resolution failure; an authored adapter faults rather than
 fabricating a value. JVM uses its existing independent YS container; sharing
 objects between a JVM and Rust process or runtime is not supported by this

@@ -1,0 +1,23 @@
+using System.DependencyInjection;
+
+public sealed class InjectedReader {
+    private readonly Shared<Clock> _clock;
+    private readonly Shared<i32> _offset;
+    private readonly Shared<Settings> _settings;
+
+    public InjectedReader(Shared<Clock> clock, Shared<i32> offset, Shared<Settings> settings) {
+        _clock = move clock;
+        _offset = move offset;
+        _settings = move settings;
+    }
+
+    public readonly i32 Ticks => _clock.Value.Ticks;
+
+    public readonly i32 Read(i32 delta) => _clock.Value.Read(delta) + _offset.Value;
+
+    public readonly i32 Range => _settings.Value.Maximum - _settings.Value.Minimum;
+
+    public readonly i32 Relay(i32 delta) => ReadShared(in _clock, delta);
+
+    private readonly i32 ReadShared(in Shared<Clock> clock, i32 delta) => clock.Value.Read(delta);
+}

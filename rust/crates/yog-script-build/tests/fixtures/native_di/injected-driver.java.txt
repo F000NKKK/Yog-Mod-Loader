@@ -1,0 +1,50 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        var clock=new dev.yog.script.Shared<>(new t.ClockScript.Clock(42));
+        var offset=new dev.yog.script.Shared<>(7);
+        var settings=new dev.yog.script.Shared<>(new t.SettingsScript.Settings(-8,15));
+        var reader=new t.InjectedReaderScript.InjectedReader(clock,offset,settings);
+        if(reader.Ticks()!=42||reader.Read(1)!=50||reader.Relay(1)!=43||reader.Range()!=23)return "read";
+        var type=dev.yog.script.Type.Of(t.InjectedReaderScript.InjectedReader.class);
+        var builder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+        var calls=new java.util.concurrent.atomic.AtomicInteger();
+        var clockType=dev.yog.script.Type.Of(t.ClockScript.Clock.class);
+        var offsetType=dev.yog.script.Type.Of(dev.yog.script.host.Int32.class);
+        var settingsType=dev.yog.script.Type.Of(t.SettingsScript.Settings.class);
+        var shared=dev.yog.script.Type.Of(dev.yog.script.Shared.class);
+        var sharedClock=shared.MakeGenericType(new dev.yog.script.Type[]{clockType});
+        var sharedOffset=shared.MakeGenericType(new dev.yog.script.Type[]{offsetType});
+        var sharedSettings=shared.MakeGenericType(new dev.yog.script.Type[]{settingsType});
+        var tuple=dev.yog.script.Type.Of(dev.yog.script.ValueTuple2.class);
+        var pairType=tuple.MakeGenericType(new dev.yog.script.Type[]{sharedOffset,sharedSettings});
+        var inputsType=tuple.MakeGenericType(new dev.yog.script.Type[]{sharedClock,pairType});
+        var deps=dev.yog.script.dependencyinjection.Dependencies.Pair(sharedClock,pairType,
+            dev.yog.script.dependencyinjection.Dependencies.<t.ClockScript.Clock>Of(clockType),
+            dev.yog.script.dependencyinjection.Dependencies.Pair(sharedOffset,sharedSettings,
+                dev.yog.script.dependencyinjection.Dependencies.<Integer>Of(offsetType),
+                dev.yog.script.dependencyinjection.Dependencies.<t.SettingsScript.Settings>Of(settingsType)));
+        builder.Register(clockType,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->clock);
+        builder.Register(offsetType,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->offset);
+        builder.Register(settingsType,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->settings);
+        builder.Register(type,inputsType,dev.yog.script.dependencyinjection.Lifetime.Scoped,deps,input-> {
+            calls.incrementAndGet();
+            return new dev.yog.script.Shared<>(new t.InjectedReaderScript.InjectedReader(input.Item1,input.Item2.Item1,input.Item2.Item2));
+        });
+        var root=builder.Build();
+        var first=root.CreateScope();
+        var second=root.CreateScope();
+        var one=first.<t.InjectedReaderScript.InjectedReader>Resolve(type);
+        var two=second.<t.InjectedReaderScript.InjectedReader>Resolve(type);
+        if(!dev.yog.script.Shared.Same(one,first.Resolve(type))||dev.yog.script.Shared.Same(one,two)||calls.get()!=2)return "scope";
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            var results=new java.util.ArrayList<java.util.concurrent.Future<Boolean>>();
+            for(int i=0;i<8;i++)results.add(pool.submit(()->{
+                for(int n=0;n<256;n++)if(one.Value().Read(n)!=49+n||one.Value().Relay(n)!=42+n||one.Value().Range()!=23||one.Value().Ticks()!=42)return false;
+                return true;
+            }));
+            for(var result:results)if(!result.get())return "concurrency";
+        } finally {pool.shutdown();}
+        return "PASS";
+    } catch(Throwable ex) { return ex.toString(); }
+}).get()

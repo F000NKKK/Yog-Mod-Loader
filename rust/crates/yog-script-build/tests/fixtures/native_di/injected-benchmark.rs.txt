@@ -1,0 +1,37 @@
+use std::{hint::black_box, time::Instant};
+
+#[inline(never)]
+fn generated(reader: &YsInjectedReader, delta: i32) -> i32 {
+    reader.ys_Read(delta)
+}
+
+#[inline(never)]
+fn direct(reader: &YsInjectedReader, delta: i32) -> i32 {
+    reader.f__clock.ys_Read(delta).wrapping_add(*reader.f__offset)
+}
+
+fn main() {
+    let reader=YsInjectedReader::new(yog_di::Arc::new(YsClock::new(42)),yog_di::Arc::new(7),yog_di::Arc::new(YsSettings::new(-8,15)));
+    let count=1<<20;
+    let sample=|work: fn(&YsInjectedReader,i32)->i32| {
+        let start=Instant::now();
+        let mut sum=0i32;
+        for n in 0..count {
+            sum=sum.wrapping_add(black_box(work(black_box(&reader),black_box(n))));
+        }
+        let elapsed=start.elapsed().as_secs_f64()*1e9/f64::from(count);
+        assert_eq!(sum,(0..count).fold(0i32,|sum,n|sum.wrapping_add(n+49)));
+        elapsed
+    };
+    let mut baseline=Vec::new();
+    let mut emitted=Vec::new();
+    for _ in 0..9 {
+        baseline.push(sample(direct));
+        emitted.push(sample(generated));
+        emitted.push(sample(generated));
+        baseline.push(sample(direct));
+    }
+    baseline.sort_by(f64::total_cmp);
+    emitted.sort_by(f64::total_cmp);
+    println!("injected read: direct {:.3} ns, generated {:.3} ns; samples {baseline:?} {emitted:?}",baseline[9],emitted[9]);
+}
