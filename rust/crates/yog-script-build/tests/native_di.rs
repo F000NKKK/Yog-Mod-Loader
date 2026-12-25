@@ -5,6 +5,7 @@ use yog_script_build::native::{NativeSource, lower_project, lower_project_with_r
 
 const CLOCK: &str = include_str!("fixtures/native_di/Clock.ys");
 const PRIMARY: &str = include_str!("fixtures/native_di/Primary.ys");
+const SETTINGS: &str = include_str!("fixtures/native_di/Settings.ys");
 const SERVICES: &str = include_str!("fixtures/native_di/HostServices.ys");
 const SOURCES: &[NativeSource<'_>] = &[
     NativeSource {
@@ -14,6 +15,10 @@ const SOURCES: &[NativeSource<'_>] = &[
     NativeSource {
         name: "Clock.ys",
         text: CLOCK,
+    },
+    NativeSource {
+        name: "Settings.ys",
+        text: SETTINGS,
     },
     NativeSource {
         name: "HostServices.ys",
@@ -29,6 +34,19 @@ fn native_host_scope_uses_the_existing_rust_graph() {
         .code;
     assert!(code.contains(".resolve::<YsClock>()"), "{code}");
     assert!(code.contains(".resolve::<i32>()"), "{code}");
+    assert!(
+        code.contains("fn ys_Read(&self, v_scope: &::yog_di::Scope, v_delta: i32)"),
+        "{code}"
+    );
+    assert!(
+        code.contains("let v_clock = v_scope.resolve::<YsClock>()"),
+        "{code}"
+    );
+    assert!(code.contains("(&**(v_clock)).ys_Read(v_delta)"), "{code}");
+    assert!(
+        code.contains("fn ys_ReadShared(&self, v_clock: &::yog_di::Arc<YsClock>, v_delta: i32)"),
+        "{code}"
+    );
     assert!(
         code.contains(".resolve_keyed::<YsClock, YsPrimary>()"),
         "{code}"
@@ -108,6 +126,7 @@ fn same_host_scope_source_matches_real_jvm() {
             ("Clock.ys", CLOCK),
             ("HostServices.ys", SERVICES),
             ("Primary.ys", PRIMARY),
+            ("Settings.ys", SETTINGS),
         ],
         include_str!("fixtures/native_di/driver.java.txt"),
     ) else {
@@ -147,4 +166,80 @@ fn unsupported_scope_escape_is_rejected_by_native_lowering() {
         }])
         .is_err()
     );
+}
+
+#[test]
+fn shared_service_consumer_rejects_mutation_aliasing_and_unowned_objects() {
+    let service = r#"public sealed class MutableService {
+        private i32 _count = 0;
+        public readonly i32 Count => _count;
+        public void Increment() { _count += 1; }
+    }"#;
+    let readonly_consumer = "using System.DependencyInjection; public sealed class Consumer { public readonly i32 Read(in Scope scope) { let value = scope.Resolve<MutableService>(); return value.Value.Count; } }";
+    assert!(
+        lower_project_with_runtime(&[
+            NativeSource {
+                name: "MutableService.ys",
+                text: service
+            },
+            NativeSource {
+                name: "Consumer.ys",
+                text: readonly_consumer
+            },
+        ])
+        .is_ok()
+    );
+    for body in [
+        "let value = scope.Resolve<MutableService>(); value.Value.Increment(); return value.Value.Count;",
+        "let mut value = scope.Resolve<MutableService>(); return value.Value.Count;",
+        "let value = scope.Resolve<MutableService>(); let alias = value; return alias.Value.Count;",
+        "let value = new Shared<MutableService>(new MutableService()); return value.Value.Count;",
+        "let value = scope.Resolve<MutableService>(); let owned = value.Value; return owned.Count;",
+    ] {
+        let consumer = format!(
+            "using System.DependencyInjection; public sealed class Consumer {{ public readonly i32 Read(in Scope scope) {{ {body} }} }}"
+        );
+        assert!(
+            lower_project_with_runtime(&[
+                NativeSource {
+                    name: "MutableService.ys",
+                    text: service
+                },
+                NativeSource {
+                    name: "Consumer.ys",
+                    text: &consumer
+                },
+            ])
+            .is_err(),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn borrowed_shared_handle_does_not_authorize_mutation_or_unchecked_escape() {
+    let source = r#"public sealed class Consumer {
+        public readonly i32 Valid(in Shared<i32> value) => value.Value;
+    }"#;
+    let input = NativeSource {
+        name: "Consumer.ys",
+        text: source,
+    };
+    assert!(lower_project(&[input]).is_err());
+    assert!(lower_project_with_runtime(&[input]).is_ok());
+    for method in [
+        "public readonly i32 Read(Shared<i32> value) => value.Value;",
+        "public readonly Shared<i32> Escape(in Shared<i32> value) => value;",
+        "public readonly i32 Read(in Shared<i32> value) { let alias = value; return alias.Value; }",
+    ] {
+        let source = format!("public sealed class Consumer {{ {method} }}");
+        assert!(
+            lower_project_with_runtime(&[NativeSource {
+                name: "Consumer.ys",
+                text: &source
+            }])
+            .is_err(),
+            "{method}"
+        );
+    }
 }

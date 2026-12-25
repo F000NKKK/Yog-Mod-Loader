@@ -21,19 +21,45 @@ fn main() {
     assert!(Arc::ptr_eq(&count,&first.resolve::<i32>().unwrap()));
     assert!(!Arc::ptr_eq(&count,&YsHostServices::ys_Count(&second)));
     assert_eq!(*count,17);
+    let consumer = YsHostServices::new(6);
+    assert_eq!(consumer.ys_Read(&first, 3), 93);
+    assert_eq!(consumer.ys_ReadShared(&ys,3),93);
+    assert_eq!(consumer.ys_Relay(&ys,3),93);
+    assert_eq!(consumer.ys_ReadSharedCount(&count),23);
+    let settings = Arc::new(YsSettings::new(-8, 15));
+    assert_eq!(consumer.ys_ReadSettings(&settings),23);
+    assert_eq!(consumer.ys_ReadPrimary(&first), 79);
+    assert_eq!(consumer.ys_ReadCount(&first), 23);
+    assert_eq!(consumer.ys_Direct(&first), 42);
+    assert_eq!(consumer.ys_FromService(&first), 48);
     std::thread::scope(|threads| {
         for _ in 0..8 {
             let first = &first;
             let ys = &ys;
             let primary = &primary;
+            let consumer = &consumer;
             threads.spawn(move || {
                 for _ in 0..256 {
                     assert!(Arc::ptr_eq(ys,&YsHostServices::ys_Clock(first)));
                     assert!(Arc::ptr_eq(primary,&YsHostServices::ys_PrimaryClock(first)));
+                    assert_eq!(consumer.ys_Read(first, 3), 93);
                 }
             });
         }
     });
+    let mut transient_builder = ContainerBuilder::new();
+    let transient_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let transient_counter = transient_calls.clone();
+    transient_builder.register::<YsClock,_,_>(Lifetime::Transient, (), move |()| {
+        let n = transient_counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as i32;
+        Arc::new(YsClock::new(n))
+    }).unwrap();
+    let transient_root = transient_builder.build().unwrap();
+    let transient = transient_root.scope();
+    for n in 0..128 {
+        assert_eq!(consumer.ys_Read(&transient,3), 2*n+9);
+    }
+    assert_eq!(transient_calls.load(std::sync::atomic::Ordering::Relaxed),128);
     let mut asynchronous = ContainerBuilder::new();
     let activations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counter = activations.clone();
@@ -56,5 +82,6 @@ fn main() {
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| YsHostServices::ys_Clock(&first))).is_err());
     // External Arc remains live after scope closure.
     assert_eq!(ys.ys_Ticks(),42);
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| consumer.ys_Read(&first, 3))).is_err());
     println!("PASS");
 }

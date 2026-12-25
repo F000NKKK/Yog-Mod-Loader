@@ -1,6 +1,42 @@
 using System.DependencyInjection;
 
 public sealed class HostServices {
+    private readonly i32 _offset;
+
+    public HostServices(i32 offset) {
+        _offset = offset;
+    }
+
+    public readonly i32 Offset => _offset;
+
+    public readonly i32 Read(in Scope scope, i32 delta) {
+        let clock = scope.Resolve<Clock>();
+        return ReadShared(in clock, delta);
+    }
+
+    public readonly i32 ReadShared(in Shared<Clock> clock, i32 delta) {
+        return clock.Value.Read(delta) + clock.Value.Ticks + _offset;
+    }
+
+    public readonly i32 Relay(in Shared<Clock> clock, i32 delta) => ReadShared(in clock, delta);
+
+    public readonly i32 ReadSettings(in Shared<Settings> settings) => settings.Value.Maximum - settings.Value.Minimum;
+
+    public readonly i32 ReadSharedCount(in Shared<i32> count) => count.Value + _offset;
+
+    public readonly i32 ReadPrimary(in Scope scope) {
+        let clock = scope.ResolveKeyed<Clock, Primary>();
+        return clock.Value.Ticks + _offset;
+    }
+
+    public readonly i32 ReadCount(in Scope scope) => scope.Resolve<i32>().Value + _offset;
+
+    public readonly i32 Direct(in Scope scope) => scope.Resolve<Clock>().Value.Ticks;
+
+    public readonly i32 FromService(in Scope scope) => ReadClock(in scope.Resolve<Clock>().Value);
+
+    private readonly i32 ReadClock(in Clock clock) => clock.Read(_offset);
+
     public static Shared<Clock> Clock(in Scope scope) => scope.Resolve<Clock>();
     public static Shared<Clock> PrimaryClock(in Scope scope) { return scope.ResolveKeyed<Clock, Primary>(); }
     public static Shared<i32> Count(in Scope scope) => scope.Resolve<i32>();

@@ -77,6 +77,8 @@ pub(super) struct Scope<'a> {
     /// A class instance receiver is in scope (not a static method).
     pub instance_receiver: bool,
     pub readonly_receiver: bool,
+    pub host_di_scope: Option<&'a str>,
+    pub host_di_shared_parameters: BTreeSet<&'a str>,
     pub constants: BTreeSet<&'a str>,
     pub fields: BTreeSet<&'a str>,
     pub readonly_fields: BTreeSet<&'a str>,
@@ -163,6 +165,9 @@ impl Scope<'_> {
     }
 
     fn borrowed_class<'a>(&self, expr: &Expr, types: &'a Types) -> Option<&'a str> {
+        if let Some(owner) = super::di::borrowed_class(expr, types, self) {
+            return Some(owner);
+        }
         if !self.borrowed_parameter(expr, types) {
             return None;
         }
@@ -240,6 +245,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         return Err(
             "overloaded operators and conversions are not supported in native lowering".into(),
         );
+    }
+    if let Some(code) = super::di::expression(e, types, scope) {
+        return code;
     }
     if let Some(field) = scope.instance_field(e, types) {
         return Ok(format!("self.{}", ident("f", field)?));
@@ -645,6 +653,9 @@ fn call(
         .iter()
         .enumerate()
         .map(|(index, arg)| {
+            if let Some(argument) = super::di::argument(arg, types, scope) {
+                return argument;
+            }
             if arg.pass == Some(Pass::Ref) {
                 return ref_argument(index, args, types, scope);
             }

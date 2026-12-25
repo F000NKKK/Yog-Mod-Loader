@@ -21,6 +21,12 @@
         if(!dev.yog.script.Shared.Same(count,first.Resolve(countType)))return "scope identity";
         if(dev.yog.script.Shared.Same(count,t.HostServicesScript.HostServices.Count(second)))return "scope separation";
         if(count.Value()!=17)return "count";
+        var consumer=new t.HostServicesScript.HostServices(6);
+        if(consumer.ReadShared(ys,3)!=93||consumer.ReadSharedCount(count)!=23||consumer.Relay(ys,3)!=93)return "borrowed handle";
+        if(consumer.ReadSettings(new dev.yog.script.Shared<>(new t.SettingsScript.Settings(-8,15)))!=23)return "borrowed record";
+        if(consumer.Read(first,3)!=93||consumer.ReadPrimary(first)!=79||consumer.ReadCount(first)!=23||
+            consumer.Direct(first)!=42||consumer.FromService(first)!=48)return "consumer";
+
         var pool=java.util.concurrent.Executors.newFixedThreadPool(8);
         try {
             var results=new java.util.ArrayList<java.util.concurrent.Future<Boolean>>();
@@ -28,11 +34,19 @@
                 for(int n=0;n<256;n++){
                     if(!dev.yog.script.Shared.Same(ys,t.HostServicesScript.HostServices.Clock(first)))return false;
                     if(!dev.yog.script.Shared.Same(primary,t.HostServicesScript.HostServices.PrimaryClock(first)))return false;
+                    if(consumer.Read(first,3)!=93)return false;
                 }
                 return true;
             }));
             for(var result:results)if(!result.get())return "concurrent identity";
         } finally {pool.shutdown();}
+        var transientBuilder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+        var calls=new java.util.concurrent.atomic.AtomicInteger();
+        transientBuilder.Register(clockType,dev.yog.script.dependencyinjection.Lifetime.Transient,
+            ()->new dev.yog.script.Shared<>(new t.ClockScript.Clock(calls.getAndIncrement())));
+        var transientScope=transientBuilder.Build().CreateScope();
+        for(int n=0;n<128;n++)if(consumer.Read(transientScope,3)!=2*n+9)return "transient result";
+        if(calls.get()!=128)return "duplicate resolution";
         var asyncBuilder=new dev.yog.script.dependencyinjection.ContainerBuilder();
         asyncBuilder.RegisterAsync(clockType,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->{throw new AssertionError("sync lookup activated async service");});
         var asyncScope=asyncBuilder.Build().CreateScope();
@@ -45,6 +59,7 @@
         try { t.HostServicesScript.HostServices.Clock(first); return "disposed accepted"; }
         catch(dev.yog.script.YsPanic expected){}
         if(ys.Value().Ticks()!=42)return "external reference";
+        try{consumer.Read(first,3);return "disposed consumer accepted";}catch(dev.yog.script.YsPanic expected){}
         return "PASS";
     }catch(Throwable failure){return failure.toString();}
 }).get()

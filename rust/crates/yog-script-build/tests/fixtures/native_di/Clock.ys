@@ -2,4 +2,5 @@ public sealed class Clock {
     private readonly i32 _ticks;
     public Clock(i32 ticks) { _ticks = ticks; }
     public readonly i32 Ticks => _ticks;
+    public readonly i32 Read(i32 delta) => _ticks + delta;
 }

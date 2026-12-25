@@ -1,0 +1,1 @@
+public record Settings(i32 Minimum, i32 Maximum);

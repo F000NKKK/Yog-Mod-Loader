@@ -182,6 +182,15 @@ using System.DependencyInjection;
 
 public sealed class HostServices {
     public static Shared<Clock> Clock(in Scope scope) => scope.Resolve<Clock>();
+
+    public readonly i32 Read(in Scope scope, i32 delta) {
+        let clock = scope.Resolve<Clock>();
+        return ReadShared(in clock, delta);
+    }
+
+    public readonly i32 ReadShared(in Shared<Clock> clock, i32 delta) {
+        return clock.Value.Read(delta) + clock.Value.Ticks;
+    }
 }
 ```
 
@@ -194,9 +203,17 @@ the existing typed qualifier, cache, disposal and activation graph. Rust and
 native YS receive the identical shared object, not copies or a secondary
 registry.
 
-This first native subset requires direct synchronous resolution of a
+The runtime-linked subset requires direct synchronous resolution of a
 concrete generated sealed class, value record, or supported scalar and
-a concrete qualifier. Missing/disposed/async-required services retain the
+a concrete qualifier. A readonly instance or static scalar consumer
+may retain one immutable local handle and use its Value as a typed
+read-only borrow (or read a scalar or value record). A method receiving
+`in Shared<T>` borrows the existing host Arc directly as `&Arc<T>`,
+without lookup, cloning, or reference-count traffic. The handle remains
+the host Arc: no extra allocation/registry or duplicate resolution is
+introduced.
+Constructor-injected Shared fields, general aliasing and mutable/escaping
+class values are not supported yet. Missing/disposed/async-required services retain the
 existing resolution failure; an authored adapter faults rather than
 fabricating a value. JVM uses its existing independent YS container; sharing
 objects between a JVM and Rust process or runtime is not supported by this

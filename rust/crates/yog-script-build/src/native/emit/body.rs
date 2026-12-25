@@ -161,6 +161,10 @@ impl<'a> Body<'a> {
                 value: Some(value),
                 mutable,
             } => {
+                if let Some(code) = crate::native::di::local(statement, self.types, self.scope)? {
+                    self.code.push_str(&code);
+                    return Ok(());
+                }
                 let t = ty(self.types, value)?;
                 if matches!(t, Type::Array(_, 1))
                     && !matches!(value.kind, ExprKind::NewArray { .. })
@@ -220,6 +224,9 @@ impl<'a> Body<'a> {
                 ));
             }
             Stmt::Assign { place, op, value } => {
+                if crate::native::di::shared_place(place, self.types, self.scope) {
+                    return Err("native Shared service is readonly".into());
+                }
                 if let Some(result) =
                     super::dictionary::assign(place, op.as_ref(), value, self.types, self.scope)
                 {

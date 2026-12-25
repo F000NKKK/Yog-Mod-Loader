@@ -11,15 +11,28 @@ unsafe impl GlobalAlloc for Count {
 #[inline(never)] #[unsafe(no_mangle)] pub fn generated(s:&Scope)->Arc<YsClock>{YsHostServices::ys_Clock(s)}
 #[inline(never)] #[unsafe(no_mangle)] pub fn direct_keyed(s:&Scope)->Arc<YsClock>{s.resolve_keyed::<YsClock,YsPrimary>().unwrap_or_else(|e|panic!("{e}"))}
 #[inline(never)] #[unsafe(no_mangle)] pub fn generated_keyed(s:&Scope)->Arc<YsClock>{YsHostServices::ys_PrimaryClock(s)}
-fn sample(s:&Scope,f:fn(&Scope)->Arc<YsClock>)->f64{
+#[inline(never)] #[unsafe(no_mangle)] pub fn direct_read(s:&Scope, consumer:&YsHostServices, delta:i32)->i32{
+    let clock=s.resolve::<YsClock>().unwrap_or_else(|e|panic!("{e}"));
+    clock.ys_Read(delta).wrapping_add(clock.ys_Ticks()).wrapping_add(consumer.ys_Offset())
+}
+#[inline(never)] #[unsafe(no_mangle)] pub fn generated_read(s:&Scope,consumer:&YsHostServices,delta:i32)->i32{
+    consumer.ys_Read(s,delta)
+}
+#[inline(never)] #[unsafe(no_mangle)] pub fn direct_borrow(clock:&Arc<YsClock>,consumer:&YsHostServices,delta:i32)->i32{
+    clock.ys_Read(delta).wrapping_add(clock.ys_Ticks()).wrapping_add(consumer.ys_Offset())
+}
+#[inline(never)] #[unsafe(no_mangle)] pub fn generated_borrow(clock:&Arc<YsClock>,consumer:&YsHostServices,delta:i32)->i32{
+    consumer.ys_ReadShared(clock,delta)
+}
+fn sample<T>(mut f:impl FnMut()->T)->f64{
     let before=ALLOCS.load(Ordering::Relaxed);let start=Instant::now();
-    for _ in 0..(1<<18){drop(black_box(f(black_box(s))));}
+    for _ in 0..(1<<18){drop(black_box(f()));}
     let elapsed=start.elapsed().as_secs_f64()*1e9/(1<<18) as f64;
     assert_eq!(ALLOCS.load(Ordering::Relaxed),before);elapsed
 }
-fn median(s:&Scope,a:fn(&Scope)->Arc<YsClock>,b:fn(&Scope)->Arc<YsClock>,label:&str){
+fn median<T>(mut direct:impl FnMut()->T,mut generated:impl FnMut()->T,label:&str){
     let mut x=[0.0;18];let mut y=[0.0;18];
-    for i in 0..9{ x[i*2]=sample(s,a);y[i*2]=sample(s,b);y[i*2+1]=sample(s,b);x[i*2+1]=sample(s,a);}
+    for i in 0..9{ x[i*2]=sample(&mut direct);y[i*2]=sample(&mut generated);y[i*2+1]=sample(&mut generated);x[i*2+1]=sample(&mut direct);}
     x.sort_by(f64::total_cmp); y.sort_by(f64::total_cmp);
     println!("{label} direct {:.3} generated {:.3} ns/lookup, allocations both 0",x[9],y[9]);
 }
@@ -27,5 +40,14 @@ fn main(){
     let mut b=ContainerBuilder::new();b.instance::<YsClock>(Arc::new(YsClock::new(42))).unwrap();
     b.register_keyed::<YsClock,YsPrimary,_,_>(Lifetime::Scoped,(),|()|Arc::new(YsClock::new(73))).unwrap();
     let root=b.build().unwrap();let s=root.scope();drop(generated(&s));drop(generated_keyed(&s));
-    median(&s,direct,generated,"singleton");median(&s,direct_keyed,generated_keyed,"keyed");
+    let consumer=YsHostServices::new(6);
+    let cached=direct(&s);
+    assert_eq!(direct_read(&s,&consumer,3),generated_read(&s,&consumer,3));
+    assert_eq!(direct_borrow(&cached,&consumer,3),generated_borrow(&cached,&consumer,3));
+    median(||direct(black_box(&s)),||generated(black_box(&s)),"singleton");
+    median(||direct_keyed(black_box(&s)),||generated_keyed(black_box(&s)),"keyed");
+    median(||direct_read(black_box(&s),black_box(&consumer),black_box(3)),
+        ||generated_read(black_box(&s),black_box(&consumer),black_box(3)),"consumer");
+    median(||direct_borrow(black_box(&cached),black_box(&consumer),black_box(3)),
+        ||generated_borrow(black_box(&cached),black_box(&consumer),black_box(3)),"borrowed");
 }

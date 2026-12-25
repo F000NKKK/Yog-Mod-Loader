@@ -8,6 +8,9 @@ use yog_script_ids::system::{DI_SCOPE, SHARED};
 
 use super::{Result, emit};
 
+mod shared;
+pub(in crate::native) use shared::{argument, borrowed_class, expression, local, shared_place};
+
 pub(super) fn render(
     declaration: &Decl,
     method: &Method,
@@ -18,55 +21,155 @@ pub(super) fn render(
     if !types.library_di_scope() {
         return Ok(None);
     }
-    let Some(parameter) = method
+    let parameter = method
         .params
         .iter()
-        .find(|parameter| named_type(&parameter.ty, DI_SCOPE))
-    else {
+        .find(|parameter| named_type(&parameter.ty, DI_SCOPE));
+    if parameter.is_none() && !method.params.iter().any(|p| shared_item(&p.ty).is_some()) {
         return Ok(None);
-    };
-    validate_signature(declaration, method, parameter, scope)?;
-    let plan = Resolution::checked(returned_expression(method)?, types, &parameter.name.text)?;
-    plan.validate_return(method)?;
-    let service = native_type(plan.service, scope)?;
-    let lookup = match plan.key {
-        Some(key) => format!("resolve_keyed::<{service}, {}>()", native_type(key, scope)?),
-        None => format!("resolve::<{service}>()"),
-    };
-    let receiver = emit::ident("v", &parameter.name.text)?;
+    }
+    validate_signature(declaration, method, scope)?;
+    let mut method_scope = scope.clone();
+    method_scope.host_di_scope = parameter.map(|parameter| parameter.name.text.as_str());
+    method_scope.instance_receiver = !declaration.has(Modifier::Static);
+    method_scope.readonly_receiver = declaration.has(Modifier::Readonly);
+    method_scope.host_di_shared_parameters.extend(
+        method
+            .params
+            .iter()
+            .filter(|p| shared_item(&p.ty).is_some())
+            .map(|p| p.name.text.as_str()),
+    );
+    let params = parameters(declaration, method, parameter, &method_scope)?;
     let method_name = emit::ident("ys", &method.name.text)?;
+    let returns_handle = method.ret.as_ref().is_some_and(|ret| {
+        matches!(&ret.kind, TypeKind::Path { path, .. } if path.len() == 1 && path[0].text == SHARED)
+    });
+    let (result, code) = if returns_handle {
+        shared_result(method, types, &method_scope)?
+    } else {
+        scalar_body(method, types, &method_scope)?
+    };
+    // Only the existing single-lookup handle adapters get the inline hint:
+    // ordinary consumers can contain loops and multiple lookups.
+    let hint = if returns_handle { "#[inline]\n" } else { "" };
     Ok(Some(format!(
-        "#[inline]\n{visibility}fn {method_name}({receiver}: &::yog_di::Scope) -> ::yog_di::Arc<{service}> {{\n    {receiver}.{lookup}.unwrap_or_else(|error| panic!(\"{{error}}\"))\n}}\n"
+        "{hint}{visibility}fn {method_name}({params}) -> {result} {{\n{code}}}\n"
     )))
 }
 
-fn validate_signature(
-    declaration: &Decl,
+fn shared_result(
     method: &Method,
-    param: &Param,
+    types: &Types,
     scope: &emit::Scope<'_>,
-) -> Result<()> {
+) -> Result<(String, String)> {
+    let parameter = scope
+        .host_di_scope
+        .ok_or("native Shared return requires a host Scope")?;
+    let plan = Resolution::checked(returned_expression(method)?, types, parameter)?;
+    plan.validate_return(method)?;
+    let service = native_type(plan.service, scope)?;
+    let resolve = plan.render(parameter, scope)?;
+    Ok((
+        format!("::yog_di::Arc<{service}>"),
+        format!("    {resolve}\n"),
+    ))
+}
+
+fn scalar_body(
+    method: &Method,
+    types: &Types,
+    scope: &emit::Scope<'_>,
+) -> Result<(String, String)> {
+    let result = scalar_decl(
+        method
+            .ret
+            .as_ref()
+            .ok_or("native DI consumer must return a scalar")?,
+    )?;
+    let mut body = emit::Body::new(types, scope, &result);
+    match method.body.as_ref() {
+        Some(MethodBody::Expr(value)) => body.return_expr(value)?,
+        Some(MethodBody::Block(block)) => body.block(block)?,
+        _ => return Err("native DI consumer requires a body".into()),
+    }
+    Ok((result.clone(), body.code))
+}
+
+fn scalar_decl(ty: &yog_script_analyze::ast::Type) -> Result<String> {
+    let result = emit::decl_type(ty)?;
+    if !matches!(
+        result.as_str(),
+        "i32" | "i64" | "f32" | "f64" | "bool" | "u8"
+    ) {
+        return Err("native DI consumer requires a scalar".into());
+    }
+    Ok(result)
+}
+
+fn validate_signature(declaration: &Decl, method: &Method, scope: &emit::Scope<'_>) -> Result<()> {
     if !scope.classes.is_some_and(|classes| classes.pending_tasks)
-        || method.params.len() != 1
-        || param.pass != Some(Pass::In)
-        || param.extension
-        || param.params
-        || param.lifetime.is_some()
-        || param.default.is_some()
-        || !declaration.has(Modifier::Static)
-        || declaration
-            .modifiers
-            .iter()
-            .any(|m| !matches!(m, Modifier::Public | Modifier::Private | Modifier::Static))
+        || !(declaration.has(Modifier::Static) || declaration.has(Modifier::Readonly))
+        || declaration.modifiers.iter().any(|m| {
+            !matches!(
+                m,
+                Modifier::Public | Modifier::Private | Modifier::Static | Modifier::Readonly
+            )
+        })
         || !declaration.attributes.is_empty()
         || !method.generics.is_empty()
         || !method.constraints.is_empty()
         || method.requires.is_some()
         || method.explicit.is_some()
     {
-        return Err("native DI requires a checked borrowed host Scope and explicit runtime linking (--runtime)".into());
+        return Err("native DI requires checked borrowed host Scope or Shared inputs and explicit runtime linking (--runtime)".into());
     }
     Ok(())
+}
+
+fn parameters(
+    declaration: &Decl,
+    method: &Method,
+    host: Option<&Param>,
+    scope: &emit::Scope<'_>,
+) -> Result<String> {
+    let mut params = Vec::new();
+    if !declaration.has(Modifier::Static) {
+        params.push("&self".to_owned());
+    }
+    for param in &method.params {
+        if param.extension || param.params || param.lifetime.is_some() || param.default.is_some() {
+            return Err("native DI requires ordinary parameters".into());
+        }
+        let name = emit::ident("v", &param.name.text)?;
+        if host.is_some_and(|host| std::ptr::eq(param, host)) {
+            if param.pass != Some(Pass::In) {
+                return Err("native DI requires a borrowed in Scope".into());
+            }
+            params.push(format!("{name}: &::yog_di::Scope"));
+        } else if let Some(item) = shared_item(&param.ty) {
+            if param.pass != Some(Pass::In) {
+                return Err("native DI Shared parameters require an immutable in borrow".into());
+            }
+            let service = match scope.sealed_class_decl(item) {
+                Some(class) => format!("Ys{class}"),
+                None => scope.decl_type(item)?,
+            };
+            // Only already generated concrete class/record or scalar values
+            // belong to this checked host interface.
+            if service.starts_with("Vec<") {
+                return Err("native DI does not support shared arrays".into());
+            }
+            params.push(format!("{name}: &::yog_di::Arc<{service}>"));
+        } else {
+            if param.pass.is_some() {
+                return Err("native DI consumers require scalar non-Scope parameters".into());
+            }
+            let ty = scalar_decl(&param.ty)?;
+            params.push(format!("{name}: {ty}"));
+        }
+    }
+    Ok(params.join(", "))
 }
 
 fn returned_expression(method: &Method) -> Result<&Expr> {
@@ -138,6 +241,18 @@ impl<'a> Resolution<'a> {
         Ok(Self { service, key })
     }
 
+    fn render(&self, parameter: &str, scope: &emit::Scope<'_>) -> Result<String> {
+        let service = native_type(self.service, scope)?;
+        let lookup = match self.key {
+            Some(key) => format!("resolve_keyed::<{service}, {}>()", native_type(key, scope)?),
+            None => format!("resolve::<{service}>()"),
+        };
+        let receiver = emit::ident("v", parameter)?;
+        Ok(format!(
+            "{receiver}.{lookup}.unwrap_or_else(|error| panic!(\"{{error}}\"))"
+        ))
+    }
+
     fn validate_return(&self, method: &Method) -> Result<()> {
         let item = authored_name(self.service)?;
         let Some(ret) = &method.ret else {
@@ -168,5 +283,15 @@ fn native_type(ty: &Type, scope: &emit::Scope<'_>) -> Result<String> {
         Ok(format!("Ys{name}"))
     } else {
         Ok(emit::local_scalar(ty)?.to_owned())
+    }
+}
+
+fn shared_item(ty: &yog_script_analyze::ast::Type) -> Option<&yog_script_analyze::ast::Type> {
+    let TypeKind::Path { path, args } = &ty.kind else {
+        return None;
+    };
+    match (path.as_slice(), args.as_slice()) {
+        ([name], [item]) if name.text == SHARED => Some(item),
+        _ => None,
     }
 }

@@ -163,17 +163,32 @@ valid across suspension; no transient JVM/Rust string bridge is required.
 
 ### Shared Rust host DI
 
-The explicit runtime-linked native generator now accepts a checked static
-member with exactly one borrowed `in Scope` parameter, returning a direct
-`Shared<T>` from the bundled `Resolve<T>()` or `ResolveKeyed<T, TKey>()`.
-The emitted signature takes the existing `&yog_di::Scope` and returns
-`yog_di::Arc<T>`; generated class and record symbols are the same symbols
-which the Rust host registers. No secondary resolution table or lifetime
-authority exists. The normal native mod generator remains unchanged and
-rejects this opt-in host binding. This is a shared Rust/native-YS graph, not
-an implicit JVM-to-Rust object bridge. Other authored method shapes,
-registration, arbitrary generic services and native async DI are still
-outside the checked subset.
+The explicit runtime-linked native generator accepts a checked member with
+one borrowed `in Scope` parameter, borrowed `in Shared<T>` parameters, or both,
+plus optional ordinary scalar parameters.
+A direct `Shared<T>` result from bundled `Resolve<T>()` or
+`ResolveKeyed<T, TKey>()` is a `yog_di::Arc<T>`. A readonly instance or static
+consumer returning a scalar can resolve an immutable local handle, read
+`Shared<T>.Value` and call readonly members on the generated sealed service
+or pass it by checked `in` borrow. The normal native expression and
+statement emitter handles arithmetic, receiver fields and method calls;
+there is no secondary interpreter or generated registry. Reusing the
+local handle does not resolve a transient service twice. A direct property
+read borrows the temporary Arc for the expression's duration. Unowned
+objects, mutable aliases and escaping class values are rejected.
+
+A borrowed `in Shared<T>` parameter maps to `&yog_di::Arc<T>`. The host or
+authored caller that already holds the service can pass it directly,
+with no lookup, clone or reference-count update on each call. A generated
+value record is a Copy value and its fields retain exact scalar semantics.
+The emitted signature takes the existing `&yog_di::Scope` for lookups;
+generated class and record symbols are the same symbols which the Rust
+host registers.
+No secondary resolution table or lifetime authority exists. The normal
+native mod generator rejects this opt-in host binding. This is a shared
+Rust/native-YS graph, not an implicit JVM-to-Rust object bridge. Constructor
+injection of Shared fields, registration, arbitrary generic services and
+native async DI are still outside the checked subset.
 
 The isolated local benchmark can be reproduced with
 `cargo test -p yog-script-build --test native_di shared_di_generated_lookup_benchmark -- --ignored --nocapture`
@@ -185,6 +200,17 @@ mode). On AMD EPYC 9V45 / Rust 1.100, pinned CPU 3/4, 18 ABBA samples of
 The successful generated call and direct call use the same Rust resolution
 routine in disassembly. These are isolated cached-lookups, not whole-mod
 throughput or a cross-language roundtrip benchmark.
+
+The borrowed-consumer fixture uses the same actual generated source. On
+the same two pinned CPUs (18 ABBA samples, 262,144 calls/sample), a direct
+Rust resolution plus read vs generated resolution plus read was
+41.64/42.70 and 44.30/44.22 ns. Passing a pre-resolved handle to a readonly
+consumer instead measured 0.888/0.888 and 0.898/0.961 ns for direct/generated
+read. Both paths allocated zero. The linker merged direct and generated
+borrowed functions at the same address: two loads, one LEA, one add, return
+(x86-64), with no reference-count atomics or container lookup. This is
+a measured distinction between resolution and pre-resolved service access,
+not a speedup of the same operation or a whole-mod result.
 
 ### Restricted property setters
 
