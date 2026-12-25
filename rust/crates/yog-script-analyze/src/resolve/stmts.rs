@@ -199,7 +199,10 @@ impl Resolver<'_, '_> {
     fn binding(&mut self, b: &Binding, kind: DefKind) {
         match b {
             Binding::One(n) => self.bind(n, kind),
-            Binding::Tuple(names) => names.iter().for_each(|n| self.bind(n, kind)),
+            Binding::Tuple(names) => names
+                .iter()
+                .filter(|n| !Binding::is_discard(n))
+                .for_each(|n| self.bind(n, kind)),
         }
     }
 

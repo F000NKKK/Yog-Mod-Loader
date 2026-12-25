@@ -794,3 +794,14 @@ an interpreter of the nodes.
    6.70 ns/full lazy attempt versus 33.69 ns/full eagerly formatted attempt.
    Repeat: 122.56 / 6.76 / 31.01 ns respectively.
    This compares admission/formatting only, not sink I/O or full mod latency.
+
+### Tuple and positional-record discards
+
+Within a deconstruction, an underscore discards that position rather than
+binding a local. Multiple discards are permitted; they neither shadow an
+outer name nor enter the resolver, ownership analysis, closure captures or
+async state fields. The tuple/record source is still evaluated exactly
+once, including when every component is discarded. Ordinary declarations
+and foreach deconstruction use the same semantics, including the
+interpreter. A standalone underscore binding is still a name and is
+escaped consistently in Java, whose single underscore is reserved.

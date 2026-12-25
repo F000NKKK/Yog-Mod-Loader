@@ -10,16 +10,16 @@ public static class LoggingRuleProbe {
         options.Rules.Add(new LoggerFilterRule("Game", "APP*NETWORK", LogLevel.None, null));
         options.Rules.Add(new LoggerFilterRule("Game", "a*a", LogLevel.Error, null));
         options.Rules.Add(new LoggerFilterRule(null, "ÄPP", LogLevel.Debug, null));
-        let selection = LoggerRuleSelector.Select(in options, (provider, alias), category);
-        return selection.Item1;
+        let (minimum, _) = LoggerRuleSelector.Select(in options, (provider, alias), category);
+        return minimum;
     }
 
     public static LogLevel UnicodeTie() {
         let mut options = new LoggerFilterOptions();
         options.Rules.Add(new LoggerFilterRule(null, "é*", LogLevel.Critical, null));
         options.Rules.Add(new LoggerFilterRule(null, "*x", LogLevel.Warning, null));
-        let selection = LoggerRuleSelector.Select(in options, ("any", (string?)null), "Éx");
-        return selection.Item1;
+        let (minimum, _) = LoggerRuleSelector.Select(in options, ("any", (string?)null), "Éx");
+        return minimum;
     }
 
     public static bool Predicate(string provider, string category, LogLevel level) {

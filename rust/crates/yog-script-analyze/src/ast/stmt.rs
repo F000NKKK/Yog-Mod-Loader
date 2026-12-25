@@ -29,11 +29,21 @@ pub enum Binding {
 }
 
 impl Binding {
+    /// An underscore in a positional deconstruction discards a component,
+    /// rather than introducing a local. Standalone bindings remain names.
+    pub fn is_discard(name: &Name) -> bool {
+        name.text == "_"
+    }
+
     /// The names it binds.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         let names: Vec<&str> = match self {
             Binding::One(n) => vec![n.text.as_str()],
-            Binding::Tuple(ns) => ns.iter().map(|n| n.text.as_str()).collect(),
+            Binding::Tuple(ns) => ns
+                .iter()
+                .filter(|n| !Self::is_discard(n))
+                .map(|n| n.text.as_str())
+                .collect(),
         };
         names.into_iter()
     }

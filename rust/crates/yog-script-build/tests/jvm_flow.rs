@@ -119,3 +119,64 @@ fn gotos_in_machines() {
     };
     assert_eq!(out, "3 0246 three");
 }
+
+#[test]
+fn tuple_discards_evaluate_the_source_once_and_do_not_shadow_names() {
+    let source = r#"using System.Threading.Tasks;
+        public record Row(i32 First, i32 Second);
+        public sealed class Discards {
+            private i32 _calls = 0;
+            private (i32, i32, i32) Values() {
+                _calls += 1;
+                return (2, 3, 5);
+            }
+            public i32 Local() {
+                let _ = 13;
+                let (_, middle, _) = Values();
+                let (_, _, _) = Values();
+                let (_, right) = new Row(4, 7);
+                return _ + middle + right + _calls * 100;
+            }
+            public async Task<i32> Pending() {
+                let (_, middle, _) = Values();
+                await Task.Yield();
+                let (_, _, _) = Values();
+                return middle + _calls * 100;
+            }
+            public static i32 Loop() {
+                let mut sum = 0;
+                let mut rows = new List<Row>();
+                rows.Add(new Row(1, 5));
+                rows.Add(new Row(2, 7));
+                foreach (let (_, right) in rows) { sum += right; }
+                return sum;
+            }
+        }"#;
+    let Some(result) = support::run(
+        &[("Discards.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> {
+        var model = new t.DiscardsScript.Discards();
+        if (model.Local() != 223) return "local";
+        if (model.Pending().Result() != 403) return "pending";
+        if(t.DiscardsScript.Discards.Loop()!=12) return "loop";
+        return "PASS";
+    }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn tuple_discard_is_not_a_readable_local() {
+    let checked = yog_script_analyze::check_in(
+        "Discard.ys",
+        "public static class Discard { public static i32 Run() { let (_, value) = (1, 2); return _ + value; } }",
+        yog_script_analyze::Env::default(),
+    );
+    assert!(
+        checked.problems.iter().any(|p| p.is_error()),
+        "{:?}",
+        checked.problems
+    );
+}

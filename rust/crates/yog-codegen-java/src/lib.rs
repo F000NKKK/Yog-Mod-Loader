@@ -49,7 +49,11 @@ impl Identifiers for Java {
     }
 
     fn escape_keyword(keyword: &str) -> String {
-        format!("{keyword}{KEYWORD_SUFFIX}")
+        if keyword == "_" {
+            "$ys_underscore".into()
+        } else {
+            format!("{keyword}{KEYWORD_SUFFIX}")
+        }
     }
 }
 

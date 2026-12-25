@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use yog_script_analyze::ast::{Binding, Expr, ExprKind, LambdaBody, Pass, Stmt};
+use yog_script_analyze::ast::{Expr, ExprKind, LambdaBody, Pass, Stmt};
 
 /// The locals of `stmts` (a method's body) a lambda captures and that are
 /// changed: by name, anywhere in it.
@@ -85,10 +85,7 @@ impl Seen {
             Stmt::Goto(..) | Stmt::Label(_) => {}
             Stmt::Switch { expr, sections } => self.switch(expr, sections, inside),
             Stmt::Local { binding, value, .. } => {
-                match binding {
-                    Binding::One(n) => self.declare(&n.text),
-                    Binding::Tuple(names) => names.iter().for_each(|n| self.declare(&n.text)),
-                }
+                binding.names().for_each(|name| self.declare(name));
                 if let Some(v) = value {
                     self.expr(v, inside);
                 }
@@ -115,10 +112,7 @@ impl Seen {
                 body,
                 ..
             } => {
-                match binding {
-                    Binding::One(n) => self.declare(&n.text),
-                    Binding::Tuple(names) => names.iter().for_each(|n| self.declare(&n.text)),
-                }
+                binding.names().for_each(|name| self.declare(name));
                 self.expr(iter, inside);
                 self.stmt(body, inside);
             }

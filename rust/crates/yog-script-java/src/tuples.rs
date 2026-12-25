@@ -4,7 +4,7 @@
 //! (`let (a, b) = t;`) through a temporary.
 
 use yog_script_analyze::Type;
-use yog_script_analyze::ast::{Expr, Name};
+use yog_script_analyze::ast::{Binding, Expr, Name};
 use yog_script_ids::clr::TUPLE_ITEM;
 use yog_script_ids::system::VALUE_TUPLE;
 
@@ -41,6 +41,9 @@ impl Gen<'_> {
         let (whole, t) = (self.handed_expr(v), self.temp());
         self.code.line(format!("{FINAL} {VAR} {t} = {whole};"));
         for (i, n) in names.iter().enumerate() {
+            if Binding::is_discard(n) {
+                continue;
+            }
             let name = Self::ident(&n.text);
             let Some(part) = self.part_of(of.as_ref(), &t, i) else {
                 return self.not_yet("this taken apart", n.span);

@@ -168,6 +168,9 @@ impl<'p> Interp<'p> {
                     _ => Vec::new(),
                 };
                 for (k, n) in names.iter().enumerate() {
+                    if Binding::is_discard(n) {
+                        continue;
+                    }
                     self.bind(&n.text, items.get(k).cloned().unwrap_or(Value::Null));
                 }
             }

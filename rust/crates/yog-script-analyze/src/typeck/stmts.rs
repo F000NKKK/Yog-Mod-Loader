@@ -302,6 +302,9 @@ impl Checker<'_, '_, '_> {
             }
             (Binding::Tuple(names), Type::Tuple(items, _)) if names.len() == items.len() => {
                 for (n, item) in names.iter().zip(items) {
+                    if Binding::is_discard(n) {
+                        continue;
+                    }
                     self.mark_nominal_type(n.span, &n.text, item);
                     self.types.set_binding(n, item.clone());
                     self.bind_as(&n.text, item.clone(), fixed);
@@ -313,6 +316,9 @@ impl Checker<'_, '_, '_> {
                 if self.record_params(record, args).len() == names.len() =>
             {
                 for (n, item) in names.iter().zip(self.record_params(record, args)) {
+                    if Binding::is_discard(n) {
+                        continue;
+                    }
                     self.mark_nominal_type(n.span, &n.text, &item);
                     self.types.set_binding(n, item.clone());
                     self.bind_as(&n.text, item, fixed);
@@ -320,6 +326,7 @@ impl Checker<'_, '_, '_> {
             }
             (Binding::Tuple(names), _) => names
                 .iter()
+                .filter(|n| !Binding::is_discard(n))
                 .for_each(|n| self.bind_as(&n.text, Type::Unknown, fixed)),
         }
     }

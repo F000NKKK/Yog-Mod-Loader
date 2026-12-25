@@ -160,6 +160,7 @@ impl Checker<'_, '_> {
             Binding::One(n) => self.state.declare(&n.text, Var::default()),
             Binding::Tuple(names) => names
                 .iter()
+                .filter(|n| !Binding::is_discard(n))
                 .for_each(|n| self.state.declare(&n.text, Var::default())),
         }
     }
@@ -170,6 +171,7 @@ impl Checker<'_, '_> {
             Binding::One(n) => self.state.declare(&n.text, Var::unset(n.span)),
             Binding::Tuple(names) => names
                 .iter()
+                .filter(|n| !Binding::is_discard(n))
                 .for_each(|n| self.state.declare(&n.text, Var::unset(n.span))),
         }
     }

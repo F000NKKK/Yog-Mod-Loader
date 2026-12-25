@@ -138,6 +138,9 @@ impl Gen<'_> {
         self.declare_field(&whole_t, &kept);
         self.code.line(format!("{kept} = {whole};"));
         for (i, n) in names.iter().enumerate() {
+            if Binding::is_discard(n) {
+                continue;
+            }
             let Some(part) = self.part_of(of.as_ref(), &kept, i) else {
                 return self.not_yet("this taken apart", n.span);
             };

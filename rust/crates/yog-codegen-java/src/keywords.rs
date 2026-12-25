@@ -2,6 +2,7 @@
 
 /// Java's reserved words and literals, and its contextual `record`/`var`/`yield`.
 pub(crate) const ALL: &[&str] = &[
+    "_",
     "abstract",
     "assert",
     "boolean",

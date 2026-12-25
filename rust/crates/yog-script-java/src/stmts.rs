@@ -548,6 +548,9 @@ impl Gen<'_> {
         let each = self.temp();
         self.code.open(format!("{FOR} ({VAR} {each} : {items})"));
         for (i, n) in names.iter().enumerate() {
+            if Binding::is_discard(n) {
+                continue;
+            }
             let Some(part) = self.part_of(item.as_ref(), &each, i) else {
                 return self.not_yet("this taken apart", n.span);
             };
