@@ -1,9 +1,12 @@
 {
-  "expected_sha": "15dc4a6fa9338c6f6827765cdd6ba8f3584f6569",
+  "expected_sha": "91c332f2338ec259539f6031a6f66fb1f85bee37",
   "packages": [
-    "yog-logging",
-    "yog-api",
-    "yog-runtime"
+    "yog-home",
+    "yog-script-analyzer",
+    "yog-script-toolchain",
+    "yog-cli",
+    "yog-script-generator",
+    "yog-script-compiler"
   ],
   "publish": true
 }
