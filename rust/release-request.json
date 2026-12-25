@@ -1,7 +1,7 @@
 {
-  "expected_sha": "fd05e690aeac04921b0f47c27148398e7b028ec1",
+  "expected_sha": "9194b6faefe9b8fe97c1ebea7afd4d2d4ee82633",
   "packages": [
-    "yog-cli"
+    "yog-ids"
   ],
   "publish": true
 }
