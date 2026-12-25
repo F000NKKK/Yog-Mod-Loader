@@ -357,7 +357,7 @@ fn channel_awaits_share_the_compiled_frame_and_compute_driver() {
     assert!(!code.contains("Channel::bounded"));
     for method in [
         "public readonly async Task<i32> Run(ChannelReader<i32> reader) => await reader.ReadAsync();",
-        "public static async Task<i32> Run(ChannelReader<i32> reader) { let task = reader.ReadAsync(); return await task; }",
+        "public static async Task<i32> Run(ChannelReader<i32> reader) { let task = reader.ReadAsync(); let alias = task; return await alias; }",
         "public static async Task<i32> Run(ChannelReader<i32> reader) => reader.Read();",
     ] {
         let source = format!(
@@ -426,7 +426,7 @@ fn native_channel_factories_create_shared_endpoints_inside_the_frame() {
     for method in [
         "public static async Task<i32> Run(BoundedChannelFullMode mode) { let c = Channel.CreateBounded<i32>(1, mode); return await c.Reader.ReadAsync(); }",
         "public static async Task<i32> Run() { let c = Channel.CreateBounded<i32>(1); let alias = c; return await alias.Reader.ReadAsync(); }",
-        "public static async Task<i32> Run() { let c = Channel.CreateBounded<i32>(1); let pending = c.Reader.ReadAsync(); return await pending; }",
+        "public static async Task<i32> Run() { let c = Channel.CreateBounded<i32>(1); let pending = c.Reader.ReadAsync(); let alias = pending; return await alias; }",
     ] {
         let source = format!(
             "using System.Threading.Channels; using System.Threading.Tasks; public sealed class Unsupported {{ {method} }}"
@@ -452,6 +452,41 @@ fn authored_channel_factories_match_real_jvm() {
     let Some(result) = support::run(
         &[("ChannelFactoryWork.ys", CHANNEL_FACTORY)],
         include_str!("fixtures/native_async/channel-factory-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+const CHANNEL_TASKS: &str = include_str!("fixtures/native_async/ChannelTaskWork.ys");
+
+#[test]
+fn materialized_channel_operations_remain_eager_and_repeatably_observable() {
+    let source = NativeSource {
+        name: "ChannelTaskWork.ys",
+        text: CHANNEL_TASKS,
+    };
+    assert!(lower_project(&[source]).is_err());
+    let code = lower_project_with_runtime(&[source]).unwrap().code;
+    assert!(code.contains(".read_task()"));
+    assert!(code.contains(".wait_to_read_task()"));
+    assert!(code.contains(".write_task("));
+    assert!(code.contains(".read().await?"));
+    assert!(code.contains("v_pending.is_completed_successfully()"));
+    assert!(code.contains("v_pending.observe().await?"));
+    assert!(code.contains("DriverPlan::Compute"));
+    run_native(
+        "ChannelTaskWork.ys",
+        CHANNEL_TASKS,
+        include_str!("fixtures/native_async/channel-task-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn materialized_channel_operations_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("ChannelTaskWork.ys", CHANNEL_TASKS)],
+        include_str!("fixtures/native_async/channel-task-driver.java.txt"),
     ) else {
         return;
     };

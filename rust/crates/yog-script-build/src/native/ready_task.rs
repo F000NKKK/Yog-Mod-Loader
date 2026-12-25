@@ -75,6 +75,7 @@ pub(super) fn render(
         locals: BTreeSet::new(),
         tasks: BTreeSet::new(),
         pending_inputs: BTreeSet::new(),
+        materialized_tasks: BTreeSet::new(),
         cancellation_inputs: BTreeSet::new(),
         channel_bindings: BTreeMap::new(),
         uses_channel: Cell::new(false),
@@ -210,6 +211,7 @@ struct ReadyBody<'a> {
     locals: BTreeSet<String>,
     tasks: BTreeSet<String>,
     pending_inputs: BTreeSet<String>,
+    materialized_tasks: BTreeSet<String>,
     cancellation_inputs: BTreeSet<String>,
     channel_bindings: BTreeMap<String, channel::Binding>,
     uses_channel: Cell<bool>,
@@ -240,6 +242,11 @@ impl ReadyBody<'_> {
         {
             if let Some(operation) = self.channel_await(expr, channel::AwaitKind::Statement)? {
                 let _ = writeln!(code, "{operation};");
+                return Ok(());
+            }
+            if let Some((task, _)) = self.materialized_task(expr)? {
+                self.uses_channel.set(true);
+                let _ = writeln!(code, "let _ = {task}.observe().await?;");
                 return Ok(());
             }
             let plan = self.delay_plan(expr)?;
@@ -366,6 +373,7 @@ impl ReadyBody<'_> {
         if self.locals.contains(&name.text)
             || self.tasks.contains(&name.text)
             || self.pending_inputs.contains(&name.text)
+            || self.materialized_tasks.contains(&name.text)
             || self.cancellation_inputs.contains(&name.text)
             || self.channel_bindings.contains_key(&name.text)
         {
@@ -373,6 +381,9 @@ impl ReadyBody<'_> {
         }
         let rendered = if let Some((binding, rendered)) = self.channel_local(value)? {
             self.channel_bindings.insert(name.text.clone(), binding);
+            rendered
+        } else if let Some(rendered) = self.channel_task(value)? {
+            self.materialized_tasks.insert(name.text.clone());
             rendered
         } else if let Type::Own(task, _) = self.checked(value)? {
             if task != TASK {
@@ -406,6 +417,9 @@ impl ReadyBody<'_> {
 
     fn scalar(&self, value: &Expr) -> Result<String> {
         numeric_type(self.checked(value)?)?;
+        if let Some(status) = self.materialized_status(value)? {
+            return Ok(status);
+        }
         if let Some(operation) = self.channel_scalar(value)? {
             return Ok(operation);
         }
@@ -456,6 +470,13 @@ impl ReadyBody<'_> {
         if let Some(operation) = self.channel_await(task, channel::AwaitKind::Expression)? {
             return Ok(operation);
         }
+        if let Some((task, scalar)) = self.materialized_task(task)? {
+            if !scalar {
+                return Err("native void Task cannot be used as a scalar await".into());
+            }
+            self.uses_channel.set(true);
+            return Ok(format!("(*{task}.observe().await?)"));
+        }
         if let ExprKind::Ident(name) = &task.kind
             && self.pending_inputs.contains(name)
             && self.types.is_local(task)
@@ -473,6 +494,49 @@ impl ReadyBody<'_> {
             _ => self.construct_ready(task)?,
         };
         Ok(format!("({rendered}).result()"))
+    }
+
+    /// A materialized operation uses the runtime Task result, not the
+    /// always-ready inline value representation used by Task.FromResult.
+    fn materialized_task(&self, value: &Expr) -> Result<Option<(String, bool)>> {
+        let ExprKind::Ident(name) = &value.kind else {
+            return Ok(None);
+        };
+        if !self.materialized_tasks.contains(name) || !self.types.is_local(value) {
+            return Ok(None);
+        }
+        let Type::Own(owner, args) = self.checked(value)? else {
+            return Err("native materialized binding requires Task".into());
+        };
+        if owner != TASK || args.len() > 1 || args.iter().any(|ty| numeric_type(ty).is_err()) {
+            return Err("native materialized binding requires exact scalar or void Task".into());
+        }
+        Ok(Some((emit::ident("v", name)?, !args.is_empty())))
+    }
+
+    fn materialized_status(&self, value: &Expr) -> Result<Option<String>> {
+        let ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } = &value.kind
+        else {
+            return Ok(None);
+        };
+        let Some((task, _)) = self.materialized_task(expr)? else {
+            return Ok(None);
+        };
+        let status = match name.text.as_str() {
+            "IsCompleted" => "is_completed",
+            "IsCompletedSuccessfully" => "is_completed_successfully",
+            "IsFaulted" => "is_faulted",
+            "IsCanceled" => "is_cancelled",
+            _ => return Ok(None),
+        };
+        if self.checked(value)? != &Type::Bool {
+            return Err("native Task status requires the checked bool property".into());
+        }
+        Ok(Some(format!("{task}.{status}()")))
     }
 
     fn construct_ready(&self, value: &Expr) -> Result<String> {

@@ -601,11 +601,47 @@ lazy completion, not end-to-end scheduler throughput or JVM latency.
 The local fixture driver can be appended to the generated source and
 compiled in a Cargo project referencing the source yog-script-runtime.
 
-Separately observable operation Task handles, dynamic full-mode variables,
-arbitrary channel aliases and escaping values, general native generics
-and nullable payload parity, language-level select and strict waiter
-fairness remain outside this subset. The same source compiles on JVM;
-existing Java signatures and the generated provider ABI are unchanged.
+Materialized immutable local channel-operation Tasks now use the same
+queue transition machinery. A ready send/receive uses the existing ready
+Task storage; a suspended send, receive or readiness observation registers
+its completion authority under the queue lock (no separate scheduled
+frame, forwarding thread or busy polling). Deferred writers are admitted
+FIFO when a read frees capacity, atomically before a racing close or
+write; an arriving item is delivered once to a registered task reader.
+Readiness observes admission without reserving the item. These authorities
+are independent of observers and only exist when an operation actually
+waits. Close rejects the remaining waiting sends/reads, while already
+admitted items drain normally. Dropping the last endpoint abandons pending
+authorities; stopping a scheduler that observes a materialized operation
+does not cancel the channel producer. Fused futures still use Notify and
+compete for the remaining items and capacity. No strict fairness between
+fused and materialized waits is promised.
+
+The checked runtime-linked generator accepts inferred immutable local
+Tasks from ReadAsync, WriteAsync, WaitToReadAsync and Completion, repeated
+scalar or void awaits, and the bundled nonblocking status properties.
+Immediate awaits still lower directly into the enclosing frame. The same
+authored ChannelTaskWork fixture runs on JVM and generated Rust in debug
+and release, including a write admitted before close, repeated observations,
+a read begun before the enclosing frame reaches its await, detached
+operations and 256 suspended frames. Native host tests exercise 4096
+unique values without a worker, 256 concurrent register/read/close races,
+and observing scheduler shutdown without cancelling a pending receive.
+
+On AMD EPYC 9V45/Rust 1.100, pinned CPUs 3/4, two runs per CPU,
+65536 ready round trips per sample and median nine: actual generated
+ReadyHandles versus a deliberately separate eager Task::start for each
+operation uses 6 instead of 8 allocation/reallocation calls per round
+trip (260–274 ns vs 291–302 ns). This is a reference implementation,
+not a previous compiler feature. The previously fused RoundTrip is
+near parity compared to the exact prior runtime (187–203 vs 193–199 ns,
+four allocations on both). The no-pending fast path preserves the fused
+route; no full scheduler throughput or JVM latency gain is claimed.
+
+Dynamic full-mode variables, arbitrary channel aliases and escaping Task
+values, general native generics and nullable payload parity, language-level
+select and strict waiter fairness remain outside this subset. Existing
+Java signatures and the generated provider ABI are unchanged.
 
 ### Reschedulable cancellation deadlines
 

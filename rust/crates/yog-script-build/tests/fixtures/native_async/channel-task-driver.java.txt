@@ -1,0 +1,39 @@
+((java.util.function.Supplier<String>) () -> {
+    for (int value : new int[]{Integer.MIN_VALUE, 0, 42, Integer.MAX_VALUE}) {
+        var task = t.ChannelTaskWorkScript.ChannelTaskWork.RoundTrip(value);
+        if (!task.IsCompletedSuccessfully() || !task.Result() || !task.Result()) return "ready round trip";
+        if (t.ChannelTaskWorkScript.ChannelTaskWork.ReadyHandles(value).Result() != value) return "ready handles";
+        var backpressure = t.ChannelTaskWorkScript.ChannelTaskWork.Backpressure(value);
+        if (!backpressure.IsCompletedSuccessfully() || !backpressure.Result()) return "backpressure and close";
+    }
+    if (!t.ChannelTaskWorkScript.ChannelTaskWork.FailedReceive().IsFaulted()) return "failure status";
+    var bounded = dev.yog.script.threading.channels.Channel.<Integer>CreateBounded(1);
+    bounded.Writer().TryWrite(3);
+    var detached = t.ChannelTaskWorkScript.ChannelTaskWork.DetachedWrite(bounded, 42);
+    if (!detached.IsCompletedSuccessfully() || detached.Result()) return "detached write";
+    if (bounded.Reader().TryRead() != 3 || bounded.Reader().TryRead() != 42) return "detached admission";
+    for (int value = 0; value < 256; value++) {
+        var channel = dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+        var task = t.ChannelTaskWorkScript.ChannelTaskWork.AwaitRead(channel.Reader());
+        if (task.IsCompleted()) return "pending read";
+        channel.Writer().TryWrite(value);
+        if (task.Result() != value * 2 || task.Result() != value * 2) return "read identity";
+        if (channel.Reader().Count() != 0) return "read twice";
+    }
+    var beforeAwait = dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    var gate = new dev.yog.script.threading.tasks.Task1<Integer>();
+    var gated = t.ChannelTaskWorkScript.ChannelTaskWork.AwaitAfterGate(beforeAwait.Reader(), gate);
+    beforeAwait.Writer().TryWrite(40);
+    if (beforeAwait.Reader().Count() != 0 || gated.IsCompleted()) return "operation not eager";
+    gate.finish(2);
+    if (gated.Result() != 42) return "gated read";
+    var channel = dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    var ready = t.ChannelTaskWorkScript.ChannelTaskWork.AwaitReadiness(channel.Reader());
+    channel.Writer().TryWrite(7);
+    if (!ready.Result() || channel.Reader().TryRead() != 7) return "readiness consumes";
+    var drain = t.ChannelTaskWorkScript.ChannelTaskWork.AwaitClosure(channel.Reader());
+    if (drain.IsCompleted()) return "premature closure";
+    channel.Writer().Complete();
+    if (!drain.Result()) return "closure";
+    return "PASS";
+}).get()

@@ -1,0 +1,67 @@
+use yog_script_runtime::{BoundedChannelFullMode, Channel};
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+fn main() {
+    assert_eq!(PLAN.drivers, DriverPlan::Compute);
+    // Materialized channel operations themselves are event-driven and
+    // settle without needing a worker, including a queued send admitted
+    // before close.
+    for value in [i32::MIN, 0, 42, i32::MAX] {
+        let task = YsChannelTaskWork::ys_RoundTrip(value);
+        assert!(task.is_completed_successfully());
+        assert!(*wait(task.observe()).unwrap());
+        assert!(*wait(task.observe()).unwrap());
+        assert!(*wait(YsChannelTaskWork::ys_Backpressure(value).observe()).unwrap());
+        assert_eq!(*wait(YsChannelTaskWork::ys_ReadyHandles(value).observe()).unwrap(), value);
+    }
+    assert!(matches!(wait(YsChannelTaskWork::ys_FailedReceive().observe()), Err(TaskError::Fault(_))));
+    // Writing is eager even when the caller never observes the operation.
+    let channel = Channel::bounded(NonZeroUsize::new(1).unwrap(), BoundedChannelFullMode::Wait);
+    channel.writer().try_write(3).unwrap();
+    let detached = YsChannelTaskWork::ys_DetachedWrite(channel.clone(), 42);
+    assert!(detached.is_completed_successfully());
+    assert!(!*wait(detached.observe()).unwrap());
+    assert_eq!(channel.reader().try_read(), Some(3));
+    assert_eq!(channel.reader().try_read(), Some(42));
+    let runtime = Scheduler::from_plan(PLAN).unwrap();
+    let channels = (0..256).map(|_| Channel::<i32>::unbounded()).collect::<Vec<_>>();
+    let readers = runtime.with_context(|| channels.iter().map(|channel| {
+        YsChannelTaskWork::ys_AwaitRead(channel.reader())
+    }).collect::<Vec<_>>());
+    assert!(readers.iter().all(|task| !task.is_completed()));
+    for (value, channel) in channels.iter().enumerate() {
+        channel.writer().try_write(value as i32).unwrap();
+    }
+    for (value, task) in readers.iter().enumerate() {
+        assert_eq!(*wait(task.observe()).unwrap(), 2 * value as i32);
+        assert_eq!(*wait(task.observe()).unwrap(), 2 * value as i32);
+        assert_eq!(channels[value].reader().count(), 0);
+    }
+    let gate = TaskCompletionSource::new();
+    let before_await = Channel::<i32>::unbounded();
+    let gated = runtime.with_context(|| YsChannelTaskWork::ys_AwaitAfterGate(before_await.reader(), gate.task()));
+    assert!(!gated.is_completed());
+    before_await.writer().try_write(40).unwrap();
+    // The operation has consumed its input before the compiled observer
+    // reaches the await of that operation.
+    assert_eq!(before_await.reader().count(), 0);
+    assert!(!gated.is_completed());
+    gate.try_set_result(2);
+    assert_eq!(*wait(gated.observe()).unwrap(), 42);
+    let readiness = Channel::unbounded();
+    let ready = runtime.with_context(|| YsChannelTaskWork::ys_AwaitReadiness(readiness.reader()));
+    readiness.writer().try_write(7).unwrap();
+    assert!(*wait(ready.observe()).unwrap());
+    assert_eq!(readiness.reader().try_read(), Some(7));
+    let drain = runtime.with_context(|| YsChannelTaskWork::ys_AwaitClosure(readiness.reader()));
+    assert!(!drain.is_completed());
+    readiness.writer().complete();
+    assert!(*wait(drain.observe()).unwrap());
+    let channel = Channel::<i32>::unbounded();
+    let stopped = runtime.with_context(|| YsChannelTaskWork::ys_AwaitRead(channel.reader()));
+    runtime.shutdown(Duration::from_secs(1));
+    assert_eq!(wait(stopped.observe()).unwrap_err(), TaskError::Cancelled);
+    // Only the compiled observer stopped. The registered receive still
+    // consumes the next value, as on a dropped user Task handle.
+    assert!(channel.writer().try_write(99).is_ok());
+    assert_eq!(channel.reader().try_read(), None);
+}

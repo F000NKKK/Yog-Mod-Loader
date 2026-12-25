@@ -75,8 +75,7 @@ dropping the payload, which may itself use the channel.
 
 Native `writer.write`, `reader.read`, `reader.read_next` and
 `reader.wait_to_read` are fused awaitable operations, beginning on their first
-poll; they are not yet the eager, repeatably observable YS Task-returning
-methods. They suspend on Tokio Notify using the existing compute scheduler,
+poll. They suspend on Tokio Notify using the existing compute scheduler,
 without a child task, a forwarding thread or busy polling. Notifications
 at empty/nonempty, full/room and close transitions are registered before
 observing queue state. Competing waiters retry the condition; FIFO is for
@@ -91,13 +90,33 @@ once drained, and reader completion settles once through the existing
 TaskCompletionSource, created only when completion is first observed.
 A concurrent drain before publication is detected by the observer, while
 a later drain sees the published authority. No completion allocation is
-needed by a channel whose completion is never observed. Endpoints are
-clonable but closing is explicit; dropping one endpoint does not close the others. If all endpoints disappear before
-closure, an outstanding standalone completion is abandoned. The JVM channel
-uses the same close/admission policy. The explicit runtime-linked compiler
-subset supports immutable scalar Channel roots, creation via the bundled
-CreateBounded/CreateUnbounded, Reader/Writer properties, TryWrite,
-Complete, immediate awaits of ReadAsync/WriteAsync/WaitToReadAsync and
-Completion. The dynamic full-mode argument, general arbitrary generic
-payload lowering, independently observable operation Tasks, select and
-nullable JVM payload semantics remain separate work.
+needed by a channel whose completion is never observed.
+
+The eager `writer.write_task(item)`, `reader.read_task()` and
+`reader.wait_to_read_task()` return repeatably observable `Task` handles.
+An immediate result avoids a pinned future; blocked operations register
+a completion authority under the same queue lock, without starting a
+worker or requiring an entered scheduler. An accepted write satisfies the
+oldest registered task reader; freeing capacity admits a registered task
+writer before another write or close can take the lock. A readiness task
+observes admission but never consumes an item. Pending authorities are
+allocated only if an operation actually suspends; ordinary fused
+operations do not allocate that queue. Result and wakeup publication occurs
+outside the queue lock. Dropping an observer (including scheduler
+shutdown) does not cancel the underlying registered channel operation.
+Closing faults the remaining blocked sends and reads; an abandoned channel
+drops its pending authorities. Fused Notify-based waits continue to compete
+for the remaining items/capacity, so no strict fairness between the two
+forms is promised.
+
+Endpoints are clonable but closing is explicit; dropping one endpoint does
+not close the others. If all endpoints disappear before closure,
+outstanding standalone completion/operations are abandoned. The explicit
+runtime-linked compiler subset supports immutable scalar Channel roots,
+creation via the bundled CreateBounded/CreateUnbounded, Reader/Writer,
+TryWrite, Complete, immediate awaits and inferred immutable local Task
+handles of ReadAsync/WriteAsync/WaitToReadAsync and Completion. These
+handles can be awaited repeatedly and inspected through nonblocking Task
+status properties. Dynamic full-mode arguments, arbitrary generic payload
+lowering, escaping task aliases, select and nullable JVM payload
+semantics remain separate work.

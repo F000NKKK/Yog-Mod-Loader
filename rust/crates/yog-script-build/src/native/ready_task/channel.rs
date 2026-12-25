@@ -1,5 +1,5 @@
-//! Checked channel values and fused operations. The shared runtime owns
-//! the queue and wake registrations; lowering never creates a child Task.
+//! Checked channel values and task operations. Immediate awaits fuse into
+//! the enclosing frame; observable operations belong to the shared channel.
 
 mod factory;
 
@@ -86,6 +86,13 @@ fn owner(name: &str) -> Option<&'static str> {
 pub(super) enum AwaitKind {
     Statement,
     Expression,
+}
+
+enum Operation {
+    Read(String),
+    Wait(String),
+    Write(String, String),
+    Completion(String),
 }
 
 struct EndpointCall<'a> {
@@ -206,46 +213,79 @@ impl ReadyBody<'_> {
         }))
     }
 
-    pub(super) fn channel_await(&self, value: &Expr, kind: AwaitKind) -> Result<Option<String>> {
-        if kind == AwaitKind::Statement
-            && let ExprKind::Member {
-                expr,
-                name,
-                safe: false,
-            } = &value.kind
+    /// One resolved operation is rendered either as a fused await or as a
+    /// channel-owned, independently observable Task. The checks are shared.
+    fn channel_operation(&self, value: &Expr) -> Result<Option<Operation>> {
+        if let ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } = &value.kind
             && name.text == "Completion"
             && let Some((binding, receiver)) = self.channel_receiver(expr)?
         {
             if binding.owner != CHANNEL_READER || self.checked(value)? != &Type::own(TASK) {
                 return Err("native channel completion must be the bundled reader property".into());
             }
-            self.uses_channel.set(true);
-            return Ok(Some(format!(
-                "let _ = {receiver}.completion().observe().await?"
-            )));
+            return Ok(Some(Operation::Completion(receiver)));
         }
         let Some(call) = self.endpoint_call(value)? else {
             return Ok(None);
         };
-        let receiver = &call.receiver;
         let task_type = |items| Type::Own(TASK.to_owned(), items);
-        let rendered = match (call.endpoint.owner, call.name, kind, call.args) {
-            (CHANNEL_READER, "ReadAsync", AwaitKind::Expression, [])
+        let operation = match (call.endpoint.owner, call.name, call.args) {
+            (CHANNEL_READER, "ReadAsync", [])
                 if call.taken.is_empty() && *call.result == task_type(vec![call.item.clone()]) =>
             {
-                format!("({receiver}.read().await?)")
+                Operation::Read(call.receiver)
             }
-            (CHANNEL_READER, "WaitToReadAsync", AwaitKind::Expression, [])
+            (CHANNEL_READER, "WaitToReadAsync", [])
                 if call.taken.is_empty() && *call.result == task_type(vec![Type::Bool]) =>
             {
-                format!("({receiver}.wait_to_read().await)")
+                Operation::Wait(call.receiver)
             }
-            (CHANNEL_WRITER, "WriteAsync", AwaitKind::Statement, [arg])
+            (CHANNEL_WRITER, "WriteAsync", [arg])
                 if call.taken == std::slice::from_ref(call.item)
                     && self.checked(&arg.value)? == call.item
                     && *call.result == task_type(Vec::new()) =>
             {
-                format!("{receiver}.write({}).await?", self.scalar(&arg.value)?)
+                Operation::Write(call.receiver, self.scalar(&arg.value)?)
+            }
+            (_, "ReadAsync" | "WaitToReadAsync" | "WriteAsync", _) => {
+                return Err("unsupported native asynchronous channel operation".into());
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(operation))
+    }
+
+    pub(super) fn channel_task(&self, value: &Expr) -> Result<Option<String>> {
+        Ok(self
+            .channel_operation(value)?
+            .map(|operation| match operation {
+                Operation::Read(receiver) => format!("{receiver}.read_task()"),
+                Operation::Wait(receiver) => format!("{receiver}.wait_to_read_task()"),
+                Operation::Write(receiver, item) => format!("{receiver}.write_task({item})"),
+                Operation::Completion(receiver) => format!("{receiver}.completion()"),
+            }))
+    }
+
+    pub(super) fn channel_await(&self, value: &Expr, kind: AwaitKind) -> Result<Option<String>> {
+        let Some(operation) = self.channel_operation(value)? else {
+            return Ok(None);
+        };
+        let rendered = match (operation, kind) {
+            (Operation::Read(receiver), AwaitKind::Expression) => {
+                format!("({receiver}.read().await?)")
+            }
+            (Operation::Wait(receiver), AwaitKind::Expression) => {
+                format!("({receiver}.wait_to_read().await)")
+            }
+            (Operation::Write(receiver, item), AwaitKind::Statement) => {
+                format!("{receiver}.write({item}).await?")
+            }
+            (Operation::Completion(receiver), AwaitKind::Statement) => {
+                format!("let _ = {receiver}.completion().observe().await?")
             }
             _ => return Err("unsupported native immediately awaited channel operation".into()),
         };

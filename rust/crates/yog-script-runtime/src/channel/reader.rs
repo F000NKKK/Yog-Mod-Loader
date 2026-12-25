@@ -34,7 +34,22 @@ impl<T> ChannelReader<T> {
         match self.state.read() {
             Read::Item(item) => Some(item),
             Read::Closed | Read::Empty => None,
+            Read::Pending(_) => unreachable!("immediate read cannot register"),
         }
+    }
+
+    /// Eager, repeatably observable receive. A pending operation belongs
+    /// to the channel and consumes its item on admission, independently
+    /// of whether any observer is waiting. It requires no worker task.
+    #[must_use]
+    pub fn read_task(&self) -> Task<T> {
+        self.state.read_task()
+    }
+
+    /// Eager readiness observation. Does not reserve or consume an item.
+    #[must_use]
+    pub fn wait_to_read_task(&self) -> Task<bool> {
+        self.state.wait_to_read_task()
     }
 
     /// A fused awaitable receive: None means closed and fully drained.
@@ -46,6 +61,7 @@ impl<T> ChannelReader<T> {
                 Read::Item(item) => return Some(item),
                 Read::Closed => return None,
                 Read::Empty => changed.await,
+                Read::Pending(_) => unreachable!("fused read cannot register a task"),
             }
         }
     }

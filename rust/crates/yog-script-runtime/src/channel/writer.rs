@@ -1,7 +1,7 @@
 use yog_sync::Arc;
 
 use super::state::ChannelState;
-use crate::{CancellationToken, TaskError};
+use crate::{CancellationToken, Task, TaskError};
 
 /// A failed immediate write returns ownership of the original item.
 #[derive(Debug, Eq, PartialEq)]
@@ -33,6 +33,14 @@ impl<T> ChannelWriter<T> {
     /// Closed channel, or full Wait-mode buffer.
     pub fn try_write(&self, item: T) -> Result<(), TryWriteError<T>> {
         self.state.try_write(item)
+    }
+
+    /// Eager, repeatably observable send. A full Wait-mode buffer queues
+    /// the item with its completion authority until capacity is available
+    /// or the channel closes. Dropping an observer never cancels the send.
+    #[must_use]
+    pub fn write_task(&self, item: T) -> Task<()> {
+        self.state.write_task(item)
     }
 
     /// Close admission, waking readers and blocked writers. Accepted items

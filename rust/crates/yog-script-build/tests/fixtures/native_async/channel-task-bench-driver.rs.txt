@@ -1,0 +1,50 @@
+// Append to ChannelTaskWork generated --runtime Rust after the allocation
+// counter prelude from channel-factory-bench-driver.rs.txt (before fn run).
+use yog_script_runtime::{BoundedChannelFullMode, Channel, Task};
+
+fn reference(value: i32) -> Task<i32> {
+    // Deliberately separate eager worker Task for each operation. Not a
+    // previous compiler implementation; the reference uses the same queue.
+    Task::start(async move {
+        let channel = Channel::create_bounded(1, BoundedChannelFullMode::Wait)?;
+        let writer = channel.writer();
+        let write = Task::start(async move { writer.write(value).await });
+        let reader = channel.reader();
+        let read = Task::start(async move { reader.read().await });
+        write.observe().await?;
+        channel.writer().complete();
+        Ok(*read.observe().await?)
+    })
+}
+
+fn run(n: i32, materialized: bool) {
+    for value in 0..n {
+        let task = black_box(if materialized {
+            YsChannelTaskWork::ys_ReadyHandles(black_box(value))
+        } else {
+            reference(black_box(value))
+        });
+        assert_eq!(*task.result().unwrap().unwrap(), value);
+    }
+}
+
+fn main() {
+    for actual in [false, true] {
+        run(1024, actual);
+        COUNT.store(0, Ordering::Relaxed);
+        TRACK.store(true, Ordering::Relaxed);
+        run(65536, actual);
+        TRACK.store(false, Ordering::Relaxed);
+        println!("{} alloc/roundtrip {:.3}", if actual {"channel"} else {"worker"}, COUNT.load(Ordering::Relaxed) as f64/65536.);
+    }
+    let mut samples = [[0.0;9];2];
+    for i in 0..9 {
+        for actual in [i%2==0,i%2!=0] {
+            let start=Instant::now();
+            run(65536,actual);
+            samples[usize::from(actual)][i]=start.elapsed().as_secs_f64()*1e9/65536.;
+        }
+    }
+    for series in &mut samples {series.sort_by(f64::total_cmp);}
+    println!("worker {:.3} ns/roundtrip, channel {:.3} ns/roundtrip",samples[0][4],samples[1][4]);
+}

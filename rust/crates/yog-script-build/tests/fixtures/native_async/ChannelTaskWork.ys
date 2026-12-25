@@ -1,0 +1,89 @@
+using System.Threading.Channels;
+using System.Threading.Tasks;
+
+public sealed class ChannelTaskWork {
+    public static async Task<bool> RoundTrip(i32 value) {
+        let channel = Channel.CreateUnbounded<i32>();
+        let pending = channel.Reader.ReadAsync();
+        let readiness = channel.Reader.WaitToReadAsync();
+        let started = !pending.IsCompleted && !readiness.IsCompleted;
+        let written = channel.Writer.WriteAsync(value);
+        let immediate = written.IsCompletedSuccessfully;
+        channel.Writer.Complete();
+        await written;
+        await written;
+        let first = await pending;
+        let second = await pending;
+        let readable = await readiness;
+        let completed = channel.Reader.Completion;
+        await completed;
+        return started && immediate && first == value && second == value && readable
+            && pending.IsCompletedSuccessfully && completed.IsCompletedSuccessfully;
+    }
+
+    public static async Task<i32> ReadyHandles(i32 value) {
+        let channel = Channel.CreateBounded<i32>(1);
+        let write = channel.Writer.WriteAsync(value);
+        let read = channel.Reader.ReadAsync();
+        await write;
+        channel.Writer.Complete();
+        return await read;
+    }
+
+    public static async Task<bool> Backpressure(i32 value) {
+        let channel = Channel.CreateBounded<i32>(1);
+        let writer = channel.Writer;
+        let reader = channel.Reader;
+        writer.TryWrite(value);
+        let pending = writer.WriteAsync(value + 1);
+        let blocked = !pending.IsCompleted;
+        let rejected = writer.WriteAsync(value + 2);
+        let first = await reader.ReadAsync();
+        let admitted = pending.IsCompletedSuccessfully;
+        writer.Complete();
+        await pending;
+        let second = await reader.ReadAsync();
+        await reader.Completion;
+        return blocked && admitted && rejected.IsFaulted && !rejected.IsCanceled
+            && first == value && second == value + 1;
+    }
+
+    public static async Task<i32> AwaitRead(ChannelReader<i32> reader) {
+        let task = reader.ReadAsync();
+        let first = await task;
+        let second = await task;
+        return first + second;
+    }
+
+    public static async Task<i32> AwaitAfterGate(ChannelReader<i32> reader, Task<i32> gate) {
+        let task = reader.ReadAsync();
+        let delta = await gate;
+        return await task + delta;
+    }
+
+    public static async Task<bool> AwaitReadiness(ChannelReader<i32> reader) {
+        let task = reader.WaitToReadAsync();
+        let first = await task;
+        let second = await task;
+        return first && second;
+    }
+
+    public static async Task<bool> AwaitClosure(ChannelReader<i32> reader) {
+        let completion = reader.Completion;
+        await completion;
+        await completion;
+        return completion.IsCompletedSuccessfully;
+    }
+
+    public static async Task<bool> DetachedWrite(Channel<i32> channel, i32 value) {
+        let task = channel.Writer.WriteAsync(value);
+        return task.IsCompletedSuccessfully;
+    }
+
+    public static async Task<i32> FailedReceive() {
+        let channel = Channel.CreateUnbounded<i32>();
+        channel.Writer.Complete();
+        let task = channel.Reader.ReadAsync();
+        return await task;
+    }
+}

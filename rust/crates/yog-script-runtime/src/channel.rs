@@ -1,6 +1,7 @@
 //! Many-producer, many-consumer channels backed by the existing runtime's
 //! in-memory wakeups. No execution task is needed for an awaited operation.
 
+mod pending;
 mod reader;
 mod state;
 mod writer;

@@ -426,3 +426,171 @@ fn first_completion_observer_cannot_miss_concurrent_closure_or_drain() {
         });
     }
 }
+
+#[test]
+fn eager_channel_tasks_commit_and_observe_without_a_worker() {
+    let channel = bounded(1, Mode::Wait);
+    let writer = channel.writer();
+    let reader = channel.reader();
+    let first = writer.write_task(1);
+    assert!(first.is_completed_successfully());
+    let second = writer.write_task(2);
+    let third = writer.write_task(3);
+    assert!(!second.is_completed());
+    assert!(!third.is_completed());
+
+    // A spectator may stop observing; the actual send stays registered.
+    let mut spectator = Box::pin(second.observe());
+    assert!(
+        spectator
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+    drop(spectator);
+
+    let received = reader.read_task();
+    assert!(received.is_completed_successfully());
+    assert_eq!(*wait(received.observe()).unwrap(), 1);
+    assert_eq!(*wait(received.observe()).unwrap(), 1);
+    // Capacity is claimed in the same read transition, not on a later
+    // worker poll. Complete cannot retroactively reject an admitted send.
+    assert!(second.is_completed_successfully());
+    assert!(!third.is_completed());
+    assert!(writer.complete());
+    assert!(wait(second.observe()).is_ok());
+    assert!(wait(second.observe()).is_ok());
+    assert!(third.is_faulted());
+    assert_eq!(reader.try_read(), Some(2));
+    assert_eq!(reader.try_read(), None);
+    assert!(reader.completion().is_completed_successfully());
+    let closed = reader.read_task();
+    assert!(closed.is_faulted());
+    assert!(!*wait(reader.wait_to_read_task().observe()).unwrap());
+}
+
+#[test]
+fn eager_reads_receive_once_and_readiness_does_not_consume() {
+    let channel = bounded(1, Mode::Wait);
+    let reader = channel.reader();
+    let writer = channel.writer();
+    let readiness = reader.wait_to_read_task();
+    let first = reader.read_task();
+    let second = reader.read_task();
+    assert!(!readiness.is_completed() && !first.is_completed() && !second.is_completed());
+    assert!(writer.write_task(11).is_completed_successfully());
+    assert!(*wait(readiness.observe()).unwrap());
+    assert!(*wait(readiness.observe()).unwrap());
+    assert_eq!(*wait(first.observe()).unwrap(), 11);
+    assert!(!second.is_completed());
+    assert_eq!(reader.try_read(), None);
+    writer.try_write(22).unwrap();
+    assert_eq!(*wait(second.observe()).unwrap(), 22);
+    assert_eq!(*wait(second.observe()).unwrap(), 22);
+    let pending = reader.read_task();
+    let readiness = reader.wait_to_read_task();
+    writer.complete();
+    assert!(pending.is_faulted());
+    assert!(!*wait(readiness.observe()).unwrap());
+    assert!(reader.completion().is_completed_successfully());
+}
+
+#[test]
+fn stopping_an_observing_scheduler_does_not_cancel_channel_authority() {
+    let channel = Channel::<i32>::unbounded();
+    let reader = channel.reader();
+    let operation = reader.read_task();
+    let runtime = scheduler();
+    let observer = operation.clone();
+    let task = runtime
+        .spawn_fallible(async move { Ok(*observer.observe().await?) })
+        .task();
+    runtime.shutdown(Duration::from_secs(1));
+    assert_eq!(wait(task.observe()).unwrap_err(), TaskError::Cancelled);
+    assert!(!operation.is_completed());
+    channel.writer().try_write(19).unwrap();
+    assert_eq!(*wait(operation.observe()).unwrap(), 19);
+    assert!(channel.writer().complete());
+    // An unowned channel abandons its pending operations rather than
+    // retaining an artificial worker or keeping a Task pending forever.
+    let pending = {
+        let abandoned = Channel::<i32>::unbounded();
+        abandoned.reader().read_task()
+    };
+    assert_eq!(wait(pending.observe()).unwrap_err(), TaskError::Abandoned);
+}
+
+#[test]
+fn materialized_channel_tasks_preserve_unique_values_under_contention() {
+    let channel = bounded(17, Mode::Wait);
+    let total = 4096;
+    let results = std::thread::scope(|scope| {
+        let consumers: Vec<_> = (0..4)
+            .map(|_| {
+                let reader = channel.reader();
+                scope.spawn(move || {
+                    let mut values = Vec::new();
+                    loop {
+                        match wait(reader.read_task().observe()) {
+                            Ok(value) => values.push(*value),
+                            Err(TaskError::Fault(_)) => return values,
+                            Err(other) => panic!("unexpected failure: {other}"),
+                        }
+                    }
+                })
+            })
+            .collect();
+        let producers: Vec<_> = (0..4)
+            .map(|lane| {
+                let writer = channel.writer();
+                scope.spawn(move || {
+                    for value in (lane..total).step_by(4) {
+                        wait(writer.write_task(value).observe()).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for producer in producers {
+            producer.join().unwrap();
+        }
+        channel.writer().complete();
+        consumers
+            .into_iter()
+            .flat_map(|consumer| consumer.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let mut results = results;
+    results.sort_unstable();
+    assert_eq!(results, (0..total).collect::<Vec<_>>());
+    assert!(channel.reader().completion().is_completed_successfully());
+}
+
+#[test]
+fn task_registration_racing_close_and_read_settles_at_most_once() {
+    for _ in 0..256 {
+        let channel = bounded(1, Mode::Wait);
+        channel.writer().try_write(5).unwrap();
+        let (send, first) = std::thread::scope(|scope| {
+            let writer = channel.writer();
+            let reader = channel.reader();
+            let start = Arc::new(std::sync::Barrier::new(2));
+            let started = Arc::clone(&start);
+            let writing = scope.spawn(move || {
+                started.wait();
+                writer.write_task(6)
+            });
+            start.wait();
+            let first = reader.try_read();
+            channel.writer().complete();
+            (writing.join().unwrap(), first)
+        });
+        assert_eq!(first, Some(5));
+        match wait(send.observe()) {
+            Ok(_) => assert_eq!(channel.reader().try_read(), Some(6)),
+            Err(TaskError::Fault(_)) => assert_eq!(channel.reader().try_read(), None),
+            Err(other) => panic!("unexpected terminal state: {other}"),
+        }
+        assert_eq!(channel.reader().try_read(), None);
+        assert!(channel.reader().completion().is_completed_successfully());
+    }
+}

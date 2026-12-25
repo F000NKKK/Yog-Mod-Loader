@@ -26,4 +26,8 @@ Wait、DropNewest、DropOldest 和 DropWrite 复用同一队列；等待不阻�
 Completion 仅在首次观察时分配共享状态，并在队列清空后完成。
 原生标量 YS 子集支持 CreateBounded/CreateUnbounded、Reader/Writer、
 TryWrite、Complete 以及直接等待 ReadAsync、WriteAsync、WaitToReadAsync 和 Completion。
-动态满载模式、独立可观察的操作 Task、select 和任意泛型编译仍待实现。
+也支持将这些操作保存为不可变的局部 Task，重复等待并读取非阻塞状态属性。
+`read_task`、`write_task` 和 `wait_to_read_task` 在共享队列内注册等待操作，
+无需额外工作任务或进入调度器。释放容量时原子接收已登记的写入；观察者取消不会
+取消对应的通道操作。关闭拒绝剩余等待操作，所有端点消失时释放完成源。
+动态满载模式、逃逸的 Task 别名、select 和任意泛型编译仍待实现。
