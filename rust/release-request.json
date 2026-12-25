@@ -1,7 +1,8 @@
 {
-  "expected_sha": "9194b6faefe9b8fe97c1ebea7afd4d2d4ee82633",
+  "expected_sha": "3ca725d3caa68076dce23e15d5c366ac714534ae",
   "packages": [
-    "yog-ids"
+    "yog-di",
+    "yog-symbols"
   ],
   "publish": true
 }
