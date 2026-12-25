@@ -1,0 +1,36 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        if(t.GenericJoinWorkScript.GenericJoinWork.Ready().Result()!=372)return "ready";
+        if(t.GenericJoinWorkScript.GenericJoinWork.Empty().Result()!=0)return "empty";
+        if(!t.GenericJoinWorkScript.GenericJoinWork.FailFast().Result())return "fail fast";
+        if(!t.GenericJoinWorkScript.GenericJoinWork.Cancel().IsCanceled())return "cancel";
+        if(!t.GenericJoinWorkScript.GenericJoinWork.AnyVoid().Result())return "void winner";
+        if(t.GenericJoinWorkScript.GenericJoinWork.AnyReady().Result()!=9)return "ready winner";
+        if(!t.GenericJoinWorkScript.GenericJoinWork.OutOfRange(-1).IsFaulted()||
+            !t.GenericJoinWorkScript.GenericJoinWork.OutOfRange(1).IsFaulted()||
+            t.GenericJoinWorkScript.GenericJoinWork.OutOfRange(0).Result()!=9)return "bounds";
+        for(int bits:new int[]{0,0x80000000,0x7f800000,0x7f800001,0xffc12345})
+            if(Float.floatToRawIntBits(t.GenericJoinWorkScript.GenericJoinWork.Float(Float.intBitsToFloat(bits)).Result())!=bits)return "bits";
+        for(int n=0;n<256;n++) {
+            var left=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+            var right=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+            var all=t.GenericJoinWorkScript.GenericJoinWork.AcrossGates(left.Task(),right.Task());
+            var any=t.GenericJoinWorkScript.GenericJoinWork.Any(left.Task(),right.Task());
+            if(all.IsCompleted()||any.IsCompleted())return "early";
+            right.SetResult(n+1);
+            if(any.Result()!=n+1||all.IsCompleted())return "winner";
+            left.SetResult(n);
+            if(all.Result()!=111*n+10)return "ordered result";
+        }
+        for(boolean cancel:new boolean[]{false,true}) {
+            var left=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+            var right=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+            var status=t.GenericJoinWorkScript.GenericJoinWork.AnyStatus(left.Task(),right.Task());
+            var any=t.GenericJoinWorkScript.GenericJoinWork.Any(left.Task(),right.Task());
+            if(cancel) right.SetCanceled(); else right.SetException(new dev.yog.script.Error("broken"));
+            if(!status.Result()||left.Task().IsCompleted()|| (cancel?!any.IsCanceled():!any.IsFaulted()))return "terminal winner";
+            left.SetResult(3);
+        }
+        return "PASS";
+    } catch(Throwable ex) {return ex.toString();}
+}).get()

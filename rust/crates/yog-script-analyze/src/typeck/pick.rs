@@ -24,6 +24,7 @@ pub(super) struct Chosen {
     /// Its `params` taking the arguments from this one on, packed in an
     /// array (its expanded form); `None` when they're as written.
     pub rest_from: Option<usize>,
+    pub rest_item: Option<Type>,
 }
 
 /// `s` in its expanded form for `count` arguments: its `params T[]`
@@ -31,7 +32,7 @@ pub(super) struct Chosen {
 /// none, or fewer arguments are given than come before it.
 fn expanded(s: &Signature, count: usize) -> Option<Signature> {
     let fixed = s.params.len().checked_sub(1)?;
-    if !s.rest || count < fixed {
+    if !s.rest || s.required == usize::MAX || count < fixed {
         return None;
     }
     let Type::Array(item, 1) = &s.params[fixed] else {
@@ -134,6 +135,10 @@ impl Checker<'_, '_, '_> {
                 }
             }
             let ret = s.ret.substitute(&found);
+            let rest_item = rest_from.and_then(|from| match &sigs[i].params[from] {
+                Type::Array(item, 1) => Some(item.substitute(&found)),
+                _ => None,
+            });
             let type_args = s
                 .generics
                 .iter()
@@ -147,6 +152,7 @@ impl Checker<'_, '_, '_> {
                     params,
                     type_args,
                     rest_from,
+                    rest_item,
                 }),
             );
         }
@@ -252,8 +258,9 @@ impl Checker<'_, '_, '_> {
         at: Span,
     ) -> (Type, Option<Chosen>) {
         let takes = |s: &Signature| {
-            (s.required..=s.params.len()).contains(&given.len())
-                || (s.rest && given.len() + 1 >= s.params.len())
+            s.required != usize::MAX
+                && ((s.required..=s.params.len()).contains(&given.len())
+                    || (s.rest && given.len() + 1 >= s.params.len()))
         };
         let taking: Vec<usize> = (0..sigs.len()).filter(|&i| takes(&sigs[i])).collect();
         match taking.as_slice() {
@@ -289,6 +296,7 @@ impl Checker<'_, '_, '_> {
                         params,
                         type_args,
                         rest_from: None,
+                        rest_item: None,
                     }),
                 )
             }

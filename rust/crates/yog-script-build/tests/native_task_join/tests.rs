@@ -30,3 +30,57 @@ fn authored_when_all_and_generic_jvm_contract() {
     };
     assert_eq!(result, "PASS");
 }
+
+const GENERIC: &str = include_str!("../fixtures/native_async/GenericJoinWork.ys");
+
+#[test]
+fn authored_scalar_combinations_use_dense_results_and_original_winners() {
+    let source = NativeSource {
+        name: "GenericJoinWork.ys",
+        text: GENERIC,
+    };
+    assert!(lower_project(&[source]).is_err());
+    let code = lower_project_with_runtime(&[source])
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(code.contains("Task::<i32>::when_all_values"));
+    assert!(code.contains("Task::<i32>::when_any"));
+    assert!(code.contains("Task::from_result(::std::vec::Vec::<i32>::from"));
+    assert!(code.contains(".get("));
+    run_native(
+        "GenericJoinWork.ys",
+        GENERIC,
+        include_str!("../fixtures/native_async/generic-join-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn authored_scalar_combinations_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("GenericJoinWork.ys", GENERIC)],
+        include_str!("../fixtures/native_async/generic-join-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn joined_array_cannot_escape_or_be_mutated_in_native_subset() {
+    for body in [
+        "let values = await Task.WhenAll(Task.FromResult(1)); values[0] = 2; return values[0];",
+        "let values = await Task.WhenAll(Task.FromResult(1)); let alias = values; return alias[0];",
+    ] {
+        let source = format!(
+            "using System.Threading.Tasks; public sealed class Unsupported {{ public static async Task<i32> Run() {{ {body} }} }}"
+        );
+        assert!(
+            lower_project_with_runtime(&[NativeSource {
+                name: "Unsupported.ys",
+                text: &source
+            }])
+            .is_err(),
+            "{source}"
+        );
+    }
+}

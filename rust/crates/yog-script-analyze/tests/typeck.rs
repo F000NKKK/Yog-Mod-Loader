@@ -900,3 +900,11 @@ fn private_set_is_lexical_and_cannot_be_bypassed() {
         assert!(!codes(invalid).is_empty(), "{invalid}");
     }
 }
+
+#[test]
+fn explicit_generic_arity_is_preserved_when_params_are_expanded() {
+    let source = "public sealed class C { public static i32 Pick(params i32[] values) => 0; public static string Pick<T>(params T[] values) => \"generic\"; public static string Run() => Pick<i32>(); }";
+    assert!(codes(source).is_empty(), "{:?}", codes(source));
+    let wrong = source.replace("Pick<i32>()", "Pick<i32, i32>()");
+    assert!(!codes(&wrong).is_empty());
+}

@@ -1,0 +1,44 @@
+fn main() {
+    assert_eq!(*YsGenericJoinWork::ys_Ready().result().unwrap().unwrap(), 372);
+    assert_eq!(*YsGenericJoinWork::ys_Empty().result().unwrap().unwrap(), 0);
+    assert!(*YsGenericJoinWork::ys_FailFast().result().unwrap().unwrap());
+    assert_eq!(YsGenericJoinWork::ys_Cancel().result().unwrap(), Err(TaskError::Cancelled));
+    assert!(*YsGenericJoinWork::ys_AnyVoid().result().unwrap().unwrap());
+    assert_eq!(*YsGenericJoinWork::ys_AnyReady().result().unwrap().unwrap(),9);
+    assert!(YsGenericJoinWork::ys_OutOfRange(-1).is_faulted());
+    assert!(YsGenericJoinWork::ys_OutOfRange(1).is_faulted());
+    assert_eq!(*YsGenericJoinWork::ys_OutOfRange(0).result().unwrap().unwrap(),9);
+    for bits in [0,0x80000000,0x7f800000,0x7f800001,0xffc12345] {
+        assert_eq!(YsGenericJoinWork::ys_Float(f32::from_bits(bits)).result().unwrap().unwrap().to_bits(),bits);
+    }
+    let plan: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+    assert_eq!(plan.drivers, DriverPlan::Compute);
+    let scheduler = Scheduler::from_plan(plan).unwrap();
+    let mut tasks=Vec::new();
+    for n in 0..256 {
+        let a=TaskCompletionSource::new();
+        let b=TaskCompletionSource::new();
+        let all=scheduler.with_context(|| YsGenericJoinWork::ys_AcrossGates(a.task(),b.task()));
+        let any=scheduler.with_context(|| YsGenericJoinWork::ys_Any(a.task(),b.task()));
+        assert!(!all.is_completed()&&!any.is_completed());
+        tasks.push((n,a,b,all,any));
+    }
+    for (n,a,b,all,any) in tasks.into_iter().rev() {
+        b.try_set_result(n+1);
+        assert_eq!(*wait(any.observe()).unwrap(),n+1);
+        assert!(!all.is_completed());
+        a.try_set_result(n);
+        assert_eq!(*wait(all.observe()).unwrap(),111*n+10);
+    }
+    for error in [TaskError::fault("broken"),TaskError::Cancelled] {
+        let a=TaskCompletionSource::new();
+        let b=TaskCompletionSource::new();
+        let status=scheduler.with_context(|| YsGenericJoinWork::ys_AnyStatus(a.task(),b.task()));
+        let any=scheduler.with_context(|| YsGenericJoinWork::ys_Any(a.task(),b.task()));
+        b.try_set_error(error.clone());
+        assert!(*wait(status.observe()).unwrap());
+        assert_eq!(wait(any.observe()).unwrap_err(),error);
+        assert!(!a.task().is_completed());
+        a.try_set_result(3);
+    }
+}

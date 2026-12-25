@@ -230,6 +230,7 @@ impl Checker<'_, '_, '_> {
                 taken: c.params,
                 type_args: c.type_args,
                 rest_from: c.rest_from,
+                rest_item: c.rest_item,
                 ..self.method_use(m, context)
             }
         });
@@ -288,6 +289,7 @@ impl Checker<'_, '_, '_> {
             library_linq_extension: context.library_linq_extension,
             generics: m.generics.iter().filter(|g| !g.lifetime).count(),
             rest_from: None,
+            rest_item: None,
         }
     }
 

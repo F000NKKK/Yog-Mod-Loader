@@ -131,6 +131,8 @@ pub struct MethodUse {
     /// Its `params` parameter takes the arguments from this one on, packed
     /// in an array of its item type (the call's expanded form).
     pub rest_from: Option<usize>,
+    /// Checked element type of an expanded params array, including empty calls.
+    pub rest_item: Option<Type>,
 }
 
 type AttributeDetails = (crate::token::Span, String, Option<String>, String);

@@ -21,6 +21,7 @@ mod channel;
 mod completion;
 mod delay;
 mod join;
+use join::Materialized;
 
 use super::{Result, emit};
 
@@ -78,6 +79,7 @@ pub(super) fn render(
         tasks: BTreeSet::new(),
         pending_inputs: BTreeSet::new(),
         materialized_tasks: BTreeSet::new(),
+        joined_arrays: BTreeSet::new(),
         cancellation_tokens: BTreeSet::new(),
         cancellation_sources: BTreeSet::new(),
         completion_sources: BTreeSet::new(),
@@ -233,6 +235,7 @@ struct ReadyBody<'a> {
     tasks: BTreeSet<String>,
     pending_inputs: BTreeSet<String>,
     materialized_tasks: BTreeSet<String>,
+    joined_arrays: BTreeSet<String>,
     cancellation_tokens: BTreeSet<String>,
     cancellation_sources: BTreeSet<String>,
     completion_sources: BTreeSet<String>,
@@ -405,6 +408,7 @@ impl ReadyBody<'_> {
             || self.tasks.contains(&name.text)
             || self.pending_inputs.contains(&name.text)
             || self.materialized_tasks.contains(&name.text)
+            || self.joined_arrays.contains(&name.text)
             || self.cancellation_tokens.contains(&name.text)
             || self.cancellation_sources.contains(&name.text)
             || self.completion_sources.contains(&name.text)
@@ -436,7 +440,13 @@ impl ReadyBody<'_> {
         } else if let Some(rendered) = self.channel_task(value)? {
             self.materialized_tasks.insert(name.text.clone());
             rendered
-        } else if let Some(rendered) = self.joined_void_task(value)? {
+        } else if let Some((rendered, _)) = self.joined_task(value)? {
+            self.materialized_tasks.insert(name.text.clone());
+            rendered
+        } else if let Some(rendered) = self.joined_array_local(value)? {
+            self.joined_arrays.insert(name.text.clone());
+            rendered
+        } else if let Some(rendered) = self.selected_task_local(value)? {
             self.materialized_tasks.insert(name.text.clone());
             rendered
         } else if let Some(rendered) = self.delay_task(value)? {
@@ -474,6 +484,9 @@ impl ReadyBody<'_> {
 
     fn scalar(&self, value: &Expr) -> Result<String> {
         task_scalar(self.checked(value)?)?;
+        if let Some(array) = self.joined_array_scalar(value)? {
+            return Ok(array);
+        }
         if let Some(status) = self.materialized_status(value)? {
             return Ok(status);
         }
@@ -537,9 +550,9 @@ impl ReadyBody<'_> {
         if let Some(operation) = self.channel_await(task, channel::AwaitKind::Expression)? {
             return Ok(operation);
         }
-        if let Some((task, scalar)) = self.materialized_task(task)? {
-            if !scalar {
-                return Err("native void Task cannot be used as a scalar await".into());
+        if let Some((task, kind)) = self.materialized_task(task)? {
+            if kind != Materialized::Scalar {
+                return Err("native non-scalar Task cannot be used as a scalar await".into());
             }
             self.suspends.set(true);
             return Ok(format!("(*{task}.observe().await?)"));
@@ -555,15 +568,22 @@ impl ReadyBody<'_> {
 
     /// A materialized operation uses the runtime Task result, not the
     /// always-ready inline value representation used by Task.FromResult.
-    fn materialized_task(&self, value: &Expr) -> Result<Option<(String, bool)>> {
-        if let Some(task) = self.joined_void_task(value)? {
-            return Ok(Some((task, false)));
+    fn materialized_task(&self, value: &Expr) -> Result<Option<(String, Materialized)>> {
+        if let Some(task) = self.joined_task(value)? {
+            return Ok(Some(task));
         }
         if let Some(task) = self.completion_task(value)? {
             let Type::Own(_, args) = self.checked(value)? else {
                 unreachable!("checked completion Task")
             };
-            return Ok(Some((task, !args.is_empty())));
+            return Ok(Some((
+                task,
+                if args.is_empty() {
+                    Materialized::Void
+                } else {
+                    Materialized::Scalar
+                },
+            )));
         }
         let ExprKind::Ident(name) = &value.kind else {
             return Ok(None);
@@ -576,10 +596,27 @@ impl ReadyBody<'_> {
         let Type::Own(owner, args) = self.checked(value)? else {
             return Err("native materialized binding requires Task".into());
         };
-        if owner != TASK || args.len() > 1 || args.iter().any(|ty| task_scalar(ty).is_err()) {
-            return Err("native materialized binding requires exact scalar or void Task".into());
+        if owner != TASK {
+            return Err("native materialized binding requires Task".into());
         }
-        Ok(Some((emit::ident("v", name)?, !args.is_empty())))
+        let kind = match args.as_slice() {
+            [] => Materialized::Void,
+            [Type::Array(item, 1)] if task_scalar(item).is_ok() => Materialized::Array,
+            [Type::Own(owner, items)]
+                if owner == TASK
+                    && items.len() <= 1
+                    && items.iter().all(|item| task_scalar(item).is_ok()) =>
+            {
+                Materialized::Nested
+            }
+            [item] if task_scalar(item).is_ok() => Materialized::Scalar,
+            _ => {
+                return Err(
+                    "native materialized binding requires an exact supported Task shape".into(),
+                );
+            }
+        };
+        Ok(Some((emit::ident("v", name)?, kind)))
     }
 
     fn materialized_status(&self, value: &Expr) -> Result<Option<String>> {
@@ -610,6 +647,10 @@ impl ReadyBody<'_> {
     fn construct_ready(&self, value: &Expr) -> Result<String> {
         let ExprKind::Call { callee, args } = &value.kind else {
             return Err("native await requires a proven ready Task.FromResult".into());
+        };
+        let callee = match &callee.kind {
+            ExprKind::TypeArgs { expr, .. } => expr.as_ref(),
+            _ => callee.as_ref(),
         };
         let ExprKind::Member {
             expr,

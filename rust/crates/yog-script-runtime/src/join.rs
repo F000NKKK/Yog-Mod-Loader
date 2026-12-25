@@ -5,6 +5,7 @@ mod all;
 mod any;
 mod coordinator;
 mod unit;
+mod values;
 
 use crate::Task;
 use yog_sync::Arc;
@@ -26,6 +27,19 @@ impl<T: Send + Sync + 'static> Task<T> {
     #[must_use]
     pub fn when_any(tasks: &[Self]) -> Task<Self> {
         coordinator::Coordinator::start(tasks, any::Any)
+    }
+}
+
+impl<T: Copy + Default + Send + Sync + 'static> Task<T> {
+    /// Collect copyable values in one contiguous array, sharing the
+    /// coordinator and terminal semantics of WhenAll. No per-element
+    /// reference counts or second result vector are retained.
+    #[must_use]
+    pub fn when_all_values(tasks: &[Self]) -> Task<Vec<T>> {
+        if tasks.is_empty() {
+            return Task::from_result(Vec::new());
+        }
+        coordinator::Coordinator::start(tasks, values::AllValues::new(tasks.len()))
     }
 }
 

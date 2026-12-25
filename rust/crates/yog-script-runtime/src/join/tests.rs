@@ -182,3 +182,91 @@ fn ready_void_join_bypasses_pending_coordinator() {
         before[9], after[9],
     );
 }
+
+#[test]
+fn scalar_combination_has_a_dense_repeatable_result_without_retaining_element_arcs() {
+    let one = TaskCompletionSource::new();
+    let two = TaskCompletionSource::new();
+    let first = one.task();
+    let other = two.task();
+    let combined = Task::when_all_values(&[first.clone(), other.clone(), first.clone()]);
+    assert!(two.try_set_result(f32::from_bits(0xffc12345)));
+    assert!(combined.result().is_none());
+    assert!(one.try_set_result(f32::from_bits(0x80000000)));
+    let result = combined.result().unwrap().unwrap();
+    assert_eq!(
+        result
+            .iter()
+            .map(|value| value.to_bits())
+            .collect::<Vec<_>>(),
+        [0x80000000, 0xffc12345, 0x80000000]
+    );
+    assert!(Arc::ptr_eq(&result, &combined.result().unwrap().unwrap()));
+    assert_eq!(Arc::strong_count(&first.result().unwrap().unwrap()), 2);
+    assert_eq!(Arc::strong_count(&other.result().unwrap().unwrap()), 2);
+    assert_eq!(
+        std::mem::size_of_val(result.as_slice()),
+        3 * std::mem::size_of::<f32>()
+    );
+    assert!(
+        Task::<i32>::when_all_values(&[])
+            .result()
+            .unwrap()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn scalar_combination_drops_loser_observers_on_first_fault() {
+    let first = TaskCompletionSource::<i32>::new();
+    let second = TaskCompletionSource::<i32>::new();
+    let pending = second.task();
+    let joined = Task::when_all_values(&[first.task(), pending.clone()]);
+    assert_eq!(pending.observer_count(), 1);
+    assert!(first.try_set_error(TaskError::fault("first")));
+    assert_eq!(
+        joined.result().unwrap().unwrap_err(),
+        TaskError::fault("first")
+    );
+    assert_eq!(pending.observer_count(), 0);
+    assert!(second.try_set_result(9));
+}
+
+#[test]
+#[ignore = "local release-mode microbenchmark"]
+fn scalar_join_avoids_retaining_reference_counted_elements() {
+    use std::{hint::black_box, time::Instant};
+
+    let tasks = (0..128).map(Task::from_result).collect::<Vec<_>>();
+    const CALLS: usize = 1 << 14;
+    let sample = |shared: bool| {
+        let start = Instant::now();
+        for _ in 0..CALLS {
+            let tasks = black_box(&tasks);
+            let sum: i32 = if shared {
+                let joined = Task::when_all(tasks).result().unwrap().unwrap();
+                joined.iter().map(|value| **value).sum()
+            } else {
+                let joined = Task::when_all_values(tasks).result().unwrap().unwrap();
+                joined.iter().copied().sum()
+            };
+            assert_eq!(black_box(sum), 8128);
+        }
+        start.elapsed().as_secs_f64() * 1e9 / CALLS as f64
+    };
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    for _ in 0..9 {
+        before.push(sample(true));
+        after.push(sample(false));
+        after.push(sample(false));
+        before.push(sample(true));
+    }
+    before.sort_by(f64::total_cmp);
+    after.sort_by(f64::total_cmp);
+    eprintln!(
+        "128 ready scalar values and sum: shared p50 {:.3} ns; dense p50 {:.3} ns; samples {before:?} {after:?}",
+        before[9], after[9],
+    );
+}

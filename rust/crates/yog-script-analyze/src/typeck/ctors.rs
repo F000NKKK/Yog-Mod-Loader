@@ -62,11 +62,7 @@ impl Checker<'_, '_, '_> {
                     let key = super::own::TypeKey::new(name, targs.len());
                     self.crossing_new(&key, chosen.index, &args);
                 }
-                if let Some(from) = chosen.rest_from {
-                    let item = match sigs[chosen.index].params.last() {
-                        Some(Type::Array(item, _)) => (**item).clone(),
-                        _ => Type::Unknown,
-                    };
+                if let (Some(from), Some(item)) = (chosen.rest_from, chosen.rest_item) {
                     self.types.set_constructor_rest(e, from, item);
                 }
             }

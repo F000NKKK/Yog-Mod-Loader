@@ -80,16 +80,8 @@ impl Gen<'_> {
             let defaults = self.call_defaults(e, args.len());
             return joined_args(self.args(args), &defaults);
         };
-        // Its item type: an argument's as taken, else the array's declared.
-        let item = used
-            .taken
-            .get(from)
-            .cloned()
-            .or_else(|| match used.params.last() {
-                Some(Type::Array(item, _)) => Some((**item).clone()),
-                _ => None,
-            })
-            .unwrap_or(Type::Unknown);
+        // The checker supplies the bound element even for an empty pack.
+        let item = used.rest_item.unwrap_or(Type::Unknown);
         // An extension's receiver is its first argument, not one written here.
         let from = from - usize::from(used.extension);
         self.packed_args(args, from, &item)

@@ -174,6 +174,22 @@ is required for externally completed inputs.
 The runtime-linked compiler supports the exact bundled non-generic
 `Task.WhenAll(a, b, ...)` overload for materialized void Task handles
 (including owned void Task parameters and completion-source Task properties).
-The checked handle can be inspected or repeatedly awaited. Generic task
-arrays, mixed void/result task inputs, and nested task results (including
-authored WhenAny) are not yet lowered by this native compiler subset.
+The checked handle can be inspected or repeatedly awaited. Generic combinations use the scalar and nested handle subset below; array arguments and mixed void/result task inputs are not yet lowered.
+
+For copyable scalar payloads, `Task::when_all_values` shares the same
+coordinator but writes the ordered results into one contiguous vector.
+No reference-counted handle is retained per element; repeated observation
+returns the same shared array. The native runtime-linked compiler supports
+the bundled generic `WhenAll` with homogeneous scalar Task inputs,
+including explicit typed empty input and ready `FromResult` values.
+When all inputs are proven ready it emits a completed dense vector
+directly, without allocating individual task handles or a coordinator.
+The awaited array is an immutable local view supporting checked indexing
+and Length; general mutable/escaping arrays remain unsupported.
+
+The native subset also lowers the bundled scalar and void `WhenAny`.
+Awaiting it produces the original terminal task handle, not its payload;
+awaiting that selected task later preserves its fault or cancellation.
+Task status inspection and repeated awaits do not cancel losing tasks.
+Arbitrary generic object payloads, heterogeneous task arrays and general
+nested generics are not implied by this slice.

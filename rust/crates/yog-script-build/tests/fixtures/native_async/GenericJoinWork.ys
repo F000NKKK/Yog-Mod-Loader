@@ -1,0 +1,77 @@
+using System.Threading.Tasks;
+
+public sealed class GenericJoinWork {
+    public static async Task<i32> Ready() {
+        let joined = Task.WhenAll(Task.FromResult<i32>(3), Task.FromResult(7));
+        let values = await joined;
+        let repeated = await joined;
+        return values[0] * 100 + repeated[1] * 10 + values.Length;
+    }
+
+    public static async Task<i32> Empty() {
+        let values = await Task.WhenAll<i32>();
+        return values.Length;
+    }
+
+    public static async Task<i32> AcrossGates(Task<i32> first, Task<i32> other) {
+        let joined = Task.WhenAll(first, other, first);
+        let values = await joined;
+        let repeated = await joined;
+        return values[0] * 100 + values[1] * 10 + repeated[2];
+    }
+
+    public static async Task<f32> Float(f32 value) {
+        let gate = new TaskCompletionSource<f32>();
+        let joined = Task.WhenAll(gate.Task, Task.FromResult(0.0f32));
+        gate.SetResult(value);
+        let values = await joined;
+        return values[0];
+    }
+
+    public static async Task<bool> FailFast() {
+        let first = new TaskCompletionSource<i64>();
+        let other = new TaskCompletionSource<i64>();
+        let joined = Task.WhenAll(first.Task, other.Task);
+        first.SetException(new Error("broken"));
+        return joined.IsFaulted && !other.Task.IsCompleted;
+    }
+
+    public static async Task<bool> Cancel() {
+        let first = new TaskCompletionSource<i32>();
+        let other = new TaskCompletionSource<i32>();
+        let joined = Task.WhenAll(first.Task, other.Task);
+        other.SetCanceled();
+        await joined;
+        return false;
+    }
+
+    public static async Task<i32> Any(Task<i32> first, Task<i32> other) {
+        let joined = Task.WhenAny(first, other);
+        let selected = await joined;
+        return await selected;
+    }
+
+    public static async Task<bool> AnyStatus(Task<i32> first, Task<i32> other) {
+        let selected = await Task.WhenAny(first, other);
+        return selected.IsFaulted || selected.IsCanceled;
+    }
+
+    public static async Task<bool> AnyVoid() {
+        let first = new TaskCompletionSource();
+        let other = new TaskCompletionSource();
+        let joined = Task.WhenAny(first.Task, other.Task);
+        other.SetCanceled();
+        let winner = await joined;
+        return joined.IsCompletedSuccessfully && winner.IsCanceled && !first.Task.IsCompleted;
+    }
+
+    public static async Task<i32> AnyReady() {
+        let selected = await Task.WhenAny(Task.FromResult(9), Task.FromResult(12));
+        return await selected;
+    }
+
+    public static async Task<i32> OutOfRange(i32 index) {
+        let values = await Task.WhenAll(Task.FromResult(9));
+        return values[index];
+    }
+}

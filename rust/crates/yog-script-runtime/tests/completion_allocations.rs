@@ -149,3 +149,20 @@ fn ready_combinations_do_not_allocate_observation_state() {
     // The result vector and its shared handle, with no scheduler/observer.
     assert!(count <= 3, "ready combination allocated {count} times");
 }
+
+#[test]
+fn ready_scalar_combination_uses_only_the_contiguous_array_and_shared_result() {
+    use yog_script_runtime::Task;
+    let tasks = (0..128).map(Task::from_result).collect::<Vec<_>>();
+    assert_eq!(
+        allocations(|| {
+            let result = Task::when_all_values(black_box(&tasks))
+                .result()
+                .unwrap()
+                .unwrap();
+            assert_eq!(result.len(), 128);
+            assert_eq!(result.iter().sum::<i32>(), 8128);
+        }),
+        2
+    );
+}
