@@ -36,7 +36,6 @@ fn pending_tasks_select_runtime_automatically() {
     assert!(combined.contains("pub struct YsOtherPendingWork"));
 
     for method in [
-        "public static async Task<i32> Run(Task<i32> input) { await Task.Yield(); return await input; }",
         "public readonly async Task<i32> Run(Task<i32> input) => await input;",
         "public static async Task<i32> Run(Task<i32> input) { let mut n = await input; n += 1; return n; }",
     ] {
@@ -831,4 +830,57 @@ fn semaphore_lowering_refuses_shadowed_contract_and_unchecked_alias() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn cooperative_yield_is_compute_only_and_shares_saved_completion() {
+    let source = include_str!("fixtures/native_async/YieldWork.ys");
+    let code = lower_project(&[NativeSource {
+        name: "YieldWork.ys",
+        text: source,
+    }])
+    .unwrap()
+    .code;
+    assert!(code.contains("DriverPlan::Compute"), "{code}");
+    assert_eq!(
+        code.matches("::yog_script_runtime::Task::<()>::await_yield().await?")
+            .count(),
+        3,
+        "{code}"
+    );
+    assert_eq!(
+        code.matches("::yog_script_runtime::Task::<()>::start_yield()")
+            .count(),
+        1,
+        "{code}"
+    );
+    assert!(!code.contains("await_delay"), "{code}");
+    run_native(
+        "YieldWork.ys",
+        source,
+        include_str!("fixtures/native_async/yield_driver.rs.txt"),
+    );
+}
+
+#[test]
+fn cooperative_yield_same_authored_source_on_jvm() {
+    let Some(result) = support::run(
+        &[(
+            "YieldWork.ys",
+            include_str!("fixtures/native_async/YieldWork.ys"),
+        )],
+        r#"((java.util.function.Supplier<String>) () -> {
+            var direct = t.YieldWorkScript.YieldWork.Direct(10);
+            var saved = t.YieldWorkScript.YieldWork.Saved(10);
+            if(direct.Result()!=11||saved.Result()!=12||saved.Result()!=12)return "saved or direct";
+            var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+            var gated=t.YieldWorkScript.YieldWork.Gated(gate.Task());
+            if(gated.IsCompleted())return "gate completed early";
+            gate.SetResult(10);
+            return gated.Result()==13&&gated.Result()==13?"PASS":"gate value";
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
 }

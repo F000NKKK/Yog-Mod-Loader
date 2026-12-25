@@ -1,0 +1,22 @@
+using System.Threading.Tasks;
+
+public sealed class YieldWork {
+    public static async Task<i32> Direct(i32 value) {
+        await Task.Yield();
+        return value + 1;
+    }
+
+    public static async Task<i32> Saved(i32 value) {
+        let turn = Task.Yield();
+        await turn;
+        await turn;
+        return value + 2;
+    }
+
+    public static async Task<i32> Gated(Task<i32> gate) {
+        await Task.Yield();
+        let value = await gate;
+        await Task.Yield();
+        return value + 3;
+    }
+}

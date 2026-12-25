@@ -1,0 +1,19 @@
+fn main() {
+    let plan: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+    assert_eq!(plan.drivers, DriverPlan::Compute);
+    let scheduler = Scheduler::from_plan(plan).unwrap();
+    let direct = scheduler.with_context(|| YsYieldWork::ys_Direct(10));
+    let saved = scheduler.with_context(|| YsYieldWork::ys_Saved(10));
+    assert_eq!(*wait(direct.observe()).unwrap(), 11);
+    assert_eq!(*wait(saved.observe()).unwrap(), 12);
+    assert_eq!(*wait(saved.observe()).unwrap(), 12);
+    let gate = TaskCompletionSource::new();
+    let gated = scheduler.with_context(|| YsYieldWork::ys_Gated(gate.task()));
+    assert!(!gated.is_completed());
+    assert!(gate.try_set_result(10));
+    assert_eq!(*wait(gated.observe()).unwrap(), 13);
+    assert_eq!(*wait(gated.observe()).unwrap(), 13);
+    let outside = YsYieldWork::ys_Direct(10);
+    assert!(outside.is_faulted());
+    assert_eq!(outside.result().unwrap().unwrap_err(), TaskError::fault("yield requires an entered Yog scheduler"));
+}

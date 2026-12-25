@@ -108,7 +108,6 @@ fn ready_tasks_match_jvm_eager_and_repeated_observation() {
 #[test]
 fn ready_only_lowering_refuses_pending_and_faulting_work() {
     for body in [
-        "await Task.Yield(); return 1;",
         "return await Task.Run(() => 1);",
         "return await Task.FromResult(1 / n);",
         "return await Task.FromResult(checked(n + 1));",

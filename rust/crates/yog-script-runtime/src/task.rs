@@ -190,6 +190,27 @@ impl<T> Drop for TaskFuture<T> {
 }
 
 impl Task<()> {
+    /// Schedule an independently observable cooperative yield now.
+    /// This does not require the timer driver.
+    #[must_use]
+    pub fn start_yield() -> Self {
+        Self::start(Self::await_yield())
+    }
+
+    /// The compiler can fuse an immediately awaited yield into its enclosing
+    /// frame. The first poll suspends; no timer or child Task is allocated.
+    ///
+    /// # Errors
+    /// The caller is outside an entered Yog scheduler.
+    #[doc(hidden)]
+    pub async fn await_yield() -> Result<(), TaskError> {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return Err(TaskError::fault("yield requires an entered Yog scheduler"));
+        }
+        tokio::task::yield_now().await;
+        Ok(())
+    }
+
     /// Complete a private cancellation signal from its deadline authority.
     /// This is deliberately unavailable to ordinary task observers.
     pub(crate) fn cancel_signal(&self) {

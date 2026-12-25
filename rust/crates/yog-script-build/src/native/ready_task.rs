@@ -22,6 +22,7 @@ mod completion;
 mod delay;
 mod join;
 mod semaphore;
+mod yield_task;
 use join::Materialized;
 
 use super::{Result, emit};
@@ -289,6 +290,14 @@ impl ReadyBody<'_> {
                 let _ = writeln!(code, "let _ = {task}.observe().await?;");
                 return Ok(());
             }
+            if self.yield_operation(expr)? {
+                self.suspends.set(true);
+                let _ = writeln!(
+                    code,
+                    "::yog_script_runtime::Task::<()>::await_yield().await?;"
+                );
+                return Ok(());
+            }
             let plan = self.delay_plan(expr)?;
             self.timers = true;
             self.suspends.set(true);
@@ -477,6 +486,9 @@ impl ReadyBody<'_> {
         } else if let Some(rendered) = self.semaphore_task(value)? {
             self.materialized_tasks.insert(name.text.clone());
             rendered
+        } else if self.yield_operation(value)? {
+            self.materialized_tasks.insert(name.text.clone());
+            "::yog_script_runtime::Task::<()>::start_yield()".into()
         } else if let Some(rendered) = self.delay_task(value)? {
             self.materialized_tasks.insert(name.text.clone());
             rendered

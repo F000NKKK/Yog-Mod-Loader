@@ -526,3 +526,26 @@ fn owned_batch_has_empty_sequential_and_fault_routes() {
     }));
     assert_eq!(failure, Err(TaskError::fault("child failed")));
 }
+
+#[test]
+fn cooperative_yield_suspends_without_timer_driver_and_is_repeatable_when_saved() {
+    use yog_script_runtime::Task;
+    let scheduler = Scheduler::from_plan(SchedulerPlan::new(
+        NonZeroUsize::new(2).unwrap(),
+        DriverPlan::Compute,
+    ))
+    .unwrap();
+    // A fused immediate await suspends in the caller's frame.
+    scheduler.with_context(|| {
+        let waker = Waker::from(Arc::new(ThreadWake(thread::current())));
+        let mut future = pin!(Task::<()>::await_yield());
+        let mut context = Context::from_waker(&waker);
+        assert!(future.as_mut().poll(&mut context).is_pending());
+        assert_eq!(future.as_mut().poll(&mut context), Poll::Ready(Ok(())));
+    });
+    let saved = scheduler.with_context(Task::<()>::start_yield);
+    wait(saved.observe()).unwrap();
+    wait(saved.observe()).unwrap();
+    let outside = Task::<()>::start_yield();
+    assert!(matches!(outside.result(), Some(Err(TaskError::Fault(_)))));
+}
