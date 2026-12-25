@@ -61,6 +61,9 @@ fn refuses_effectful_fallible_or_escaping_pipelines() {
         "public readonly i32 Count(in i32[] a) => a.Select(x => x / 0).Count();",
         "public readonly i32 Count(in i32[] a) => a.Select(x => x + a[0]).Count();",
         "public readonly i32 Sum(in i32[] a, i32 divisor) => a.Sum(x => x / divisor);",
+        "public readonly f64 Average(in i32[] a, i32 divisor) => a.Average(x => x / divisor);",
+        "public readonly i32 Min(in i32[] a) => a.Min(x => a[x]);",
+        "public readonly i32 Max(in i32[] a) => a.Max(x => { return x; });",
         "public readonly bool All(in i32[] a) => a.All(x => a[x] > 0);",
         "public readonly i32 First(in i32[] a) => a.First(x => { return x > 0; });",
         "public readonly i32 Count(in i32[] a) => a.TakeLast(a[0]).Count();",
@@ -199,6 +202,56 @@ fn checked_tails_and_reversal_preserve_contiguous_order() {
         format!(
             "{code}\n{}",
             include_str!("fixtures/native_linq_pipeline/tails_rust_driver.txt")
+        ),
+    )
+    .unwrap();
+    let executable = directory.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for flags in [&[][..], &["-O"][..]] {
+        let result = Command::new(&rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&input)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let output = Command::new(&executable).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn checked_extrema_and_average_preserve_natural_order_and_compensation() {
+    let code = lower(
+        "PrimitiveExtrema.ys",
+        include_str!("fixtures/native_linq_pipeline/PrimitiveExtrema.ys"),
+    )
+    .unwrap_or_else(|e| panic!("{e:#?}"))
+    .code;
+    assert!(code.contains(".min().expect(") && code.contains(".max().expect("));
+    assert!(code.contains(".is_sign_negative()"));
+    assert!(code.contains("ys_error = (ys_next - ys_sum) - ys_delta;"));
+    assert!(code.contains("ys_total.is_nan() && ys_simple.is_infinite()"));
+    assert!(!code.contains(".collect::<Vec<_>>()"));
+    let directory = std::env::temp_dir().join(format!("yog-native-extrema-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let input = directory.join("main.rs");
+    std::fs::write(
+        &input,
+        format!(
+            "{code}\n{}",
+            include_str!("fixtures/native_linq_pipeline/extrema_rust_driver.txt")
         ),
     )
     .unwrap();

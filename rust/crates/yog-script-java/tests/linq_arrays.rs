@@ -187,3 +187,31 @@ public sealed class Query {
     assert!(!java.contains("Enumerable.Reverse("), "{java}");
     assert_eq!(java.matches("reverseStream(").count(), 1);
 }
+
+#[test]
+fn primitive_extrema_use_natural_order_and_average_uses_checked_exact_bound() {
+    let source = r#"
+using System.Linq;
+public sealed class Query {
+    public readonly i32 Min(in i32[] a) => a.Where(x => x > 0).Min();
+    public readonly i64 Max(in i64[] a) => a.Max();
+    public readonly f64 MinDouble(in f64[] a) => a.Min();
+    public readonly f64 MaxDouble(in f64[] a) => a.Reverse().Max();
+    public readonly f32 MinFloat(in f32[] a) => a.Min();
+    public readonly bool MaxBool(in bool[] a) => a.Max();
+    public readonly f64 Average(in i32[] a) => a.Average(x => x % 17);
+    public readonly f64 AverageLong(in i64[] a) => a.Average();
+    public readonly f64 AverageRisk(in i32[] a, i32 divisor) => a.Average(x => x / divisor);
+}
+"#;
+    let java = support::java(source).unwrap();
+    assert!(
+        java.contains(".min().orElseThrow(") && java.contains(".max().orElseThrow("),
+        "{java}"
+    );
+    assert!(java.contains("Double.compare($ysLinqLeft,$ysLinqRight) <= 0"));
+    assert!(java.contains("Double.compare($ysLinqLeft,$ysLinqRight) >= 0"));
+    assert!(java.contains("length <= 4194304") && java.contains(".asDoubleStream().average()"));
+    assert!(java.contains("Enumerable.Min(") && java.contains("Enumerable.Max("));
+    assert!(java.contains("Enumerable.Average("));
+}

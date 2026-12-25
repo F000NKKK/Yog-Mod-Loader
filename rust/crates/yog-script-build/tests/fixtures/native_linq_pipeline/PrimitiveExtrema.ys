@@ -1,0 +1,28 @@
+using System.Linq;
+
+public sealed class PrimitiveExtrema {
+    public readonly i32 MinInt(in i32[] values) => values.Min();
+    public readonly i32 MaxInt(in i32[] values) => values.Max();
+    public readonly i32 MinFiltered(in i32[] values, i32 floor) => values.Where(x => x > floor).Min();
+    public readonly i32 MaxSelected(in i32[] values) => values.Max(x => x % 17);
+    public readonly i64 MinWide(in i64[] values) => values.Min();
+    public readonly i64 MaxWidened(in i32[] values) => values.Max(x => 5000000000);
+    public readonly bool MinBool(in bool[] values) => values.Min();
+    public readonly bool MaxBool(in bool[] values) => values.Max();
+    public readonly f32 MinFloat(in f32[] values) => values.Min();
+    public readonly f32 MaxFloat(in f32[] values) => values.Max();
+    public readonly f64 MinDouble(in f64[] values) => values.Min();
+    public readonly f64 MaxDouble(in f64[] values) => values.Max();
+    public readonly f64 MaxReversed(in f64[] values) => values.Reverse().Max();
+    public readonly f64 MinWindow(in f64[] values, i32 count) => values.TakeLast(count).Min();
+    public readonly i32 MinList(in IReadOnlyList<i32> values) => values.Min();
+    public readonly f64 AverageInt(in i32[] values) => values.Average();
+    public readonly f64 AverageLong(in i64[] values) => values.Average();
+    public readonly f32 AverageFloat(in f32[] values) => values.Average();
+    public readonly f64 AverageDouble(in f64[] values) => values.Average();
+    public readonly f64 AverageSelected(in i32[] values) => values.Average(x => x % 17);
+    public readonly f64 AverageWidened(in i32[] values) => values.Average(x => 5000000000);
+    public readonly f64 AverageFiltered(in f64[] values) => values.Where(x => x == x).Average();
+    public readonly f64 AverageReverse(in f64[] values) => values.Reverse().Average();
+    public readonly f64 AverageList(in IReadOnlyList<i64> values) => values.Average();
+}

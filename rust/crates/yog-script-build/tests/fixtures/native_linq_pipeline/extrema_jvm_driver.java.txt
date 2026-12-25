@@ -1,0 +1,78 @@
+((java.util.function.Supplier<String>) () -> {
+    var q = new t.PrimitiveExtremaScript.PrimitiveExtrema();
+    var ints = new int[]{Integer.MAX_VALUE,Integer.MIN_VALUE,3};
+    if(q.MinInt(ints)!=Integer.MIN_VALUE || q.MaxInt(ints)!=Integer.MAX_VALUE)return "integer extremes";
+    if(q.MinFiltered(new int[]{-4,3,7,5},4)!=5 || q.MaxSelected(new int[]{-8,33,17})!=16)return "callbacks";
+    if(q.MinWide(new long[]{Long.MIN_VALUE,Long.MAX_VALUE})!=Long.MIN_VALUE || q.MaxWidened(new int[]{0,1})!=5000000000L)return "long extremes";
+    if(q.MinBool(new boolean[]{true,false}) || !q.MaxBool(new boolean[]{false,true}))return "bool order";
+    var list=new dev.yog.script.collections.generic.List<Integer>();
+    list.Add(4);list.Add(2);list.Add(3);
+    if(q.MinList(list)!=2)return "list";
+    var longs=new dev.yog.script.collections.generic.List<Long>();
+    longs.Add(Long.MIN_VALUE);longs.Add(Long.MAX_VALUE);
+    if(q.AverageList(longs)!=0.0)return "long list average";
+    if(q.AverageInt(new int[]{Integer.MAX_VALUE,Integer.MAX_VALUE})!=Integer.MAX_VALUE ||
+       q.AverageLong(new long[]{Long.MAX_VALUE,Long.MAX_VALUE})!=(double)Long.MAX_VALUE ||
+       q.AverageSelected(new int[]{33,-8,17})!=8.0/3.0 ||
+       q.AverageWidened(new int[]{1,2})!=5000000000.0)return "widened averages";
+    var same64 = (java.util.function.BiPredicate<Double,Double>)(left,b) ->
+        Double.isNaN(b) ? Double.isNaN(left) : Double.doubleToRawLongBits(left)==Double.doubleToRawLongBits(b);
+    var same32 = (java.util.function.BiPredicate<Float,Float>)(left,b) ->
+        Float.isNaN(b) ? Float.isNaN(left) : Float.floatToRawIntBits(left)==Float.floatToRawIntBits(b);
+    var f64 = new double[]{Double.NEGATIVE_INFINITY,-1.0,-0.0,0.0,1.0,Double.POSITIVE_INFINITY,
+        Double.longBitsToDouble(0xfff8000000000042L),Double.longBitsToDouble(0x7ff0000000000001L)};
+    var f32 = new float[]{Float.NEGATIVE_INFINITY,-1.0f,-0.0f,0.0f,1.0f,Float.POSITIVE_INFINITY,
+        Float.intBitsToFloat(0xffc00042),Float.intBitsToFloat(0x7f800001)};
+    var doubleView = (java.util.function.Function<double[],dev.yog.script.collections.generic.IEnumerable<Double>>) left ->
+        dev.yog.script.host.Array.AsList(left);
+    var floatView = (java.util.function.Function<float[],dev.yog.script.collections.generic.IEnumerable<Float>>) left ->
+        dev.yog.script.host.Array.AsList(left);
+    for(double left:f64)for(double b:f64){
+        var values=new double[]{left,b};
+        var view=doubleView.apply(values);
+        if(Double.doubleToRawLongBits(q.MinDouble(values))!=Double.doubleToRawLongBits(dev.yog.script.linq.Enumerable.Min(view)))return "double min";
+        if(Double.doubleToRawLongBits(q.MaxDouble(values))!=Double.doubleToRawLongBits(dev.yog.script.linq.Enumerable.Max(view)))return "double max";
+        if(Double.doubleToRawLongBits(q.MaxReversed(values))!=Double.doubleToRawLongBits(dev.yog.script.linq.Enumerable.Max(doubleView.apply(new double[]{b,left}))))return "reverse tie";
+        if(!same64.test(q.AverageDouble(values),dev.yog.script.linq.Enumerable.Average$3(view)))return "double average";
+    }
+    for(float left:f32)for(float b:f32){
+        var values=new float[]{left,b};
+        var view=floatView.apply(values);
+        if(Float.floatToRawIntBits(q.MinFloat(values))!=Float.floatToRawIntBits(dev.yog.script.linq.Enumerable.Min(view)))return "float min";
+        if(Float.floatToRawIntBits(q.MaxFloat(values))!=Float.floatToRawIntBits(dev.yog.script.linq.Enumerable.Max(view)))return "float max";
+        if(!same32.test(q.AverageFloat(values),dev.yog.script.linq.Enumerable.Average$2(view)))return "float average";
+    }
+    long random=0x243f6a8885a308d3L;
+    for(int n:new int[]{1,2,17,64,1024,65536}){
+        var doubles=new double[n];
+        var floats=new float[n];
+        for(int i=0;i<n;i++){random^=random<<13;random^=random>>>7;random^=random<<17;doubles[i]=Double.longBitsToDouble(random);}
+        for(int i=0;i<n;i++){random^=random<<13;random^=random>>>7;random^=random<<17;floats[i]=Float.intBitsToFloat((int)random);}
+        var view=doubleView.apply(doubles);
+        if(Double.doubleToRawLongBits(q.MinDouble(doubles))!=Double.doubleToRawLongBits(dev.yog.script.linq.Enumerable.Min(view)))return "random min";
+        if(Double.doubleToRawLongBits(q.MaxDouble(doubles))!=Double.doubleToRawLongBits(dev.yog.script.linq.Enumerable.Max(view)))return "random max";
+        int count=Math.min(n,31);
+        if(Double.doubleToRawLongBits(q.MinWindow(doubles,count))!=Double.doubleToRawLongBits(dev.yog.script.linq.Enumerable.Min(doubleView.apply(java.util.Arrays.copyOfRange(doubles,n-count,n)))))return "window min";
+        if(!same64.test(q.AverageDouble(doubles),dev.yog.script.linq.Enumerable.Average$3(view)))return "random average";
+        if(!same64.test(q.AverageReverse(doubles),dev.yog.script.linq.Enumerable.Average$3(dev.yog.script.linq.Enumerable.Reverse(view))))return "reverse average";
+        if(!same64.test(q.AverageFiltered(doubles),dev.yog.script.linq.Enumerable.Average$3(dev.yog.script.linq.Enumerable.Where(view,x->!Double.isNaN(x)))))return "filtered average";
+        if(!same32.test(q.AverageFloat(floats),dev.yog.script.linq.Enumerable.Average$2(floatView.apply(floats))))return "random float average";
+    }
+    var boundary=new int[(1<<22)+1];
+    java.util.Arrays.fill(boundary,Integer.MIN_VALUE);
+    boundary[boundary.length-1]=Integer.MAX_VALUE;
+    if(q.AverageInt(java.util.Arrays.copyOf(boundary,boundary.length-1))!=Integer.MIN_VALUE)return "exact bound";
+    if(!same64.test(q.AverageInt(boundary),dev.yog.script.linq.Enumerable.Average(dev.yog.script.host.Array.AsList(boundary))))return "compensated wide fallback";
+    java.util.Arrays.fill(boundary,Integer.MAX_VALUE);
+    if(!same64.test(q.AverageInt(boundary),dev.yog.script.linq.Enumerable.Average(dev.yog.script.host.Array.AsList(boundary))))return "positive wide fallback";
+    var cancellation = new double[]{1e16,1.0,1.0,-1e16,1.0};
+    if(!same64.test(q.AverageDouble(cancellation),dev.yog.script.linq.Enumerable.Average$3(doubleView.apply(cancellation))))return "compensation";
+    for(var empty: new Runnable[]{
+        () -> q.MinInt(new int[]{}), () -> q.MaxDouble(new double[]{}),
+        () -> q.AverageInt(new int[]{}), () -> q.AverageFiltered(new double[]{Double.NaN})
+    }){
+        try{empty.run();return "empty did not fail";}
+        catch(IllegalStateException expected){if(!"the sequence has no items".equals(expected.getMessage()))return "wrong empty failure";}
+    }
+    return "PASS";
+}).get()

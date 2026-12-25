@@ -127,6 +127,11 @@ impl Types {
     }
 }
 
+/// Up to this many i32 values, every signed partial sum is at most 2^53
+/// in magnitude. Widening each item to binary64 and compensated addition
+/// is therefore identical to exact i64 accumulation followed by division.
+pub const EXACT_I32_AVERAGE_INPUT_LIMIT: usize = 1 << (53 - 31);
+
 /// Immediate consumption of a checked lazy primitive sequence. A plan never
 /// represents an escaping enumerable or a dynamic callback.
 pub struct PrimitivePipeline<'a> {
@@ -205,6 +210,9 @@ pub enum PipelineTerminal<'a> {
     All(PrimitiveCallback<'a>),
     First,
     Sum(Type),
+    Min(Type),
+    Max(Type),
+    Average { element: Type, result: Type },
     ToArray,
 }
 
@@ -219,13 +227,14 @@ impl Types {
         let (root, item) = self.pipeline_source(source, &mut stages)?;
         let used = self.method(call)?;
         let result = self.of(call)?;
-        // Sum without a selector is the only non-generic terminal here.
-        let expected = if name == "Sum" && args.is_empty() {
-            &[][..]
-        } else {
-            std::slice::from_ref(&item)
+        // Numeric Sum/Average overloads without a selector are
+        // non-generic; Min/Max selectors additionally infer the result.
+        let exact_arguments = match (name, args) {
+            ("Sum" | "Average", []) => used.type_args.is_empty(),
+            ("Min" | "Max", [_]) => used.type_args.as_slice() == [item.clone(), result.clone()],
+            _ => used.type_args.as_slice() == std::slice::from_ref(&item),
         };
-        if used.type_args.as_slice() != expected {
+        if !exact_arguments {
             return None;
         }
         let (terminal, final_stage) = self.pipeline_terminal(name, args, &item, result)?;
@@ -233,7 +242,12 @@ impl Types {
         if stages.is_empty()
             && !matches!(
                 terminal,
-                PipelineTerminal::All(_) | PipelineTerminal::First | PipelineTerminal::Sum(_)
+                PipelineTerminal::All(_)
+                    | PipelineTerminal::First
+                    | PipelineTerminal::Sum(_)
+                    | PipelineTerminal::Min(_)
+                    | PipelineTerminal::Max(_)
+                    | PipelineTerminal::Average { .. }
             )
         {
             return None;
@@ -266,6 +280,58 @@ impl Types {
                 _ => return None,
             };
             return Some((PipelineTerminal::Sum(result.clone()), selector));
+        }
+        if matches!(name, "Min" | "Max") {
+            if !pipeline_scalar(result) {
+                return None;
+            }
+            let selector = match args {
+                [] if item == result => None,
+                [selector] => Some(PrimitiveStage::Map(
+                    self.primitive_callback(selector, item, result)?,
+                )),
+                _ => return None,
+            };
+            let terminal = if name == "Min" {
+                PipelineTerminal::Min(result.clone())
+            } else {
+                PipelineTerminal::Max(result.clone())
+            };
+            return Some((terminal, selector));
+        }
+        if name == "Average" {
+            let element = match args {
+                [] => item.clone(),
+                [selector] => {
+                    let Type::Fn(_, output) = self.of(&selector.value)? else {
+                        return None;
+                    };
+                    output.as_ref().clone()
+                }
+                _ => return None,
+            };
+            let expected = match element {
+                Type::I32 | Type::I64 | Type::F64 => Type::F64,
+                Type::F32 => Type::F32,
+                _ => return None,
+            };
+            if result != &expected {
+                return None;
+            }
+            let selector = match args {
+                [] => None,
+                [selector] => Some(PrimitiveStage::Map(
+                    self.primitive_callback(selector, item, &element)?,
+                )),
+                _ => return None,
+            };
+            return Some((
+                PipelineTerminal::Average {
+                    element,
+                    result: expected,
+                },
+                selector,
+            ));
         }
         let terminal = match (name, result) {
             ("Count", Type::I32) => PipelineTerminal::Count,

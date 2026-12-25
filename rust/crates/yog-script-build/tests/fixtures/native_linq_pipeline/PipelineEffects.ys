@@ -40,6 +40,27 @@ public sealed class PipelineEffects {
         return sum + visits;
     }
 
+    public readonly i32 MinVisits(in i32[] values) {
+        let mut visits = 0;
+        let minimum = values.Min(x => {
+            visits += 1;
+            return x;
+        });
+        return minimum + visits;
+    }
+
+    public readonly f64 AverageVisits(in i32[] values) {
+        let mut visits = 0;
+        let mean = values.Average(x => {
+            visits += 1;
+            return x;
+        });
+        return mean + (f64)visits;
+    }
+
+    public readonly f64 AverageDivided(in i32[] values, i32 divisor) =>
+        values.Average(x => x / divisor);
+
     public readonly i32 TakeVisits(in i32[] values) {
         let mut visits = 0;
         let count = values.TakeWhile(x => {

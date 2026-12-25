@@ -1,0 +1,74 @@
+use std::{hint::black_box, time::Instant};
+
+#[inline(never)]
+fn compensated(values: &[i32]) -> f64 {
+    let (mut sum, mut error, mut simple, mut count) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    for &value in values {
+        let value = f64::from(value);
+        let adjusted = value - error;
+        let next = sum + adjusted;
+        error = (next - sum) - adjusted;
+        sum = next;
+        simple += value;
+        count += 1.0;
+    }
+    assert!(count != 0.0);
+    let corrected = sum - error;
+    (if corrected.is_nan() && simple.is_infinite() {
+        simple
+    } else {
+        corrected
+    }) / count
+}
+
+#[inline(never)]
+fn exact(values: &[i32]) -> f64 {
+    values.iter().map(|&x| i64::from(x)).sum::<i64>() as f64 / values.len() as f64
+}
+
+#[inline(never)]
+fn measure(action: impl Fn(&[i32]) -> f64, values: &[i32], expected: f64) -> f64 {
+    let repeats = 1_048_576 / values.len();
+    let start = Instant::now();
+    for _ in 0..repeats {
+        assert_eq!(
+            black_box(action(black_box(values))).to_bits(),
+            expected.to_bits()
+        );
+    }
+    start.elapsed().as_nanos() as f64 / (repeats * values.len()) as f64
+}
+
+fn main() {
+    let q = YsPrimitiveExtrema::new();
+    for n in [1024, 65_536] {
+        let mut bits = 0x12345678u32;
+        let values: Vec<_> = (0..n)
+            .map(|_| {
+                bits = bits.wrapping_mul(1664525).wrapping_add(1013904223);
+                bits as i32
+            })
+            .collect();
+        let wanted = exact(&values);
+        let mut old = Vec::new();
+        let mut new = Vec::new();
+        let mut manual = Vec::new();
+        for round in 0..9 {
+            if round % 2 == 0 {
+                old.push(measure(compensated, &values, wanted));
+                new.push(measure(|v| q.ys_AverageInt(v), &values, wanted));
+            } else {
+                new.push(measure(|v| q.ys_AverageInt(v), &values, wanted));
+                old.push(measure(compensated, &values, wanted));
+            }
+            manual.push(measure(exact, &values, wanted));
+        }
+        old.sort_by(f64::total_cmp);
+        new.sort_by(f64::total_cmp);
+        manual.sort_by(f64::total_cmp);
+        println!(
+            "{n},compensated,{:.4},generated,{:.4},manual,{:.4}",
+            old[4], new[4], manual[4]
+        );
+    }
+}

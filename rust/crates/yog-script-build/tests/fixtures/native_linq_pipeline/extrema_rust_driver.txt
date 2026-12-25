@@ -1,0 +1,98 @@
+fn canonical_f64(x: f64) -> f64 {
+    if x.is_nan() { f64::NAN } else { x }
+}
+fn canonical_f32(x: f32) -> f32 {
+    if x.is_nan() { f32::NAN } else { x }
+}
+fn extreme64(values: &[f64], max: bool) -> f64 {
+    values.iter().copied().reduce(|a,b| {
+        let order = canonical_f64(a).total_cmp(&canonical_f64(b));
+        if (max && order.is_lt()) || (!max && order.is_gt()) { b } else { a }
+    }).unwrap()
+}
+fn extreme32(values: &[f32], max: bool) -> f32 {
+    values.iter().copied().reduce(|a,b| {
+        let order = canonical_f32(a).total_cmp(&canonical_f32(b));
+        if (max && order.is_lt()) || (!max && order.is_gt()) { b } else { a }
+    }).unwrap()
+}
+fn average(values: impl IntoIterator<Item=f64>) -> f64 {
+    let (mut sum,mut error,mut simple,mut count) = (0.0f64,0.0f64,0.0f64,0.0f64);
+    for value in values {
+        let adjusted = value-error;
+        let next = sum+adjusted;
+        error=(next-sum)-adjusted;
+        sum=next;
+        simple+=value;
+        count+=1.0;
+    }
+    let corrected=sum-error;
+    (if corrected.is_nan() && simple.is_infinite() {simple} else {corrected})/count
+}
+fn same(actual: f64, expected: f64) {
+    if expected.is_nan() { assert!(actual.is_nan()); }
+    else { assert_eq!(actual.to_bits(),expected.to_bits()); }
+}
+fn main() {
+    let query=YsPrimitiveExtrema::new();
+    assert_eq!(query.ys_MinInt(&[i32::MAX,i32::MIN,3]),i32::MIN);
+    assert_eq!(query.ys_MaxInt(&[i32::MAX,i32::MIN,3]),i32::MAX);
+    assert_eq!(query.ys_MinFiltered(&[-4,3,7,5],4),5);
+    assert_eq!(query.ys_MaxSelected(&[-8,33,17]),16);
+    assert_eq!(query.ys_MinWide(&[i64::MIN,i64::MAX]),i64::MIN);
+    assert_eq!(query.ys_MaxWidened(&[0,1]),5_000_000_000);
+    assert_eq!(query.ys_MinList(&[4,2,3]),2);
+    assert!(!query.ys_MinBool(&[true,false]));
+    assert!(query.ys_MaxBool(&[false,true]));
+    same(query.ys_AverageInt(&[i32::MAX,i32::MAX]),i32::MAX as f64);
+    same(query.ys_AverageLong(&[i64::MAX,i64::MAX]),i64::MAX as f64);
+    same(query.ys_AverageSelected(&[33,-8,17]),8.0/3.0);
+    same(query.ys_AverageWidened(&[1,2]),5_000_000_000_f64);
+    same(query.ys_AverageList(&[i64::MIN,i64::MAX]),0.0);
+    let edges64=[f64::NEG_INFINITY,-1.0,-0.0,0.0,1.0,f64::INFINITY,
+        f64::from_bits(0xfff8_0000_0000_0042), f64::from_bits(0x7ff0_0000_0000_0001)];
+    let edges32=[f32::NEG_INFINITY,-1.0,-0.0,0.0,1.0,f32::INFINITY,
+        f32::from_bits(0xffc0_0042),f32::from_bits(0x7f80_0001)];
+    for a in edges64 { for b in edges64 {
+        let values=[a,b];
+        assert_eq!(query.ys_MinDouble(&values).to_bits(),extreme64(&values,false).to_bits());
+        assert_eq!(query.ys_MaxDouble(&values).to_bits(),extreme64(&values,true).to_bits());
+        assert_eq!(query.ys_MaxReversed(&values).to_bits(),extreme64(&[b,a],true).to_bits());
+        same(query.ys_AverageDouble(&values),average(values));
+    }}
+    for a in edges32 { for b in edges32 {
+        let values=[a,b];
+        assert_eq!(query.ys_MinFloat(&values).to_bits(),extreme32(&values,false).to_bits());
+        assert_eq!(query.ys_MaxFloat(&values).to_bits(),extreme32(&values,true).to_bits());
+        same(query.ys_AverageFloat(&values) as f64,average(values.map(f64::from)) as f32 as f64);
+    }}
+    let mut random=0x243f6a8885a308d3u64;
+    let mut next=|| {random^=random<<13;random^=random>>7;random^=random<<17;random};
+    for n in [1,2,17,64,1024,65_536] {
+        let data64: Vec<_>=(0..n).map(|_| f64::from_bits(next())).collect();
+        let data32: Vec<_>=(0..n).map(|_| f32::from_bits(next() as u32)).collect();
+        assert_eq!(query.ys_MinDouble(&data64).to_bits(),extreme64(&data64,false).to_bits());
+        assert_eq!(query.ys_MaxDouble(&data64).to_bits(),extreme64(&data64,true).to_bits());
+        let count=n.min(31);
+        assert_eq!(query.ys_MinWindow(&data64,count).to_bits(),extreme64(&data64[data64.len()-count as usize..],false).to_bits());
+        assert_eq!(query.ys_MinFloat(&data32).to_bits(),extreme32(&data32,false).to_bits());
+        assert_eq!(query.ys_MaxFloat(&data32).to_bits(),extreme32(&data32,true).to_bits());
+        same(query.ys_AverageDouble(&data64),average(data64.iter().copied()));
+        same(query.ys_AverageReverse(&data64),average(data64.iter().rev().copied()));
+        same(query.ys_AverageFloat(&data32) as f64,average(data32.iter().map(|&x|x as f64)) as f32 as f64);
+        same(query.ys_AverageFiltered(&data64),average(data64.iter().copied().filter(|x|!x.is_nan())));
+    }
+    let mut boundary = vec![i32::MIN; (1 << 22) + 1];
+    let last = boundary.len() - 1;
+    boundary[last] = i32::MAX;
+    same(query.ys_AverageInt(&boundary[..last]), i32::MIN as f64);
+    same(query.ys_AverageInt(&boundary), average(boundary.iter().map(|&x| x as f64)));
+    boundary.fill(i32::MAX);
+    same(query.ys_AverageInt(&boundary), average(boundary.iter().map(|&x| x as f64)));
+    let cancellation=[1e16,1.0,1.0,-1e16,1.0];
+    same(query.ys_AverageDouble(&cancellation),average(cancellation));
+    assert!(std::panic::catch_unwind(||query.ys_MinInt(&[])).is_err());
+    assert!(std::panic::catch_unwind(||query.ys_MaxDouble(&[])).is_err());
+    assert!(std::panic::catch_unwind(||query.ys_AverageInt(&[])).is_err());
+    assert!(std::panic::catch_unwind(||query.ys_AverageFiltered(&[f64::NAN])).is_err());
+}

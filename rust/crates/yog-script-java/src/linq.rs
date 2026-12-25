@@ -1,8 +1,8 @@
 //! JVM rendering of the checked array query plan; no language decisions here.
 use super::Gen;
 use yog_script_analyze::{
-    PipelineTerminal, PrimitiveLinqOperation, PrimitivePipeline, PrimitiveStage, SequenceStorage,
-    Type, WindowKind,
+    EXACT_I32_AVERAGE_INPUT_LIMIT, PipelineTerminal, PrimitiveLinqOperation, PrimitivePipeline,
+    PrimitiveStage, SequenceStorage, Type, WindowKind,
     ast::{Arg, Expr},
 };
 
@@ -150,6 +150,11 @@ impl Gen<'_> {
                 Type::F64 => format!("{code}.reduce(0.0d, java.lang.Double::sum)"),
                 _ => return None,
             },
+            PipelineTerminal::Min(ty) => stream_extremum(&code, &ty, "min")?,
+            PipelineTerminal::Max(ty) => stream_extremum(&code, &ty, "max")?,
+            PipelineTerminal::Average { element, result } => {
+                stream_average(&code, &source, &element, &result)?
+            }
             PipelineTerminal::ToArray => format!("{code}.toArray()"),
         })
     }
@@ -273,4 +278,47 @@ fn primitive_stream(ty: &Type) -> Option<&'static str> {
         Type::F64 => Some("mapToDouble"),
         _ => None,
     }
+}
+
+/// DoubleStream.min/max use Math.min/max, which propagates any NaN.
+fn stream_extremum(code: &str, ty: &Type, name: &str) -> Option<String> {
+    let reduce = match (ty, name) {
+        (Type::I32 | Type::I64, _) => format!("{code}.{name}()"),
+        (Type::F64, "min") => {
+            format!(
+                "{code}.reduce(($ysLinqLeft,$ysLinqRight) -> java.lang.Double.compare($ysLinqLeft,$ysLinqRight) <= 0 ? $ysLinqLeft : $ysLinqRight)"
+            )
+        }
+        (Type::F64, "max") => {
+            format!(
+                "{code}.reduce(($ysLinqLeft,$ysLinqRight) -> java.lang.Double.compare($ysLinqLeft,$ysLinqRight) >= 0 ? $ysLinqLeft : $ysLinqRight)"
+            )
+        }
+        _ => return None,
+    };
+    Some(format!(
+        "{reduce}.orElseThrow(() -> new java.lang.IllegalStateException(\"the sequence has no items\"))"
+    ))
+}
+
+/// Widen to double before averaging, as the bundled generic library does.
+/// The bounded i32 fast path is exact, including every intermediate sum.
+fn stream_average(code: &str, source: &str, element: &Type, result: &Type) -> Option<String> {
+    if result != &Type::F64 {
+        return None;
+    }
+    let widened = match element {
+        Type::I32 | Type::I64 => format!("{code}.asDoubleStream()"),
+        Type::F64 => code.into(),
+        _ => return None,
+    };
+    let terminal = ".average().orElseThrow(() -> new java.lang.IllegalStateException(\"the sequence has no items\"))";
+    let compensated = format!("{widened}{terminal}");
+    Some(if element == &Type::I32 {
+        format!(
+            "(({source}).length <= {EXACT_I32_AVERAGE_INPUT_LIMIT} ? {code}{terminal} : {compensated})"
+        )
+    } else {
+        compensated
+    })
 }

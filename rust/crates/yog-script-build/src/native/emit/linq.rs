@@ -2,8 +2,8 @@
 //! storage and let rustc/LLVM lower slice equality to optimized comparison.
 use super::{Result, Scope, collection_scalar, expression, ident};
 use yog_script_analyze::{
-    PipelineTerminal, PrimitiveLinq, PrimitiveLinqOperation, PrimitivePipeline, PrimitiveStage,
-    Type, Types, WindowKind,
+    EXACT_I32_AVERAGE_INPUT_LIMIT, PipelineTerminal, PrimitiveLinq, PrimitiveLinqOperation,
+    PrimitivePipeline, PrimitiveStage, Type, Types, WindowKind,
     ast::{Expr, ExprKind},
 };
 
@@ -287,8 +287,80 @@ fn emit_terminal(
                 _ => return Err("unsupported native LINQ sum type".into()),
             }
         }
+        PipelineTerminal::Min(ty) => emit_extremum(&code, &ty, "min")?,
+        PipelineTerminal::Max(ty) => emit_extremum(&code, &ty, "max")?,
+        PipelineTerminal::Average { element, result } => {
+            emit_average(&code, source, &element, &result)?
+        }
         PipelineTerminal::ToArray => format!("{code}.collect::<Vec<_>>()"),
     })
+}
+
+/// Match the bundled natural order rather than IEEE min/max: NaNs are
+/// equal and high, negative zero sorts before positive zero, and the
+/// first item wins a tie (including the original NaN payload).
+fn emit_extremum(code: &str, ty: &Type, method: &str) -> Result<String> {
+    let scalar = collection_scalar::scalar(ty)?;
+    let selection = match (ty, method) {
+        (Type::I32 | Type::I64 | Type::Bool, _) => format!("{code}.{method}()"),
+        (Type::F32 | Type::F64, "min") => format!(
+            "{code}.reduce(|a: {scalar}, b: {scalar}| if b < a \
+             || (a == 0.0 && b == 0.0 && b.is_sign_negative() && !a.is_sign_negative()) \
+             || (a.is_nan() && !b.is_nan()) {{ b }} else {{ a }})"
+        ),
+        (Type::F32 | Type::F64, "max") => format!(
+            "{code}.reduce(|a: {scalar}, b: {scalar}| if b > a \
+             || (a == 0.0 && b == 0.0 && a.is_sign_negative() && !b.is_sign_negative()) \
+             || (!a.is_nan() && b.is_nan()) {{ b }} else {{ a }})"
+        ),
+        _ => return Err("unsupported native LINQ extremum type".into()),
+    };
+    Ok(format!("{selection}.expect(\"the sequence has no items\")"))
+}
+
+/// Average in the bundled JVM library widens every input to f64 and
+/// performs the sequential compensated sum with simple-sum recovery
+/// for infinities. No integer overflow or reassociation is introduced.
+fn emit_average(code: &str, source: &str, element: &Type, result: &Type) -> Result<String> {
+    let compensated = compensated_average(code, element, result)?;
+    if element != &Type::I32 {
+        return Ok(compensated);
+    }
+    // A checked pipeline yields at most one i32 per input. The exact
+    // branch can use vectorizable integer accumulation and a single
+    // floating division. Longer inputs retain the original compensation.
+    Ok(format!(
+        "if ({source}).len() <= {EXACT_I32_AVERAGE_INPUT_LIMIT} {{ \
+         let (ys_sum, ys_count) = {code}.fold((0i64, 0u64), |(sum, count), item| \
+         (sum + i64::from(item), count + 1)); \
+         assert!(ys_count != 0, \"the sequence has no items\"); \
+         (ys_sum as f64) / (ys_count as f64) \
+         }} else {compensated}"
+    ))
+}
+
+fn compensated_average(code: &str, element: &Type, result: &Type) -> Result<String> {
+    let input = if element == &Type::F64 {
+        ""
+    } else {
+        "let ys_item = ys_item as f64;"
+    };
+    let cast = match result {
+        Type::F32 => " as f32",
+        Type::F64 => "",
+        _ => return Err("unsupported native LINQ average result".into()),
+    };
+    Ok(format!(
+        "{{ let mut ys_sum = 0.0f64; let mut ys_error = 0.0f64; \
+         let mut ys_simple = 0.0f64; let mut ys_count = 0.0f64; \
+         for ys_item in {code} {{ {input} \
+         ys_count += 1.0; let ys_delta = ys_item - ys_error; \
+         let ys_next = ys_sum + ys_delta; ys_error = (ys_next - ys_sum) - ys_delta; \
+         ys_sum = ys_next; ys_simple += ys_item; }} \
+         assert!(ys_count != 0.0, \"the sequence has no items\"); \
+         let ys_total = ys_sum - ys_error; \
+         ((if ys_total.is_nan() && ys_simple.is_infinite() {{ ys_simple }} else {{ ys_total }}) / ys_count){cast} }}"
+    ))
 }
 
 /// A checked sum must preserve the first failing intermediate addition. Emit

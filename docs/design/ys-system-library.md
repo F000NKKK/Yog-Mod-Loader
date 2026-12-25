@@ -167,9 +167,9 @@ compile with `rustc --edition 2024 -O` and optionally
 
 The checked shared pipeline plan recognizes an immediately consumed chain
 of bundled `Where`, `Select`, `Take`, `Skip`, `TakeWhile`, `SkipWhile` and contiguous-prefix `TakeLast`, `SkipLast`, `Reverse` extensions, followed by `Count`,
-`LongCount`, `Any`, `All`, `First`, `Sum` or `ToArray` (including direct
-predicate overloads of `Count`, `Any`, `All`, `First` and selector overloads
-of numeric `Sum`). It proves a local contiguous storage source and
+`LongCount`, `Any`, `All`, `First`, `Sum`, `Min`, `Max`, `Average`
+or `ToArray` (including direct predicate overloads of `Count`, `Any`, `All`,
+`First` and exact selector overloads of the numeric reductions and extrema). It proves a local contiguous storage source and
 the exact primitive delegate arguments/result. Expression callbacks can
 read scalar locals, use wrapping integer arithmetic, primitive comparisons,
 conditionals and nonthrowing division/remainder; integer divisors must
@@ -344,6 +344,77 @@ Native cardinality disassembly uses sar/andn, cmp/cmov and sub, with no
 element loads or loop. These are isolated query measurements, not full
 mod or Minecraft speedups. Reproduce with `tails_bench.java.txt` and
 `tails_rust_bench.txt`.
+
+#### Natural-order extrema and exact/compensated average
+
+The checked pipeline also lowers Min/Max of i32/i64/f32/f64/bool and
+Average of the four numeric widths (including resolved pure selectors).
+Native Rust uses ordered iterator reductions with no intermediate sequence.
+Integral and Boolean extrema use their natural ordering. Floating extrema
+match the actual bundled JVM order, not IEEE Math.min/max: all NaNs
+compare equal and above positive infinity, negative zero precedes positive
+zero, and the first equal value retains its original bits. Ordered
+reduction thus also preserves the first NaN payload when reversing a
+sequence. JVM primitive int/long streams use min/max directly; double
+streams reduce using Double.compare with left-tie precedence. A
+DoubleStream.min/max substitution would be incorrect. The unsupported
+f32/bool JVM streams and interface-typed sources retain generic behavior.
+
+Average preserves the bundled sequential JVM contract, which widens each
+numeric value to binary64, does compensated addition in sequence order,
+and uses the simple sum when an infinite result invalidates compensation.
+Only the f32 overload converts the final mean back to binary32. Native
+empty reductions panic; JVM throws the same IllegalStateException with
+the existing message. Effectful/fallible callbacks are never specialized.
+
+A bounded i32 pipeline has a stronger exactness proof. With at most
+2^(53−31) = 4,194,304 inputs, every possible signed intermediate sum has
+magnitude at most 2^53 and is exactly representable in binary64. Each
+supported stage yields at most one element per input. The compiler can
+accumulate exact i64 integers, divide once in binary64, and obtain the
+same result as sequential compensation. This is a runtime guard, not a
+collection limit: longer sources use compensated accumulation. JVM
+selects IntStream.average only under the same proof (the ordinary generic
+library averages widened doubles); i64/f64 use DoubleStream.average.
+The native integer branch is vectorizable without unsafe casts or ISA
+requirements. No reassociation of floating-point input is permitted.
+
+`PrimitiveExtrema.ys` runs on generated Rust debug/release and actual
+JDK21, comparing primitive results against reference reductions and the
+existing generic JVM library. Cases cover signed extrema, both zero
+encodings, raw NaN payloads, infinity, compensated cancellation,
+reversed/suffix selection, borrowed list, selector effects, empty
+sequences, and both sides of the 4,194,304-item proof boundary.
+The 65,536-value test also covers arbitrary raw floating-point inputs.
+
+Local AMD EPYC 9V45, Rust 1.100, JDK21, pinned CPU 3/4. Native mean
+compares the same i32 query to a deliberately sequential compensated
+reference and a hand-written exact integer sum, not an earlier compiler
+(which rejected the terminal). Median of nine alternating samples,
+65,536 items, in ns/element:
+
+| Native flags | Compensated reference | Generated Average | Manual exact |
+|---|---:|---:|---:|
+| portable -O | 1.971–2.152 | 0.116–0.120 | 0.117–0.122 |
+| -O target-cpu=native | 2.105–2.133 | 0.0220–0.0222 | 0.0219–0.0221 |
+
+Disassembly of the **generated** public methods shows vpmovsxdq/vpaddq
+and a final vdivsd for AverageInt, vpminsd/vpmaxsd for MinInt/MaxInt.
+The compensated fallback retains scalar floating order. No ISA-specific
+source or forced SIMD is needed.
+
+Actual JVM generic runtime versus generated class, 65,536 i32 inputs,
+ABBA process order, 18 measured samples per variant and CPU:
+
+| Operation | Generic ns/element | Generated ns/element | Generic allocated B/element | Generated B/element |
+|---|---:|---:|---:|---:|
+| Average | 2.852–3.050 | 0.291–0.300 | 0.00586 | 0.00354 |
+| Min | 14.201–14.656 | 0.776–0.849 | 16.00354 | 0.00256 |
+
+The JVM already scalar-replaces most generic Average allocations in this
+warm benchmark. These are isolated exact query measurements, not VM
+tick or Minecraft speedups. Reproduce via `extrema_rust_bench.txt` and
+`extrema_bench.java.txt`.
 
 Native sealed classes can initialize private list storage at declaration and run a checked constructor body on the fresh instance. Multiple constructors use the checked overload index; the original first constructor remains `new`, and subsequent overloads have distinct `new_overload_N` entry points. Borrowed flat-array arguments are passed as slices, and ownership checks still reject incomplete fields, aliasing and constructor chains outside this subset.
 

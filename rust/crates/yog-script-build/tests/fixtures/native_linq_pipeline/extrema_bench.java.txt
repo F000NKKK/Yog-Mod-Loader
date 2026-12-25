@@ -1,0 +1,44 @@
+// Actual existing generic runtime vs generated primitive extrema and mean.
+import java.lang.management.ManagementFactory;
+import dev.yog.script.host.Array;
+import dev.yog.script.linq.Enumerable;
+
+public final class LinqExtremaBench {
+    private static volatile double sink;
+
+    public static void main(String[] args) {
+        int n=Integer.parseInt(args[0]);
+        boolean generic=args[1].equals("generic");
+        boolean minimum=args[2].equals("min");
+        int[] values=new int[n];
+        int random=0x12345678,least=Integer.MAX_VALUE;
+        long sum=0;
+        for(int i=0;i<n;i++){
+            random=random*1664525+1013904223;
+            values[i]=random;
+            sum+=random;
+            least=Math.min(least,random);
+        }
+        double wanted=minimum?least:(double)sum/n;
+        var q=new t.PrimitiveExtremaScript.PrimitiveExtrema();
+        var allocations=(com.sun.management.ThreadMXBean)ManagementFactory.getThreadMXBean();
+        allocations.setThreadAllocatedMemoryEnabled(true);
+        long id=Thread.currentThread().getId();
+        int repeats=524288/n;
+        for(int sample=-8;sample<9;sample++){
+            long before=allocations.getThreadAllocatedBytes(id),start=System.nanoTime();
+            double result=0;
+            for(int i=0;i<repeats;i++){
+                double item=minimum
+                    ? (generic?Enumerable.Min(Array.AsList(values)):q.MinInt(values))
+                    : (generic?Enumerable.Average(Array.AsList(values)):q.AverageInt(values));
+                if(Double.doubleToLongBits(item)!=Double.doubleToLongBits(wanted))throw new AssertionError(item);
+                result+=item;
+            }
+            long elapsed=System.nanoTime()-start,bytes=allocations.getThreadAllocatedBytes(id)-before;
+            sink=result;
+            if(sample>=0)System.out.printf(java.util.Locale.ROOT,"%.4f,%.5f%n",
+                (double)elapsed/repeats/n,(double)bytes/repeats/n);
+        }
+    }
+}
