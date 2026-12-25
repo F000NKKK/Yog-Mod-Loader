@@ -22,6 +22,8 @@ pub const THREADING_TASKS: [&str; 3] = [ROOT, "Threading", "Tasks"];
 
 /// The bundled channels and their shared endpoints.
 pub const THREADING_CHANNELS: [&str; 3] = [ROOT, "Threading", "Channels"];
+pub const CHANNEL: &str = "Channel";
+pub const BOUNDED_CHANNEL_FULL_MODE: &str = "BoundedChannelFullMode";
 pub const CHANNEL_READER: &str = "ChannelReader";
 pub const CHANNEL_WRITER: &str = "ChannelWriter";
 

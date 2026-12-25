@@ -1,41 +1,84 @@
-//! Fuse immediately awaited, checked channel intrinsics into their caller's
-//! frame. The shared runtime owns the queue and its wake registrations.
+//! Checked channel values and fused operations. The shared runtime owns
+//! the queue and wake registrations; lowering never creates a child Task.
 
+mod factory;
+
+use std::fmt::Write;
 use yog_script_analyze::{
-    Type,
-    ast::{self, Expr, ExprKind, TypeKind},
+    Type, Types,
+    ast::{self, Arg, Expr, ExprKind, Stmt, TypeKind},
 };
-use yog_script_ids::system::{CHANNEL_READER, CHANNEL_WRITER, TASK};
+use yog_script_ids::system::{CHANNEL, CHANNEL_READER, CHANNEL_WRITER, TASK};
 
 use super::{ReadyBody, Result, emit, is_scalar, numeric_type};
 
-pub(super) struct Endpoint {
+#[derive(Clone)]
+pub(super) struct Binding {
     owner: &'static str,
     scalar: String,
 }
 
-impl Endpoint {
+impl Binding {
     pub(super) fn from_source(ty: &ast::Type) -> Result<Option<Self>> {
         let TypeKind::Path { path, args } = &ty.kind else {
             return Ok(None);
         };
-        let owner = match path.as_slice() {
-            [name] if name.text == CHANNEL_READER => CHANNEL_READER,
-            [name] if name.text == CHANNEL_WRITER => CHANNEL_WRITER,
-            _ => return Ok(None),
+        let [name] = path.as_slice() else {
+            return Ok(None);
+        };
+        let Some(owner) = owner(&name.text) else {
+            return Ok(None);
         };
         let [item] = args.as_slice() else {
-            return Err("native channel endpoint requires one scalar item".into());
+            return Err("native channel requires one scalar item".into());
         };
         let scalar = emit::decl_type(item)?;
         if !is_scalar(&scalar) {
-            return Err("native channel endpoint requires one supported scalar item".into());
+            return Err("native channel requires a supported scalar item".into());
         }
         Ok(Some(Self { owner, scalar }))
     }
 
+    fn from_checked(ty: &Type) -> Result<Option<Self>> {
+        let Type::Own(name, items) = ty else {
+            return Ok(None);
+        };
+        let Some(owner) = owner(name) else {
+            return Ok(None);
+        };
+        let [item] = items.as_slice() else {
+            return Err("native channel requires one checked item".into());
+        };
+        Ok(Some(Self {
+            owner,
+            scalar: numeric_type(item)?.into(),
+        }))
+    }
+
     pub(super) fn rust_type(&self) -> String {
         format!("::yog_script_runtime::{}<{}>", self.owner, self.scalar)
+    }
+
+    pub(super) fn bundled(&self, types: &Types) -> bool {
+        if self.owner == CHANNEL {
+            types.library_channel_factory()
+        } else {
+            types.library_channels()
+        }
+    }
+
+    fn matches(&self, checked: &Type) -> bool {
+        matches!(checked, Type::Own(owner, items) if owner == self.owner
+            && matches!(items.as_slice(), [item] if numeric_type(item).ok() == Some(self.scalar.as_str())))
+    }
+}
+
+fn owner(name: &str) -> Option<&'static str> {
+    match name {
+        CHANNEL => Some(CHANNEL),
+        CHANNEL_READER => Some(CHANNEL_READER),
+        CHANNEL_WRITER => Some(CHANNEL_WRITER),
+        _ => None,
     }
 }
 
@@ -45,8 +88,74 @@ pub(super) enum AwaitKind {
     Expression,
 }
 
+struct EndpointCall<'a> {
+    receiver: String,
+    endpoint: Binding,
+    name: &'a str,
+    args: &'a [Arg],
+    item: &'a Type,
+    taken: &'a [Type],
+    result: &'a Type,
+}
+
 impl ReadyBody<'_> {
-    pub(super) fn channel_await(&self, value: &Expr, kind: AwaitKind) -> Result<Option<String>> {
+    /// A root local's endpoint access is proven by the bundled root type;
+    /// arbitrary accessors, aliases and object construction are not inferred.
+    fn channel_receiver(&self, expr: &Expr) -> Result<Option<(Binding, String)>> {
+        let (binding, rendered) = match &expr.kind {
+            ExprKind::Ident(name) => {
+                let Some(binding) = self.channel_bindings.get(name) else {
+                    return Ok(None);
+                };
+                if !self.types.is_local(expr) {
+                    return Err("native channel receiver requires a checked local".into());
+                }
+                (binding.clone(), emit::ident("v", name)?)
+            }
+            ExprKind::Member {
+                expr: root,
+                name,
+                safe: false,
+            } => {
+                let Some((root_binding, root)) = self.channel_receiver(root)? else {
+                    return Ok(None);
+                };
+                if root_binding.owner != CHANNEL {
+                    return Ok(None);
+                }
+                let (owner, getter) = match name.text.as_str() {
+                    "Reader" => (CHANNEL_READER, "reader"),
+                    "Writer" => (CHANNEL_WRITER, "writer"),
+                    _ => return Ok(None),
+                };
+                let binding = Binding {
+                    owner,
+                    scalar: root_binding.scalar,
+                };
+                (binding, format!("{root}.{getter}()"))
+            }
+            _ => return Ok(None),
+        };
+        if !self.runtime_linked
+            || !binding.bundled(self.types)
+            || !binding.matches(self.checked(expr)?)
+        {
+            return Err("native channel receiver must have the exact bundled type".into());
+        }
+        Ok(Some((binding, rendered)))
+    }
+
+    pub(super) fn channel_local(&mut self, value: &Expr) -> Result<Option<(Binding, String)>> {
+        if let Some(factory) = self.channel_factory(value)? {
+            return Ok(Some(factory));
+        }
+        if matches!(value.kind, ExprKind::Member { .. }) {
+            return self.channel_receiver(value);
+        }
+        Ok(None)
+    }
+
+    fn endpoint_call<'a>(&'a self, value: &'a Expr) -> Result<Option<EndpointCall<'a>>> {
         let ExprKind::Call { callee, args } = &value.kind else {
             return Ok(None);
         };
@@ -58,28 +167,23 @@ impl ReadyBody<'_> {
         else {
             return Ok(None);
         };
-        let ExprKind::Ident(receiver) = &expr.kind else {
+        let Some((endpoint, receiver)) = self.channel_receiver(expr)? else {
             return Ok(None);
         };
-        let Some(endpoint) = self.channel_inputs.get(receiver) else {
+        if endpoint.owner == CHANNEL {
             return Ok(None);
-        };
+        }
         let method = self
             .types
             .method(value)
-            .ok_or("native channel await requires a resolved method")?;
-        let Type::Own(owner, items) = self.checked(expr)? else {
-            return Err("native channel await requires a checked endpoint".into());
+            .ok_or("native channel call requires a resolved method")?;
+        let Type::Own(_, items) = self.checked(expr)? else {
+            return Err("native channel requires checked endpoint".into());
         };
         let [item] = items.as_slice() else {
-            return Err("native channel await requires one checked item type".into());
+            return Err("native channel requires checked item".into());
         };
-        if !self.runtime_linked
-            || !self.types.library_channels()
-            || !self.types.is_local(expr)
-            || owner != endpoint.owner
-            || numeric_type(item)? != endpoint.scalar
-            || method.owner.as_deref() != Some(endpoint.owner)
+        if method.owner.as_deref() != Some(endpoint.owner)
             || method.owner_arity != 1
             || method.name != name.text
             || method.extension
@@ -89,26 +193,57 @@ impl ReadyBody<'_> {
                 .iter()
                 .any(|arg| arg.pass.is_some() || arg.name.is_some())
         {
-            return Err("native channel await requires the bundled endpoint method".into());
+            return Err("native channel call requires the bundled endpoint method".into());
         }
-        let receiver = emit::ident("v", receiver)?;
-        let result_type = self.checked(value)?;
+        Ok(Some(EndpointCall {
+            receiver,
+            endpoint,
+            name: &name.text,
+            args,
+            item,
+            taken: &method.taken,
+            result: self.checked(value)?,
+        }))
+    }
+
+    pub(super) fn channel_await(&self, value: &Expr, kind: AwaitKind) -> Result<Option<String>> {
+        if kind == AwaitKind::Statement
+            && let ExprKind::Member {
+                expr,
+                name,
+                safe: false,
+            } = &value.kind
+            && name.text == "Completion"
+            && let Some((binding, receiver)) = self.channel_receiver(expr)?
+        {
+            if binding.owner != CHANNEL_READER || self.checked(value)? != &Type::own(TASK) {
+                return Err("native channel completion must be the bundled reader property".into());
+            }
+            self.uses_channel.set(true);
+            return Ok(Some(format!(
+                "let _ = {receiver}.completion().observe().await?"
+            )));
+        }
+        let Some(call) = self.endpoint_call(value)? else {
+            return Ok(None);
+        };
+        let receiver = &call.receiver;
         let task_type = |items| Type::Own(TASK.to_owned(), items);
-        let rendered = match (endpoint.owner, name.text.as_str(), kind, args.as_slice()) {
+        let rendered = match (call.endpoint.owner, call.name, kind, call.args) {
             (CHANNEL_READER, "ReadAsync", AwaitKind::Expression, [])
-                if method.taken.is_empty() && *result_type == task_type(vec![item.clone()]) =>
+                if call.taken.is_empty() && *call.result == task_type(vec![call.item.clone()]) =>
             {
                 format!("({receiver}.read().await?)")
             }
             (CHANNEL_READER, "WaitToReadAsync", AwaitKind::Expression, [])
-                if method.taken.is_empty() && *result_type == task_type(vec![Type::Bool]) =>
+                if call.taken.is_empty() && *call.result == task_type(vec![Type::Bool]) =>
             {
                 format!("({receiver}.wait_to_read().await)")
             }
             (CHANNEL_WRITER, "WriteAsync", AwaitKind::Statement, [arg])
-                if method.taken.as_slice() == std::slice::from_ref(item)
-                    && self.checked(&arg.value)? == item
-                    && *result_type == task_type(Vec::new()) =>
+                if call.taken == std::slice::from_ref(call.item)
+                    && self.checked(&arg.value)? == call.item
+                    && *call.result == task_type(Vec::new()) =>
             {
                 format!("{receiver}.write({}).await?", self.scalar(&arg.value)?)
             }
@@ -116,5 +251,50 @@ impl ReadyBody<'_> {
         };
         self.uses_channel.set(true);
         Ok(Some(rendered))
+    }
+
+    pub(super) fn channel_scalar(&self, value: &Expr) -> Result<Option<String>> {
+        let Some(call) = self.endpoint_call(value)? else {
+            return Ok(None);
+        };
+        match (call.endpoint.owner, call.name, call.args) {
+            (CHANNEL_WRITER, "TryWrite", [item])
+                if call.taken == std::slice::from_ref(call.item)
+                    && self.checked(&item.value)? == call.item
+                    && *call.result == Type::Bool =>
+            {
+                Ok(Some(format!(
+                    "{}.try_write({}).is_ok()",
+                    call.receiver,
+                    self.scalar(&item.value)?
+                )))
+            }
+            _ => Err("unsupported native synchronous channel value".into()),
+        }
+    }
+
+    pub(super) fn channel_statement(&self, statement: &Stmt, code: &mut String) -> Result<bool> {
+        let Stmt::Expr(value) = statement else {
+            return Ok(false);
+        };
+        let Some(call) = self.endpoint_call(value)? else {
+            return Ok(false);
+        };
+        match (call.endpoint.owner, call.name, call.args) {
+            (CHANNEL_WRITER, "Complete", [])
+                if call.taken.is_empty() && *call.result == Type::Void =>
+            {
+                let _ = writeln!(code, "let _ = {}.complete();", call.receiver);
+                Ok(true)
+            }
+            (CHANNEL_WRITER, "TryWrite", [_]) => {
+                let operation = self
+                    .channel_scalar(value)?
+                    .ok_or("native channel write needs a checked result")?;
+                let _ = writeln!(code, "let _ = {operation};");
+                Ok(true)
+            }
+            _ => Err("unsupported native synchronous channel statement".into()),
+        }
     }
 }

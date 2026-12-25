@@ -1,0 +1,61 @@
+use yog_script_runtime::{BoundedChannelFullMode, Channel};
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+fn main() {
+    assert_eq!(PLAN.drivers, DriverPlan::Compute);
+    // Entirely ready computations do not need an entered worker runtime.
+    for value in [i32::MIN, 0, 42, i32::MAX] {
+        let result = YsChannelFactoryWork::ys_RoundTrip(1,value);
+        assert!(result.is_completed_successfully());
+        assert_eq!(*wait(result.observe()).unwrap(),value);
+        assert_eq!(*wait(result.observe()).unwrap(),value);
+        assert!(*wait(YsChannelFactoryWork::ys_WaitMode(value).observe()).unwrap());
+        assert_eq!(*wait(YsChannelFactoryWork::ys_Unbounded(i64::from(value)).observe()).unwrap(),i64::from(value));
+    }
+    assert_eq!(*wait(YsChannelFactoryWork::ys_DropNewest().observe()).unwrap(),13);
+    assert_eq!(*wait(YsChannelFactoryWork::ys_DropOldest().observe()).unwrap(),23);
+    assert_eq!(*wait(YsChannelFactoryWork::ys_DropWrite().observe()).unwrap(),1);
+    for capacity in [0,-1,i32::MIN] {
+        for error in [
+            wait(YsChannelFactoryWork::ys_RoundTrip(capacity,12).observe()).unwrap_err(),
+            wait(YsChannelFactoryWork::ys_CheckCapacity(capacity).observe()).unwrap_err(),
+        ] {
+            assert!(matches!(error, TaskError::Fault(_)));
+            assert!(error.to_string().contains("at least one item"));
+        }
+    }
+    assert!(*wait(YsChannelFactoryWork::ys_CheckCapacity(i32::MAX).observe()).unwrap());
+    assert!(matches!(wait(YsChannelFactoryWork::ys_FailedReceive().observe()),Err(TaskError::Fault(_))));
+    let scheduler = Scheduler::from_plan(PLAN).unwrap();
+    let gate = TaskCompletionSource::new();
+    let outputs = scheduler.with_context(|| (0..256).map(|value| YsChannelFactoryWork::ys_AfterCapacity(gate.task(), value)).collect::<Vec<_>>());
+    assert!(outputs.iter().all(|task| !task.is_completed()));
+    gate.try_set_result(1);
+    for (value, result) in outputs.iter().enumerate() {
+        assert_eq!(*wait(result.observe()).unwrap(),value as i32);
+    }
+    let invalid = TaskCompletionSource::new();
+    let task = scheduler.with_context(||YsChannelFactoryWork::ys_AfterCapacity(invalid.task(),12));
+    invalid.try_set_result(0);
+    assert!(wait(task.observe()).unwrap_err().to_string().contains("at least one item"));
+    // The root may be shared with another task; endpoints refer to one queue.
+    let channel = Channel::bounded(NonZeroUsize::new(1).unwrap(),BoundedChannelFullMode::Wait);
+    channel.writer().try_write(-1).unwrap();
+    let suspended = scheduler.with_context(|| YsChannelFactoryWork::ys_RootInput(channel.clone(), 42));
+    assert!(!suspended.is_completed());
+    assert_eq!(channel.reader().try_read(),Some(-1));
+    assert_eq!(*wait(suspended.observe()).unwrap(),42);
+    assert_eq!(channel.reader().try_read(),None);
+    let drain = Channel::bounded(NonZeroUsize::new(1).unwrap(),BoundedChannelFullMode::Wait);
+    drain.writer().try_write(9).unwrap();
+    let completion = scheduler.with_context(||YsChannelFactoryWork::ys_AwaitCompletion(drain.reader()));
+    assert!(!completion.is_completed());
+    drain.writer().complete();
+    assert!(!completion.is_completed());
+    assert_eq!(drain.reader().try_read(),Some(9));
+    assert!(*wait(completion.observe()).unwrap());
+    assert!(*wait(YsChannelFactoryWork::ys_AwaitCompletion(drain.reader()).observe()).unwrap());
+    let cancel = TaskCompletionSource::<i32>::new();
+    let stopped = scheduler.with_context(|| YsChannelFactoryWork::ys_AfterCapacity(cancel.task(),0));
+    scheduler.shutdown(Duration::from_secs(1));
+    assert_eq!(wait(stopped.observe()).unwrap_err(),TaskError::Cancelled);
+}

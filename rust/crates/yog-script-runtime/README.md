@@ -65,7 +65,9 @@ remain subsequent layers.
 
 `Channel<T>::bounded(NonZeroUsize, BoundedChannelFullMode)` and
 `Channel<T>::unbounded()` provide shared reader and writer endpoints without a
-second executor. The buffer owns arbitrary native values and moves each item
+second executor. The root is clonable; checked language-level
+`create_bounded(i32, mode)` rejects nonpositive capacities before
+allocation while retaining the existing NonZeroUsize host API. The buffer owns arbitrary native values and moves each item
 out once. Wait, DropNewest, DropOldest and DropWrite modes use the same
 linearized admission lock; an unsuccessful immediate write returns its original
 item (`TryWriteError::Full/Closed`). The discard paths release the lock before
@@ -86,8 +88,16 @@ write drops its still-owned item; an accepted write is not rolled back.
 `complete` closes admission, rejects blocked sends and wakes all relevant
 waiters. Accepted items drain in FIFO order; `read_next` returns None only
 once drained, and reader completion settles once through the existing
-TaskCompletionSource. Endpoints are clonable but closing is explicit; dropping
-one endpoint does not close the others. If all endpoints disappear before
+TaskCompletionSource, created only when completion is first observed.
+A concurrent drain before publication is detected by the observer, while
+a later drain sees the published authority. No completion allocation is
+needed by a channel whose completion is never observed. Endpoints are
+clonable but closing is explicit; dropping one endpoint does not close the others. If all endpoints disappear before
 closure, an outstanding standalone completion is abandoned. The JVM channel
-uses the same close/admission policy; native source-level generic Channel
-lowering and nullable JVM payload semantics remain separate work.
+uses the same close/admission policy. The explicit runtime-linked compiler
+subset supports immutable scalar Channel roots, creation via the bundled
+CreateBounded/CreateUnbounded, Reader/Writer properties, TryWrite,
+Complete, immediate awaits of ReadAsync/WriteAsync/WaitToReadAsync and
+Completion. The dynamic full-mode argument, general arbitrary generic
+payload lowering, independently observable operation Tasks, select and
+nullable JVM payload semantics remain separate work.

@@ -403,3 +403,57 @@ fn channel_awaits_match_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const CHANNEL_FACTORY: &str = include_str!("fixtures/native_async/ChannelFactoryWork.ys");
+
+#[test]
+fn native_channel_factories_create_shared_endpoints_inside_the_frame() {
+    let source = NativeSource {
+        name: "ChannelFactoryWork.ys",
+        text: CHANNEL_FACTORY,
+    };
+    assert!(lower_project(&[source]).is_err());
+    let code = lower_project_with_runtime(&[source]).unwrap().code;
+    assert!(code.contains("DriverPlan::Compute"));
+    assert!(code.contains("Channel::<i32>::create_bounded("));
+    assert!(code.contains("Channel::<i64>::unbounded()"));
+    assert!(code.contains("v_channel.writer().write("));
+    assert!(code.contains("v_channel.reader().read().await?"));
+    assert!(code.contains("BoundedChannelFullMode::DropNewest"));
+    assert!(code.contains("BoundedChannelFullMode::DropOldest"));
+    assert!(code.contains("BoundedChannelFullMode::DropWrite"));
+    assert_eq!(code.matches("Task::start(async move").count(), 10);
+    for method in [
+        "public static async Task<i32> Run(BoundedChannelFullMode mode) { let c = Channel.CreateBounded<i32>(1, mode); return await c.Reader.ReadAsync(); }",
+        "public static async Task<i32> Run() { let c = Channel.CreateBounded<i32>(1); let alias = c; return await alias.Reader.ReadAsync(); }",
+        "public static async Task<i32> Run() { let c = Channel.CreateBounded<i32>(1); let pending = c.Reader.ReadAsync(); return await pending; }",
+    ] {
+        let source = format!(
+            "using System.Threading.Channels; using System.Threading.Tasks; public sealed class Unsupported {{ {method} }}"
+        );
+        assert!(
+            lower_project_with_runtime(&[NativeSource {
+                name: "Unsupported.ys",
+                text: &source
+            }])
+            .is_err(),
+            "{source}"
+        );
+    }
+    run_native(
+        "ChannelFactoryWork.ys",
+        CHANNEL_FACTORY,
+        include_str!("fixtures/native_async/channel-factory-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn authored_channel_factories_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("ChannelFactoryWork.ys", CHANNEL_FACTORY)],
+        include_str!("fixtures/native_async/channel-factory-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

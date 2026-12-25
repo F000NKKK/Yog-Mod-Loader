@@ -387,3 +387,42 @@ fn measure_channel_throughput() {
         );
     }
 }
+
+#[test]
+fn first_completion_observer_cannot_miss_concurrent_closure_or_drain() {
+    for index in 0..256 {
+        let channel = Channel::<i32>::create_bounded(1, Mode::Wait).unwrap();
+        let writer = channel.writer();
+        let reader = channel.reader();
+        if index % 2 == 0 {
+            writer.try_write(7).unwrap();
+        }
+        let barrier = Arc::new(std::sync::Barrier::new(3));
+        thread::scope(|scope| {
+            let one = Arc::clone(&barrier);
+            let observed = reader.clone();
+            let first = scope.spawn(move || {
+                one.wait();
+                let completion = observed.completion();
+                wait(completion.observe()).unwrap();
+                completion
+            });
+            let two = Arc::clone(&barrier);
+            let ending = reader.clone();
+            let close = scope.spawn(move || {
+                two.wait();
+                writer.complete();
+                if index % 2 == 0 {
+                    assert_eq!(ending.try_read(), Some(7));
+                }
+            });
+            barrier.wait();
+            let another = reader.completion();
+            wait(another.observe()).unwrap();
+            close.join().unwrap();
+            let first = first.join().unwrap();
+            assert!(first.is_completed_successfully());
+            assert!(reader.completion().is_completed_successfully());
+        });
+    }
+}

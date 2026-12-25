@@ -11,5 +11,19 @@
 `CancellationSource` 与 `CancellationToken` 提供共享的协作式取消信号；
 `spawn_with_cancellation` 同时等待取消和任务结果。取消只在暂停点生效。
 
-通用 pending 状态机代码生成尚未接入本库；已经证明立即完成的任务仍使用
-原生内联路径。后续将实现父子上下文、截止时间、通道和通用 select。
+显式连接 runtime 的实验性生成模式已经支持有限的标量 async、等待 Task、
+计时器和取消；已就绪的任务无需启动新调度器。链接令牌和截止时间复用现有线程池。
+通用 async 代码生成和 select 仍在开发中。
+
+## 内存通道
+
+`Channel<T>::bounded`/`unbounded` 提供 MPMC 队列，共享可克隆的根、
+Reader 和 Writer。`create_bounded(i32, mode)` 检查正容量，不预分配缓冲区。
+Wait、DropNewest、DropOldest 和 DropWrite 复用同一队列；等待不阻塞工作线程，
+不创建子任务或额外调度器。
+
+显式关闭停止接收新项目，拒绝待处理的写入，保留已经接收的项目供读取。
+Completion 仅在首次观察时分配共享状态，并在队列清空后完成。
+原生标量 YS 子集支持 CreateBounded/CreateUnbounded、Reader/Writer、
+TryWrite、Complete 以及直接等待 ReadAsync、WriteAsync、WaitToReadAsync 和 Completion。
+动态满载模式、独立可观察的操作 Task、select 和任意泛型编译仍待实现。

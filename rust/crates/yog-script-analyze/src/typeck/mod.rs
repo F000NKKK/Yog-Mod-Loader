@@ -311,6 +311,21 @@ fn check_with_editor<'d>(
                     .eq(yog_script_ids::system::THREADING_CHANNELS)
             })
     });
+    let library_channel_factory = library_channels
+        && [
+            (yog_script_ids::system::CHANNEL, 0),
+            (yog_script_ids::system::CHANNEL, 1),
+            (yog_script_ids::system::BOUNDED_CHANNEL_FULL_MODE, 0),
+        ]
+        .into_iter()
+        .all(|(name, arity)| {
+            own.get(name, arity).is_some_and(|ty| ty.library)
+                && own.namespaces.get(name).is_some_and(|ns| {
+                    ns.iter()
+                        .map(String::as_str)
+                        .eq(yog_script_ids::system::THREADING_CHANNELS)
+                })
+        });
     let library_math = own
         .get(yog_script_ids::system::MATH, 0)
         .is_some_and(|ty| ty.library)
@@ -345,6 +360,7 @@ fn check_with_editor<'d>(
             types.library_cancellation_token = library_cancellation_token;
             types.library_math = library_math;
             types.library_channels = library_channels;
+            types.library_channel_factory = library_channel_factory;
             types
         },
         written_types,

@@ -29,7 +29,29 @@ pub struct Channel<T> {
     state: Arc<ChannelState<T>>,
 }
 
+impl<T> Clone for Channel<T> {
+    fn clone(&self) -> Self {
+        Self {
+            state: Arc::clone(&self.state),
+        }
+    }
+}
+
 impl<T> Channel<T> {
+    /// Checked language-level capacity, preserving the existing host API.
+    /// # Errors
+    /// The capacity is zero, negative or not representable on the host.
+    pub fn create_bounded(
+        capacity: i32,
+        mode: BoundedChannelFullMode,
+    ) -> Result<Self, crate::TaskError> {
+        let capacity = usize::try_from(capacity)
+            .ok()
+            .and_then(NonZeroUsize::new)
+            .ok_or_else(|| crate::TaskError::fault("a bounded channel holds at least one item"))?;
+        Ok(Self::bounded(capacity, mode))
+    }
+
     #[must_use]
     pub fn bounded(capacity: NonZeroUsize, mode: BoundedChannelFullMode) -> Self {
         Self {

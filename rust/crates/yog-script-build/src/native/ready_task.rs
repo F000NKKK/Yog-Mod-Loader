@@ -76,9 +76,9 @@ pub(super) fn render(
         tasks: BTreeSet::new(),
         pending_inputs: BTreeSet::new(),
         cancellation_inputs: BTreeSet::new(),
-        channel_inputs: BTreeMap::new(),
+        channel_bindings: BTreeMap::new(),
         uses_channel: Cell::new(false),
-        checks_cancellation: false,
+        checks_failure: false,
         uses_ready: Cell::new(false),
         runtime_linked: allow_pending,
         timers: false,
@@ -105,7 +105,7 @@ pub(super) fn render(
         ready: (!pending && !allow_pending) || body.uses_ready.get(),
         timers: body.timers,
     };
-    if !pending && body.checks_cancellation {
+    if !pending && body.checks_failure {
         // The entire checked body is synchronous. Preserve eager failure
         // without allocating a pinned future or entering a worker runtime.
         Ok((
@@ -211,9 +211,9 @@ struct ReadyBody<'a> {
     tasks: BTreeSet<String>,
     pending_inputs: BTreeSet<String>,
     cancellation_inputs: BTreeSet<String>,
-    channel_inputs: BTreeMap<String, channel::Endpoint>,
+    channel_bindings: BTreeMap<String, channel::Binding>,
     uses_channel: Cell<bool>,
-    checks_cancellation: bool,
+    checks_failure: bool,
     uses_ready: Cell<bool>,
     runtime_linked: bool,
     timers: bool,
@@ -225,7 +225,7 @@ impl ReadyBody<'_> {
     }
 
     fn returns_outcome(&self) -> bool {
-        self.checks_cancellation || self.requires_frame()
+        self.checks_failure || self.requires_frame()
     }
 
     fn statement(&mut self, statement: &Stmt, code: &mut String) -> Result<()> {
@@ -258,7 +258,9 @@ impl ReadyBody<'_> {
             }
             return Ok(());
         }
-        if self.cancellation_statement(statement, code)? {
+        if self.channel_statement(statement, code)?
+            || self.cancellation_statement(statement, code)?
+        {
             return Ok(());
         }
         self.local(statement, code)
@@ -287,12 +289,12 @@ impl ReadyBody<'_> {
                         emit::ident("v", &p.name.text)?
                     ));
                 }
-                if let Some(endpoint) = channel::Endpoint::from_source(&p.ty)? {
-                    if !self.runtime_linked || !self.types.library_channels() {
+                if let Some(endpoint) = channel::Binding::from_source(&p.ty)? {
+                    if !self.runtime_linked || !endpoint.bundled(self.types) {
                         return Err("native channel endpoints require bundled channels and runtime-linked generation (--runtime)".into());
                     }
                     let rust_type = endpoint.rust_type();
-                    self.channel_inputs.insert(p.name.text.clone(), endpoint);
+                    self.channel_bindings.insert(p.name.text.clone(), endpoint);
                     return Ok(format!("{}: {rust_type}", emit::ident("v", &p.name.text)?));
                 }
                 if cancellation::is_token_type(&p.ty) {
@@ -365,11 +367,14 @@ impl ReadyBody<'_> {
             || self.tasks.contains(&name.text)
             || self.pending_inputs.contains(&name.text)
             || self.cancellation_inputs.contains(&name.text)
-            || self.channel_inputs.contains_key(&name.text)
+            || self.channel_bindings.contains_key(&name.text)
         {
             return Err("native ready task locals must not shadow one another".into());
         }
-        let rendered = if let Type::Own(task, _) = self.checked(value)? {
+        let rendered = if let Some((binding, rendered)) = self.channel_local(value)? {
+            self.channel_bindings.insert(name.text.clone(), binding);
+            rendered
+        } else if let Type::Own(task, _) = self.checked(value)? {
             if task != TASK {
                 return Err("native ready task only supports scalar and Task locals".into());
             }
@@ -401,6 +406,9 @@ impl ReadyBody<'_> {
 
     fn scalar(&self, value: &Expr) -> Result<String> {
         numeric_type(self.checked(value)?)?;
+        if let Some(operation) = self.channel_scalar(value)? {
+            return Ok(operation);
+        }
         if self.scope.instance_receiver && self.scope.instance_field(value, self.types).is_some() {
             return emit::expression(value, self.types, self.scope);
         }

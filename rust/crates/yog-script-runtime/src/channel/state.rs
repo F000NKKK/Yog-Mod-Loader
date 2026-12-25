@@ -1,7 +1,7 @@
 use std::{collections::VecDeque, num::NonZeroUsize};
 
 use tokio::sync::Notify;
-use yog_sync::Mutex;
+use yog_sync::{Mutex, OnceLock};
 
 use super::{BoundedChannelFullMode, TryWriteError};
 use crate::{Task, TaskCompletionSource};
@@ -24,7 +24,7 @@ pub(super) struct ChannelState<T> {
     mode: BoundedChannelFullMode,
     pub(super) readable: Notify,
     pub(super) writable: Notify,
-    completion: TaskCompletionSource<()>,
+    completion: OnceLock<TaskCompletionSource<()>>,
 }
 
 impl<T> ChannelState<T> {
@@ -38,7 +38,7 @@ impl<T> ChannelState<T> {
             mode,
             readable: Notify::new(),
             writable: Notify::new(),
-            completion: TaskCompletionSource::new(),
+            completion: OnceLock::new(),
         }
     }
 
@@ -94,7 +94,7 @@ impl<T> ChannelState<T> {
             self.writable.notify_waiters();
         }
         if drained {
-            self.completion.try_set_result(());
+            self.complete_if_observed();
         }
         Read::Item(value)
     }
@@ -127,12 +127,44 @@ impl<T> ChannelState<T> {
         self.writable.notify_waiters();
         self.readable.notify_waiters();
         if drained {
-            self.completion.try_set_result(());
+            self.complete_if_observed();
         }
         true
     }
 
+    fn complete_if_observed(&self) {
+        if let Some(completion) = self.completion.get() {
+            completion.try_set_result(());
+        }
+    }
+
     pub(super) fn completion(&self) -> Task<()> {
-        self.completion.task()
+        // Publish the authority before examining closure. If a drain raced
+        // before publication, this check settles it; a later drain sees the
+        // published authority. No task or callback runs under the queue lock.
+        let completion = self.completion.get_or_init(TaskCompletionSource::new);
+        let task = completion.task();
+        if !task.is_completed() && self.ready() == Some(false) {
+            completion.try_set_result(());
+        }
+        task
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completion_state_is_not_allocated_without_an_observer() {
+        let state = ChannelState::new(None, BoundedChannelFullMode::Wait);
+        assert!(state.completion.get().is_none());
+        assert_eq!(state.try_write(7), Ok(()));
+        assert!(state.complete());
+        assert!(matches!(state.read(), Read::Item(7)));
+        assert!(state.completion.get().is_none());
+        let task = state.completion();
+        assert!(task.is_completed_successfully());
+        assert!(state.completion.get().is_some());
     }
 }

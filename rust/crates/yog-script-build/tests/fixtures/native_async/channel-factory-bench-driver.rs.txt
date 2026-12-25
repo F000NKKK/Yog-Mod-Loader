@@ -1,0 +1,64 @@
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    hint::black_box,
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    time::Instant,
+};
+struct Counting;
+static COUNT: AtomicUsize = AtomicUsize::new(0);
+static TRACK: AtomicBool = AtomicBool::new(false);
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if TRACK.load(Ordering::Relaxed) {
+            COUNT.fetch_add(1, Ordering::Relaxed);
+        }
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        if TRACK.load(Ordering::Relaxed) {
+            COUNT.fetch_add(1, Ordering::Relaxed);
+        }
+        unsafe { System.alloc_zeroed(layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if TRACK.load(Ordering::Relaxed) {
+            COUNT.fetch_add(1, Ordering::Relaxed);
+        }
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+#[global_allocator]
+static ALLOC: Counting = Counting;
+fn run(n: i32) {
+    for i in 0..n {
+        let task = black_box(YsChannelFactoryWork::ys_RoundTrip(
+            black_box(1),
+            black_box(i),
+        ));
+        assert_eq!(*task.result().unwrap().unwrap(), i);
+    }
+}
+fn main() {
+    run(1024);
+    COUNT.store(0, Ordering::Relaxed);
+    TRACK.store(true, Ordering::Relaxed);
+    run(65536);
+    TRACK.store(false, Ordering::Relaxed);
+    let allocs = COUNT.load(Ordering::Relaxed);
+    let mut samples = Vec::new();
+    for _ in 0..9 {
+        let now = Instant::now();
+        run(65536);
+        samples.push(now.elapsed().as_secs_f64() * 1e9 / 65536.);
+    }
+    samples.sort_by(f64::total_cmp);
+    println!(
+        "{:.3} ns/round trip, {} allocation or reallocation calls ({:.3}/round trip)",
+        samples[4],
+        allocs,
+        allocs as f64 / 65536.
+    );
+}

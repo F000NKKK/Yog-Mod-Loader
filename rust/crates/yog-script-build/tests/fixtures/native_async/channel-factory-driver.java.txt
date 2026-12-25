@@ -1,0 +1,42 @@
+((java.util.function.Supplier<String>) () -> {
+    for(int value:new int[]{Integer.MIN_VALUE,0,42,Integer.MAX_VALUE}){
+        var task=t.ChannelFactoryWorkScript.ChannelFactoryWork.RoundTrip(1,value);
+        if(!task.IsCompletedSuccessfully()||task.Result()!=value||task.Result()!=value)return "eager round trip";
+        if(!t.ChannelFactoryWorkScript.ChannelFactoryWork.WaitMode(value).Result())return "wait mode";
+        if(t.ChannelFactoryWorkScript.ChannelFactoryWork.Unbounded(value).Result()!=(long)value)return "unbounded";
+    }
+    if(t.ChannelFactoryWorkScript.ChannelFactoryWork.DropNewest().Result()!=13
+        ||t.ChannelFactoryWorkScript.ChannelFactoryWork.DropOldest().Result()!=23
+        ||t.ChannelFactoryWorkScript.ChannelFactoryWork.DropWrite().Result()!=1)return "drop modes";
+    for(int capacity:new int[]{0,-1,Integer.MIN_VALUE}){
+        var invalid=t.ChannelFactoryWorkScript.ChannelFactoryWork.RoundTrip(capacity,12);
+        var checked=t.ChannelFactoryWorkScript.ChannelFactoryWork.CheckCapacity(capacity);
+        if(!invalid.IsFaulted()||!checked.IsFaulted()||!String.valueOf(invalid.failureOf()).contains("at least one item")||!String.valueOf(checked.failureOf()).contains("at least one item"))return "invalid capacity";
+    }
+    if(!t.ChannelFactoryWorkScript.ChannelFactoryWork.CheckCapacity(Integer.MAX_VALUE).Result())return "large without preallocation";
+    if(!t.ChannelFactoryWorkScript.ChannelFactoryWork.FailedReceive().IsFaulted())return "closed read";
+    var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var results=new java.util.ArrayList<dev.yog.script.threading.tasks.Task1<Integer>>();
+    for(int i=0;i<256;i++){
+        var result=t.ChannelFactoryWorkScript.ChannelFactoryWork.AfterCapacity(gate.Task(),i);
+        if(result.IsCompleted())return "pending too early";
+        results.add(result);
+    }
+    gate.SetResult(1);
+    for(int i=0;i<256;i++)if(results.get(i).Result()!=i)return "pending value";
+    var invalid=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var result=t.ChannelFactoryWorkScript.ChannelFactoryWork.AfterCapacity(invalid.Task(),12);
+    invalid.SetResult(0);
+    if(!result.IsFaulted())return "invalid after resume";
+    var channel=dev.yog.script.threading.channels.Channel.<Integer>CreateBounded(1);
+    channel.Writer().TryWrite(-1);
+    var suspended=t.ChannelFactoryWorkScript.ChannelFactoryWork.RootInput(channel,42);
+    if(suspended.IsCompleted()||channel.Reader().Read()!=-1||suspended.Result()!=42||channel.Reader().TryRead()!=null)return "shared root";
+    var drain=dev.yog.script.threading.channels.Channel.<Integer>CreateBounded(1);
+    drain.Writer().TryWrite(9);
+    var completed=t.ChannelFactoryWorkScript.ChannelFactoryWork.AwaitCompletion(drain.Reader());
+    if(completed.IsCompleted())return "completion early";
+    drain.Writer().Complete();
+    if(completed.IsCompleted()||drain.Reader().Read()!=9||!completed.Result()||!t.ChannelFactoryWorkScript.ChannelFactoryWork.AwaitCompletion(drain.Reader()).Result())return "completion drain";
+    return "PASS";
+}).get()

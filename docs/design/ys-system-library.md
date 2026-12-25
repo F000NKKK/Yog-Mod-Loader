@@ -503,10 +503,42 @@ is Compute unless other operations require timers. The checked endpoint type,
 resolved method and item type must identify the bundled declaration; user
 classes with the same names are not intrinsic calls.
 
-Native source channel creation, separately observable operation Task handles,
-general native generics and nullable payload parity, language-level select and
-strict waiter fairness remain outside this subset. The same source compiles
-on JVM; existing Java signatures and the generated provider ABI are unchanged.
+The runtime-linked async subset now also constructs immutable local
+`Channel<T>` values with `Channel.CreateUnbounded<T>()` or
+`Channel.CreateBounded<T>(capacity[, mode])`, where capacity is an exact i32
+expression and the optional mode is one of the checked bundled enum cases.
+The checked host factory refuses nonpositive capacities as the same
+terminal fault as the JVM; large positive capacity is not preallocated.
+An ordinary owned root parameter is also supported, with cloneable native
+root and endpoints sharing the same admission state. Read/write endpoints
+can be bound once to locals or accessed directly by the checked Reader and
+Writer properties; immediately awaited operations still use one frame.
+`TryWrite` and `Complete` use the same synchronous queue operations, and
+`await reader.Completion` observes the shared drain outcome.
+
+Completion authority is allocated only on first observation. Publication
+precedes the observer's closed-and-drained check: a drain before
+publication is detected by that check, while a later drain sees the
+authority. All outcome publication occurs outside the queue lock.
+If no observer requests completion, closing/draining the channel allocates
+no completion Task or result. 256 close/drain versus first-observer races
+exercise this contract on actual workers and threads.
+
+On AMD EPYC 9V45/Rust 1.100, real generated ChannelFactoryWork.RoundTrip
+(capacity one, immediate write, close, read) at 65536 operations per sample,
+median nine, two pinned ABBA runs: CPU3 260.873/254.509 ns before lazy
+completion →194.519/202.048 ns after; CPU4 257.125/273.304→209.064/198.751 ns.
+Allocation/reallocation calls fell from six to four per round trip.
+This compares the same generated source and queue runtime before/after
+lazy completion, not end-to-end scheduler throughput or JVM latency.
+The local fixture driver can be appended to the generated source and
+compiled in a Cargo project referencing the source yog-script-runtime.
+
+Separately observable operation Task handles, dynamic full-mode variables,
+arbitrary channel aliases and escaping values, general native generics
+and nullable payload parity, language-level select and strict waiter
+fairness remain outside this subset. The same source compiles on JVM;
+existing Java signatures and the generated provider ABI are unchanged.
 
 ### Reschedulable cancellation deadlines
 

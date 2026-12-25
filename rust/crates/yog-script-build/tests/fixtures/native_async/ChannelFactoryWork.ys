@@ -1,0 +1,94 @@
+using System.Threading.Channels;
+using System.Threading.Tasks;
+
+public sealed class ChannelFactoryWork {
+    public static async Task<i32> RoundTrip(i32 capacity, i32 value) {
+        let channel = Channel.CreateBounded<i32>(capacity);
+        let writer = channel.Writer;
+        let reader = channel.Reader;
+        await writer.WriteAsync(value);
+        writer.Complete();
+        return await reader.ReadAsync();
+    }
+
+    public static async Task<i64> Unbounded(i64 value) {
+        let channel = Channel.CreateUnbounded<i64>();
+        await channel.Writer.WriteAsync(value);
+        channel.Writer.Complete();
+        return await channel.Reader.ReadAsync();
+    }
+
+    public static async Task<bool> WaitMode(i32 value) {
+        let channel = Channel.CreateBounded<i32>(1, BoundedChannelFullMode.Wait);
+        let writer = channel.Writer;
+        let first = writer.TryWrite(value);
+        let second = writer.TryWrite(value + 1);
+        writer.Complete();
+        let closedWrite = writer.TryWrite(value);
+        let ready = await channel.Reader.WaitToReadAsync();
+        let result = await channel.Reader.ReadAsync();
+        let drained = await channel.Reader.WaitToReadAsync();
+        await channel.Reader.Completion;
+        return first && !second && !closedWrite && ready && result == value && !drained;
+    }
+
+    public static async Task<i32> DropNewest() {
+        let channel = Channel.CreateBounded<i32>(2, BoundedChannelFullMode.DropNewest);
+        channel.Writer.TryWrite(1);
+        channel.Writer.TryWrite(2);
+        await channel.Writer.WriteAsync(3);
+        channel.Writer.Complete();
+        let first = await channel.Reader.ReadAsync();
+        let second = await channel.Reader.ReadAsync();
+        return first * 10 + second;
+    }
+
+    public static async Task<i32> DropOldest() {
+        let channel = Channel.CreateBounded<i32>(2, BoundedChannelFullMode.DropOldest);
+        channel.Writer.TryWrite(1);
+        channel.Writer.TryWrite(2);
+        await channel.Writer.WriteAsync(3);
+        channel.Writer.Complete();
+        let first = await channel.Reader.ReadAsync();
+        let second = await channel.Reader.ReadAsync();
+        return first * 10 + second;
+    }
+
+    public static async Task<i32> DropWrite() {
+        let channel = Channel.CreateBounded<i32>(1, BoundedChannelFullMode.DropWrite);
+        channel.Writer.TryWrite(1);
+        await channel.Writer.WriteAsync(2);
+        channel.Writer.Complete();
+        return await channel.Reader.ReadAsync();
+    }
+
+    public static async Task<bool> CheckCapacity(i32 capacity) {
+        let channel = Channel.CreateBounded<bool>(capacity);
+        let result = channel.Writer.TryWrite(true);
+        channel.Writer.Complete();
+        return result;
+    }
+
+    public static async Task<i32> AfterCapacity(Task<i32> capacity, i32 value) {
+        let channel = Channel.CreateBounded<i32>(await capacity);
+        await channel.Writer.WriteAsync(value);
+        channel.Writer.Complete();
+        return await channel.Reader.ReadAsync();
+    }
+
+    public static async Task<i32> RootInput(Channel<i32> channel, i32 value) {
+        await channel.Writer.WriteAsync(value);
+        return await channel.Reader.ReadAsync();
+    }
+
+    public static async Task<bool> AwaitCompletion(ChannelReader<i32> reader) {
+        await reader.Completion;
+        return true;
+    }
+
+    public static async Task<i32> FailedReceive() {
+        let channel = Channel.CreateUnbounded<i32>();
+        channel.Writer.Complete();
+        return await channel.Reader.ReadAsync();
+    }
+}

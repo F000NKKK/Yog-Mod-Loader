@@ -64,7 +64,7 @@ impl ReadyBody<'_> {
         {
             return Err("native cancellation check requires the bundled CancellationToken.ThrowIfCancellationRequested()".into());
         }
-        self.checks_cancellation = true;
+        self.checks_failure = true;
         let _ = writeln!(
             code,
             "{}.throw_if_cancellation_requested()?;",
