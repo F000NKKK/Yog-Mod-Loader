@@ -1,0 +1,41 @@
+((java.util.function.Supplier<String>) () -> {
+    var values = new Object[]{Integer.MIN_VALUE,Integer.MAX_VALUE,Long.MIN_VALUE,Long.MAX_VALUE,
+        -0.0f,Float.NaN,Double.POSITIVE_INFINITY,false,new java.math.BigDecimal("123.4500"),
+        null,"😀日志",1,7};
+    String template="{Min32}{Max32}{Min64}{Max64}{Float}{NaN}{Infinity}{Flag}{Decimal}{Null}{Unicode}{Dup}{Dup}";
+    var entry=new dev.yog.script.logging.StructuredLogEntry(
+        new dev.yog.script.logging.QueuedEntry(dev.yog.script.logging.LogLevel.Warning,"scope",
+            new dev.yog.script.logging.EventId(Integer.MIN_VALUE,null),"msg",null),
+        new dev.yog.script.logging.FormattedLogValues(template, values));
+    String pattern="$$${level}|${logger}|${message}|${event-id}|${event-name}|${exception}|${message-template}";
+    String expected="Warning|scope|msg|-2147483648|||"+template;
+    expected="$"+expected;
+    for(String name:new String[]{"Min32","Max32","Min64","Max64","Float","NaN","Infinity","Flag","Decimal","Null","Unicode","Dup"}){
+        pattern+="|${event-properties:item="+name+"}";
+        expected+="|"+entry.Field(name).Text();
+    }
+    pattern+="|${event-properties:item=missing}";
+    expected+="|";
+    var layout=new dev.yog.script.logging.LogLayout(pattern);
+    if(!layout.Render(entry).equals(expected))return "render: "+layout.Render(entry);
+    if(!t.LayoutBufferProbeScript.LayoutBufferProbe.RenderPair(layout,entry).equals("prefix:"+expected+"|"+expected))return "authored ref call";
+    var output=new dev.yog.script.text.StringBuilder("preserved:");
+    var cell=new dev.yog.script.Ref<>(output);
+    layout.WriteTo(entry,cell);
+    if(cell.value!=output||!output.ToString().equals("preserved:"+expected))return "append identity";
+    output.Clear();new dev.yog.script.logging.LogLayout("").WriteTo(entry,cell);
+    if(output.Length()!=0)return "empty layout";
+    var tasks=new java.util.ArrayList<java.util.concurrent.CompletableFuture<Boolean>>();
+    final String wanted=expected;
+    for(int k=0;k<8;k++)tasks.add(java.util.concurrent.CompletableFuture.supplyAsync(()->{
+        var buf=new dev.yog.script.text.StringBuilder();
+        var borrow=new dev.yog.script.Ref<>(buf);
+        for(int i=0;i<256;i++){
+            buf.Clear();layout.WriteTo(entry,borrow);
+            if(borrow.value!=buf||!buf.ToString().equals(wanted))return false;
+        }
+        return true;
+    }));
+    for(var task:tasks)if(!task.join())return "shared layout concurrent write";
+    return "PASS";
+}).get()

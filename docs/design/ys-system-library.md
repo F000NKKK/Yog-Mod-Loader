@@ -1293,11 +1293,27 @@ an interpreter of the nodes.
    formatted state and generated `[LoggerMessage]` fields are tested.
    `LogLayout` compiles the corresponding known selector grammar once on
    JVM, including escaped dollars, absent metadata, null values and
-   invalid-pattern rejection. Numeric text follows the JVM host's
-   formatting conventions; boxed unsigned-vs-signed provenance and
-   identical IEEE text formatting, a reusable JVM output buffer, general
-   System.Logging native codegen and full NLog configuration remain
-   separate work. Actual gated writer, mutable state, structured batches,
+   invalid-pattern rejection. Like native `write_to`, JVM
+   `WriteTo(in entry, ref output)` appends to a caller-owned
+   `System.Text.StringBuilder` without clearing it or materializing a
+   per-entry result string. `Render` uses that same compiled selector
+   path. Signed integral fields and event IDs append as primitives;
+   other values retain the established field text. Independent targets
+   can reuse separate buffers concurrently. A batch writer may append
+   several entries before materializing its final string.
+   Actual JVM regression covers signed min/max, optional/missing/null
+   fields, duplicates, Unicode, boxed float/decimal/bool conventions
+   and eight independent concurrent buffers. On AMD EPYC 9V45/JDK 21,
+   two 65536-entry pinned samples sets per mode (18 measured samples
+   per CPU, ABBA), batches of 64 with identical final strings reduced
+   allocation from 475.625 to 83.625 bytes/entry; median time was
+   180.5→179.4 ns (CPU 3) and 244.9→220.2 ns (CPU 4). Timings are
+   workload-specific; single-entry Render timings were mixed/slower,
+   and this is not end-to-end target throughput.
+   Numeric text follows the JVM host's formatting conventions; boxed
+   unsigned-vs-signed provenance and identical IEEE text formatting,
+   general System.Logging native codegen and full NLog configuration
+   remain separate work. Actual gated writer, mutable state, structured batches,
    dropped entries and legacy regression: 16 JVM tests plus generated
    library freshness. Local JDK 21 benchmark (4096 renders, nine medians,
    pinned CPU 3/4) compiled layout 349–1298 ns versus deliberate reparse

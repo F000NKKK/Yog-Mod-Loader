@@ -2,21 +2,11 @@ namespace System.Logging;
 
 /// One compiled layout segment. Rendering never reads the pattern again.
 internal readonly sealed class LogLayoutPart {
-    private readonly LogLayoutKind _kind;
-    private readonly string _text;
+    public readonly LogLayoutKind Kind;
+    public readonly string Text;
 
-    public LogLayoutPart(LogLayoutKind kind, string text) { _kind = kind; _text = text; }
-
-    public string Render(StructuredLogEntry snapshot) {
-        let entry = snapshot.Entry;
-        if (_kind == LogLayoutKind.Literal) { return _text; }
-        if (_kind == LogLayoutKind.Level) { return entry.Level.ToString(); }
-        if (_kind == LogLayoutKind.Category) { return entry.Category; }
-        if (_kind == LogLayoutKind.Message) { return entry.Message; }
-        if (_kind == LogLayoutKind.EventId) { return entry.EventId.Id.ToString(); }
-        if (_kind == LogLayoutKind.EventName) { return entry.EventId.Name ?? ""; }
-        if (_kind == LogLayoutKind.Exception) { return entry.Error?.Message ?? ""; }
-        if (_kind == LogLayoutKind.Template) { return snapshot.Template ?? ""; }
-        return snapshot.Field(_text)?.Text ?? "";
+    public LogLayoutPart(LogLayoutKind kind, string text) {
+        Kind = kind;
+        Text = text;
     }
 }

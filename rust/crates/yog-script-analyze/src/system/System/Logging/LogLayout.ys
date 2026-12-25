@@ -53,7 +53,56 @@ public readonly sealed class LogLayout {
 
     public string Render(StructuredLogEntry entry) {
         let mut output = new StringBuilder();
-        foreach (let part in _parts) { output.Append(part.Render(entry)); }
+        WriteTo(in entry, ref output);
         return output.ToString();
+    }
+
+    /// Append without clearing the caller's buffer or allocating a result
+    /// string. Each target may reuse its own buffer across entries.
+    public void WriteTo(in StructuredLogEntry entry, ref StringBuilder output) {
+        let metadata = entry.Entry;
+        foreach (let part in _parts) {
+            switch (part.Kind) {
+                case LogLayoutKind.Literal:
+                    output.Append(part.Text);
+                    break;
+                case LogLayoutKind.Level:
+                    output.Append(metadata.Level.ToString());
+                    break;
+                case LogLayoutKind.Category:
+                    output.Append(metadata.Category);
+                    break;
+                case LogLayoutKind.Message:
+                    output.Append(metadata.Message);
+                    break;
+                case LogLayoutKind.EventId:
+                    output.Append(metadata.EventId.Id);
+                    break;
+                case LogLayoutKind.EventName:
+                    output.Append(metadata.EventId.Name);
+                    break;
+                case LogLayoutKind.Exception:
+                    output.Append(metadata.Error?.Message);
+                    break;
+                case LogLayoutKind.Template:
+                    output.Append(entry.Template);
+                    break;
+                case LogLayoutKind.Field:
+                    let field = entry.Field(part.Text);
+                    if (field != null) {
+                        let value = field.Value;
+                        // Integral boxes append as primitives with no decimal
+                        // string. Other values use the canonical field text.
+                        if (value is i32 signed32) {
+                            output.Append((i32)signed32);
+                        } else if (value is i64 signed64) {
+                            output.Append((i64)signed64);
+                        } else {
+                            output.Append(field.Text);
+                        }
+                    }
+                    break;
+            }
+        }
     }
 }

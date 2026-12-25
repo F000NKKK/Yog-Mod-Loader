@@ -1,0 +1,52 @@
+import dev.yog.script.Ref;
+import dev.yog.script.logging.*;
+import dev.yog.script.text.StringBuilder;
+import java.lang.management.ManagementFactory;
+
+public class LayoutBufferBench {
+    private static volatile String textSink;
+    private static volatile int lengthSink;
+    private static volatile StringBuilder bufferSink;
+    private static final int RUNS = 65_536;
+    private static final int BATCH = 64;
+    private static final String EXPECTED = "Information|scope|captured|-2147483648|-9223372036854775808|target";
+
+    public static void main(String[] args) {
+        var entry = new StructuredLogEntry(new QueuedEntry(LogLevel.Information,"scope",
+            new EventId(Integer.MIN_VALUE,"move"),"captured",null),
+            new FormattedLogValues("{Value} {Name}",new Object[]{Long.MIN_VALUE,"target"}));
+        var layout = new LogLayout("${level}|${logger}|${message}|${event-id}|${event-properties:item=Value}|${event-properties:item=Name}");
+        var output = new StringBuilder();
+        var allocation = (com.sun.management.ThreadMXBean)ManagementFactory.getThreadMXBean();
+        var mode = args[0];
+        if(!layout.Render(entry).equals(EXPECTED))throw new AssertionError(layout.Render(entry));
+        for(int sample=0;sample<15;sample++){
+            long thread=Thread.currentThread().threadId(),bytes=allocation.getThreadAllocatedBytes(thread),start=System.nanoTime();
+            switch(mode){
+                case "render" -> { for(int i=0;i<RUNS;i++)textSink=layout.Render(entry); }
+                case "reused-string" -> { for(int i=0;i<RUNS;i++){
+                    output.Clear(); layout.WriteTo(entry,new Ref<>(output)); textSink=output.ToString();
+                }}
+                case "reused-buffer" -> { for(int i=0;i<RUNS;i++){
+                    output.Clear(); layout.WriteTo(entry,new Ref<>(output)); bufferSink=output; lengthSink=output.Length();
+                }}
+                case "batch-render" -> { for(int i=0;i<RUNS/BATCH;i++){
+                    output.Clear();
+                    for(int j=0;j<BATCH;j++){output.Append(layout.Render(entry));output.Append('\n');}
+                    textSink=output.ToString();
+                }}
+                case "batch-write" -> { for(int i=0;i<RUNS/BATCH;i++){
+                    output.Clear();
+                    for(int j=0;j<BATCH;j++){layout.WriteTo(entry,new Ref<>(output));output.Append('\n');}
+                    textSink=output.ToString();
+                }}
+                default -> throw new IllegalArgumentException(mode);
+            }
+            long elapsed=System.nanoTime()-start,used=allocation.getThreadAllocatedBytes(thread)-bytes;
+            var actual=mode.equals("reused-buffer")?bufferSink.ToString():textSink;
+            String wanted=mode.startsWith("batch-")?(EXPECTED+"\n").repeat(BATCH):EXPECTED;
+            if(!actual.equals(wanted))throw new AssertionError(actual);
+            if(sample>=6)System.out.printf(java.util.Locale.ROOT,"%.3f ns/render, %.3f B/render%n",elapsed/(double)RUNS,used/(double)RUNS);
+        }
+    }
+}

@@ -1,0 +1,12 @@
+using System.Logging;
+using System.Text;
+
+public sealed class LayoutBufferProbe {
+    public static string RenderPair(in LogLayout layout, in StructuredLogEntry entry) {
+        let mut output = new StringBuilder("prefix:");
+        layout.WriteTo(in entry, ref output);
+        output.Append('|');
+        layout.WriteTo(in entry, ref output);
+        return output.ToString();
+    }
+}

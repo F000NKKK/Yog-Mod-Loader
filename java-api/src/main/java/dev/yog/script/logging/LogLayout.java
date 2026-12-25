@@ -10,6 +10,7 @@ public final class LogLayout {
         d.Constructor(0, a -> new dev.yog.script.logging.LogLayout((String) a[0])).Takes("pattern", dev.yog.script.Type.Of(dev.yog.script.host.String.class), false);
         d.Method("Part", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LogLayout) o).Part((String) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.logging.LogLayoutPart.class)).Takes("name", dev.yog.script.Type.Of(dev.yog.script.host.String.class), false);
         d.Method("Render", 0, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LogLayout) o).Render((dev.yog.script.logging.StructuredLogEntry) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.host.String.class)).Takes("entry", dev.yog.script.Type.Of(dev.yog.script.logging.StructuredLogEntry.class), false);
+        d.Method("WriteTo", 0, new String[] {  }, (o, a) -> { dev.yog.script.Ref<?>[] $cells = new dev.yog.script.Ref<?>[2]; ((dev.yog.script.logging.LogLayout) o).WriteTo((dev.yog.script.logging.StructuredLogEntry) a[0], dev.yog.script.Ref.of(a, 1, $cells)); dev.yog.script.Ref.back(a, $cells); return null; }).Returns(dev.yog.script.Type.Of(Void.class)).Takes("entry", dev.yog.script.Type.Of(dev.yog.script.logging.StructuredLogEntry.class), false).Takes("output", dev.yog.script.Type.Of(dev.yog.script.text.StringBuilder.class).MakeByRefType(), false, 0);
     }
     public static final String FieldPrefix = "event-properties:item=";
     public dev.yog.script.logging.LogLayoutPart[] _parts;
@@ -83,9 +84,68 @@ public final class LogLayout {
     }
     public String Render(dev.yog.script.logging.StructuredLogEntry entry) {
         var output = new dev.yog.script.text.StringBuilder();
-        for (var part : _parts) {
-            output.Append(part.Render(entry));
-        }
+        dev.yog.script.Ref<dev.yog.script.text.StringBuilder> $t1;
+        WriteTo(entry, $t1 = new dev.yog.script.Ref<>(output));
+        output = $t1.value;
         return output.ToString();
+    }
+    public void WriteTo(dev.yog.script.logging.StructuredLogEntry entry, dev.yog.script.Ref<dev.yog.script.text.StringBuilder> output) {
+        final var metadata = entry.Entry;
+        for (var part : _parts) {
+            $t3: {
+                var $t2 = part.Kind;
+                if ($t2 == dev.yog.script.logging.LogLayoutKind.Literal) {
+                    output.value.Append(part.Text);
+                    break $t3;
+                }
+                if ($t2 == dev.yog.script.logging.LogLayoutKind.Level) {
+                    output.value.Append(metadata.Level().ToString());
+                    break $t3;
+                }
+                if ($t2 == dev.yog.script.logging.LogLayoutKind.Category) {
+                    output.value.Append(metadata.Category());
+                    break $t3;
+                }
+                if ($t2 == dev.yog.script.logging.LogLayoutKind.Message) {
+                    output.value.Append(metadata.Message());
+                    break $t3;
+                }
+                if ($t2 == dev.yog.script.logging.LogLayoutKind.EventId) {
+                    output.value.Append(metadata.EventId().Id);
+                    break $t3;
+                }
+                if ($t2 == dev.yog.script.logging.LogLayoutKind.EventName) {
+                    output.value.Append(metadata.EventId().Name);
+                    break $t3;
+                }
+                if ($t2 == dev.yog.script.logging.LogLayoutKind.Exception) {
+                    var $t4 = metadata.Error();
+                    output.value.Append(($t4 == null ? null : $t4.Message));
+                    break $t3;
+                }
+                if ($t2 == dev.yog.script.logging.LogLayoutKind.Template) {
+                    output.value.Append(entry.Template);
+                    break $t3;
+                }
+                if ($t2 == dev.yog.script.logging.LogLayoutKind.Field) {
+                    final var field = entry.Field(part.Text);
+                    if (!java.util.Objects.equals(field, null)) {
+                        final var value = field.Value;
+                        if ((value instanceof Integer signed32)) {
+                            output.value.Append(((int) signed32));
+                        }
+                        else {
+                            if ((value instanceof Long signed64)) {
+                                output.value.Append(((long) signed64));
+                            }
+                            else {
+                                output.value.Append(field.Text());
+                            }
+                        }
+                    }
+                    break $t3;
+                }
+            }
+        }
     }
 }
