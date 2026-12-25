@@ -12,6 +12,8 @@ public readonly class Semaphore {
     /// As `Wait()`, at most `timeout`: whether it entered.
     public bool Wait(TimeSpan timeout);
     public Task WaitAsync();
+    /// Cancel a pending reservation without consuming a permit.
+    public Task WaitAsync(CancellationToken cancellationToken);
     /// Lets `releaseCount` more in: the count before.
     public i32 Release(i32 releaseCount = 1);
     public i32 CurrentCount { get; }

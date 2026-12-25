@@ -14,6 +14,7 @@ public final class SemaphoreCompanion {
         d.Method("Wait", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.threading.Semaphore) o).Wait(); return null; }).Returns(dev.yog.script.Type.Of(Void.class));
         d.Method("Wait", 0, new String[] {  }, (o, a) -> ((dev.yog.script.threading.Semaphore) o).Wait((dev.yog.script.TimeSpan) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class)).Takes("timeout", dev.yog.script.Type.Of(dev.yog.script.TimeSpan.class), false);
         d.Method("WaitAsync", 0, new String[] {  }, (o, a) -> ((dev.yog.script.threading.Semaphore) o).WaitAsync()).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class));
+        d.Method("WaitAsync", 0, new String[] {  }, (o, a) -> ((dev.yog.script.threading.Semaphore) o).WaitAsync((dev.yog.script.threading.CancellationToken) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class)).Takes("cancellationToken", dev.yog.script.Type.Of(dev.yog.script.threading.CancellationToken.class), false);
         d.Method("Release", 0, new String[] {  }, (o, a) -> ((dev.yog.script.threading.Semaphore) o).Release((Integer) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.host.Int32.class)).Takes("releaseCount", dev.yog.script.Type.Of(dev.yog.script.host.Int32.class), true);
         d.Property("CurrentCount", 0, dev.yog.script.Type.Of(dev.yog.script.host.Int32.class), o -> ((dev.yog.script.threading.Semaphore) o).CurrentCount(), null);
     }

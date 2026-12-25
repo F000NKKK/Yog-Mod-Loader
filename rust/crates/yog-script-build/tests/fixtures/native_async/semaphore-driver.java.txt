@@ -20,5 +20,36 @@
         try {large.Release(count); return "invalid release";} catch(dev.yog.script.YsPanic expected) {}
         if(large.CurrentCount()!=Integer.MAX_VALUE-1) return "mutation";
     }
+    var pre = new dev.yog.script.threading.CancellationTokenSource();
+    pre.Cancel();
+    var readyGate = new dev.yog.script.threading.Semaphore(1,1);
+    if(!t.SemaphoreWorkScript.SemaphoreWork.DirectCancellable(readyGate,pre.Token(),1).IsCanceled()||readyGate.CurrentCount()!=1) return "pre-cancel consumed";
+    if(!t.SemaphoreWorkScript.SemaphoreWork.LocalCancellation().Result()) return "local cancellation";
+    var pendingGate = new dev.yog.script.threading.Semaphore(0,1);
+    var firstSource = new dev.yog.script.threading.CancellationTokenSource();
+    var secondSource = new dev.yog.script.threading.CancellationTokenSource();
+    var firstPending = t.SemaphoreWorkScript.SemaphoreWork.AcquireCancellable(pendingGate,firstSource.Token(),10);
+    var secondPending = t.SemaphoreWorkScript.SemaphoreWork.DirectCancellable(pendingGate,secondSource.Token(),20);
+    firstSource.Cancel();
+    try { firstPending.Result(); return "cancelled returned"; } catch(java.util.concurrent.CancellationException expected) {}
+    pendingGate.Release();
+    secondSource.Cancel();
+    if(secondPending.Result()!=20||secondPending.Result()!=20||pendingGate.CurrentCount()!=0) return "transfer lost";
+    pendingGate.Release();
+    for(int i=0;i<256;i++) {
+        var raceGate = new dev.yog.script.threading.Semaphore(0,1);
+        var source = new dev.yog.script.threading.CancellationTokenSource();
+        var permit = raceGate.WaitAsync(source.Token());
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var cancel = new Thread(() -> {try {start.await();} catch(InterruptedException e) {throw new AssertionError(e);} source.Cancel();});
+        var release = new Thread(() -> {try {start.await();} catch(InterruptedException e) {throw new AssertionError(e);} raceGate.Release();});
+        cancel.start(); release.start(); start.countDown();
+        try {cancel.join(); release.join();} catch(InterruptedException e) {throw new AssertionError(e);}
+        if(permit.IsCanceled()) {
+            if(raceGate.CurrentCount()!=1) return "cancel race lost permit";
+        } else {
+            if(!permit.IsCompletedSuccessfully()||raceGate.CurrentCount()!=0) return "release race lost permit";
+        }
+    }
     return "PASS";
 }).get()

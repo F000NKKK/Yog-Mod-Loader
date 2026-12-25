@@ -788,6 +788,8 @@ fn semaphore_uses_the_same_eager_materialized_task_runtime() {
     let code = lower_project_with_runtime(&source).unwrap().code;
     assert!(code.contains(".wait_async()"), "{code}");
     assert!(code.contains(".acquire().await?"), "{code}");
+    assert!(code.contains(".wait_async_cancellable(&"), "{code}");
+    assert!(code.contains(".acquire_cancellable(&"), "{code}");
     assert!(code.contains(".release(1i32)?"), "{code}");
     assert!(!code.contains("DriverPlan::Timers"), "{code}");
     run_native(
@@ -814,6 +816,7 @@ fn semaphore_lowering_refuses_shadowed_contract_and_unchecked_alias() {
         "using System.Threading.Tasks; public sealed class Semaphore { public Task WaitAsync() => Task.CompletedTask; } public sealed class Use { public static async Task<i32> Read(Semaphore gate) { await gate.WaitAsync(); return 1; } }",
         "using System.Threading; using System.Threading.Tasks; public sealed class Use { public static async Task<i32> Read(Semaphore gate) { let other = gate; await other.WaitAsync(); return 1; } }",
         "using System.Threading; using System.Threading.Tasks; public sealed class Use { public static async Task<i32> Read(Semaphore gate) { gate.Wait(); return 1; } }",
+        "using System.Threading; using System.Threading.Tasks; public sealed class CancellationToken {} public sealed class Use { public static async Task<i32> Read(Semaphore gate, CancellationToken token) { await gate.WaitAsync(token); return 1; } }",
     ] {
         assert!(
             lower_project_with_runtime(&[NativeSource {

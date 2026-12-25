@@ -313,3 +313,47 @@ fn shared_task_result_benchmark() {
         before[9], after[9], nested_allocations, shared_allocations
     );
 }
+
+#[test]
+fn ready_and_pre_cancelled_semaphore_reservations_allocate_nothing() {
+    use std::{
+        future::Future,
+        pin::pin,
+        task::{Context, Poll, Waker},
+    };
+    use yog_script_runtime::{CancellationSource, CancellationToken, Semaphore};
+    let gate = Semaphore::new(1, 1).unwrap();
+    let source = CancellationSource::new();
+    let token = source.token();
+    assert_eq!(
+        allocations(|| {
+            for _ in 0..4096 {
+                for token in [&CancellationToken::none(), &token] {
+                    assert!(
+                        black_box(gate.wait_async_cancellable(token)).is_completed_successfully()
+                    );
+                    gate.release(1).unwrap();
+                    let mut acquire = pin!(gate.acquire_cancellable(token));
+                    assert!(matches!(
+                        acquire
+                            .as_mut()
+                            .poll(&mut Context::from_waker(Waker::noop())),
+                        Poll::Ready(Ok(()))
+                    ));
+                    gate.release(1).unwrap();
+                }
+            }
+        }),
+        0
+    );
+    source.cancel();
+    assert_eq!(
+        allocations(|| {
+            for _ in 0..4096 {
+                assert!(black_box(gate.wait_async_cancellable(&token)).is_cancelled());
+            }
+        }),
+        0
+    );
+    assert_eq!(gate.current_count(), 1);
+}

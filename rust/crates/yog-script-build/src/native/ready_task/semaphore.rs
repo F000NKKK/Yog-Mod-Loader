@@ -4,7 +4,7 @@ use yog_script_analyze::{
     Type,
     ast::{Arg, Expr, ExprKind, Stmt, Type as SourceType, TypeKind},
 };
-use yog_script_ids::system::{SEMAPHORE, TASK};
+use yog_script_ids::system::{CANCELLATION_TOKEN, SEMAPHORE, TASK};
 
 use super::{ReadyBody, Result, emit};
 
@@ -107,7 +107,19 @@ impl ReadyBody<'_> {
                     && method.ret == Type::own(TASK)
                     && self.checked(value)? == &Type::own(TASK) =>
             {
-                SemaphoreCall::Wait
+                SemaphoreCall::Wait(None)
+            }
+            ("WaitAsync", [token])
+                if method.params == [Type::own(CANCELLATION_TOKEN)]
+                    && method.ret == Type::own(TASK)
+                    && self.checked(value)? == &Type::own(TASK)
+                    && token.pass.is_none()
+                    && token.name.is_none() =>
+            {
+                let token = self
+                    .token_expression(&token.value)?
+                    .ok_or("native Semaphore requires its bundled cancellation token")?;
+                SemaphoreCall::Wait(Some(token))
             }
             ("Release", args)
                 if method.params == [Type::I32]
@@ -128,16 +140,24 @@ impl ReadyBody<'_> {
 
     pub(super) fn semaphore_await(&self, value: &Expr) -> Result<Option<String>> {
         match self.semaphore_call(value)? {
-            Some((receiver, SemaphoreCall::Wait)) => {
+            Some((receiver, SemaphoreCall::Wait(None))) => {
                 Ok(Some(format!("{receiver}.acquire().await?")))
             }
+            Some((receiver, SemaphoreCall::Wait(Some(token)))) => Ok(Some(format!(
+                "{receiver}.acquire_cancellable(&{token}).await?"
+            ))),
             _ => Ok(None),
         }
     }
 
     pub(super) fn semaphore_task(&self, value: &Expr) -> Result<Option<String>> {
         match self.semaphore_call(value)? {
-            Some((receiver, SemaphoreCall::Wait)) => Ok(Some(format!("{receiver}.wait_async()"))),
+            Some((receiver, SemaphoreCall::Wait(None))) => {
+                Ok(Some(format!("{receiver}.wait_async()")))
+            }
+            Some((receiver, SemaphoreCall::Wait(Some(token)))) => {
+                Ok(Some(format!("{receiver}.wait_async_cancellable(&{token})")))
+            }
             _ => Ok(None),
         }
     }
@@ -177,6 +197,6 @@ impl ReadyBody<'_> {
 }
 
 enum SemaphoreCall {
-    Wait,
+    Wait(Option<String>),
     Release(String),
 }

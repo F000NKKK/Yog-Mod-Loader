@@ -1,10 +1,14 @@
 package dev.yog.script.threading;
 
+import dev.yog.script.IDisposable;
 import dev.yog.script.TimeSpan;
 import dev.yog.script.YsPanic;
 import dev.yog.script.threading.tasks.Task;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.lang.ref.WeakReference;
+import java.util.concurrent.CancellationException;
 
 /**
  * Yog Script's {@code System.Threading.Semaphore} ({@code SemaphoreSlim}):
@@ -16,6 +20,8 @@ public final class Semaphore {
     private final int max;
     private int count;
     private final ArrayDeque<Task> waiting = new ArrayDeque<>();
+    /** Allocated only for cancellable pending reservations; null value means registration is being installed. */
+    private IdentityHashMap<Task, IDisposable> cancellations;
 
     public Semaphore(int initialCount) {
         this(initialCount, Integer.MAX_VALUE);
@@ -39,6 +45,63 @@ public final class Semaphore {
             waiting.addLast(t);
             return t;
         }
+    }
+
+    /** Cancellation competes for admission, never revokes a reserved permit. */
+    public Task WaitAsync(CancellationToken token) {
+        if (!token.CanBeCanceled()) return WaitAsync();
+        Task task;
+        synchronized (this) {
+            if (token.IsCancellationRequested()) {
+                Task cancelled = new Task();
+                cancelled.fail(new CancellationException("the operation was cancelled"));
+                return cancelled;
+            }
+            if (count > 0 && waiting.isEmpty()) {
+                count--;
+                return Task.CompletedTask();
+            }
+            task = new Task();
+            waiting.addLast(task);
+            if (cancellations == null) cancellations = new IdentityHashMap<>();
+            cancellations.put(task, null);
+        }
+        // A cancellation callback may execute synchronously from Register.
+        // Neither the semaphore nor the source gate is held during registration.
+        WeakReference<Semaphore> gate = new WeakReference<>(this);
+        WeakReference<Task> reservation = new WeakReference<>(task);
+        IDisposable registration = token.Register(() -> {
+            Semaphore owner = gate.get();
+            Task pending = reservation.get();
+            if (owner != null && pending != null) owner.cancelWait(pending);
+        });
+        synchronized (this) {
+            if (cancellations != null && cancellations.containsKey(task)) {
+                cancellations.put(task, registration);
+                return task;
+            }
+        }
+        // A release or cancellation already transferred ownership.
+        registration.Dispose();
+        return task;
+    }
+
+    private void cancelWait(Task task) {
+        IDisposable registration;
+        synchronized (this) {
+            if (!waiting.remove(task)) return;
+            registration = removeCancellation(task);
+        }
+        if (registration != null) registration.Dispose();
+        task.fail(new CancellationException("the operation was cancelled"));
+    }
+
+    /** Must be called under the admission monitor. */
+    private IDisposable removeCancellation(Task task) {
+        if (cancellations == null) return null;
+        IDisposable registration = cancellations.remove(task);
+        if (cancellations.isEmpty()) cancellations = null;
+        return registration;
     }
 
     public void Wait() {
@@ -67,6 +130,8 @@ public final class Semaphore {
     public int Release(int releaseCount) {
         Task first = null;
         ArrayList<Task> rest = null;
+        IDisposable firstRegistration = null;
+        ArrayList<IDisposable> registrations = null;
         int before;
         synchronized (this) {
             before = count;
@@ -76,15 +141,24 @@ public final class Semaphore {
             int left = releaseCount;
             if (!waiting.isEmpty()) {
                 first = waiting.pollFirst();
+                firstRegistration = removeCancellation(first);
                 left--;
                 while (left > 0 && !waiting.isEmpty()) {
                     if (rest == null) rest = new ArrayList<>();
-                    rest.add(waiting.pollFirst());
+                    Task next = waiting.pollFirst();
+                    rest.add(next);
+                    IDisposable registration = removeCancellation(next);
+                    if (registration != null) {
+                        if (registrations == null) registrations = new ArrayList<>();
+                        registrations.add(registration);
+                    }
                     left--;
                 }
             }
             count += left;
         }
+        if (firstRegistration != null) firstRegistration.Dispose();
+        if (registrations != null) registrations.forEach(IDisposable::Dispose);
         if (first != null) first.finish();
         if (rest != null) rest.forEach(Task::finish);
         return before;

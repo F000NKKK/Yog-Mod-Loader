@@ -35,4 +35,26 @@ public sealed class SemaphoreWork {
         await gate.WaitAsync();
         return gate.Release();
     }
+
+    public static async Task<i32> AcquireCancellable(Semaphore gate, CancellationToken token, i32 value) {
+        let permit = gate.WaitAsync(token);
+        await permit;
+        await permit;
+        return value + gate.CurrentCount;
+    }
+
+    public static async Task<i32> DirectCancellable(Semaphore gate, CancellationToken token, i32 value) {
+        await gate.WaitAsync(token);
+        return value + gate.CurrentCount;
+    }
+
+    public static async Task<bool> LocalCancellation() {
+        let gate = new Semaphore(0, 1);
+        let source = new CancellationTokenSource();
+        let pending = gate.WaitAsync(source.Token);
+        source.Cancel();
+        gate.Release();
+        await gate.WaitAsync(CancellationToken.None);
+        return pending.IsCanceled && gate.CurrentCount == 0;
+    }
 }

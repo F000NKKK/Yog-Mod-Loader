@@ -149,3 +149,100 @@ fn direct_acquire_uses_the_same_fifo_and_eager_pending_authority() {
     assert_eq!(gate.release(1).unwrap(), 0);
     assert_eq!(gate.current_count(), 1);
 }
+
+#[test]
+fn cancellation_removes_only_the_pending_reservation() {
+    use yog_script_runtime::{CancellationSource, CancellationToken};
+
+    let gate = Semaphore::new(1, 3).unwrap();
+    let pre = CancellationSource::new();
+    pre.cancel();
+    assert!(gate.wait_async_cancellable(&pre.token()).is_cancelled());
+    assert_eq!(gate.current_count(), 1);
+    let admitted = CancellationSource::new();
+    let ready = gate.wait_async_cancellable(&admitted.token());
+    admitted.cancel();
+    assert!(ready.is_completed_successfully());
+    let first = gate.wait_async();
+    let middle = CancellationSource::new();
+    let second = gate.wait_async_cancellable(&middle.token());
+    let third = gate.wait_async_cancellable(&CancellationToken::none());
+    middle.cancel();
+    assert!(second.is_cancelled());
+    assert!(second.result().unwrap().is_err());
+    assert!(second.result().unwrap().is_err());
+    gate.release(1).unwrap();
+    assert!(first.is_completed_successfully());
+    assert!(!third.is_completed());
+    gate.release(1).unwrap();
+    assert!(third.is_completed_successfully());
+    assert_eq!(gate.current_count(), 0);
+
+    let parent = CancellationSource::new();
+    let linked = CancellationSource::linked(&[parent.token()]);
+    let pending = gate.wait_async_cancellable(&linked.token());
+    parent.cancel();
+    assert!(pending.is_cancelled());
+    gate.release(1).unwrap();
+    assert_eq!(gate.current_count(), 1);
+}
+
+#[test]
+fn cancel_and_release_race_has_one_winner_and_no_lost_permit() {
+    use yog_script_runtime::CancellationSource;
+    for _ in 0..256 {
+        let gate = Semaphore::new(0, 1).unwrap();
+        let cancellation = CancellationSource::new();
+        let waiting = gate.wait_async_cancellable(&cancellation.token());
+        let start = Barrier::new(2);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                start.wait();
+                cancellation.cancel();
+            });
+            threads.spawn(|| {
+                start.wait();
+                gate.release(1).unwrap();
+            });
+        });
+        if waiting.is_cancelled() {
+            assert_eq!(gate.current_count(), 1);
+        } else {
+            assert!(waiting.is_completed_successfully());
+            assert_eq!(gate.current_count(), 0);
+            gate.release(1).unwrap();
+        }
+        assert!(gate.wait_async().is_completed_successfully());
+        assert_eq!(gate.current_count(), 0);
+    }
+}
+
+#[test]
+fn direct_cancellation_and_dropped_observer_do_not_consume_a_permit() {
+    use yog_script_runtime::CancellationSource;
+    let gate = Semaphore::new(0, 1).unwrap();
+    let cancellation = CancellationSource::new();
+    let token = cancellation.token();
+    let mut observation = pin!(gate.acquire_cancellable(&token));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(observation.as_mut().poll(&mut context).is_pending());
+    cancellation.cancel();
+    assert!(matches!(
+        observation.as_mut().poll(&mut context),
+        Poll::Ready(Err(_))
+    ));
+    gate.release(1).unwrap();
+    assert_eq!(gate.current_count(), 1);
+    assert!(gate.wait_async().is_completed_successfully());
+    let detached = CancellationSource::new();
+    drop(gate.wait_async_cancellable(&detached.token()));
+    detached.cancel();
+    gate.release(1).unwrap();
+    assert_eq!(gate.current_count(), 1);
+    let never = CancellationSource::new();
+    let isolated = Semaphore::new(0, 1).unwrap();
+    let pending = isolated.wait_async_cancellable(&never.token());
+    drop(isolated);
+    never.cancel();
+    assert!(!pending.is_completed());
+}

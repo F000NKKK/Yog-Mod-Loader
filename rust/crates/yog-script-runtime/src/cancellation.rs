@@ -322,7 +322,7 @@ impl CancellationToken {
         Self(Signal::None)
     }
 
-    fn signals(&self) -> &[Task<()>] {
+    pub(crate) fn signals(&self) -> &[Task<()>] {
         match &self.0 {
             Signal::None => &[],
             Signal::Single(signal) => std::slice::from_ref(signal),

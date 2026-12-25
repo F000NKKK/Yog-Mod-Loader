@@ -33,5 +33,27 @@ fn main() {
     let invalid = YsSemaphoreWork::ys_Local(-1);
     assert!(matches!(invalid.result().unwrap(), Err(TaskError::Fault(_))));
     assert_eq!(*wait(YsSemaphoreWork::ys_DefaultMaximum().observe()).unwrap(),0);
+    use yog_script_runtime::CancellationSource;
+    let cancelled = CancellationSource::new();
+    cancelled.cancel();
+    let ready_gate = Semaphore::new(1,1).unwrap();
+    let pre = YsSemaphoreWork::ys_DirectCancellable(ready_gate.clone(),cancelled.token(),1);
+    assert!(pre.is_cancelled());
+    assert_eq!(ready_gate.current_count(),1);
+    assert!(*wait(YsSemaphoreWork::ys_LocalCancellation().observe()).unwrap());
+    let pending_gate = Semaphore::new(0,1).unwrap();
+    let first_source = CancellationSource::new();
+    let second_source = CancellationSource::new();
+    let first = scheduler.with_context(|| YsSemaphoreWork::ys_AcquireCancellable(pending_gate.clone(),first_source.token(),10));
+    let second = scheduler.with_context(|| YsSemaphoreWork::ys_DirectCancellable(pending_gate.clone(),second_source.token(),20));
+    first_source.cancel();
+    assert!(matches!(wait(first.observe()), Err(TaskError::Cancelled)));
+    pending_gate.release(1).unwrap();
+    second_source.cancel();
+    assert_eq!(*wait(second.observe()).unwrap(),20);
+    assert_eq!(*wait(second.observe()).unwrap(),20);
+    assert_eq!(pending_gate.current_count(),0);
+    pending_gate.release(1).unwrap();
+    assert_eq!(pending_gate.current_count(),1);
     scheduler.shutdown(Duration::from_secs(1));
 }
