@@ -88,6 +88,7 @@ pub(super) struct Scope<'a> {
     pub classes: Option<&'a PublicClassMembers<'a>>,
     pub record_parameters: Option<BTreeSet<&'a str>>,
     pub record_types: BTreeSet<&'a str>,
+    pub record_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
     pub record_fields: BTreeMap<&'a str, BTreeSet<&'a str>>,
     pub record_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
 }
@@ -455,6 +456,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         }
         ExprKind::New { .. } if scope.collections.checked(ty(types, e)?).is_some() => {
             collections::construct(e, types, scope)
+        }
+        ExprKind::New { .. } if scope.record_name(ty(types, e)?).is_some() => {
+            owned::new_record(e, types, scope)
         }
         ExprKind::New { .. } => owned::new_class(e, types, scope),
         ExprKind::NewArray {

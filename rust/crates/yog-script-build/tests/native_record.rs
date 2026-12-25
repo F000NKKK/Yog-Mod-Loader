@@ -4,6 +4,15 @@ use yog_script_build::native::{NativeSource, lower, lower_project};
 
 const RECORDS: &[(&str, &str)] = &[
     (
+        "CellChangeFactory.ys",
+        "public sealed class CellChangeFactory {
+            public readonly CellChange Create(i32 index, i32 code) {
+                let state = new CellState(code, 1, 2, 3, 4, 5, 6, 7);
+                return new CellChange(index, state);
+            }
+        }",
+    ),
+    (
         "LongRange.ys",
         "public record LongRange(i64 Start, i64 End) { public readonly i64 Width() => End - Start; }",
     ),
@@ -39,6 +48,7 @@ fn actual_vlsi_records_construct_and_copy_without_heap_objects() {
     assert!(!generated.code.contains("Vec<"));
     assert!(!generated.code.contains("Box<"));
     assert!(generated.exports.is_empty());
+    assert!(generated.code.contains("#[inline]\npub fn ys_Create"));
     let driver = r#"
 fn main() {
     assert_eq!(std::mem::size_of::<YsLongRange>(), 16);
@@ -57,6 +67,9 @@ fn main() {
         assert_eq!(run.ys_Outputs().ys_End(), 42);
         assert_eq!(face.ys_Rank(), v);
         assert_eq!(face.ys_Face(), 5);
+        let made = YsCellChangeFactory::new().ys_Create(v, 11);
+        assert_eq!(made.ys_Index(), v);
+        assert_eq!(made.ys_State().ys_Code(), 11);
         let state = YsCellState::new(v,1,2,3,4,5,6,7);
         let changed = YsCellChange::new(v, state.ys_WithCode(11));
         assert_eq!(changed.ys_Index(), v);
@@ -103,5 +116,31 @@ fn record_lowering_refuses_reference_payload_and_mutation() {
         "public record Payload(i32 Value) { public void Change() { } }",
     ] {
         assert!(lower("Payload.ys", source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn record_construction_requires_exact_positional_components() {
+    let record = NativeSource {
+        name: "Point.ys",
+        text: "public record Point(i32 X, i32 Y);",
+    };
+    for method in [
+        "public readonly Point Make() => new Point(X: 1, Y: 2);",
+        "public readonly Point Make() => new Point(1);",
+        "public readonly Point Make() => new Point(1, 2) { X = 3 };",
+    ] {
+        let class = format!("public sealed class Factory {{ {method} }}");
+        assert!(
+            lower_project(&[
+                record,
+                NativeSource {
+                    name: "Factory.ys",
+                    text: &class
+                }
+            ])
+            .is_err(),
+            "{method}"
+        );
     }
 }

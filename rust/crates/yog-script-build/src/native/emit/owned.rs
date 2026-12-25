@@ -158,3 +158,55 @@ pub(super) fn new_class(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<St
         values.join(", ")
     ))
 }
+
+/// Construct the exact checked positional value shape. This is inline
+/// storage, not general object allocation or a user-defined constructor.
+pub(super) fn new_record(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
+    let ExprKind::New {
+        ty: Some(declared),
+        args: Some(args),
+        init,
+        items,
+    } = &e.kind
+    else {
+        return Err("native record construction requires positional components".into());
+    };
+    let yog_script_analyze::ast::TypeKind::Path {
+        path,
+        args: generics,
+    } = &declared.kind
+    else {
+        return Err("native record construction requires a checked positional shape".into());
+    };
+    let [name] = path.as_slice() else {
+        return Err("native record construction requires one exact type".into());
+    };
+    if !generics.is_empty()
+        || !init.is_empty()
+        || !items.is_empty()
+        || scope.record_name(ty(types, e)?) != Some(name.text.as_str())
+        || types.constructor_rest(e).is_some()
+    {
+        return Err("unsupported native record initializer".into());
+    }
+    let parts = scope
+        .record_shapes
+        .get(name.text.as_str())
+        .ok_or("unknown native record shape")?;
+    if parts.len() != args.len() {
+        return Err("native record construction needs every positional component".into());
+    }
+    let mut values = Vec::with_capacity(args.len());
+    for (arg, part) in args.iter().zip(*parts) {
+        if arg.name.is_some()
+            || arg.pass.is_some()
+            || types.conversion(&arg.value).is_some()
+            || types.recast(&arg.value).is_some()
+            || scope.checked_type(ty(types, &arg.value)?)? != scope.decl_type(&part.ty)?
+        {
+            return Err("native record construction requires exact positional values".into());
+        }
+        values.push(expression(&arg.value, types, scope)?);
+    }
+    Ok(format!("Ys{}::new({})", name.text, values.join(", ")))
+}

@@ -90,6 +90,22 @@ fn value_expression(expr: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
             then,
             otherwise,
         } => value(cond) && value(then) && value(otherwise),
+        // A checked positional record constructor is a scalar/value
+        // aggregate, not a heap allocation. Its components are still checked.
+        ExprKind::New {
+            args: Some(args),
+            init,
+            items,
+            ..
+        } if types
+            .of(expr)
+            .is_some_and(|ty| scope.record_name(ty).is_some())
+            && init.is_empty()
+            && items.is_empty() =>
+        {
+            args.iter()
+                .all(|arg| arg.pass.is_none() && arg.name.is_none() && value(&arg.value))
+        }
         ExprKind::Call { callee, args } => {
             let Some(method) = types.method(expr) else {
                 return false;

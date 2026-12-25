@@ -199,7 +199,14 @@ supported records by value. For example, a projected screen vertex carries
 three `f32` coordinates in 12 bytes and a triangle of three vertices in 36
 bytes on the tested native target. Readonly methods can project components
 and invoke checked readonly record methods; native sealed-class methods may
-also take these values and read their components. Native code uses the same
+also take these values and read their components. A sealed class can now
+construct a checked positional record, including nested records, directly
+in a local or result. Both record and class bodies share the exact
+constructor lowering; named arguments, custom initializers, conversions
+and unsupported payloads are not silently lowered. A straight-line
+readonly method returning such a value can receive the existing inline
+hint because positional construction is an inline aggregate, not a heap
+allocation. Native code uses the same
 `YsName::new` and `ys_Name` getters/methods as integer records. No heap object,
 JNI or change to the provider ABI is required. This is not a native lowering
 of mutable `System.Numerics.Vector3` structs or record identity/equality.

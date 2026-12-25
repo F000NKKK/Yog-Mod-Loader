@@ -56,6 +56,7 @@ impl<'a> Records<'a> {
 
     pub(super) fn bind(&self, scope: &mut emit::Scope<'a>) {
         scope.record_types.extend(self.shapes.keys().copied());
+        scope.record_shapes.clone_from(&self.shapes);
         scope
             .record_fields
             .extend(self.shapes.iter().map(|(&name, params)| {
@@ -223,54 +224,13 @@ impl<'a> Records<'a> {
             ExprKind::Ident(name) if scope.fields.contains(name.as_str()) => {
                 Ok(format!("self.{}", emit::ident("f", name)?))
             }
-            ExprKind::New {
-                ty: Some(ty),
-                args: Some(args),
-                init,
-                items,
-            } if init.is_empty() && items.is_empty() => {
-                let TypeKind::Path {
-                    path,
-                    args: generics,
-                } = &ty.kind
-                else {
-                    return Err("unsupported native record constructor".into());
-                };
-                if path.len() != 1 || !generics.is_empty() {
-                    return Err("unsupported native record constructor".into());
-                }
-                let name = path[0].text.as_str();
-                let parts = self
-                    .shapes
-                    .get(name)
-                    .ok_or("not a supported native record constructor")?;
-                if args.len() != parts.len() {
-                    return Err(
-                        "native record construction needs every positional component".into(),
-                    );
-                }
-                let values = args
-                    .iter()
-                    .zip(*parts)
-                    .map(|(arg, part)| {
-                        if arg.name.is_some()
-                            || arg.pass.is_some()
-                            || self.checked_type(
-                                checked
-                                    .types
-                                    .of(&arg.value)
-                                    .ok_or("unchecked record argument")?,
-                            )? != self.declared_type(&part.ty)?
-                        {
-                            return Err(
-                                "native record construction requires exact positional values"
-                                    .into(),
-                            );
-                        }
-                        self.expression(&arg.value, checked, scope)
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                Ok(format!("Ys{name}::new({})", values.join(", ")))
+            ExprKind::New { .. }
+                if checked
+                    .types
+                    .of(expr)
+                    .is_some_and(|ty| scope.record_name(ty).is_some()) =>
+            {
+                emit::expression(expr, &checked.types, scope)
             }
             // Delegate scalar expressions to the existing checked native emitter.
             // User-defined record equality, casts and identity are not lowered.
