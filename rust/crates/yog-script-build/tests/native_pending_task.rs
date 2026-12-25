@@ -303,7 +303,7 @@ fn cancellable_delay_fuses_into_the_timer_frame_and_uses_the_existing_token() {
     assert!(!code.contains("CancellationSource::new"));
     for method in [
         "public static async Task<i32> Run(Seconds delay, CancellationToken token) { await Task.Delay(delay + 1s, token); return 1; }",
-        "public static async Task<i32> Run(CancellationToken token) { let source = CancellationTokenSource.Linked(token, token); source.Cancel(); return 1; }",
+        "public static async Task<i32> Run(CancellationToken token) { let source = CancellationTokenSource.Linked(token, token); let alias = source; alias.Cancel(); return 1; }",
     ] {
         let source = format!(
             "using System.Threading; using System.Threading.Tasks; public sealed class Unsupported {{ {method} }}"
@@ -639,6 +639,25 @@ fn authored_source_owns_deadline_and_preserves_disposal_semantics() {
         .code;
     assert!(code.contains("DriverPlan::Timers"));
     assert!(code.contains("ScriptCancellationSource::new()"));
+    assert!(code.contains("ScriptCancellationSource::linked("));
+    let shadowed = r#"using System.Threading;
+        using System.Threading.Tasks;
+        public readonly sealed class CancellationTokenSource {
+            public static CancellationTokenSource Linked(CancellationToken a, CancellationToken b) {
+                return new CancellationTokenSource();
+            }
+            public static async Task<i32> Run(CancellationToken token) {
+                let source = CancellationTokenSource.Linked(token, token);
+                return 1;
+            }
+        }"#;
+    assert!(
+        lower_project_with_runtime(&[NativeSource {
+            name: "ShadowedSource.ys",
+            text: shadowed
+        }])
+        .is_err()
+    );
     assert!(code.contains(".cancel_after("));
     assert!(code.contains(".dispose();"));
     assert!(code.contains("CancellationToken::none()"));

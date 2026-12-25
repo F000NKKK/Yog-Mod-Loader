@@ -47,6 +47,14 @@ impl<T> Task<T> {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn observer_count(&self) -> usize {
+        match &self.storage {
+            Storage::Ready(_) => 0,
+            Storage::Pending(shared) => shared.observer_count(),
+        }
+    }
+
     /// Identity of a pending completion, used only while retaining the task.
     pub(crate) fn pending_identity(&self) -> Option<usize> {
         match &self.storage {

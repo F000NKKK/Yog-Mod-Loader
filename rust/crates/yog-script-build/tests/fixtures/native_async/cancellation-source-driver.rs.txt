@@ -20,6 +20,13 @@ fn main() {
     for task in tasks { assert_eq!(wait(task.observe()),Err(TaskError::Cancelled)); }
     assert!(*wait(scheduler.with_context(||YsCancellationSourceWork::ys_Disarmed(long,disable,0.005)).observe()).unwrap());
     assert!(*wait(scheduler.with_context(||YsCancellationSourceWork::ys_Disposed(long,0.005)).observe()).unwrap());
+    assert!(*YsCancellationSourceWork::ys_Linked().result().unwrap().unwrap());
+    assert!(*YsCancellationSourceWork::ys_DetachedLink().result().unwrap().unwrap());
+    let linked_gate=TaskCompletionSource::new();
+    let linked_pending=scheduler.with_context(||YsCancellationSourceWork::ys_AcrossLinkedGate(linked_gate.task()));
+    assert!(!linked_pending.is_completed());
+    linked_gate.try_set_result(27);
+    assert_eq!(wait(linked_pending.observe()),Err(TaskError::Cancelled));
     let gate=TaskCompletionSource::new();
     let pending=scheduler.with_context(||YsCancellationSourceWork::ys_AcrossGate(gate.task()));
     assert!(!pending.is_completed());
@@ -27,5 +34,10 @@ fn main() {
     assert_eq!(wait(pending.observe()),Err(TaskError::Cancelled));
     let detached=scheduler.with_context(||YsCancellationSourceWork::ys_Detached(long,0.05));
     assert!(*detached.result().unwrap().unwrap());
+    let parent=yog_script_runtime::ScriptCancellationSource::new();
+    let detached_link=scheduler.with_context(||YsCancellationSourceWork::ys_DetachedLinkedScope(parent.token(),60.0));
+    assert!(*detached_link.result().unwrap().unwrap());
+    assert!(!parent.is_cancelled());
+    parent.cancel().unwrap();
     scheduler.shutdown(Duration::from_secs(1));
 }

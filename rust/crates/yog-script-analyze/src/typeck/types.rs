@@ -153,6 +153,25 @@ impl Types {
         self.library_cancellation_source
     }
 
+    /// The bundled factory returns a fresh owned source, never an alias
+    /// of either argument. Backends may use this for disposal/lowering.
+    pub fn is_linked_cancellation_source(&self, value: &Expr) -> bool {
+        use yog_script_ids::system::{CANCELLATION_TOKEN, CANCELLATION_TOKEN_SOURCE};
+        self.library_cancellation_source()
+            && self.of(value) == Some(&Type::own(CANCELLATION_TOKEN_SOURCE))
+            && self.method(value).is_some_and(|method| {
+                method.owner.as_deref() == Some(CANCELLATION_TOKEN_SOURCE)
+                    && method.owner_arity == 0
+                    && method.name == "Linked"
+                    && !method.extension
+                    && method.generics == 0
+                    && method.rest_from.is_none()
+                    && method.params
+                        == [Type::own(CANCELLATION_TOKEN), Type::own(CANCELLATION_TOKEN)]
+                    && method.ret == Type::own(CANCELLATION_TOKEN_SOURCE)
+            })
+    }
+
     /// True only for the unshadowed bundled channel endpoint declarations.
     pub fn library_channels(&self) -> bool {
         self.library_channels

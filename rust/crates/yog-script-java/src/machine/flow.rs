@@ -42,13 +42,11 @@ impl Gen<'_> {
                         Stmt::Local {
                             mutable: false,
                             ty: None,
-                            value: Some(Expr {
-                                kind: ExprKind::New { .. },
-                                ..
-                            }),
+                            value: Some(value),
                             binding: Binding::One(_),
                             ..
-                        }
+                        } if matches!(value.kind, ExprKind::New { .. })
+                            || g.types.is_linked_cancellation_source(value)
                     )
                     && !stmt_awaits(s)
                     && g.dropped_local(s, &stmts[i + 1..])

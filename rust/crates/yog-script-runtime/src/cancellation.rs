@@ -15,6 +15,8 @@ use crate::{
 };
 use yog_sync::{Arc, Mutex};
 
+use crate::cancellation_links::ParentLinks;
+
 enum DeadlineSlot {
     Open(Option<Deadline>),
     Closed,
@@ -89,7 +91,7 @@ impl CancellationSource {
         let _ = self.cancel_checked();
     }
 
-    fn cancel_checked(&self) -> Result<(), TaskError> {
+    pub(crate) fn cancel_checked(&self) -> Result<(), TaskError> {
         let previous = {
             let mut slot = self.deadline.lock();
             match *slot {
@@ -204,7 +206,15 @@ fn disposed() -> TaskError {
 /// The compiled IDisposable source uses the same native authority and
 /// deadline. Unlike the native host's cancellation-on-drop lease, releasing
 /// an authored source does not request cancellation.
-pub struct ScriptCancellationSource(CancellationSource);
+pub struct ScriptCancellationSource(SourceLifetime);
+
+enum SourceLifetime {
+    Owned(CancellationSource),
+    Linked {
+        authority: Arc<CancellationSource>,
+        links: Arc<ParentLinks>,
+    },
+}
 
 impl Default for ScriptCancellationSource {
     fn default() -> Self {
@@ -215,23 +225,46 @@ impl Default for ScriptCancellationSource {
 impl ScriptCancellationSource {
     #[must_use]
     pub fn new() -> Self {
-        Self(CancellationSource::new())
+        Self(SourceLifetime::Owned(CancellationSource::new()))
+    }
+
+    /// An independent authored source linked to both parents. Disposing it
+    /// releases the registrations, rather than permanently OR-ing tokens.
+    #[must_use]
+    pub fn linked(a: &CancellationToken, b: &CancellationToken) -> Self {
+        if !a.can_be_cancelled() && !b.can_be_cancelled() {
+            return Self::new();
+        }
+        let authority = Arc::new(CancellationSource::new());
+        let links = ParentLinks::attach(
+            Arc::clone(&authority),
+            authority.source.task(),
+            a.signals().iter().chain(b.signals()),
+        );
+        Self(SourceLifetime::Linked { authority, links })
+    }
+
+    fn authority(&self) -> &CancellationSource {
+        match &self.0 {
+            SourceLifetime::Owned(authority) => authority,
+            SourceLifetime::Linked { authority, .. } => authority,
+        }
     }
 
     #[must_use]
     pub fn token(&self) -> CancellationToken {
-        self.0.token()
+        self.authority().token()
     }
 
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
-        self.0.is_cancelled()
+        self.authority().is_cancelled()
     }
 
     /// # Errors
     /// The source has been explicitly disposed.
     pub fn cancel(&self) -> Result<(), TaskError> {
-        self.0.cancel_checked()
+        self.authority().cancel_checked()
     }
 
     /// Replace the deadline using the caller's entered scheduler.
@@ -242,7 +275,7 @@ impl ScriptCancellationSource {
         // Validate before the source state, matching the bundled JVM overload.
         const DISARM_TICKS: i64 = -10_000;
         if delay.ticks() == DISARM_TICKS {
-            return self.0.clear_checked();
+            return self.authority().clear_checked();
         }
         if delay.ticks() < 0 {
             return Err(TaskError::fault("invalid cancellation delay"));
@@ -250,11 +283,17 @@ impl ScriptCancellationSource {
         let duration = delay
             .cancellable_delay()
             .map_err(|_| TaskError::fault("cancellation delay exceeds timer range"))?;
-        self.0.arm_deadline(|| PreparedDeadline::current(duration))
+        self.authority()
+            .arm_deadline(|| PreparedDeadline::current(duration))
     }
 
     pub fn dispose(&self) {
-        self.0.dispose();
+        // The same admission gate decides cancellation from manual calls,
+        // parents, and disposal. Nothing invokes observers under that gate.
+        self.authority().dispose();
+        if let SourceLifetime::Linked { links, .. } = &self.0 {
+            links.detach();
+        }
     }
 }
 
@@ -356,3 +395,6 @@ impl CancellationToken {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -2,6 +2,7 @@
 //! machines. Ready-only compiler elision is independent of the pending path.
 
 mod cancellation;
+mod cancellation_links;
 mod channel;
 mod completion;
 mod deadline;

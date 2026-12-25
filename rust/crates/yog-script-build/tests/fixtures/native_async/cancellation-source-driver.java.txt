@@ -19,6 +19,14 @@
         }
         if(!t.CancellationSourceWorkScript.CancellationSourceWork.Disarmed(longWait,disable,0.005).Result())return "disarmed";
         if(!t.CancellationSourceWorkScript.CancellationSourceWork.Disposed(longWait,0.005).Result())return "disposed";
+        if(!t.CancellationSourceWorkScript.CancellationSourceWork.Linked().Result())return "linked";
+        if(!t.CancellationSourceWorkScript.CancellationSourceWork.DetachedLink().Result())return "detached link";
+        var linkedGate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var linkedPending=t.CancellationSourceWorkScript.CancellationSourceWork.AcrossLinkedGate(linkedGate.Task());
+        if(linkedPending.IsCompleted())return "linked did not suspend";
+        linkedGate.SetResult(27);
+        try{linkedPending.Result();return "linked cancellation lost";}
+        catch(java.util.concurrent.CancellationException expected){}
         var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
         var pending=t.CancellationSourceWorkScript.CancellationSourceWork.AcrossGate(gate.Task());
         if(pending.IsCompleted())return "source frame did not suspend";
@@ -31,6 +39,16 @@
         for(int i=0;i<64;i++)
             if(!t.CancellationSourceWorkScript.CancellationSourceWork.Detached(longWait,60).Result())return "detached";
         if(pool.getQueue().size()!=before+64)return "implicit source disposal did not disarm, or cancelled child";
+        var parent=new dev.yog.script.threading.CancellationTokenSource();
+        var callbacks=dev.yog.script.threading.CancellationTokenSource.class.getDeclaredField("callbacks");
+        callbacks.setAccessible(true);
+        int linkedBefore=pool.getQueue().size();
+        for(int i=0;i<64;i++)
+            if(!t.CancellationSourceWorkScript.CancellationSourceWork.DetachedLinkedScope(parent.Token(),60).Result())return "detached linked scope";
+        var registrations=(java.util.Collection<?>)callbacks.get(parent);
+        if(registrations!=null&&!registrations.isEmpty())return "implicit linked scope leaked parent registrations";
+        parent.Cancel();
+        if(pool.getQueue().size()!=linkedBefore+64)return "disposed linked scope cancelled detached children";
         return "PASS";
     }catch(Throwable failure){return failure.toString();}
 }).get()

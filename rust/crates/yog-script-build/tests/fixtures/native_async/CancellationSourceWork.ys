@@ -88,4 +88,40 @@ public sealed class CancellationSourceWork {
         token.ThrowIfCancellationRequested();
         return !token.CanBeCanceled && !token.IsCancellationRequested;
     }
+    public static async Task<bool> Linked() {
+        let a = new CancellationTokenSource();
+        let b = new CancellationTokenSource();
+        let linked = CancellationTokenSource.Linked(a.Token, b.Token);
+        let token = linked.Token;
+        let initially = !token.IsCancellationRequested;
+        b.Cancel();
+        let nested = CancellationTokenSource.Linked(token, CancellationToken.None);
+        return initially && token.IsCancellationRequested && linked.IsCancellationRequested
+            && nested.IsCancellationRequested && !a.IsCancellationRequested;
+    }
+
+    public static async Task<bool> DetachedLink() {
+        let parent = new CancellationTokenSource();
+        let linked = CancellationTokenSource.Linked(parent.Token, parent.Token);
+        let token = linked.Token;
+        linked.Dispose();
+        parent.Cancel();
+        return token.CanBeCanceled && !token.IsCancellationRequested;
+    }
+
+    public static async Task<bool> AcrossLinkedGate(Task<i32> gate) {
+        let parent = new CancellationTokenSource();
+        let linked = CancellationTokenSource.Linked(parent.Token, CancellationToken.None);
+        let token = linked.Token;
+        let timer = Task.Delay(60s, token);
+        let value = await gate;
+        parent.Cancel();
+        await timer;
+        return value == 27;
+    }
+    public static async Task<bool> DetachedLinkedScope(CancellationToken parent, Seconds wait) {
+        let linked = CancellationTokenSource.Linked(parent, CancellationToken.None);
+        let timer = Task.Delay(wait, linked.Token);
+        return !timer.IsCompleted;
+    }
 }

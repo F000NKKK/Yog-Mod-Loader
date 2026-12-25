@@ -25,6 +25,14 @@ impl<T> Shared<T> {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn observer_count(&self) -> usize {
+        match &*self.state.lock() {
+            State::Pending(waiters) => waiters.iter().flatten().count(),
+            State::Complete(_) => 0,
+        }
+    }
+
     pub(crate) fn status(&self) -> TaskStatus {
         match &*self.state.lock() {
             State::Pending(_) => TaskStatus::Pending,

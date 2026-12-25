@@ -72,9 +72,13 @@ use `CancellationTokenSource::cancel_after(&scheduler, duration)` and
 `clear_deadline()`. They reuse the existing timer-enabled
 scheduler, atomically revoke a superseded registration, and publish
 cancellation outside the source gate. Scheduler shutdown drops pending
-timers; a live source can be rearmed. Native callback registration,
-language-level source/deadline construction and general select
-remain subsequent layers.
+timers; a live source can be rearmed. Compiled immutable owned source locals support construction, Cancel,
+CancelAfter, Dispose and Linked(a, b). Authored linked sources register
+directly on the existing parent completion signals; they detach on
+cancellation or disposal, with no scheduler worker or forwarding task.
+Unlike host leases, dropping an authored source leaves uncancelled tokens
+pending. Native user callback registration and general select remain
+subsequent layers.
 
 ## In-memory channels
 

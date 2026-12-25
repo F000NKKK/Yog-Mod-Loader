@@ -951,13 +951,24 @@ Runtime-linked linear async Yog Script may construct the bundled
 `CancellationTokenSource`, read its Token and status, Cancel, CancelAfter,
 disarm and Dispose, with the original token usable across awaits.
 The generated Rust source owns the same runtime authority through a
-transparent lifetime wrapper; releasing it disarms the deadline without
+lifetime wrapper; releasing it disarms the deadline without
 cancelling detached child tasks or faulting surviving tokens.
 JVM async machines release fresh immutable untransferred disposable
 locals from a linear method scope in reverse order before settling the task,
 preserving primary and suppressed cleanup failures. Other ownership scopes,
-transfers, saved/reloaded cancellation sources, linked sources and callback
-registration in generated native code are outside this parity claim.
+transfers, saved/reloaded cancellation sources and callback registration
+in generated native code are outside this parity claim.
+
+The bundled Linked(a, b) factory is also lowered for immutable inferred
+owned source locals. Unlike native host linked leases (a permanent flattened
+union), these authored sources own detachable notifications on both parents
+and their own completion. The first terminal signal selects cancellation
+synchronously without a forwarding task or timer; Dispose releases the
+registrations without cancelling. Parent completion before attachment,
+duplicate parents, None, nested sources, manual cancellation, deadline
+expiry and scope-end cleanup are covered. The JVM terminal cleanup recognizes
+this exact fresh factory as well. This does not yet include arbitrary
+factory/ownership analysis or user callback registration.
 
 ## On the JVM
 

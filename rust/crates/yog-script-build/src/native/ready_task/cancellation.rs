@@ -21,10 +21,45 @@ pub(super) fn is_token_type(ty: &ast::Type) -> bool {
 
 impl ReadyBody<'_> {
     /// Only a new, unaliased source local has the authored IDisposable
-    /// ownership contract. Never lower an arbitrary object or linked source.
+    /// ownership contract. The bundled Linked factory also creates a fresh lease.
     pub(super) fn cancellation_source_local(&self, value: &Expr) -> Result<Option<String>> {
         if self.checked(value)? != &Type::own(CANCELLATION_TOKEN_SOURCE) {
             return Ok(None);
+        }
+        if self.types.is_linked_cancellation_source(value) {
+            let ExprKind::Call { callee, args } = &value.kind else {
+                return Err("native Linked requires the bundled factory call".into());
+            };
+            let ExprKind::Member {
+                expr,
+                name,
+                safe: false,
+            } = &callee.kind
+            else {
+                return Err("native Linked requires a static factory call".into());
+            };
+            if !matches!(&expr.kind, ExprKind::Ident(owner) if owner == CANCELLATION_TOKEN_SOURCE)
+                || self.types.is_local(expr)
+                || name.text != "Linked"
+                || !self.runtime_linked
+            {
+                return Err("native Linked requires the bundled factory (--runtime)".into());
+            }
+            let [a, b] = args.as_slice() else {
+                return Err("native Linked requires two tokens".into());
+            };
+            if a.name.is_some() || a.pass.is_some() || b.name.is_some() || b.pass.is_some() {
+                return Err("native Linked requires positional tokens".into());
+            }
+            let a = self
+                .token_expression(&a.value)?
+                .ok_or("native Linked requires checked tokens")?;
+            let b = self
+                .token_expression(&b.value)?
+                .ok_or("native Linked requires checked tokens")?;
+            return Ok(Some(format!(
+                "::yog_script_runtime::ScriptCancellationSource::linked(&{a}, &{b})"
+            )));
         }
         let ExprKind::New {
             ty: Some(_),

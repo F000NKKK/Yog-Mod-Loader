@@ -150,3 +150,76 @@ fn concurrent_disposal_and_replacement_leave_no_late_deadline() {
     }
     eventually(|| metrics(&runtime) == baseline);
 }
+
+#[test]
+fn linked_sources_are_eager_detachable_and_need_no_scheduler() {
+    let a = ScriptCancellationSource::new();
+    let b = ScriptCancellationSource::new();
+    let linked = ScriptCancellationSource::linked(&a.token(), &b.token());
+    let nested = ScriptCancellationSource::linked(&linked.token(), &a.token());
+    assert!(!linked.is_cancelled() && !nested.is_cancelled());
+    let token = linked.token();
+    b.cancel().unwrap();
+    // Synchronous publication without a scheduler or observer polling.
+    assert!(token.is_cancelled() && nested.is_cancelled());
+    assert!(!a.is_cancelled());
+
+    let detached = ScriptCancellationSource::linked(&a.token(), &a.token());
+    let token = detached.token();
+    detached.dispose();
+    drop(detached);
+    a.cancel().unwrap();
+    assert!(!token.is_cancelled());
+
+    let late = ScriptCancellationSource::linked(&a.token(), &b.token());
+    assert!(late.is_cancelled());
+    late.dispose();
+    assert!(late.is_cancelled());
+}
+
+#[test]
+fn linked_sources_unregister_on_manual_cancel_deadline_and_dispose() {
+    let runtime = scheduler(DriverPlan::Timers);
+    let parent = ScriptCancellationSource::new();
+    let sources = (0..256)
+        .map(|_| ScriptCancellationSource::linked(&parent.token(), &parent.token()))
+        .collect::<Vec<_>>();
+    assert_eq!(metrics(&runtime), 0);
+    for source in &sources[..128] {
+        source.cancel().unwrap();
+    }
+    for source in &sources[128..192] {
+        runtime
+            .with_context(|| source.cancel_after(TimeSpan::from_ticks(20_000)))
+            .unwrap();
+    }
+    for source in &sources[192..] {
+        source.dispose();
+    }
+    eventually(|| {
+        sources[..192]
+            .iter()
+            .all(ScriptCancellationSource::is_cancelled)
+    });
+    eventually(|| metrics(&runtime) == 0);
+    parent.cancel().unwrap();
+    assert!(sources[192..].iter().all(|source| !source.is_cancelled()));
+}
+
+#[test]
+fn concurrent_parent_cancellation_and_disposal_make_one_final_selection() {
+    for _ in 0..256 {
+        let parent = ScriptCancellationSource::new();
+        let other = ScriptCancellationSource::new();
+        let linked = ScriptCancellationSource::linked(&parent.token(), &other.token());
+        thread::scope(|scope| {
+            scope.spawn(|| parent.cancel().unwrap());
+            scope.spawn(|| linked.dispose());
+        });
+        let token = linked.token();
+        let selected = token.is_cancelled();
+        other.cancel().unwrap();
+        drop(linked);
+        assert_eq!(token.is_cancelled(), selected);
+    }
+}
