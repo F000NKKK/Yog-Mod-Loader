@@ -6,8 +6,16 @@ using System.Threading.Tasks;
 /// Dependencies compose into typed pairs rather than a fixed argument limit.
 public static class Dependencies {
     public static Dependency<Shared<T>> Of<T>() {
-        return new Dependency<Shared<T>>(new Type[] { typeof(T) }, scope => scope.Resolve<T>(),
-            scope => scope.ResolveAsync<T>());
+        return At<T>(typeof(T));
+    }
+
+    public static Dependency<Shared<T>> Keyed<T, TKey>() {
+        return At<T>(typeof(KeyedService<T, TKey>));
+    }
+
+    private static Dependency<Shared<T>> At<T>(Type key) {
+        return new Dependency<Shared<T>>(new Type[] { key }, scope => scope.ResolveAt<T>(key),
+            scope => scope.ResolveAsyncAt<T>(key));
     }
 
     public static Dependency<(TFirst, TSecond)> Pair<TFirst, TSecond>(Dependency<TFirst> first, Dependency<TSecond> second) {

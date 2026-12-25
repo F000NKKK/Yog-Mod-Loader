@@ -1,0 +1,77 @@
+using System.DependencyInjection;
+using System.Threading.Tasks;
+
+public class QualifiedProbe {
+    public static bool Lifetimes() {
+        let mut builder = new ContainerBuilder();
+        builder.Register<IQualifiedClock>(Lifetime.Singleton, () => new Shared<IQualifiedClock>(new QualifiedClock(1)));
+        builder.RegisterKeyed<IQualifiedClock, PrimaryKey>(Lifetime.Singleton, () => new Shared<IQualifiedClock>(new QualifiedClock(2)));
+        builder.RegisterKeyed<IQualifiedClock, QualifiedKey<QualifiedKey<SecondaryKey>>>(Lifetime.Scoped, () => new Shared<IQualifiedClock>(new QualifiedClock(3)));
+        builder.Register<QualifiedConsumer, (Shared<IQualifiedClock>, Shared<IQualifiedClock>)>(Lifetime.Scoped,
+            Dependencies.Pair(Dependencies.Of<IQualifiedClock>(), Dependencies.Keyed<IQualifiedClock, PrimaryKey>()),
+            pair => new Shared<QualifiedConsumer>(new QualifiedConsumer(pair.Item1, pair.Item2)));
+        let root = builder.Build();
+        let one = root.CreateScope();
+        let two = root.CreateScope();
+        let consumer = one.Resolve<QualifiedConsumer>();
+        let scoped = one.ResolveKeyed<IQualifiedClock, QualifiedKey<QualifiedKey<SecondaryKey>>>();
+        return consumer.Value.First.Value.Ticks() == 1 && consumer.Value.Second.Value.Ticks() == 2
+            && Shared<IQualifiedClock>.Same(consumer.Value.Second, two.ResolveKeyed<IQualifiedClock, PrimaryKey>())
+            && scoped.Value.Ticks() == 3
+            && Shared<IQualifiedClock>.Same(scoped, one.ResolveKeyed<IQualifiedClock, QualifiedKey<QualifiedKey<SecondaryKey>>>())
+            && !Shared<IQualifiedClock>.Same(scoped, two.ResolveKeyed<IQualifiedClock, QualifiedKey<QualifiedKey<SecondaryKey>>>());
+    }
+
+    public static Container BuildAsync(TaskCompletionSource<Shared<IQualifiedClock>> gate, Action<string> note, Action started) {
+        let mut builder = new ContainerBuilder();
+        builder.RegisterKeyedAsync<IQualifiedClock, PrimaryKey>(Lifetime.Singleton, () => {
+            started();
+            return gate.Task;
+        });
+        builder.RegisterKeyed<IQualifiedClock, SecondaryKey>(Lifetime.Singleton, () => new Shared<IQualifiedClock>(new QualifiedClock(5)));
+        builder.RegisterKeyedAsync<QualifiedConsumer, PrimaryKey, (Shared<IQualifiedClock>, Shared<IQualifiedClock>)>(Lifetime.Scoped,
+            Dependencies.Pair(Dependencies.Keyed<IQualifiedClock, PrimaryKey>(), Dependencies.Keyed<IQualifiedClock, SecondaryKey>()),
+            pair => Task.FromResult(new Shared<QualifiedConsumer>(new QualifiedConsumer(pair.Item1, pair.Item2))));
+        builder.OnDisposeKeyedAsync<QualifiedConsumer, PrimaryKey>(value => { note("consumer"); return Task.CompletedTask; });
+        builder.OnDisposeKeyedAsync<IQualifiedClock, PrimaryKey>(value => { note("primary"); return Task.CompletedTask; });
+        builder.OnDisposeKeyedAsync<IQualifiedClock, SecondaryKey>(value => { note("secondary"); return Task.CompletedTask; });
+        return builder.Build();
+    }
+
+    public static void Missing() {
+        let mut builder = new ContainerBuilder();
+        builder.Register<IQualifiedClock>(Lifetime.Singleton, () => new Shared<IQualifiedClock>(new QualifiedClock(1)));
+        builder.RegisterKeyed<IQualifiedClock, PrimaryKey, Shared<IQualifiedClock>>(Lifetime.Transient,
+            Dependencies.Keyed<IQualifiedClock, SecondaryKey>(), value => value);
+        builder.Build();
+    }
+
+    public static void Cycle() {
+        let mut builder = new ContainerBuilder();
+        builder.RegisterKeyed<IQualifiedClock, PrimaryKey, Shared<IQualifiedClock>>(Lifetime.Transient,
+            Dependencies.Keyed<IQualifiedClock, SecondaryKey>(), value => value);
+        builder.RegisterKeyed<IQualifiedClock, SecondaryKey, Shared<IQualifiedClock>>(Lifetime.Transient,
+            Dependencies.Keyed<IQualifiedClock, PrimaryKey>(), value => value);
+        builder.Build();
+    }
+
+    public static void Captive() {
+        let mut builder = new ContainerBuilder();
+        builder.RegisterKeyed<IQualifiedClock, PrimaryKey>(Lifetime.Scoped, () => new Shared<IQualifiedClock>(new QualifiedClock(1)));
+        builder.RegisterKeyed<IQualifiedClock, SecondaryKey, Shared<IQualifiedClock>>(Lifetime.Singleton,
+            Dependencies.Keyed<IQualifiedClock, PrimaryKey>(), value => value);
+        builder.Build();
+    }
+
+    public static void Duplicate() {
+        let mut builder = new ContainerBuilder();
+        builder.RegisterKeyed<IQualifiedClock, PrimaryKey>(Lifetime.Singleton, () => new Shared<IQualifiedClock>(new QualifiedClock(1)));
+        builder.RegisterKeyed<IQualifiedClock, PrimaryKey>(Lifetime.Singleton, () => new Shared<IQualifiedClock>(new QualifiedClock(2)));
+    }
+
+    public static Container Existing() {
+        let mut builder = new ContainerBuilder();
+        builder.RegisterKeyed<IQualifiedClock, PrimaryKey>(Lifetime.Singleton, () => new Shared<IQualifiedClock>(new QualifiedClock(9)));
+        return builder.Build();
+    }
+}

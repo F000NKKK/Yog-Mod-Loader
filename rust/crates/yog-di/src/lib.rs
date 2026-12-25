@@ -14,7 +14,9 @@ mod scope;
 
 pub use builder::ContainerBuilder;
 pub use container::Container;
-pub use dependency::{Dependencies, Dependency, ResolveFuture, dependency};
+pub use dependency::{
+    Dependencies, Dependency, KeyedDependency, ResolveFuture, dependency, keyed_dependency,
+};
 pub use error::Error;
 pub use key::ServiceKey;
 pub use lifetime::Lifetime;

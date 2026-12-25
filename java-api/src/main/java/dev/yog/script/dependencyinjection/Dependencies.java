@@ -6,16 +6,24 @@ public class Dependencies {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void $describe(dev.yog.script.reflection.TypeDescription d) {
         d.Method("Of", dev.yog.script.reflection.MemberInfo.STATIC, new String[] { "T" }, (o, a) -> dev.yog.script.dependencyinjection.Dependencies.Of((dev.yog.script.Type) a[0])).TakesTypes().Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Dependency.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) }));
+        d.Method("Keyed", dev.yog.script.reflection.MemberInfo.STATIC, new String[] { "T", "TKey" }, (o, a) -> dev.yog.script.dependencyinjection.Dependencies.Keyed((dev.yog.script.Type) a[0], (dev.yog.script.Type) a[1])).TakesTypes().Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Dependency.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) }));
+        d.Method("At", dev.yog.script.reflection.MemberInfo.STATIC | dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] { "T" }, (o, a) -> dev.yog.script.dependencyinjection.Dependencies.At((dev.yog.script.Type) a[0], (dev.yog.script.Type) a[1])).TakesTypes().Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Dependency.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) })).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false);
         d.Method("Pair", dev.yog.script.reflection.MemberInfo.STATIC, new String[] { "TFirst", "TSecond" }, (o, a) -> dev.yog.script.dependencyinjection.Dependencies.Pair((dev.yog.script.Type) a[0], (dev.yog.script.Type) a[1], (dev.yog.script.dependencyinjection.Dependency) a[2], (dev.yog.script.dependencyinjection.Dependency) a[3])).TakesTypes().Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Dependency.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.ValueTuple2.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0), d.MethodParameter(1) }) })).Takes("first", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Dependency.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }), false).Takes("second", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Dependency.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(1) }), false);
     }
     public Dependencies() {
         super();
     }
     public static <T> dev.yog.script.dependencyinjection.Dependency<dev.yog.script.Shared<T>> Of(dev.yog.script.Type $typeT) {
-        return new dev.yog.script.dependencyinjection.Dependency<dev.yog.script.Shared<T>>(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { $typeT }) }, new dev.yog.script.Type[] { $typeT }, (scope) -> {
-    return scope.<T>Resolve($typeT);
+        return dev.yog.script.dependencyinjection.Dependencies.<T>At($typeT, $typeT);
+    }
+    public static <T, TKey> dev.yog.script.dependencyinjection.Dependency<dev.yog.script.Shared<T>> Keyed(dev.yog.script.Type $typeT, dev.yog.script.Type $typeTKey) {
+        return dev.yog.script.dependencyinjection.Dependencies.<T>At($typeT, dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.KeyedService.class).MakeGenericType(new dev.yog.script.Type[] { $typeT, $typeTKey }));
+    }
+    private static <T> dev.yog.script.dependencyinjection.Dependency<dev.yog.script.Shared<T>> At(dev.yog.script.Type $typeT, dev.yog.script.Type key) {
+        return new dev.yog.script.dependencyinjection.Dependency<dev.yog.script.Shared<T>>(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { $typeT }) }, new dev.yog.script.Type[] { key }, (scope) -> {
+    return scope.<T>ResolveAt($typeT, key);
 }, (scope) -> {
-    return scope.<T>ResolveAsync($typeT);
+    return scope.<T>ResolveAsyncAt($typeT, key);
 });
     }
     public static <TFirst, TSecond> dev.yog.script.dependencyinjection.Dependency<dev.yog.script.ValueTuple2<TFirst, TSecond>> Pair(dev.yog.script.Type $typeTFirst, dev.yog.script.Type $typeTSecond, dev.yog.script.dependencyinjection.Dependency<TFirst> first, dev.yog.script.dependencyinjection.Dependency<TSecond> second) {

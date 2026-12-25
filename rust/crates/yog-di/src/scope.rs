@@ -37,11 +37,34 @@ impl Scope {
     /// The service is unregistered, a factory failed, or asynchronous activation
     /// is required for the service or one of its dependencies.
     pub fn resolve<T: ?Sized + Send + Sync + 'static>(&self) -> Result<Arc<T>, Error> {
+        self.resolve_at(ServiceKey::of::<T>())
+    }
+
+    /// Resolves an exact service and type qualifier, with no default fallback.
+    /// # Errors
+    /// Missing service, failed factory, or asynchronous activation required.
+    pub fn resolve_keyed<T: ?Sized + Send + Sync + 'static, K: ?Sized + 'static>(
+        &self,
+    ) -> Result<Arc<T>, Error> {
+        self.resolve_at(ServiceKey::keyed::<T, K>())
+    }
+
+    fn resolve_at<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        key: ServiceKey,
+    ) -> Result<Arc<T>, Error> {
         if self.closed {
             return Err(Error::ScopeDisposed);
         }
-        let key = ServiceKey::of::<T>();
         let index = self.graph.index(key)?;
+        self.resolve_sync_index(key, index)
+    }
+
+    fn resolve_sync_index<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        key: ServiceKey,
+        index: usize,
+    ) -> Result<Arc<T>, Error> {
         if self.graph.requires_async[index] {
             return Err(Error::AsyncActivationRequired(key));
         }
@@ -61,13 +84,28 @@ impl Scope {
     /// # Errors
     /// The service is unregistered or a factory failed.
     pub async fn resolve_async<T: ?Sized + Send + Sync + 'static>(&self) -> Result<Arc<T>, Error> {
+        self.resolve_async_at(ServiceKey::of::<T>()).await
+    }
+
+    /// Resolves an exact qualified service using the same async cache.
+    /// # Errors
+    /// Missing service or failed activation.
+    pub async fn resolve_keyed_async<T: ?Sized + Send + Sync + 'static, K: ?Sized + 'static>(
+        &self,
+    ) -> Result<Arc<T>, Error> {
+        self.resolve_async_at(ServiceKey::keyed::<T, K>()).await
+    }
+
+    async fn resolve_async_at<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        key: ServiceKey,
+    ) -> Result<Arc<T>, Error> {
         if self.closed {
             return Err(Error::ScopeDisposed);
         }
-        let key = ServiceKey::of::<T>();
         let index = self.graph.index(key)?;
         if !self.graph.requires_async[index] {
-            return self.resolve();
+            return self.resolve_sync_index(key, index);
         }
         let entry = &self.graph.entries[index];
         let erased = match self.slot(index, entry.lifetime) {

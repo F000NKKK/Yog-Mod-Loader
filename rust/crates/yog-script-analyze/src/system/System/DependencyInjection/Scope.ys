@@ -16,34 +16,40 @@ public readonly sealed class Scope : IDisposable, IAsyncDisposable {
         _scoped = new Lock<Dictionary<Type, ActivationSlot>?>(root.CreateScopedSlots());
     }
 
-    public readonly Shared<T> Resolve<T>() => _lifetime.Run<Shared<T>>(() => ActivateSync<T>());
+    public readonly Shared<T> Resolve<T>() => ResolveAt<T>(typeof(T));
 
-    private readonly Shared<T> ActivateSync<T>() {
-        let key = typeof(T);
+    public readonly Shared<T> ResolveKeyed<T, TKey>() => ResolveAt<T>(typeof(KeyedService<T, TKey>));
+
+    internal readonly Shared<T> ResolveAt<T>(Type key) => _lifetime.Run<Shared<T>>(() => ActivateSync<T>(key));
+
+    private readonly Shared<T> ActivateSync<T>(Type key) {
         let entry = _root.Registration(key);
         let slot = Slot(key, entry.Lifetime);
-        if (_root.RequiresAsync(key)) { panic!("async activation required for " + key.Name); }
+        if (_root.RequiresAsync(key)) { panic!("async activation required for " + (key.FullName ?? key.Name)); }
         return ResolveSync<T>(entry, slot);
     }
 
-    public readonly Task<Shared<T>> ResolveAsync<T>() =>
-        _lifetime.RunAsync<Shared<T>>(() => ActivateAsync<T>());
+    public readonly Task<Shared<T>> ResolveAsync<T>() => ResolveAsyncAt<T>(typeof(T));
 
-    private readonly async Task<Shared<T>> ActivateAsync<T>() {
-        let key = typeof(T);
+    public readonly Task<Shared<T>> ResolveKeyedAsync<T, TKey>() => ResolveAsyncAt<T>(typeof(KeyedService<T, TKey>));
+
+    internal readonly Task<Shared<T>> ResolveAsyncAt<T>(Type key) =>
+        _lifetime.RunAsync<Shared<T>>(() => ActivateAsync<T>(key));
+
+    private readonly async Task<Shared<T>> ActivateAsync<T>(Type key) {
         let entry = _root.Registration(key);
         let slot = Slot(key, entry.Lifetime);
         if (!_root.RequiresAsync(key)) { return ResolveSync<T>(entry, slot); }
         if (entry.Lifetime == Lifetime.Transient) {
             return (Shared<T>)await entry.CreateAsync(this).ConfigureAwait(false);
         }
-        if (slot == null) { panic!("missing async activation slot " + key.Name); }
+        if (slot == null) { panic!("missing async activation slot " + (key.FullName ?? key.Name)); }
         return (Shared<T>)await slot.GetAsync(() => entry.CreateAsync(this)).ConfigureAwait(false);
     }
 
     private readonly Shared<T> ResolveSync<T>(Registration entry, ActivationSlot? slot) {
         if (entry.Lifetime == Lifetime.Transient) { return (Shared<T>)entry.Create(this); }
-        if (slot == null) { panic!("missing scoped slot " + entry.Service.Name); }
+        if (slot == null) { panic!("missing scoped slot " + (entry.Service.FullName ?? entry.Service.Name)); }
         return (Shared<T>)slot.Get(() => entry.Create(this));
     }
 

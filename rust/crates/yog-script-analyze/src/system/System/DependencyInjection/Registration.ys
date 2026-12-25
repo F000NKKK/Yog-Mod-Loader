@@ -15,7 +15,7 @@ internal readonly sealed class Registration(Type service, Lifetime lifetime, Typ
         new Registration(service, lifetime, Dependencies, factory, asyncFactory, callback);
 
     internal readonly object Create(Scope scope) {
-        if (factory == null) { panic!("async activation required for " + service.Name); }
+        if (factory == null) { panic!("async activation required for " + (service.FullName ?? service.Name)); }
         return factory(scope);
     }
 

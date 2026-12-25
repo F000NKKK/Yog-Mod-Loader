@@ -38,6 +38,36 @@ pub fn dependency<T: ?Sized + Send + Sync + 'static>() -> Dependency<T> {
     Dependency(PhantomData)
 }
 
+/// A zero-sized declaration of a qualified service dependency.
+pub struct KeyedDependency<T: ?Sized, K: ?Sized>(PhantomData<fn() -> T>, PhantomData<fn() -> K>);
+
+/// Declares an input with an exact type qualifier.
+#[must_use]
+pub fn keyed_dependency<T: ?Sized + Send + Sync + 'static, K: ?Sized + 'static>()
+-> KeyedDependency<T, K> {
+    KeyedDependency(PhantomData, PhantomData)
+}
+
+impl<T: ?Sized, K: ?Sized> sealed::Sealed for KeyedDependency<T, K> {}
+
+impl<T: ?Sized + Send + Sync + 'static, K: ?Sized + 'static> Dependencies
+    for KeyedDependency<T, K>
+{
+    type Values = Arc<T>;
+
+    fn keys(&self, keys: &mut Vec<ServiceKey>) {
+        keys.push(ServiceKey::keyed::<T, K>());
+    }
+
+    fn resolve(&self, scope: &Scope) -> Result<Self::Values, Error> {
+        scope.resolve_keyed::<T, K>()
+    }
+
+    fn resolve_async<'a>(&'a self, scope: &'a Scope) -> ResolveFuture<'a, Self::Values> {
+        Box::pin(scope.resolve_keyed_async::<T, K>())
+    }
+}
+
 impl sealed::Sealed for () {}
 
 impl Dependencies for () {

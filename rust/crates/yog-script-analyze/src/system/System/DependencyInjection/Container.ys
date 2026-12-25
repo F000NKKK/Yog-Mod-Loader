@@ -40,7 +40,7 @@ public readonly sealed class Container : IDisposable, IAsyncDisposable {
     internal readonly Registration Registration(Type key) {
         lock (_registrations, ref let entries) {
             let entry = entries.TryGetValue(key);
-            if (entry == null) { panic!("missing service " + key.Name); }
+            if (entry == null) { panic!("missing service " + (key.FullName ?? key.Name)); }
             return entry;
         }
     }

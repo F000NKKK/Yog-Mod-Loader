@@ -8,38 +8,78 @@ public sealed class ContainerBuilder {
     private readonly Dictionary<Type, Registration> _registrations = new Dictionary<Type, Registration>();
 
     public void Register<T>(Lifetime lifetime, Func<Shared<T>> factory) {
-        Add(new Registration(typeof(T), lifetime, new Type[] {}, scope => factory(),
+        RegisterAt<T>(typeof(T), lifetime, factory);
+    }
+
+    /// Register a distinct implementation under a qualifier type.
+    public void RegisterKeyed<T, TKey>(Lifetime lifetime, Func<Shared<T>> factory) {
+        RegisterAt<T>(typeof(KeyedService<T, TKey>), lifetime, factory);
+    }
+
+    private void RegisterAt<T>(Type key, Lifetime lifetime, Func<Shared<T>> factory) {
+        Add(new Registration(key, lifetime, new Type[] {}, scope => factory(),
             scope => Task.FromResult<object>(factory()), null));
     }
 
     public void Register<T, TInput>(Lifetime lifetime, Dependency<TInput> dependencies, Func<TInput, Shared<T>> factory) {
-        Add(new Registration(typeof(T), lifetime, dependencies.Keys, scope => factory(dependencies.Activate(scope)),
+        RegisterAt<T, TInput>(typeof(T), lifetime, dependencies, factory);
+    }
+
+    public void RegisterKeyed<T, TKey, TInput>(Lifetime lifetime, Dependency<TInput> dependencies, Func<TInput, Shared<T>> factory) {
+        RegisterAt<T, TInput>(typeof(KeyedService<T, TKey>), lifetime, dependencies, factory);
+    }
+
+    private void RegisterAt<T, TInput>(Type key, Lifetime lifetime, Dependency<TInput> dependencies, Func<TInput, Shared<T>> factory) {
+        Add(new Registration(key, lifetime, dependencies.Keys, scope => factory(dependencies.Activate(scope)),
             async scope => factory(await dependencies.ActivateAsync(scope)), null));
     }
 
     public void RegisterAsync<T>(Lifetime lifetime, Func<Task<Shared<T>>> factory) {
-        Add(new Registration(typeof(T), lifetime, new Type[] {}, null,
+        RegisterAsyncAt<T>(typeof(T), lifetime, factory);
+    }
+
+    public void RegisterKeyedAsync<T, TKey>(Lifetime lifetime, Func<Task<Shared<T>>> factory) {
+        RegisterAsyncAt<T>(typeof(KeyedService<T, TKey>), lifetime, factory);
+    }
+
+    private void RegisterAsyncAt<T>(Type key, Lifetime lifetime, Func<Task<Shared<T>>> factory) {
+        Add(new Registration(key, lifetime, new Type[] {}, null,
             async scope => await factory(), null));
     }
 
     public void RegisterAsync<T, TInput>(Lifetime lifetime, Dependency<TInput> dependencies, Func<TInput, Task<Shared<T>>> factory) {
-        Add(new Registration(typeof(T), lifetime, dependencies.Keys, null,
+        RegisterAsyncAt<T, TInput>(typeof(T), lifetime, dependencies, factory);
+    }
+
+    public void RegisterKeyedAsync<T, TKey, TInput>(Lifetime lifetime, Dependency<TInput> dependencies, Func<TInput, Task<Shared<T>>> factory) {
+        RegisterAsyncAt<T, TInput>(typeof(KeyedService<T, TKey>), lifetime, dependencies, factory);
+    }
+
+    private void RegisterAsyncAt<T, TInput>(Type key, Lifetime lifetime, Dependency<TInput> dependencies, Func<TInput, Task<Shared<T>>> factory) {
+        Add(new Registration(key, lifetime, dependencies.Keys, null,
             async scope => await factory(await dependencies.ActivateAsync(scope)), null));
     }
 
     /// Attach explicit asynchronous cleanup to an activated cached service.
     public void OnDisposeAsync<T>(Func<Shared<T>, Task> callback) {
-        let key = typeof(T);
+        OnDisposeAt<T>(typeof(T), callback);
+    }
+
+    public void OnDisposeKeyedAsync<T, TKey>(Func<Shared<T>, Task> callback) {
+        OnDisposeAt<T>(typeof(KeyedService<T, TKey>), callback);
+    }
+
+    private void OnDisposeAt<T>(Type key, Func<Shared<T>, Task> callback) {
         let registration = _registrations.TryGetValue(key);
-        if (registration == null) { panic!("missing service " + key.Name); }
+        if (registration == null) { panic!("missing service " + (key.FullName ?? key.Name)); }
         if (registration.Lifetime == Lifetime.Transient) { panic!("async disposal requires a cached lifetime"); }
-        if (registration.Disposer != null) { panic!("duplicate disposal callback " + key.Name); }
+        if (registration.Disposer != null) { panic!("duplicate disposal callback " + (key.FullName ?? key.Name)); }
         _registrations[key] = registration.WithDisposer(value => callback((Shared<T>)value));
     }
 
     private void Add(Registration registration) {
         if (_registrations.ContainsKey(registration.Service)) {
-            panic!("duplicate service " + registration.Service.Name);
+            panic!("duplicate service " + (registration.Service.FullName ?? registration.Service.Name));
         }
         _registrations.Add(registration.Service, registration);
     }
@@ -51,7 +91,7 @@ public sealed class ContainerBuilder {
         module.Load(ref staging);
         foreach (let entry in staging._registrations) {
             if (_registrations.ContainsKey(entry.Key)) {
-                panic!("duplicate service " + entry.Key.Name);
+                panic!("duplicate service " + (entry.Key.FullName ?? entry.Key.Name));
             }
         }
         foreach (let entry in staging._registrations) {

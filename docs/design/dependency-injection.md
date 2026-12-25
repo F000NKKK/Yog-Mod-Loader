@@ -173,3 +173,41 @@ The authored JVM container uses the same explicit scoped and singleton
 teardown contract, with live-scope admission rather than a Rust exclusive
 borrow. Full native Yog Script object lowering remains separate work; this
 does not imply cross-backend object ABI parity.
+
+
+## Qualified service identities
+
+Marker types select distinct implementations in one graph, e.g.:
+
+```ys
+builder.RegisterKeyed<IClock, PrimaryClock>(Lifetime.Singleton,
+    () => new Shared<IClock>(new FixedClock()));
+builder.Register<WorkbenchViewModel, Shared<IClock>>(Lifetime.Scoped,
+    Dependencies.Keyed<IClock, PrimaryClock>(),
+    clock => new Shared<WorkbenchViewModel>(new WorkbenchViewModel(clock)));
+let clock = scope.ResolveKeyed<IClock, PrimaryClock>();
+```
+
+The JVM uses its existing interned reified Type identity for a private
+library composite marker; dependency declarations capture that exact key
+once at composition. Rust uses a private composite TypeId in its existing
+ServiceKey, so no additional graph, cache, dictionary or allocator is
+introduced. Both provide keyed sync/async registration, exact resolution
+and asynchronous disposal. Arbitrarily nested closed qualifier types are
+supported by the type system. Missing qualifiers do not fall back;
+duplicates, cycles, captive scopes and transactional module merges operate
+on the exact pair. Explicit runtime value keys are not implemented.
+
+Native Rust key equality and hashing use TypeId alone; diagnostic type names
+do not participate. On AMD EPYC 9V45/Rust 1.100, pinned CPUs 3/4, local release
+median of nine 262144 cached resolutions (alternating qualified and ordinary):
+ordinary 57.647/58.890 → 39.122/40.389 ns; deeply nested qualified
+91.670/95.565 → 39.296/40.163 ns. Baseline is the initial same keyed
+implementation with derived name+TypeId hash, not a released product.
+No JVM or full-application timing claim.
+
+Rust and authored YS→JVM can each construct their own container today.
+A shared Rust/YS→Rust container must lower to the existing yog-di graph;
+a shared JVM↔Rust container requires an explicit inter-runtime ownership and
+service identity contract. Neither shared cross-language route is claimed
+by this phase.

@@ -68,7 +68,7 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
         try {
             final var entry = entries.TryGetValue(key);
             if (java.util.Objects.equals(entry, null)) {
-                dev.yog.script.Ys.panic(String.valueOf(("missing service " + key.Name())), "Container.ys:43");
+                dev.yog.script.Ys.panic(String.valueOf(("missing service " + (((Object) (key.FullName()) instanceof String $t2) ? $t2 : key.Name()))), "Container.ys:43");
             }
             return entry;
         }
@@ -78,19 +78,19 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
         }
     }
     public boolean RequiresAsync(dev.yog.script.Type key) {
-        var $t2 = _asyncRequired.Enter();
-        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, Boolean> entries = $t2.Value();
+        var $t3 = _asyncRequired.Enter();
+        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, Boolean> entries = $t3.Value();
         try {
             return entries.get_Item(key);
         }
         finally {
-            $t2.set_Value(entries);
-            $t2.Dispose();
+            $t3.set_Value(entries);
+            $t3.Dispose();
         }
     }
     public dev.yog.script.dependencyinjection.ActivationSlot SingletonSlot(dev.yog.script.Type key) {
-        var $t3 = _singletons.Enter();
-        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot> slots = $t3.Value();
+        var $t4 = _singletons.Enter();
+        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot> slots = $t4.Value();
         try {
             if (java.util.Objects.equals(slots, null)) {
                 dev.yog.script.Ys.panic(String.valueOf("container is disposed"), "Container.ys:56");
@@ -98,14 +98,14 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
             return slots.get_Item(key);
         }
         finally {
-            $t3.set_Value(slots);
-            $t3.Dispose();
+            $t4.set_Value(slots);
+            $t4.Dispose();
         }
     }
     public dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot> CreateScopedSlots() {
         var scoped = dev.yog.script.Type.made(new dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) });
-        var $t4 = _registrations.Enter();
-        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration> entries = $t4.Value();
+        var $t5 = _registrations.Enter();
+        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration> entries = $t5.Value();
         try {
             for (var entry : entries) {
                 if (java.util.Objects.equals(entry.Value().Lifetime(), dev.yog.script.dependencyinjection.Lifetime.Scoped)) {
@@ -114,8 +114,8 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
             }
         }
         finally {
-            $t4.set_Value(entries);
-            $t4.Dispose();
+            $t5.set_Value(entries);
+            $t5.Dispose();
         }
         return scoped;
     }
@@ -137,8 +137,8 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
     }
     private dev.yog.script.collections.generic.List<dev.yog.script.Func1<dev.yog.script.threading.tasks.Task>> SingletonDisposalCallbacks() {
         var callbacks = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.Func1<dev.yog.script.threading.tasks.Task>>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Func1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }) });
-        var $t5 = _singletons.Enter();
-        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot> slots = $t5.Value();
+        var $t6 = _singletons.Enter();
+        dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot> slots = $t6.Value();
         try {
             if (!java.util.Objects.equals(slots, null)) {
                 callbacks = DisposalCallbacks(slots);
@@ -146,8 +146,8 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
             slots = null;
         }
         finally {
-            $t5.set_Value(slots);
-            $t5.Dispose();
+            $t6.set_Value(slots);
+            $t6.Dispose();
         }
         return callbacks;
     }

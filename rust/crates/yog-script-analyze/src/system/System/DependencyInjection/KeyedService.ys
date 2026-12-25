@@ -1,0 +1,4 @@
+namespace System.DependencyInjection;
+
+/// Internal reified identity only. No instances are created by the container.
+internal readonly sealed class KeyedService<T, TKey> { }

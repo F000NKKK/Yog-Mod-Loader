@@ -17,7 +17,7 @@ public class GraphValidation {
         for (var pair : entries) {
             for (var dependency : pair.Value().Dependencies()) {
                 if ((!entries.ContainsKey(dependency))) {
-                    dev.yog.script.Ys.panic(String.valueOf(((("missing service " + dependency.Name()) + " required by ") + pair.Key().Name())), "GraphValidation.ys:11");
+                    dev.yog.script.Ys.panic(String.valueOf(((("missing service " + (((Object) (dependency.FullName()) instanceof String $t1) ? $t1 : dependency.Name())) + " required by ") + (((Object) (pair.Key().FullName()) instanceof String $t2) ? $t2 : pair.Key().Name()))), "GraphValidation.ys:11");
                 }
             }
         }
@@ -25,13 +25,13 @@ public class GraphValidation {
         var active = dev.yog.script.Type.made(new dev.yog.script.collections.generic.HashSet<dev.yog.script.Type>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class) });
         var order = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.Type>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class) });
         for (var pair : entries) {
-            dev.yog.script.Ref<dev.yog.script.collections.generic.HashSet<dev.yog.script.Type>> $t1;
-            dev.yog.script.Ref<dev.yog.script.collections.generic.HashSet<dev.yog.script.Type>> $t2;
-            dev.yog.script.Ref<dev.yog.script.collections.generic.List<dev.yog.script.Type>> $t3;
-            Visit(entries, pair.Key(), $t1 = new dev.yog.script.Ref<>(active), $t2 = new dev.yog.script.Ref<>(done), $t3 = new dev.yog.script.Ref<>(order));
-            active = $t1.value;
-            done = $t2.value;
-            order = $t3.value;
+            dev.yog.script.Ref<dev.yog.script.collections.generic.HashSet<dev.yog.script.Type>> $t3;
+            dev.yog.script.Ref<dev.yog.script.collections.generic.HashSet<dev.yog.script.Type>> $t4;
+            dev.yog.script.Ref<dev.yog.script.collections.generic.List<dev.yog.script.Type>> $t5;
+            Visit(entries, pair.Key(), $t3 = new dev.yog.script.Ref<>(active), $t4 = new dev.yog.script.Ref<>(done), $t5 = new dev.yog.script.Ref<>(order));
+            active = $t3.value;
+            done = $t4.value;
+            order = $t5.value;
         }
         CaptiveDependencies(entries, order);
         return new dev.yog.script.dependencyinjection.GraphPlan(AsyncRequirements(entries, order), dev.yog.script.host.Array.Of(order.ToArray(), dev.yog.script.Type[].class));
@@ -41,16 +41,16 @@ public class GraphValidation {
             return;
         }
         if ((!active.value.ISet$Add(service))) {
-            dev.yog.script.Ys.panic(String.valueOf(("dependency cycle at " + service.Name())), "GraphValidation.ys:27");
+            dev.yog.script.Ys.panic(String.valueOf(("dependency cycle at " + (((Object) (service.FullName()) instanceof String $t6) ? $t6 : service.Name()))), "GraphValidation.ys:27");
         }
         for (var dependency : entries.get_Item(service).Dependencies()) {
-            dev.yog.script.Ref<dev.yog.script.collections.generic.HashSet<dev.yog.script.Type>> $t4;
-            dev.yog.script.Ref<dev.yog.script.collections.generic.HashSet<dev.yog.script.Type>> $t5;
-            dev.yog.script.Ref<dev.yog.script.collections.generic.List<dev.yog.script.Type>> $t6;
-            Visit(entries, dependency, $t4 = new dev.yog.script.Ref<>(active.value), $t5 = new dev.yog.script.Ref<>(done.value), $t6 = new dev.yog.script.Ref<>(order.value));
-            active.value = $t4.value;
-            done.value = $t5.value;
-            order.value = $t6.value;
+            dev.yog.script.Ref<dev.yog.script.collections.generic.HashSet<dev.yog.script.Type>> $t7;
+            dev.yog.script.Ref<dev.yog.script.collections.generic.HashSet<dev.yog.script.Type>> $t8;
+            dev.yog.script.Ref<dev.yog.script.collections.generic.List<dev.yog.script.Type>> $t9;
+            Visit(entries, dependency, $t7 = new dev.yog.script.Ref<>(active.value), $t8 = new dev.yog.script.Ref<>(done.value), $t9 = new dev.yog.script.Ref<>(order.value));
+            active.value = $t7.value;
+            done.value = $t8.value;
+            order.value = $t9.value;
         }
         active.value.Remove(service);
         done.value.ISet$Add(service);
@@ -77,7 +77,7 @@ public class GraphValidation {
                 captures = (captures || scoped.get_Item(dependency));
             }
             if ((captures && java.util.Objects.equals(entry.Lifetime(), dev.yog.script.dependencyinjection.Lifetime.Singleton))) {
-                dev.yog.script.Ys.panic(String.valueOf(("singleton captures scoped dependency: " + service.Name())), "GraphValidation.ys:58");
+                dev.yog.script.Ys.panic(String.valueOf(("singleton captures scoped dependency: " + (((Object) (service.FullName()) instanceof String $t10) ? $t10 : service.Name()))), "GraphValidation.ys:58");
             }
             scoped.Add(service, captures);
         }

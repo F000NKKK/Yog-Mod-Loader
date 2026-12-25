@@ -1,0 +1,43 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        if (!t.QualifiedProbeScript.QualifiedProbe.Lifetimes()) return "lifetimes";
+        var service=dev.yog.script.Type.Of(t.IQualifiedClockScript.IQualifiedClock.class);
+        var consumer=dev.yog.script.Type.Of(t.QualifiedConsumerScript.QualifiedConsumer.class);
+        var primary=dev.yog.script.Type.Of(t.PrimaryKeyScript.PrimaryKey.class);
+        var secondary=dev.yog.script.Type.Of(t.SecondaryKeyScript.SecondaryKey.class);
+        var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<dev.yog.script.Shared<t.IQualifiedClockScript.IQualifiedClock>>();
+        var calls=new java.util.concurrent.atomic.AtomicInteger();
+        var events=new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var root=t.QualifiedProbeScript.QualifiedProbe.BuildAsync(gate,events::add,()->calls.incrementAndGet());
+        var scopes=new java.util.ArrayList<dev.yog.script.dependencyinjection.Scope>();
+        for(int i=0;i<8;i++)scopes.add(root.CreateScope());
+        try{scopes.get(0).ResolveKeyed(consumer,primary);return "sync accepted";}catch(dev.yog.script.YsPanic expected){}
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(8);
+        var started=new java.util.ArrayList<java.util.concurrent.Future<dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<t.QualifiedConsumerScript.QualifiedConsumer>>>>();
+        try {
+            for(var scope:scopes)started.add(pool.submit(()->scope.<t.QualifiedConsumerScript.QualifiedConsumer,t.PrimaryKeyScript.PrimaryKey>ResolveKeyedAsync(consumer,primary)));
+            var tasks=new java.util.ArrayList<dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<t.QualifiedConsumerScript.QualifiedConsumer>>>();
+            for(var start:started){var task=start.get(2,java.util.concurrent.TimeUnit.SECONDS);if(task.IsCompleted())return "completed before gate";tasks.add(task);}
+            if(calls.get()!=1)return "activation count "+calls;
+            var instance=new dev.yog.script.Shared<t.IQualifiedClockScript.IQualifiedClock>(new t.QualifiedClockScript.QualifiedClock(4));
+            gate.SetResult(instance);
+            for(var task:tasks){
+                var value=task.Result().Value();
+                if(value.First()!=instance||value.Second().Value().Ticks()!=5)return "wrong keys";
+            }
+        }finally{pool.shutdownNow();}
+        for(var scope:scopes)scope.DisposeAsync().Wait();
+        root.DisposeAsync().Wait();
+        if(events.size()!=10||!events.subList(0,8).equals(java.util.Collections.nCopies(8,"consumer"))||!events.subList(8,10).equals(java.util.List.of("secondary","primary")))return "dispose "+events;
+
+        var builder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+        builder.<t.IQualifiedClockScript.IQualifiedClock,t.PrimaryKeyScript.PrimaryKey>RegisterKeyed(service,primary,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->new dev.yog.script.Shared<>(new t.QualifiedClockScript.QualifiedClock(9)));
+        try{builder.RegisterModule(new t.QualifiedModuleScript.QualifiedModule());return "module duplicate";}catch(dev.yog.script.YsPanic expected){}
+        var isolated=builder.Build();var scope=isolated.CreateScope();
+        if(scope.<t.IQualifiedClockScript.IQualifiedClock,t.PrimaryKeyScript.PrimaryKey>ResolveKeyed(service,primary).Value().Ticks()!=9)return "original lost";
+        try{scope.ResolveKeyed(service,secondary);return "partially merged";}catch(dev.yog.script.YsPanic expected){}
+        try{scope.Resolve(service);return "default fallback";}catch(dev.yog.script.YsPanic expected){}
+        scope.Dispose();isolated.Dispose();
+        return "PASS";
+    }catch(Throwable failure){return failure.toString();}
+}).get()

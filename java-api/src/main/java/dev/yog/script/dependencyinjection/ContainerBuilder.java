@@ -7,10 +7,20 @@ public final class ContainerBuilder {
     private static void $describe(dev.yog.script.reflection.TypeDescription d) {
         d.Field("_registrations", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) }), o -> ((dev.yog.script.dependencyinjection.ContainerBuilder) o)._registrations, null);
         d.Method("Register", 0, new String[] { "T" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).Register((dev.yog.script.Type) a[0], (dev.yog.script.dependencyinjection.Lifetime) a[1], (dev.yog.script.Func1) a[2]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false).Takes("factory", dev.yog.script.Type.Of(dev.yog.script.Func1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) }), false);
+        d.Method("RegisterKeyed", 0, new String[] { "T", "TKey" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).RegisterKeyed((dev.yog.script.Type) a[0], (dev.yog.script.Type) a[1], (dev.yog.script.dependencyinjection.Lifetime) a[2], (dev.yog.script.Func1) a[3]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false).Takes("factory", dev.yog.script.Type.Of(dev.yog.script.Func1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) }), false);
+        d.Method("RegisterAt", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] { "T" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).RegisterAt((dev.yog.script.Type) a[0], (dev.yog.script.Type) a[1], (dev.yog.script.dependencyinjection.Lifetime) a[2], (dev.yog.script.Func1) a[3]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false).Takes("factory", dev.yog.script.Type.Of(dev.yog.script.Func1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) }), false);
         d.Method("Register", 0, new String[] { "T", "TInput" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).Register((dev.yog.script.Type) a[0], (dev.yog.script.Type) a[1], (dev.yog.script.dependencyinjection.Lifetime) a[2], (dev.yog.script.dependencyinjection.Dependency) a[3], (dev.yog.script.Func2) a[4]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false).Takes("dependencies", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Dependency.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(1) }), false).Takes("factory", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(1), dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) }), false);
+        d.Method("RegisterKeyed", 0, new String[] { "T", "TKey", "TInput" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).RegisterKeyed((dev.yog.script.Type) a[0], (dev.yog.script.Type) a[1], (dev.yog.script.Type) a[2], (dev.yog.script.dependencyinjection.Lifetime) a[3], (dev.yog.script.dependencyinjection.Dependency) a[4], (dev.yog.script.Func2) a[5]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false).Takes("dependencies", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Dependency.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(2) }), false).Takes("factory", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(2), dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) }), false);
+        d.Method("RegisterAt", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] { "T", "TInput" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).RegisterAt((dev.yog.script.Type) a[0], (dev.yog.script.Type) a[1], (dev.yog.script.Type) a[2], (dev.yog.script.dependencyinjection.Lifetime) a[3], (dev.yog.script.dependencyinjection.Dependency) a[4], (dev.yog.script.Func2) a[5]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false).Takes("dependencies", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Dependency.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(1) }), false).Takes("factory", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(1), dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) }), false);
         d.Method("RegisterAsync", 0, new String[] { "T" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).RegisterAsync((dev.yog.script.Type) a[0], (dev.yog.script.dependencyinjection.Lifetime) a[1], (dev.yog.script.Func1) a[2]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false).Takes("factory", dev.yog.script.Type.Of(dev.yog.script.Func1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) }) }), false);
+        d.Method("RegisterKeyedAsync", 0, new String[] { "T", "TKey" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).RegisterKeyedAsync((dev.yog.script.Type) a[0], (dev.yog.script.Type) a[1], (dev.yog.script.dependencyinjection.Lifetime) a[2], (dev.yog.script.Func1) a[3]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false).Takes("factory", dev.yog.script.Type.Of(dev.yog.script.Func1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) }) }), false);
+        d.Method("RegisterAsyncAt", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] { "T" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).RegisterAsyncAt((dev.yog.script.Type) a[0], (dev.yog.script.Type) a[1], (dev.yog.script.dependencyinjection.Lifetime) a[2], (dev.yog.script.Func1) a[3]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false).Takes("factory", dev.yog.script.Type.Of(dev.yog.script.Func1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) }) }), false);
         d.Method("RegisterAsync", 0, new String[] { "T", "TInput" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).RegisterAsync((dev.yog.script.Type) a[0], (dev.yog.script.Type) a[1], (dev.yog.script.dependencyinjection.Lifetime) a[2], (dev.yog.script.dependencyinjection.Dependency) a[3], (dev.yog.script.Func2) a[4]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false).Takes("dependencies", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Dependency.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(1) }), false).Takes("factory", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(1), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) }) }), false);
+        d.Method("RegisterKeyedAsync", 0, new String[] { "T", "TKey", "TInput" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).RegisterKeyedAsync((dev.yog.script.Type) a[0], (dev.yog.script.Type) a[1], (dev.yog.script.Type) a[2], (dev.yog.script.dependencyinjection.Lifetime) a[3], (dev.yog.script.dependencyinjection.Dependency) a[4], (dev.yog.script.Func2) a[5]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false).Takes("dependencies", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Dependency.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(2) }), false).Takes("factory", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(2), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) }) }), false);
+        d.Method("RegisterAsyncAt", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] { "T", "TInput" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).RegisterAsyncAt((dev.yog.script.Type) a[0], (dev.yog.script.Type) a[1], (dev.yog.script.Type) a[2], (dev.yog.script.dependencyinjection.Lifetime) a[3], (dev.yog.script.dependencyinjection.Dependency) a[4], (dev.yog.script.Func2) a[5]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false).Takes("lifetime", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Lifetime.class), false).Takes("dependencies", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Dependency.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(1) }), false).Takes("factory", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(1), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }) }) }), false);
         d.Method("OnDisposeAsync", 0, new String[] { "T" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).OnDisposeAsync((dev.yog.script.Type) a[0], (dev.yog.script.Func2) a[1]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("callback", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }), false);
+        d.Method("OnDisposeKeyedAsync", 0, new String[] { "T", "TKey" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).OnDisposeKeyedAsync((dev.yog.script.Type) a[0], (dev.yog.script.Type) a[1], (dev.yog.script.Func2) a[2]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("callback", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }), false);
+        d.Method("OnDisposeAt", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] { "T" }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).OnDisposeAt((dev.yog.script.Type) a[0], (dev.yog.script.Type) a[1], (dev.yog.script.Func2) a[2]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("key", dev.yog.script.Type.Of(dev.yog.script.Type.class), false).Takes("callback", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Shared.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0) }), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }), false);
         d.Method("Add", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).Add((dev.yog.script.dependencyinjection.Registration) a[0]); return null; }).Returns(dev.yog.script.Type.Of(Void.class)).Takes("registration", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class), false);
         d.Method("RegisterModule", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.dependencyinjection.ContainerBuilder) o).RegisterModule((dev.yog.script.dependencyinjection.IModule) a[0]); return null; }).Returns(dev.yog.script.Type.Of(Void.class)).Takes("module", dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.IModule.class), false);
         d.Method("Build", 0, new String[] {  }, (o, a) -> ((dev.yog.script.dependencyinjection.ContainerBuilder) o).Build()).Returns(dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Container.class));
@@ -22,14 +32,26 @@ public final class ContainerBuilder {
         this._registrations = dev.yog.script.Type.made(new dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.Registration.class) });
     }
     public <T> void Register(dev.yog.script.Type $typeT, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.Func1<dev.yog.script.Shared<T>> factory) {
-        Add(new dev.yog.script.dependencyinjection.Registration($typeT, lifetime, new dev.yog.script.Type[] {  }, (scope) -> {
+        this.<T>RegisterAt($typeT, $typeT, lifetime, factory);
+    }
+    public <T, TKey> void RegisterKeyed(dev.yog.script.Type $typeT, dev.yog.script.Type $typeTKey, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.Func1<dev.yog.script.Shared<T>> factory) {
+        this.<T>RegisterAt($typeT, dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.KeyedService.class).MakeGenericType(new dev.yog.script.Type[] { $typeT, $typeTKey }), lifetime, factory);
+    }
+    private <T> void RegisterAt(dev.yog.script.Type $typeT, dev.yog.script.Type key, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.Func1<dev.yog.script.Shared<T>> factory) {
+        Add(new dev.yog.script.dependencyinjection.Registration(key, lifetime, new dev.yog.script.Type[] {  }, (scope) -> {
     return factory.Invoke();
 }, (scope) -> {
     return dev.yog.script.threading.tasks.Task.<Object>FromResult(factory.Invoke());
 }, null));
     }
     public <T, TInput> void Register(dev.yog.script.Type $typeT, dev.yog.script.Type $typeTInput, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.dependencyinjection.Dependency<TInput> dependencies, dev.yog.script.Func2<TInput, dev.yog.script.Shared<T>> factory) {
-        Add(new dev.yog.script.dependencyinjection.Registration($typeT, lifetime, dependencies.Keys(), (scope) -> {
+        this.<T, TInput>RegisterAt($typeT, $typeTInput, $typeT, lifetime, dependencies, factory);
+    }
+    public <T, TKey, TInput> void RegisterKeyed(dev.yog.script.Type $typeT, dev.yog.script.Type $typeTKey, dev.yog.script.Type $typeTInput, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.dependencyinjection.Dependency<TInput> dependencies, dev.yog.script.Func2<TInput, dev.yog.script.Shared<T>> factory) {
+        this.<T, TInput>RegisterAt($typeT, $typeTInput, dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.KeyedService.class).MakeGenericType(new dev.yog.script.Type[] { $typeT, $typeTKey }), lifetime, dependencies, factory);
+    }
+    private <T, TInput> void RegisterAt(dev.yog.script.Type $typeT, dev.yog.script.Type $typeTInput, dev.yog.script.Type key, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.dependencyinjection.Dependency<TInput> dependencies, dev.yog.script.Func2<TInput, dev.yog.script.Shared<T>> factory) {
+        Add(new dev.yog.script.dependencyinjection.Registration(key, lifetime, dependencies.Keys(), (scope) -> {
     return factory.Invoke(dependencies.Activate(scope));
 }, (scope) -> {
     final class $Async$t2 extends dev.yog.script.threading.tasks.Async<Object> {
@@ -60,7 +82,13 @@ public final class ContainerBuilder {
 }, null));
     }
     public <T> void RegisterAsync(dev.yog.script.Type $typeT, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.Func1<dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>>> factory) {
-        Add(new dev.yog.script.dependencyinjection.Registration($typeT, lifetime, new dev.yog.script.Type[] {  }, null, (scope) -> {
+        this.<T>RegisterAsyncAt($typeT, $typeT, lifetime, factory);
+    }
+    public <T, TKey> void RegisterKeyedAsync(dev.yog.script.Type $typeT, dev.yog.script.Type $typeTKey, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.Func1<dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>>> factory) {
+        this.<T>RegisterAsyncAt($typeT, dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.KeyedService.class).MakeGenericType(new dev.yog.script.Type[] { $typeT, $typeTKey }), lifetime, factory);
+    }
+    private <T> void RegisterAsyncAt(dev.yog.script.Type $typeT, dev.yog.script.Type key, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.Func1<dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>>> factory) {
+        Add(new dev.yog.script.dependencyinjection.Registration(key, lifetime, new dev.yog.script.Type[] {  }, null, (scope) -> {
     final class $Async$t4 extends dev.yog.script.threading.tasks.Async<Object> {
         dev.yog.script.dependencyinjection.Scope scope$p;
         dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>> $t3;
@@ -89,7 +117,13 @@ public final class ContainerBuilder {
 }, null));
     }
     public <T, TInput> void RegisterAsync(dev.yog.script.Type $typeT, dev.yog.script.Type $typeTInput, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.dependencyinjection.Dependency<TInput> dependencies, dev.yog.script.Func2<TInput, dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>>> factory) {
-        Add(new dev.yog.script.dependencyinjection.Registration($typeT, lifetime, dependencies.Keys(), null, (scope) -> {
+        this.<T, TInput>RegisterAsyncAt($typeT, $typeTInput, $typeT, lifetime, dependencies, factory);
+    }
+    public <T, TKey, TInput> void RegisterKeyedAsync(dev.yog.script.Type $typeT, dev.yog.script.Type $typeTKey, dev.yog.script.Type $typeTInput, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.dependencyinjection.Dependency<TInput> dependencies, dev.yog.script.Func2<TInput, dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>>> factory) {
+        this.<T, TInput>RegisterAsyncAt($typeT, $typeTInput, dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.KeyedService.class).MakeGenericType(new dev.yog.script.Type[] { $typeT, $typeTKey }), lifetime, dependencies, factory);
+    }
+    private <T, TInput> void RegisterAsyncAt(dev.yog.script.Type $typeT, dev.yog.script.Type $typeTInput, dev.yog.script.Type key, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.dependencyinjection.Dependency<TInput> dependencies, dev.yog.script.Func2<TInput, dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>>> factory) {
+        Add(new dev.yog.script.dependencyinjection.Registration(key, lifetime, dependencies.Keys(), null, (scope) -> {
     final class $Async$t7 extends dev.yog.script.threading.tasks.Async<Object> {
         dev.yog.script.dependencyinjection.Scope scope$p;
         dev.yog.script.threading.tasks.Task1<TInput> $t5;
@@ -123,16 +157,21 @@ public final class ContainerBuilder {
 }, null));
     }
     public <T> void OnDisposeAsync(dev.yog.script.Type $typeT, dev.yog.script.Func2<dev.yog.script.Shared<T>, dev.yog.script.threading.tasks.Task> callback) {
-        final var key = $typeT;
+        this.<T>OnDisposeAt($typeT, $typeT, callback);
+    }
+    public <T, TKey> void OnDisposeKeyedAsync(dev.yog.script.Type $typeT, dev.yog.script.Type $typeTKey, dev.yog.script.Func2<dev.yog.script.Shared<T>, dev.yog.script.threading.tasks.Task> callback) {
+        this.<T>OnDisposeAt($typeT, dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.KeyedService.class).MakeGenericType(new dev.yog.script.Type[] { $typeT, $typeTKey }), callback);
+    }
+    private <T> void OnDisposeAt(dev.yog.script.Type $typeT, dev.yog.script.Type key, dev.yog.script.Func2<dev.yog.script.Shared<T>, dev.yog.script.threading.tasks.Task> callback) {
         final var registration = _registrations.TryGetValue(key);
         if (java.util.Objects.equals(registration, null)) {
-            dev.yog.script.Ys.panic(String.valueOf(("missing service " + key.Name())), "ContainerBuilder.ys:34");
+            dev.yog.script.Ys.panic(String.valueOf(("missing service " + (((Object) (key.FullName()) instanceof String $t8) ? $t8 : key.Name()))), "ContainerBuilder.ys:74");
         }
         if (java.util.Objects.equals(registration.Lifetime(), dev.yog.script.dependencyinjection.Lifetime.Transient)) {
-            dev.yog.script.Ys.panic(String.valueOf("async disposal requires a cached lifetime"), "ContainerBuilder.ys:35");
+            dev.yog.script.Ys.panic(String.valueOf("async disposal requires a cached lifetime"), "ContainerBuilder.ys:75");
         }
         if (!java.util.Objects.equals(registration.Disposer(), null)) {
-            dev.yog.script.Ys.panic(String.valueOf(("duplicate disposal callback " + key.Name())), "ContainerBuilder.ys:36");
+            dev.yog.script.Ys.panic(String.valueOf(("duplicate disposal callback " + (((Object) (key.FullName()) instanceof String $t9) ? $t9 : key.Name()))), "ContainerBuilder.ys:76");
         }
         _registrations.set_Item(key, registration.WithDisposer((value) -> {
     return callback.Invoke(((dev.yog.script.Shared<T>) value));
@@ -140,18 +179,18 @@ public final class ContainerBuilder {
     }
     private void Add(dev.yog.script.dependencyinjection.Registration registration) {
         if (_registrations.ContainsKey(registration.Service())) {
-            dev.yog.script.Ys.panic(String.valueOf(("duplicate service " + registration.Service().Name())), "ContainerBuilder.ys:42");
+            dev.yog.script.Ys.panic(String.valueOf(("duplicate service " + (((Object) (registration.Service().FullName()) instanceof String $t10) ? $t10 : registration.Service().Name()))), "ContainerBuilder.ys:82");
         }
         _registrations.Add(registration.Service(), registration);
     }
     public void RegisterModule(dev.yog.script.dependencyinjection.IModule module) {
         var staging = new dev.yog.script.dependencyinjection.ContainerBuilder();
-        dev.yog.script.Ref<dev.yog.script.dependencyinjection.ContainerBuilder> $t8;
-        module.Load($t8 = new dev.yog.script.Ref<>(staging));
-        staging = $t8.value;
+        dev.yog.script.Ref<dev.yog.script.dependencyinjection.ContainerBuilder> $t11;
+        module.Load($t11 = new dev.yog.script.Ref<>(staging));
+        staging = $t11.value;
         for (var entry : staging._registrations) {
             if (_registrations.ContainsKey(entry.Key())) {
-                dev.yog.script.Ys.panic(String.valueOf(("duplicate service " + entry.Key().Name())), "ContainerBuilder.ys:54");
+                dev.yog.script.Ys.panic(String.valueOf(("duplicate service " + (((Object) (entry.Key().FullName()) instanceof String $t12) ? $t12 : entry.Key().Name()))), "ContainerBuilder.ys:94");
             }
         }
         for (var entry : staging._registrations) {

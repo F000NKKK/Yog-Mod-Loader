@@ -1,0 +1,3 @@
+public readonly interface IQualifiedClock {
+    readonly i32 Ticks();
+}

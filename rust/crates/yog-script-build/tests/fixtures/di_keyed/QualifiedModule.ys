@@ -1,0 +1,8 @@
+using System.DependencyInjection;
+
+public readonly sealed class QualifiedModule : Module {
+    public override readonly void Load(ref ContainerBuilder builder) {
+        builder.RegisterKeyed<IQualifiedClock, SecondaryKey>(Lifetime.Singleton, () => new Shared<IQualifiedClock>(new QualifiedClock(2)));
+        builder.RegisterKeyed<IQualifiedClock, PrimaryKey>(Lifetime.Singleton, () => new Shared<IQualifiedClock>(new QualifiedClock(1)));
+    }
+}

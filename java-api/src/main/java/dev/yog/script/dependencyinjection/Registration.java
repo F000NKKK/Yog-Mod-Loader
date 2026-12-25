@@ -50,7 +50,7 @@ public final class Registration {
     }
     public Object Create(dev.yog.script.dependencyinjection.Scope scope) {
         if (java.util.Objects.equals(factory, null)) {
-            dev.yog.script.Ys.panic(String.valueOf(("async activation required for " + service.Name())), "Registration.ys:18");
+            dev.yog.script.Ys.panic(String.valueOf(("async activation required for " + (((Object) (service.FullName()) instanceof String $t1) ? $t1 : service.Name()))), "Registration.ys:18");
         }
         return factory.Invoke(scope);
     }

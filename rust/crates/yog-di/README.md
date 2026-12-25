@@ -2,7 +2,7 @@
 
 A typed dependency-injection container for Rust composition roots.
 
-A service is a concrete type or trait object, registered exactly once. A factory
+A service is a concrete type or trait object, registered once per unqualified or typed qualified identity. A factory
 declares its dependency types and receives their typed handles, not the
 container. The graph is validated before any factory runs. Resolve at the edge
 of an application, inject what was resolved into constructors, and call the
@@ -44,6 +44,32 @@ fn main() -> Result<(), yog_di::Error> {
 Nested dependency pairs support any number of dependencies, e.g.
 `(dependency::<A>(), (dependency::<B>(), dependency::<C>()))`.
 `try_register` supports fallible activation; failures are not cached.
+
+### Qualified services
+
+Register multiple implementations of the same interface using marker types
+(e.g. `Primary` and `Replica`), not string names. Each exact pair has its
+own lifetime and participates in the same graph.
+
+```rust,ignore
+builder.register_keyed::<dyn Clock, Primary, _, _>(
+    Lifetime::Singleton, (), |()| Arc::new(FixedClock),
+)?;
+builder.register::<Application, _, _>(
+    Lifetime::Scoped, keyed_dependency::<dyn Clock, Primary>(),
+    |clock| Arc::new(Application { clock }),
+)?;
+let scoped = builder.build()?.scope();
+let clock = scoped.resolve_keyed::<dyn Clock, Primary>()?;
+```
+
+Also supported: `keyed_instance`, `try_register_keyed`,
+`register_keyed_async`, `try_register_keyed_async`,
+`resolve_keyed_async`, and `on_dispose_keyed_async`. Qualifiers can be
+arbitrarily nested types; missing qualifiers never fall back to another
+implementation. Module merge, dependency cycles and disposal ordering
+are checked per exact identity. Keys use a private composite TypeId,
+with no diagnostic-string hashing, no extra allocation or lookup table.
 
 ### Feature modules
 

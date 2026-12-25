@@ -8,7 +8,7 @@ internal static class GraphValidation {
         foreach (let pair in entries) {
             foreach (let dependency in pair.Value.Dependencies) {
                 if (!entries.ContainsKey(dependency)) {
-                    panic!("missing service " + dependency.Name + " required by " + pair.Key.Name);
+                    panic!("missing service " + (dependency.FullName ?? dependency.Name) + " required by " + (pair.Key.FullName ?? pair.Key.Name));
                 }
             }
         }
@@ -24,7 +24,7 @@ internal static class GraphValidation {
 
     private static void Visit(in Dictionary<Type, Registration> entries, Type service, ref HashSet<Type> active, ref HashSet<Type> done, ref List<Type> order) {
         if (done.Contains(service)) { return; }
-        if (!active.Add(service)) { panic!("dependency cycle at " + service.Name); }
+        if (!active.Add(service)) { panic!("dependency cycle at " + (service.FullName ?? service.Name)); }
         foreach (let dependency in entries[service].Dependencies) {
             Visit(entries, dependency, ref active, ref done, ref order);
         }
@@ -55,7 +55,7 @@ internal static class GraphValidation {
                 captures = captures || scoped[dependency];
             }
             if (captures && entry.Lifetime == Lifetime.Singleton) {
-                panic!("singleton captures scoped dependency: " + service.Name);
+                panic!("singleton captures scoped dependency: " + (service.FullName ?? service.Name));
             }
             scoped.Add(service, captures);
         }
