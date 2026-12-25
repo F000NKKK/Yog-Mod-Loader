@@ -1,8 +1,8 @@
 {
-  "expected_sha": "05d865192a37e2dcd5c24d4c5e7a73b19892f33c",
+  "expected_sha": "593de7a24bde424c2f56d0764fcae2eb9f4e1539",
   "packages": [
-    "yog-logging",
-    "yog-script-java",
+    "yog-script-runtime",
+    "yog-script-analyze",
     "yog-script-build",
     "yog-script-analyzer",
     "yog-script-toolchain",
