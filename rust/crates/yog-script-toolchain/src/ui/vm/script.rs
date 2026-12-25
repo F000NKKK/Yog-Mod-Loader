@@ -12,9 +12,11 @@ use crate::ui::yui::{Element, err};
 use yog_data::Diagnostic;
 use yog_ids::{yui_attr as at, yui_vm as v};
 
+mod codebehind;
 mod command;
 mod expression;
 mod list;
+use codebehind::Handlers;
 use command::ObjectCommand;
 use expression::script_expr;
 use list::ListProjection;
@@ -23,6 +25,29 @@ pub(crate) const LANGUAGE: &str = "x:Language";
 pub(crate) const YOG_SCRIPT: &str = "YogScript";
 pub(crate) const RUST: &str = "Rust";
 const PROXY: &str = "ScriptViewModel";
+
+/// Exactly the same root selection is used by code generation and by the
+/// script-only mod's native adapter registration.
+pub(crate) fn selected(root: &Element) -> Result<bool, Diagnostic> {
+    let has_class = root.attr(at::X_CLASS).is_some();
+    let language = root
+        .attr(LANGUAGE)
+        .unwrap_or(if has_class { YOG_SCRIPT } else { RUST });
+    let selected = match language {
+        RUST => false,
+        YOG_SCRIPT => true,
+        other => {
+            return err(
+                root,
+                format!("unknown x:Language {other:?}; use Rust or YogScript"),
+            );
+        }
+    };
+    if has_class && (!selected || root.name != yog_ids::yui::SCREEN) {
+        return err(root, "x:Class requires a Yog Script Screen");
+    }
+    Ok(selected)
+}
 
 /// The two generated sources from a single authored view.
 pub(crate) struct GeneratedScript {
@@ -34,6 +59,8 @@ pub(crate) struct GeneratedScript {
 #[derive(Default)]
 struct Bridge {
     module: String,
+    code_behind: bool,
+    has_code_behind_handler: bool,
     properties: Vec<Property>,
     events: Vec<Event>,
     lists: Vec<ListProjection>,
@@ -86,9 +113,15 @@ impl Bridge {
             attrs: Vec::new(),
             children: Vec::new(),
         };
+        let handlers = if self.code_behind {
+            Handlers::read(el)?
+        } else {
+            Handlers::default()
+        };
         let object_command = ObjectCommand::read(el, Scope::Screen)?;
         for (key, value) in &mut el.attrs {
-            if object_command.is_some() && ObjectCommand::consumes(key) {
+            if handlers.consumes(key) || (object_command.is_some() && ObjectCommand::consumes(key))
+            {
                 continue;
             }
             if let Some(binding) = parse_binding(value) {
@@ -107,6 +140,7 @@ impl Bridge {
             });
             command.rewrite(el, property, format!("dispatch_{event}()"));
         }
+        handlers.rewrite(self, el)?;
         Ok(())
     }
 
@@ -291,6 +325,9 @@ impl Bridge {
             out,
             "    public record Snapshot(bool Present{fields});\n    [Provide({address:?})]\n    private static Snapshot Bindings(i32 operation, string text) {{\n        let mut vm = {host}.Model;"
         );
+        if self.has_code_behind_handler {
+            let _ = writeln!(out, "        let mut view = {host}.CodeBehind;");
+        }
         for (index, event) in self.events.iter().enumerate() {
             let _ = writeln!(
                 out,
@@ -329,10 +366,23 @@ pub(crate) fn generate(
     let Some(id) = mod_id else {
         return err(root, "Yog Script screens require a mod id");
     };
+    let class = root.attr(at::X_CLASS).map(str::trim);
+    if class.is_some_and(|name| !codebehind::valid_type_name(name)) {
+        return err(root, "x:Class must name an authored Yog Script type");
+    }
     let vm = root
         .attr(at::X_VIEW_MODEL)
-        .filter(|v| !v.trim().is_empty())
-        .ok_or("Yog Script screens require x:ViewModel")?;
+        .map(str::trim)
+        .or(class)
+        .filter(|v| !v.is_empty())
+        .ok_or("Yog Script screens require x:ViewModel or x:Class")?;
+    let distinct = root.attr(at::X_VIEW_MODEL).is_some() && class.is_some();
+    if distinct && class == Some(vm) {
+        return err(
+            root,
+            "x:Class and x:ViewModel must name distinct types; omit x:ViewModel for direct bindings",
+        );
+    }
     let create = root
         .attr(at::X_CREATE)
         .map(str::to_owned)
@@ -340,11 +390,15 @@ pub(crate) fn generate(
     let module = module_name(name);
     let service = format!("yui/{}/bindings", module.to_ascii_lowercase());
     let mut rewritten = root.clone();
-    rewritten
-        .attrs
-        .retain(|(key, _)| !matches!(key.as_str(), LANGUAGE | at::X_VIEW_MODEL | at::X_CREATE));
+    rewritten.attrs.retain(|(key, _)| {
+        !matches!(
+            key.as_str(),
+            LANGUAGE | at::X_VIEW_MODEL | at::X_CLASS | at::X_CREATE
+        )
+    });
     let mut bridge = Bridge {
         module: module.clone(),
+        code_behind: class.is_some(),
         ..Bridge::default()
     };
     bridge.rewrite(&mut rewritten)?;
@@ -361,9 +415,16 @@ pub(crate) fn generate(
     );
     let host = format!("{}ViewHost", yog_codegen::pascal(name));
     let mut script = bridge.script_source(&module, &format!("{id}:{service}"), &host, vm);
+    let code_behind = match class {
+        Some(class) if distinct => {
+            format!("    public static readonly {class} CodeBehind = new {class}(Model);\n")
+        }
+        Some(class) => format!("    public static readonly {class} CodeBehind = Model;\n"),
+        None => String::new(),
+    };
     let _ = writeln!(
         script,
-        "public static class {host} {{\n    public static readonly {vm} Model = {create};\n    [Service({:?})]\n    public static extern bool Open();\n    [Service({:?})]\n    public static extern bool Close();\n}}",
+        "public static class {host} {{\n    public static readonly {vm} Model = {create};\n{code_behind}    [Service({:?})]\n    public static extern bool Open();\n    [Service({:?})]\n    public static extern bool Close();\n}}",
         format!("{id}:{export}_open"),
         format!("{id}:{export}_close")
     );

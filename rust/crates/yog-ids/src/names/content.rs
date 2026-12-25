@@ -709,6 +709,7 @@ names! {
         X_NAME = "x:Name",
         /// A view-model screen's type, how it's made, a template's item type.
         X_VIEW_MODEL = "x:ViewModel",
+        X_CLASS = "x:Class",
         X_CREATE = "x:Create",
         X_DATA_TYPE = "x:DataType",
         TARGET = crate::word::TARGET,

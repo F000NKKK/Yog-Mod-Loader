@@ -120,17 +120,7 @@ pub(crate) fn generate_sources(
 ) -> Result<(String, Option<String>, Vec<Diagnostic>), Diagnostic> {
     use crate::ui::vm::script;
     let mut root = parse_xml(src)?;
-    let language = root.attr(script::LANGUAGE).unwrap_or(script::RUST);
-    let is_script = match language {
-        script::RUST => false,
-        script::YOG_SCRIPT => true,
-        other => {
-            return super::err(
-                &root,
-                format!("unknown x:Language {other:?}; use Rust or YogScript"),
-            );
-        }
-    };
+    let is_script = script::selected(&root)?;
     root.attrs.retain(|(key, _)| key != script::LANGUAGE);
     // A book's kind of page or a recipe layout isn't code: the build reads it as data.
     if crate::ui::book_page::is_book_ui(&root) {

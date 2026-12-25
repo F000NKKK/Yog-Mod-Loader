@@ -224,6 +224,19 @@ fn project_generation_registers_script_views_and_prunes_stale_companions() {
     let native = std::fs::read_to_string(crate::project::script_lib::root_file(&dir)).unwrap();
     assert!(native.contains("Views/Workbench.g.rs"));
     assert!(native.contains("::register(registry)"));
+    // x:Class alone selects Yog Script in both code generation and the
+    // registration of a script-only native crate.
+    std::fs::write(&screen, CODE_BEHIND_SCREEN).unwrap();
+    crate::ui::yui::generate_all(&dir).unwrap();
+    crate::project::script_lib::write(&dir, false, crate::script::native::NativeUnit::Absent)
+        .unwrap();
+    let native = std::fs::read_to_string(crate::project::script_lib::root_file(&dir)).unwrap();
+    assert!(native.contains("Views/Workbench.g.rs") && native.contains("::register(registry)"));
+    assert!(
+        std::fs::read_to_string(&script_path)
+            .unwrap()
+            .contains("CodeBehind")
+    );
     std::fs::remove_file(screen).unwrap();
     crate::ui::yui::generate_all(&dir).unwrap();
     assert!(!script_path.exists());
@@ -405,4 +418,165 @@ fn command_parameter_rejects_unpaired_or_non_one_way_bindings() {
             "{button}: {err}"
         );
     }
+}
+
+const CODE_BEHIND_SCREEN: &str = r#"<Screen id="demo:class" x:Class="WorkbenchView" x:ViewModel="WorkbenchViewModel">
+    <Label text="{x:Bind Text}"/>
+    <TextBox text="{x:Bind Text}" on_change="Changed"/>
+    <Button enabled="{x:Bind Enabled}" on_click="Submit"/>
+</Screen>"#;
+const CODE_BEHIND_SOURCE: &str = r#"
+public class WorkbenchView {
+    private readonly WorkbenchViewModel _model;
+    public WorkbenchView(WorkbenchViewModel model) { _model = move model; }
+    public void Changed(string text) { _model.Text = text; }
+    public void Submit() { _model.Submit(); }
+}
+"#;
+
+#[test]
+fn code_behind_handlers_and_view_model_share_the_checked_instance() {
+    let (native, script, _) =
+        crate::ui::yui::generate_sources(CODE_BEHIND_SCREEN, "ClassView", Some("demo"), &[])
+            .unwrap();
+    let script = script.unwrap();
+    assert!(script.contains("WorkbenchViewModel Model = new WorkbenchViewModel()"));
+    assert!(script.contains("WorkbenchView CodeBehind = new WorkbenchView(Model)"));
+    assert!(script.contains("view.Changed(text);"));
+    assert!(script.contains("view.Submit();"));
+    assert!(native.contains("vm.set_1(text)"));
+    assert!(native.contains("vm.dispatch_2()"));
+    assert_eq!(native.matches("::yog_api::call_export").count(), 1);
+    let model = declarations("WorkbenchViewModel.ys", VM_SOURCE, Env::default());
+    let view = declarations("WorkbenchView.ys", CODE_BEHIND_SOURCE, Env::default());
+    let checked = yog_script_analyze::check_in(
+        "ClassView.ys",
+        &script,
+        Env {
+            others: &[&model, &view],
+            ..Env::default()
+        },
+    );
+    assert!(
+        !checked.problems.iter().any(Diagnostic::is_error),
+        "{:#?}\n{script}",
+        checked.problems
+    );
+}
+
+#[test]
+fn bare_code_behind_selects_script_and_invalid_event_attributes_are_rejected() {
+    let bare = r#"<Screen id="demo:bare" x:Class="WorkbenchViewModel"><Button on_click="Submit"/></Screen>"#;
+    let (_, script, _) = crate::ui::yui::generate_sources(bare, "Bare", Some("demo"), &[]).unwrap();
+    let script = script.unwrap();
+    assert!(script.contains("WorkbenchViewModel CodeBehind = Model"));
+    let model = declarations("WorkbenchViewModel.ys", VM_SOURCE, Env::default());
+    let checked = yog_script_analyze::check_in(
+        "Bare.ys",
+        &script,
+        Env {
+            others: &[&model],
+            ..Env::default()
+        },
+    );
+    assert!(
+        !checked.problems.iter().any(Diagnostic::is_error),
+        "{:#?}\n{script}",
+        checked.problems
+    );
+    for invalid in [
+        r#"<Screen id="t:s" x:Class="Vm" x:Language="Rust"/>"#,
+        r#"<Screen id="t:s" x:Class=""/>"#,
+        r#"<Screen id="t:s" x:Class="Vm" x:ViewModel="Vm"/>"#,
+        r#"<Screen id="t:s" x:Class="Vm"><Button on_click="Submit()"/></Screen>"#,
+        r#"<Screen id="t:s" x:Class="Vm"><Button on_click="Submit" command="{x:Bind Submit()}"/></Screen>"#,
+        r#"<Screen id="t:s" x:Class="Vm"><TextBox on_change="Changed"/></Screen>"#,
+        r#"<Screen id="t:s" x:Class="Vm"><TextBox on_change="Changed" text="{x:Bind Text, BindBack=Other}"/></Screen>"#,
+    ] {
+        assert!(
+            crate::ui::yui::generate_sources(invalid, "Invalid", Some("demo"), &[]).is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn code_behind_executes_on_the_real_jvm_with_native_snapshot_schema() {
+    use std::process::Command;
+    use yog_script_build::{JvmBuild, build_jar};
+    let Some((jdk, classpath)) = jvm_inputs() else {
+        return;
+    };
+    let (_, script, _) =
+        crate::ui::yui::generate_sources(CODE_BEHIND_SCREEN, "ClassView", Some("demo"), &[])
+            .unwrap();
+    let sources = [
+        ("Bridge.ys".into(), script.unwrap()),
+        ("WorkbenchViewModel.ys".into(), VM_SOURCE.into()),
+        ("WorkbenchView.ys".into(), CODE_BEHIND_SOURCE.into()),
+    ];
+    let work = std::env::temp_dir().join(format!("yog-class-view-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let jar = work.join("class.jar");
+    let javac = jdk.join("bin/javac");
+    let build = JvmBuild {
+        javac: &javac,
+        release: 21,
+        classpath: &classpath,
+        package: "t",
+        work: &work,
+        to_server: false,
+        files: None,
+        mod_id: "demo",
+        content: &[],
+    };
+    build_jar(&sources, &build, &jar).unwrap_or_else(|d| panic!("{d:#?}"));
+    let module = module_name("ClassView");
+    let main = work.join("Main.java");
+    std::fs::write(&main,format!(r#"public class Main {{
+        public static void main(String[] args) throws Exception {{
+            var method=t.BridgeScript.{module}.class.getDeclaredMethod("Bindings",int.class,String.class);
+            method.setAccessible(true);
+            var a=(t.BridgeScript.{module}.Snapshot)method.invoke(null,0,"");
+            var b=(t.BridgeScript.{module}.Snapshot)method.invoke(null,1,"edited");
+            var c=(t.BridgeScript.{module}.Snapshot)method.invoke(null,2,"");
+            if(!a.Binding0().equals("initial") || !a.Binding2() || !b.Binding0().equals("edited") || !b.Binding1().equals("edited") || !c.Binding0().equals("edited!") || c.Binding2()) throw new AssertionError(c);
+            System.out.print(java.util.HexFormat.of().formatHex(dev.yog.api.YogBus.bytes(c)));
+        }}
+    }}"#)).unwrap();
+    let cp = std::env::join_paths(classpath.iter().chain([&jar])).unwrap();
+    let output = Command::new(jdk.join("bin/java"))
+        .arg("--class-path")
+        .arg(cp)
+        .arg(main)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let hex = String::from_utf8(output.stdout).unwrap();
+    let bytes = hex
+        .trim()
+        .as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| u8::from_str_radix(std::str::from_utf8(p).unwrap(), 16).unwrap())
+        .collect::<Vec<_>>();
+    #[derive(yog_data::Schema)]
+    struct Snapshot {
+        present: bool,
+        label: String,
+        text: String,
+        enabled: bool,
+    }
+    use yog_event::Message;
+    let read = Snapshot::from_bytes(&bytes).unwrap();
+    assert!(read.present);
+    assert_eq!(read.label, "edited!");
+    assert_eq!(read.text, "edited!");
+    assert!(!read.enabled);
+    std::fs::remove_dir_all(work).unwrap();
 }

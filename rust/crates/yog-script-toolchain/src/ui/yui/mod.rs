@@ -46,7 +46,7 @@ pub(crate) use values::{
 pub(crate) use widget::static_widget;
 
 #[cfg(test)]
-pub(crate) use screen::generate;
+pub(crate) use screen::{generate, generate_sources};
 
 /// The import generated widget-building code starts with.
 pub(crate) const UI_USE: &str =

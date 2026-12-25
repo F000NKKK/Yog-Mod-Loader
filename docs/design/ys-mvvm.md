@@ -3,7 +3,8 @@
 The XML declaration, native widget tree, layout, drawing and input remain
 unchanged. The root's `x:Language` selects the authored expression language,
 not the script compilation target. Omit it or use `Rust` to retain the
-existing Rust generator. Explicit `YogScript` selects the JVM binding bridge.
+existing Rust generator unless `x:Class` is specified. Explicit `YogScript`
+or `x:Class` selects the JVM binding bridge.
 
 For example, place these authored files under `src/Views/`:
 
@@ -103,8 +104,50 @@ exposes the instance `CanExecuteChanged` event and `RelayCommand` exposes
 native widget; an event is not a separate bus or JNI call. This initial
 command-property path supports the screen and keyed item templates; the
 existing call form (`{x:Bind Submit()}`) remains available, including row
-commands. Code-behind `x:Class`, borrowed non-copyable command parameters
-and native Yog Script MVVM are forthcoming.
+commands. Borrowed non-copyable command parameters and native Yog Script
+MVVM are forthcoming.
+
+## Authored code-behind
+
+Use `x:Class` on a Screen to select an actual authored Yog Script instance.
+No extra language header is needed. With `x:ViewModel`, the generated host
+keeps the existing `Model` field and creates one `CodeBehind` instance with
+that same model as its constructor argument. Ordinary `x:Bind` expressions
+still address the view model. Without `x:ViewModel`, the class itself is the
+binding root and `Model`/`CodeBehind` refer to the same instance. `x:Create`
+continues to construct the model (or the sole class). Rust-language screens
+and components do not accept `x:Class`.
+
+```xml
+<Screen id="demo:workbench" x:Class="WorkbenchView"
+        x:ViewModel="WorkbenchViewModel" width="176" height="166">
+    <TextBox text="{x:Bind Text}" on_change="Changed"/>
+    <Button enabled="{x:Bind Enabled}" on_click="Submit"/>
+</Screen>
+```
+
+```csharp
+public class WorkbenchView {
+    private readonly WorkbenchViewModel _model;
+    public WorkbenchView(WorkbenchViewModel model) { _model = move model; }
+    public void Changed(string text) { _model.Text = text; }
+    public void Submit() { _model.Submit(); }
+}
+```
+
+On a screen-level Button/ToggleButton, `on_click` names a zero-argument
+instance handler and cannot be paired with `command`/`command_parameter`.
+On TextBox, `on_change` names a handler receiving the new string, with a
+bound `text` for rendering. The handler is the write-back operation, not a
+second event in addition to an automatic setter, and cannot be paired with
+`BindBack` or `Fallback`. The generated bridge invokes the actual checked
+class method and snapshots the same model afterward. Row handlers, partial
+class augmentation, named-widget fields and lifecycle events are not yet
+part of this path. Existing MVVM command bindings and their keyed row
+behavior remain unchanged. The native generated adapter retains its same
+operation and snapshot layout; no additional bus or JNI call is required.
+The script-only native registration uses the same root selector as codegen.
+
 
 ListView and ItemsControl project their entire item collection and template
 bindings into typed row records in that same snapshot. Native ItemsHost keeps
