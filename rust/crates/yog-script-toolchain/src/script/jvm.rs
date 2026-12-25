@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use yog_script_build::{JvmCompile, JvmProject, JvmSources, compile_generated_jar, generate_java};
+use yog_script_build::{JvmCompile, JvmProject, JvmSources, compile_published_jar, generate_java};
 
 use super::{
     artifacts::{self, Backend},
@@ -64,6 +64,7 @@ pub(crate) fn generate(
 /// The mod's scripts' jars as `.yog` entries. Every Java release compiles
 /// the same checked source snapshot published by the generator.
 pub(crate) fn jars(
+    root: &Path,
     meta: &YogToml,
     build_dir: &Path,
     generated: &JvmSources,
@@ -76,6 +77,11 @@ pub(crate) fn jars(
     let api = resolver.java_api_jar().ok_or(
         "Yog Script needs the loader SDK's java-api jar: `./build.sh build api` in the SDK",
     )?;
+    let paths = generated
+        .files()
+        .iter()
+        .map(|file| artifacts::published_input(root, Backend::Java, &file.source_path))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut out = Vec::new();
     for (mc, java) in versions(&resolver)? {
         let javac = resolver.jdk(java)?.map_or_else(
@@ -95,7 +101,7 @@ pub(crate) fn jars(
             classpath: std::slice::from_ref(&api),
             work: &work,
         };
-        if let Err(problems) = compile_generated_jar(generated, &b, &jar) {
+        if let Err(problems) = compile_published_jar(generated, &paths, &b, &jar) {
             diagnostics::report_all(&problems);
             problems.iter().for_each(|d| yog_logging::error!("{d}"));
             return Err(format!("the Yog Script didn't build for {mc}"));

@@ -15,7 +15,7 @@ impl Fixture {
             .unwrap()
             .as_nanos();
         let root =
-            std::env::temp_dir().join(format!("yog-mixed-project-{}-{nonce}", std::process::id()));
+            std::env::temp_dir().join(format!("yog mixed проект-{}-{nonce}", std::process::id()));
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("yog.toml"), CONFIG).unwrap();
         fs::write(root.join("src/CellState.ys"), CELL).unwrap();
@@ -37,7 +37,14 @@ impl Drop for Fixture {
 #[test]
 fn mixed_project_links_the_generated_public_rust_surface() {
     let f = Fixture::new();
-    let meta = parse_yog_toml(CONFIG).unwrap();
+    fs::create_dir_all(f.0.join("src/with space")).unwrap();
+    fs::write(
+        f.0.join("src/with space/Extra.ys"),
+        "public record Extra(i32 Value);",
+    )
+    .unwrap();
+    let config = format!("{CONFIG}'src/with space/Extra.ys'='rust'\n");
+    let meta = parse_yog_toml(&config).unwrap();
     let plan = TargetPlan::read(&f.0, &meta).unwrap();
     let unit = generate(&f.0, &meta, &plan).unwrap();
     let jvm = plan.jvm_sources(&f.0).unwrap();
@@ -53,13 +60,17 @@ fn mixed_project_links_the_generated_public_rust_surface() {
     assert!(graph.contains(&unit.dependency()));
     let native = obj.join(CRATE).join(SOURCE);
     let generated = fs::read_to_string(&native).unwrap();
-    assert!(generated.contains("pub struct YsCellState"));
+    assert!(generated.contains("include!(\"../script-generated/rust/src/CellState.g.rs\");"));
+    assert!(!generated.contains("pub struct YsCellState"));
     assert!(!generated.contains("Ui"));
+    assert!(
+        generated.contains("include!(\"../script-generated/rust/src/with space/Extra.g.rs\");")
+    );
     let preview =
         f.0.join(yog_ids::project::SCRIPT_GENERATED)
             .join("rust/src/CellState.g.rs");
     let fragment = fs::read_to_string(&preview).unwrap();
-    assert!(generated.contains(&fragment));
+    assert!(!generated.contains(&fragment));
     assert!(fragment.contains("pub struct YsCellState"));
     let java = crate::script::jvm::generate(&f.0, &meta, &[], &plan).unwrap();
     let java_preview =
@@ -78,7 +89,7 @@ fn mixed_project_links_the_generated_public_rust_surface() {
     // The dependency line is exactly the one the mod's Cargo graph gets.
     // Compile it from a separate authored crate, without downloading APIs.
     fs::write(obj.join(MANIFEST), format!("[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\n{}\n[[bin]]\nname='probe'\npath='../src/probe.rs'\n",unit.dependency())).unwrap();
-    fs::write(f.0.join("src/probe.rs"), "use yog_script_native::YsCellState; fn main() { let cell=YsCellState::new(23); assert_eq!(cell.ys_Value(),23); }").unwrap();
+    fs::write(f.0.join("src/probe.rs"), "use yog_script_native::{YsCellState,YsExtra}; fn main() { let cell=YsCellState::new(23); assert_eq!(cell.ys_Value(),23); assert_eq!(YsExtra::new(42).ys_Value(),42); }").unwrap();
     let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         .current_dir(&obj)
         .env("CARGO_TARGET_DIR", obj.join("target"))
@@ -90,7 +101,29 @@ fn mixed_project_links_the_generated_public_rust_surface() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    f.generate(&format!("{CONFIG}\n[sdk]\nversion='1.0.0'\n"))
+    // Cargo must use that exact per-source file, not a stale aggregate.
+    fs::remove_file(&preview).unwrap();
+    let missing = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+        .current_dir(&obj)
+        .env("CARGO_TARGET_DIR", obj.join("target"))
+        .args(["check", "--offline", "--quiet"])
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("CellState.g.rs"));
+    f.generate(&config).unwrap();
+    let release = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+        .current_dir(&obj)
+        .env("CARGO_TARGET_DIR", obj.join("target"))
+        .args(["run", "--release", "--offline", "--quiet"])
+        .output()
+        .unwrap();
+    assert!(
+        release.status.success(),
+        "{}",
+        String::from_utf8_lossy(&release.stderr)
+    );
+    f.generate(&format!("{config}\n[sdk]\nversion='1.0.0'\n"))
         .unwrap();
     assert!(
         fs::read_to_string(&native)
@@ -179,12 +212,43 @@ fn mixed_project_jar_executes_only_the_jvm_partition() {
         classpath: std::slice::from_ref(&api),
         work: &work,
     };
-    yog_script_build::compile_generated_jar(&generated, &build, &jar).unwrap();
     let preview =
         f.0.join(yog_ids::project::SCRIPT_GENERATED)
             .join("jvm/src/Ui.g.java");
-    let compiled = work.join("java/yogscript/mixed_probe/UiScript.java");
-    assert_eq!(fs::read(&preview).unwrap(), fs::read(&compiled).unwrap());
+    let published = std::slice::from_ref(&preview);
+    let bytes = fs::read(&preview).unwrap();
+    yog_script_build::compile_published_jar(&generated, published, &build, &jar).unwrap();
+    assert!(!work.join("java").exists(), "no second Java source tree");
+    assert_eq!(fs::read(&preview).unwrap(), bytes);
+    let list = fs::read_to_string(work.join("sources.list")).unwrap();
+    assert!(list.contains(std::path::absolute(&preview).unwrap().to_str().unwrap()));
+    fs::write(&preview, "not the same generated input").unwrap();
+    let rejected =
+        yog_script_build::compile_published_jar(&generated, published, &build, &jar).unwrap_err();
+    assert!(
+        rejected
+            .iter()
+            .any(|d| d.to_string().contains("changed after publication"))
+    );
+    fs::write(&preview, &bytes).unwrap();
+    // Same physical generated input for another Java release.
+    let release21 = yog_script_build::JvmCompile {
+        release: 21,
+        ..build
+    };
+    let jar21 = f.0.join("mixed21.jar");
+    yog_script_build::compile_published_jar(&generated, published, &release21, &jar21).unwrap();
+    assert_eq!(fs::read(&preview).unwrap(), bytes);
+    let mut archive21 = zip::ZipArchive::new(fs::File::open(&jar21).unwrap()).unwrap();
+    let mut header = [0; 8];
+    std::io::Read::read_exact(
+        &mut archive21
+            .by_name("yogscript/mixed_probe/UiScript$Ui.class")
+            .unwrap(),
+        &mut header,
+    )
+    .unwrap();
+    assert_eq!(u16::from_be_bytes([header[6], header[7]]), 65);
     let mut archive = zip::ZipArchive::new(fs::File::open(&jar).unwrap()).unwrap();
     assert!(
         archive
@@ -198,17 +262,19 @@ fn mixed_project_jar_executes_only_the_jvm_partition() {
     );
     let caller = f.0.join("Probe.java");
     fs::write(&caller, "class Probe { public static void main(String[] args) { if (yogscript.mixed_probe.UiScript.Ui.Run() != 23) throw new AssertionError(); } }").unwrap();
-    let output = Command::new(java_tool("java"))
-        .arg("--class-path")
-        .arg(std::env::join_paths([&jar, &api]).unwrap())
-        .arg(caller)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    for jar in [&jar, &jar21] {
+        let output = Command::new(java_tool("java"))
+            .arg("--class-path")
+            .arg(std::env::join_paths([jar, &api]).unwrap())
+            .arg(&caller)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 #[test]
@@ -218,4 +284,21 @@ fn unsupported_boolean_array_service_is_rejected_before_publication() {
     let error = f.generate(CONFIG).err().expect("unsupported frame");
     assert!(error.contains("boolean arrays"), "{error}");
     assert!(!f.0.join(yog_ids::project::OBJ).join(CRATE).exists());
+}
+
+#[test]
+fn colliding_java_wrappers_are_rejected_without_overwriting_sources() {
+    let f = Fixture::new();
+    for dir in ["one", "two"] {
+        fs::create_dir_all(f.0.join("src").join(dir)).unwrap();
+    }
+    fs::write(f.0.join("src/one/Graph Camera.ys"), "public class First {}").unwrap();
+    fs::write(f.0.join("src/two/GraphCamera.ys"), "public class Second {}").unwrap();
+    let meta = parse_yog_toml(CONFIG).unwrap();
+    let plan = TargetPlan::read(&f.0, &meta).unwrap();
+    let error = crate::script::jvm::generate(&f.0, &meta, &[], &plan)
+        .err()
+        .unwrap();
+    assert!(error.contains("did not generate JVM source"));
+    assert!(!f.0.join(yog_ids::project::SCRIPT_GENERATED).exists());
 }

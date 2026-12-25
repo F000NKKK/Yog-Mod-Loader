@@ -66,8 +66,9 @@ let cell = YsKernel::new(23);
 assert_eq!(cell.ys_Value(), 23);
 ```
 
-The generator writes `native.g.rs` and a Cargo manifest; a build with no Rust
-sources removes those outputs and the dependency. The SDK identity is recorded
+The generator writes a Cargo manifest and a `native.g.rs` crate root that
+includes the authoritative per-source `.g.rs` inputs at crate scope; a build
+with no Rust sources removes those outputs and the dependency. The SDK identity is recorded
 in the generated source so that switching exact SDKs also invalidates it.
 The JVM partition does not duplicate native classes. Direct calls inside it
 use Java, not JNI. Direct references to an opposite-target declaration are currently diagnosed
@@ -132,17 +133,24 @@ concurrent starts; SDK supervisors restart lazily on the next project request.
 
 ### Generated source inspection
 
-A successful project generation publishes read-only inspection copies under
-`obj/script-generated/rust/` and `obj/script-generated/jvm/`, preserving the
-Yog Script source-relative directory structure and using the suffixes
+A successful project generation publishes the authoritative compiler inputs
+under `obj/script-generated/rust/` and `obj/script-generated/jvm/`, preserving
+the Yog Script source-relative directory structure and the suffixes
 `.g.rs` and `.g.java`. Project Explorer groups these under their original
-`.ys` files. They are not additional compiler inputs: Rust links the actual
-`obj/yog-script-native/native.g.rs` unit, and javac receives the original Java
-class filenames. The inspection copies contain the corresponding exact
-generated source bytes. Successful regeneration removes obsolete copies and
-does not rewrite unchanged files; generation failure does not fabricate a new
-source view. Source-level debugger mapping and selectable generated-code
-stepping are separate from these inspection artifacts.
+`.ys` files and opens the actual files read-only, without another generated
+source copy. The Rust crate root `obj/yog-script-native/native.g.rs` contains
+only shared prelude/registration glue and `include!` of the per-source files;
+items remain in the same crate namespace and Rust consumers' ABI is unchanged.
+The JVM build uses the selected JDK's standard JavaCompiler API with logical
+public Class.java URIs and actual `.g.java` paths. It refuses a changed
+generation snapshot: the compiler compares the exact checked text streamed
+through stdin with each physical file's bytes, then compiles those verified
+file bytes. The manifest contains only names/paths. It emits each requested
+Java release's classes directly. No per-release Java source
+tree is written. Duplicate Java wrapper names are rejected rather than
+overwritten. Successful regeneration removes obsolete files and preserves
+unchanged timestamps. Source-level debugger mapping and selectable stepping
+are separate work; actual Rust debug paths now refer to the included files.
 
 ### Authored completion sources
 

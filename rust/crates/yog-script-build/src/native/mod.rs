@@ -90,9 +90,22 @@ impl RustSource {
         self
     }
 
+    /// Shared code preceding the first authored fragment of a project.
+    /// The standalone API still returns a flat compilation unit, while the
+    /// project compiler can include each actual fragment at crate scope.
+    pub fn prelude(&self) -> &str {
+        let start = self
+            .fragments
+            .values()
+            .map(|range| range.start)
+            .min()
+            .unwrap_or(self.code.len());
+        &self.code[..start]
+    }
+
     /// Exact per-source slices of the linked compilation unit (without
-    /// the shared prelude or host registration glue). These are inspection
-    /// artifacts, not standalone Rust compilation units.
+    /// shared prelude or host registration glue). Include at crate scope
+    /// rather than declaring separate Rust modules, to preserve the ABI.
     pub fn fragments(&self) -> impl Iterator<Item = (&str, &str)> {
         self.fragments
             .iter()

@@ -1,5 +1,5 @@
-//! Inspectable source copies. They live outside the authored and binding
-//! discovery trees and never become a second compiler input.
+//! Authoritative generated inputs, outside authored and binding discovery.
+//! The same files are opened read-only by the editor and compiled by the SDK.
 
 use std::{
     collections::BTreeMap,
@@ -39,6 +39,28 @@ impl Backend {
         }
         Ok(Path::new(source).with_extension(self.extension()))
     }
+}
+
+/// Stable compiler input path under the generated directory.
+pub(super) fn relative_input(backend: Backend, source: &str) -> Result<PathBuf, String> {
+    Ok(Path::new(yog_ids::project::SCRIPT_GENERATED)
+        .join(backend.directory())
+        .join(backend.relative_path(source)?))
+}
+
+pub(super) fn published_input(
+    root: &Path,
+    backend: Backend,
+    source: &str,
+) -> Result<PathBuf, String> {
+    let relative = relative_input(backend, source)?;
+    verify_ancestors(
+        root,
+        relative.parent().expect("generated path has a parent"),
+    )?;
+    let path = root.join(relative);
+    verify_file(&path)?;
+    Ok(path)
 }
 
 /// Write actual emitted bytes, preserving identical file timestamps.
