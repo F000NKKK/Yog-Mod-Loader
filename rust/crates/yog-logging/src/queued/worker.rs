@@ -14,6 +14,15 @@ pub trait LogTarget<E = LogEvent>: Send + 'static {
     /// # Errors
     /// The target could not complete its write.
     fn write_batch(&mut self, entries: &[E]) -> impl Future<Output = Result<(), TaskError>> + Send;
+
+    /// Commit previously written entries held in a target's own buffer.
+    /// The default suits unbuffered targets. Called only on the worker, at
+    /// an ordered flush barrier and once after the final drain.
+    /// # Errors
+    /// A target could not flush its buffered output.
+    fn flush(&mut self) -> impl Future<Output = Result<(), TaskError>> + Send {
+        async { Ok(()) }
+    }
 }
 
 pub(super) enum Work<E> {
@@ -47,12 +56,16 @@ impl<T: LogTarget<E>, E: Send + 'static> Worker<T, E> {
         while let Some(work) = self.receiver.recv().await {
             match work {
                 Work::Event(event) => self.write_available(event).await?,
-                Work::Flush(marker) => {
-                    marker.try_set_result(());
-                }
+                Work::Flush(marker) => self.flush_marker(marker).await?,
                 Work::Close => self.receiver.close(),
             }
         }
+        self.target.flush().await
+    }
+
+    async fn flush_marker(&mut self, marker: TaskCompletionSource<()>) -> Result<(), TaskError> {
+        self.target.flush().await?;
+        marker.try_set_result(());
         Ok(())
     }
 
@@ -62,7 +75,7 @@ impl<T: LogTarget<E>, E: Send + 'static> Worker<T, E> {
         self.target.write_batch(self.batch.entries()).await?;
         self.batch.clear();
         if let Some(marker) = barrier {
-            marker.try_set_result(());
+            self.flush_marker(marker).await?;
         }
         Ok(())
     }

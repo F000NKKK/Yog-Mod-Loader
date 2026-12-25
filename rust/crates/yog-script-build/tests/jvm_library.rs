@@ -363,6 +363,74 @@ public readonly sealed class GatedSink : QueuedLoggerProvider {
 }
 
 #[test]
+fn queued_target_flush_waits_for_buffered_io_and_propagates_failure() {
+    let source = r#"using System.Logging;
+using System.Threading;
+using System.Threading.Tasks;
+public readonly sealed class BufferedSink : QueuedLoggerProvider {
+    public readonly Atomic<i32> Written = new Atomic<i32>(0);
+    public readonly Atomic<i32> Flushed = new Atomic<i32>(0);
+    public readonly TaskCompletionSource Entered = new TaskCompletionSource();
+    public readonly TaskCompletionSource Gate = new TaskCompletionSource();
+    public BufferedSink() : base(16, 4) {}
+    protected override Task WriteAsync(QueuedEntry entry) {
+        Written.Increment();
+        return Task.CompletedTask;
+    }
+    protected override async Task FlushTargetAsync() {
+        Entered.TrySetResult();
+        await Gate.Task;
+        Flushed.Store(Written.Load());
+    }
+}"#;
+    let Some(result) = support::run(
+        &[("BufferedSink.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> {
+        var timeout = dev.yog.script.TimeSpan.FromSeconds(3);
+        var sink = new t.BufferedSinkScript.BufferedSink();
+        var logger = sink.CreateLogger("test");
+        var first = sink.FlushAsync();
+        if(!sink.Entered.Task().Wait(timeout) || first.IsCompleted()) return "early empty flush";
+        dev.yog.script.logging.LoggerExtensions.LogInformation(logger,"event",new Object[]{});
+        var second = sink.FlushAsync();
+        if(second.IsCompleted() || sink.Flushed.Load()!=0) return "premature marker";
+        sink.Gate.SetResult();
+        if(!first.Wait(timeout) || !second.Wait(timeout) || sink.Flushed.Load()!=1) return "buffer not flushed";
+        dev.yog.script.logging.LoggerExtensions.LogInformation(logger,"tail",new Object[]{});
+        if(!sink.DisposeAsync().Wait(timeout) || sink.Flushed.Load()!=2) return "shutdown did not flush";
+        var bad = new t.BufferedSinkScript.BufferedSink();
+        var badLogger = bad.CreateLogger("test");
+        dev.yog.script.logging.LoggerExtensions.LogInformation(badLogger,"event",new Object[]{});
+        var barrier = bad.FlushAsync();
+        if(!bad.Entered.Task().Wait(timeout) || barrier.IsCompleted()) return "early failure";
+        var later = bad.FlushAsync();
+        bad.Gate.SetException(new dev.yog.script.Error("target flush failed"));
+        for(var pending : new dev.yog.script.threading.tasks.Task[]{barrier, later, bad.DisposeAsync()}) {
+            try {pending.Wait(timeout); return "failed flush succeeded";}
+            catch(RuntimeException expected) {
+                if(!pending.IsFaulted() || !String.valueOf(pending.failureOf()).contains("target flush failed")) return "wrong failure";
+            }
+        }
+        var finalBad = new t.BufferedSinkScript.BufferedSink();
+        dev.yog.script.logging.LoggerExtensions.LogInformation(finalBad.CreateLogger("test"),"tail",new Object[]{});
+        var closing = finalBad.DisposeAsync();
+        if(!finalBad.Entered.Task().Wait(timeout) || closing.IsCompleted()) return "shutdown early";
+        finalBad.Gate.SetException(new dev.yog.script.Error("final flush failed"));
+        for(var pending : new dev.yog.script.threading.tasks.Task[]{closing, finalBad.FlushAsync()}) {
+            try {pending.Wait(timeout); return "final flush succeeded";}
+            catch(RuntimeException expected) {
+                if(!pending.IsFaulted() || !String.valueOf(pending.failureOf()).contains("final flush failed")) return "wrong final failure";
+            }
+        }
+        return "PASS";
+    }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
 fn bounded_logger_drops_only_excess_entries_without_losing_flush_markers() {
     let source = r#"using System.Logging;
 using System.Threading;

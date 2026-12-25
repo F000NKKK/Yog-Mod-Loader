@@ -365,3 +365,6 @@ mod filters;
 
 #[path = "queued/structured.rs"]
 mod structured;
+
+#[path = "queued/target_flush.rs"]
+mod target_flush;

@@ -76,6 +76,10 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
         }
     }
 
+    /// Commits target-owned buffered output. Unbuffered targets need no work.
+    /// Invoked by the drain at a flush barrier and after the final entry.
+    protected virtual Task FlushTargetAsync() => Task.CompletedTask;
+
     protected virtual Task WriteStructuredAsync(StructuredLogEntry entry) => WriteAsync(entry.Entry);
 
     protected virtual async Task WriteStructuredBatchAsync(IReadOnlyList<StructuredLogEntry> entries) {
@@ -178,8 +182,12 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
                     await WriteAvailableBatch(q);
                 }
             }
-            q.Flushed?.TrySetResult();
+            if (q.Flushed != null) {
+                await Dispatch(() => FlushTargetAsync());
+                q.Flushed.TrySetResult();
+            }
         }
+        await Dispatch(() => FlushTargetAsync());
     }
 
     /// A channel wake can resume the drain on a producer. Dispatch actual
@@ -218,7 +226,10 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
         if (snapshots != null) { await Dispatch(() => WriteStructuredBatchAsync(move snapshots)); }
         if (entries != null) { await Dispatch(() => WriteBatchAsync(move entries)); }
         ReleaseEntries(count);
-        barrier?.TrySetResult();
+        if (barrier != null) {
+            await Dispatch(() => FlushTargetAsync());
+            barrier.TrySetResult();
+        }
     }
 
     /// Writes what's queued, then stops.

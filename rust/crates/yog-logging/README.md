@@ -145,6 +145,13 @@ cargo test --locked -p yog-logging --release --test queued local_disabled_filter
 cargo test --locked -p yog-logging --release --test queued local_compiled_layout_cost -- --ignored --nocapture --test-threads=1
 ```
 
+Buffered targets may override the asynchronous `LogTarget::flush` method.
+The worker awaits it before acknowledging any flush marker (even with an
+empty queue), and once after draining on shutdown. The default is a ready
+success for unbuffered targets. A target flush failure is terminal and all
+waiting observers receive that original failure.
+
+
 ## License
 
 **MIT OR Apache-2.0**. [LICENSING.md](../../../LICENSING.md).
