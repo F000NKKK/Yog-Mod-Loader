@@ -138,12 +138,15 @@ impl Registry {
     /// the process.
     pub unsafe fn from_raw(api: *const YogApi) -> Self {
         GLOBAL_API.store(api as *mut YogApi, yog_sync::atomic::Ordering::Release);
+        // Install the runtime's atom table before anything can touch the bus.
+        // In particular, setting the log forwarder replays startup records and
+        // resolves their event addresses. A private atom table cannot be replaced.
+        let shared_atoms = yog_data::atom::install(crate::messages::service::ATOMS);
         // The actions' functions and handles (`player::give_item`, `Player`) reach the bus through it.
         yog_event::set_caller(crate::messages::service::call_at);
         // Drain early records through the game-owned asynchronous route.
         yog_logging::set_forwarder(log_to_host);
-        // Atoms number the same in every mod: the runtime's table.
-        if !yog_data::atom::install(crate::messages::service::ATOMS) {
+        if !shared_atoms {
             yog_logging::warn!(
                 "atoms were made before the mod was registered: their numbers are this mod's own"
             );

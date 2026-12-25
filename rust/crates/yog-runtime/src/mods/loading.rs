@@ -4,7 +4,7 @@ use crate::globals::CURRENT_REGISTRATION;
 use crate::globals::MOD_INFOS;
 use crate::mods::handlers::hot_reloader;
 use libloading::Symbol;
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 use substrate_lock::Locked;
@@ -20,12 +20,12 @@ pub(crate) type AbiVersionFn = unsafe extern "C" fn() -> u32;
 /// Second arg is a null-terminated C string: the mod's `id` from its manifest.
 pub(crate) type RegisterFn = unsafe extern "C" fn(*const YogApi, *const std::os::raw::c_char);
 
-pub(crate) fn load_mods(dir: &Path, api: &YogApi) {
+pub(crate) fn load_mods(dir: &Path, api: &YogApi) -> Result<(), String> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(_) => {
             yog_logging::info!("no mods directory at {} — none loaded", dir.display());
-            return;
+            return Ok(());
         }
     };
 
@@ -44,23 +44,31 @@ pub(crate) fn load_mods(dir: &Path, api: &YogApi) {
         })
         .collect();
 
-    // Topological sort by dependencies (Kahn's algorithm)
-    let ids: Vec<String> = metas.iter().map(|m| m.info.id.clone()).collect();
+    // Validate the entire graph before any registration or world content.
+    let sorted = super::dependency_order::resolve(
+        metas
+            .iter()
+            .map(|m| (m.info.id.as_str(), m.info.dependencies.as_slice())),
+    )
+    .map_err(|error| error.to_string())?;
     // Known before any registers: a mod's optional integrations with a Yog
     // mod loaded after it still see it.
-    YOG_MOD_IDS.write_locked().extend(ids.iter().cloned());
-    let deps_list: Vec<Vec<String>> = metas.iter().map(|m| m.info.dependencies.clone()).collect();
-    let sorted = match topo_sort_mods(&ids, &deps_list) {
-        Some(v) => v,
-        None => {
-            yog_logging::error!("circular dependency detected — loading in file order");
-            (0..metas.len()).collect()
-        }
-    };
+    YOG_MOD_IDS
+        .write_locked()
+        .extend(metas.iter().map(|m| m.info.id.clone()));
+    let mut available = HashSet::new();
 
     let mut loaded: Vec<LoadedModule> = Vec::new();
     for idx in sorted {
         let meta = &metas[idx];
+        for dependency in &meta.info.dependencies {
+            if !available.contains(dependency.as_str()) {
+                return Err(format!(
+                    "{} requires {dependency}, but that Yog mod failed to load; check yog-mods/ and restart.",
+                    meta.info.id
+                ));
+            }
+        }
         // No native at all: a Yog Script mod — the host loads its scripts.
         if meta.info.platforms.is_empty() {
             yog_logging::info!(
@@ -68,6 +76,7 @@ pub(crate) fn load_mods(dir: &Path, api: &YogApi) {
                 meta.info.id
             );
             MOD_INFOS.locked().push(meta.info.clone());
+            available.insert(meta.info.id.as_str());
             continue;
         }
         let lib_path = match extract_yog(&meta.yog_path) {
@@ -86,41 +95,11 @@ pub(crate) fn load_mods(dir: &Path, api: &YogApi) {
             #[cfg(feature = "dev")]
             crate::mods::registrations::record(&meta.info.id, &meta.yog_path);
             MOD_INFOS.locked().push(meta.info.clone());
+            available.insert(meta.info.id.as_str());
         }
     }
     yog_logging::info!("loaded {} mod(s) from {}", loaded.len(), dir.display());
-}
-
-/// Kahn's algorithm — returns indices in dependency order, or None on cycle.
-pub(crate) fn topo_sort_mods(ids: &[String], deps_list: &[Vec<String>]) -> Option<Vec<usize>> {
-    let n = ids.len();
-    let name_to_idx: HashMap<&str, usize> = ids
-        .iter()
-        .enumerate()
-        .map(|(i, id)| (id.as_str(), i))
-        .collect();
-    let mut in_degree = vec![0u32; n];
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (i, deps) in deps_list.iter().enumerate() {
-        for dep in deps {
-            if let Some(&j) = name_to_idx.get(dep.as_str()) {
-                adj[j].push(i);
-                in_degree[i] += 1;
-            }
-        }
-    }
-    let mut queue: Vec<usize> = (0..n).filter(|&i| in_degree[i] == 0).collect();
-    let mut order = Vec::with_capacity(n);
-    while let Some(u) = queue.pop() {
-        order.push(u);
-        for &v in &adj[u] {
-            in_degree[v] -= 1;
-            if in_degree[v] == 0 {
-                queue.push(v);
-            }
-        }
-    }
-    if order.len() == n { Some(order) } else { None }
+    Ok(())
 }
 
 /// Loads `path` as a fresh generation of `mod_id` via the shared

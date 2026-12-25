@@ -3,7 +3,7 @@ use crate::api::client::client_advancement_done;
 use crate::api::client::client_tag_items;
 use crate::globals::API_TABLE;
 use crate::globals::JAVA_VM;
-use crate::jni::util::guard;
+use crate::jni::util::guarded;
 use crate::logging::host_log;
 use crate::mods::loading::load_mods;
 use jni::EnvUnowned;
@@ -36,9 +36,19 @@ pub extern "system" fn Java_dev_yog_NativeBridge_nativeInit<'l>(
         // A book's recipe shows a tag's items in turn.
         yog_book::set_tag_items(client_tag_items);
 
-        guard("mod loading", || {
-            load_mods(Path::new(&dir), api);
-        });
+        let result = guarded(
+            "mod loading",
+            Err("Yog mod loading panicked".to_owned()),
+            || load_mods(Path::new(&dir), api),
+        );
+        if let Err(error) = result {
+            yog_logging::error!("{error}");
+            let _ = env.throw_new(
+                jni::jni_str!("java/lang/IllegalStateException"),
+                jni::strings::JNIString::from(error),
+            );
+            return;
+        }
 
         #[cfg(feature = "dev")]
         crate::mods::control_socket::start_if_requested();

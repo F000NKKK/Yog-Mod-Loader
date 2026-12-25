@@ -11,7 +11,7 @@
 ## Подключение
 
 ```sh
-cargo add yog-api@0.110.1
+cargo add yog-api@0.110.2
 ```
 
 ## Первый мод

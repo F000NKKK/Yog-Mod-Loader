@@ -4,6 +4,7 @@
 // Hot reload: dev builds only (release ones are optimised past it).
 #[cfg(feature = "dev")]
 pub(crate) mod control_socket;
+mod dependency_order;
 pub(crate) mod handlers;
 #[cfg(feature = "dev")]
 pub(crate) mod hot_reload;

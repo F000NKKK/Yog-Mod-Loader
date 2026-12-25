@@ -75,8 +75,16 @@ fn install(route: Route) -> Result<(), ProcessLogError> {
     if ROUTE.get().is_some() {
         return Err(ProcessLogError::AlreadyInstalled);
     }
-    for entry in startup.drain(..) {
-        route.replay(entry);
+    let mut pending = std::mem::take(&mut *startup).into_iter();
+    while let Some(entry) = pending.next() {
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| route.replay(entry))) {
+            // A callback may already have observed the failing record, so
+            // never retry it. Keep the unattempted FIFO suffix for the next
+            // installation and release the mutex before propagating failure.
+            *startup = pending.collect();
+            drop(startup);
+            resume_unwind(payload);
+        }
     }
     ROUTE
         .set(route)
