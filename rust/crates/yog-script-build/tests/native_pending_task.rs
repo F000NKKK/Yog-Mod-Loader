@@ -1021,3 +1021,35 @@ fn channel_cancellation_matches_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const BRANCH_WORK: &str = include_str!("fixtures/native_async/BranchWork.ys");
+
+#[test]
+fn native_async_branch_returns_share_a_single_result_frame() {
+    let code = lower_project_with_runtime(&[NativeSource {
+        name: "BranchWork.ys",
+        text: BRANCH_WORK,
+    }])
+    .unwrap()
+    .code;
+    assert!(code.contains("break 'ys_result"));
+    assert!(code.contains("let ys_result = 'ys_result:"));
+    assert_eq!(code.matches("Task::start(async move").count(), 4);
+    assert!(!code.contains(".read_task()"));
+    run_native(
+        "BranchWork.ys",
+        BRANCH_WORK,
+        include_str!("fixtures/native_async/branch-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn async_branch_returns_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("BranchWork.ys", BRANCH_WORK)],
+        include_str!("fixtures/native_async/branch-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

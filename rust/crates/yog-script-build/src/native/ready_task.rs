@@ -19,6 +19,7 @@ use yog_script_ids::{members::FROM_RESULT, system::TASK};
 mod cancellation;
 mod channel;
 mod completion;
+mod control_flow;
 mod delay;
 mod join;
 mod semaphore;
@@ -97,6 +98,7 @@ pub(super) fn render(
         semaphores: BTreeSet::new(),
         suspends: Cell::new(false),
         checks_failure: false,
+        early_return: false,
         uses_ready: Cell::new(false),
         runtime_linked: allow_pending,
         timers: false,
@@ -258,6 +260,7 @@ struct ReadyBody<'a> {
     semaphores: BTreeSet<String>,
     suspends: Cell<bool>,
     checks_failure: bool,
+    early_return: bool,
     uses_ready: Cell<bool>,
     runtime_linked: bool,
     timers: bool,
@@ -273,7 +276,10 @@ impl ReadyBody<'_> {
     }
 
     fn statement(&mut self, statement: &Stmt, code: &mut String) -> Result<()> {
-        if self.channel_foreach(statement, code)? || self.scalar_assignment(statement, code)? {
+        if self.scalar_control(statement, code)?
+            || self.channel_foreach(statement, code)?
+            || self.scalar_assignment(statement, code)?
+        {
             return Ok(());
         }
         if let Stmt::Expr(Expr {
@@ -400,7 +406,7 @@ impl ReadyBody<'_> {
     fn method_body(&mut self, body: &MethodBody) -> Result<String> {
         let mut code = String::new();
         let value = match body {
-            MethodBody::Expr(value) => value,
+            MethodBody::Expr(value) => Some(value),
             MethodBody::Block(block) => {
                 let (last, prefix) = block
                     .stmts
@@ -409,13 +415,27 @@ impl ReadyBody<'_> {
                 for statement in prefix {
                     self.statement(statement, &mut code)?;
                 }
-                let Stmt::Return(Some(value), _) = last else {
-                    return Err("native ready task must end with a scalar return".into());
-                };
-                value
+                match last {
+                    Stmt::Return(Some(value), _) => Some(value),
+                    terminal if control_flow::returns_on_all_paths(terminal) => {
+                        self.statement(terminal, &mut code)?;
+                        None
+                    }
+                    _ => return Err("native ready task must end with a scalar return".into()),
+                }
             }
         };
-        let value = self.return_scalar(value)?;
+        let mut value = value
+            .map(|value| self.return_scalar(value))
+            .transpose()?
+            .unwrap_or_default();
+        // All branch returns have the same checked scalar result. Emit the
+        // result wrapper only after scanning every possible suspension and
+        // failure path, not according to whichever branch was visited first.
+        if self.early_return {
+            code = format!("let ys_result = 'ys_result: {{\n{code}{value}\n}};\n");
+            value = "ys_result".into();
+        }
         if !self.returns_outcome() {
             let constructor = if self.runtime_linked {
                 "::yog_script_runtime::Task::from_result"

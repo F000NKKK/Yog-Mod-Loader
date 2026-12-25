@@ -957,3 +957,41 @@ public sealed class Worker {
     assert_eq!(method.kind, SemanticKind::Method);
     assert!(method.definition.is_none() && method.project_definition.is_none());
 }
+
+#[test]
+fn async_branch_locals_resolve_to_their_own_scope() {
+    let source = r#"using System.Threading.Tasks;
+public sealed class Worker {
+    public static async Task<i32> Select(Task<bool> condition, Task<i32> first, Task<i32> second) {
+        if (await condition) {
+            let item = await first;
+            return item;
+        } else {
+            let item = await second;
+            return item;
+        }
+    }
+}"#;
+    let (diagnostics, tokens) =
+        yog_script_analyze::check_with_semantics("Worker.ys", source, Env::default());
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let item: Vec<_> = tokens
+        .iter()
+        .filter(|token| &source[token.span.start as usize..token.span.end as usize] == "item")
+        .collect();
+    assert_eq!(item.len(), 4);
+    for pair in item.as_chunks::<2>().0 {
+        assert_eq!(pair[0].kind, SemanticKind::Variable);
+        assert!(pair[0].is_declaration);
+        assert_eq!(pair[1].definition, Some(pair[0].span));
+    }
+    assert_ne!(item[0].span, item[2].span);
+    assert_eq!(
+        tokens
+            .iter()
+            .filter(|token| token.kind == SemanticKind::Keyword
+                && &source[token.span.start as usize..token.span.end as usize] == "await")
+            .count(),
+        3
+    );
+}

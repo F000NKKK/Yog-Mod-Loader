@@ -1,0 +1,36 @@
+using System.Threading;
+using System.Threading.Tasks;
+using System.Threading.Channels;
+
+public sealed class BranchWork {
+    public static async Task<i32> Select(bool early, Task<i32> gate) {
+        if (early) return 17;
+        return await gate;
+    }
+    public static async Task<i32> AwaitBranch(i32 mode, Task<i32> first, Task<i32> second) {
+        let mut result = 1;
+        if (mode == 0) {
+            let increment = await first;
+            result += increment;
+            if (result > 0) return result;
+        } else {
+            let increment = await second;
+            result += increment;
+            if (result > 0) return result;
+        }
+        return result * 2;
+    }
+    public static async Task<i32> ConditionalReceive(bool enabled, ChannelReader<i32> reader) {
+        if (enabled) return await reader.ReadAsync();
+        else return -1;
+    }
+    public static async Task<i32> Check(bool skip, CancellationToken token) {
+        if (skip) return 3;
+        token.ThrowIfCancellationRequested();
+        return 7;
+    }
+    public static async Task<i32> AwaitCondition(Task<bool> condition, Task<i32> gate) {
+        if (await condition) return 11;
+        else return await gate;
+    }
+}

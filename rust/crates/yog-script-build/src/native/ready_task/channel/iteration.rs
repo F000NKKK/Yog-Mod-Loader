@@ -9,6 +9,7 @@ use yog_script_analyze::{
 };
 use yog_script_ids::system::{ASYNC_ENUMERABLE, CANCELLATION_TOKEN, CHANNEL_READER};
 
+use super::super::control_flow::Flow;
 use super::{ReadyBody, Result, emit, task_scalar};
 
 impl ReadyBody<'_> {
@@ -76,84 +77,11 @@ impl ReadyBody<'_> {
         };
         let _ = writeln!(code, "{control} let Some({local}) = {receive} {{");
         self.locals.insert(name.text.clone());
-        let result = self.channel_loop_scope(body, code);
+        let result = self.scalar_scope(body, code, Flow::ChannelLoop);
         self.locals.remove(&name.text);
         result?;
         code.push_str("}\n}\n");
         Ok(true)
-    }
-
-    /// The supported control-flow subset uses only scalar scoped locals;
-    /// all outer mutable scalars remain in the enclosing frame. Restoring
-    /// bindings is a compiler operation, not a runtime copy.
-    fn channel_loop_scope(&mut self, body: &Stmt, code: &mut String) -> Result<()> {
-        let locals = self.locals.clone();
-        let mutable_scalars = self.mutable_scalars.clone();
-        let result = match body {
-            Stmt::Block(block) => block
-                .stmts
-                .iter()
-                .try_for_each(|statement| self.channel_loop_statement(statement, code)),
-            statement => self.channel_loop_statement(statement, code),
-        };
-        self.locals = locals;
-        self.mutable_scalars = mutable_scalars;
-        result
-    }
-
-    fn channel_loop_statement(&mut self, statement: &Stmt, code: &mut String) -> Result<()> {
-        match statement {
-            Stmt::Local {
-                ty: None,
-                binding: Binding::One(name),
-                value: Some(value),
-                mutable,
-            } => self.scalar_local(&name.text, value, *mutable, code),
-            Stmt::If {
-                cond,
-                then,
-                otherwise,
-            } => {
-                if self.checked(cond)? != &Type::Bool {
-                    return Err("native async loop condition must be bool".into());
-                }
-                let _ = writeln!(code, "if {} {{", self.scalar(cond)?);
-                self.channel_loop_scope(then, code)?;
-                code.push_str("}\n");
-                if let Some(otherwise) = otherwise {
-                    code.push_str("else {\n");
-                    self.channel_loop_scope(otherwise, code)?;
-                    code.push_str("}\n");
-                }
-                Ok(())
-            }
-            Stmt::Block(_) => {
-                code.push_str("{\n");
-                self.channel_loop_scope(statement, code)?;
-                code.push_str("}\n");
-                Ok(())
-            }
-            Stmt::Break(_) => {
-                code.push_str("break;\n");
-                Ok(())
-            }
-            Stmt::Continue(_) => {
-                code.push_str("continue;\n");
-                Ok(())
-            }
-            Stmt::Return(Some(value), _) => {
-                // A channel loop already requires the enclosing runtime
-                // frame. Returning settles it directly (no child Task,
-                // no second receive, and no fall-through work).
-                let value = self.return_scalar(value)?;
-                let _ = writeln!(code, "return Ok({value});");
-                Ok(())
-            }
-            Stmt::Assign { .. } | Stmt::Expr(_) | Stmt::Foreach { awaits: true, .. } => {
-                self.statement(statement, code)
-            }
-            _ => Err("unsupported native statement in channel await foreach".into()),
-        }
     }
 }
 

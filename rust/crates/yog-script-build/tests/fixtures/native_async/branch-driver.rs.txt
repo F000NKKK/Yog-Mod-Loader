@@ -1,0 +1,58 @@
+use yog_script_runtime::{Channel, CancellationSource};
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+fn main() {
+    assert_eq!(PLAN.drivers, DriverPlan::Compute);
+    let gate = TaskCompletionSource::new();
+    let early = YsBranchWork::ys_Select(true, gate.task());
+    assert!(early.is_completed_successfully());
+    assert_eq!(*wait(early.observe()).unwrap(), 17);
+    assert_eq!(*wait(early.observe()).unwrap(), 17);
+    gate.try_cancel();
+    assert_eq!(*wait(early.observe()).unwrap(), 17);
+    let scheduler = Scheduler::from_plan(PLAN).unwrap();
+    for (mode, increment, expected) in [(0, 9, 10), (1, 21, 22), (0, -3, -4), (1, i32::MAX, 0)] {
+        let first = TaskCompletionSource::new();
+        let second = TaskCompletionSource::new();
+        let task = scheduler.with_context(|| YsBranchWork::ys_AwaitBranch(mode, first.task(), second.task()));
+        assert!(!task.is_completed());
+        let (chosen, skipped) = if mode == 0 { (&first, &second) } else { (&second, &first) };
+        skipped.try_set_error(TaskError::fault("unselected"));
+        assert!(!task.is_completed());
+        chosen.try_set_result(increment);
+        assert_eq!(*wait(task.observe()).unwrap(), expected);
+        assert_eq!(*wait(task.observe()).unwrap(), expected);
+    }
+    let fault = TaskCompletionSource::new();
+    let task = scheduler.with_context(|| YsBranchWork::ys_Select(false, fault.task()));
+    let error = TaskError::fault("chosen");
+    fault.try_set_error(error.clone());
+    assert_eq!(wait(task.observe()).unwrap_err(), error);
+    let cancelled = TaskCompletionSource::new();
+    let task = scheduler.with_context(|| YsBranchWork::ys_Select(false, cancelled.task()));
+    cancelled.try_cancel();
+    assert_eq!(wait(task.observe()).unwrap_err(), TaskError::Cancelled);
+    let channel = Channel::<i32>::unbounded();
+    channel.writer().try_write(42).unwrap();
+    assert_eq!(*wait(YsBranchWork::ys_ConditionalReceive(false,channel.reader()).observe()).unwrap(), -1);
+    assert_eq!(*wait(YsBranchWork::ys_ConditionalReceive(true,channel.reader()).observe()).unwrap(), 42);
+    assert_eq!(channel.reader().try_read(), None);
+    let task = scheduler.with_context(|| YsBranchWork::ys_ConditionalReceive(true,channel.reader()));
+    assert!(!task.is_completed());
+    channel.writer().try_write(9).unwrap();
+    assert_eq!(*wait(task.observe()).unwrap(), 9);
+    let source = CancellationSource::new();
+    source.cancel();
+    assert_eq!(*wait(YsBranchWork::ys_Check(true,source.token()).observe()).unwrap(), 3);
+    assert_eq!(wait(YsBranchWork::ys_Check(false,source.token()).observe()).unwrap_err(), TaskError::Cancelled);
+    for choice in [true,false] {
+        let condition = TaskCompletionSource::new();
+        let gate = TaskCompletionSource::new();
+        let task = scheduler.with_context(|| YsBranchWork::ys_AwaitCondition(condition.task(),gate.task()));
+        gate.try_cancel();
+        assert!(!task.is_completed());
+        condition.try_set_result(choice);
+        if choice { assert_eq!(*wait(task.observe()).unwrap(),11); }
+        else { assert_eq!(wait(task.observe()).unwrap_err(),TaskError::Cancelled); }
+    }
+    scheduler.shutdown(Duration::from_secs(1));
+}

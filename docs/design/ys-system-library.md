@@ -986,8 +986,8 @@ than an artificial loop. No subsequent item or fall-through statement
 is evaluated after a return. Breaking likewise leaves unread values
 in the shared channel; cancellation of a pending receive does not
 reserve a later arrival. Arbitrary async iterator parameters/aliases,
-iterator generation, non-scalar objects, mutable foreach bindings and
-non-channel early-return lowering remain outside this subset. The JVM
+iterator generation, non-scalar objects and mutable foreach bindings
+remain outside this subset. The JVM
 retains its existing general async iterator implementation. The bundled
 channel iterator has no resource-owning disposal work on early return;
 this is not general async iterator disposal parity. A common authored
@@ -997,6 +997,28 @@ return, lazy fall-through, a second explicit awaited receive, pending
 return success/fault/cancellation, and raw floating payload on both
 backends. Native scheduler shutdown cancels a suspended reader or return
 expression without consuming a later value.
+Checked ordinary scalar `if`/`else` and scoped blocks can also return
+from the enclosing native async method, including a terminal conditional
+whose branches both return. Branch locals are scoped compiler bindings;
+outer mutable scalar state remains in the same frame. Exact return types
+and all possible suspension/failure paths are checked before selecting the
+result wrapper. A labeled scalar result block converges early and final
+returns without a child Task. A proven synchronous non-failing method
+still returns its existing eager value-sized task in standalone lowering;
+runtime-linked synchronous cancellation checks settle the existing Task
+without scheduling, and potentially pending methods use one eager-polled
+frame. A branch that is not selected never evaluates its await, receives
+from a channel, or performs its cancellation check. Shared channel-loop
+control flow uses the same scoped scalar machinery, but still settles the
+runtime frame directly. Arbitrary object/task locals inside branching
+scopes, general loops, implicit return conversions and checked integral
+failure remain outside the checked subset. Real generated Rust debug and
+optimized code and JVM fixtures verify nested and exhaustive branches,
+mutable scalars, integer wrapping, an awaited condition, skipped faulted
+or cancelled work, chosen success/fault/cancellation, conditional receive,
+and synchronous cancellation bypass. This is control-flow coverage, not
+a benchmark or a claim of full async-language parity.
+
 The bundled `ChannelReader<T>.ReadAllAsync(CancellationToken token)`
 overload is now available on both backends; the parameterless overload
 remains unchanged at the source surface. Native scalar channel iteration

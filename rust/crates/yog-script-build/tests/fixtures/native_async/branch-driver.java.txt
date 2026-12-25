@@ -1,0 +1,50 @@
+((java.util.function.Supplier<String>) () -> {
+    var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var early = t.BranchWorkScript.BranchWork.Select(true,gate.Task());
+    if(!early.IsCompletedSuccessfully()||early.Result()!=17||early.Result()!=17)return "early";
+    gate.TrySetCanceled();
+    if(early.Result()!=17)return "early changed";
+    int[][] cases={{0,9,10},{1,21,22},{0,-3,-4},{1,Integer.MAX_VALUE,0}};
+    for(int[] item:cases) {
+        var first=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var second=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var task=t.BranchWorkScript.BranchWork.AwaitBranch(item[0],first.Task(),second.Task());
+        if(task.IsCompleted())return "pending early";
+        var chosen=item[0]==0?first:second;
+        var skipped=item[0]==0?second:first;
+        skipped.SetException(new dev.yog.script.Error("unselected"));
+        if(task.IsCompleted())return "skipped observed";
+        chosen.SetResult(item[1]);
+        if(task.Result()!=item[2]||task.Result()!=item[2])return "branch result";
+    }
+    var fault=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var task=t.BranchWorkScript.BranchWork.Select(false,fault.Task());
+    fault.SetException(new dev.yog.script.Error("chosen"));
+    try{task.Result();return "not faulted";}catch(RuntimeException expected){if(!task.IsFaulted())return "fault status";}
+    var cancelled=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var cancellation=t.BranchWorkScript.BranchWork.Select(false,cancelled.Task());
+    cancelled.TrySetCanceled();
+    try{cancellation.Result();return "not cancelled";}catch(java.util.concurrent.CancellationException expected){}
+    var channel=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    channel.Writer().TryWrite(42);
+    if(t.BranchWorkScript.BranchWork.ConditionalReceive(false,channel.Reader()).Result()!=-1)return "skipped";
+    if(t.BranchWorkScript.BranchWork.ConditionalReceive(true,channel.Reader()).Result()!=42||channel.Reader().TryRead()!=null)return "receive";
+    var pending=t.BranchWorkScript.BranchWork.ConditionalReceive(true,channel.Reader());
+    if(pending.IsCompleted())return "receive early";
+    channel.Writer().TryWrite(9);
+    if(pending.Result()!=9)return "pending receive";
+    var source=new dev.yog.script.threading.CancellationTokenSource();source.Cancel();
+    if(t.BranchWorkScript.BranchWork.Check(true,source.Token()).Result()!=3)return "check skipped";
+    try{t.BranchWorkScript.BranchWork.Check(false,source.Token()).Result();return "check succeeded";}catch(java.util.concurrent.CancellationException expected){}
+    for(boolean choice:new boolean[]{true,false}) {
+        var condition=new dev.yog.script.threading.tasks.TaskCompletionSource1<Boolean>();
+        var other=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var result=t.BranchWorkScript.BranchWork.AwaitCondition(condition.Task(),other.Task());
+        other.TrySetCanceled();
+        if(result.IsCompleted())return "condition early";
+        condition.SetResult(choice);
+        if(choice){if(result.Result()!=11)return "condition true";}
+        else{try{result.Result();return "condition false";}catch(java.util.concurrent.CancellationException expected){}}
+    }
+    return "PASS";
+}).get()

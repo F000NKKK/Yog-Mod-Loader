@@ -1382,6 +1382,15 @@ public sealed class Worker {
         }
         return 0;
     }
+    public static async Task<i32> Select(Task<bool> condition, Task<i32> first, Task<i32> second) {
+        if (await condition) {
+            let value = await first;
+            return value;
+        } else {
+            let value = await second;
+            return value;
+        }
+    }
 }"#;
     let uri = file_uri(std::env::temp_dir().join("typed-channel-return.ys")).unwrap();
     let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
@@ -1421,6 +1430,15 @@ public sealed class Worker {
         (6, "await", "keyword"),
         (6, "gate", "parameter"),
         (5, "token", "parameter"),
+        (10, "async", "keyword"),
+        (11, "await", "keyword"),
+        (11, "condition", "parameter"),
+        (12, "await", "keyword"),
+        (12, "value", "variable"),
+        (13, "value", "variable"),
+        (15, "await", "keyword"),
+        (15, "value", "variable"),
+        (16, "value", "variable"),
     ] {
         assert!(
             marks.contains(&(row, name.into(), role.into())),
@@ -1439,12 +1457,24 @@ public sealed class Worker {
             {"range":{"start":{"line":6,"character":usage},"end":{"line":6,"character":usage+4}}}
         ])
     );
+    let branch_declaration = source.lines().nth(15).unwrap().find("value").unwrap();
+    let branch_usage = source.lines().nth(16).unwrap().find("value").unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":4,"method":"textDocument/documentHighlight","params":{"textDocument":{"uri":uri},"position":{"line":16,"character":branch_usage}}})).unwrap();
+    let branch_highlights = reply(&mut output);
+    assert_eq!(branch_highlights["id"], 4);
+    assert_eq!(
+        branch_highlights["result"],
+        json!([
+            {"range":{"start":{"line":15,"character":branch_declaration},"end":{"line":15,"character":branch_declaration+5}}},
+            {"range":{"start":{"line":16,"character":branch_usage},"end":{"line":16,"character":branch_usage+5}}}
+        ])
+    );
     write_frame(
         &mut input,
-        &json!({"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}),
+        &json!({"jsonrpc":"2.0","id":5,"method":"shutdown","params":null}),
     )
     .unwrap();
-    assert_eq!(reply(&mut output)["id"], 4);
+    assert_eq!(reply(&mut output)["id"], 5);
     write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"exit"})).unwrap();
     drop(input);
     assert!(process.wait().unwrap().success());

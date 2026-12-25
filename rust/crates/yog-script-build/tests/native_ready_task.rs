@@ -27,6 +27,8 @@ fn ready_tasks_eagerly_complete_and_can_be_read_twice() {
     assert_eq!(combined.matches("pub struct YogTask<T>").count(), 1);
     assert!(combined.contains("pub struct YsOtherWork"));
     assert!(!code.contains("async fn"));
+    assert!(!code.contains("Task::start"));
+    assert!(code.contains("break 'ys_result"));
     for (index, output) in [code, combined].into_iter().enumerate() {
         let dir = std::env::temp_dir().join(format!("yog-ready-{}-{index}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
@@ -44,6 +46,12 @@ fn main() {{
     assert_eq!(std::mem::size_of::<YogTask<i64>>(), std::mem::size_of::<i64>());
     assert_eq!(task.result(), 42);
     assert_eq!(task.result(), 42);
+    for (input, early, expected) in [(-10,true,-7),(-10,false,-14),(10,true,30),(10,false,30),(i32::MAX,true,8)] {{
+        let branch = YsReadyWork::ys_Branch(input,early);
+        assert!(branch.is_completed_successfully());
+        assert_eq!(branch.result(), expected);
+        assert_eq!(branch.result(), expected);
+    }}
     assert_eq!(YsReadyWork::ys_Twice(i32::MAX).result(), -2);
     assert_eq!(YsReadyWork::ys_Mutable(i32::MAX).result(), i32::MIN);
     let task = YsReadyWork::ys_Repeat(5_000_000_000);
@@ -56,6 +64,11 @@ fn main() {{
     assert!(result.is_completed());
     assert_eq!(result.result(), 16_000_000_000);
     assert_eq!(result.result(), 16_000_000_000);
+    assert_eq!(work.ys_ReadBranch(true).result(), 8_000_000_000);
+    assert_eq!(work.ys_ReadBranch(false).result(), 16_000_000_000);
+    assert_eq!(YsReadyWork::ys_Exhaustive(true,true).result(), 1);
+    assert_eq!(YsReadyWork::ys_Exhaustive(true,false).result(), 2);
+    assert_eq!(YsReadyWork::ys_Exhaustive(false,true).result(), 3);
 }}
 "#
             ),
@@ -99,6 +112,14 @@ fn ready_tasks_match_jvm_eager_and_repeated_observation() {
         var work = new t.ReadyWorkScript.ReadyWork(8_000_000_000L);
         var read = work.ReadTwice();
         success &= read.IsCompletedSuccessfully() && read.Result() == 16_000_000_000L && read.Result() == 16_000_000_000L;
+        success &= t.ReadyWorkScript.ReadyWork.Branch(-10,true).Result() == -7;
+        success &= t.ReadyWorkScript.ReadyWork.Branch(-10,false).Result() == -14;
+        success &= t.ReadyWorkScript.ReadyWork.Branch(10,true).Result() == 30;
+        success &= t.ReadyWorkScript.ReadyWork.Branch(Integer.MAX_VALUE,true).Result() == 8;
+        success &= work.ReadBranch(true).Result() == 8_000_000_000L && work.ReadBranch(false).Result() == 16_000_000_000L;
+        success &= t.ReadyWorkScript.ReadyWork.Exhaustive(true,true).Result() == 1;
+        success &= t.ReadyWorkScript.ReadyWork.Exhaustive(true,false).Result() == 2;
+        success &= t.ReadyWorkScript.ReadyWork.Exhaustive(false,true).Result() == 3;
         return success ? "PASS" : "FAIL";
     }).get()"#,
     ) else {
@@ -111,6 +132,8 @@ fn ready_tasks_match_jvm_eager_and_repeated_observation() {
 fn ready_only_lowering_refuses_pending_and_faulting_work() {
     for body in [
         "return await Task.Run(() => 1);",
+        "if (n < 0) return await Task.FromResult(1 / n); return n;",
+        "if (n < 0) { let task = Task.FromResult(n); return await task; } return n;",
         "return await Task.FromResult(1 / n);",
         "return await Task.FromResult(checked(n + 1));",
         "let mut value = n; value += checked(n + 1); return await Task.FromResult(value);",
@@ -126,7 +149,8 @@ fn ready_only_lowering_refuses_pending_and_faulting_work() {
             diagnostics
                 .iter()
                 .any(|d| d.to_string().contains("native ready task")
-                    || d.to_string().contains("native await")),
+                    || d.to_string().contains("native await")
+                    || d.to_string().contains("unsupported native scalar type")),
             "{source}: {diagnostics:?}"
         );
     }
@@ -144,6 +168,20 @@ fn ready_only_lowering_refuses_pending_and_faulting_work() {
         ])
         .is_err()
     );
+}
+
+#[test]
+fn scalar_branch_requires_exact_returns_and_complete_paths() {
+    for body in [
+        "if (n < 0) return 7;",
+        "if (n < 0) return 7i64; return n;",
+        "if (n < 0) { let local = n; } return local;",
+    ] {
+        let source = format!(
+            "using System.Threading.Tasks; public sealed class UnsafeBranch {{ public static async Task<i32> Run(i32 n) {{ {body} }} }}"
+        );
+        assert!(lower("UnsafeBranch.ys", &source).is_err(), "{source}");
+    }
 }
 
 const FLOAT: &str = include_str!("fixtures/native_async/ReadyFloatWork.ys");
