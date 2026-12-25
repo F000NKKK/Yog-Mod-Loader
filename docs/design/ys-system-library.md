@@ -1456,6 +1456,46 @@ an interpreter of the nodes.
    and provides last-wins lookup without losing duplicates. Exact typed
    interface checks exclude unrelated generic lists. Both ordinary
    formatted state and generated `[LoggerMessage]` fields are tested.
+   The producer snapshot uses a retained exact generic type descriptor
+   and verifies the list surface before reflection; sealed
+   `FormattedLogValues` already guarantees that exact contract, so no
+   reflective interface traversal is needed for it. Other list
+   implementations still use the exact generic type check and their
+   original enumerator, not a potentially effectful Count/index scan.
+   Empty snapshots share a zero-length typed array; the first field is
+   held inline, and only a second field creates a temporary list. The
+   final typed array is allocated once and filled directly rather than
+   creating an Object[] and then reflectively converting its elements.
+   Capture order, last template marker, non-string marker values,
+   duplicates, detached mutable values and explicit nulls are unchanged.
+   Concurrent actual JVM captures, custom enumeration with independent
+   Count/index counters, unrelated and wrong-key generic lists, and the
+   existing gated queue regressions pass.
+
+   Isolated public `StructuredLogEntry(entry, state)` measurements,
+   AMD EPYC 9V45, JDK 21 -Xbatch, 16,384 captures per sample, eight
+   warmups, seven measured samples, ABBA (one comparison per CPU 3/4).
+   The snapshots escape to a fixed ring and their fields are observed;
+   the input state and queued entry are precreated. Times below are
+   the two process medians, in ns/capture; bytes are thread allocation
+   counts, not retained heap size:
+
+   | State | Before ns (CPU 3/4) | After ns (CPU 3/4) | Before → after bytes |
+   |---|---:|---:|---:|
+   | Plain text | 76.31/80.33 | 5.35/5.27 | 696 → 24 |
+   | Formatted, 0 fields | 264.63/213.14 | 28.78/197.97 | 1728 → 104 |
+   | Formatted, 1 field | 438.04/378.31 | 35.91/365.72 | 1904 → 120 |
+   | Formatted, 4 fields | 580.67/572.79 | 66.63/72.03 | 2064 → 400 |
+   | Formatted, 16 fields | 1430.07/1339.72 | 303.50/269.95 | 2920 → 1208 |
+   | Formatted, 64 fields | 4464.45/4826.17 | 1208.16/1110.49 | 6288 → 4384 |
+   | Generic list, 64 fields | 4068.20/4070.14 | 1673.28/1629.83 | 6200 → 5512 |
+
+   Sparse formatted-state timing is variable across CPUs, but the
+   allocation reductions are identical. These are capture-only results,
+   not queue/target throughput or game FPS. To repeat, copy
+   `tests/fixtures/structured-snapshot-bench.java.txt` from
+   `yog-script-build` as `LogSnapshotBench.java`; compile with javac
+   against each real Java API jar and run with JDK 21 -Xbatch, one CPU.
    `LogLayout` compiles the corresponding known selector grammar once on
    JVM, including escaped dollars, absent metadata, null values and
    invalid-pattern rejection. Like native `write_to`, JVM

@@ -5,13 +5,18 @@ public final class StructuredLogEntry {
     public static final dev.yog.script.Type $TYPE = dev.yog.script.Type.Declare(dev.yog.script.logging.StructuredLogEntry.class, "System.Logging.StructuredLogEntry", dev.yog.script.Type.CLASS | dev.yog.script.Type.SEALED, new String[] {  }, dev.yog.script.logging.StructuredLogEntry::$describe);
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void $describe(dev.yog.script.reflection.TypeDescription d) {
+        d.Field("_stateType", dev.yog.script.reflection.MemberInfo.STATIC | dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.Type.class), o -> dev.yog.script.logging.StructuredLogEntry._stateType, null);
+        d.Field("_emptyFields", dev.yog.script.reflection.MemberInfo.STATIC | dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.logging.LogField.class).MakeArrayType(1), o -> dev.yog.script.logging.StructuredLogEntry._emptyFields, null);
         d.Field("Entry", dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.logging.QueuedEntry.class), o -> ((dev.yog.script.logging.StructuredLogEntry) o).Entry, null);
         d.Field("Template", dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.host.String.class), o -> ((dev.yog.script.logging.StructuredLogEntry) o).Template, null);
         d.Field("_fields", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.logging.LogField.class).MakeArrayType(1), o -> ((dev.yog.script.logging.StructuredLogEntry) o)._fields, null);
         d.Constructor(0, a -> new dev.yog.script.logging.StructuredLogEntry((dev.yog.script.logging.QueuedEntry) a[0], (Object) a[1])).Takes("entry", dev.yog.script.Type.Of(dev.yog.script.logging.QueuedEntry.class), false).Takes("state", dev.yog.script.Type.Of(dev.yog.script.host.Object.class), false);
+        d.Method("Snapshot", dev.yog.script.reflection.MemberInfo.STATIC | dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> dev.yog.script.logging.StructuredLogEntry.Snapshot((dev.yog.script.logging.LogField) a[0], (dev.yog.script.collections.generic.List) a[1])).Returns(dev.yog.script.Type.Of(dev.yog.script.logging.LogField.class).MakeArrayType(1)).Takes("first", dev.yog.script.Type.Of(dev.yog.script.logging.LogField.class), false).Takes("fields", dev.yog.script.Type.Of(dev.yog.script.collections.generic.List.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.LogField.class) }), false);
         d.Property("Count", 0, dev.yog.script.Type.Of(dev.yog.script.host.Int32.class), o -> ((dev.yog.script.logging.StructuredLogEntry) o).Count(), null);
         d.Method("Field", 0, new String[] {  }, (o, a) -> ((dev.yog.script.logging.StructuredLogEntry) o).Field((String) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.logging.LogField.class)).Takes("name", dev.yog.script.Type.Of(dev.yog.script.host.String.class), false);
     }
+    public static final dev.yog.script.Type _stateType = dev.yog.script.Type.Of(dev.yog.script.collections.generic.IReadOnlyList.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.KeyValuePair.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.String.class), dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }) });
+    public static final dev.yog.script.logging.LogField[] _emptyFields = new dev.yog.script.logging.LogField[0];
     public dev.yog.script.logging.QueuedEntry Entry;
     public String Template;
     public dev.yog.script.logging.LogField[] _fields;
@@ -19,8 +24,9 @@ public final class StructuredLogEntry {
         super();
         Entry = entry;
         String template = null;
-        var fields = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.logging.LogField>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.LogField.class) });
-        if ((dev.yog.script.Type.Of(dev.yog.script.collections.generic.IReadOnlyList.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.KeyValuePair.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.String.class), dev.yog.script.Type.Of(dev.yog.script.host.Object.class) }) }).IsInstanceOfType(state) && (state instanceof dev.yog.script.collections.generic.IReadOnlyList values))) {
+        dev.yog.script.logging.LogField first = null;
+        dev.yog.script.collections.generic.List<dev.yog.script.logging.LogField> fields = null;
+        if (((state instanceof dev.yog.script.collections.generic.IReadOnlyList values) && ((state instanceof dev.yog.script.logging.FormattedLogValues) || _stateType.IsInstanceOfType(state)))) {
             for (var pair : ((dev.yog.script.collections.generic.IReadOnlyList<dev.yog.script.collections.generic.KeyValuePair<String, Object>>) values)) {
                 final var value = pair.Value();
                 if (java.util.Objects.equals(pair.Key(), dev.yog.script.logging.LogValuesFormatter.OriginalFormat)) {
@@ -29,11 +35,39 @@ public final class StructuredLogEntry {
                         continue;
                     }
                 }
-                fields.Add(new dev.yog.script.logging.LogField(pair.Key(), value));
+                final var field = new dev.yog.script.logging.LogField(pair.Key(), value);
+                if (java.util.Objects.equals(first, null)) {
+                    first = field;
+                }
+                else {
+                    if (java.util.Objects.equals(fields, null)) {
+                        fields = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.logging.LogField>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.LogField.class) });
+                        fields.Add(first);
+                    }
+                    fields.Add(field);
+                }
             }
         }
         Template = template;
-        _fields = dev.yog.script.host.Array.Of(fields.ToArray(), dev.yog.script.logging.LogField[].class);
+        _fields = Snapshot(first, fields);
+    }
+    private static dev.yog.script.logging.LogField[] Snapshot(dev.yog.script.logging.LogField first, dev.yog.script.collections.generic.List<dev.yog.script.logging.LogField> fields) {
+        if (!java.util.Objects.equals(fields, null)) {
+            var snapshot = new dev.yog.script.logging.LogField[fields.Count()];
+             {
+                var i = 0;
+                for (; (i < (snapshot).length); i += 1) {
+                    snapshot[i] = fields.get_Item(i);
+                }
+            }
+            return snapshot;
+        }
+        if (!java.util.Objects.equals(first, null)) {
+            var snapshot = new dev.yog.script.logging.LogField[1];
+            snapshot[0] = first;
+            return snapshot;
+        }
+        return _emptyFields;
     }
     public int Count() {
         return (_fields).length;

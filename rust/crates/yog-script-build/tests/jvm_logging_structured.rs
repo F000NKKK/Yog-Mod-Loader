@@ -33,3 +33,17 @@ fn compiled_layout_appends_to_independent_reusable_buffers() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn structured_snapshot_retains_original_enumeration_and_exact_type_contract() {
+    let Some(result) = support::run(
+        &[(
+            "OrderedLogState.ys",
+            include_str!("fixtures/OrderedLogState.ys"),
+        )],
+        include_str!("fixtures/structured-snapshot-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

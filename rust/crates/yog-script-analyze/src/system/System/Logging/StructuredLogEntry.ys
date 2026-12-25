@@ -5,6 +5,9 @@ using System.Collections.Generic;
 /// Producer-owned snapshot; neither a mutable state object nor its collection
 /// escapes to the target. Duplicate names remain in insertion order.
 public readonly sealed class StructuredLogEntry {
+    private static readonly Type _stateType = typeof(IReadOnlyList<KeyValuePair<string, object?>>);
+    private static readonly LogField[] _emptyFields = new LogField[0];
+
     public readonly QueuedEntry Entry;
     public readonly string? Template;
     private readonly LogField[] _fields;
@@ -12,18 +15,49 @@ public readonly sealed class StructuredLogEntry {
     public StructuredLogEntry(QueuedEntry entry, object? state) {
         Entry = entry;
         let mut template: string? = null;
-        let mut fields = new List<LogField>();
-        if (typeof(IReadOnlyList<KeyValuePair<string, object?>>).IsInstanceOfType(in state) && state is IReadOnlyList<KeyValuePair<string, object?>> values) {
+        let mut first: LogField? = null;
+        let mut fields: List<LogField>? = null;
+        // The sealed formatted state already proves the exact interface.
+        // For every other implementation keep the exact generic type check.
+        if (state is IReadOnlyList<KeyValuePair<string, object?>> values &&
+                (state is FormattedLogValues || _stateType.IsInstanceOfType(in state))) {
             foreach (let pair in values) {
                 let value = pair.Value;
                 if (pair.Key == LogValuesFormatter.OriginalFormat) {
                     if (value is string text) { template = text; continue; }
                 }
-                fields.Add(new LogField(pair.Key, move value));
+                let field = new LogField(pair.Key, move value);
+                if (first == null) {
+                    first = field;
+                } else {
+                    if (fields == null) {
+                        fields = new List<LogField>();
+                        fields.Add(first);
+                    }
+                    fields.Add(field);
+                }
             }
         }
         Template = template;
-        _fields = fields.ToArray();
+        _fields = Snapshot(first, move fields);
+    }
+
+    /// Empty and single-field snapshots do not need a temporary list.
+    /// The multi-field path makes the exact typed destination once.
+    private static LogField[] Snapshot(LogField? first, List<LogField>? fields) {
+        if (fields != null) {
+            let mut snapshot = new LogField[fields.Count];
+            for (let mut i = 0; i < snapshot.Length; i += 1) {
+                snapshot[i] = fields[i];
+            }
+            return snapshot;
+        }
+        if (first != null) {
+            let mut snapshot = new LogField[1];
+            snapshot[0] = first;
+            return snapshot;
+        }
+        return _emptyFields;
     }
 
     public i32 Count => _fields.Length;

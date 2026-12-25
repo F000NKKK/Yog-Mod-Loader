@@ -1,0 +1,60 @@
+((java.util.function.Supplier<String>) () -> {
+    var entry=new dev.yog.script.logging.QueuedEntry(
+        dev.yog.script.logging.LogLevel.Information,"snapshot",
+        new dev.yog.script.logging.EventId(9,"test"),"message",null);
+    String marker=dev.yog.script.logging.LogValuesFormatter.OriginalFormat;
+    var state=new dev.yog.script.logging.FormattedLogValues("literal",new Object[]{});
+    for(Object plain:new Object[]{null,"plain",state}) {
+        var empty=new dev.yog.script.logging.StructuredLogEntry(entry,plain);
+        if(empty.Entry!=entry||empty.Count()!=0||empty.Field("missing")!=null)return "empty state";
+        if(plain==state?!"literal".equals(empty.Template):empty.Template!=null)return "empty template";
+    }
+
+    Object[] args={null};
+    var oneState=new dev.yog.script.logging.FormattedLogValues("one {Value}",args);
+    var one=new dev.yog.script.logging.StructuredLogEntry(entry,oneState);
+    args[0]=Integer.MAX_VALUE;
+    var later=new dev.yog.script.logging.StructuredLogEntry(entry,oneState);
+    if(one.Count()!=1||one.Field("Value")==null||one.Field("Value").Value!=null||
+        later.Count()!=1||!Integer.valueOf(Integer.MAX_VALUE).equals(later.Field("Value").Value)||
+        !"one {Value}".equals(one.Template))return "single snapshot independence";
+
+    var mutable=new java.lang.StringBuilder("before");
+    var custom=new t.OrderedLogStateScript.OrderedLogState(mutable);
+    var snapshot=new dev.yog.script.logging.StructuredLogEntry(entry,custom);
+    mutable.append(" after");
+    if(custom.Walks.Load()!=1||custom.CountReads.Load()!=0||custom.IndexReads.Load()!=0)
+        return "arbitrary list enumeration changed";
+    if(snapshot.Count()!=4||!"last".equals(snapshot.Template)||
+        !"dup".equals(snapshot.get_Item(0).Name)||!Integer.valueOf(7).equals(snapshot.get_Item(0).Value)||
+        !marker.equals(snapshot.get_Item(1).Name)||!Integer.valueOf(17).equals(snapshot.Field(marker).Value)||
+        !"dup".equals(snapshot.get_Item(2).Name)||snapshot.Field("dup").Value!=null||
+        !"before".equals(snapshot.Field("mutable").Value))return "ordered custom fields";
+
+    var unrelated=dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<Integer>(),
+        new dev.yog.script.Type[]{dev.yog.script.Type.Of(dev.yog.script.host.Int32.class)});
+    unrelated.Add(10);
+    if(new dev.yog.script.logging.StructuredLogEntry(entry,unrelated).Count()!=0)return "generic check erased";
+    var wrongPair=dev.yog.script.Type.Of(dev.yog.script.collections.generic.KeyValuePair.class)
+        .MakeGenericType(new dev.yog.script.Type[]{dev.yog.script.Type.Of(dev.yog.script.host.Int32.class),dev.yog.script.Type.Of(dev.yog.script.host.String.class)});
+    var wrongList=dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.KeyValuePair<Integer,String>>(),new dev.yog.script.Type[]{wrongPair});
+    wrongList.Add(new dev.yog.script.collections.generic.KeyValuePair<>(7,"wrong"));
+    if(new dev.yog.script.logging.StructuredLogEntry(entry,wrongList).Count()!=0)return "generic key/value type erased";
+
+    var many=new dev.yog.script.logging.FormattedLogValues("{A} {B} {A}",new Object[]{1,Long.MAX_VALUE,3});
+    var pool=java.util.concurrent.Executors.newFixedThreadPool(8);
+    try {
+        var jobs=new java.util.ArrayList<java.util.concurrent.Future<Boolean>>();
+        for(int i=0;i<8;i++)jobs.add(pool.submit(()->{
+            for(int j=0;j<1000;j++) {
+                var captured=new dev.yog.script.logging.StructuredLogEntry(entry,many);
+                if(captured.Count()!=3||!Integer.valueOf(3).equals(captured.Field("A").Value)||
+                    !Long.valueOf(Long.MAX_VALUE).equals(captured.Field("B").Value))return false;
+            }
+            return true;
+        }));
+        for(var job:jobs)if(!job.get(5,java.util.concurrent.TimeUnit.SECONDS))return "concurrent snapshot";
+    }catch(Exception e){return e.toString();}
+    finally{pool.shutdownNow();}
+    return "PASS";
+}).get()

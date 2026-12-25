@@ -1,0 +1,32 @@
+using System.Collections.Generic;
+using System.Logging;
+using System.Threading;
+
+public readonly sealed class OrderedLogState : IReadOnlyList<KeyValuePair<string, object?>> {
+    private readonly List<KeyValuePair<string, object?>> _values = new List<KeyValuePair<string, object?>>();
+    public readonly Atomic<i32> CountReads = new Atomic<i32>(0);
+    public readonly Atomic<i32> IndexReads = new Atomic<i32>(0);
+    public readonly Atomic<i32> Walks = new Atomic<i32>(0);
+
+    public OrderedLogState(object mutable) {
+        _values.Add(new KeyValuePair<string, object?>(LogValuesFormatter.OriginalFormat, "first"));
+        _values.Add(new KeyValuePair<string, object?>("dup", 7));
+        _values.Add(new KeyValuePair<string, object?>(LogValuesFormatter.OriginalFormat, 17));
+        _values.Add(new KeyValuePair<string, object?>("dup", null));
+        _values.Add(new KeyValuePair<string, object?>("mutable", move mutable));
+        _values.Add(new KeyValuePair<string, object?>(LogValuesFormatter.OriginalFormat, "last"));
+    }
+
+    public i32 Count {
+        get { CountReads.Increment(); return _values.Count; }
+    }
+
+    public KeyValuePair<string, object?> this[i32 index] {
+        get { IndexReads.Increment(); return _values[index]; }
+    }
+
+    public IEnumerator<KeyValuePair<string, object?>> GetEnumerator() {
+        Walks.Increment();
+        return _values.GetEnumerator();
+    }
+}

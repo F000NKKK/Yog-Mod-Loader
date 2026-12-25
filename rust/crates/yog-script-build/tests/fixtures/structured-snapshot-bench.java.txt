@@ -1,0 +1,55 @@
+import dev.yog.script.Type;
+import dev.yog.script.logging.*;
+import dev.yog.script.collections.generic.KeyValuePair;
+import java.lang.management.ManagementFactory;
+
+public final class LogSnapshotBench {
+    static final int N=16384;
+    static final StructuredLogEntry[] escaped=new StructuredLogEntry[1024];
+    static volatile long sink;
+    static final QueuedEntry ENTRY=new QueuedEntry(LogLevel.Information,"bench",new EventId(42,"work"),"message",null);
+    static final Type PAIR = Type.Of(KeyValuePair.class).MakeGenericType(new Type[]{Type.Of(dev.yog.script.host.String.class),Type.Of(dev.yog.script.host.Object.class)});
+
+    static Object state(int count, boolean generic) {
+        if (count < 0) return "plain message";
+        if (!generic) {
+            var template=new StringBuilder(); var argv=new Object[count];
+            for(int i=0;i<count;i++){template.append("{F").append(i).append("} ");argv[i]=i+1000;}
+            return new FormattedLogValues(template.toString(),argv);
+        }
+        var values=dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<KeyValuePair<String,Object>>(),new Type[]{PAIR});
+        for(int i=0;i<count;i++)values.Add(new KeyValuePair<>("F"+i,i+1000));
+        values.Add(new KeyValuePair<>(LogValuesFormatter.OriginalFormat,"generic"));
+        return values;
+    }
+    static void iteration(Object state) {
+        long total=0;
+        for(int i=0;i<N;i++) {
+            var snapshot=new StructuredLogEntry(ENTRY,state);
+            escaped[i&1023]=snapshot;
+            total+=snapshot.Count();
+            if(snapshot.Count()!=0)total+=snapshot.get_Item(0).Name.length();
+        }
+        sink=total+escaped[0].Count();
+    }
+    public static void main(String[] args) {
+        var bean=(com.sun.management.ThreadMXBean)ManagementFactory.getThreadMXBean();
+        bean.setThreadAllocatedMemoryEnabled(true);
+        long tid=Thread.currentThread().threadId();
+        for(boolean generic:new boolean[]{false,true})for(int count:new int[]{-1,0,1,4,16,64}) {
+            if(generic&&count<0)continue;
+            Object state=state(count,generic);
+            for(int i=0;i<8;i++)iteration(state);
+            var ns=new double[7];var bytes=new double[7];
+            for(int i=0;i<7;i++) {
+                long alloc=bean.getThreadAllocatedBytes(tid);
+                long start=System.nanoTime();
+                iteration(state);
+                ns[i]=(System.nanoTime()-start)/(double)N;
+                bytes[i]=(bean.getThreadAllocatedBytes(tid)-alloc)/(double)N;
+            }
+            java.util.Arrays.sort(ns);java.util.Arrays.sort(bytes);
+            System.out.printf(java.util.Locale.ROOT,"%s %d %.2f ns %.2f B%n",generic?"generic":"formatted",count,ns[3],bytes[3]);
+        }
+    }
+}
