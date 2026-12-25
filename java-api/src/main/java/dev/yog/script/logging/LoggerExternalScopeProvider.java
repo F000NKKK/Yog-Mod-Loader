@@ -29,8 +29,14 @@ public final class LoggerExternalScopeProvider implements dev.yog.script.logging
     }
     public dev.yog.script.IDisposable Push(Object state) {
         final var scope = new dev.yog.script.logging.LoggerExternalScopeProvider.LogScope(this, state, _current.Value());
-        _current.set_Value(scope);
-        return scope;
+        boolean $t1 = true;
+        try {
+            _current.set_Value(scope);
+            return (($t1 = false) ? null : scope);
+        }
+        finally {
+            if ($t1 && scope != null) scope.Dispose();
+        }
     }
     public static final class LogScope implements dev.yog.script.IDisposable {
         public static final dev.yog.script.Type $TYPE = dev.yog.script.Type.Declare(dev.yog.script.logging.LoggerExternalScopeProvider.LogScope.class, "System.Logging.LogScope", dev.yog.script.Type.CLASS | dev.yog.script.Type.SEALED, new String[] {  }, dev.yog.script.logging.LoggerExternalScopeProvider.LogScope::$describe);
@@ -57,8 +63,8 @@ public final class LoggerExternalScopeProvider implements dev.yog.script.logging
             Parent = parent;
         }
         public String ToString() {
-            var $t1 = State;
-            return ($t1 == null ? null : dev.yog.script.host.Object.ToString($t1));
+            var $t2 = State;
+            return ($t2 == null ? null : dev.yog.script.host.Object.ToString($t2));
         }
         public void Dispose() {
             if ((!_disposed.Replace(true))) {

@@ -1,0 +1,39 @@
+((java.util.function.Supplier<String>) () -> {
+    var dropped=new java.util.concurrent.atomic.AtomicInteger();
+    var received=new java.util.ArrayList<dev.yog.script.IDisposable>();
+    t.ScopeTransferProbeScript.ScopeTransferProbe.MoveConditional(false,dropped::incrementAndGet,received::add);
+    if(dropped.get()!=1||!received.isEmpty())return "unmoved local";
+    t.ScopeTransferProbeScript.ScopeTransferProbe.MoveConditional(true,dropped::incrementAndGet,received::add);
+    if(dropped.get()!=1||received.size()!=1)return "conditional move";
+    received.remove(0).Dispose();
+    if(dropped.get()!=2)return "receiver drop";
+    if(t.ScopeTransferProbeScript.ScopeTransferProbe.ReturnConditional(false,dropped::incrementAndGet)!=null||dropped.get()!=3)return "unreturned local";
+    var result=t.ScopeTransferProbeScript.ScopeTransferProbe.ReturnConditional(true,dropped::incrementAndGet);
+    if(result==null||dropped.get()!=3)return "conditional return";
+    result.Dispose();
+    if(dropped.get()!=4)return "returned owner";
+    try{
+        t.ScopeTransferProbeScript.ScopeTransferProbe.FaultBeforeTransfer(dropped::incrementAndGet,()->{throw new IllegalStateException("early");},received::add);
+        return "fault lost";
+    }catch(IllegalStateException expected){}
+    if(dropped.get()!=5||!received.isEmpty())return "fault before move";
+    try{
+        t.ScopeTransferProbeScript.ScopeTransferProbe.FaultInLaterArgument(dropped::incrementAndGet,()->{throw new IllegalStateException("later");},(scope,number)->received.add(scope));
+        return "argument fault lost";
+    }catch(IllegalStateException expected){}
+    if(dropped.get()!=6||!received.isEmpty())return "fault in later argument";
+    t.ScopeTransferProbeScript.ScopeTransferProbe.Reassigned(dropped::incrementAndGet,dropped::incrementAndGet,received::add);
+    if(dropped.get()!=7||received.size()!=1)return "reassigned owner";
+    received.remove(0).Dispose();
+    if(dropped.get()!=8)return "first reassign owner";
+    if(t.ScopeTransferProbeScript.ScopeTransferProbe.ConstructConditional(false,dropped::incrementAndGet)!=null||dropped.get()!=9)return "constructor untaken";
+    var constructed=t.ScopeTransferProbeScript.ScopeTransferProbe.ConstructConditional(true,dropped::incrementAndGet);
+    if(constructed==null||dropped.get()!=9)return "constructor transfer";
+    constructed.Dispose();
+    if(dropped.get()!=10)return "constructor owner";
+    var moved=t.ScopeTransferProbeScript.ScopeTransferProbe.MoveLocal(dropped::incrementAndGet);
+    if(dropped.get()!=10)return "local move";
+    moved.Dispose();
+    if(dropped.get()!=11)return "local owner";
+    return "PASS";
+}).get()

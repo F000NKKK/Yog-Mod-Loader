@@ -1038,6 +1038,32 @@ an interpreter of the nodes.
    throughput. The authored fixture and local driver are in
    `yog-script-build/tests/fixtures/logging-snapshot-bench.java.txt`.
 
+   JVM aggregate BeginScope transfers each successful provider scope into
+   a single owned `AggregateLogScope` rather than disposing it in the loop.
+   The group is published only on success: if acquisition of a later
+   provider faults, the local owner unwinds previous scopes in reverse
+   order, including the external flow scope. Normal disposal is reverse
+   and idempotent; concurrent calls on a provider-owned group select one
+   disposer atomically, and null provider scopes are skipped. The public
+   ILogger scope signature remains unchanged. This does not make an
+   AsyncLocal flow scope transferable across unrelated execution contexts.
+   If a provider's own Dispose throws, the current authored reverse drain
+   stops; full aggregation of disposal failures is separate work.
+
+   The synchronous JVM emitter uses scalar ownership flags only for
+   disposable locals that may move or return. Explicit expression moves,
+   move arguments (including constructors), conditional returns and
+   reassignment after a move are tracked on the executed path; ordinary
+   one-argument moves add no allocation or helper call. For a regular call
+   with further arguments, ownership is disarmed after their successful
+   evaluation, so a later failing argument cannot leak the local.
+   Scope-only locals keep their original finally, and adjacent direct
+   returns avoid a redundant guard. This is not general async/captured
+   lifetime analysis. Real JVM authored scope tests reproduce the former
+   premature closure, verify normal reverse order, null scopes, 64 racing
+   disposers/32 provider scopes, rollback of partially acquired scopes,
+   nested conditional transfers and a failing later argument.
+
    Native hosts may now opt into the source SDK's `yog-logging/queued`
    feature. `QueuedLogger` shares one caller-supplied native Scheduler,
    Tokio MPSC and the runtime's repeatable Task completions; no extra worker

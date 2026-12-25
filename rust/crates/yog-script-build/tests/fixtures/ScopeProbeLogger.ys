@@ -1,0 +1,11 @@
+using System.Logging;
+
+public readonly sealed class ScopeProbeLogger : ILogger {
+    private readonly Func<IDisposable?> _begin;
+    public ScopeProbeLogger(Func<IDisposable?> begin) {
+        _begin = begin;
+    }
+    public readonly bool IsEnabled(LogLevel logLevel) => true;
+    public readonly void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Error? error, Func<TState, Error?, string> formatter) {}
+    public readonly IDisposable? BeginScope<TState>(TState state) => _begin();
+}

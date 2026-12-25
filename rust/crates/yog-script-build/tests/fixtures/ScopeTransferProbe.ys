@@ -1,0 +1,47 @@
+public sealed class ScopeTransferProbe {
+    public static void MoveConditional(bool transfer, Action drop, Action<IDisposable> receive) {
+        let scope = new ScopeOwnershipProbe(drop);
+        if (transfer) {
+            receive(move scope);
+        }
+    }
+
+    public static IDisposable? ReturnConditional(bool transfer, Action drop) {
+        let scope = new ScopeOwnershipProbe(drop);
+        if (transfer) {
+            return scope;
+        }
+        return null;
+    }
+
+    public static void FaultBeforeTransfer(Action drop, Action fail, Action<IDisposable> receive) {
+        let scope = new ScopeOwnershipProbe(drop);
+        fail();
+        receive(move scope);
+    }
+
+    public static void FaultInLaterArgument(Action drop, Func<i32> fail, Action<IDisposable, i32> receive) {
+        let scope = new ScopeOwnershipProbe(drop);
+        receive(move scope, fail());
+    }
+
+    public static void Reassigned(Action firstDrop, Action secondDrop, Action<IDisposable> receive) {
+        let mut scope = new ScopeOwnershipProbe(firstDrop);
+        receive(move scope);
+        scope = new ScopeOwnershipProbe(secondDrop);
+    }
+
+    public static IDisposable? ConstructConditional(bool transfer, Action drop) {
+        let scope = new ScopeOwnershipProbe(drop);
+        if (transfer) {
+            return new ScopeResourceHolder(move scope);
+        }
+        return null;
+    }
+
+    public static IDisposable MoveLocal(Action drop) {
+        let scope = new ScopeOwnershipProbe(drop);
+        let owner = move scope;
+        return owner;
+    }
+}

@@ -13,12 +13,18 @@ use crate::index::Kind;
 use crate::types::RUNTIME;
 use yog_script_ids::clr::INVOKE;
 use yog_script_ids::java::{CLASS_LITERAL, NEW, NULL, VAR};
-use yog_script_ids::jvm::OBJECT;
+use yog_script_ids::jvm::{BEFORE, HELPERS, OBJECT};
 
 impl Gen<'_> {
     pub(crate) fn args(&mut self, args: &[Arg]) -> String {
         let mut out = Vec::new();
+        let mut transfers = Vec::new();
         for (i, a) in args.iter().enumerate() {
+            if a.pass == Some(Pass::Move)
+                && let Some(flag) = self.drop_flag(&a.value)
+            {
+                transfers.push((i, flag.to_owned()));
+            }
             let v = match a.pass {
                 Some(pass @ (Pass::Ref | Pass::Out)) if !self.runtime_call => {
                     self.cell_arg(&a.value, pass)
@@ -29,6 +35,20 @@ impl Gen<'_> {
                 .iter()
                 .any(|b| crate::machine::awaits(&b.value));
             out.push(self.kept_before(v, &a.value, later_awaits));
+        }
+        // A moved argument belongs to the callee only when all arguments
+        // evaluated successfully. If a later expression faults, the local
+        // still owns its value and its finally must run.
+        if let Some(last) = out.last_mut() {
+            if let [(index, flag)] = transfers.as_slice()
+                && *index + 1 == args.len()
+            {
+                *last = format!("(({flag} = false) ? {NULL} : {last})");
+            } else {
+                for (_, flag) in transfers {
+                    *last = format!("{RUNTIME}.{HELPERS}.{BEFORE}({last}, {flag} = false)");
+                }
+            }
         }
         out.join(", ")
     }

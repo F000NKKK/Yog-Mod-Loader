@@ -204,6 +204,7 @@ impl Gen<'_> {
         cells.extend(crate::refs::cells(&m.params));
         let outer = std::mem::replace(&mut self.cells, cells);
         let raw_bound = std::mem::take(&mut self.raw_bound);
+        let drop_flags = std::mem::take(&mut self.drop_flags);
         let generics = Self::method_type_params(m);
         let yields = yog_script_analyze::body_yields(m.body.as_ref());
         if yields {
@@ -221,6 +222,7 @@ impl Gen<'_> {
         }
         self.cells = outer;
         self.raw_bound = raw_bound;
+        self.drop_flags = drop_flags;
     }
 
     /// A property's accessors with bodies as Java's methods: its getter

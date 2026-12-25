@@ -1,0 +1,9 @@
+public readonly sealed class ScopeOwnershipProbe : IDisposable {
+    private readonly Action _drop;
+    public ScopeOwnershipProbe(Action drop) {
+        _drop = drop;
+    }
+    public void Dispose() {
+        _drop();
+    }
+}

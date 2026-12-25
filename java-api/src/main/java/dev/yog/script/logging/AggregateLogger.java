@@ -63,51 +63,35 @@ public final class AggregateLogger implements dev.yog.script.logging.ILogger {
         return false;
     }
     public <TState> dev.yog.script.IDisposable BeginScope(dev.yog.script.Type $typeTState, TState state) {
-        var begun = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.IDisposable>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.IDisposable.class) });
-        if (!java.util.Objects.equals(_scopes, null)) {
-            begun.Add(_scopes.Push(state));
-        }
-        final var snapshot = _loggers.Load(dev.yog.script.threading.MemoryOrder.SeqCst);
-         {
-            var i = 0;
-            for (; (i < snapshot.Count()); i += 1) {
-                final var l = snapshot.get_Item(i);
-                if ((java.util.Objects.equals(_scopes, null) || l.KeepsOwnScopes)) {
-                    final var scope = l.Logger.BeginScope($typeTState, state);
-                    try {
-                        if (!java.util.Objects.equals(scope, null)) {
-                            begun.Add(scope);
+        var begun = new dev.yog.script.logging.AggregateLogScope();
+        boolean $t1 = true;
+        try {
+            if (!java.util.Objects.equals(_scopes, null)) {
+                begun.Add(_scopes.Push(state));
+            }
+            final var snapshot = _loggers.Load(dev.yog.script.threading.MemoryOrder.SeqCst);
+             {
+                var i = 0;
+                for (; (i < snapshot.Count()); i += 1) {
+                    final var l = snapshot.get_Item(i);
+                    if ((java.util.Objects.equals(_scopes, null) || l.KeepsOwnScopes)) {
+                        final var scope = l.Logger.BeginScope($typeTState, state);
+                        boolean $t2 = true;
+                        try {
+                            if (!java.util.Objects.equals(scope, null)) {
+                                begun.Add((($t2 = false) ? null : scope));
+                            }
+                        }
+                        finally {
+                            if ($t2 && scope != null) scope.Dispose();
                         }
                     }
-                    finally {
-                        if (scope != null) scope.Dispose();
-                    }
                 }
             }
+            return (($t1 = false) ? null : begun);
         }
-        return new dev.yog.script.logging.AggregateLogger.Scopes(begun);
-    }
-    public static final class Scopes implements dev.yog.script.IDisposable {
-        public static final dev.yog.script.Type $TYPE = dev.yog.script.Type.Declare(dev.yog.script.logging.AggregateLogger.Scopes.class, "System.Logging.Scopes", dev.yog.script.Type.CLASS | dev.yog.script.Type.SEALED, new String[] {  }, dev.yog.script.logging.AggregateLogger.Scopes::$describe);
-        @SuppressWarnings({"unchecked", "rawtypes"})
-        private static void $describe(dev.yog.script.reflection.TypeDescription d) {
-            d.Interface(dev.yog.script.Type.Of(dev.yog.script.IDisposable.class));
-            d.Field("_all", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.collections.generic.List.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.IDisposable.class) }), o -> ((dev.yog.script.logging.AggregateLogger.Scopes) o)._all, null);
-            d.Constructor(0, a -> new dev.yog.script.logging.AggregateLogger.Scopes((dev.yog.script.collections.generic.List) a[0])).Takes("all", dev.yog.script.Type.Of(dev.yog.script.collections.generic.List.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.IDisposable.class) }), false);
-            d.Method("Dispose", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.logging.AggregateLogger.Scopes) o).Dispose(); return null; }).Returns(dev.yog.script.Type.Of(Void.class));
-        }
-        public dev.yog.script.collections.generic.List<dev.yog.script.IDisposable> _all;
-        public Scopes(dev.yog.script.collections.generic.List<dev.yog.script.IDisposable> all) {
-            super();
-            _all = all;
-        }
-        public void Dispose() {
-             {
-                var i = (_all.Count() - 1);
-                for (; (i >= 0); i -= 1) {
-                    _all.get_Item(i).Dispose();
-                }
-            }
+        finally {
+            if ($t1 && begun != null) begun.Dispose();
         }
     }
 }

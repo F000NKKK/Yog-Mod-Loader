@@ -270,8 +270,13 @@ impl Gen<'_> {
             }
             Stmt::Return(value, _) | Stmt::Skip(value, _) => match value {
                 Some(v) => {
-                    let v = self.handed_expr(v);
-                    self.code.line(format!("{RETURN} {v};"));
+                    let rendered = self.handed_expr(v);
+                    let rendered = if matches!(s, Stmt::Return(..)) {
+                        self.transfer_drop(v, rendered)
+                    } else {
+                        rendered
+                    };
+                    self.code.line(format!("{RETURN} {rendered};"));
                 }
                 None => {
                     self.code.line(format!("{RETURN};"));
@@ -356,6 +361,9 @@ impl Gen<'_> {
         let p = self.expr(place);
         let set = self.set(place, op.copied(), &p, &v);
         self.code.line(format!("{set};"));
+        if op.is_none() {
+            self.rearm_drop(place);
+        }
     }
 
     /// `x.Name = v` of a property Java reads by its getter (a runtime

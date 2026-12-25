@@ -1,0 +1,61 @@
+((java.util.function.Supplier<String>) () -> {
+    var events = new java.util.ArrayList<String>();
+    var scopeType=dev.yog.script.Type.Of(dev.yog.script.host.String.class);
+    var logger=new dev.yog.script.logging.AggregateLogger("Scope",null);
+    var options=new dev.yog.script.logging.LoggerFilterOptions();
+    for(var name:new String[]{"a","b","c"}){
+        logger.Add(new dev.yog.script.logging.ProviderLogger(
+            new t.ScopeProbeProviderScript.ScopeProbeProvider(() -> {
+                events.add("begin:"+name);
+                return new t.ScopeOwnershipProbeScript.ScopeOwnershipProbe(() -> events.add("end:"+name));
+            }),"Scope",options));
+    }
+    var scope=logger.BeginScope(scopeType,"outer");
+    if(!events.equals(java.util.List.of("begin:a","begin:b","begin:c")))return "premature scope disposal "+events;
+    scope.Dispose();
+    if(!events.equals(java.util.List.of("begin:a","begin:b","begin:c","end:c","end:b","end:a")))return "wrong disposal order "+events;
+    scope.Dispose();
+    if(events.size()!=6)return "double disposal";
+    // A provider that fails during BeginScope must unwind already acquired
+    // own scopes and restore the factory's external scope context.
+    var external=new dev.yog.script.logging.LoggerExternalScopeProvider();
+    var parent=external.Push("parent");
+    var failing=new dev.yog.script.logging.AggregateLogger("Scope",external);
+    var rolledBack=new java.util.ArrayList<String>();
+    for(var name:new String[]{"a","b"}){
+        failing.Add(new dev.yog.script.logging.ProviderLogger(
+            new t.ScopeProbeProviderScript.ScopeProbeProvider(() ->
+                new t.ScopeOwnershipProbeScript.ScopeOwnershipProbe(() -> rolledBack.add(name))),"Scope",options));
+    }
+    failing.Add(new dev.yog.script.logging.ProviderLogger(new t.ScopeProbeProviderScript.ScopeProbeProvider(() -> {
+        throw new IllegalStateException("begin failed");
+    }),"Scope",options));
+    try{failing.BeginScope(scopeType,"child");return "failure swallowed";}
+    catch(IllegalStateException expected){if(!expected.getMessage().equals("begin failed"))return "wrong failure";}
+    if(!rolledBack.equals(java.util.List.of("b","a")))return "rollback "+rolledBack;
+    var active=new java.util.ArrayList<Object>();
+    external.ForEachScope(scopeType,(state,ignored)->active.add(state),"");
+    if(!active.equals(java.util.List.of("parent")))return "external scope leaked "+active;
+    parent.Dispose();
+    active.clear();
+    external.ForEachScope(scopeType,(state,ignored)->active.add(state),"");
+    if(!active.isEmpty())return "parent leaked";
+    // Dispose a provider-owned group concurrently; each scope must end once.
+    var count=new java.util.concurrent.atomic.AtomicInteger();
+    var concurrent=new dev.yog.script.logging.AggregateLogger("Scope",null);
+    for(int i=0;i<32;i++)concurrent.Add(new dev.yog.script.logging.ProviderLogger(
+        new t.ScopeProbeProviderScript.ScopeProbeProvider(() ->
+            new t.ScopeOwnershipProbeScript.ScopeOwnershipProbe(count::incrementAndGet)),"Scope",options));
+    concurrent.Add(new dev.yog.script.logging.ProviderLogger(
+        new t.ScopeProbeProviderScript.ScopeProbeProvider(() -> null),"Scope",options));
+    var shared=concurrent.BeginScope(scopeType,"concurrent");
+    var pool=java.util.concurrent.Executors.newFixedThreadPool(8);
+    try{
+        var jobs=new java.util.ArrayList<java.util.concurrent.Future<?>>();
+        for(int i=0;i<64;i++)jobs.add(pool.submit(shared::Dispose));
+        for(var job:jobs)job.get(5,java.util.concurrent.TimeUnit.SECONDS);
+    }catch(Exception e){return e.toString();}
+    finally{pool.shutdownNow();}
+    if(count.get()!=32)return "concurrent disposal "+count.get();
+    return "PASS";
+}).get()

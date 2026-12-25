@@ -138,9 +138,11 @@ impl Gen<'_> {
                 expr: inner,
                 checked,
             } => self.checked_expr(inner, *checked),
-            ExprKind::NotNull(inner)
-            | ExprKind::Move(inner)
-            | ExprKind::TypeArgs { expr: inner, .. } => self.expr(inner),
+            ExprKind::Move(inner) => {
+                let value = self.expr(inner);
+                self.transfer_drop(inner, value)
+            }
+            ExprKind::NotNull(inner) | ExprKind::TypeArgs { expr: inner, .. } => self.expr(inner),
             ExprKind::Index { expr, args, safe } => self.index_expr(e, expr, args, *safe),
             ExprKind::NewArray { sizes, init, .. } => self.new_array(e, sizes, init.as_deref()),
             ExprKind::Collection(items) => self.collection(e, items),
@@ -460,6 +462,7 @@ impl Gen<'_> {
         // its `return` its own (not an `async` method's around it).
         let outer = std::mem::take(&mut self.code);
         let machine = self.machine.take();
+        let flags = std::mem::take(&mut self.drop_flags);
         self.code.open(&head);
         match body {
             // A value given to nothing: a statement, as one written alone.
@@ -484,6 +487,7 @@ impl Gen<'_> {
         }
         self.code.close("");
         self.machine = machine;
+        self.drop_flags = flags;
         let text = std::mem::replace(&mut self.code, outer).finish();
         text.trim_end().to_string()
     }

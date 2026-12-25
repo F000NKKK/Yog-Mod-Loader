@@ -1,0 +1,10 @@
+using System.Logging;
+
+public readonly sealed class ScopeProbeProvider : ILoggerProvider {
+    private readonly ScopeProbeLogger _logger;
+    public ScopeProbeProvider(Func<IDisposable?> begin) {
+        _logger = new ScopeProbeLogger(begin);
+    }
+    public readonly ILogger CreateLogger(string categoryName) => _logger;
+    public void Dispose() {}
+}

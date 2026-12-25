@@ -1,6 +1,5 @@
 namespace System.Logging;
 
-using System.Collections.Generic;
 using System.Threading;
 
 /// A factory's logger of a category (.NET's internal `Logger`): each entry
@@ -55,7 +54,9 @@ public readonly sealed class AggregateLogger : ILogger {
     }
 
     public readonly IDisposable? BeginScope<TState>(TState state) {
-        let mut begun = new List<IDisposable>();
+        // The group owns each scope immediately. If a provider fails before
+        // acquisition finishes, local ownership unwinds the earlier scopes.
+        let mut begun = new AggregateLogScope();
         if (_scopes != null) {
             begun.Add(_scopes.Push(state));
         }
@@ -69,21 +70,6 @@ public readonly sealed class AggregateLogger : ILogger {
                 }
             }
         }
-        return new Scopes(move begun);
-    }
-
-    /// The scopes one `BeginScope` began, ended together, the last first.
-    private readonly sealed class Scopes : IDisposable {
-        private readonly List<IDisposable> _all;
-
-        public Scopes(List<IDisposable> all) {
-            _all = move all;
-        }
-
-        public void Dispose() {
-            for (let mut i = _all.Count - 1; i >= 0; i -= 1) {
-                _all[i].Dispose();
-            }
-        }
+        return begun;
     }
 }

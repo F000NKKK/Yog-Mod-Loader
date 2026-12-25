@@ -222,6 +222,8 @@ pub(crate) struct Gen<'c> {
     machine: Option<machine::Machine>,
     /// The method's names that are its machine's fields, innermost last.
     renamed: Vec<(String, String)>,
+    /// Conditional ownership flags for synchronous disposable locals.
+    drop_flags: Vec<(String, String)>,
     /// The method's names a pattern binds to a generic type (`x is
     /// List<T> xs`): Java binds them raw, so each is read cast back.
     raw_bound: std::collections::HashSet<String>,
@@ -304,6 +306,7 @@ impl<'c> Gen<'c> {
             machine: None,
             renamed: Vec::new(),
             raw_bound: std::collections::HashSet::new(),
+            drop_flags: Vec::new(),
             goto_labels: Vec::new(),
             hoisted: std::collections::HashSet::new(),
             case_jumps: Vec::new(),
