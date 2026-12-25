@@ -102,6 +102,16 @@ impl Gen<'_> {
                 window.start, window.length, window.reversed
             ));
         }
+        if prefix == plan.stages.len()
+            && let PipelineTerminal::ElementAtOrDefault(index) = &plan.terminal
+        {
+            let index = self.expr(index);
+            let window = self.array_window(&source, &plan.stages);
+            return Some(format!(
+                "dev.yog.script.host.Array.windowElementOrDefault({source}, {}, {}, {}, {index})",
+                window.start, window.length, window.reversed
+            ));
+        }
         let special = plan.stages[..prefix].iter().any(|stage| {
             matches!(
                 stage,
@@ -182,6 +192,14 @@ impl Gen<'_> {
                 let index = self.expr(index);
                 format!(
                     "{code}.skip(dev.yog.script.host.Array.checkedWindowIndex(0, java.lang.Integer.MAX_VALUE, false, {index})).findFirst().orElseThrow(() -> new java.lang.IllegalStateException(\"the sequence has no items\"))"
+                )
+            }
+            PipelineTerminal::ElementAtOrDefault(index) => {
+                let index = self.expr(index);
+                // Construct the source even for a negative index, as the
+                // generic array view does. limit(0) performs no enumeration.
+                format!(
+                    "{code}.skip(java.lang.Math.max(0, {index})).limit(({index}) < 0 ? 0 : 1).boxed().findFirst().orElse(null)"
                 )
             }
             PipelineTerminal::Sum(ty) => match ty {

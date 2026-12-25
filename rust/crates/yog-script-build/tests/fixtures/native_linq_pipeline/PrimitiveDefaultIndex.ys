@@ -1,0 +1,30 @@
+using System.Linq;
+
+public sealed class PrimitiveDefaultIndex {
+    public readonly i32 Direct(in i32[] values, i32 index, i32 fallback) =>
+        values.ElementAtOrDefault(index) ?? fallback;
+
+    public readonly i32 Fused(in i32[] values, i32 take, i32 index) =>
+        values.TakeLast(take).Reverse().Where(x => x > 0).Select(x => x * 3).ElementAtOrDefault(index) ?? -42;
+
+    public readonly i32 LazyFallback(in i32[] values, i32 index, i32 divisor) =>
+        values.ElementAtOrDefault(index) ?? (10 / divisor);
+
+    public readonly bool Missing(in i32[] values, i32 index) =>
+        values.ElementAtOrDefault(index) == null;
+
+    public readonly bool Present(in bool[] values, i32 index) =>
+        null != values.ElementAtOrDefault(index);
+
+    public readonly bool BoolValue(in bool[] values, i32 index) =>
+        values.Reverse().ElementAtOrDefault(index) ?? true;
+
+    public readonly i64 LongWindow(in i64[] values, i32 skip, i32 index, i64 fallback) =>
+        values.Skip(skip).ElementAtOrDefault(index) ?? fallback;
+
+    public readonly f32 FloatWindow(in f32[] values, i32 index) =>
+        values.Reverse().ElementAtOrDefault(index) ?? 99.0f32;
+
+    public readonly f64 DoubleValue(in f64[] values, i32 index) =>
+        values.ElementAtOrDefault(index) ?? 99.0;
+}

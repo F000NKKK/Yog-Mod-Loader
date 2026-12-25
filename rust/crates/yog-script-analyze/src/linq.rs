@@ -212,6 +212,7 @@ pub enum PipelineTerminal<'a> {
     Last,
     Single,
     ElementAt(&'a Expr),
+    ElementAtOrDefault(&'a Expr),
     Sum(Type),
     Min(Type),
     Max(Type),
@@ -250,6 +251,7 @@ impl Types {
                     | PipelineTerminal::Last
                     | PipelineTerminal::Single
                     | PipelineTerminal::ElementAt(_)
+                    | PipelineTerminal::ElementAtOrDefault(_)
                     | PipelineTerminal::Sum(_)
                     | PipelineTerminal::Min(_)
                     | PipelineTerminal::Max(_)
@@ -339,7 +341,10 @@ impl Types {
                 selector,
             ));
         }
-        if name == "ElementAt" && result == item {
+        let indexed = name == "ElementAt" && result == item;
+        let nullable_indexed = name == "ElementAtOrDefault"
+            && matches!(result, Type::Nullable(inner) if inner.as_ref() == item);
+        if indexed || nullable_indexed {
             let [index] = args else { return None };
             if index.name.is_some()
                 || index.pass.is_some()
@@ -348,7 +353,12 @@ impl Types {
             {
                 return None;
             }
-            return Some((PipelineTerminal::ElementAt(&index.value), None));
+            let terminal = if nullable_indexed {
+                PipelineTerminal::ElementAtOrDefault(&index.value)
+            } else {
+                PipelineTerminal::ElementAt(&index.value)
+            };
+            return Some((terminal, None));
         }
         let terminal = match (name, result) {
             ("Count", Type::I32) => PipelineTerminal::Count,

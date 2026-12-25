@@ -26,6 +26,38 @@ public final class Array {
         return reversed ? start + length - 1 - index : start + index;
     }
 
+    /** Internal nullable lookup on an established primitive window. Box
+     * only an actual result; neither an absent index nor a skipped value
+     * is boxed. Direction and the original float payload are preserved. */
+    private static int windowIndexOrMissing(int start, int length, boolean reversed, int index) {
+        return index < 0 || index >= length ? -1 : (reversed ? start + length - 1 - index : start + index);
+    }
+
+    public static java.lang.Integer windowElementOrDefault(int[] array, int start, int length, boolean reversed, int index) {
+        int at = windowIndexOrMissing(start, length, reversed, index);
+        return at < 0 ? null : array[at];
+    }
+
+    public static java.lang.Long windowElementOrDefault(long[] array, int start, int length, boolean reversed, int index) {
+        int at = windowIndexOrMissing(start, length, reversed, index);
+        return at < 0 ? null : array[at];
+    }
+
+    public static java.lang.Float windowElementOrDefault(float[] array, int start, int length, boolean reversed, int index) {
+        int at = windowIndexOrMissing(start, length, reversed, index);
+        return at < 0 ? null : array[at];
+    }
+
+    public static java.lang.Double windowElementOrDefault(double[] array, int start, int length, boolean reversed, int index) {
+        int at = windowIndexOrMissing(start, length, reversed, index);
+        return at < 0 ? null : array[at];
+    }
+
+    public static java.lang.Boolean windowElementOrDefault(boolean[] array, int start, int length, boolean reversed, int index) {
+        int at = windowIndexOrMissing(start, length, reversed, index);
+        return at < 0 ? null : array[at];
+    }
+
     /** Internal primitive encounter-order stream for checked generated LINQ
      * windows. No reversed array, interface view or boxed element is made.
      * The range is checked before constructing the stream, as Arrays.stream. */

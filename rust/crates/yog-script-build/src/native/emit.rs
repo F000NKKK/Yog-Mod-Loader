@@ -543,7 +543,7 @@ fn float32_literal(value: &str) -> Result<String> {
     Ok(format!("f32::from_bits(0x{:08x}u32)", rounded.to_bits()))
 }
 
-/// Fuse scalar dictionary lookups with nullable operations; the owned
+/// Fuse checked scalar lookups with nullable operations; the owned
 /// Option is evaluated exactly once, and the fallback only on a miss.
 fn nullable_binary(
     op: BinOp,
@@ -560,7 +560,7 @@ fn nullable_binary(
             if item.as_ref() != b || collection_scalar::scalar(item).is_err() {
                 return Err("native coalescing requires an exact scalar fallback".into());
             }
-            let lookup = dictionary::nullable_lookup(left, types, scope)?;
+            let lookup = nullable_scalar_lookup(left, types, scope)?;
             let fallback = expression(right, types, scope)?;
             Ok(format!(
                 "(match {lookup} {{ Some(value) => value, None => {fallback} }})"
@@ -579,11 +579,26 @@ fn nullable_binary(
             "is_some"
         };
         return Some(
-            dictionary::nullable_lookup(nullable, types, scope)
+            nullable_scalar_lookup(nullable, types, scope)
                 .map(|lookup| format!("({lookup}).{test}()")),
         );
     }
     None
+}
+
+/// Native nullable scalar results remain local to the null test/coalesce.
+/// Do not silently extend the provider ABI or accept arbitrary nullable
+/// callbacks; the checked LINQ plan proves storage and effect semantics.
+fn nullable_scalar_lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
+    if let Some(plan) = types.primitive_pipeline(value)
+        && matches!(
+            plan.terminal,
+            yog_script_analyze::PipelineTerminal::ElementAtOrDefault(_)
+        )
+    {
+        return linq::emit_pipeline(plan, types, scope);
+    }
+    dictionary::nullable_lookup(value, types, scope)
 }
 
 /// A ref argument is a unique array place. Do not retain, copy or rebind the

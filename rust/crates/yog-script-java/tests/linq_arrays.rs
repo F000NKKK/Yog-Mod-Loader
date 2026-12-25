@@ -293,6 +293,9 @@ public sealed class Query {
     public readonly i32 Risk(in i32[] a, i32 divisor, i32 index) => a.Where(x => x / divisor > 0).ElementAt(index);
     public readonly i32 RiskIndex(in i32[] a, i32 divisor) => a.ElementAt(10 / divisor);
     public readonly i32? Default(in i32[] a, i32 index) => a.ElementAtOrDefault(index);
+    public readonly i32? DefaultFilter(in i32[] a, i32 index) => a.Where(x => x > 0).ElementAtOrDefault(index);
+    public readonly i32? RiskDefault(in i32[] a, i32 divisor, i32 index) => a.Where(x => x / divisor > 0).ElementAtOrDefault(index);
+    public readonly i32? RiskDefaultIndex(in i32[] a, i32 divisor) => a.ElementAtOrDefault(10 / divisor);
 }
 "#;
     let java = support::java(source).unwrap();
@@ -306,5 +309,11 @@ public sealed class Query {
         "{java}"
     );
     assert_eq!(java.matches("Enumerable.ElementAt(").count(), 2, "{java}");
-    assert!(java.contains("Enumerable.ElementAtOrDefault("), "{java}");
+    assert!(java.contains("Array.windowElementOrDefault("), "{java}");
+    assert!(java.contains(".boxed().findFirst().orElse(null)"), "{java}");
+    assert_eq!(
+        java.matches("Enumerable.ElementAtOrDefault(").count(),
+        2,
+        "{java}"
+    );
 }

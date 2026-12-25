@@ -27,3 +27,10 @@ cargo test --locked -p yog-script-build
 ## 许可证
 
 **AGPL-3.0-only**. [LICENSING.md](../../../LICENSING.md).
+
+### 经检查的可空索引
+`ElementAtOrDefault` 对已证明安全的基本类型数组和连续窗口在 JVM 与本机后端
+直接索引；安全的筛选和映射在所需元素处停止。缺失或负索引返回 null，而非零。
+本机后端目前仅支持在 `??` 或与 `null` 的比较中直接消费可空结果，不扩展
+本机可空存储或提供程序 ABI。仅在元素缺失时计算备用表达式。可能抛出异常
+或具有副作用的 JVM 表达式仍使用通用 LINQ 路径。

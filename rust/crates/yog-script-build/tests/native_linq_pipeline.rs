@@ -75,6 +75,9 @@ fn refuses_effectful_fallible_or_escaping_pipelines() {
         "public readonly i32 Count(in i32[] a) => a.Take(a[0]).Count();",
         "public readonly i32 Count(in i32[] a, i32 divisor) => a.Skip(1 / divisor).Count();",
         "public readonly i32 Count(in i32[] a) => a.TakeWhile(x => { return x > 0; }).Count();",
+        "public readonly i32 Default(in i32[] a, i32 d) => a.Where(x => x / d > 0).ElementAtOrDefault(0) ?? 0;",
+        "public readonly i32 Default(in i32[] a, i32 d) => a.ElementAtOrDefault(1 / d) ?? 0;",
+        "public readonly i32? Default(in i32[] a) => a.ElementAtOrDefault(0);",
     ] {
         let code = format!("using System.Linq; public sealed class Queries {{ {source} }}");
         assert!(lower("Queries.ys", &code).is_err(), "{source}");
@@ -377,6 +380,49 @@ fn checked_element_at_preserves_index_and_fused_pipeline() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn checked_default_index_consumes_nullable_inline_without_new_abi() {
+    let code = lower(
+        "PrimitiveDefaultIndex.ys",
+        include_str!("fixtures/native_linq_pipeline/PrimitiveDefaultIndex.ys"),
+    )
+    .unwrap_or_else(|e| panic!("{e:#?}"))
+    .code;
+    assert!(code.contains(".get(ys_index).copied()"), "{code}");
+    assert!(code.contains(".nth(ys_index)"), "{code}");
+    assert!(!code.contains(".collect::<Vec<_>>()"), "{code}");
+    let directory = std::env::temp_dir().join(format!("yog-default-index-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let input = directory.join("main.rs");
+    std::fs::write(
+        &input,
+        format!(
+            "{code}\n{}",
+            include_str!("fixtures/native_linq_pipeline/default_index_rust_driver.txt")
+        ),
+    )
+    .unwrap();
+    let exe = directory.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    for flags in [&[][..], &["-O"][..]] {
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let build = Command::new(rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&input)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        assert!(Command::new(&exe).status().unwrap().success());
     }
     std::fs::remove_dir_all(directory).unwrap();
 }

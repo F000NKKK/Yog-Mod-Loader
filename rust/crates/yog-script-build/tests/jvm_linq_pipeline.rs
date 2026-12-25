@@ -167,6 +167,8 @@ public sealed class IndexQueries {
             try { q.Lazy(new int[]{0},-1); return "negative lazy index accepted"; }
             catch (IllegalStateException expected) {}
             if(q.LazyDefault(new int[]{0},-1)!=null)return "negative default";
+            try { q.LazyDefault(new int[]{0},0); return "default callback fault skipped"; }
+            catch (ArithmeticException expected) {}
             try { q.Lazy(new int[]{0},0); return "callback fault skipped"; }
             catch (ArithmeticException expected) {}
             if(q.Visits(new int[]{-1,2,-3,4,5},1)!=404)return "visited too much";
@@ -214,4 +216,85 @@ fn same_authored_element_at_uses_checked_windows_and_fused_queries() {
         return;
     };
     assert_eq!(result, "PASS");
+}
+
+#[test]
+fn same_authored_default_index_preserves_null_and_all_windows() {
+    let Some(result) = support::run(
+        &[(
+            "PrimitiveDefaultIndex.ys",
+            include_str!("fixtures/native_linq_pipeline/PrimitiveDefaultIndex.ys"),
+        )],
+        r#"((java.util.function.Supplier<String>) () -> {
+            var q = new t.PrimitiveDefaultIndexScript.PrimitiveDefaultIndex();
+            for(int n=0;n<20;n++)for(int seed=0;seed<7;seed++){
+                int[] values=new int[n];for(int i=0;i<n;i++)values[i]=(i*3+seed)%7-3;
+                for(int index:new int[]{Integer.MIN_VALUE,-1,0,1,2,7,30,Integer.MAX_VALUE}){
+                    boolean missing=index<0||index>=n;
+                    if(q.Direct(values,index,123)!=(missing?123:values[index])||q.Missing(values,index)!=missing)return "direct";
+                    for(int take:new int[]{-1,0,1,2,7,30,Integer.MAX_VALUE}){
+                        var expected=new java.util.ArrayList<Integer>();
+                        for(int i=values.length-1;i>=Math.max(0,values.length-Math.max(0,take));i--)if(values[i]>0)expected.add(values[i]*3);
+                        if(q.Fused(values,take,index)!=(index<0||index>=expected.size()?-42:expected.get(index)))return "fused";
+                    }
+                }
+            }
+            if(q.LazyFallback(new int[]{7},0,0)!=7 || q.LazyFallback(new int[]{},0,2)!=5)return "fallback";
+            try{q.LazyFallback(new int[]{},0,0);return "fallback fault skipped";}catch(ArithmeticException expected){}
+            try{q.Direct(null,-1,123);return "null direct source accepted";}catch(NullPointerException expected){}
+            try{q.Fused(null,4,-1);return "null fused source accepted";}catch(NullPointerException expected){}
+            if(!q.Present(new boolean[]{false},0)||q.Present(new boolean[]{true},-1)||q.BoolValue(new boolean[]{true,false},0)||!q.BoolValue(new boolean[]{},0))return "bool";
+            if(q.LongWindow(new long[]{Long.MIN_VALUE,7},-1,0,-1L)!=Long.MIN_VALUE||q.LongWindow(new long[]{7},1,0,-1L)!=-1)return "long";
+            if(Float.floatToRawIntBits(q.FloatWindow(new float[]{1,-0.0f},0))!=0x80000000)return "signed zero";
+            if(Float.floatToRawIntBits(q.FloatWindow(new float[]{Float.intBitsToFloat(0x7fc01234)},0))!=0x7fc01234)return "float nan";
+            if(Double.doubleToRawLongBits(q.DoubleValue(new double[]{Double.longBitsToDouble(0x7ff8000000001234L)},0))!=0x7ff8000000001234L)return "double nan";
+            if(q.DoubleValue(new double[]{},42)!=99.0)return "empty";
+            return "PASS";
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+#[ignore = "local JVM timing; compare checked default index with ordinary generic LINQ"]
+fn local_jvm_default_index_cost() {
+    let Some(result) = support::run(
+        &[(
+            "PrimitiveDefaultIndex.ys",
+            include_str!("fixtures/native_linq_pipeline/PrimitiveDefaultIndex.ys"),
+        )],
+        r#"((java.util.function.Supplier<String>) () -> {
+            var q = new t.PrimitiveDefaultIndexScript.PrimitiveDefaultIndex();
+            var out = new StringBuilder();
+            for(int n:new int[]{16,1024,16384}){
+                int[] values=new int[n];for(int i=0;i<n;i++)values[i]=i*3-2;
+                int[] requested=new int[4096];for(int i=0;i<requested.length;i++)requested[i]=Math.floorMod(i*7919,n+2)-1;
+                java.util.function.IntBinaryOperator generic=(i,f)->{Integer v=dev.yog.script.linq.Enumerable.ElementAtOrDefault(dev.yog.script.host.Array.AsList(values),i);return v==null?f:v;};
+                java.util.function.IntBinaryOperator direct=(i,f)->q.Direct(values,i,f);
+                long checksum=0;for(int warm=0;warm<3;warm++)for(int i:requested){checksum+=generic.applyAsInt(i,-42);checksum-=direct.applyAsInt(i,-42);}
+                if(checksum!=0)return "invalid";
+                double[][] times={new double[7],new double[7]};
+                for(int run=0;run<7;run++)for(int turn=0;turn<2;turn++){
+                    int path=(turn+run)%2;var f=path==0?generic:direct;
+                    long sum=0,start=System.nanoTime();
+                    for(int i:requested)sum+=f.applyAsInt(i,-42);
+                    times[path][run]=(System.nanoTime()-start)/(double)requested.length;
+                    checksum+=path==0?sum:-sum;
+                }
+                if(checksum!=0)return "checksum mismatch";
+                java.util.Arrays.sort(times[0]);java.util.Arrays.sort(times[1]);
+                out.append(n).append(": ").append(times[0][3]).append(" -> ").append(times[1][3]).append(" ns; ");
+            }
+            return out.toString();
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert!(
+        !result.contains("invalid") && !result.contains("mismatch"),
+        "{result}"
+    );
+    eprintln!("{result}");
 }

@@ -1,0 +1,32 @@
+fn main() {
+    let q = YsPrimitiveDefaultIndex::new();
+    for n in 0..20 {
+        for seed in 0..7 {
+            let values: Vec<i32> = (0..n).map(|i| (i * 3 + seed) % 7 - 3).collect();
+            for index in [i32::MIN, -1, 0, 1, 2, 7, 30, i32::MAX] {
+                let logical = usize::try_from(index).ok();
+                let expected = logical.and_then(|i| values.get(i)).copied();
+                assert_eq!(q.ys_Direct(&values, index, 123), expected.unwrap_or(123));
+                assert_eq!(q.ys_Missing(&values, index), expected.is_none());
+                for take in [-1, 0, 1, 2, 7, 30, i32::MAX] {
+                    let expected: Vec<_> = values.iter().rev().take(take.max(0) as usize).copied()
+                        .filter(|&x| x > 0).map(|x| x * 3).collect();
+                    assert_eq!(q.ys_Fused(&values, take, index), logical.and_then(|i| expected.get(i)).copied().unwrap_or(-42));
+                }
+            }
+        }
+    }
+    assert_eq!(q.ys_LazyFallback(&[7], 0, 0), 7);
+    assert_eq!(q.ys_LazyFallback(&[], 0, 2), 5);
+    assert!(std::panic::catch_unwind(|| q.ys_LazyFallback(&[], 0, 0)).is_err());
+    assert!(q.ys_Present(&[false], 0));
+    assert!(!q.ys_Present(&[true], -1));
+    assert!(!q.ys_BoolValue(&[true,false], 0));
+    assert!(q.ys_BoolValue(&[], 0));
+    assert_eq!(q.ys_LongWindow(&[i64::MIN, 7], -1, 0, -1), i64::MIN);
+    assert_eq!(q.ys_LongWindow(&[7], 1, 0, -1), -1);
+    assert_eq!(q.ys_FloatWindow(&[1.0, -0.0], 0).to_bits(), 0x80000000);
+    assert_eq!(q.ys_FloatWindow(&[f32::from_bits(0x7fc01234)], 0).to_bits(), 0x7fc01234);
+    assert_eq!(q.ys_DoubleValue(&[f64::from_bits(0x7ff8000000001234)], 0).to_bits(), 0x7ff8000000001234);
+    assert_eq!(q.ys_DoubleValue(&[], 42), 99.0);
+}

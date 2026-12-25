@@ -158,6 +158,20 @@ pub(super) fn emit_pipeline(
         ));
     }
     if plan.stages.is_empty()
+        && let PipelineTerminal::ElementAtOrDefault(index) = &plan.terminal
+    {
+        let index = expression(index, types, scope)?;
+        let name = &source.name;
+        let access = if source.reversed {
+            format!("{name}.len().checked_sub(ys_index + 1).and_then(|i| {name}.get(i))")
+        } else {
+            format!("{name}.get(ys_index)")
+        };
+        return Ok(format!(
+            "{{ {prefix} usize::try_from({index}).ok().and_then(|ys_index| {access}.copied()) }}"
+        ));
+    }
+    if plan.stages.is_empty()
         && (window != 0
             || matches!(
                 plan.terminal,
@@ -306,6 +320,10 @@ fn emit_terminal(
             format!(
                 "{{ let ys_index = usize::try_from({index}).ok().expect(\"the sequence has no items\"); {code}.nth(ys_index).expect(\"the sequence has no items\") }}"
             )
+        }
+        PipelineTerminal::ElementAtOrDefault(index) => {
+            let index = expression(index, types, scope)?;
+            format!("usize::try_from({index}).ok().and_then(|ys_index| {code}.nth(ys_index))")
         }
         PipelineTerminal::Sum(ty) => {
             let scalar = collection_scalar::scalar(&ty)?;

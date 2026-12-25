@@ -52,3 +52,13 @@ source is no longer in the native target.
 
 This establishes the mapping contract, not yet the IDLE debugger's full
 source stepping or the JVM's separate mapping.
+
+### Checked nullable index queries
+`ElementAtOrDefault` on proven primitive arrays or contiguous windows uses
+direct indexing on the JVM and native backend. A safe filtered/projected
+prefix can short-circuit using `nth` or a primitive stream; absent and
+negative indices produce null, not a scalar zero. Native nullable results
+are currently consumed inline by `??` or comparison with `null`; this
+does not extend the native nullable storage or provider ABI. A fallback
+is evaluated only when the item is missing. JVM queries with potentially
+throwing/effectful callbacks or indices retain the ordinary LINQ path.
