@@ -234,3 +234,63 @@ fn async_captive_dependencies_are_rejected_before_activation() {
         .unwrap();
     assert!(matches!(builder.build(), Err(Error::CaptiveDependency(_))));
 }
+
+#[test]
+fn cancelled_waiter_slots_are_reused_without_waking_old_registrations() {
+    let gate = Arc::new(Gate::default());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut builder = ContainerBuilder::new();
+    builder
+        .register_async::<Service, _, _, _>(Lifetime::Singleton, (), {
+            let gate = Arc::clone(&gate);
+            let calls = Arc::clone(&calls);
+            move |()| {
+                let gate = Arc::clone(&gate);
+                let calls = Arc::clone(&calls);
+                async move {
+                    let value = calls.fetch_add(1, Ordering::SeqCst) + 1;
+                    gate.wait().await;
+                    Arc::new(Service(value))
+                }
+            }
+        })
+        .unwrap();
+    let scope = builder.build().unwrap().scope();
+    let owner_wake = Arc::new(WakeCount::default());
+    let mut owner = Box::pin(scope.resolve_async::<Service>());
+    assert!(poll(owner.as_mut(), &owner_wake).is_pending());
+    let wakes: Vec<_> = (0..256).map(|_| Arc::new(WakeCount::default())).collect();
+    let mut waiters: Vec<_> = wakes
+        .iter()
+        .map(|wake| {
+            let mut future = Box::pin(scope.resolve_async::<Service>());
+            assert!(poll(future.as_mut(), wake).is_pending());
+            Some(future)
+        })
+        .collect();
+    for index in (0..256).step_by(2) {
+        drop(waiters[index].take());
+    }
+    let replacements: Vec<_> = (0..128).map(|_| Arc::new(WakeCount::default())).collect();
+    let mut new_waiters: Vec<_> = replacements
+        .iter()
+        .map(|wake| {
+            let mut future = Box::pin(scope.resolve_async::<Service>());
+            assert!(poll(future.as_mut(), wake).is_pending());
+            future
+        })
+        .collect();
+    gate.open();
+    let result = ready(poll(owner.as_mut(), &owner_wake));
+    for (index, wake) in wakes.iter().enumerate() {
+        assert_eq!(wake.0.load(Ordering::SeqCst), index % 2);
+        if let Some(waiter) = &mut waiters[index] {
+            assert!(Arc::ptr_eq(&result, &ready(poll(waiter.as_mut(), wake))));
+        }
+    }
+    for (waiter, wake) in new_waiters.iter_mut().zip(&replacements) {
+        assert_eq!(wake.0.load(Ordering::SeqCst), 1);
+        assert!(Arc::ptr_eq(&result, &ready(poll(waiter.as_mut(), wake))));
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}

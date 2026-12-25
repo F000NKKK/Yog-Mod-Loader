@@ -66,6 +66,8 @@ fn refuses_effectful_fallible_or_escaping_pipelines() {
         "public readonly i32 Max(in i32[] a) => a.Max(x => { return x; });",
         "public readonly bool All(in i32[] a) => a.All(x => a[x] > 0);",
         "public readonly i32 First(in i32[] a) => a.First(x => { return x > 0; });",
+        "public readonly i32 Last(in i32[] a) => a.Last(x => { return x > 0; });",
+        "public readonly i32 Last(in i32[] a, i32 divisor) => a.Last(x => x / divisor > 0);",
         "public readonly i32 Count(in i32[] a) => a.TakeLast(a[0]).Count();",
         "public readonly i32 Count(in i32[] a) => a.Where(x => x > 0).TakeLast(2).Count();",
         "public readonly i32 Count(in i32[] a) => a.Where(x => x > 0).Reverse().Count();",

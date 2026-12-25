@@ -116,8 +116,9 @@ impl WindowSource {
                 format!("{}.collect::<Vec<_>>()", self.iterator())
             }
             PipelineTerminal::ToArray => format!("{source}.to_vec()"),
-            PipelineTerminal::First => {
-                let end = if self.reversed { "last" } else { "first" };
+            PipelineTerminal::First | PipelineTerminal::Last => {
+                let last = matches!(terminal, PipelineTerminal::Last) != self.reversed;
+                let end = if last { "last" } else { "first" };
                 format!("*{source}.{end}().expect(\"the sequence has no items\")")
             }
             _ => return None,
@@ -140,7 +141,11 @@ pub(super) fn emit_pipeline(
         .count();
     let (source, prefix) = window_prefix(source, plan.stages.drain(..window), types, scope)?;
     if plan.stages.is_empty()
-        && window != 0
+        && (window != 0
+            || matches!(
+                plan.terminal,
+                PipelineTerminal::Last | PipelineTerminal::First
+            ))
         && let Some(result) = source.cardinality_or_copy(&plan.terminal)
     {
         return Ok(if prefix.is_empty() {
@@ -275,6 +280,7 @@ fn emit_terminal(
             format!("{code}.all(|{parameter}: {input}| {{ let _ = {parameter}; {body} }})")
         }
         PipelineTerminal::First => format!("{code}.next().expect(\"the sequence has no items\")"),
+        PipelineTerminal::Last => format!("{code}.last().expect(\"the sequence has no items\")"),
         PipelineTerminal::Sum(ty) => {
             let scalar = collection_scalar::scalar(&ty)?;
             match ty {

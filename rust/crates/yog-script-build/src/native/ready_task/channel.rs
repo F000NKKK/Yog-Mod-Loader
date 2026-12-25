@@ -294,6 +294,21 @@ impl ReadyBody<'_> {
     }
 
     pub(super) fn channel_scalar(&self, value: &Expr) -> Result<Option<String>> {
+        if let ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } = &value.kind
+            && name.text == "Count"
+            && let Some((binding, receiver)) = self.channel_receiver(expr)?
+        {
+            if binding.owner != CHANNEL_READER || self.checked(value)? != &Type::I32 {
+                return Err("native channel count must be the bundled reader property".into());
+            }
+            return Ok(Some(format!(
+                "i32::try_from({receiver}.count()).expect(\"channel count exceeds i32\")"
+            )));
+        }
         let Some(call) = self.endpoint_call(value)? else {
             return Ok(None);
         };

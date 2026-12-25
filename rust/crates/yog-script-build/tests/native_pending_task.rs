@@ -418,7 +418,9 @@ fn native_channel_factories_create_shared_endpoints_inside_the_frame() {
     assert!(code.contains("BoundedChannelFullMode::DropNewest"));
     assert!(code.contains("BoundedChannelFullMode::DropOldest"));
     assert!(code.contains("BoundedChannelFullMode::DropWrite"));
-    assert_eq!(code.matches("Task::start(async move").count(), 10);
+    assert_eq!(code.matches("Task::start(async move").count(), 11);
+    assert!(code.contains("i32::try_from(v_reader.count())"));
+    assert!(code.contains("i32::try_from(v_channel.reader().count())"));
     for method in [
         "public static async Task<i32> Run(BoundedChannelFullMode mode) { let c = Channel.CreateBounded<i32>(1, mode); return await c.Reader.ReadAsync(); }",
         "public static async Task<i32> Run() { let c = Channel.CreateBounded<i32>(1); let alias = c; return await alias.Reader.ReadAsync(); }",

@@ -2,15 +2,32 @@ fn main() {
     let q = YsPrimitiveWindows::new();
     for n in [0,1,2,17,64,1024,65536] {
         let values = (0..n).map(|i| i%13-6).collect::<Vec<i32>>();
+        let bools=(0..n).map(|i| i&1==0).collect::<Vec<_>>();
+        let longs=(0..n).map(|i| (i64::from(i)<<35)^i64::MIN).collect::<Vec<_>>();
+        let doubles=(0..n).map(|i|f64::from_bits([0x8000000000000000,0x7ff8000000000042,0][(i%3) as usize])).collect::<Vec<_>>();
+        let floats=(0..n).map(|i|f32::from_bits([0x80000000,0x7fc00042,0][(i%3) as usize])).collect::<Vec<_>>();
         for skip in [i32::MIN,-1,0,1,13,1024,i32::MAX] {
             for take in [i32::MIN,-1,0,1,17,1024,i32::MAX] {
                 let start=(skip.max(0) as usize).min(values.len());
                 let end=start+(take.max(0) as usize).min(values.len()-start);
                 let window=&values[start..end];
                 assert_eq!(q.ys_Copy(&values,skip,take),window);
+                assert_eq!(q.ys_Bool(&bools,skip,take),bools[start..end]);
+                assert_eq!(q.ys_Long(&longs,skip,take),longs[start..end]);
+                let mut dc=q.ys_Double(&doubles,skip,take);
+                let mut fc=q.ys_Float(&floats,skip,take);
+                assert_eq!(dc.len(),end-start);assert_eq!(fc.len(),end-start);
+                assert!(dc.iter().zip(&doubles[start..end]).all(|(a,b)|a.to_bits()==b.to_bits()));
+                assert!(fc.iter().zip(&floats[start..end]).all(|(a,b)|a.to_bits()==b.to_bits()));
+                if !dc.is_empty(){dc[0]=1.0;fc[0]=1.0;assert_ne!(doubles[start].to_bits(),dc[0].to_bits());assert_ne!(floats[start].to_bits(),fc[0].to_bits());}
                 assert_eq!(q.ys_LongCount(&values,skip,take),window.len() as i64);
                 assert_eq!(q.ys_Any(&values,skip,take),!window.is_empty());
                 assert_eq!(std::panic::catch_unwind(||q.ys_First(&values,skip,take)).ok(),window.first().copied());
+                assert_eq!(std::panic::catch_unwind(||q.ys_Last(&values,skip,take)).ok(),window.last().copied());
+                assert_eq!(std::panic::catch_unwind(||q.ys_FirstBool(&bools,skip,take)).ok(),bools[start..end].first().copied());
+                assert_eq!(std::panic::catch_unwind(||q.ys_LastFloat(&floats,skip,take)).ok().map(f32::to_bits),floats[start..end].first().copied().map(f32::to_bits));
+                assert_eq!(std::panic::catch_unwind(||q.ys_LastLong(&longs,skip,take)).ok(),longs[start..end].last().copied());
+                assert_eq!(std::panic::catch_unwind(||q.ys_FirstDouble(&doubles,skip,take)).ok().map(f64::to_bits),doubles[start..end].last().copied().map(f64::to_bits));
                 assert_eq!(q.ys_Sum(&values,skip,take),window.iter().sum());
                 let taken=(take.max(0) as usize).min(values.len());
                 assert_eq!(q.ys_Count(&values,skip,take),taken.saturating_sub(skip.max(0) as usize) as i32);
@@ -18,6 +35,8 @@ fn main() {
                 assert_eq!(q.ys_Filtered(&values,skip,take),filtered);
             }
         }
+        assert_eq!(std::panic::catch_unwind(||q.ys_LastPositive(&values)).ok(),values.iter().copied().filter(|x|*x>0).last());
+        assert_eq!(std::panic::catch_unwind(||q.ys_LastDirect(&values)).ok(),values.last().copied());
         let w=values.iter().copied().take_while(|x|*x!=0).skip_while(|x|*x>0).collect::<Vec<_>>();
         assert_eq!(q.ys_While(&values),w);
         assert_eq!(q.ys_All(&values),w.iter().all(|x|*x<0));

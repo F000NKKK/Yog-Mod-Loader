@@ -1,0 +1,47 @@
+// Compare generic Last with the checked direct-index lowering on the same
+// authored PrimitiveWindows query. The non-empty result is observable.
+import java.lang.management.ManagementFactory;
+import com.sun.management.ThreadMXBean;
+import dev.yog.script.host.Array;
+import dev.yog.script.linq.Enumerable;
+
+public class LinqWindowTerminalBench {
+    private static volatile long sink;
+    private static final int[] values = new int[65536];
+    private static final t.PrimitiveWindowsScript.PrimitiveWindows query =
+        new t.PrimitiveWindowsScript.PrimitiveWindows();
+    private static final ThreadMXBean allocations =
+        (ThreadMXBean) ManagementFactory.getThreadMXBean();
+
+    private static int last(boolean direct, int skip, int take) {
+        return direct ? query.Last(values, skip, take)
+            : Enumerable.Last(Enumerable.Take(Enumerable.Skip(Array.AsList(values), skip), take));
+    }
+
+    private static double[] measure(boolean direct, int repeats) {
+        long id = Thread.currentThread().threadId();
+        long bytes = allocations.getThreadAllocatedBytes(id), start = System.nanoTime(), result = 0;
+        for (int i = 0; i < repeats; i++) result += last(direct, i % 127, 4096 + i % 11);
+        long elapsed = System.nanoTime() - start;
+        long allocated = allocations.getThreadAllocatedBytes(id) - bytes;
+        long expected = 0;
+        for (int i = 0; i < repeats; i++) expected += values[i % 127 + 4096 + i % 11 - 1];
+        if (result != expected) throw new AssertionError(result);
+        sink = result;
+        return new double[]{elapsed / (double) repeats, allocated / (double) repeats};
+    }
+
+    public static void main(String[] args) {
+        for (int i = 0; i < values.length; i++) values[i] = i * 31 + 1;
+        for (int i = 0; i < 4; i++) {
+            measure(false, 256);
+            measure(true, 1_000_000);
+        }
+        for (int i = 0; i < 7; i++) {
+            double[] a, b;
+            if ((i & 1) == 0) { a = measure(false, 1024); b = measure(true, 1_000_000); }
+            else { b = measure(true, 1_000_000); a = measure(false, 1024); }
+            System.out.printf(java.util.Locale.ROOT, "%.2f %.2f %.2f %.2f%n", a[0], b[0], a[1], b[1]);
+        }
+    }
+}

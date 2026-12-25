@@ -68,6 +68,27 @@ impl Gen<'_> {
             .iter()
             .take_while(|stage| stage.contiguous())
             .count();
+        // Pure contiguous windows materialize directly from the original
+        // array, even when the element has no JVM primitive stream. The
+        // checked counts are total; no callback or enumeration is removed.
+        if prefix != 0
+            && prefix == plan.stages.len()
+            && matches!(plan.terminal, PipelineTerminal::ToArray)
+        {
+            return Some(self.array_window(&source, &plan.stages).copy(&source));
+        }
+        if prefix == plan.stages.len()
+            && matches!(
+                plan.terminal,
+                PipelineTerminal::First | PipelineTerminal::Last
+            )
+        {
+            let last = matches!(plan.terminal, PipelineTerminal::Last);
+            return Some(
+                self.array_window(&source, &plan.stages)
+                    .element(&source, last),
+            );
+        }
         let special = plan.stages[..prefix].iter().any(|stage| {
             matches!(
                 stage,
@@ -82,12 +103,6 @@ impl Gen<'_> {
         } else {
             (None, 0)
         };
-        if let Some(window) = &window
-            && prefix == plan.stages.len()
-            && matches!(plan.terminal, PipelineTerminal::ToArray)
-        {
-            return Some(window.copy(&source));
-        }
         primitive_stream(item)?;
         // Validate every result before rendering any callback.
         for stage in &plan.stages[prefix..] {
@@ -143,6 +158,9 @@ impl Gen<'_> {
             }
             PipelineTerminal::First => format!(
                 "{code}.findFirst().orElseThrow(() -> new java.lang.IllegalStateException(\"the sequence has no items\"))"
+            ),
+            PipelineTerminal::Last => format!(
+                "{code}.reduce(($ysLinqLeft,$ysLinqRight) -> $ysLinqRight).orElseThrow(() -> new java.lang.IllegalStateException(\"the sequence has no items\"))"
             ),
             PipelineTerminal::Sum(ty) => match ty {
                 Type::I32 => format!("{code}.reduce(0, java.lang.Math::addExact)"),
@@ -240,6 +258,22 @@ impl ArrayWindow {
 
     fn end(&self) -> String {
         format!("({} + {})", self.start, self.length)
+    }
+
+    /// Only a checked contiguous window reaches this path. Its element
+    /// position is known without walking the sequence or allocating a stream.
+    /// The empty branch retains the library exception and is not evaluated
+    /// on the successful path.
+    fn element(&self, source: &str, last: bool) -> String {
+        let index = if last != self.reversed {
+            format!("({} - 1)", self.end())
+        } else {
+            self.start.clone()
+        };
+        format!(
+            "({source})[({} != 0 ? {index} : java.util.OptionalInt.empty().orElseThrow(() -> new java.lang.IllegalStateException(\"the sequence has no items\")))]",
+            self.length
+        )
     }
 
     fn copy(&self, source: &str) -> String {

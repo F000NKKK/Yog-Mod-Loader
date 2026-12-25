@@ -28,6 +28,10 @@ fn effectful_and_potentially_throwing_queries_keep_general_jvm_semantics() {
             if (query.CountDivided(new int[]{0, 1, 2}, 1) != 3) return "wrong count";
             if (query.AllVisits(new int[]{3, 0, 4}) != -2 || query.AllVisits(new int[]{2, 3}) != 2) return "All effects";
             if (query.FirstVisits(new int[]{-3, 0, 4, 5}) != 7) return "First effects";
+            if (query.LastVisits(new int[]{-3, 0, 4, 5}) != 9) return "Last effects";
+            if (query.LastVisits(new int[]{5, -1, -3}) != 8) return "Last visits tail";
+            try { query.LastDivided(new int[]{1, 2}, 0); return "Last fault skipped"; }
+            catch (ArithmeticException expected) {}
             if (query.SumVisits(new int[]{1, 2, 3}) != 9) return "Sum effects";
             if (query.MinVisits(new int[]{4,1,2}) != 4) return "Min effects";
             if (query.AverageVisits(new int[]{1,2,3}) != 5.0) return "Average effects";

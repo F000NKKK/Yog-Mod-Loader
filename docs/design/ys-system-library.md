@@ -296,6 +296,60 @@ cardinality cost. These are isolated query measurements, not VLSI or
 Minecraft performance claims. Reproduce using `windows_bench.java.txt` and
 `windows_rust_bench.txt` beside the actual source fixture.
 
+#### Detached contiguous copies
+
+A proven array window followed by ToArray now emits a single primitive
+range copy on JVM, including ordinary Skip/Take chains and f32/bool
+arrays that lack a primitive Java Stream. The existing native slice
+copy is unchanged. The checked counts are total; no user callback,
+side effect or failure is dropped. The result is detached and preserves
+raw floating bits, including NaN payloads, negative zero and null-source
+failure. Unsupported or effectful expressions retain their previous path.
+
+The same PrimitiveWindows.ys fixture compares all five primitive array
+families against independent ranges over 343 signed-bound cases on real
+JVM and Rust. JDK 21, seven alternating measured samples of 1,200
+queries each: input length 8,192, skip 1,024–1,031, take 4,096.
+The old and new generated methods were measured in the same process;
+a second run used the actual fixture and former compiler expressions.
+Medians for nanoseconds/copy and allocated bytes/copy:
+
+| Array | Old JVM ns | New JVM ns | Old bytes | New bytes |
+|---|---:|---:|---:|---:|
+| i32 | 14,170–14,690 | 1,389–1,571 | 16,760 | 16,400 |
+| f32 | 219,941–249,773 | 852–1,120 | 132,736 | 16,400 |
+| bool | 225,976–226,423 | 348–351 | 38,457–38,472 | 4,112 |
+
+These measurements isolate a materializing range copy, not entire
+application or Minecraft throughput. Reproduce with
+`window_copy_bench.java.txt` alongside the authored fixture.
+
+#### Endpoint terminals
+
+Checked native pipelines now accept Last and its pure predicate overload.
+First/Last on a contiguous borrowed window resolve the matching physical
+endpoint, reversing that choice for Reverse. JVM uses a generated
+primitive array index for all five scalar array families; empty windows
+retain IllegalStateException and null arrays retain the original failure.
+The guarded empty branch is never evaluated for a nonempty window.
+A noncontiguous checked Last preserves the encounter order; user-defined,
+effectful and potentially throwing callbacks use the previous JVM
+implementation and remain rejected by native specialization.
+
+The same PrimitiveWindows.ys fixture checks endpoint values and errors
+across the 343 signed-bound cases, including all primitive families,
+reversal and an order-preserving predicate. PipelineEffects verifies Last
+visits the full source with observable callbacks and retains division
+failure. Both native and JVM executable suites and strict Clippy pass.
+
+JDK 21, seven alternating samples for Last after Skip/Take over a
+65,536-value i32 array (4,096–4,106 selected values): generic runtime
+median 139,242 ns/query and 67,734 B/query; actual direct generated JVM
+3.23 ns/query and 0 B/query (ThreadMXBean). Warmed 1,024 generic and
+1,000,000 direct queries per measured sample; validated summed outputs.
+This is isolated endpoint selection, not a general application speedup.
+Reproduce with `window_terminal_bench.java.txt`.
+
 #### Suffix windows and reverse direction
 
 An initial checked contiguous prefix also accepts TakeLast, SkipLast and
@@ -856,6 +910,12 @@ can be bound once to locals or accessed directly by the checked Reader and
 Writer properties; immediately awaited operations still use one frame.
 `TryWrite` and `Complete` use the same synchronous queue operations, and
 `await reader.Completion` observes the shared drain outcome.
+The checked `ChannelReader<T>.Count` property now reads the same queue's
+buffered item count via a checked i32 conversion. It neither consumes an
+item nor creates a worker/Task. The actual generated native and JVM
+factory fixtures compare counts before a write, while another write is
+pending, after admission, at closure and after the drain. The property is
+not a reservation and remains an observation under concurrent reads.
 
 Completion authority is allocated only on first observation. Publication
 precedes the observer's closed-and-drained check: a drain before

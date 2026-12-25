@@ -129,16 +129,25 @@ public sealed class Query {
     public readonly i32 Risk(in i32[] a, i32 divisor) => a.Take(1 / divisor).Count();
     public readonly i32 Indexed(in i32[] a) => a.Skip(a[0]).Count();
     public readonly f32[] Float(in f32[] a) => a.Take(2).ToArray();
+    public readonly bool[] Bool(in bool[] a, i32 skip, i32 take) =>
+        a.Skip(skip).Take(take).ToArray();
+    public readonly f64[] Double(in f64[] a, i32 skip, i32 take) =>
+        a.Skip(skip).Take(take).ToArray();
+    public readonly i64[] Long(in i64[] a, i32 skip, i32 take) =>
+        a.Skip(skip).Take(take).ToArray();
 }
 "#;
     let java = support::java(source).unwrap();
-    assert!(java.contains(".limit(java.lang.Math.max(0,"));
-    assert!(java.contains(".skip(java.lang.Math.max(0,"));
+    assert_eq!(
+        java.matches("java.util.Arrays.copyOfRange(a,").count(),
+        5,
+        "{java}"
+    );
     assert!(java.contains(".takeWhile(") && java.contains(".dropWhile("));
     assert!(java.contains("Enumerable.Take(") && java.contains("Enumerable.Skip("));
     assert_eq!(
         java.matches("java.util.Arrays.stream(a)").count(),
-        2,
+        1,
         "{java}"
     );
 }
@@ -214,4 +223,32 @@ public sealed class Query {
     assert!(java.contains("length <= 4194304") && java.contains(".asDoubleStream().average()"));
     assert!(java.contains("Enumerable.Min(") && java.contains("Enumerable.Max("));
     assert!(java.contains("Enumerable.Average("));
+}
+
+#[test]
+fn first_and_last_of_contiguous_arrays_use_direct_index_with_empty_guard() {
+    let source = r#"
+using System.Linq;
+public sealed class Query {
+    public readonly bool First(in bool[] a, i32 skip) => a.Skip(skip).First();
+    public readonly f32 Last(in f32[] a, i32 take) => a.Take(take).Last();
+    public readonly i64 Reversed(in i64[] a) => a.Reverse().Last();
+    public readonly i32 Filter(in i32[] a) => a.Last(x => x > 0);
+    public readonly i32 Risk(in i32[] a, i32 divisor) => a.Last(x => x / divisor > 0);
+}
+"#;
+    let java = support::java(source).unwrap();
+    assert_eq!(
+        java.matches("java.util.OptionalInt.empty().orElseThrow")
+            .count(),
+        3,
+        "{java}"
+    );
+    assert!(java.contains(".reduce(($ysLinqLeft,$ysLinqRight) -> $ysLinqRight)"));
+    assert!(java.contains("Enumerable.Last("));
+    assert_eq!(
+        java.matches("java.util.Arrays.stream(a)").count(),
+        1,
+        "{java}"
+    );
 }

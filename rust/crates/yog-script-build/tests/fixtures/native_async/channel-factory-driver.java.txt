@@ -15,6 +15,7 @@
     }
     if(!t.ChannelFactoryWorkScript.ChannelFactoryWork.CheckCapacity(Integer.MAX_VALUE).Result())return "large without preallocation";
     if(!t.ChannelFactoryWorkScript.ChannelFactoryWork.FailedReceive().IsFaulted())return "closed read";
+    if(!t.ChannelFactoryWorkScript.ChannelFactoryWork.CountDuringBackpressure().Result())return "reader count";
     var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
     var results=new java.util.ArrayList<dev.yog.script.threading.tasks.Task1<Integer>>();
     for(int i=0;i<256;i++){

@@ -17,24 +17,24 @@ struct State {
     value: Option<Erased>,
     activating: bool,
     waiters: Vec<WaiterSlot>,
+    // Intrusive free list: reuse a cancelled slot in constant time without
+    // another allocation or a scan of all active waiters.
+    vacant: Option<usize>,
+    registered: usize,
 }
 
 /// A signalled waiter keeps its reservation until it polls or drops.
 enum WaiterSlot {
-    Vacant,
+    Vacant(Option<usize>),
     Registered(Option<Waker>),
 }
 
 impl WaiterSlot {
     fn take_waker(&mut self) -> Option<Waker> {
         match self {
-            Self::Vacant => None,
+            Self::Vacant(_) => None,
             Self::Registered(waker) => waker.take(),
         }
-    }
-
-    fn is_vacant(&self) -> bool {
-        matches!(self, Self::Vacant)
     }
 }
 
@@ -83,13 +83,40 @@ struct Waiting<'a> {
     index: Option<usize>,
 }
 
+impl State {
+    fn insert_waiter(&mut self, waker: &Waker) -> usize {
+        let registered = WaiterSlot::Registered(Some(waker.clone()));
+        let index = if let Some(index) = self.vacant {
+            let WaiterSlot::Vacant(next) = self.waiters[index] else {
+                unreachable!("vacant waiter list must contain vacant slots");
+            };
+            self.vacant = next;
+            self.waiters[index] = registered;
+            index
+        } else {
+            let index = self.waiters.len();
+            self.waiters.push(registered);
+            index
+        };
+        self.registered += 1;
+        index
+    }
+
+    fn remove_waiter(&mut self, index: usize) {
+        self.waiters[index] = WaiterSlot::Vacant(self.vacant);
+        self.vacant = Some(index);
+        self.registered -= 1;
+        if self.registered == 0 {
+            self.waiters.clear();
+            self.vacant = None;
+        }
+    }
+}
+
 impl Waiting<'_> {
     fn unregister(&mut self, state: &mut State) {
         if let Some(index) = self.index.take() {
-            state.waiters[index] = WaiterSlot::Vacant;
-            while state.waiters.last().is_some_and(WaiterSlot::is_vacant) {
-                state.waiters.pop();
-            }
+            state.remove_waiter(index);
         }
     }
 
@@ -100,14 +127,8 @@ impl Waiting<'_> {
             {
                 *previous = Some(waker.clone());
             }
-        } else if let Some(index) = state.waiters.iter().position(WaiterSlot::is_vacant) {
-            state.waiters[index] = WaiterSlot::Registered(Some(waker.clone()));
-            self.index = Some(index);
         } else {
-            self.index = Some(state.waiters.len());
-            state
-                .waiters
-                .push(WaiterSlot::Registered(Some(waker.clone())));
+            self.index = Some(state.insert_waiter(waker));
         }
     }
 }

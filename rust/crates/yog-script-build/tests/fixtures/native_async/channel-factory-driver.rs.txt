@@ -25,6 +25,7 @@ fn main() {
     }
     assert!(*wait(YsChannelFactoryWork::ys_CheckCapacity(i32::MAX).observe()).unwrap());
     assert!(matches!(wait(YsChannelFactoryWork::ys_FailedReceive().observe()),Err(TaskError::Fault(_))));
+    assert!(*wait(YsChannelFactoryWork::ys_CountDuringBackpressure().observe()).unwrap());
     let scheduler = Scheduler::from_plan(PLAN).unwrap();
     let gate = TaskCompletionSource::new();
     let outputs = scheduler.with_context(|| (0..256).map(|value| YsChannelFactoryWork::ys_AfterCapacity(gate.task(), value)).collect::<Vec<_>>());

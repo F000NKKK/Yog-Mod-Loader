@@ -31,6 +31,18 @@ public sealed class PipelineEffects {
         return visits + selected;
     }
 
+    public readonly i32 LastVisits(in i32[] values) {
+        let mut visits = 0;
+        let selected = values.Last(x => {
+            visits += 1;
+            return x > 0;
+        });
+        return visits + selected;
+    }
+
+    public readonly i32 LastDivided(in i32[] values, i32 divisor) =>
+        values.Last(x => x / divisor > 0);
+
     public readonly i32 SumVisits(in i32[] values) {
         let mut visits = 0;
         let sum = values.Sum(x => {
