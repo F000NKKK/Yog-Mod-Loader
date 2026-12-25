@@ -13,6 +13,18 @@ public sealed class PipelineEffects {
     public readonly i32 CountDivided(in i32[] values, i32 divisor) =>
         values.Select(x => x / divisor).Count();
 
+    public readonly i64 MixedDivided(in i64[] values, i32 divisor) =>
+        values.Select(x => x / divisor).LongCount();
+
+    public readonly i32 MixedVisits(in i64[] values, i32 threshold) {
+        let mut visits = 0;
+        let found = values.Where(x => {
+            visits += 1;
+            return x > threshold;
+        }).Any();
+        return found ? visits : -visits;
+    }
+
     public readonly i32 AllVisits(in i32[] values) {
         let mut visits = 0;
         let accepted = values.All(x => {

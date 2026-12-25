@@ -64,18 +64,25 @@ public sealed class Query {
     public readonly i32 Risk(in i32[] a, i32 divisor) => a.Select(x => x / divisor).Count();
     public readonly f32[] Float(in f32[] a) => a.Select(x => x * 2.0f32).ToArray();
     public readonly bool[] Bool(in i32[] a) => a.Select(x => x > 0).ToArray();
+    public readonly i64 Mixed(in i64[] a, i32 minimum, i32 delta) => a.Where(x => x > minimum).Select(x => x + delta).Where(x => x >= 0).LongCount();
+    public readonly i64[] MixedCopy(in i32[] a, i64 offset) => a.Select(x => x + offset).ToArray();
+    public readonly i64 MixedRisk(in i64[] a, i32 divisor) => a.Select(x => x / divisor).LongCount();
 }
 "#;
     let java = support::java(source).unwrap();
     assert!(java.contains("java.util.Arrays.stream(a).filter"), "{java}");
-    assert!(java.contains(".mapToLong("), "{java}");
+    assert_eq!(java.matches(".mapToLong(").count(), 2, "{java}");
+    assert!(
+        java.contains("Enumerable.LongCount(dev.yog.script.linq.Enumerable.Select("),
+        "{java}"
+    );
     assert!(
         java.contains("Enumerable.Select") && java.contains("Enumerable.Count"),
         "{java}"
     );
     assert_eq!(
         java.matches("java.util.Arrays.stream(a)").count(),
-        2,
+        4,
         "{java}"
     );
 }

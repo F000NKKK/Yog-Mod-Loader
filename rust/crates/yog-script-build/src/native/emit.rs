@@ -1,9 +1,11 @@
+mod binary_plan;
 mod body;
 mod collection_scalar;
 mod collections;
 pub(super) mod dictionary;
 mod linq;
 mod owned;
+pub(super) use binary_plan::checked_binary;
 pub(super) use body::Body;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -481,16 +483,12 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             if let Some(result) = nullable_binary(*op, left, right, types, scope) {
                 return result;
             }
-            let kind = ty(types, left)?;
-            let count = matches!(op, BinOp::Shl | BinOp::Shr)
-                && matches!(kind, Type::I32 | Type::I64)
-                && ty(types, right)? == &Type::I32;
-            if ty(types, right)? != kind && !count {
-                return Err(
-                    "mixed operand types require an explicit conversion in native lowering".into(),
-                );
-            }
-            binary(*op, kind, &emit(left)?, &emit(right)?)
+            checked_binary(
+                *op,
+                (ty(types, left)?, ty(types, right)?),
+                ty(types, e)?,
+                (&emit(left)?, &emit(right)?),
+            )
         }
         ExprKind::Member {
             expr,

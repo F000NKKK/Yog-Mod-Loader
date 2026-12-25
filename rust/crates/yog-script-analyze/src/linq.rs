@@ -602,8 +602,14 @@ impl Types {
                     }
                     _ => false,
                 };
+                let exact_or_promoted = match (self.of(left), self.of(right), self.of(value)) {
+                    (Some(a), Some(b), Some(result)) => {
+                        a == b || Type::signed_binary_promotion(*op, (a, b), result)
+                    }
+                    _ => false,
+                };
                 allowed
-                    && self.of(left) == self.of(right)
+                    && exact_or_promoted
                     && self.total_scalar_expression(left)
                     && self.total_scalar_expression(right)
             }

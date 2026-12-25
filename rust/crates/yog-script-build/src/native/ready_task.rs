@@ -672,7 +672,9 @@ impl ReadyBody<'_> {
                 op: UnOp::Await,
                 expr,
             } => self.await_ready(expr),
-            ExprKind::Binary { op, left, right } => self.binary(*op, left, right),
+            ExprKind::Binary { op, left, right } => {
+                self.binary(*op, left, right, self.checked(value)?)
+            }
             ExprKind::Unary {
                 op: UnOp::Neg,
                 expr,
@@ -691,21 +693,28 @@ impl ReadyBody<'_> {
         }
     }
 
-    fn binary(&self, op: BinOp, left: &Expr, right: &Expr) -> Result<String> {
+    fn binary(&self, op: BinOp, left: &Expr, right: &Expr, result: &Type) -> Result<String> {
         if let Some(rendered) = self.channel_nullable_binary(op, left, right)? {
             return Ok(rendered);
         }
-        let ty = self.checked(left)?;
+        let left_kind = self.checked(left)?;
+        let right_kind = self.checked(right)?;
         // IEEE floating division and remainder never fault, including zero
         // divisors. Integral division remains outside this ready subset.
-        if self.checked(right)? != ty
-            || (matches!(op, BinOp::Div | BinOp::Rem) && !matches!(ty, Type::F32 | Type::F64))
+        if matches!(op, BinOp::Div | BinOp::Rem)
+            && !matches!(
+                (left_kind, right_kind),
+                (Type::F32, Type::F32) | (Type::F64, Type::F64)
+            )
         {
-            return Err(
-                "native ready task rejects mixed types and possibly failing division".into(),
-            );
+            return Err("native ready task rejects possibly failing division".into());
         }
-        emit::binary(op, ty, &self.scalar(left)?, &self.scalar(right)?)
+        emit::checked_binary(
+            op,
+            (left_kind, right_kind),
+            result,
+            (&self.scalar(left)?, &self.scalar(right)?),
+        )
     }
 
     fn await_ready(&self, task: &Expr) -> Result<String> {

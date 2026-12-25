@@ -26,6 +26,9 @@ fn effectful_and_potentially_throwing_queries_keep_general_jvm_semantics() {
             if (query.Visits(new int[]{-3, 0, 4, 5}) != 3) return "Any visited too much";
             if (query.Visits(new int[]{-3, 0}) != -2) return "missing visits";
             if (query.CountDivided(new int[]{0, 1, 2}, 1) != 3) return "wrong count";
+            if(query.MixedDivided(new long[]{1,2,3},2)!=3)return "mixed division count";
+            try{query.MixedDivided(new long[]{1},0);return "mixed division skipped";}catch(ArithmeticException expected){}
+            if(query.MixedVisits(new long[]{-3,0,9,10},2)!=3||query.MixedVisits(new long[]{-3,0},2)!=-2)return "mixed visits";
             if (query.AllVisits(new int[]{3, 0, 4}) != -2 || query.AllVisits(new int[]{2, 3}) != 2) return "All effects";
             if (query.FirstVisits(new int[]{-3, 0, 4, 5}) != 7) return "First effects";
             if (query.LastVisits(new int[]{-3, 0, 4, 5}) != 9) return "Last effects";

@@ -14,4 +14,8 @@ public sealed class PendingWork {
         let right = await second;
         return left + right;
     }
+    public static async Task<i64> Promote(Task<i32> input, i64 offset, i32 count) {
+        let combined = offset + await input;
+        return (combined << count) ^ await input;
+    }
 }

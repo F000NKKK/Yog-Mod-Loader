@@ -129,6 +129,16 @@ fn pending_source_matches_real_jvm() {
         if (combined.IsCompleted()) return "wrong order";
         first.SetResult(Long.MAX_VALUE);
         if (combined.Result() != Long.MIN_VALUE + 4L) return "wrapping";
+        var input=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var promoted=t.PendingWorkScript.PendingWork.Promote(input.Task(),Long.MAX_VALUE,-1);
+        if(promoted.IsCompleted())return "promoted early";
+        input.SetResult(-9);
+        long expected=((Long.MAX_VALUE-9L)<<-1)^(-9L);
+        if(promoted.Result()!=expected||promoted.Result()!=expected)return "promoted result";
+        var mixedFault=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var mixed=t.PendingWorkScript.PendingWork.Promote(mixedFault.Task(),1,7);
+        mixedFault.SetException(new dev.yog.script.Error("promoted"));
+        try{mixed.Result();return "promoted fault lost";}catch(RuntimeException expectedFailure){if(!mixed.IsFaulted())return "promoted fault status";}
         var fault = new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
         var failed = t.PendingWorkScript.PendingWork.Twice(fault.Task(), 0);
         fault.SetException(new dev.yog.script.Error("upstream"));

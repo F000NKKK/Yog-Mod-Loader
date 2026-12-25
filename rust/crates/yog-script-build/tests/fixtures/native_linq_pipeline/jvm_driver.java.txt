@@ -41,6 +41,19 @@
     }
     if (!java.util.Arrays.equals(queries.Widen(new int[]{1,2,3}), new long[]{5000000000L,5000000000L,5000000000L})) return "Widen";
     if (queries.CountLong(new long[]{Long.MAX_VALUE,1,Long.MIN_VALUE},0) != 2) return "CountLong";
+    long[] mixedLarge=new long[65536];
+    for(int i=0;i<mixedLarge.length;i++)mixedLarge[i]=i*987654321987654L;
+    for(long[] mixed:new long[][]{new long[]{},new long[]{Long.MIN_VALUE,-1,0,1,Long.MAX_VALUE},mixedLarge}) {
+        for(int minimum:new int[]{Integer.MIN_VALUE,0,Integer.MAX_VALUE})for(int delta:new int[]{Integer.MIN_VALUE,1,Integer.MAX_VALUE}){
+            long expected=java.util.Arrays.stream(mixed).filter(x->x>minimum).map(x->x+delta).filter(x->x>=0).count();
+            if(queries.MixedCount(mixed,minimum,delta)!=expected)return "mixed fused";
+        }
+    }
+    for(long offset:new long[]{Long.MIN_VALUE,0,Long.MAX_VALUE}){
+        int[] mixedInput={Integer.MIN_VALUE,-1,0,1,Integer.MAX_VALUE};
+        long[] expected=java.util.Arrays.stream(mixedInput).filter(x->x>0).mapToLong(x->x+offset).toArray();
+        if(!java.util.Arrays.equals(queries.MixedProjection(mixedInput,offset),expected))return "mixed project";
+    }
     if (!java.util.Arrays.equals(queries.Doubles(new double[]{Double.NaN,-0.0,0.0,-1.0,Double.NEGATIVE_INFINITY,Double.POSITIVE_INFINITY}), new double[]{1.0,1.0,Double.POSITIVE_INFINITY})) return "Doubles";
     if (!java.util.Arrays.equals(queries.Signs(new double[]{Double.NaN,-0.0,0.0,-1.0,Double.NEGATIVE_INFINITY,Double.POSITIVE_INFINITY}),
                                  new boolean[]{false,false,false,true,true,false})) return "Signs";

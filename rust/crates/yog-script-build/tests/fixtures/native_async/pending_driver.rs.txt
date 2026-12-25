@@ -21,6 +21,18 @@ fn main() {
     first.try_set_result(i64::MAX);
     assert_eq!(*wait(combined.observe()).unwrap(), i64::MIN + 4);
 
+    let input=TaskCompletionSource::new();
+    let promoted=scheduler.with_context(|| YsPendingWork::ys_Promote(input.task(),i64::MAX,-1));
+    assert!(!promoted.is_completed());
+    input.try_set_result(-9);
+    let expected=i64::MAX.wrapping_add(-9).wrapping_shl((-1i32) as u32)^(-9i64);
+    assert_eq!(*wait(promoted.observe()).unwrap(),expected);
+    assert_eq!(*wait(promoted.observe()).unwrap(),expected);
+    let faulted=TaskCompletionSource::new();
+    let promoted=scheduler.with_context(|| YsPendingWork::ys_Promote(faulted.task(),1,7));
+    let failure=TaskError::fault("promoted");
+    faulted.try_set_error(failure.clone());
+    assert_eq!(wait(promoted.observe()).unwrap_err(),failure);
     let fault = TaskCompletionSource::new();
     let observed = scheduler.with_context(|| YsPendingWork::ys_Twice(fault.task(), 0));
     let error = TaskError::fault("upstream");

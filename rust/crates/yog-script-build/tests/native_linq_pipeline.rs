@@ -15,7 +15,7 @@ fn checked_primitive_pipeline_uses_one_traversal_and_matches_reference() {
     assert!(code.contains(".fold(0i32, |count, _| count.wrapping_add(1))"));
     assert!(code.contains("i32::try_from(ys_iter.count())"));
 
-    assert_eq!(code.matches(".collect::<Vec<_>>()").count(), 6, "{code}");
+    assert_eq!(code.matches(".collect::<Vec<_>>()").count(), 7, "{code}");
     let dir = std::env::temp_dir().join(format!("yog-native-pipeline-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let input = dir.join("probe.rs");
@@ -52,6 +52,8 @@ fn checked_primitive_pipeline_uses_one_traversal_and_matches_reference() {
 fn refuses_effectful_fallible_or_escaping_pipelines() {
     for source in [
         "public readonly i32 Count(in i32[] a, i32 divisor) => a.Select(x => x / divisor).Count();",
+        "public readonly i64 Count(in i64[] a, i32 divisor) => a.Select(x => x / divisor).LongCount();",
+        "public readonly i64 Count(in i64[] a, i32 delta) => a.Select(x => checked(x + delta)).LongCount();",
         "public readonly i32 Count(in i32[] a) => a.Select(x => a[x]).Count();",
         "public readonly i32 Count(in i32[] a) => a.Count((x, i) => x > i);",
         "public readonly i32 Count(in i32[] a) => a.Where((x, i) => i > 0).Count();",

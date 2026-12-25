@@ -23,9 +23,63 @@ fn main() {
         assert_eq!(bits.ys_Narrow(a), a as i32);
         assert_eq!(bits.ys_Mix(a,b), (a ^ i64::from(b)).wrapping_mul(1099511628211));
         assert_eq!(bits.ys_Rotate(a), a.rotate_left(17));
+        let narrow = i64::from(b);
+        assert_eq!(bits.ys_MixedAdd(a,b), a.wrapping_add(narrow));
+        assert_eq!(bits.ys_MixedReverseAdd(b,a), narrow.wrapping_add(a));
+        assert_eq!(bits.ys_MixedSub(a,b), a.wrapping_sub(narrow));
+        assert_eq!(bits.ys_MixedReverseSub(b,a), narrow.wrapping_sub(a));
+        assert_eq!(bits.ys_MixedMul(a,b), a.wrapping_mul(narrow));
+        if b!=0 {
+            assert_eq!(bits.ys_MixedDiv(a,b), a.wrapping_div(narrow));
+            assert_eq!(bits.ys_MixedRem(a,b), a.wrapping_rem(narrow));
+        }
+        if a!=0 {
+            assert_eq!(bits.ys_MixedReverseDiv(b,a), narrow.wrapping_div(a));
+            assert_eq!(bits.ys_MixedReverseRem(b,a), narrow.wrapping_rem(a));
+        }
+        assert_eq!(bits.ys_MixedAnd(a,b), a & narrow);
+        assert_eq!(bits.ys_MixedOr(b,a), narrow | a);
+        assert_eq!(bits.ys_MixedXor(a,b), a ^ narrow);
+        assert_eq!(bits.ys_MixedEqual(a,b), a==narrow);
+        assert_eq!(bits.ys_MixedUnequal(b,a), narrow!=a);
+        assert_eq!(bits.ys_MixedLess(a,b), a<narrow);
+        assert_eq!(bits.ys_MixedLessEqual(b,a), narrow<=a);
+        assert_eq!(bits.ys_MixedGreater(a,b), a>narrow);
+        assert_eq!(bits.ys_MixedGreaterEqual(b,a), narrow>=a);
+        assert_eq!(bits.ys_InnerWrap(b,a), i64::from(b.wrapping_add(1)).wrapping_add(a));
+        let layout=YsTransitionLayout::new(b,4096);
+        assert_eq!(layout.ys_Index(a,b), a.wrapping_shl(b as u32).wrapping_add(narrow));
+        assert_eq!(layout.ys_ReadShift(a), a.wrapping_shr(b as u32));
+        assert_eq!(layout.ys_ContainsMask(a), (0..4096).contains(&a));
         let fingerprint = YsFingerprint::new(a);
         assert_eq!(fingerprint.ys_Mix(b).ys_Full(), (a ^ i64::from(b)).wrapping_mul(1099511628211));
         assert_eq!(fingerprint.ys_Rotate(), a.rotate_left(17));
+    }
+    assert_eq!(bits.ys_OrderedMixed(-3,i64::MAX), (-3i64).wrapping_sub(i64::MAX));
+    assert_eq!(bits.ys_Effects(),12);
+    assert_eq!(bits.ys_OrderedWide(i64::MIN,9), i64::MIN.wrapping_sub(9));
+    assert_eq!(bits.ys_Effects(),21);
+    assert_eq!(bits.ys_InnerWrap(i32::MAX,0), i64::from(i32::MIN));
+    assert_eq!(bits.ys_MixedDiv(i64::MIN,-1), i64::MIN);
+    assert_eq!(bits.ys_MixedRem(i64::MIN,-1),0);
+    for a in wide {
+        for b in values {
+            assert_eq!(bits.ys_MixedEqual(a,b),a==i64::from(b));
+            assert_eq!(bits.ys_MixedAdd(a,b),a.wrapping_add(i64::from(b)));
+        }
+    }
+    for width_bits in 0..=12 {
+        let width=1i64<<width_bits;
+        let layout=YsTransitionLayout::new(width_bits,width);
+        assert!(!layout.ys_ContainsMask(-1));
+        assert!(!layout.ys_ContainsMask(width));
+        for state in 0..4096/width {
+            for mask in 0..width {
+                assert!(layout.ys_ContainsMask(mask));
+                assert_eq!(layout.ys_Index(state,mask as i32),state*width+mask);
+            }
+        }
+        assert_eq!(layout.ys_Index(1i64<<40,(width-1) as i32),(1i64<<40)*width+width-1);
     }
     for a in values {
         assert_eq!(bits.ys_Widen(a), i64::from(a));

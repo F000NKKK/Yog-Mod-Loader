@@ -13,8 +13,34 @@
         long sample=random;
         int b=(int)(random>>>32);
         if(bits.Widen(b)!=(long)b || bits.Narrow(sample)!=(int)sample || bits.Mix(sample,b)!=((sample^(long)b)*1099511628211L) || bits.Rotate(sample)!=Long.rotateLeft(sample,17)) return "signed conversions";
+        long n=(long)b;
+        if(bits.MixedAdd(sample,b)!=sample+n||bits.MixedReverseAdd(b,sample)!=n+sample
+            ||bits.MixedSub(sample,b)!=sample-n||bits.MixedReverseSub(b,sample)!=n-sample
+            ||bits.MixedMul(sample,b)!=sample*n)return "signed promoted arithmetic";
+        if(b!=0&&(bits.MixedDiv(sample,b)!=sample/n||bits.MixedRem(sample,b)!=sample%n))return "division";
+        if(sample!=0&&(bits.MixedReverseDiv(b,sample)!=n/sample||bits.MixedReverseRem(b,sample)!=n%sample))return "reverse division";
+        if(bits.MixedAnd(sample,b)!=(sample&n)||bits.MixedOr(b,sample)!=(n|sample)||bits.MixedXor(sample,b)!=(sample^n))return "promoted bits";
+        if(bits.MixedEqual(sample,b)!=(sample==n)||bits.MixedUnequal(b,sample)!=(n!=sample)
+            ||bits.MixedLess(sample,b)!=(sample<n)||bits.MixedLessEqual(b,sample)!=(n<=sample)
+            ||bits.MixedGreater(sample,b)!=(sample>n)||bits.MixedGreaterEqual(b,sample)!=(n>=sample))return "promoted comparison";
+        if(bits.InnerWrap(b,sample)!=(long)(b+1)+sample)return "inner width";
+        var layout=new t.TransitionLayoutScript.TransitionLayout(b,4096L);
+        if(layout.Index(sample,b)!=(sample<<b)+n||layout.ReadShift(sample)!=(sample>>b)||layout.ContainsMask(sample)!=(sample>=0&&sample<4096))return "layout";
         var fingerprint = new t.FingerprintScript.Fingerprint(sample);
         if(fingerprint.Mix(b).Full()!=((sample^(long)b)*1099511628211L) || fingerprint.Rotate()!=Long.rotateLeft(sample,17)) return "record conversions";
+    }
+    if(bits.OrderedMixed(-3,Long.MAX_VALUE)!=-3L-Long.MAX_VALUE||bits.Effects()!=12)return "left order";
+    if(bits.OrderedWide(Long.MIN_VALUE,9)!=Long.MIN_VALUE-9L||bits.Effects()!=21)return "right order";
+    if(bits.InnerWrap(Integer.MAX_VALUE,0)!=(long)Integer.MIN_VALUE)return "inner wrap";
+    if(bits.MixedDiv(Long.MIN_VALUE,-1)!=Long.MIN_VALUE||bits.MixedRem(Long.MIN_VALUE,-1)!=0)return "overflow division";
+    for(long edge:wide)for(int b:values)if(bits.MixedEqual(edge,b)!=(edge==(long)b)||bits.MixedAdd(edge,b)!=edge+(long)b)return "extremes";
+    for(int widthBits=0;widthBits<=12;widthBits++) {
+        long width=1L<<widthBits;
+        var layout=new t.TransitionLayoutScript.TransitionLayout(widthBits,width);
+        if(layout.ContainsMask(-1)||layout.ContainsMask(width))return "bounds";
+        for(long state=0;state<4096/width;state++)for(int mask=0;mask<width;mask++)
+            if(!layout.ContainsMask(mask)||layout.Index(state,mask)!=state*width+mask)return "state mask";
+        if(layout.Index(1L<<40,(int)(width-1))!=(1L<<40)*width+width-1)return "wide address";
     }
     for(int leftValue:values) {
         if(bits.Widen(leftValue)!=(long)leftValue) return "widen";

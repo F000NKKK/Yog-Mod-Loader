@@ -34,6 +34,18 @@ fn main() {
     }
     assert_eq!(queries.ys_Widen(&[1, 2, 3]), [5_000_000_000i64; 3]);
     assert_eq!(queries.ys_CountLong(&[i64::MAX, 1, i64::MIN], 0), 2);
+    for values in [vec![],vec![i64::MIN,-1,0,1,i64::MAX],(0..65536).map(|i| (i as i64).wrapping_mul(987654321987654)).collect()] {
+        for minimum in [i32::MIN,0,i32::MAX] {
+            for delta in [i32::MIN,1,i32::MAX] {
+                let expected=values.iter().copied().filter(|x| *x>i64::from(minimum)).map(|x| x.wrapping_add(i64::from(delta))).filter(|x| *x>=0).count() as i64;
+                assert_eq!(queries.ys_MixedCount(&values,minimum,delta),expected);
+            }
+        }
+    }
+    for offset in [i64::MIN,0,i64::MAX] {
+        let values=[i32::MIN,-1,0,1,i32::MAX];
+        assert_eq!(queries.ys_MixedProjection(&values,offset),values.iter().copied().filter(|x| *x>0).map(|x| i64::from(x).wrapping_add(offset)).collect::<Vec<_>>());
+    }
     let floats = [f64::NAN, -0.0, 0.0, -1.0, f64::NEG_INFINITY, f64::INFINITY];
     assert!(queries.ys_Doubles(&floats).iter().map(|x| x.to_bits()).eq(floats.iter().filter(|x| **x >= 0.0).map(|x| (x+1.0).to_bits())));
     assert_eq!(queries.ys_Signs(&floats), [false, false, false, true, true, false]);

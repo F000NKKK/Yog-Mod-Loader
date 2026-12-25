@@ -69,6 +69,14 @@ fn main() {{
     assert_eq!(YsReadyWork::ys_Exhaustive(true,true).result(), 1);
     assert_eq!(YsReadyWork::ys_Exhaustive(true,false).result(), 2);
     assert_eq!(YsReadyWork::ys_Exhaustive(false,true).result(), 3);
+    for (value,offset,count) in [(i32::MAX,0i64,-1),(7,i64::MAX,32),(-5,9,65),(i32::MIN,i64::MIN,3)] {{
+        let combined=i64::from(value.wrapping_add(1)).wrapping_add(offset);
+        let expected=if combined>=0 {{ combined.wrapping_shl(count as u32) }} else {{ combined^i64::from(value) }};
+        let task=YsReadyWork::ys_Promoted(value,offset,count);
+        assert!(task.is_completed_successfully());
+        assert_eq!(task.result(),expected);
+        assert_eq!(task.result(),expected);
+    }}
     for (limit,early,expected) in [(0,true,0),(1,false,4),(2,true,5),(10,false,40)] {{
         let looped=YsReadyWork::ys_Loops(limit,early);
         assert_eq!(looped.result(),expected);
@@ -129,6 +137,15 @@ fn ready_tasks_match_jvm_eager_and_repeated_observation() {
         success &= t.ReadyWorkScript.ReadyWork.Loops(1,false).Result()==4;
         success &= t.ReadyWorkScript.ReadyWork.Loops(2,true).Result()==5;
         success &= t.ReadyWorkScript.ReadyWork.Loops(10,false).Result()==40;
+        int[] values={Integer.MAX_VALUE,7,-5,Integer.MIN_VALUE};
+        long[] offsets={0,Long.MAX_VALUE,9,Long.MIN_VALUE};
+        int[] counts={-1,32,65,3};
+        for(int i=0;i<values.length;i++){
+            long combined=(long)(values[i]+1)+offsets[i];
+            long expected=combined>=0?combined<<counts[i]:combined^(long)values[i];
+            var promoted=t.ReadyWorkScript.ReadyWork.Promoted(values[i],offsets[i],counts[i]);
+            success&=promoted.IsCompletedSuccessfully()&&promoted.Result()==expected&&promoted.Result()==expected;
+        }
         return success ? "PASS" : "FAIL";
     }).get()"#,
     ) else {

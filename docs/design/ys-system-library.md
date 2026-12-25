@@ -555,7 +555,52 @@ native lowering. This lets VLSI hash and rotate expressions use direct
 width conversions rather than arithmetic workarounds. The same fixture
 checks signed extremes and 65,536 deterministic full-width samples in Rust
 debug/optimized and on the JVM against the platform's bit operations.
-Mixed-width implicit coercion and provider ABI remain unchanged.
+The shared signed binary promotion proof also accepts built-in
+`i32`/ `i64` pairs with their checked result type. Comparisons produce
+`bool`; arithmetic and bitwise operations sign-extend the already
+evaluated narrow operand to `i64` and use the existing wrapping
+operation. This preserves order, one evaluation per operand and the
+width of inner subexpressions (e.g. `(i32.MaxValue + 1) + wide` wraps
+before widening). Dynamic signed shifts retain their checked i32 counts
+and masked count semantics. A VLSI-style readonly record can now use
+`mask >= 0` and `(state << MaskBits) + mask` directly. Tests exercise
+all binary widths 0–12 at the existing 4096-transition table budget,
+wide offsets, signed extrema, explicit effect order, division/remainder
+and 65,536 deterministic mixed-width patterns in real generated Rust
+and JVM code. No new provider ABI, implicit narrowing, mixed
+unsigned/float conversions, or checked arithmetic contexts are added.
+
+The same proof is used by ready/pending scalar async expressions; these
+still reject potentially failing integral division and do not need an
+extra task for promotion. Returned values retain their checked type.
+The LINQ total-expression proof now admits these exact promoted
+arithmetic/comparison pairs if its existing purity and totality checks
+pass. This enables unboxed JVM LongStream/IntStream.mapToLong and native
+fused iterators for mixed signed predicates/projections; unsafe callbacks,
+user conversions and unknown sources retain their previous behavior.
+
+Actual generated `PrimitiveQueries.MixedCount` compares with the
+ordinary generic Enumerable Where/Select/Where/LongCount sequence.
+JDK 21, `-Xbatch`, pinned CPUs 3/4, five warmup pairs and seven
+alternating batches of max(128,524288/length) queries; each mixes
+positive/negative signed i32 thresholds and deltas. Median ns/query
+and thread-allocated bytes/query:
+
+| Elements | Generic CPU3/4 | Fused CPU3/4 | Bytes old→new |
+|---:|---:|---:|---:|
+| 16 | 254.31 / 249.39 | 46.59 / 46.16 | 1856→392 |
+| 1024 | 5449.15 / 5717.98 | 1012.41 / 971.04 | 38336→392 |
+| 16384 | 127272.63 / 125268.38 | 25620.41 / 24705.38 | 592784→392 |
+
+The fused JVM stream has a fixed small allocation, not zero
+allocations. Native class/record/async and LINQ parity tests execute
+the actual authored source; no whole-game or specific SIMD instruction
+claim is made. Reproduce with `YOG_KEEP_JVM=1 cargo test --locked -p
+yog-script-build --test jvm_linq_pipeline
+same_authored_primitive_queries_match_jvm_and_reference`, compile
+`mixed_signed_bench.java.txt` as `MixedSignedBench.java` against the
+generated classes and Java API jar, then run with
+`java -Xbatch -Xms256m -Xmx512m ... MixedSignedBench`.
 
 ### Native binary32 arithmetic
 

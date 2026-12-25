@@ -38,4 +38,8 @@ public sealed class PrimitiveQueries {
 
     public readonly bool[] Signs(in f64[] values) =>
         values.Select(x => x < 0.0).ToArray();
+    public readonly i64 MixedCount(in i64[] values, i32 minimum, i32 delta) =>
+        values.Where(x => x > minimum).Select(x => x + delta).Where(x => x >= 0).LongCount();
+    public readonly i64[] MixedProjection(in i32[] values, i64 offset) =>
+        values.Where(x => x > 0).Select(x => x + offset).ToArray();
 }

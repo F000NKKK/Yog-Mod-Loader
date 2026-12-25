@@ -66,4 +66,9 @@ public sealed class ReadyWork {
         }
         return result;
     }
+    public static async Task<i64> Promoted(i32 value, i64 offset, i32 count) {
+        let combined = await Task.FromResult((value + 1) + offset);
+        if (combined >= 0) return combined << count;
+        return combined ^ value;
+    }
 }

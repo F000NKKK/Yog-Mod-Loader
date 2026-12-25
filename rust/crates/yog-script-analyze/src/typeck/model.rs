@@ -139,6 +139,38 @@ impl Type {
         builtin::integer_width(self)
     }
 
+    /// Built-in signed i32/i64 promotion after checking the result type.
+    /// Used by backend scalar rendering and the total-expression LINQ proof;
+    /// does not authorize user conversion operators or narrow assignments.
+    pub fn signed_binary_promotion(
+        op: crate::ast::BinOp,
+        (left, right): (&Self, &Self),
+        result: &Self,
+    ) -> bool {
+        use crate::ast::BinOp;
+        if !matches!(
+            (left, right),
+            (Self::I32, Self::I64) | (Self::I64, Self::I32)
+        ) {
+            return false;
+        }
+        let expected = match op {
+            BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
+                Self::Bool
+            }
+            BinOp::Add
+            | BinOp::Sub
+            | BinOp::Mul
+            | BinOp::Div
+            | BinOp::Rem
+            | BinOp::BitAnd
+            | BinOp::BitOr
+            | BinOp::BitXor => Self::I64,
+            _ => return false,
+        };
+        result == &expected
+    }
+
     pub fn wider(a: &Type, b: &Type) -> Type {
         match (a, b) {
             (Type::Unit(_), _) => a.clone(),

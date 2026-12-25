@@ -34,9 +34,46 @@ public sealed class Bits {
     public readonly i32 NarrowMax() => 2147483647i32;
     public readonly i64 Decimal() => 000_019i64;
     public readonly i32 Decimal32() => 000_019i32;
+    public readonly i64 MixedAdd(i64 a, i32 b) => a + b;
+    public readonly i64 MixedReverseAdd(i32 a, i64 b) => a + b;
+    public readonly i64 MixedSub(i64 a, i32 b) => a - b;
+    public readonly i64 MixedReverseSub(i32 a, i64 b) => a - b;
+    public readonly i64 MixedMul(i64 a, i32 b) => a * b;
+    public readonly i64 MixedDiv(i64 a, i32 b) => a / b;
+    public readonly i64 MixedRem(i64 a, i32 b) => a % b;
+    public readonly i64 MixedReverseDiv(i32 a, i64 b) => a / b;
+    public readonly i64 MixedReverseRem(i32 a, i64 b) => a % b;
+    public readonly i64 MixedAnd(i64 a, i32 b) => a & b;
+    public readonly i64 MixedOr(i32 a, i64 b) => a | b;
+    public readonly i64 MixedXor(i64 a, i32 b) => a ^ b;
+    public readonly bool MixedEqual(i64 a, i32 b) => a == b;
+    public readonly bool MixedUnequal(i32 a, i64 b) => a != b;
+    public readonly bool MixedLess(i64 a, i32 b) => a < b;
+    public readonly bool MixedLessEqual(i32 a, i64 b) => a <= b;
+    public readonly bool MixedGreater(i64 a, i32 b) => a > b;
+    public readonly bool MixedGreaterEqual(i32 a, i64 b) => a >= b;
+    public readonly i64 InnerWrap(i32 a, i64 b) => (a + 1) + b;
+    private i32 Mark32(i32 value) { _effects = _effects * 10 + 1; return value; }
+    private i64 Mark64(i64 value) { _effects = _effects * 10 + 2; return value; }
+    public i64 OrderedMixed(i32 a, i64 b) {
+        _effects = 0;
+        return Mark32(a) - Mark64(b);
+    }
+    public i64 OrderedWide(i64 a, i32 b) {
+        _effects = 0;
+        return Mark64(a) - Mark32(b);
+    }
     public readonly bool Both(bool a, bool b) => a & b;
     public readonly bool Either(bool a, bool b) => a | b;
     public readonly bool Exclusive(bool a, bool b) => a ^ b;
+}
+"#;
+
+const LAYOUT: &str = r#"
+public record TransitionLayout(i32 MaskBits, i64 MaskCount) {
+    public readonly bool ContainsMask(i64 mask) => mask >= 0 && mask < MaskCount;
+    public readonly i64 Index(i64 state, i32 mask) => (state << MaskBits) + mask;
+    public readonly i64 ReadShift(i64 state) => state >> MaskBits;
 }
 "#;
 
@@ -57,6 +94,10 @@ fn signed_bit_operations_match_masked_counts_in_debug_and_release() {
         NativeSource {
             name: "Fingerprint.ys",
             text: FINGERPRINT,
+        },
+        NativeSource {
+            name: "TransitionLayout.ys",
+            text: LAYOUT,
         },
     ])
     .unwrap()
@@ -101,7 +142,11 @@ fn signed_bit_operations_match_masked_counts_in_debug_and_release() {
 #[test]
 fn jvm_bit_operations_match_the_native_contract() {
     let Some(result) = support::run(
-        &[("Bits.ys", SOURCE), ("Fingerprint.ys", FINGERPRINT)],
+        &[
+            ("Bits.ys", SOURCE),
+            ("Fingerprint.ys", FINGERPRINT),
+            ("TransitionLayout.ys", LAYOUT),
+        ],
         include_str!("fixtures/native_classes/bits-driver.java.txt"),
     ) else {
         return;
@@ -116,6 +161,10 @@ fn invalid_signed_literals_and_checked_narrowing_are_refused() {
         "public sealed class C { public i32 F() => 2147483648i32; }",
         "public sealed class C { public i64 F() => 1.5i64; }",
         "public sealed class C { public i32 F(i64 x) { checked { return (i32)x; } } }",
+        "public sealed class C { public i64 F(i64 x, i32 y) { checked { return x + y; } } }",
+        "public sealed class C { public i64 F(i64 x, i64 n) => x << n; }",
+        "public sealed class C { public f64 F(i64 x, f64 y) => x + y; }",
+        "public sealed class C { public i32 F(i64 x, i32 y) => x + y; }",
     ] {
         assert!(lower("Refusal.ys", source).is_err(), "{source}");
     }

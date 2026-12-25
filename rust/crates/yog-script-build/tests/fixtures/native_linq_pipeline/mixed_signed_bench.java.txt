@@ -1,0 +1,43 @@
+import dev.yog.script.host.Array;
+import dev.yog.script.linq.Enumerable;
+import java.lang.management.ManagementFactory;
+
+public final class MixedSignedBench {
+    private static volatile long sink;
+    private static long generic(long[] values, int minimum, int delta) {
+        return Enumerable.LongCount(Enumerable.Where(Enumerable.Select(
+            Enumerable.Where(Array.AsList(values), x->x>minimum), x->x+delta), x->x>=0));
+    }
+    private static long expected(long[] values, int minimum, int delta) {
+        long count=0;
+        for(long x:values)if(x>minimum&&x+delta>=0)count++;
+        return count;
+    }
+    public static void main(String[] args) {
+        var query=new t.PrimitiveQueriesScript.PrimitiveQueries();
+        var bean=(com.sun.management.ThreadMXBean)ManagementFactory.getThreadMXBean();
+        bean.setThreadAllocatedMemoryEnabled(true);
+        for(int n:new int[]{16,1024,16384}) {
+            long[] values=new long[n];
+            long random=0x9e3779b97f4a7c15L;
+            for(int i=0;i<n;i++){
+                random^=random<<13;random^=random>>>7;random^=random<<17;
+                values[i]=random;
+            }
+            int repeats=Math.max(128,524288/n);
+            long check=(expected(values,-17,Integer.MAX_VALUE)+expected(values,19,Integer.MIN_VALUE))*(repeats/2L);
+            for(int round=-5;round<7;round++)for(int turn=0;turn<2;turn++){
+                int path=(turn+round+6)%2;
+                long bytes=bean.getCurrentThreadAllocatedBytes(),start=System.nanoTime(),sum=0;
+                for(int i=0;i<repeats;i++){
+                    int minimum=(i&1)==0?-17:19,delta=(i&1)==0?Integer.MAX_VALUE:Integer.MIN_VALUE;
+                    sum+=path==0?generic(values,minimum,delta):query.MixedCount(values,minimum,delta);
+                }
+                long elapsed=System.nanoTime()-start,allocated=bean.getCurrentThreadAllocatedBytes()-bytes;
+                sink=sum;
+                if(sum!=check)throw new AssertionError(sum);
+                if(round>=0)System.out.printf(java.util.Locale.ROOT,"%d,%d,%.3f,%.3f%n",n,path,elapsed/(double)repeats,allocated/(double)repeats);
+            }
+        }
+    }
+}
