@@ -11,6 +11,7 @@ public final class StringBuilderCompanion {
     private static void $describe(dev.yog.script.reflection.TypeDescription d) {
         d.Attribute(() -> new dev.yog.script.Intrinsic());
         d.Constructor(0, a -> new dev.yog.script.text.StringBuilder());
+        d.Constructor(0, a -> new dev.yog.script.text.StringBuilder((Integer) a[0])).Takes("capacity", dev.yog.script.Type.Of(dev.yog.script.host.Int32.class), false);
         d.Constructor(0, a -> new dev.yog.script.text.StringBuilder((String) a[0])).Takes("value", dev.yog.script.Type.Of(dev.yog.script.host.String.class), false);
         d.Property("Length", 0, dev.yog.script.Type.Of(dev.yog.script.host.Int32.class), o -> ((dev.yog.script.text.StringBuilder) o).Length(), (o, v) -> ((dev.yog.script.text.StringBuilder) o).set_Length((Integer) v));
         d.Method("Append", 0, new String[] {  }, (o, a) -> ((dev.yog.script.text.StringBuilder) o).Append((String) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.text.StringBuilder.class)).Takes("value", dev.yog.script.Type.Of(dev.yog.script.host.String.class), false);

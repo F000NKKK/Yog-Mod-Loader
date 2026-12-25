@@ -2,6 +2,13 @@ using System.Logging;
 using System.Text;
 
 public sealed class LayoutBufferProbe {
+    public static string RenderReserved(in LogLayout layout, in StructuredLogEntry entry, i32 capacity) {
+        let mut output = new StringBuilder(capacity);
+        if (output.Length != 0) { panic!("reserve changed the length"); }
+        layout.WriteTo(in entry, ref output);
+        return output.ToString();
+    }
+
     public static string RenderPair(in LogLayout layout, in StructuredLogEntry entry) {
         let mut output = new StringBuilder("prefix:");
         layout.WriteTo(in entry, ref output);

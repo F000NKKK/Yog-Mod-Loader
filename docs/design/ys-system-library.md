@@ -1387,8 +1387,14 @@ an interpreter of the nodes.
    invalid-pattern rejection. Like native `write_to`, JVM
    `WriteTo(in entry, ref output)` appends to a caller-owned
    `System.Text.StringBuilder` without clearing it or materializing a
-   per-entry result string. `Render` uses that same compiled selector
-   path. Signed integral fields and event IDs append as primitives;
+   per-entry result string. `Render` returns the immutable result of a
+   sole renderer directly, without a temporary builder or ref cell. For
+   compound layouts, a compiled `LogLayoutSize` plan counts known metadata
+   and literal lengths once; its UTF-16 capacity estimate uses i64
+   arithmetic and does not probe structured fields twice. JVM
+   `StringBuilder(i32 capacity)` reserves without changing Length;
+   a nonrepresentable estimate falls back to ordinary growth. Signed
+   integral fields and event IDs append as primitives;
    other values retain the established field text. Independent targets
    can reuse separate buffers concurrently. A batch writer may append
    several entries before materializing its final string.
@@ -1401,6 +1407,19 @@ an interpreter of the nodes.
    180.5→179.4 ns (CPU 3) and 244.9→220.2 ns (CPU 4). Timings are
    workload-specific; single-entry Render timings were mixed/slower,
    and this is not end-to-end target throughput.
+   The same public JVM Render API, before/after the capacity plan, was
+   measured using `layout-render-bench.java.txt` (JDK 21, -Xbatch, CPUs
+   3 and 4, ABBA, 12 warmups and seven samples of 65,536 renders per
+   process, median of four process medians). A sole message of
+   32/256/4096 ASCII characters allocated 216/656/8336 bytes before and
+   zero afterwards; elapsed time was 28.98/78.23/531.59 ns versus
+   1.45/0.88/1.00 ns for the repeated batch, not a single-call latency.
+   A four-renderer compound layout allocated 359.69/1255.69/16615.69
+   versus 231.69/679.69/8359.69 bytes and took 90.97/134.24/1269.18
+   versus 53.45/86.91/508.71 ns. Single event-id throughput was mixed;
+   allocation fell from 136 to 48 bytes. Compound results preserve the
+   streaming output, repeated selectors, Unicode, missing metadata and
+   field semantics. These are isolated layout measurements.
    Numeric text follows the JVM host's formatting conventions; boxed
    unsigned-vs-signed provenance and identical IEEE text formatting,
    general System.Logging native codegen and full NLog configuration

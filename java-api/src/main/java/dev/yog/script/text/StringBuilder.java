@@ -12,6 +12,11 @@ public final class StringBuilder {
         text = new java.lang.StringBuilder();
     }
 
+    /** Reserve capacity in UTF-16 code units without changing Length. */
+    public StringBuilder(int capacity) {
+        text = new java.lang.StringBuilder(capacity);
+    }
+
     public StringBuilder(java.lang.String value) {
         text = new java.lang.StringBuilder(value);
     }

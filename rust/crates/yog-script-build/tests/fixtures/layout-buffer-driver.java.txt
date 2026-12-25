@@ -25,6 +25,36 @@
     if(cell.value!=output||!output.ToString().equals("preserved:"+expected))return "append identity";
     output.Clear();new dev.yog.script.logging.LogLayout("").WriteTo(entry,cell);
     if(output.Length()!=0)return "empty layout";
+    // A sole renderer and an empty layout must return exactly the
+    // same text as the streaming path, including absent/null metadata.
+    var complete=new dev.yog.script.logging.StructuredLogEntry(
+        new dev.yog.script.logging.QueuedEntry(dev.yog.script.logging.LogLevel.Critical,"日志",
+            new dev.yog.script.logging.EventId(Integer.MAX_VALUE,"named"),"😀 body",new dev.yog.script.Error("fault")),
+        new dev.yog.script.logging.FormattedLogValues(template,values));
+    var absent=new dev.yog.script.logging.StructuredLogEntry(
+        new dev.yog.script.logging.QueuedEntry(dev.yog.script.logging.LogLevel.Information,"",
+            new dev.yog.script.logging.EventId(0,null),"",null),null);
+    var patterns=new java.util.ArrayList<String>(java.util.List.of("","literal","$$","😀",
+        "${level}","${logger}","${message}","${event-id}","${event-name}","${exception}","${message-template}"));
+    for(String name:new String[]{"Min32","Max32","Min64","Max64","Float","NaN","Infinity","Flag","Decimal","Null","Unicode","Dup","missing"})
+        patterns.add("${event-properties:item="+name+"}");
+    for(var snapshot:new dev.yog.script.logging.StructuredLogEntry[]{entry,complete,absent})
+        for(var singlePattern:patterns){
+            var single=new dev.yog.script.logging.LogLayout(singlePattern);
+            output.Clear();single.WriteTo(snapshot,cell);
+            if(!single.Render(snapshot).equals(output.ToString()))return "single renderer: "+singlePattern;
+        }
+    for(int length:new int[]{0,32,256,4096}) {
+        var large=new dev.yog.script.logging.StructuredLogEntry(
+            new dev.yog.script.logging.QueuedEntry(dev.yog.script.logging.LogLevel.Trace,"日志",
+                new dev.yog.script.logging.EventId(Integer.MIN_VALUE,"event"),"😀".repeat(length),new dev.yog.script.Error("ошибка")),
+            new dev.yog.script.logging.FormattedLogValues("{Value}",new Object[]{"🌱"}));
+        var repeat=new dev.yog.script.logging.LogLayout("${message}|${message}|${logger}|${logger}|${event-name}|${exception}|${message-template}|${event-id}|${level}|${event-properties:item=Value}");
+        output.Clear();repeat.WriteTo(large,cell);
+        String exact=output.ToString();
+        if(!repeat.Render(large).equals(exact))return "capacity plan "+length;
+        if(!t.LayoutBufferProbeScript.LayoutBufferProbe.RenderReserved(repeat,large,length).equals(exact))return "reserved constructor "+length;
+    }
     var tasks=new java.util.ArrayList<java.util.concurrent.CompletableFuture<Boolean>>();
     final String wanted=expected;
     for(int k=0;k<8;k++)tasks.add(java.util.concurrent.CompletableFuture.supplyAsync(()->{

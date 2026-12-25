@@ -7,6 +7,7 @@ using System.Text;
 /// fail before a provider starts. Two dollars emit one literal dollar.
 public readonly sealed class LogLayout {
     private readonly LogLayoutPart[] _parts;
+    private readonly LogLayoutSize _size;
     private const string FieldPrefix = "event-properties:item=";
 
     public LogLayout(string pattern) {
@@ -35,6 +36,7 @@ public readonly sealed class LogLayout {
         }
         if (literal.Length > 0) { parts.Add(new LogLayoutPart(LogLayoutKind.Literal, literal.ToString())); }
         _parts = parts.ToArray();
+        _size = new LogLayoutSize(in _parts);
     }
 
     private LogLayoutPart? Part(string name) {
@@ -52,9 +54,29 @@ public readonly sealed class LogLayout {
     }
 
     public string Render(StructuredLogEntry entry) {
-        let mut output = new StringBuilder();
+        // A single renderer already represents the entire immutable result.
+        // Do not copy it through a temporary builder or a reference cell.
+        if (_parts.Length == 0) { return ""; }
+        if (_parts.Length == 1) { return RenderSingle(_parts[0], in entry); }
+        let mut output = new StringBuilder(_size.Capacity(in entry));
         WriteTo(in entry, ref output);
         return output.ToString();
+    }
+
+    private string RenderSingle(LogLayoutPart part, in StructuredLogEntry entry) {
+        let metadata = entry.Entry;
+        switch (part.Kind) {
+            case LogLayoutKind.Literal: return part.Text;
+            case LogLayoutKind.Level: return metadata.Level.ToString();
+            case LogLayoutKind.Category: return metadata.Category ?? "";
+            case LogLayoutKind.Message: return metadata.Message ?? "";
+            case LogLayoutKind.EventId: return metadata.EventId.Id.ToString();
+            case LogLayoutKind.EventName: return metadata.EventId.Name ?? "";
+            case LogLayoutKind.Exception: return metadata.Error?.Message ?? "";
+            case LogLayoutKind.Template: return entry.Template ?? "";
+            case LogLayoutKind.Field: return entry.Field(part.Text)?.Text ?? "";
+        }
+        return "";
     }
 
     /// Append without clearing the caller's buffer or allocating a result

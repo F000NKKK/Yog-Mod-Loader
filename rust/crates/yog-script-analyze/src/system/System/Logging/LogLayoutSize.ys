@@ -1,0 +1,57 @@
+namespace System.Logging;
+
+/// The capacity plan is compiled with the layout, not on the target thread.
+/// Fields are deliberately not looked up just to estimate capacity.
+internal readonly sealed class LogLayoutSize {
+    private readonly i64 _fixed;
+    private readonly i64 _category;
+    private readonly i64 _message;
+    private readonly i64 _eventName;
+    private readonly i64 _exception;
+    private readonly i64 _template;
+
+    public LogLayoutSize(in LogLayoutPart[] parts) {
+        let mut fixedLength = 0i64;
+        let mut category = 0i64;
+        let mut message = 0i64;
+        let mut eventName = 0i64;
+        let mut exception = 0i64;
+        let mut template = 0i64;
+        foreach (let part in parts) {
+            switch (part.Kind) {
+                case LogLayoutKind.Literal: fixedLength += part.Text.Length; break;
+                // Reserve the largest ordinary signed event id / level name.
+                case LogLayoutKind.Level: fixedLength += 11; break;
+                case LogLayoutKind.EventId: fixedLength += 11; break;
+                case LogLayoutKind.Category: category += 1; break;
+                case LogLayoutKind.Message: message += 1; break;
+                case LogLayoutKind.EventName: eventName += 1; break;
+                case LogLayoutKind.Exception: exception += 1; break;
+                case LogLayoutKind.Template: template += 1; break;
+                case LogLayoutKind.Field: break;
+            }
+        }
+        _fixed = fixedLength;
+        _category = category;
+        _message = message;
+        _eventName = eventName;
+        _exception = exception;
+        _template = template;
+    }
+
+    /// The sum fits i64: count and string lengths both fit i32.
+    /// If it cannot be represented by a builder, let ordinary growth
+    /// retain its normal failure behavior rather than overallocate.
+    public i32 Capacity(in StructuredLogEntry entry) {
+        let metadata = entry.Entry;
+        let mut size = _fixed;
+        if (_category != 0) { size += _category * LengthOrZero(metadata.Category); }
+        if (_message != 0) { size += _message * LengthOrZero(metadata.Message); }
+        if (_eventName != 0) { size += _eventName * LengthOrZero(metadata.EventId.Name); }
+        if (_exception != 0) { size += _exception * LengthOrZero(metadata.Error?.Message); }
+        if (_template != 0) { size += _template * LengthOrZero(entry.Template); }
+        return size > i32.MaxValue ? 16 : (size < 16 ? 16 : (i32)size);
+    }
+
+    private i32 LengthOrZero(string? value) => value == null ? 0 : value.Length;
+}

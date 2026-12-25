@@ -1,0 +1,36 @@
+import dev.yog.script.logging.*;
+public final class LayoutRenderBench {
+    static volatile Object keep;
+    static final int N=65536;
+    static final com.sun.management.ThreadMXBean ALLOC=(com.sun.management.ThreadMXBean)java.lang.management.ManagementFactory.getThreadMXBean();
+    static void run(String pattern,int size) {
+        var layout=new LogLayout(pattern);
+        var inputs=new StructuredLogEntry[256];
+        for(int i=0;i<inputs.length;i++){
+            String msg="x".repeat(Math.max(0,size-4))+String.format("%04d",i);
+            inputs[i]=new StructuredLogEntry(new QueuedEntry(LogLevel.Warning,"bench",new EventId(i,null),msg,null),new FormattedLogValues("{value}",new Object[]{i}));
+        }
+        var outputs=new String[256];
+        for(int warm=0;warm<12;warm++) {
+            for(int i=0;i<N;i++) outputs[i&255]=layout.Render(inputs[i&255]);
+            keep=outputs;
+        }
+        double[] ns=new double[7],bytes=new double[7];
+        for(int j=0;j<7;j++){
+            long before=ALLOC.getThreadAllocatedBytes(Thread.currentThread().threadId());
+            long start=System.nanoTime();
+            for(int i=0;i<N;i++) outputs[i&255]=layout.Render(inputs[i&255]);
+            keep=outputs;
+            ns[j]=(System.nanoTime()-start)/(double)N;
+            bytes[j]=(ALLOC.getThreadAllocatedBytes(Thread.currentThread().threadId())-before)/(double)N;
+        }
+        java.util.Arrays.sort(ns);java.util.Arrays.sort(bytes);
+        System.out.printf("%s %d: %.2f ns %.2f B checksum %d%n",pattern,size,ns[3],bytes[3],outputs[3].hashCode());
+    }
+    public static void main(String[] args) {
+        if(args.length==2) {run(args[0],Integer.parseInt(args[1]));return;}
+        for(int size:new int[]{32,256,4096}) run("${message}",size);
+        run("literal",32);run("${event-id}",32);run("${event-properties:item=value}",32);
+        for(int size:new int[]{32,256,4096})run("${level}:${logger}:${message}:${event-id}",size);
+    }
+}

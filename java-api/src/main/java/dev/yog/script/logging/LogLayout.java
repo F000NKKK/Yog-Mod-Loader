@@ -6,14 +6,17 @@ public final class LogLayout {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void $describe(dev.yog.script.reflection.TypeDescription d) {
         d.Field("_parts", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.logging.LogLayoutPart.class).MakeArrayType(1), o -> ((dev.yog.script.logging.LogLayout) o)._parts, null);
+        d.Field("_size", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.logging.LogLayoutSize.class), o -> ((dev.yog.script.logging.LogLayout) o)._size, null);
         d.Field("FieldPrefix", dev.yog.script.reflection.MemberInfo.STATIC | dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.LITERAL, dev.yog.script.Type.Of(dev.yog.script.host.String.class), o -> dev.yog.script.logging.LogLayout.FieldPrefix, null);
         d.Constructor(0, a -> new dev.yog.script.logging.LogLayout((String) a[0])).Takes("pattern", dev.yog.script.Type.Of(dev.yog.script.host.String.class), false);
         d.Method("Part", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LogLayout) o).Part((String) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.logging.LogLayoutPart.class)).Takes("name", dev.yog.script.Type.Of(dev.yog.script.host.String.class), false);
         d.Method("Render", 0, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LogLayout) o).Render((dev.yog.script.logging.StructuredLogEntry) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.host.String.class)).Takes("entry", dev.yog.script.Type.Of(dev.yog.script.logging.StructuredLogEntry.class), false);
+        d.Method("RenderSingle", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LogLayout) o).RenderSingle((dev.yog.script.logging.LogLayoutPart) a[0], (dev.yog.script.logging.StructuredLogEntry) a[1])).Returns(dev.yog.script.Type.Of(dev.yog.script.host.String.class)).Takes("part", dev.yog.script.Type.Of(dev.yog.script.logging.LogLayoutPart.class), false).Takes("entry", dev.yog.script.Type.Of(dev.yog.script.logging.StructuredLogEntry.class), false);
         d.Method("WriteTo", 0, new String[] {  }, (o, a) -> { dev.yog.script.Ref<?>[] $cells = new dev.yog.script.Ref<?>[2]; ((dev.yog.script.logging.LogLayout) o).WriteTo((dev.yog.script.logging.StructuredLogEntry) a[0], dev.yog.script.Ref.of(a, 1, $cells)); dev.yog.script.Ref.back(a, $cells); return null; }).Returns(dev.yog.script.Type.Of(Void.class)).Takes("entry", dev.yog.script.Type.Of(dev.yog.script.logging.StructuredLogEntry.class), false).Takes("output", dev.yog.script.Type.Of(dev.yog.script.text.StringBuilder.class).MakeByRefType(), false, 0);
     }
     public static final String FieldPrefix = "event-properties:item=";
     public dev.yog.script.logging.LogLayoutPart[] _parts;
+    public dev.yog.script.logging.LogLayoutSize _size;
     public LogLayout(String pattern) {
         super();
         var parts = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.logging.LogLayoutPart>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.LogLayoutPart.class) });
@@ -34,11 +37,11 @@ public final class LogLayout {
                     final var rest = dev.yog.script.host.String.Substring(pattern, (index + 2));
                     final int end = dev.yog.script.host.String.IndexOf(rest, '}');
                     if ((end < 0)) {
-                        dev.yog.script.Ys.panic(String.valueOf("unterminated log layout renderer"), "LogLayout.ys:28");
+                        dev.yog.script.Ys.panic(String.valueOf("unterminated log layout renderer"), "LogLayout.ys:29");
                     }
                     final var part = Part(dev.yog.script.host.String.Substring(rest, 0, end));
                     if (java.util.Objects.equals(part, null)) {
-                        dev.yog.script.Ys.panic(String.valueOf("unknown log layout renderer"), "LogLayout.ys:30");
+                        dev.yog.script.Ys.panic(String.valueOf("unknown log layout renderer"), "LogLayout.ys:31");
                     }
                     else {
                         parts.Add(part);
@@ -54,6 +57,7 @@ public final class LogLayout {
             parts.Add(new dev.yog.script.logging.LogLayoutPart(dev.yog.script.logging.LogLayoutKind.Literal, literal.ToString()));
         }
         _parts = dev.yog.script.host.Array.Of(parts.ToArray(), dev.yog.script.logging.LogLayoutPart[].class);
+        _size = new dev.yog.script.logging.LogLayoutSize(_parts);
     }
     private dev.yog.script.logging.LogLayoutPart Part(String name) {
         if (java.util.Objects.equals(name, "level")) {
@@ -83,51 +87,93 @@ public final class LogLayout {
         return null;
     }
     public String Render(dev.yog.script.logging.StructuredLogEntry entry) {
-        var output = new dev.yog.script.text.StringBuilder();
+        if ((((int) ((_parts).length)) == ((int) (0)))) {
+            return "";
+        }
+        if ((((int) ((_parts).length)) == ((int) (1)))) {
+            return RenderSingle(_parts[0], entry);
+        }
+        var output = new dev.yog.script.text.StringBuilder(_size.Capacity(entry));
         dev.yog.script.Ref<dev.yog.script.text.StringBuilder> $t1;
         WriteTo(entry, $t1 = new dev.yog.script.Ref<>(output));
         output = $t1.value;
         return output.ToString();
     }
+    private String RenderSingle(dev.yog.script.logging.LogLayoutPart part, dev.yog.script.logging.StructuredLogEntry entry) {
+        final var metadata = entry.Entry;
+        $t3: {
+            var $t2 = part.Kind;
+            if ($t2 == dev.yog.script.logging.LogLayoutKind.Literal) {
+                return part.Text;
+            }
+            if ($t2 == dev.yog.script.logging.LogLayoutKind.Level) {
+                return metadata.Level().ToString();
+            }
+            if ($t2 == dev.yog.script.logging.LogLayoutKind.Category) {
+                return java.util.Objects.requireNonNullElse(metadata.Category(), "");
+            }
+            if ($t2 == dev.yog.script.logging.LogLayoutKind.Message) {
+                return java.util.Objects.requireNonNullElse(metadata.Message(), "");
+            }
+            if ($t2 == dev.yog.script.logging.LogLayoutKind.EventId) {
+                return dev.yog.script.host.Int32.ToString(metadata.EventId().Id);
+            }
+            if ($t2 == dev.yog.script.logging.LogLayoutKind.EventName) {
+                return (((Object) (metadata.EventId().Name) instanceof String $t4) ? $t4 : "");
+            }
+            if ($t2 == dev.yog.script.logging.LogLayoutKind.Exception) {
+                var $t6 = metadata.Error();
+                return (((Object) (($t6 == null ? null : $t6.Message)) instanceof String $t5) ? $t5 : "");
+            }
+            if ($t2 == dev.yog.script.logging.LogLayoutKind.Template) {
+                return (((Object) (entry.Template) instanceof String $t7) ? $t7 : "");
+            }
+            if ($t2 == dev.yog.script.logging.LogLayoutKind.Field) {
+                var $t9 = entry.Field(part.Text);
+                return (((Object) (($t9 == null ? null : $t9.Text())) instanceof String $t8) ? $t8 : "");
+            }
+        }
+        return "";
+    }
     public void WriteTo(dev.yog.script.logging.StructuredLogEntry entry, dev.yog.script.Ref<dev.yog.script.text.StringBuilder> output) {
         final var metadata = entry.Entry;
         for (var part : _parts) {
-            $t3: {
-                var $t2 = part.Kind;
-                if ($t2 == dev.yog.script.logging.LogLayoutKind.Literal) {
+            $t11: {
+                var $t10 = part.Kind;
+                if ($t10 == dev.yog.script.logging.LogLayoutKind.Literal) {
                     output.value.Append(part.Text);
-                    break $t3;
+                    break $t11;
                 }
-                if ($t2 == dev.yog.script.logging.LogLayoutKind.Level) {
+                if ($t10 == dev.yog.script.logging.LogLayoutKind.Level) {
                     output.value.Append(metadata.Level().ToString());
-                    break $t3;
+                    break $t11;
                 }
-                if ($t2 == dev.yog.script.logging.LogLayoutKind.Category) {
+                if ($t10 == dev.yog.script.logging.LogLayoutKind.Category) {
                     output.value.Append(metadata.Category());
-                    break $t3;
+                    break $t11;
                 }
-                if ($t2 == dev.yog.script.logging.LogLayoutKind.Message) {
+                if ($t10 == dev.yog.script.logging.LogLayoutKind.Message) {
                     output.value.Append(metadata.Message());
-                    break $t3;
+                    break $t11;
                 }
-                if ($t2 == dev.yog.script.logging.LogLayoutKind.EventId) {
+                if ($t10 == dev.yog.script.logging.LogLayoutKind.EventId) {
                     output.value.Append(metadata.EventId().Id);
-                    break $t3;
+                    break $t11;
                 }
-                if ($t2 == dev.yog.script.logging.LogLayoutKind.EventName) {
+                if ($t10 == dev.yog.script.logging.LogLayoutKind.EventName) {
                     output.value.Append(metadata.EventId().Name);
-                    break $t3;
+                    break $t11;
                 }
-                if ($t2 == dev.yog.script.logging.LogLayoutKind.Exception) {
-                    var $t4 = metadata.Error();
-                    output.value.Append(($t4 == null ? null : $t4.Message));
-                    break $t3;
+                if ($t10 == dev.yog.script.logging.LogLayoutKind.Exception) {
+                    var $t12 = metadata.Error();
+                    output.value.Append(($t12 == null ? null : $t12.Message));
+                    break $t11;
                 }
-                if ($t2 == dev.yog.script.logging.LogLayoutKind.Template) {
+                if ($t10 == dev.yog.script.logging.LogLayoutKind.Template) {
                     output.value.Append(entry.Template);
-                    break $t3;
+                    break $t11;
                 }
-                if ($t2 == dev.yog.script.logging.LogLayoutKind.Field) {
+                if ($t10 == dev.yog.script.logging.LogLayoutKind.Field) {
                     final var field = entry.Field(part.Text);
                     if (!java.util.Objects.equals(field, null)) {
                         final var value = field.Value;
@@ -143,7 +189,7 @@ public final class LogLayout {
                             }
                         }
                     }
-                    break $t3;
+                    break $t11;
                 }
             }
         }

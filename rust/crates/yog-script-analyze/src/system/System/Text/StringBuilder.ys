@@ -5,6 +5,7 @@ namespace System.Text;
 [Intrinsic]
 public sealed class StringBuilder {
     public StringBuilder() {}
+    public StringBuilder(i32 capacity) {}
     public StringBuilder(string value) {}
 
     /// How many characters it holds; set shorter, it's cut.
