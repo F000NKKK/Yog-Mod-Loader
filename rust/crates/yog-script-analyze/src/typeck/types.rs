@@ -14,6 +14,7 @@ use crate::ast::Expr;
 pub struct Types {
     pub(crate) collections: crate::CollectionKinds,
     pub(super) library_tasks: bool,
+    pub(super) library_completion_sources: bool,
     pub(super) library_time_span: bool,
     pub(super) library_cancellation_token: bool,
     pub(super) library_cancellation_source: bool,
@@ -136,6 +137,11 @@ impl Types {
     /// True only when both arities of the bundled Task contract are unshadowed.
     pub fn library_tasks(&self) -> bool {
         self.library_tasks
+    }
+
+    /// True only when both arities of the bundled completion source are unshadowed.
+    pub fn library_completion_sources(&self) -> bool {
+        self.library_completion_sources
     }
 
     /// True only for the unshadowed bundled System.TimeSpan.

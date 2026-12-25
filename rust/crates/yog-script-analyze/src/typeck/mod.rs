@@ -287,6 +287,19 @@ fn check_with_editor<'d>(
                 .map(String::as_str)
                 .eq(yog_script_ids::system::THREADING_TASKS)
         });
+    let library_completion_sources = library_tasks
+        && [0, 1].into_iter().all(|arity| {
+            own.get(yog_script_ids::system::TASK_COMPLETION_SOURCE, arity)
+                .is_some_and(|ty| ty.library)
+        })
+        && own
+            .namespaces
+            .get(yog_script_ids::system::TASK_COMPLETION_SOURCE)
+            .is_some_and(|ns| {
+                ns.iter()
+                    .map(String::as_str)
+                    .eq(yog_script_ids::system::THREADING_TASKS)
+            });
     let library_time_span = own
         .get(yog_script_ids::system::TIME_SPAN, 0)
         .is_some_and(|ty| ty.library)
@@ -376,6 +389,7 @@ fn check_with_editor<'d>(
             let mut types = Types::with_semantics(written_types.is_some());
             types.collections = collections;
             types.library_tasks = library_tasks;
+            types.library_completion_sources = library_completion_sources;
             types.library_time_span = library_time_span;
             types.library_cancellation_token = library_cancellation_token;
             types.library_cancellation_source = library_cancellation_source;

@@ -143,3 +143,15 @@ generated source bytes. Successful regeneration removes obsolete copies and
 does not rewrite unchanged files; generation failure does not fabricate a new
 source view. Source-level debugger mapping and selectable generated-code
 stepping are separate from these inspection artifacts.
+
+### Authored completion sources
+
+Runtime-linked scalar async methods support owned local `TaskCompletionSource`
+and `TaskCompletionSource<T>` constructors with the bundled Task property,
+successful completion and cancellation (including Try variants). The shared
+completion authority is the existing runtime object, not a second scheduler or
+an independent promise implementation. Unlike host producer leases, dropping
+a source does not fault a published pending task. Generated code preserves
+repeatable observations and checks duplicate terminal transitions. Arbitrary
+escaping completion-source aliases and authored Error payloads remain unsupported
+by the native compiler and are rejected rather than approximated.

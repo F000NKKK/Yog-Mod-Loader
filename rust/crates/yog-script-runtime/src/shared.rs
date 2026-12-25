@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{TaskOutcome, TaskStatus};
-use yog_sync::Mutex;
+use yog_sync::{Arc, Mutex};
 
 enum State<T> {
     Pending(Vec<Option<Waker>>),
@@ -49,12 +49,22 @@ impl<T> Shared<T> {
 
     /// The first terminal outcome wins. Never invoke a waker under the lock.
     pub(crate) fn complete(&self, outcome: TaskOutcome<T>) -> bool {
+        self.complete_with(|| outcome)
+    }
+
+    /// A duplicate result never allocates a shared payload. Only the winning
+    /// value is moved into an Arc, under the same terminal admission gate.
+    pub(crate) fn complete_value(&self, value: T) -> bool {
+        self.complete_with(|| Ok(Arc::new(value)))
+    }
+
+    fn complete_with(&self, outcome: impl FnOnce() -> TaskOutcome<T>) -> bool {
         let waiters = {
             let mut state = self.state.lock();
             if matches!(&*state, State::Complete(_)) {
                 return false;
             }
-            match mem::replace(&mut *state, State::Complete(outcome)) {
+            match mem::replace(&mut *state, State::Complete(outcome())) {
                 State::Pending(waiters) => waiters,
                 State::Complete(_) => unreachable!("checked pending"),
             }
@@ -113,3 +123,6 @@ fn register(waiters: &mut Vec<Option<Waker>>, registration: &mut Option<usize>, 
         waiters.push(Some(waker.clone()));
     }
 }
+
+#[cfg(test)]
+mod tests;

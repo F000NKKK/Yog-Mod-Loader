@@ -10,6 +10,15 @@ one result, error or cancellation; dropping an unfinished source faults its
 observers. Awaiting is nonblocking, and dropping one observer removes its waker
 without cancelling the producer or other observers.
 
+The checked authored `TaskCompletionSource` and scalar `TaskCompletionSource<T>`
+local constructors use `ScriptCompletionSource<T>` over the same shared state.
+They expose Task, SetResult/TrySetResult and SetCanceled/TrySetCanceled,
+including repeatable awaits and status. Unlike a host producer lease,
+dropping an authored source leaves an incomplete published task pending.
+Only the winning completion allocates its shared result; a rejected scalar
+TrySetResult allocates nothing. Arbitrary escaping source aliases and
+SetException with authored Error values remain outside this native subset.
+
 `Scheduler` runs stackless futures on a configured M:N worker pool, backed by
 Tokio's work-stealing executor. A constant `SchedulerPlan` selects worker count
 and a compute-only, timer, I/O or full event-driver configuration; drivers

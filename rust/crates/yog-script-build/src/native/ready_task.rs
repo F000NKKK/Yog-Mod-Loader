@@ -18,6 +18,7 @@ use yog_script_ids::{members::FROM_RESULT, system::TASK};
 
 mod cancellation;
 mod channel;
+mod completion;
 mod delay;
 
 use super::{Result, emit};
@@ -78,6 +79,7 @@ pub(super) fn render(
         materialized_tasks: BTreeSet::new(),
         cancellation_tokens: BTreeSet::new(),
         cancellation_sources: BTreeSet::new(),
+        completion_sources: BTreeSet::new(),
         delay_inputs: BTreeMap::new(),
         channel_bindings: BTreeMap::new(),
         suspends: Cell::new(false),
@@ -227,6 +229,7 @@ struct ReadyBody<'a> {
     materialized_tasks: BTreeSet<String>,
     cancellation_tokens: BTreeSet<String>,
     cancellation_sources: BTreeSet<String>,
+    completion_sources: BTreeSet<String>,
     delay_inputs: BTreeMap<String, delay::DelayInput>,
     channel_bindings: BTreeMap<String, channel::Binding>,
     suspends: Cell<bool>,
@@ -272,6 +275,7 @@ impl ReadyBody<'_> {
         }
         if self.channel_statement(statement, code)?
             || self.cancellation_statement(statement, code)?
+            || self.completion_statement(statement, code)?
         {
             return Ok(());
         }
@@ -388,12 +392,19 @@ impl ReadyBody<'_> {
             || self.materialized_tasks.contains(&name.text)
             || self.cancellation_tokens.contains(&name.text)
             || self.cancellation_sources.contains(&name.text)
+            || self.completion_sources.contains(&name.text)
             || self.delay_inputs.contains_key(&name.text)
             || self.channel_bindings.contains_key(&name.text)
         {
             return Err("native ready task locals must not shadow one another".into());
         }
-        let rendered = if let Some(rendered) = self.cancellation_source_local(value)? {
+        let rendered = if let Some(rendered) = self.completion_source_local(value)? {
+            self.completion_sources.insert(name.text.clone());
+            rendered
+        } else if let Some(rendered) = self.completion_task(value)? {
+            self.materialized_tasks.insert(name.text.clone());
+            rendered
+        } else if let Some(rendered) = self.cancellation_source_local(value)? {
             self.cancellation_sources.insert(name.text.clone());
             rendered
         } else if let Some(rendered) = self.cancellation_token_local(value)? {
@@ -445,6 +456,9 @@ impl ReadyBody<'_> {
         }
         if let Some(property) = self.cancellation_scalar(value)? {
             return Ok(property);
+        }
+        if let Some(operation) = self.completion_scalar(value)? {
+            return Ok(operation);
         }
         if let Some(operation) = self.channel_scalar(value)? {
             return Ok(operation);
@@ -529,6 +543,12 @@ impl ReadyBody<'_> {
     /// A materialized operation uses the runtime Task result, not the
     /// always-ready inline value representation used by Task.FromResult.
     fn materialized_task(&self, value: &Expr) -> Result<Option<(String, bool)>> {
+        if let Some(task) = self.completion_task(value)? {
+            let Type::Own(_, args) = self.checked(value)? else {
+                unreachable!("checked completion Task")
+            };
+            return Ok(Some((task, !args.is_empty())));
+        }
         let ExprKind::Ident(name) = &value.kind else {
             return Ok(None);
         };

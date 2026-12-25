@@ -1,0 +1,30 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        for(int value:new int[]{Integer.MIN_VALUE,0,27,Integer.MAX_VALUE})
+            if(!t.CompletionSourceWorkScript.CompletionSourceWork.Manual(value).Result())return "manual";
+        if(!t.CompletionSourceWorkScript.CompletionSourceWork.Void().Result())return "void";
+        if(!t.CompletionSourceWorkScript.CompletionSourceWork.Cancel().Result())return "cancel";
+        if(!t.CompletionSourceWorkScript.CompletionSourceWork.CancelAwait().IsCanceled())return "cancel await";
+        var duplicate=t.CompletionSourceWorkScript.CompletionSourceWork.Duplicate(5L);
+        if(!duplicate.IsFaulted() || !duplicate.failureOf().getMessage().contains("the task is settled already"))return "duplicate";
+        for(int bits:new int[]{0,-1,0x80000000,0x7f800000,0x7f800001,0xffc12345})
+            if(Float.floatToRawIntBits(t.CompletionSourceWorkScript.CompletionSourceWork.Float(Float.intBitsToFloat(bits)).Result())!=bits)return "f32 bits";
+        for(long bits:new long[]{0,-1,0x8000000000000000L,0x7ff0000000000000L,0x7ff0000000000001L,0xfff8123456789abcL})
+            if(Double.doubleToRawLongBits(t.CompletionSourceWorkScript.CompletionSourceWork.Double(Double.longBitsToDouble(bits)).Result())!=bits)return "f64 bits";
+        for(boolean value:new boolean[]{true,false})
+            if(t.CompletionSourceWorkScript.CompletionSourceWork.Boolean(value).Result()!=value)return "bool";
+        var gates=new java.util.ArrayList<dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>>();
+        var tasks=new java.util.ArrayList<dev.yog.script.threading.tasks.Task1<Integer>>();
+        for(int i=0;i<256;i++){
+            var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+            var task=t.CompletionSourceWorkScript.CompletionSourceWork.AcrossGate(gate.Task());
+            if(task.IsCompleted())return "gate eager";
+            gates.add(gate);tasks.add(task);
+        }
+        for(int i=255;i>=0;i--){
+            gates.get(i).SetResult(i);
+            if(tasks.get(i).Result()!=i || tasks.get(i).Result()!=i)return "gate value";
+        }
+        return "PASS";
+    }catch(Throwable failure){return failure.toString();}
+}).get()

@@ -9,6 +9,13 @@
 задачу успешно, с ошибкой или отменой. В ожидании поток не блокируется.
 Отмена наблюдателя не отменяет саму задачу.
 
+Конструкторы локальных `TaskCompletionSource` и скалярных
+`TaskCompletionSource<T>` используют общую реализацию `ScriptCompletionSource<T>`.
+Поддержаны Task, SetResult/TrySetResult, SetCanceled/TrySetCanceled, повторный
+await и состояние. Удаление исходного объекта не завершает опубликованную
+ожидающую задачу. Повторный отвергнутый TrySetResult не выделяет память для
+значения; произвольные алиасы и SetException с Error пока не поддержаны.
+
 `Scheduler` запускает скомпилированные futures на многопоточном Tokio.
 `CancellationSource` и `CancellationToken` передают общий сигнал отмены;
 `spawn_with_cancellation` проверяет его вместе с готовностью кадра.

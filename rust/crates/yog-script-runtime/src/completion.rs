@@ -35,7 +35,9 @@ impl<T> TaskCompletionSource<T> {
 
     /// Returns false if another terminal outcome already won.
     pub fn try_set_result(&self, value: T) -> bool {
-        self.complete(Ok(Arc::new(value)))
+        self.shared
+            .as_ref()
+            .is_some_and(|shared| shared.complete_value(value))
     }
 
     /// Returns false if another terminal outcome already won.
@@ -75,4 +77,63 @@ impl<T> Drop for TaskCompletionSource<T> {
             shared.complete(Err(TaskError::Abandoned));
         }
     }
+}
+
+/// Authored TaskCompletionSource ownership. Unlike a host producer lease, an
+/// unreachable script source does not fault a task that was already published.
+/// It preserves the same completion object and observer behavior.
+pub struct ScriptCompletionSource<T> {
+    source: TaskCompletionSource<T>,
+}
+
+impl<T> Default for ScriptCompletionSource<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> ScriptCompletionSource<T> {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            source: TaskCompletionSource::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn task(&self) -> Task<T> {
+        self.source.task()
+    }
+
+    pub fn try_set_result(&self, value: T) -> bool {
+        self.source.try_set_result(value)
+    }
+
+    /// # Errors
+    /// The task has already been settled.
+    pub fn set_result(&self, value: T) -> Result<(), TaskError> {
+        self.try_set_result(value)
+            .then_some(())
+            .ok_or_else(settled_already)
+    }
+
+    pub fn try_cancel(&self) -> bool {
+        self.source.try_cancel()
+    }
+
+    /// # Errors
+    /// The task has already been settled.
+    pub fn cancel(&self) -> Result<(), TaskError> {
+        self.try_cancel().then_some(()).ok_or_else(settled_already)
+    }
+}
+
+impl<T> Drop for ScriptCompletionSource<T> {
+    fn drop(&mut self) {
+        self.source.leave_pending();
+    }
+}
+
+fn settled_already() -> TaskError {
+    TaskError::fault("the task is settled already")
 }

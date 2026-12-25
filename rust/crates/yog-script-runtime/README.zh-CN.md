@@ -7,6 +7,12 @@
 `TaskCompletionSource<T>` 设置成功、失败或取消结果。等待不会阻塞工作线程，
 取消单个观察者不会取消生产者。
 
+原生代码生成支持局部 `TaskCompletionSource` 和标量
+`TaskCompletionSource<T>`，通过同一共享完成状态的 `ScriptCompletionSource<T>`
+实现 Task、SetResult/TrySetResult、SetCanceled/TrySetCanceled、重复等待和状态属性。
+丢弃源不会使已发布的未完成任务失败；被拒绝的标量 TrySetResult 不分配结果内存。
+暂不支持任意逃逸别名和 Error 类型的 SetException。
+
 `Scheduler` 在 Tokio 的多线程工作窃取池中调度 futures。
 `CancellationSource` 与 `CancellationToken` 提供共享的协作式取消信号；
 `spawn_with_cancellation` 同时等待取消和任务结果。取消只在暂停点生效。

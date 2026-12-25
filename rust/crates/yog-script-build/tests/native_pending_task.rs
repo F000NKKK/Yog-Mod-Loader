@@ -701,3 +701,51 @@ fn inspection_fragment_preserves_exact_pending_frame_after_prelude() {
     assert!(!fragment.contains("pub const fn yog_scheduler_plan"));
     assert!(generated.code.contains(fragment));
 }
+
+const COMPLETION_WORK: &str = include_str!("fixtures/native_async/CompletionSourceWork.ys");
+
+#[test]
+fn authored_completion_sources_preserve_eager_shared_terminal_state() {
+    let source = NativeSource {
+        name: "CompletionSourceWork.ys",
+        text: COMPLETION_WORK,
+    };
+    assert!(lower_project(&[source]).is_err());
+    let code = lower_project_with_runtime(&[source])
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(code.contains("ScriptCompletionSource::<i32>::new()"));
+    assert!(code.contains("ScriptCompletionSource::<()>::new()"));
+    assert!(code.contains("DriverPlan::Compute"));
+    for body in [
+        "let source = new TaskCompletionSource<i32>(); let alias = source; return 0;",
+        "let source = new TaskCompletionSource<i32>(); source.SetException(new Error(\"bad\")); return 0;",
+    ] {
+        let unsupported = format!(
+            "using System.Threading.Tasks; public sealed class Unsupported {{ public static async Task<i32> Run() {{ {body} }} }}"
+        );
+        assert!(
+            lower_project_with_runtime(&[NativeSource {
+                name: "Unsupported.ys",
+                text: &unsupported
+            }])
+            .is_err()
+        );
+    }
+    run_native(
+        "CompletionSourceWork.ys",
+        COMPLETION_WORK,
+        include_str!("fixtures/native_async/completion-source-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn authored_completion_sources_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("CompletionSourceWork.ys", COMPLETION_WORK)],
+        include_str!("fixtures/native_async/completion-source-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

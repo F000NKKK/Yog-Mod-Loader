@@ -137,3 +137,47 @@ fn replacing_a_waker_does_not_notify_the_obsolete_executor() {
     assert_eq!(new.0.load(Ordering::SeqCst), 1);
     assert_eq!(poll(observer.as_mut(), &new), Poll::Ready(Ok(Arc::new(5))));
 }
+
+#[test]
+fn authored_completion_source_does_not_abandon_an_observed_task() {
+    use yog_script_runtime::ScriptCompletionSource;
+    let source = ScriptCompletionSource::<i32>::new();
+    let task = source.task();
+    let wake = Arc::new(WakeCount::default());
+    let mut observer = pin!(task.observe());
+    assert!(poll(observer.as_mut(), &wake).is_pending());
+    drop(source);
+    assert!(!task.is_completed());
+    assert_eq!(wake.0.load(Ordering::SeqCst), 0);
+    assert!(poll(observer.as_mut(), &wake).is_pending());
+}
+
+#[test]
+fn authored_completion_source_race_keeps_one_winner_and_one_result() {
+    use yog_script_runtime::ScriptCompletionSource;
+    let source = Arc::new(ScriptCompletionSource::<i32>::new());
+    let task = source.task();
+    let wins = Arc::new(AtomicUsize::new(0));
+    thread::scope(|threads| {
+        for value in 0..16 {
+            let source = Arc::clone(&source);
+            let wins = Arc::clone(&wins);
+            threads.spawn(move || {
+                let won = if value % 2 == 0 {
+                    source.try_set_result(value)
+                } else {
+                    source.try_cancel()
+                };
+                if won {
+                    wins.fetch_add(1, Ordering::SeqCst);
+                }
+            });
+        }
+    });
+    assert_eq!(wins.load(Ordering::SeqCst), 1);
+    let before = task.status();
+    assert!(source.set_result(42).is_err());
+    assert!(source.cancel().is_err());
+    drop(source);
+    assert_eq!(task.status(), before);
+}

@@ -41,6 +41,7 @@ pub const FOLDER_SEP: char = '/';
 pub const RESULT: &str = "Result";
 /// What an `async` method gives and `await` waits for.
 pub const TASK: &str = "Task";
+pub const TASK_COMPLETION_SOURCE: &str = "TaskCompletionSource";
 /// `Yog.GameTime`: the game's ticks (its `Delay`, `NextTick`).
 pub const GAME_TIME: &str = "GameTime";
 /// `Yog.Text`: what a player reads, a translation key and its

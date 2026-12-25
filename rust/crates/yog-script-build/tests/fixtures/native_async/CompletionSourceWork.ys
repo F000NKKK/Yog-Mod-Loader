@@ -1,0 +1,70 @@
+using System.Threading.Tasks;
+
+public sealed class CompletionSourceWork {
+    public static async Task<bool> Manual(i32 value) {
+        let source = new TaskCompletionSource<i32>();
+        let task = source.Task;
+        let initially = !task.IsCompleted;
+        source.SetResult(value);
+        let once = !source.TrySetResult(9) && !source.TrySetCanceled();
+        let another = source.Task;
+        let first = await task;
+        return initially && once && task.IsCompletedSuccessfully && first == value && first == await another;
+    }
+
+    public static async Task<bool> Void() {
+        let source = new TaskCompletionSource();
+        let task = source.Task;
+        let first = source.TrySetResult();
+        source.TrySetCanceled();
+        await task;
+        return first && task.IsCompletedSuccessfully;
+    }
+
+    public static async Task<bool> Cancel() {
+        let source = new TaskCompletionSource<f32>();
+        let task = source.Task;
+        source.SetCanceled();
+        return task.IsCanceled && !task.IsFaulted && !source.TrySetResult(2.0f32);
+    }
+
+    public static async Task<bool> CancelAwait() {
+        let source = new TaskCompletionSource();
+        source.SetCanceled();
+        await source.Task;
+        return true;
+    }
+
+    public static async Task<bool> Duplicate(i64 value) {
+        let source = new TaskCompletionSource<i64>();
+        source.SetResult(value);
+        source.SetCanceled();
+        return true;
+    }
+
+    public static async Task<f32> Float(f32 value) {
+        let source = new TaskCompletionSource<f32>();
+        source.SetResult(value);
+        return await source.Task;
+    }
+
+    public static async Task<f64> Double(f64 value) {
+        let source = new TaskCompletionSource<f64>();
+        source.SetResult(value);
+        return await source.Task;
+    }
+
+    public static async Task<bool> Boolean(bool value) {
+        let source = new TaskCompletionSource<bool>();
+        source.SetResult(value);
+        return await source.Task;
+    }
+
+    public static async Task<i32> AcrossGate(Task<i32> gate) {
+        let source = new TaskCompletionSource<i32>();
+        let task = source.Task;
+        let value = await gate;
+        source.SetResult(value);
+        return await task;
+    }
+}

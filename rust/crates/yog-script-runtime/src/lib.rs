@@ -17,7 +17,7 @@ pub use cancellation::{
     CancellationSource, CancellationToken, CancellationTokenSource, ScriptCancellationSource,
 };
 pub use channel::{BoundedChannelFullMode, Channel, ChannelReader, ChannelWriter, TryWriteError};
-pub use completion::TaskCompletionSource;
+pub use completion::{ScriptCompletionSource, TaskCompletionSource};
 pub use error::{TaskError, TaskStatus};
 pub use plan::{DriverPlan, SchedulerPlan};
 pub use scheduler::{ScheduledTask, Scheduler};
