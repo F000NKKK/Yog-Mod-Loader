@@ -1,0 +1,64 @@
+((java.util.function.Supplier<String>) () -> {
+    var channel=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    var reader=channel.Reader();var writer=channel.Writer();
+    var cancelled=new dev.yog.script.threading.CancellationTokenSource();cancelled.Cancel();
+    writer.TryWrite(17);
+    for(var task:java.util.List.of(t.CancellableReceiveWorkScript.CancellableReceiveWork.Receive(reader,cancelled.Token()),
+        t.CancellableReceiveWorkScript.CancellableReceiveWork.SavedRead(reader,cancelled.Token()),
+        t.CancellableReceiveWorkScript.CancellableReceiveWork.Ready(reader,cancelled.Token()),
+        t.CancellableReceiveWorkScript.CancellableReceiveWork.SavedReady(reader,cancelled.Token()))) {
+        if(!task.IsCanceled())return "pre-cancelled";
+    }
+    if(t.CancellableReceiveWorkScript.CancellableReceiveWork.None(reader).Result()!=17)return "pre-cancel item";
+    var source=new dev.yog.script.threading.CancellationTokenSource();
+    var direct=t.CancellableReceiveWorkScript.CancellableReceiveWork.Receive(reader,source.Token());
+    var ready=t.CancellableReceiveWorkScript.CancellableReceiveWork.Ready(reader,source.Token());
+    if(direct.IsCompleted()||ready.IsCompleted())return "not pending";
+    source.Cancel();
+    if(!direct.IsCanceled()||!ready.IsCanceled())return "direct cancel";
+    writer.TryWrite(31);if(reader.TryRead()!=31)return "direct item";
+    var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var eagerSource=new dev.yog.script.threading.CancellationTokenSource();
+    var eager=t.CancellableReceiveWorkScript.CancellableReceiveWork.AfterGate(reader,eagerSource.Token(),gate.Task());
+    writer.TryWrite(7);if(eager.IsCompleted()||reader.TryRead()!=null)return "eager ownership";
+    eagerSource.Cancel();gate.SetResult(5);
+    if(eager.Result()!=12||eager.Result()!=12)return "committed";
+    var lostGate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var lostSource=new dev.yog.script.threading.CancellationTokenSource();
+    var lost=t.CancellableReceiveWorkScript.CancellableReceiveWork.AfterGate(reader,lostSource.Token(),lostGate.Task());
+    lostSource.Cancel();if(lost.IsCompleted())return "unrelated gate";
+    writer.TryWrite(8);lostGate.SetResult(5);
+    if(!lost.IsCanceled()||reader.TryRead()!=8)return "cancelled eager item";
+    var live=new dev.yog.script.threading.CancellationTokenSource();
+    var savedReady=t.CancellableReceiveWorkScript.CancellableReceiveWork.SavedReady(reader,live.Token());
+    writer.TryWrite(9);if(!savedReady.Result()||reader.TryRead()!=9)return "readiness";
+    var saved=t.CancellableReceiveWorkScript.CancellableReceiveWork.SavedRead(reader,live.Token());
+    writer.TryWrite(Integer.MAX_VALUE);if(saved.Result()!=-2)return "repeat";
+    writer.Complete();
+    if(!t.CancellableReceiveWorkScript.CancellableReceiveWork.Receive(reader,live.Token()).IsFaulted())return "closed read";
+    if(t.CancellableReceiveWorkScript.CancellableReceiveWork.Ready(reader,live.Token()).Result())return "closed readiness";
+    for(int n=0;n<128;n++){
+        final int value=n;
+        var input=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+        var token=new dev.yog.script.threading.CancellationTokenSource();
+        var read=input.Reader().ReadAsync(token.Token());
+        var observed=input.Reader().WaitToReadAsync(token.Token());
+        var send=new Thread(()->input.Writer().TryWrite(value));
+        var cancel=new Thread(token::Cancel);
+        send.start();cancel.start();
+        try{send.join();cancel.join();}catch(InterruptedException interrupted){throw new AssertionError(interrupted);}
+        try{
+            if(read.Result()!=value||input.Reader().TryRead()!=null)return "race delivery";
+        }catch(java.util.concurrent.CancellationException expected){
+            if(input.Reader().TryRead()!=value)return "race cancellation";
+        }
+        try{if(!observed.Result())return "race readiness";}catch(java.util.concurrent.CancellationException expected){}
+        try{
+            var readers=input.getClass().getDeclaredField("readers");readers.setAccessible(true);
+            var callbacks=token.getClass().getDeclaredField("callbacks");callbacks.setAccessible(true);
+            synchronized(input){if(!((java.util.List<?>)readers.get(input)).isEmpty())return "retained read observer";}
+            synchronized(token){if(callbacks.get(token)!=null&&!((java.util.Set<?>)callbacks.get(token)).isEmpty())return "retained token observer";}
+        }catch(ReflectiveOperationException problem){throw new AssertionError(problem);}
+    }
+    return "PASS";
+}).get()

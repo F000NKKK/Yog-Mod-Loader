@@ -3,7 +3,8 @@
 
 use std::collections::VecDeque;
 
-use crate::{Task, TaskCompletionSource, TaskError};
+use super::cancellation::Registration;
+use crate::{Task, TaskCompletionSource, TaskError, TaskOutcome};
 use yog_sync::Arc;
 
 pub(super) struct PendingWrite<T> {
@@ -12,9 +13,9 @@ pub(super) struct PendingWrite<T> {
 }
 
 pub(super) struct Pending<T> {
-    pub readers: VecDeque<TaskCompletionSource<T>>,
+    pub readers: VecDeque<PendingOperation<T, T>>,
     pub writers: VecDeque<PendingWrite<T>>,
-    pub readiness: Vec<TaskCompletionSource<bool>>,
+    pub readiness: Vec<PendingOperation<T, bool>>,
 }
 
 impl<T> Pending<T> {
@@ -26,10 +27,9 @@ impl<T> Pending<T> {
         }
     }
 
-    pub fn read(&mut self) -> Task<T> {
-        let source = TaskCompletionSource::new();
-        let task = source.task();
-        self.readers.push_back(source);
+    pub fn read(&mut self, registration: Option<Arc<Registration<T>>>) -> Task<T> {
+        let (operation, task) = PendingOperation::new(registration);
+        self.readers.push_back(operation);
         task
     }
 
@@ -40,10 +40,9 @@ impl<T> Pending<T> {
         task
     }
 
-    pub fn wait_to_read(&mut self) -> Task<bool> {
-        let source = TaskCompletionSource::new();
-        let task = source.task();
-        self.readiness.push(source);
+    pub fn wait_to_read(&mut self, registration: Option<Arc<Registration<T>>>) -> Task<bool> {
+        let (operation, task) = PendingOperation::new(registration);
+        self.readiness.push(operation);
         task
     }
 
@@ -59,7 +58,41 @@ impl<T> Pending<T> {
     }
 }
 
-pub(super) fn publish_readiness(waiters: Vec<TaskCompletionSource<bool>>, ready: bool) {
+/// One queue-owned completion and its optional detachable token observation.
+/// Settling any outcome consumes the original authority outside the gate.
+pub(super) struct PendingOperation<T, R> {
+    source: TaskCompletionSource<R>,
+    registration: Option<Arc<Registration<T>>>,
+}
+
+impl<T, R> PendingOperation<T, R> {
+    fn new(registration: Option<Arc<Registration<T>>>) -> (Self, Task<R>) {
+        let source = TaskCompletionSource::new();
+        let task = source.task();
+        (
+            Self {
+                source,
+                registration,
+            },
+            task,
+        )
+    }
+
+    pub fn matches(&self, registration: &Arc<Registration<T>>) -> bool {
+        self.registration
+            .as_ref()
+            .is_some_and(|entry| Arc::ptr_eq(entry, registration))
+    }
+
+    pub fn finish(self, outcome: TaskOutcome<R>) {
+        if let Some(registration) = self.registration {
+            registration.detach();
+        }
+        self.source.finish(outcome);
+    }
+}
+
+pub(super) fn publish_readiness<T>(waiters: Vec<PendingOperation<T, bool>>, ready: bool) {
     if waiters.is_empty() {
         return;
     }

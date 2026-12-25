@@ -1076,3 +1076,37 @@ public sealed class Worker {
         2
     );
 }
+
+#[test]
+fn cancellable_channel_receive_overloads_have_checked_references() {
+    let source = r#"using System.Threading;
+using System.Threading.Tasks;
+using System.Threading.Channels;
+public sealed class Worker {
+    public static async Task<i32> Run(ChannelReader<i32> reader, CancellationToken token) {
+        let pending = reader.ReadAsync(token);
+        if (await reader.WaitToReadAsync(token)) return await pending;
+        return 0;
+    }
+}"#;
+    let (diagnostics, tokens) =
+        yog_script_analyze::check_with_semantics("Worker.ys", source, Env::default());
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let role = |name| {
+        tokens.iter().filter(move |token| {
+            &source[token.span.start as usize..token.span.end as usize] == name
+        })
+    };
+    for method in ["ReadAsync", "WaitToReadAsync"] {
+        let token = role(method).next().unwrap();
+        assert_eq!(token.kind, SemanticKind::Method);
+    }
+    let references: Vec<_> = role("token").collect();
+    assert_eq!(references.len(), 3);
+    assert!(references[0].is_declaration);
+    assert!(
+        references[1..]
+            .iter()
+            .all(|token| token.definition == Some(references[0].span))
+    );
+}

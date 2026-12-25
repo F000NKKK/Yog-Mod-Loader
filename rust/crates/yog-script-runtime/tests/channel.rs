@@ -622,3 +622,84 @@ fn cancelled_channel_iteration_does_not_consume_or_retain_an_item() {
         Ok(None)
     );
 }
+
+#[test]
+fn eager_cancellable_channel_operations_unlink_without_losing_items() {
+    let channel = bounded(1, Mode::Wait);
+    let reader = channel.reader();
+    let writer = channel.writer();
+    let cancelled = CancellationSource::new();
+    cancelled.cancel();
+    writer.try_write(7).unwrap();
+    assert!(
+        reader
+            .read_task_cancellable(&cancelled.token())
+            .is_cancelled()
+    );
+    assert!(
+        reader
+            .wait_to_read_task_cancellable(&cancelled.token())
+            .is_cancelled()
+    );
+    assert_eq!(reader.try_read(), Some(7));
+    let source = CancellationSource::new();
+    let first = reader.read_task();
+    let middle = reader.read_task_cancellable(&source.token());
+    let last = reader.read_task_cancellable(&CancellationToken::none());
+    let ready = reader.wait_to_read_task_cancellable(&source.token());
+    assert!(!middle.is_completed() && !ready.is_completed());
+    source.cancel();
+    assert!(middle.is_cancelled() && ready.is_cancelled());
+    writer.try_write(11).unwrap();
+    writer.try_write(13).unwrap();
+    assert_eq!(*wait(first.observe()).unwrap(), 11);
+    assert_eq!(*wait(last.observe()).unwrap(), 13);
+    assert_eq!(reader.count(), 0);
+
+    let source = CancellationSource::new();
+    let read = reader.read_task_cancellable(&source.token());
+    let ready = reader.wait_to_read_task_cancellable(&source.token());
+    // Writer-selected task is already committed before cancellation.
+    writer.try_write(17).unwrap();
+    source.cancel();
+    assert_eq!(*wait(read.observe()).unwrap(), 17);
+    assert_eq!(*wait(read.observe()).unwrap(), 17);
+    assert!(*wait(ready.observe()).unwrap());
+    assert_eq!(reader.try_read(), None);
+
+    let source = CancellationSource::new();
+    let read = reader.read_task_cancellable(&source.token());
+    let ready = reader.wait_to_read_task_cancellable(&source.token());
+    writer.complete();
+    assert!(read.is_faulted());
+    assert!(!*wait(ready.observe()).unwrap());
+    source.cancel();
+    assert!(read.is_faulted() && ready.is_completed_successfully());
+    assert!(reader.read_task_cancellable(&source.token()).is_cancelled());
+}
+
+#[test]
+fn eager_receive_delivery_and_cancellation_have_one_winner() {
+    for value in 0..128 {
+        let channel = Channel::unbounded();
+        let source = CancellationSource::new();
+        let token = source.token();
+        let task = channel.reader().read_task_cancellable(&token);
+        let ready = channel.reader().wait_to_read_task_cancellable(&token);
+        thread::scope(|s| {
+            let writer = channel.writer();
+            s.spawn(move || writer.try_write(value).unwrap());
+            s.spawn(|| source.cancel());
+        });
+        match wait(task.observe()) {
+            Ok(actual) => {
+                assert_eq!(*actual, value);
+                assert_eq!(channel.reader().try_read(), None);
+            }
+            Err(TaskError::Cancelled) => assert_eq!(channel.reader().try_read(), Some(value)),
+            Err(other) => panic!("{other:?}"),
+        }
+        let outcome = wait(ready.observe());
+        assert!(outcome.is_ok_and(|ready| *ready) || ready.is_cancelled());
+    }
+}

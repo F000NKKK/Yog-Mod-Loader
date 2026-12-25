@@ -34,7 +34,7 @@ impl<T> ChannelReader<T> {
         match self.state.read() {
             Read::Item(item) => Some(item),
             Read::Closed | Read::Empty => None,
-            Read::Pending(_) => unreachable!("immediate read cannot register"),
+            Read::Pending(..) | Read::Cancelled => unreachable!("immediate read cannot register"),
         }
     }
 
@@ -52,6 +52,25 @@ impl<T> ChannelReader<T> {
         self.state.wait_to_read_task()
     }
 
+    /// Eager cancellation-aware receive. Only the admission winner can
+    /// consume the value; dropping a Task observer does not cancel it.
+    #[must_use]
+    pub fn read_task_cancellable(&self, token: &CancellationToken) -> Task<T>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.state.read_task_cancellable(token)
+    }
+
+    /// Eager cancellable readiness, without reserving any item.
+    #[must_use]
+    pub fn wait_to_read_task_cancellable(&self, token: &CancellationToken) -> Task<bool>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.state.wait_to_read_task_cancellable(token)
+    }
+
     /// A fused awaitable receive: None means closed and fully drained.
     /// Dropping the suspended future leaves all queued items intact.
     pub async fn read_next(&self) -> Option<T> {
@@ -61,7 +80,9 @@ impl<T> ChannelReader<T> {
                 Read::Item(item) => return Some(item),
                 Read::Closed => return None,
                 Read::Empty => changed.await,
-                Read::Pending(_) => unreachable!("fused read cannot register a task"),
+                Read::Pending(..) | Read::Cancelled => {
+                    unreachable!("fused read cannot register a task")
+                }
             }
         }
     }

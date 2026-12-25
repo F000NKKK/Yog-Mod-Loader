@@ -1,13 +1,14 @@
 use std::{collections::VecDeque, num::NonZeroUsize};
 
 use tokio::sync::Notify;
-use yog_sync::{Mutex, OnceLock};
+use yog_sync::{Arc, Mutex, OnceLock};
 
 use super::{
     BoundedChannelFullMode, TryWriteError,
+    cancellation::{Kind, Registration},
     pending::{Pending, PendingWrite, publish_readiness},
 };
-use crate::{Task, TaskCompletionSource, TaskError};
+use crate::{CancellationToken, Task, TaskCompletionSource, TaskError};
 
 struct Queue<T> {
     items: VecDeque<T>,
@@ -32,7 +33,8 @@ pub(super) enum Read<T> {
     Item(T),
     Empty,
     Closed,
-    Pending(Task<T>),
+    Pending(Task<T>, Option<Arc<Registration<T>>>),
+    Cancelled,
 }
 
 /// One shared admission/queue lock. User values and wakeups never run under it.
@@ -158,27 +160,37 @@ impl<T> ChannelState<T> {
     }
 
     pub(super) fn read(&self) -> Read<T> {
-        self.receive::<false>()
+        self.receive::<false>(None)
     }
 
     pub(super) fn read_task(&self) -> Task<T> {
-        match self.receive::<true>() {
+        match self.receive::<true>(None) {
             Read::Item(item) => Task::from_result(item),
             Read::Closed => Task::from_error(TaskError::fault("the channel is completed and read")),
-            Read::Pending(task) => task,
-            Read::Empty => unreachable!("deferred read registers when empty"),
+            Read::Pending(task, None) => task,
+            Read::Pending(_, Some(_)) | Read::Cancelled | Read::Empty => {
+                unreachable!("plain deferred read registers when empty")
+            }
         }
     }
 
-    fn receive<const REGISTER: bool>(&self) -> Read<T> {
+    fn receive<const REGISTER: bool>(
+        &self,
+        cancellation: Option<(&Arc<Self>, &CancellationToken)>,
+    ) -> Read<T> {
         let (value, wake, drained, admitted) = {
             let mut queue = self.queue.lock();
+            if cancellation.is_some_and(|(_, token)| token.is_cancelled()) {
+                return Read::Cancelled;
+            }
             let was_full = self.full(queue.items.len());
             let Some(item) = queue.items.pop_front() else {
                 return if queue.closed {
                     Read::Closed
                 } else if REGISTER {
-                    Read::Pending(queue.pending().read())
+                    let registration = cancellation
+                        .map(|(state, token)| Registration::new(state, Kind::Read, token));
+                    Read::Pending(queue.pending().read(registration.clone()), registration)
                 } else {
                     Read::Empty
                 };
@@ -220,7 +232,95 @@ impl<T> ChannelState<T> {
             drop(queue);
             Task::from_result(readable)
         } else {
-            queue.pending().wait_to_read()
+            queue.pending().wait_to_read(None)
+        }
+    }
+
+    pub(super) fn read_task_cancellable(self: &Arc<Self>, token: &CancellationToken) -> Task<T>
+    where
+        T: Send + Sync + 'static,
+    {
+        if !token.can_be_cancelled() {
+            return self.read_task();
+        }
+        match self.receive::<true>(Some((self, token))) {
+            Read::Item(item) => Task::from_result(item),
+            Read::Closed => Task::from_error(TaskError::fault("the channel is completed and read")),
+            Read::Cancelled => Task::from_error(TaskError::Cancelled),
+            Read::Pending(task, Some(registration)) => {
+                registration.register();
+                task
+            }
+            Read::Pending(_, None) | Read::Empty => {
+                unreachable!("cancellable receive registers when empty")
+            }
+        }
+    }
+
+    pub(super) fn wait_to_read_task_cancellable(
+        self: &Arc<Self>,
+        token: &CancellationToken,
+    ) -> Task<bool>
+    where
+        T: Send + Sync + 'static,
+    {
+        if !token.can_be_cancelled() {
+            return self.wait_to_read_task();
+        }
+        let (registration, task) = {
+            let mut queue = self.queue.lock();
+            if token.is_cancelled() {
+                return Task::from_error(TaskError::Cancelled);
+            }
+            if !queue.items.is_empty() || queue.closed {
+                let ready = !queue.items.is_empty();
+                drop(queue);
+                return Task::from_result(ready);
+            }
+            let registration = Registration::new(self, Kind::Ready, token);
+            let task = queue
+                .pending()
+                .wait_to_read(Some(Arc::clone(&registration)));
+            (registration, task)
+        };
+        registration.register();
+        task
+    }
+
+    /// Compete under the same queue gate as direct delivery and closure.
+    /// Once detached into a writer's batch, cancellation cannot revoke it.
+    pub(super) fn cancel_pending(&self, registration: &Arc<Registration<T>>) {
+        match registration.kind {
+            Kind::Read => {
+                let removed = {
+                    let mut queue = self.queue.lock();
+                    queue.pending.as_mut().and_then(|pending| {
+                        let position = pending
+                            .readers
+                            .iter()
+                            .position(|op| op.matches(registration))?;
+                        pending.readers.remove(position)
+                    })
+                };
+                if let Some(operation) = removed {
+                    operation.finish(Err(TaskError::Cancelled));
+                }
+            }
+            Kind::Ready => {
+                let removed = {
+                    let mut queue = self.queue.lock();
+                    queue.pending.as_mut().and_then(|pending| {
+                        let position = pending
+                            .readiness
+                            .iter()
+                            .position(|op| op.matches(registration))?;
+                        Some(pending.readiness.remove(position))
+                    })
+                };
+                if let Some(operation) = removed {
+                    operation.finish(Err(TaskError::Cancelled));
+                }
+            }
         }
     }
 
@@ -282,6 +382,49 @@ impl<T> ChannelState<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancellable_receive_releases_observers_on_each_terminal_path() {
+        let channel = super::super::Channel::<i32>::unbounded();
+        let reader = channel.reader();
+        let writer = channel.writer();
+        let first = crate::CancellationSource::new();
+        let second = crate::CancellationSource::new();
+        let linked = crate::CancellationSource::linked(&[first.token(), second.token()]);
+        let token = linked.token();
+        let read = reader.read_task_cancellable(&token);
+        let ready = reader.wait_to_read_task_cancellable(&token);
+        for signal in token.signals() {
+            assert_eq!(signal.observer_count(), 2);
+        }
+        writer.try_write(4).unwrap();
+        assert!(read.is_completed_successfully() && ready.is_completed_successfully());
+        for signal in token.signals() {
+            assert_eq!(signal.observer_count(), 0);
+        }
+        let read = reader.read_task_cancellable(&token);
+        let ready = reader.wait_to_read_task_cancellable(&token);
+        second.cancel();
+        assert!(read.is_cancelled() && ready.is_cancelled());
+        for signal in token.signals() {
+            assert_eq!(signal.observer_count(), 0);
+        }
+
+        let source = crate::CancellationSource::new();
+        let token = source.token();
+        let read = reader.read_task_cancellable(&token);
+        let ready = reader.wait_to_read_task_cancellable(&token);
+        writer.complete();
+        assert!(read.is_faulted() && ready.is_completed_successfully());
+        assert_eq!(token.signals()[0].observer_count(), 0);
+
+        let other = super::super::Channel::<i32>::unbounded();
+        let _read = other.reader().read_task_cancellable(&token);
+        let _ready = other.reader().wait_to_read_task_cancellable(&token);
+        assert_eq!(token.signals()[0].observer_count(), 2);
+        drop(other);
+        assert_eq!(token.signals()[0].observer_count(), 0);
+    }
 
     #[test]
     fn completion_state_is_not_allocated_without_an_observer() {

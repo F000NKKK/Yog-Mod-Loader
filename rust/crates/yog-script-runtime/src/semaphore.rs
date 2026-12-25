@@ -2,14 +2,15 @@
 //! Task completion as the rest of the runtime; no executor is needed.
 use std::{
     collections::VecDeque,
-    future::Future,
-    pin::Pin,
     task::{Context, Wake, Waker},
 };
 
 use yog_sync::{Arc, Mutex, Weak};
 
-use crate::{CancellationToken, ScriptCompletionSource, Task, TaskError, TaskFuture};
+use crate::{
+    CancellationToken, ScriptCompletionSource, Task, TaskError,
+    cancellation::observers::CancellationObservers,
+};
 
 #[derive(Clone)]
 pub struct Semaphore {
@@ -246,31 +247,6 @@ impl CancellableWaiter {
         if removed.is_some() {
             self.detach();
             self.source.try_cancel();
-        }
-    }
-}
-
-/// The common source has one signal. Keep its observer in the waiter's
-/// existing allocation, rather than allocate a collection for every wait.
-enum CancellationObservers {
-    Single(TaskFuture<()>),
-    Linked(Vec<TaskFuture<()>>),
-}
-
-impl CancellationObservers {
-    fn new(signals: &[Task<()>]) -> Self {
-        match signals {
-            [signal] => Self::Single(signal.observe()),
-            _ => Self::Linked(signals.iter().map(Task::observe).collect()),
-        }
-    }
-
-    fn ready(&mut self, cx: &mut Context<'_>) -> bool {
-        match self {
-            Self::Single(observer) => Pin::new(observer).poll(cx).is_ready(),
-            Self::Linked(observers) => observers
-                .iter_mut()
-                .any(|observer| Pin::new(observer).poll(cx).is_ready()),
         }
     }
 }

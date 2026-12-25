@@ -9,7 +9,7 @@ use yog_script_analyze::{
     Type, Types,
     ast::{self, Arg, BinOp, Expr, ExprKind, Stmt, TypeKind},
 };
-use yog_script_ids::system::{CHANNEL, CHANNEL_READER, CHANNEL_WRITER, TASK};
+use yog_script_ids::system::{CANCELLATION_TOKEN, CHANNEL, CHANNEL_READER, CHANNEL_WRITER, TASK};
 
 use super::{ReadyBody, Result, emit, is_scalar, task_scalar};
 
@@ -90,8 +90,8 @@ pub(super) enum AwaitKind {
 }
 
 enum Operation {
-    Read(String),
-    Wait(String),
+    Read(String, Option<String>),
+    Wait(String, Option<String>),
     Write(String, String),
     Completion(String),
 }
@@ -245,12 +245,36 @@ impl ReadyBody<'_> {
             (CHANNEL_READER, "ReadAsync", [])
                 if call.taken.is_empty() && *call.result == task_type(vec![call.item.clone()]) =>
             {
-                Operation::Read(call.receiver)
+                Operation::Read(call.receiver, None)
             }
             (CHANNEL_READER, "WaitToReadAsync", [])
                 if call.taken.is_empty() && *call.result == task_type(vec![Type::Bool]) =>
             {
-                Operation::Wait(call.receiver)
+                Operation::Wait(call.receiver, None)
+            }
+            (CHANNEL_READER, "ReadAsync", [token])
+                if call.taken == [Type::own(CANCELLATION_TOKEN)]
+                    && *call.result == task_type(vec![call.item.clone()]) =>
+            {
+                Operation::Read(
+                    call.receiver,
+                    Some(
+                        self.token_expression(&token.value)?
+                            .ok_or("native receive requires a checked cancellation token")?,
+                    ),
+                )
+            }
+            (CHANNEL_READER, "WaitToReadAsync", [token])
+                if call.taken == [Type::own(CANCELLATION_TOKEN)]
+                    && *call.result == task_type(vec![Type::Bool]) =>
+            {
+                Operation::Wait(
+                    call.receiver,
+                    Some(
+                        self.token_expression(&token.value)?
+                            .ok_or("native readiness requires a checked cancellation token")?,
+                    ),
+                )
             }
             (CHANNEL_WRITER, "WriteAsync", [arg])
                 if call.taken == std::slice::from_ref(call.item)
@@ -271,8 +295,14 @@ impl ReadyBody<'_> {
         Ok(self
             .channel_operation(value)?
             .map(|operation| match operation {
-                Operation::Read(receiver) => format!("{receiver}.read_task()"),
-                Operation::Wait(receiver) => format!("{receiver}.wait_to_read_task()"),
+                Operation::Read(receiver, None) => format!("{receiver}.read_task()"),
+                Operation::Read(receiver, Some(token)) => {
+                    format!("{receiver}.read_task_cancellable(&{token})")
+                }
+                Operation::Wait(receiver, None) => format!("{receiver}.wait_to_read_task()"),
+                Operation::Wait(receiver, Some(token)) => {
+                    format!("{receiver}.wait_to_read_task_cancellable(&{token})")
+                }
                 Operation::Write(receiver, item) => format!("{receiver}.write_task({item})"),
                 Operation::Completion(receiver) => format!("{receiver}.completion()"),
             }))
@@ -283,11 +313,17 @@ impl ReadyBody<'_> {
             return Ok(None);
         };
         let rendered = match (operation, kind) {
-            (Operation::Read(receiver), AwaitKind::Expression) => {
+            (Operation::Read(receiver, None), AwaitKind::Expression) => {
                 format!("({receiver}.read().await?)")
             }
-            (Operation::Wait(receiver), AwaitKind::Expression) => {
+            (Operation::Wait(receiver, None), AwaitKind::Expression) => {
                 format!("({receiver}.wait_to_read().await)")
+            }
+            (Operation::Read(receiver, Some(token)), AwaitKind::Expression) => {
+                format!("({receiver}.read_cancellable(&{token}).await?)")
+            }
+            (Operation::Wait(receiver, Some(token)), AwaitKind::Expression) => {
+                format!("({receiver}.wait_to_read_cancellable(&{token}).await?)")
             }
             (Operation::Write(receiver, item), AwaitKind::Statement) => {
                 format!("{receiver}.write({item}).await?")

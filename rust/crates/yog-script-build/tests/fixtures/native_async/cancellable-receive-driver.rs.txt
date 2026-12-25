@@ -1,0 +1,62 @@
+use yog_script_runtime::{Channel, CancellationSource};
+fn main() {
+    let plan: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+    assert_eq!(plan.drivers, DriverPlan::Compute);
+    let scheduler=Scheduler::from_plan(plan).unwrap();
+    let input=Channel::<i32>::unbounded();
+    let source=CancellationSource::new();
+    source.cancel();
+    input.writer().try_write(17).unwrap();
+    for task in [YsCancellableReceiveWork::ys_Receive(input.reader(),source.token()),
+                  YsCancellableReceiveWork::ys_SavedRead(input.reader(),source.token())] {
+        assert_eq!(wait(task.observe()).unwrap_err(),TaskError::Cancelled);
+    }
+    for task in [YsCancellableReceiveWork::ys_Ready(input.reader(),source.token()),
+                  YsCancellableReceiveWork::ys_SavedReady(input.reader(),source.token())] {
+        assert_eq!(wait(task.observe()).unwrap_err(),TaskError::Cancelled);
+    }
+    assert_eq!(*wait(YsCancellableReceiveWork::ys_None(input.reader()).observe()).unwrap(),17);
+    let source=CancellationSource::new();
+    let receive=scheduler.with_context(||YsCancellableReceiveWork::ys_Receive(input.reader(),source.token()));
+    let ready=scheduler.with_context(||YsCancellableReceiveWork::ys_Ready(input.reader(),source.token()));
+    assert!(!receive.is_completed()&&!ready.is_completed());
+    source.cancel();
+    assert_eq!(wait(receive.observe()).unwrap_err(),TaskError::Cancelled);
+    assert_eq!(wait(ready.observe()).unwrap_err(),TaskError::Cancelled);
+    input.writer().try_write(31).unwrap();
+    assert_eq!(input.reader().try_read(),Some(31));
+
+    let source=CancellationSource::new();
+    let gate=TaskCompletionSource::new();
+    let task=scheduler.with_context(||YsCancellableReceiveWork::ys_AfterGate(input.reader(),source.token(),gate.task()));
+    input.writer().try_write(7).unwrap();
+    assert!(!task.is_completed());
+    assert_eq!(input.reader().try_read(),None);
+    source.cancel();
+    gate.try_set_result(5);
+    assert_eq!(*wait(task.observe()).unwrap(),12);
+    assert_eq!(*wait(task.observe()).unwrap(),12);
+
+    let source=CancellationSource::new();
+    let gate=TaskCompletionSource::new();
+    let task=scheduler.with_context(||YsCancellableReceiveWork::ys_AfterGate(input.reader(),source.token(),gate.task()));
+    source.cancel();
+    assert!(!task.is_completed());
+    input.writer().try_write(8).unwrap();
+    gate.try_set_result(5);
+    assert_eq!(wait(task.observe()).unwrap_err(),TaskError::Cancelled);
+    assert_eq!(input.reader().try_read(),Some(8));
+
+    let source=CancellationSource::new();
+    let ready=scheduler.with_context(||YsCancellableReceiveWork::ys_SavedReady(input.reader(),source.token()));
+    input.writer().try_write(9).unwrap();
+    assert!(*wait(ready.observe()).unwrap());
+    assert_eq!(input.reader().try_read(),Some(9));
+    let read=scheduler.with_context(||YsCancellableReceiveWork::ys_SavedRead(input.reader(),source.token()));
+    input.writer().try_write(i32::MAX).unwrap();
+    assert_eq!(*wait(read.observe()).unwrap(),-2);
+    input.writer().complete();
+    assert!(wait(YsCancellableReceiveWork::ys_Receive(input.reader(),source.token()).observe()).is_err());
+    assert!(!*wait(YsCancellableReceiveWork::ys_Ready(input.reader(),source.token()).observe()).unwrap());
+    scheduler.shutdown(Duration::from_secs(1));
+}

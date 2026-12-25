@@ -17,6 +17,8 @@ use yog_sync::{Arc, Mutex};
 
 use crate::cancellation_links::ParentLinks;
 
+pub(crate) mod observers;
+
 enum DeadlineSlot {
     Open(Option<Deadline>),
     Closed,

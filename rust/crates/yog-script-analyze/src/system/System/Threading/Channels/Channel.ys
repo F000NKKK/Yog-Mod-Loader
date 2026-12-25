@@ -51,10 +51,14 @@ public readonly class ChannelReader<T> {
     public T? TryRead();
     /// The next item, waited for; a panic once the channel is completed and read.
     public Task<T> ReadAsync();
+    /// Cancel a pending receive without consuming its item.
+    public Task<T> ReadAsync(CancellationToken token);
     /// The next item, blocking for it.
     public T Read();
     /// Waits for an item: `false` once the channel is completed and read.
     public Task<bool> WaitToReadAsync();
+    /// Cancellable readiness observation; does not reserve any item.
+    public Task<bool> WaitToReadAsync(CancellationToken token);
     /// Every item, as it comes, until the channel is completed: `await foreach`.
     public IAsyncEnumerable<T> ReadAllAsync();
     /// Cancel a pending or subsequent receive without consuming its item.

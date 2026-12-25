@@ -2028,3 +2028,44 @@ query in ns: length16 4.398/5.066 to 2.479/2.778, length1024
 539.916/509.695 to 249.249/248.456, length16384 8057.797/8741.242
 to 3750.828/3645.516. This compares explicit saved versus repeated
 query source, not a universal optimizer or full-game speedup.
+
+### Cancellation-aware channel receive and readiness tasks
+
+The bundled `ChannelReader<T>` has explicit token overloads for
+`ReadAsync(CancellationToken)` and `WaitToReadAsync(CancellationToken)`
+on both backends. Parameterless calls keep their existing contract.
+Native direct checked scalar awaits use the existing fused cancellation
+selection (no intermediate Task); a materialized call creates an eager
+channel-owned operation rather than racing an observer of an already
+registered non-cancellable Task. Before admission, the native channel
+checks cancellation at its queue gate. A pending cancellable read is
+identified in the same FIFO as ordinary receive authorities. Cancellation
+removes that exact entry; if a writer has already selected it under the
+gate, the successful delivery wins instead. Readiness observes admission,
+never reserves an item, and cancellation removes its observation.
+Registration and all terminal publication happen outside the channel lock.
+The common None token uses the old plain path. Cancellation observers
+reuse the native semaphore's existing single/linked observation storage
+and are detached on success, cancellation, closure and channel drop;
+no forwarding task or timer is introduced.
+
+JVM token overloads reuse the guarded channel dequeue and cancellable
+readiness observer. The read loops over readiness until an item is actually
+acquired or closure/cancellation settles the originally returned Task.
+A cancelled readiness observer cannot consume an item; checking the token
+at the dequeue gate prevents a cancelled receive from removing one.
+There is no scheduler worker dedicated to a materialized read. A saved
+operation is independently active even before its authored observer awaits
+it; cancellation after successful delivery does not undo that delivery.
+Direct native scalar awaits retain the existing drop-safe, cancellation-first
+poll semantics. This is not a general native object payload or arbitrary
+async iterator ABI extension.
+
+Runtime and actual authored native debug/optimized Rust and JVM fixtures
+verify ready and suspended calls, token None, prior cancellation, FIFO
+removal, repeatable saved Task results, independent saved receive before an
+unrelated gate, closed/drained faults and readiness false, and 128
+concurrent writer/cancellation races per runtime with no lost or duplicated
+items. Native internal tests count linked-token observer registrations
+before and after all terminal paths and drop; the JVM fixture checks the
+actual channel and token observer collections after concurrent settlement.

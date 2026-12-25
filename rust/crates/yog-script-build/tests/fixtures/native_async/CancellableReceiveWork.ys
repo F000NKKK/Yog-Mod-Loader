@@ -1,0 +1,28 @@
+using System.Threading;
+using System.Threading.Tasks;
+using System.Threading.Channels;
+
+public sealed class CancellableReceiveWork {
+    public static async Task<i32> Receive(ChannelReader<i32> reader, CancellationToken token) => await reader.ReadAsync(token);
+    public static async Task<bool> Ready(ChannelReader<i32> reader, CancellationToken token) => await reader.WaitToReadAsync(token);
+
+    public static async Task<i32> SavedRead(ChannelReader<i32> reader, CancellationToken token) {
+        let task = reader.ReadAsync(token);
+        let one = await task;
+        return one + await task;
+    }
+
+    public static async Task<bool> SavedReady(ChannelReader<i32> reader, CancellationToken token) {
+        let task = reader.WaitToReadAsync(token);
+        let one = await task;
+        return one && await task;
+    }
+
+    public static async Task<i32> AfterGate(ChannelReader<i32> reader, CancellationToken token, Task<i32> gate) {
+        let task = reader.ReadAsync(token);
+        let delta = await gate;
+        return await task + delta;
+    }
+
+    public static async Task<i32> None(ChannelReader<i32> reader) => await reader.ReadAsync(CancellationToken.None);
+}

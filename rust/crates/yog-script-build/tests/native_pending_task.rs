@@ -1126,3 +1126,35 @@ fn scalar_stepped_loops_match_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const CANCELLABLE_RECEIVE: &str = include_str!("fixtures/native_async/CancellableReceiveWork.ys");
+
+#[test]
+fn cancellable_receive_has_direct_and_eager_native_paths() {
+    let code = lower_project_with_runtime(&[NativeSource {
+        name: "CancellableReceiveWork.ys",
+        text: CANCELLABLE_RECEIVE,
+    }])
+    .unwrap()
+    .code;
+    assert!(code.contains(".read_cancellable(&v_token).await?"));
+    assert!(code.contains(".wait_to_read_cancellable(&v_token).await?"));
+    assert!(code.contains(".read_task_cancellable(&v_token)"));
+    assert!(code.contains(".wait_to_read_task_cancellable(&v_token)"));
+    run_native(
+        "CancellableReceiveWork.ys",
+        CANCELLABLE_RECEIVE,
+        include_str!("fixtures/native_async/cancellable-receive-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn cancellable_receive_matches_real_jvm() {
+    let Some(result) = support::run(
+        &[("CancellableReceiveWork.ys", CANCELLABLE_RECEIVE)],
+        include_str!("fixtures/native_async/cancellable-receive-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
