@@ -1,0 +1,23 @@
+((java.util.function.Supplier<String>) () -> {
+    var q = new t.PrimitiveSingleScript.PrimitiveSingle();
+    java.util.function.BiPredicate<java.util.function.IntSupplier,int[]> agrees = (actual, expected) -> {
+        try { return actual.getAsInt() == (expected.length == 1 ? expected[0] : 0) && expected.length == 1; }
+        catch (IllegalStateException ex) {
+            return expected.length != 1 && ex.getMessage().equals(expected.length == 0 ? "the sequence has no items" : "the sequence has more than one item");
+        }
+    };
+    for(int n=0;n<20;n++) for(int seed=0;seed<7;seed++){
+        int[] values=new int[n];for(int i=0;i<n;i++)values[i]=(i*3+seed)%7-3;
+        if(!agrees.test(()->q.Direct(values),values))return "direct";
+        if(!agrees.test(()->q.Filter(values),java.util.Arrays.stream(values).filter(x->x>0).toArray()))return "filter";
+        for(int take:new int[]{-1,0,1,2,7,30,Integer.MAX_VALUE}){
+            int[] expected=java.util.Arrays.stream(values).skip(Math.max(0,n-Math.max(0,take))).filter(x->x>0).map(x->x*3).toArray();
+            if(!agrees.test(()->q.Fused(values,take),expected))return "fused";
+        }
+    }
+    if(q.LongWindow(new long[]{Long.MIN_VALUE,7},1)!=Long.MIN_VALUE)return "long";
+    if(!q.BoolWindow(new boolean[]{true,false},1))return "bool";
+    if(Float.floatToRawIntBits(q.FloatWindow(new float[]{1,-0f}))!=0x80000000)return "float";
+    if(Double.doubleToRawLongBits(q.DoubleValue(new double[]{Double.longBitsToDouble(0x7ff0000000001234L)}))!=0x7ff0000000001234L)return "double";
+    return "PASS";
+}).get()

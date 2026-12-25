@@ -210,6 +210,7 @@ pub enum PipelineTerminal<'a> {
     All(PrimitiveCallback<'a>),
     First,
     Last,
+    Single,
     Sum(Type),
     Min(Type),
     Max(Type),
@@ -246,6 +247,7 @@ impl Types {
                 PipelineTerminal::All(_)
                     | PipelineTerminal::First
                     | PipelineTerminal::Last
+                    | PipelineTerminal::Single
                     | PipelineTerminal::Sum(_)
                     | PipelineTerminal::Min(_)
                     | PipelineTerminal::Max(_)
@@ -348,6 +350,7 @@ impl Types {
             }
             ("First", ty) if ty == item => PipelineTerminal::First,
             ("Last", ty) if ty == item => PipelineTerminal::Last,
+            ("Single", ty) if ty == item => PipelineTerminal::Single,
             ("ToArray", Type::Array(element, 1)) if element.as_ref() == item => {
                 PipelineTerminal::ToArray
             }
@@ -362,6 +365,7 @@ impl Types {
                         | PipelineTerminal::Any
                         | PipelineTerminal::First
                         | PipelineTerminal::Last
+                        | PipelineTerminal::Single
                 ) =>
             {
                 Some(PrimitiveStage::Filter(self.primitive_callback(

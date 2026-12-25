@@ -89,6 +89,9 @@ impl Gen<'_> {
                     .element(&source, last),
             );
         }
+        if prefix == plan.stages.len() && matches!(plan.terminal, PipelineTerminal::Single) {
+            return Some(self.array_window(&source, &plan.stages).single(&source));
+        }
         let special = plan.stages[..prefix].iter().any(|stage| {
             matches!(
                 stage,
@@ -161,6 +164,9 @@ impl Gen<'_> {
             ),
             PipelineTerminal::Last => format!(
                 "{code}.reduce(($ysLinqLeft,$ysLinqRight) -> $ysLinqRight).orElseThrow(() -> new java.lang.IllegalStateException(\"the sequence has no items\"))"
+            ),
+            PipelineTerminal::Single => format!(
+                "{code}.reduce(($ysLinqLeft,$ysLinqRight) -> {{ throw new java.lang.IllegalStateException(\"the sequence has more than one item\"); }}).orElseThrow(() -> new java.lang.IllegalStateException(\"the sequence has no items\"))"
             ),
             PipelineTerminal::Sum(ty) => match ty {
                 Type::I32 => format!("{code}.reduce(0, java.lang.Math::addExact)"),
@@ -273,6 +279,15 @@ impl ArrayWindow {
         format!(
             "({source})[({} != 0 ? {index} : java.util.OptionalInt.empty().orElseThrow(() -> new java.lang.IllegalStateException(\"the sequence has no items\")))]",
             self.length
+        )
+    }
+
+    /// The one item is independent of direction. Preserve both failure
+    /// cases of the generic terminal without boxing or enumerating.
+    fn single(&self, source: &str) -> String {
+        format!(
+            "({source})[({} == 1 ? {} : {} == 0 ? java.util.OptionalInt.empty().orElseThrow(() -> new java.lang.IllegalStateException(\"the sequence has no items\")) : java.util.OptionalInt.empty().orElseThrow(() -> new java.lang.IllegalStateException(\"the sequence has more than one item\")))]",
+            self.length, self.start, self.length
         )
     }
 

@@ -32,6 +32,11 @@ fn effectful_and_potentially_throwing_queries_keep_general_jvm_semantics() {
             if (query.LastVisits(new int[]{5, -1, -3}) != 8) return "Last visits tail";
             try { query.LastDivided(new int[]{1, 2}, 0); return "Last fault skipped"; }
             catch (ArithmeticException expected) {}
+            if (query.SingleVisits(new int[]{-3, 0, 4, -5}) != 8) return "Single effects";
+            try { query.SingleDivided(new int[]{1, 2, 0}); return "Single did not stop"; }
+            catch (IllegalStateException expected) { if (!expected.getMessage().equals("the sequence has more than one item")) return "Single multiple"; }
+            try { query.SingleDivided(new int[]{0}); return "Single fault skipped"; }
+            catch (ArithmeticException expected) {}
             if (query.SumVisits(new int[]{1, 2, 3}) != 9) return "Sum effects";
             if (query.MinVisits(new int[]{4,1,2}) != 4) return "Min effects";
             if (query.AverageVisits(new int[]{1,2,3}) != 5.0) return "Average effects";
@@ -106,6 +111,20 @@ fn same_authored_extrema_and_average_match_generic_jvm_contract() {
             include_str!("fixtures/native_linq_pipeline/PrimitiveExtrema.ys"),
         )],
         include_str!("fixtures/native_linq_pipeline/extrema_jvm_driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn same_authored_single_matches_cardinality_and_fused_pipeline() {
+    let Some(result) = support::run(
+        &[(
+            "PrimitiveSingle.ys",
+            include_str!("fixtures/native_linq_pipeline/PrimitiveSingle.ys"),
+        )],
+        include_str!("fixtures/native_linq_pipeline/single_jvm_driver.java.txt"),
     ) else {
         return;
     };

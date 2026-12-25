@@ -1,0 +1,28 @@
+fn outcome(f: impl FnOnce() -> i32 + std::panic::UnwindSafe, expected: &[i32]) {
+    match (std::panic::catch_unwind(f), expected) {
+        (Ok(v), [one]) => assert_eq!(v, *one),
+        (Err(err), []) => assert_eq!(err.downcast_ref::<&str>().copied().or_else(|| err.downcast_ref::<String>().map(String::as_str)), Some("the sequence has no items")),
+        (Err(err), many) if many.len() > 1 => assert_eq!(err.downcast_ref::<&str>().copied().or_else(|| err.downcast_ref::<String>().map(String::as_str)), Some("the sequence has more than one item")),
+        _ => panic!("wrong cardinality"),
+    }
+}
+fn main() {
+    std::panic::set_hook(Box::new(|_| {}));
+    let q = YsPrimitiveSingle::new();
+    for n in 0..20 {
+        for seed in 0..7 {
+            let a = (0..n).map(|i| (i*3+seed)%7-3).collect::<Vec<i32>>();
+            outcome(|| q.ys_Direct(&a), &a);
+            outcome(|| q.ys_Filter(&a), &a.iter().copied().filter(|x|*x>0).collect::<Vec<_>>());
+            for take in [-1,0,1,2,7,30,i32::MAX] {
+                let t = take.max(0) as usize;
+                let wanted = a[a.len().saturating_sub(t)..].iter().rev().filter(|x|**x>0).map(|x|x*3).collect::<Vec<_>>();
+                outcome(|| q.ys_Fused(&a,take), &wanted);
+            }
+        }
+    }
+    assert_eq!(q.ys_LongWindow(&[i64::MIN, 7],1),i64::MIN);
+    assert!(q.ys_BoolWindow(&[true,false],1));
+    assert_eq!(q.ys_FloatWindow(&[1.0,-0.0]).to_bits(),0x80000000);
+    assert_eq!(q.ys_DoubleValue(&[f64::from_bits(0x7ff0000000001234)]).to_bits(),0x7ff0000000001234);
+}

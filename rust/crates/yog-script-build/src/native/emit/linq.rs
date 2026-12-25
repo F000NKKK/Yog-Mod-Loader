@@ -121,6 +121,9 @@ impl WindowSource {
                 let end = if last { "last" } else { "first" };
                 format!("*{source}.{end}().expect(\"the sequence has no items\")")
             }
+            PipelineTerminal::Single => format!(
+                "match &({source})[..] {{ [value] => *value, [] => panic!(\"the sequence has no items\"), _ => panic!(\"the sequence has more than one item\") }}"
+            ),
             _ => return None,
         })
     }
@@ -144,7 +147,7 @@ pub(super) fn emit_pipeline(
         && (window != 0
             || matches!(
                 plan.terminal,
-                PipelineTerminal::Last | PipelineTerminal::First
+                PipelineTerminal::Last | PipelineTerminal::First | PipelineTerminal::Single
             ))
         && let Some(result) = source.cardinality_or_copy(&plan.terminal)
     {
@@ -281,6 +284,9 @@ fn emit_terminal(
         }
         PipelineTerminal::First => format!("{code}.next().expect(\"the sequence has no items\")"),
         PipelineTerminal::Last => format!("{code}.last().expect(\"the sequence has no items\")"),
+        PipelineTerminal::Single => format!(
+            "{{ let mut ys_iter = {code}; let ys_one = ys_iter.next().expect(\"the sequence has no items\"); assert!(ys_iter.next().is_none(), \"the sequence has more than one item\"); ys_one }}"
+        ),
         PipelineTerminal::Sum(ty) => {
             let scalar = collection_scalar::scalar(&ty)?;
             match ty {

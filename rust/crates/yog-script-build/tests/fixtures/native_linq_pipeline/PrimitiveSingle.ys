@@ -1,0 +1,12 @@
+using System.Linq;
+
+public sealed class PrimitiveSingle {
+    public readonly i32 Direct(in i32[] values) => values.Single();
+    public readonly i64 LongWindow(in i64[] values, i32 skip) => values.Reverse().Skip(skip).Single();
+    public readonly f32 FloatWindow(in f32[] values) => values.TakeLast(1).Reverse().Single();
+    public readonly bool BoolWindow(in bool[] values, i32 take) => values.Take(take).Single();
+    public readonly f64 DoubleValue(in f64[] values) => values.Single();
+    public readonly i32 Filter(in i32[] values) => values.Single(x => x > 0);
+    public readonly i32 Fused(in i32[] values, i32 take) =>
+        values.TakeLast(take).Reverse().Where(x => x > 0).Select(x => x * 3).Single();
+}

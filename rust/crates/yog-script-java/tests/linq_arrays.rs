@@ -252,3 +252,32 @@ public sealed class Query {
         "{java}"
     );
 }
+
+#[test]
+fn single_checks_cardinality_without_boxing_only_for_proven_pipelines() {
+    let source = r#"
+using System.Linq;
+public sealed class Query {
+    public readonly bool Direct(in bool[] a) => a.Single();
+    public readonly f32 Window(in f32[] a, i32 take) => a.TakeLast(take).Reverse().Single();
+    public readonly i32 Filter(in i32[] a) => a.Single(x => x > 0);
+    public readonly i32 Risk(in i32[] a, i32 divisor) => a.Single(x => x / divisor > 0);
+}
+"#;
+    let java = support::java(source).unwrap();
+    assert_eq!(
+        java.matches("java.util.OptionalInt.empty().orElseThrow")
+            .count(),
+        4,
+        "{java}"
+    );
+    assert_eq!(
+        java.matches("java.util.Arrays.stream(a)").count(),
+        1,
+        "{java}"
+    );
+    assert!(java.contains(
+        ".reduce(($ysLinqLeft,$ysLinqRight) -> { throw new java.lang.IllegalStateException("
+    ));
+    assert!(java.contains("Enumerable.Single("), "{java}");
+}

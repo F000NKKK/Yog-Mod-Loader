@@ -67,6 +67,7 @@ fn refuses_effectful_fallible_or_escaping_pipelines() {
         "public readonly bool All(in i32[] a) => a.All(x => a[x] > 0);",
         "public readonly i32 First(in i32[] a) => a.First(x => { return x > 0; });",
         "public readonly i32 Last(in i32[] a) => a.Last(x => { return x > 0; });",
+        "public readonly i32 Single(in i32[] a, i32 divisor) => a.Single(x => x / divisor > 0);",
         "public readonly i32 Last(in i32[] a, i32 divisor) => a.Last(x => x / divisor > 0);",
         "public readonly i32 Count(in i32[] a) => a.TakeLast(a[0]).Count();",
         "public readonly i32 Count(in i32[] a) => a.Where(x => x > 0).TakeLast(2).Count();",
@@ -254,6 +255,54 @@ fn checked_extrema_and_average_preserve_natural_order_and_compensation() {
         format!(
             "{code}\n{}",
             include_str!("fixtures/native_linq_pipeline/extrema_rust_driver.txt")
+        ),
+    )
+    .unwrap();
+    let executable = directory.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for flags in [&[][..], &["-O"][..]] {
+        let result = Command::new(&rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&input)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let output = Command::new(&executable).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn checked_single_preserves_cardinality_and_fused_pipeline() {
+    let code = lower(
+        "PrimitiveSingle.ys",
+        include_str!("fixtures/native_linq_pipeline/PrimitiveSingle.ys"),
+    )
+    .unwrap_or_else(|e| panic!("{e:#?}"))
+    .code;
+    assert!(code.contains("the sequence has more than one item"));
+    assert!(code.contains("ys_iter.next().is_none()"));
+    assert!(!code.contains(".collect::<Vec<_>>()"));
+    let directory = std::env::temp_dir().join(format!("yog-native-single-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let input = directory.join("main.rs");
+    std::fs::write(
+        &input,
+        format!(
+            "{code}\n{}",
+            include_str!("fixtures/native_linq_pipeline/single_rust_driver.txt")
         ),
     )
     .unwrap();
