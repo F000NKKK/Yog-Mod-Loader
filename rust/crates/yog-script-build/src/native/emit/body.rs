@@ -29,6 +29,11 @@ impl<'a> Body<'a> {
     }
 
     pub fn return_expr(&mut self, e: &Expr) -> Result<()> {
+        crate::native::source_map::mark(&mut self.code, e.span);
+        self.return_value(e)
+    }
+
+    fn return_value(&mut self, e: &Expr) -> Result<()> {
         if self.scope.owner.is_some()
             && self.result.starts_with("Vec<")
             && !(matches!(e.kind, ExprKind::NewArray { .. })
@@ -154,6 +159,23 @@ impl<'a> Body<'a> {
     }
 
     fn statement(&mut self, statement: &Stmt) -> Result<()> {
+        // The for-loop's condition is emitted after its own initializer.
+        // Blocks have no executable source anchor of their own.
+        let span = match statement {
+            Stmt::Local {
+                binding: Binding::One(name),
+                ..
+            } => Some(name.span),
+            Stmt::Assign { place, .. } => Some(place.span),
+            Stmt::If { cond, .. } | Stmt::While { cond, .. } => Some(cond.span),
+            Stmt::Foreach { iter, .. } => Some(iter.span),
+            Stmt::Break(span) | Stmt::Continue(span) | Stmt::Return(_, span) => Some(*span),
+            Stmt::Expr(expr) => Some(expr.span),
+            _ => None,
+        };
+        if let Some(span) = span {
+            crate::native::source_map::mark(&mut self.code, span);
+        }
         match statement {
             Stmt::Local {
                 ty: declared,
@@ -357,6 +379,7 @@ impl<'a> Body<'a> {
                 self.code.push_str("{\n");
                 self.statement(init)?;
                 let depth = self.loops.len();
+                crate::native::source_map::mark(&mut self.code, cond.span);
                 self.code.push_str(&format!(
                     "'ys_loop_{depth}: while {} {{\n",
                     self.emit(cond)?
@@ -389,7 +412,7 @@ impl<'a> Body<'a> {
                 self.block(block)?;
                 self.code.push_str("}\n");
             }
-            Stmt::Return(Some(e), _) => self.return_expr(e)?,
+            Stmt::Return(Some(e), _) => self.return_value(e)?,
             Stmt::Return(None, _) if self.result == "()" => self.code.push_str("return;\n"),
             Stmt::Expr(e) if super::dictionary::is_call(e, self.types, self.scope) => {
                 self.code.push_str(&format!("{};\n", self.emit(e)?));

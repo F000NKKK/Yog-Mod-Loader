@@ -27,3 +27,28 @@ Documentation: [docs.rs](https://docs.rs/yog-script-build), [Yog](../../../READM
 ## License
 
 **AGPL-3.0-only**. [LICENSING.md](../../../LICENSING.md).
+
+### Native debug anchors
+
+The ordinary checked native statement emitter records explicit original
+UTF-8 byte spans on the exact generated Rust lines. Local declarations,
+assignments, control-flow conditions, loop initialization/iteration steps,
+calls and returns are anchored; synthetic code, constructors that are
+lowered as a single struct literal, and experimental async frames are not
+guessed. Anchors are comments and do not change Rust's executable semantics
+or its exported signatures.
+
+The project compiler emits `.g.rs.map.json` next to each authoritative
+`.g.rs` fragment. Version 1 identifies the project-relative authored and
+generated paths, deterministic FNV-1a 64-bit fingerprints of each file,
+and the exact entries (`generatedLine`, `sourceLine`,
+`sourceColumnUtf16`, `sourceStart`, `sourceEnd`). Lines and UTF-16
+columns start at one; byte offsets start at zero and the end is exclusive.
+Unmapped generated lines must remain generated lines; no nearest-line
+guessing is valid. The fingerprints detect accidental revision mismatch,
+not authenticate content. The debugger must use the map from the actual
+build and reject stale/edited sources. The sidecar is removed when the
+source is no longer in the native target.
+
+This establishes the mapping contract, not yet the IDLE debugger's full
+source stepping or the JVM's separate mapping.

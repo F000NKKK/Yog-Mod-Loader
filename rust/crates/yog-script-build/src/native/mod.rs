@@ -10,9 +10,11 @@ mod project;
 mod provider;
 mod ready_task;
 mod record;
+mod source_map;
 pub use files::{lower_paths, lower_paths_with_runtime};
 pub use project::{NativeSource, lower_project, lower_project_with_runtime};
 pub use provider::{Provider, ProviderParameter, Scalar, WireType};
+pub use source_map::{SourceAnchor, source_anchors};
 
 use std::collections::{BTreeMap, BTreeSet};
 

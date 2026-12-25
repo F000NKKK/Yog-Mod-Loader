@@ -302,3 +302,86 @@ fn colliding_java_wrappers_are_rejected_without_overwriting_sources() {
     assert!(error.contains("did not generate JVM source"));
     assert!(!f.0.join(yog_ids::project::SCRIPT_GENERATED).exists());
 }
+
+#[test]
+fn actual_native_fragment_has_precise_debug_anchors_and_prunes_them() {
+    let f = Fixture::new();
+    let authored = "// 🚀\r\npublic sealed class CellState {\r\n  public readonly i32 Run(i32 input) {\r\n    let mut total = input;\r\n    if (total > 0) {\r\n        total += 3;\r\n    }\r\n    return total;\r\n  }\r\n}\r\n";
+    fs::write(f.0.join("src/CellState.ys"), authored).unwrap();
+    f.generate(CONFIG).unwrap();
+    let base =
+        f.0.join(yog_ids::project::SCRIPT_GENERATED)
+            .join("rust/src");
+    let generated = base.join("CellState.g.rs");
+    let mapping = base.join("CellState.g.rs.map.json");
+    let code = fs::read_to_string(&generated).unwrap();
+    let map: serde_json::Value = serde_json::from_slice(&fs::read(&mapping).unwrap()).unwrap();
+    assert_eq!(map["version"], 1);
+    assert_eq!(map["source"], "src/CellState.ys");
+    assert_eq!(
+        map["generated"],
+        "obj/script-generated/rust/src/CellState.g.rs"
+    );
+    let entries = map["mappings"].as_array().unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry["sourceLine"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [4, 5, 6, 8]
+    );
+    for entry in entries {
+        let line = entry["generatedLine"].as_u64().unwrap() as usize;
+        assert!(
+            code.lines()
+                .nth(line - 1)
+                .unwrap()
+                .contains("/*yog-source:")
+        );
+    }
+    let anchor = &entries[3];
+    assert_eq!(anchor["sourceColumnUtf16"], 5);
+    let probe = f.0.join("src/probe.rs");
+    let native = f.0.join("obj/yog-script-native/native.g.rs");
+    fs::write(&probe, format!("include!({:?}); fn main() {{ assert_eq!(YsCellState::new().ys_Run(std::hint::black_box(7)), 10); }}", native.to_string_lossy())).unwrap();
+    let executable =
+        f.0.join(format!("debug-probe{}", std::env::consts::EXE_SUFFIX));
+    let build = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .args(["--edition=2024", "-g"])
+        .arg(&probe)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(Command::new(&executable).status().unwrap().success());
+    #[cfg(target_os = "linux")]
+    if let Ok(dwarf) = Command::new("readelf")
+        .arg("--debug-dump=decodedline")
+        .arg(&executable)
+        .output()
+    {
+        assert!(dwarf.status.success());
+        let return_line = anchor["generatedLine"].as_u64().unwrap().to_string();
+        let dwarf = String::from_utf8_lossy(&dwarf.stdout);
+        assert!(
+            dwarf.lines().any(|line| {
+                let columns = line.split_whitespace().collect::<Vec<_>>();
+                columns.len() >= 3 && columns[0] == "CellState.g.rs" && columns[1] == return_line
+            }),
+            "generated return line missing from real DWARF"
+        );
+    }
+    let old = map["sourceFingerprint"].clone();
+    fs::write(f.0.join("src/CellState.ys"), format!("\n{authored}")).unwrap();
+    f.generate(CONFIG).unwrap();
+    let next: serde_json::Value = serde_json::from_slice(&fs::read(&mapping).unwrap()).unwrap();
+    assert_ne!(next["sourceFingerprint"], old);
+    assert_eq!(next["mappings"][3]["sourceLine"], 9);
+    f.generate("[mod]\nid='mixed-probe'\n").unwrap();
+    assert!(!mapping.exists());
+}

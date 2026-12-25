@@ -10,13 +10,14 @@ use std::{
 #[derive(Clone, Copy)]
 pub(super) enum Backend {
     Rust,
+    RustMap,
     Java,
 }
 
 impl Backend {
     fn directory(self) -> &'static str {
         match self {
-            Self::Rust => "rust",
+            Self::Rust | Self::RustMap => "rust",
             Self::Java => "jvm",
         }
     }
@@ -24,6 +25,7 @@ impl Backend {
     fn extension(self) -> &'static str {
         match self {
             Self::Rust => "g.rs",
+            Self::RustMap => "g.rs.map.json",
             Self::Java => "g.java",
         }
     }

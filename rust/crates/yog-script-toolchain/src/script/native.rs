@@ -52,6 +52,7 @@ pub(crate) fn generate(
             remove_generated(&directory.join(name))?;
         }
         artifacts::publish(root, Backend::Rust, std::iter::empty())?;
+        artifacts::publish(root, Backend::RustMap, std::iter::empty())?;
         return Ok(NativeUnit::Absent);
     }
     if meta.id.replace('_', "-") == CRATE
@@ -110,6 +111,7 @@ pub(crate) fn generate(
     verify_file(&directory.join(SOURCE))?;
     verify_file(&directory.join(MANIFEST))?;
     artifacts::publish(root, Backend::Rust, output.fragments())?;
+    super::native_map::publish(root, &sources, &output)?;
     crate::write_if_changed(&directory.join(SOURCE), code)?;
     crate::write_if_changed(&directory.join(MANIFEST), manifest)?;
     Ok(unit)
