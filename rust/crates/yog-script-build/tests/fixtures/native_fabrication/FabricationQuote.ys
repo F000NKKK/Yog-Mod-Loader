@@ -1,0 +1,30 @@
+using Yog.Native;
+
+// Rows are the crafting subtotals of the root chip and each nested chip,
+// in traversal order. Round only after adding every discounted row.
+mod FabricationQuote {
+    [Provide("yog-vlsi:fabrication_quote")]
+    static f64[] Calculate(i32[] depths, f64[] subtotals, f64 printShare, i32 maxDepth) {
+        if (depths.Length == 0 || subtotals.Length / FabricationBill.MaterialCount != depths.Length
+            || subtotals.Length % FabricationBill.MaterialCount != 0) {
+            return new f64[0];
+        }
+        let mut bill = new FabricationBill();
+        for (let mut row = 0; row < depths.Length; row += 1) {
+            let depth = depths[row];
+            if (depth < 1 || depth > maxDepth) {
+                return new f64[0];
+            }
+            let mut share = printShare;
+            for (let mut level = 1; level < depth; level += 1) {
+                share *= printShare;
+            }
+            if (!bill.Add(share, in subtotals, row * FabricationBill.MaterialCount)) {
+                return new f64[0];
+            }
+        }
+        let mut total = new f64[FabricationBill.MaterialCount];
+        bill.WriteRounded(ref total);
+        return total;
+    }
+}

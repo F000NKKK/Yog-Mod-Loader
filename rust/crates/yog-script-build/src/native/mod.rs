@@ -146,6 +146,11 @@ fn source<'a>(
         collections: checked.types.collections(),
         ..Default::default()
     };
+    // Export signatures remain numeric wire values. Internally the same
+    // checked, owned models available to a class may be used by a provider.
+    records.bind(&mut scope);
+    scope.public_constants = Some(public_constants);
+    scope.classes = Some(classes);
     let mut code = String::new();
     let mut providers = BTreeMap::new();
     let mut mods = checked.file.decls.iter().filter(|decl| {

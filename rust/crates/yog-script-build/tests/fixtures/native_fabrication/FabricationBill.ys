@@ -1,0 +1,41 @@
+// One bill in resource-catalog order. Keep the unrounded amounts until
+// the last chip has been visited; never round an individual nested chip.
+public sealed class FabricationBill {
+    public const i32 MaterialCount = 6;
+    private const i32 RedstoneIndex = 0;
+    private const i32 IronIndex = 1;
+    private const i32 GoldIndex = 2;
+    private const i32 QuartzIndex = 3;
+    private const i32 WoodIndex = 4;
+    private const i32 StoneIndex = 5;
+
+    private f64 _redstone = 0.0;
+    private f64 _iron = 0.0;
+    private f64 _gold = 0.0;
+    private f64 _quartz = 0.0;
+    private f64 _wood = 0.0;
+    private f64 _stone = 0.0;
+
+    public bool Add(f64 share, in f64[] subtotals, i32 offset) {
+        if (offset < 0 || offset > subtotals.Length - MaterialCount) {
+            return false;
+        }
+        _redstone += subtotals[offset + RedstoneIndex] * share;
+        _iron += subtotals[offset + IronIndex] * share;
+        _gold += subtotals[offset + GoldIndex] * share;
+        _quartz += subtotals[offset + QuartzIndex] * share;
+        _wood += subtotals[offset + WoodIndex] * share;
+        _stone += subtotals[offset + StoneIndex] * share;
+        return true;
+    }
+
+    public readonly void WriteRounded(ref f64[] total) {
+        if (total.Length != MaterialCount) { return; }
+        total[RedstoneIndex] = Math.Ceiling(_redstone);
+        total[IronIndex] = Math.Ceiling(_iron);
+        total[GoldIndex] = Math.Ceiling(_gold);
+        total[QuartzIndex] = Math.Ceiling(_quartz);
+        total[WoodIndex] = Math.Ceiling(_wood);
+        total[StoneIndex] = Math.Ceiling(_stone);
+    }
+}

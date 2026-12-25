@@ -1,6 +1,6 @@
 use std::process::Command;
 
-use yog_script_build::native::lower;
+use yog_script_build::native::{NativeSource, RustSource, lower, lower_project};
 
 const QUOTE: &str = include_str!("fixtures/FabricationQuote.ys");
 
@@ -22,6 +22,37 @@ fn rejects_effectful_and_aliased_programs_before_emitting_any_rust() {
 #[test]
 fn compiles_the_unmodified_vlsi_quote_with_rustc_and_matches_reference() {
     let generated = lower("FabricationQuote.ys", QUOTE).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_quote(generated);
+}
+
+#[test]
+fn native_provider_reuses_owned_authored_billing_model_without_changing_wire_signature() {
+    let model = NativeSource {
+        name: "FabricationBill.ys",
+        text: include_str!("fixtures/native_fabrication/FabricationBill.ys"),
+    };
+    let provider = NativeSource {
+        name: "FabricationQuote.ys",
+        text: include_str!("fixtures/native_fabrication/FabricationQuote.ys"),
+    };
+    let generated = lower_project(&[model, provider]).unwrap_or_else(|e| panic!("{e:#?}"));
+    let previous = lower("FabricationQuote.ys", QUOTE).unwrap();
+    assert_eq!(generated.providers(), previous.providers());
+    assert!(generated.code.contains("YsFabricationBill::new()"));
+    assert!(
+        generated
+            .code
+            .contains("v_bill.ys_Add(v_share, &v_subtotals")
+    );
+    assert!(
+        generated
+            .code
+            .contains("v_bill.ys_WriteRounded(&mut v_total)")
+    );
+    assert_quote(generated);
+}
+
+fn assert_quote(generated: RustSource) {
     assert_eq!(
         generated
             .exports

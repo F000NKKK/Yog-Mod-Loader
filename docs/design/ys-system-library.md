@@ -197,6 +197,20 @@ explicit byte bindings and early break/continue. The checked loop item
 type must exactly match the actual array item; mutable iteration and
 generic byte collection views remain unsupported by this native subset.
 
+### Native providers using owned models
+
+The public entry point and the decoded numeric wire signature of a
+`mod` provider remain unchanged. Its checked function body can now use
+the same project-local sealed class construction, mutable receiver calls,
+borrowed arrays and checked class constants as ordinary native methods.
+This does not add object values to provider signatures, permit escaped
+borrows or add a runtime dependency. The real VLSI `FabricationQuote.ys`
+and `FabricationBill.ys` fixtures reuse one owned 48-byte model rather
+than repeat the billing rules in a provider and a Rust caller. The old
+and new provider metadata are identical; the same 4096 nested-quote
+cases execute in generated Rust debug/release and the actual JVM, with
+identical rounded results and rejection of malformed inputs.
+
 ### Native binary32 arithmetic
 
 Ordinary native methods and sealed-class scalar fields can now use
