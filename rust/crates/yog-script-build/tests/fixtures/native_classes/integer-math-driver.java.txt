@@ -1,0 +1,19 @@
+((java.util.function.Supplier<String>) () -> {
+    var m=new t.IntegerMathScript.IntegerMath();
+    int[] ints={Integer.MIN_VALUE,Integer.MAX_VALUE,-1,0,1,255};
+    long[] longs={Long.MIN_VALUE,Long.MAX_VALUE,-1,0,1,65535};
+    for(int x:ints) { if(m.Abs(x)!=Math.abs(x)||m.Sign(x)!=Integer.signum(x))return "abs/sign"; for(int y:ints){
+        if(m.Min(x,y)!=Math.min(x,y)||m.Max(x,y)!=Math.max(x,y)||m.Clamp(x,Math.min(x,y),Math.max(x,y))!=x)return "int";
+    }}
+    for(long x:longs) { if(m.WideAbs(x)!=Math.abs(x)||m.WideSign(x)!=Long.signum(x))return "wide abs/sign"; for(long y:longs){
+        if(m.WideMin(x,y)!=Math.min(x,y)||m.WideMax(x,y)!=Math.max(x,y)||m.WideClamp(x,Math.min(x,y),Math.max(x,y))!=x)return "wide";
+    }}
+    try{m.Clamp(0,1,-1);return "invalid clamp";}catch(IllegalArgumentException expected){}
+    try{m.WideClamp(0,1,-1);return "invalid wide clamp";}catch(IllegalArgumentException expected){}
+    int bits=0x5ca11e5d;
+    for(int i=0;i<262144;i++){bits=bits*1664525+1013904223;float value=Float.intBitsToFloat(bits);int x=(int)value;
+        if(m.Byte(value)!=Math.min(Math.max(x,0),255)||m.Word(value)!=Math.min(Math.max(x,0),65535)||m.Noncanonical(value)!=Math.min(Math.max(x,-1),255))return "float clamp";
+    }
+    for(float v:new float[]{Float.NaN,Float.POSITIVE_INFINITY,Float.NEGATIVE_INFINITY,-0f,0f,254.999f,255f,255.999f,65535f,65536f})if(m.ByteOnce(v)!=Math.min(Math.max((int)v,0),255))return "effect";
+    return m.Effects()==10?"PASS":"effects";
+}).get()

@@ -717,10 +717,34 @@ fn call(
             {
                 Ok(float32_extreme(name, x, y))
             }
-            ("Max", [a, b], [x, y], Type::I32)
-                if ty(types, &a.value)? == &Type::I32 && ty(types, &b.value)? == &Type::I32 =>
+            ("Min" | "Max", [a, b], [x, y], kind @ (Type::I32 | Type::I64))
+                if ty(types, &a.value)? == kind && ty(types, &b.value)? == kind =>
             {
-                Ok(format!("std::cmp::max({x}, {y})"))
+                let operation = if name == "Min" { "min" } else { "max" };
+                Ok(format!("std::cmp::{operation}({x}, {y})"))
+            }
+            ("Abs", [arg], [value], kind @ (Type::I32 | Type::I64))
+                if ty(types, &arg.value)? == kind =>
+            {
+                // The JVM API wraps the signed minimum, even in debug builds.
+                Ok(format!("({value}).wrapping_abs()"))
+            }
+            ("Sign", [arg], [value], Type::I32)
+                if matches!(ty(types, &arg.value)?, Type::I32 | Type::I64) =>
+            {
+                Ok(format!("(({value}).signum() as i32)"))
+            }
+            ("Clamp", [a, b, c], [value, min, max], kind @ (Type::I32 | Type::I64))
+                if [a, b, c]
+                    .iter()
+                    .all(|arg| types.of(&arg.value) == Some(kind)) =>
+            {
+                if kind == &Type::I32
+                    && let Some(narrowed) = narrow_saturating_clamp(a, b, c, types, scope)
+                {
+                    return narrowed;
+                }
+                Ok(format!("({value}).clamp({min}, {max})"))
             }
             _ => Err("unsupported native numeric intrinsic".into()),
         };
@@ -899,6 +923,36 @@ fn narrow_float_math(e: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Resul
         return None;
     }
     Some(expression(value, types, scope).map(|value| format!("({value}).{operation}()")))
+}
+
+/// A checked float-to-i32 cast followed by a literal unsigned clamp is
+/// exactly a saturating conversion to that unsigned width and back to i32.
+/// NaN maps to zero, infinities saturate; the input is evaluated once.
+fn narrow_saturating_clamp(
+    value: &ast::Arg,
+    min: &ast::Arg,
+    max: &ast::Arg,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    if !matches!(min.value.kind, ExprKind::Int(0))
+        || types.conversion(&value.value).is_some()
+        || types.recast(&value.value).is_some()
+    {
+        return None;
+    }
+    let target = match max.value.kind {
+        ExprKind::Int(255) => "u8",
+        ExprKind::Int(65535) => "u16",
+        _ => return None,
+    };
+    let ExprKind::Cast { expr, .. } = &value.value.kind else {
+        return None;
+    };
+    if types.of(expr)? != &Type::F32 {
+        return None;
+    }
+    Some(expression(expr, types, scope).map(|value| format!("((({value}) as {target}) as i32)")))
 }
 
 /// Java Math propagates either NaN, and orders -0 below +0. Rust's

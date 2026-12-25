@@ -1,0 +1,23 @@
+fn main() {
+    let mut m = YsIntegerMath::new();
+    let ints = [i32::MIN, i32::MAX, -1, 0, 1, 255];
+    let longs = [i64::MIN, i64::MAX, -1, 0, 1, 65535];
+    for a in ints { assert_eq!(m.ys_Abs(a), a.wrapping_abs()); assert_eq!(m.ys_Sign(a), a.signum()); for b in ints {
+        assert_eq!(m.ys_Min(a,b), a.min(b)); assert_eq!(m.ys_Max(a,b), a.max(b));
+        assert_eq!(m.ys_Clamp(a,a.min(b),a.max(b)), a);
+    }}
+    for a in longs { assert_eq!(m.ys_WideAbs(a), a.wrapping_abs()); assert_eq!(m.ys_WideSign(a), a.signum() as i32); for b in longs {
+        assert_eq!(m.ys_WideMin(a,b), a.min(b)); assert_eq!(m.ys_WideMax(a,b), a.max(b));
+        assert_eq!(m.ys_WideClamp(a,a.min(b),a.max(b)), a);
+    }}
+    assert!(std::panic::catch_unwind(||m.ys_Clamp(0,1,-1)).is_err());
+    assert!(std::panic::catch_unwind(||m.ys_WideClamp(0,1,-1)).is_err());
+    let mut bits=0x5ca11e5du32;
+    for _ in 0..262144 { bits=bits.wrapping_mul(1664525).wrapping_add(1013904223); let value=f32::from_bits(bits);
+        assert_eq!(m.ys_Byte(value),(value as i32).clamp(0,255));
+        assert_eq!(m.ys_Word(value),(value as i32).clamp(0,65535));
+        assert_eq!(m.ys_Noncanonical(value),(value as i32).clamp(-1,255));
+    }
+    for v in [f32::NAN,f32::INFINITY,f32::NEG_INFINITY,-0.0,0.0,254.999,255.0,255.999,65535.0,65536.0] { assert_eq!(m.ys_ByteOnce(v),(v as i32).clamp(0,255)); }
+    assert_eq!(m.ys_Effects(),10);
+}

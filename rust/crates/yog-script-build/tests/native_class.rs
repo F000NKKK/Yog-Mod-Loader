@@ -108,7 +108,7 @@ fn unsupported_class_semantics_do_not_emit_partial_rust() {
         "public sealed class A { private i32 x; public A(i32 a) { if (a > 0) { this.x = a; } else { this.x = 0; } } }",
         "public sealed class A { private i32[] x = new i32[2]; public readonly i32[] Expose() => this.x; }",
         "public sealed class A { public readonly i32[] Expose(in i32[] values) => values; }",
-        "public sealed class A { public i32 F(i32 x) => Math.Min(x, 0); }",
+        "public sealed class A { public i32 F(f32 x) => Math.Sign(x); }",
     ] {
         assert!(lower("Refusal.ys", source).is_err(), "{source}");
     }
