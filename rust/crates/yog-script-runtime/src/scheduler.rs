@@ -163,16 +163,34 @@ where
     T: Send + Sync + 'static,
     F: Future<Output = Result<T, TaskError>> + Send + 'static,
 {
+    start_current_with(future, Arc::new)
+}
+
+pub(crate) fn start_current_shared<T, F>(future: F) -> Task<T>
+where
+    T: Send + Sync + 'static,
+    F: Future<Output = crate::TaskOutcome<T>> + Send + 'static,
+{
+    start_current_with(future, std::convert::identity)
+}
+
+fn start_current_with<T, U, F, Publish>(future: F, publish: Publish) -> Task<T>
+where
+    T: Send + Sync + 'static,
+    U: Send + 'static,
+    F: Future<Output = Result<U, TaskError>> + Send + 'static,
+    Publish: FnOnce(U) -> Arc<T> + Send + 'static,
+{
     let mut future = Box::pin(future);
     // The first worker poll always refreshes any registered waker. Completion
     // between this poll and scheduling is observed on that worker poll.
     let mut context = Context::from_waker(Waker::noop());
     match poll_frame(future.as_mut(), &mut context) {
-        Poll::Ready(Ok(value)) => Task::from_result(value),
+        Poll::Ready(Ok(value)) => Task::from_outcome(Ok(publish(value))),
         Poll::Ready(Err(error)) => Task::from_error(error),
         Poll::Pending => match Handle::try_current() {
             Ok(handle) if handle.runtime_flavor() == RuntimeFlavor::MultiThread => {
-                spawn_on(&handle, future).task()
+                spawn_on_with(&handle, future, publish).task()
             }
             _ => Task::from_error(TaskError::fault(
                 "pending task requires an entered Yog scheduler",
@@ -221,13 +239,23 @@ where
     T: Send + Sync + 'static,
     F: Future<Output = Result<T, TaskError>> + Send + 'static,
 {
+    spawn_on_with(handle, future, Arc::new)
+}
+
+fn spawn_on_with<T, U, F, Publish>(handle: &Handle, future: F, publish: Publish) -> ScheduledTask<T>
+where
+    T: Send + Sync + 'static,
+    U: Send + 'static,
+    F: Future<Output = Result<U, TaskError>> + Send + 'static,
+    Publish: FnOnce(U) -> Arc<T> + Send + 'static,
+{
     let completion = TaskCompletionSource::new();
     let task = completion.task();
     let guard = ScheduledCompletion {
         completion: Some(completion),
     };
     // A single worker task owns the frame and completion guard.
-    let abort = handle.spawn(run(future, guard)).abort_handle();
+    let abort = handle.spawn(run(future, guard, publish)).abort_handle();
     ScheduledTask { task, abort }
 }
 
@@ -252,13 +280,14 @@ impl<T> Drop for ScheduledCompletion<T> {
     }
 }
 
-async fn run<T, F>(future: F, guard: ScheduledCompletion<T>)
+async fn run<T, U, F, Publish>(future: F, guard: ScheduledCompletion<T>, publish: Publish)
 where
-    F: Future<Output = Result<T, TaskError>>,
+    F: Future<Output = Result<U, TaskError>>,
+    Publish: FnOnce(U) -> Arc<T>,
 {
     let mut future = pin!(future);
     let outcome = poll_fn(|cx| poll_frame(future.as_mut(), cx)).await;
-    guard.finish(outcome.map(Arc::new));
+    guard.finish(outcome.map(publish));
 }
 
 fn poll_frame<T, F>(future: Pin<&mut F>, cx: &mut Context<'_>) -> Poll<Result<T, TaskError>>

@@ -74,12 +74,27 @@ impl<T> Task<T> {
         crate::scheduler::start_current(future)
     }
 
+    /// Execute a frame whose result is already a shared owner. This is the
+    /// native representation of an authored Task<Shared<T>>: observers
+    /// receive that same Arc, not an Arc around a second Arc.
+    pub fn start_shared<F>(future: F) -> Self
+    where
+        T: Send + Sync + 'static,
+        F: Future<Output = TaskOutcome<T>> + Send + 'static,
+    {
+        crate::scheduler::start_current_shared(future)
+    }
+
+    pub(crate) fn from_outcome(outcome: TaskOutcome<T>) -> Self {
+        Self {
+            storage: Storage::Ready(outcome),
+        }
+    }
+
     /// A task already successfully completed. No pending state or wait queue.
     #[must_use]
     pub fn from_result(value: T) -> Self {
-        Self {
-            storage: Storage::Ready(Ok(Arc::new(value))),
-        }
+        Self::from_outcome(Ok(Arc::new(value)))
     }
 
     /// A task already terminated with a failure or cancellation.

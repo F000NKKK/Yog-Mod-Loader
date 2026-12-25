@@ -221,3 +221,18 @@ measured 56.231/56.052 ns for materialized Task observation and
 26.335/26.163 ns for direct fused await, with zero allocations per
 warmed operation on both paths. This is primitive-level timing, not whole
 application or scheduler throughput.
+
+### Shared task results
+
+`Task::start_shared` is the compiler path for an already-owned
+`Arc<T>` result (for example a native asynchronous DI resolution). It
+uses the same eager frame poll, pending scheduler and completion state as
+`Task::start`, publishing the original owner instead of allocating an
+`Arc<Arc<T>>`. Ordinary Task result representation and cancellation are
+unchanged.
+
+Local Release microbenchmark of an already-owned ready result (AMD EPYC
+9V45, Rust 1.100, pinned CPU 3/4, 18 alternating samples of 262144
+calls): nested result 45.444/45.834 ns; shared result 30.944/31.749 ns.
+Allocations per ready call decreased from two to one (the eagerly polled
+frame remains). This measures result publication, not DI lookup throughput.

@@ -1,0 +1,17 @@
+using System.DependencyInjection;
+using System.Threading.Tasks;
+
+public sealed class AsyncHostServices {
+    public static async Task<Shared<Clock>> Clock(Shared<Scope> scope)
+        => await scope.Value.ResolveAsync<Clock>();
+
+    public static async Task<Shared<Clock>> PrimaryClock(Shared<Scope> scope) {
+        return await scope.Value.ResolveKeyedAsync<Clock, Primary>();
+    }
+
+    public static async Task<Shared<i32>> Count(Shared<Scope> scope)
+        => await scope.Value.ResolveAsync<i32>();
+
+    public static async Task<Shared<Settings>> Settings(Shared<Scope> scope)
+        => await scope.Value.ResolveAsync<Settings>();
+}

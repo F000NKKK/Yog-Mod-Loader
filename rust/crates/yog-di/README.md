@@ -260,3 +260,33 @@ fabricating a value. JVM uses its existing independent YS container; sharing
 objects between a JVM and Rust process or runtime is not supported by this
 binding. General source-level registration and async native DI lowering
 remain subsequent work.
+
+### Native asynchronous scope lease
+
+For an opt-in runtime-linked native adapter, an owned `Shared<Scope>`
+keeps the existing Rust scope alive across suspension:
+
+```csharp
+public static async Task<Shared<Clock>> ResolveClock(Shared<Scope> scope)
+    => await scope.Value.ResolveAsync<Clock>();
+```
+
+The generated Rust function consumes `Arc<yog_di::Scope>` and returns
+`yog_script_runtime::Task<YsClock>`. The runtime Task already observes an
+Arc result, so the existing service handle is published directly rather than
+wrapping it in another Arc. On the host, create the scope with
+`Arc::new(container.scope())`, enter the existing scheduler for pending
+work, and pass an owned clone when retaining the scope locally.
+`ResolveKeyedAsync<Clock, Primary>()` uses the same typed key and cache.
+A synchronous registration can still complete on the invoking thread;
+a suspending registration uses that same graph and scheduler.
+
+The frame releases its scope lease on completion/failure or scheduler
+cancellation. Scope disposal still requires exclusive ownership (for
+example, `Arc::get_mut` after pending activations finish); escaped service
+handles remain valid. Dropping an observer does not cancel the activation.
+This checked slice supports direct awaits in static adapters returning
+`Task<Shared<T>>` for the supported concrete scalar/class/record types.
+Borrowed scopes cannot escape into a native task, and general authored
+async DI composition/registration or JVM↔Rust object sharing remains
+separate work.

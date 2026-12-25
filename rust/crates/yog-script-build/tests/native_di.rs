@@ -244,5 +244,7 @@ fn borrowed_shared_handle_does_not_authorize_mutation_or_unchecked_escape() {
     }
 }
 
+#[path = "native_di/async_resolution.rs"]
+mod async_resolution;
 #[path = "native_di/injected.rs"]
 mod injected;

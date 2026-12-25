@@ -238,3 +238,78 @@ fn native_semaphore_direct_await_benchmark() {
         old[9], fused[9]
     );
 }
+
+#[test]
+fn shared_task_result_does_not_wrap_the_existing_owner() {
+    use std::sync::Arc;
+    use yog_script_runtime::Task;
+    let service = Arc::new(73);
+    let mut resolved = None;
+    let shared = allocations(|| {
+        let owner = service.clone();
+        resolved = Some(Task::start_shared(async move { Ok(owner) }));
+    });
+    let nested = allocations(|| {
+        let owner = service.clone();
+        let task = Task::start(async move { Ok(owner) });
+        assert!(Arc::ptr_eq(
+            task.result().unwrap().unwrap().as_ref(),
+            &service
+        ));
+    });
+    assert!(Arc::ptr_eq(
+        &resolved.unwrap().result().unwrap().unwrap(),
+        &service
+    ));
+    assert_eq!(
+        nested,
+        shared + 1,
+        "shared result must omit its extra Arc allocation"
+    );
+}
+
+#[test]
+#[ignore = "local release-mode microbenchmark"]
+fn shared_task_result_benchmark() {
+    use std::{sync::Arc, time::Instant};
+    use yog_script_runtime::Task;
+    let service = Arc::new(73_i32);
+    let nested = || {
+        let owner = black_box(service.clone());
+        let result = Task::start(async move { Ok(owner) });
+        assert!(Arc::ptr_eq(
+            result.result().unwrap().unwrap().as_ref(),
+            &service
+        ));
+    };
+    let shared = || {
+        let owner = black_box(service.clone());
+        let result = Task::start_shared(async move { Ok(owner) });
+        assert!(Arc::ptr_eq(&result.result().unwrap().unwrap(), &service));
+    };
+    let nested_allocations = allocations(nested);
+    let shared_allocations = allocations(shared);
+    assert_eq!(nested_allocations, shared_allocations + 1);
+    fn measure(work: impl Fn()) -> f64 {
+        const N: usize = 1 << 18;
+        let start = Instant::now();
+        for _ in 0..N {
+            black_box(&work)();
+        }
+        start.elapsed().as_secs_f64() * 1e9 / N as f64
+    }
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    for _ in 0..9 {
+        before.push(measure(nested));
+        after.push(measure(shared));
+        after.push(measure(shared));
+        before.push(measure(nested));
+    }
+    before.sort_by(f64::total_cmp);
+    after.sort_by(f64::total_cmp);
+    eprintln!(
+        "shared task ready result ns: nested {:.3}, direct {:.3}; allocations {} -> {}",
+        before[9], after[9], nested_allocations, shared_allocations
+    );
+}

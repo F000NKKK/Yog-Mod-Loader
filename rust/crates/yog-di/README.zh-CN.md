@@ -80,3 +80,16 @@ ContainerBuilder 中注册同一个生成类型；两个调用方共享同一个
 任意别名、通用原生 YS 注册、异步解析及 JVM 与 Rust
 之间的对象共享尚未实现；
 JVM 仍使用独立的现有容器。
+
+### 原生异步作用域租约
+
+实验性 `--runtime` 后端支持拥有型 Shared<Scope>：
+`public static async Task<Shared<Clock>> ResolveClock(Shared<Scope> scope)
+=> await scope.Value.ResolveAsync<Clock>();`。生成 Rust 接收
+Arc<yog_di::Scope>，返回 yog_script_runtime::Task<YsClock>；
+Task 的观察结果已是 Arc，因此无需额外的 Arc 包装。
+ResolveKeyedAsync 复用同一类型化键、依赖图和生命周期缓存。
+挂起使用已进入的共享调度器；完成、失败或调度器取消后释放作用域租约，
+不会使已返回的服务句柄失效。显式 dispose_async 仍要求独占所有权。
+丢弃观察者不取消激活。当前仅支持直接 await 的静态适配器
+以及已支持的具体 Shared<T> 结果；通用原生异步 DI 注册及 JVM/Rust 跨运行时对象共享尚未实现。

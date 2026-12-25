@@ -1,0 +1,53 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<dev.yog.script.Shared<t.ClockScript.Clock>>();
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var clock = new dev.yog.script.Shared<>(new t.ClockScript.Clock(42));
+        var clockType=dev.yog.script.Type.Of(t.ClockScript.Clock.class);
+        var primaryType=dev.yog.script.Type.Of(t.PrimaryScript.Primary.class);
+        var countType=dev.yog.script.Type.Of(dev.yog.script.host.Int32.class);
+        var settingsType=dev.yog.script.Type.Of(t.SettingsScript.Settings.class);
+        var builder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+        builder.RegisterAsync(clockType,dev.yog.script.dependencyinjection.Lifetime.Scoped,()-> {
+            calls.incrementAndGet();
+            return gate.Task();
+        });
+        builder.RegisterKeyed(clockType,primaryType,dev.yog.script.dependencyinjection.Lifetime.Scoped,
+            ()->new dev.yog.script.Shared<>(new t.ClockScript.Clock(73)));
+        var count=new dev.yog.script.Shared<>(17);
+        builder.Register(countType,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->count);
+        var settings=new dev.yog.script.Shared<>(new t.SettingsScript.Settings(-8,15));
+        builder.Register(settingsType,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->settings);
+        var root=builder.Build();
+        var scope=root.CreateScope();
+        var lease=new dev.yog.script.Shared<>(scope);
+        var first=t.AsyncHostServicesScript.AsyncHostServices.Clock(lease);
+        if(first.IsCompleted()||calls.get()!=1)return "activation";
+        if(!scope.DisposeAsync().IsFaulted())return "closed during activation";
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(8);
+        var futures=new java.util.ArrayList<java.util.concurrent.Future<java.util.ArrayList<dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<t.ClockScript.Clock>>>>>();
+        for(int i=0;i<8;i++) futures.add(pool.submit(()-> {
+            var results=new java.util.ArrayList<dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<t.ClockScript.Clock>>>();
+            for(int n=0;n<256;n++)results.add(t.AsyncHostServicesScript.AsyncHostServices.Clock(lease));
+            return results;
+        }));
+        var tasks=new java.util.ArrayList<dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<t.ClockScript.Clock>>>();
+        for(var result:futures)tasks.addAll(result.get());
+        pool.shutdown();
+        if(calls.get()!=1 || tasks.stream().anyMatch(dev.yog.script.threading.tasks.Task::IsCompleted))return "early";
+        if(!dev.yog.script.Shared.Same(count,t.AsyncHostServicesScript.AsyncHostServices.Count(lease).Result()))return "count";
+        if(!dev.yog.script.Shared.Same(settings,t.AsyncHostServicesScript.AsyncHostServices.Settings(lease).Result()))return "settings";
+        var keyed=t.AsyncHostServicesScript.AsyncHostServices.PrimaryClock(lease).Result();
+        if(!dev.yog.script.Shared.Same(keyed,scope.ResolveKeyed(clockType,primaryType))||keyed.Value().Ticks()!=73)return "keyed";
+        gate.SetResult(clock);
+        if(!dev.yog.script.Shared.Same(clock,first.Result()))return "identity";
+        for(var task:tasks)if(!dev.yog.script.Shared.Same(clock,task.Result()))return "shared";
+        if(calls.get()!=1)return "duplicate activation";
+        scope.Dispose();
+        if(!t.AsyncHostServicesScript.AsyncHostServices.Clock(lease).IsFaulted()||clock.Value().Ticks()!=42)return "closed";
+        root.Dispose();
+        var missing=new dev.yog.script.dependencyinjection.ContainerBuilder().Build().CreateScope();
+        if(!t.AsyncHostServicesScript.AsyncHostServices.Clock(new dev.yog.script.Shared<>(missing)).IsFaulted())return "missing";
+        return "PASS";
+    }catch(Throwable failure){return failure.toString();}
+}).get()

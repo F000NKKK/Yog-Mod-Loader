@@ -1,0 +1,125 @@
+use std::{
+    future::Future, num::NonZeroUsize, pin::pin, task::{Context, Poll, Wake, Waker},
+    sync::atomic::{AtomicUsize, Ordering}, thread, time::{Duration, Instant}
+};
+use yog_di::{Arc, ContainerBuilder, Lifetime, Error};
+use yog_script_runtime::{Scheduler, TaskCompletionSource, TaskError};
+
+struct ThreadWake(thread::Thread);
+impl Wake for ThreadWake { fn wake(self: Arc<Self>) { self.0.unpark(); } }
+fn wait<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future);
+    let waker = Waker::from(Arc::new(ThreadWake(thread::current())));
+    let deadline = Instant::now()+Duration::from_secs(8);
+    loop {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut Context::from_waker(&waker)) { return value; }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(!remaining.is_zero());
+        thread::park_timeout(remaining);
+    }
+}
+fn scheduler() -> Scheduler {
+    Scheduler::from_plan(yog_scheduler_plan(NonZeroUsize::new(2).unwrap())).unwrap()
+}
+fn main() {
+    let gate = TaskCompletionSource::new();
+    let pending = gate.task();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let clock = Arc::new(YsClock::new(42));
+    let held = clock.clone();
+    let activations = calls.clone();
+    let mut builder = ContainerBuilder::new();
+    builder.register_async::<YsClock,_,_,_>(Lifetime::Scoped, (), move |()| {
+        let pending = pending.clone();
+        let held = held.clone();
+        let calls = activations.clone();
+        async move {
+            calls.fetch_add(1, Ordering::SeqCst);
+            pending.observe().await.unwrap();
+            held
+        }
+    }).unwrap();
+    builder.register_keyed::<YsClock,YsPrimary,_,_>(Lifetime::Scoped,(),|()| Arc::new(YsClock::new(73))).unwrap();
+    let count = Arc::new(17);
+    builder.instance::<i32>(count.clone()).unwrap();
+    let settings = Arc::new(YsSettings::new(-8,15));
+    builder.instance::<YsSettings>(settings.clone()).unwrap();
+    let mut root = builder.build().unwrap();
+    let mut scope = Arc::new(root.scope());
+    let pool = scheduler();
+    let first = pool.with_context(|| YsAsyncHostServices::ys_Clock(scope.clone()));
+    assert!(!first.is_completed());
+    assert_eq!(calls.load(Ordering::SeqCst),1);
+    assert!(Arc::get_mut(&mut scope).is_none());
+    assert_eq!(wait(root.dispose_async()), Err(Error::ContainerInUse));
+    drop(first.observe());
+    let results = thread::scope(|workers| {
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let scope = &scope;
+            let pool = &pool;
+            handles.push(workers.spawn(move || {
+                (0..256).map(|_| pool.with_context(|| YsAsyncHostServices::ys_Clock(scope.clone()))).collect::<Vec<_>>()
+            }));
+        }
+        handles.into_iter().flat_map(|handle| handle.join().unwrap()).collect::<Vec<_>>()
+    });
+    assert_eq!(calls.load(Ordering::SeqCst),1);
+    assert!(results.iter().all(|task| !task.is_completed()));
+    // Independent cached synchronous registration is resolved immediately,
+    // with no scheduler requirement and no extra shared owner allocation.
+    let number = YsAsyncHostServices::ys_Count(scope.clone());
+    assert!(Arc::ptr_eq(&count,&number.result().unwrap().unwrap()));
+    assert!(Arc::ptr_eq(&settings,&YsAsyncHostServices::ys_Settings(scope.clone()).result().unwrap().unwrap()));
+    let keyed = YsAsyncHostServices::ys_PrimaryClock(scope.clone()).result().unwrap().unwrap();
+    assert!(Arc::ptr_eq(&keyed,&scope.resolve_keyed::<YsClock,YsPrimary>().unwrap()));
+    assert_eq!(keyed.ys_Ticks(),73);
+    gate.try_set_result(());
+    assert!(Arc::ptr_eq(&clock,&wait(first.observe()).unwrap()));
+    for task in results { assert!(Arc::ptr_eq(&clock,&wait(task.observe()).unwrap())); }
+    assert_eq!(calls.load(Ordering::SeqCst),1);
+    assert!(Arc::ptr_eq(&clock,&wait(scope.resolve_async::<YsClock>()).unwrap()));
+    // A terminal task does not retain its scope lease; explicit Rust lifetime
+    // disposal remains exclusive and never invalidates an escaped result.
+    assert_eq!(Arc::strong_count(&scope),1,"terminal observations must not retain an activation lease");
+    pool.shutdown(Duration::from_secs(1));
+    wait(Arc::get_mut(&mut scope).unwrap().dispose_async()).unwrap();
+    assert!(YsAsyncHostServices::ys_Clock(scope.clone()).is_faulted());
+    assert_eq!(clock.ys_Ticks(),42);
+    drop(scope);
+    wait(root.dispose_async()).unwrap();
+    let missing = Arc::new(ContainerBuilder::new().build().unwrap().scope());
+    assert!(YsAsyncHostServices::ys_Clock(missing).is_faulted());
+
+    // Cancellation of a scheduler-owned frame drops its Arc<Scope> lease
+    // and the graph's activation reservation; a new runtime can retry it.
+    let gate = TaskCompletionSource::new();
+    let pending = gate.task();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = calls.clone();
+    let mut builder = ContainerBuilder::new();
+    builder.register_async::<YsClock,_,_,_>(Lifetime::Scoped,(),move |()| {
+        let pending = pending.clone();
+        let calls = observed.clone();
+        async move {
+            let attempt = calls.fetch_add(1,Ordering::SeqCst) as i32;
+            pending.observe().await.unwrap();
+            Arc::new(YsClock::new(attempt))
+        }
+    }).unwrap();
+    let scope = Arc::new(builder.build().unwrap().scope());
+    let pool = scheduler();
+    let cancelled = pool.with_context(|| YsAsyncHostServices::ys_Clock(scope.clone()));
+    assert_eq!(calls.load(Ordering::SeqCst),1);
+    pool.shutdown(Duration::from_secs(1));
+    assert!(matches!(wait(cancelled.observe()), Err(TaskError::Cancelled)));
+    let deadline = Instant::now()+Duration::from_secs(2);
+    while Arc::strong_count(&scope)!=1 { assert!(Instant::now()<deadline);thread::yield_now(); }
+    let pool = scheduler();
+    let retry = pool.with_context(|| YsAsyncHostServices::ys_Clock(scope.clone()));
+    assert_eq!(calls.load(Ordering::SeqCst),2);
+    gate.try_set_result(());
+    assert_eq!(wait(retry.observe()).unwrap().ys_Ticks(),1);
+    pool.shutdown(Duration::from_secs(1));
+    println!("PASS");
+}

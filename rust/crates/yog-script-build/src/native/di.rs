@@ -8,6 +8,7 @@ use yog_script_ids::system::{DI_SCOPE, SHARED};
 
 use super::{Result, emit};
 
+mod async_resolution;
 pub(in crate::native) mod injection;
 mod shared;
 pub(in crate::native) use shared::{
@@ -23,6 +24,9 @@ pub(super) fn render(
 ) -> Result<Option<String>> {
     if !types.library_di_scope() {
         return Ok(None);
+    }
+    if let Some(code) = async_resolution::render(declaration, method, types, scope, visibility)? {
+        return Ok(Some(code));
     }
     let parameter = method
         .params
@@ -186,6 +190,22 @@ fn returned_expression(method: &Method) -> Result<&Expr> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ResolutionKind {
+    Sync,
+    Async,
+}
+
+impl ResolutionKind {
+    fn result_type(self, service: &Type) -> Type {
+        let shared = Type::Own(SHARED.to_owned(), vec![service.clone()]);
+        match self {
+            Self::Sync => shared,
+            Self::Async => Type::Own(yog_script_ids::system::TASK.to_owned(), vec![shared]),
+        }
+    }
+}
+
 struct Resolution<'a> {
     service: &'a Type,
     key: Option<&'a Type>,
@@ -193,6 +213,20 @@ struct Resolution<'a> {
 
 impl<'a> Resolution<'a> {
     fn checked(value: &Expr, types: &'a Types, parameter: &str) -> Result<Self> {
+        let (plan, receiver) = Self::checked_operation(value, types, ResolutionKind::Sync)?;
+        if !matches!(&receiver.kind, ExprKind::Ident(owner) if owner == parameter)
+            || !types.is_local(receiver)
+        {
+            return Err("native DI requires a direct borrowed host Scope".into());
+        }
+        Ok(plan)
+    }
+
+    fn checked_operation<'e>(
+        value: &'e Expr,
+        types: &'a Types,
+        kind: ResolutionKind,
+    ) -> Result<(Self, &'e Expr)> {
         let ExprKind::Call { callee, args } = &value.kind else {
             return Err("native DI requires a direct Scope resolution".into());
         };
@@ -214,14 +248,18 @@ impl<'a> Resolution<'a> {
         let resolved = types
             .method(value)
             .ok_or("native DI requires a resolved method")?;
-        let (service, key) = match (name.text.as_str(), resolved.type_args.as_slice()) {
-            ("Resolve", [service]) => (service, None),
-            ("ResolveKeyed", [service, key]) => (service, Some(key)),
-            _ => return Err("native DI requires Resolve<T>() or ResolveKeyed<T, TKey>()".into()),
+        let (service, key) = match (kind, name.text.as_str(), resolved.type_args.as_slice()) {
+            (ResolutionKind::Sync, "Resolve", [service])
+            | (ResolutionKind::Async, "ResolveAsync", [service]) => (service, None),
+            (ResolutionKind::Sync, "ResolveKeyed", [service, key])
+            | (ResolutionKind::Async, "ResolveKeyedAsync", [service, key]) => (service, Some(key)),
+            _ => {
+                return Err(
+                    "native DI requires exact synchronous or asynchronous Scope resolution".into(),
+                );
+            }
         };
-        if !matches!(&expr.kind, ExprKind::Ident(owner) if owner == parameter)
-            || !types.is_local(expr)
-            || types.of(expr) != Some(&Type::own(DI_SCOPE))
+        if types.of(expr) != Some(&Type::own(DI_SCOPE))
             || resolved.owner.as_deref() != Some(DI_SCOPE)
             || resolved.owner_arity != 0
             || resolved.name != name.text
@@ -237,19 +275,30 @@ impl<'a> Resolution<'a> {
                 .all(|(written, ty)| authored_name(ty).is_ok_and(|name| named_type(written, name)))
             || types.conversion(value).is_some()
             || types.recast(value).is_some()
-            || types.of(value) != Some(&Type::Own(SHARED.to_owned(), vec![service.clone()]))
+            || types.of(value) != Some(&kind.result_type(service))
         {
             return Err("native DI requires the exact checked bundled Scope resolution".into());
         }
-        Ok(Self { service, key })
+        Ok((Self { service, key }, expr))
+    }
+
+    fn lookup(&self, scope: &emit::Scope<'_>, kind: ResolutionKind) -> Result<String> {
+        let service = native_type(self.service, scope)?;
+        let suffix = match kind {
+            ResolutionKind::Sync => "",
+            ResolutionKind::Async => "_async",
+        };
+        match self.key {
+            Some(key) => Ok(format!(
+                "resolve_keyed{suffix}::<{service}, {}>()",
+                native_type(key, scope)?
+            )),
+            None => Ok(format!("resolve{suffix}::<{service}>()")),
+        }
     }
 
     fn render(&self, parameter: &str, scope: &emit::Scope<'_>) -> Result<String> {
-        let service = native_type(self.service, scope)?;
-        let lookup = match self.key {
-            Some(key) => format!("resolve_keyed::<{service}, {}>()", native_type(key, scope)?),
-            None => format!("resolve::<{service}>()"),
-        };
+        let lookup = self.lookup(scope, ResolutionKind::Sync)?;
         let receiver = emit::ident("v", parameter)?;
         Ok(format!(
             "{receiver}.{lookup}.unwrap_or_else(|error| panic!(\"{{error}}\"))"
