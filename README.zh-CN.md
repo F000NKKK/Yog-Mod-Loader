@@ -386,6 +386,10 @@ YOG_TARGETS=linux-x86_64 ./build.sh build # host platform only, much faster
 
 测试实例从对应加载器的 run/yog-mods/ 读取模组。首次启动服务器前请先阅读 Minecraft EULA；接受后设置 eula=true。
 
+Yog Installer 安装的 `yog-loader-sdk.zip` 包含对应版本的 Loader 源码、已编译的
+Java 17 API JAR 和固定版本的 Substrate Data Java 实现。编译 Yog Script 模组无需手动
+执行 `build api`。对于旧的仅含源码的 SDK，需要使用匹配的 Substrate Data 源码构建 API，或更新 SDK。
+
 ### 热重载
 
 运行时在设置 YOG_CONTROL_SOCKET 和 YOG_CONTROL_TOKEN 后，监听回环 TCP。客户端通过 token 验证，然后使用二进制 Yog Data 帧列举模组、检查注册差异、重新加载模组及资源。新构建必须与 runtime ABI 兼容；Yog-IDLE 的工具栏使用同一控制通道。

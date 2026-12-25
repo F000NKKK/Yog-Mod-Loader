@@ -2,4 +2,8 @@
 // form on the JVM, compiled into whatever builds the API (java-api's jar,
 // every loader's). From the sibling checkout, as Substrate-Platform is
 // for IDLE: ~/Projects/Substrate-Data beside ~/Projects/yog.
-ext.substrateDataJava = new File(buildscript.sourceFile.parentFile, '../../../Substrate-Data/ports/java/src/main/java').canonicalFile
+def packaged = new File(buildscript.sourceFile.parentFile, '../vendor/substrate-data/ports/java/src/main/java').canonicalFile
+ext.substrateDataJava = packaged.isDirectory() ? packaged : new File(buildscript.sourceFile.parentFile, '../../../Substrate-Data/ports/java/src/main/java').canonicalFile
+if (!substrateDataJava.isDirectory()) {
+    throw new GradleException('Pinned Substrate Data Java sources are missing; install the complete Loader SDK or obtain the sibling checkout.')
+}

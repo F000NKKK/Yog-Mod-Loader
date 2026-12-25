@@ -572,6 +572,11 @@ JDK 17, 21 and 25 for Gradle. `build.sh` picks the JDK from
 YOG_TARGETS=linux-x86_64 ./build.sh build # host platform only, much faster
 ```
 
+Installer's published `yog-loader-sdk.zip` includes the exact Loader sources,
+the Java 17 API JAR and the pinned Substrate Data Java port. No manual
+`build api` is needed to compile a Yog Script mod. For a legacy source-only
+SDK, build the API with the matching Substrate Data checkout or update the SDK.
+
 Dev instances load mods from `<loader>/run/yog-mods/`. On the first server run,
 set `eula=true` in `<loader>/run/eula.txt`.
 

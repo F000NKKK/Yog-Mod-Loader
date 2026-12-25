@@ -184,4 +184,4 @@ description = "A release of the loader, its every loader and Minecraft version: 
 group = "sdk"
 # Its dev games build the runtime for this machine from its source.
 requires = ["rust.toolchain"]
-source = { kind = "git", repo = "F000NKKK/Yog-Mod-Loader" }
+source = { kind = "github", repo = "F000NKKK/Yog-Mod-Loader", assets = { "linux-x86_64" = "yog-loader-sdk.zip", "linux-aarch64" = "yog-loader-sdk.zip", "windows-x86_64" = "yog-loader-sdk.zip", "macos-x86_64" = "yog-loader-sdk.zip", "macos-aarch64" = "yog-loader-sdk.zip" } }

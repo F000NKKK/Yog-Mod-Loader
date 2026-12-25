@@ -576,6 +576,12 @@ YOG_TARGETS=linux-x86_64 ./build.sh build # только текущая плат
 Dev-сборки берут моды из `<loader>/run/yog-mods/`. При первом запуске
 сервера поставьте `eula=true` в `<loader>/run/eula.txt`.
 
+Архив `yog-loader-sdk.zip`, устанавливаемый через Yog Installer, содержит точные
+исходники Loader, готовый Java 17 API JAR и закреплённый Java-порт Substrate Data.
+Для компиляции Yog Script вручную выполнять `build api` не требуется.
+Для старого SDK только с исходниками соберите API с соответствующим Substrate Data
+или обновите SDK.
+
 ### Горячая перезагрузка
 
 Если игра запущена с переменными `YOG_CONTROL_SOCKET` и `YOG_CONTROL_TOKEN`,

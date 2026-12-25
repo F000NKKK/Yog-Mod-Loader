@@ -11,6 +11,10 @@ on:
     tags: ["[0-9]+.[0-9]+.[0-9]+*"]
     paths:
       - "version.properties"
+      - "installer/loader_sdk.py"
+      - "installer/test_loader_sdk.py"
+      - "installer/catalog.toml"
+      - "java-api/substrate.gradle"
       - "docs/releases/**"
       - ".github/workflows/release.yml"
       - "scripts/verify-binary-release-request.py"
@@ -241,6 +245,34 @@ jobs:
           path: artifacts/${{ matrix.loader }}/${{ matrix.mc }}/*.jar
           if-no-files-found: error
 
+  loader-sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: F000NKKK/Substrate-Data
+          ref: 908920c087c15b0ac1ed5efc9d89cdfb296bffb8
+          path: substrate-data
+          persist-credentials: false
+      - run: ln -s "$GITHUB_WORKSPACE/substrate-data" "$GITHUB_WORKSPACE/../../Substrate-Data"
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: "21" }
+      - name: Build and verify the installable source SDK
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s installer -p 'test_*.py'
+          ./fabric/gradlew --no-daemon -p "$GITHUB_WORKSPACE/java-api" -Pjava_release=17 jar
+          python3 installer/loader_sdk.py "$RUNNER_TEMP/yog-loader-sdk.zip" --substrate substrate-data --source-sha "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: loader-sdk
+          path: ${{ runner.temp }}/yog-loader-sdk.zip
+          if-no-files-found: error
+
   native-workers:
     if: github.ref_type == 'tag'
     uses: ./.github/workflows/native-worker-tests.yml
@@ -249,7 +281,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [jar, native-workers]
+    needs: [jar, loader-sdk, native-workers]
     permissions:
       contents: write
     runs-on: ubuntu-24.04
@@ -264,6 +296,11 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: symbols
+          path: out
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: loader-sdk
           path: out
 
       - name: Release
@@ -281,10 +318,12 @@ jobs:
           jars=(out/*.jar)
           [ "${#jars[@]}" -eq 11 ]
           [ -s out/yog-runtime-symbols.zip ]
+          [ -s out/yog-loader-sdk.zip ]
+          python3 installer/loader_sdk.py out/yog-loader-sdk.zip --verify --source-sha "$GITHUB_SHA"
           ls out
           test -s installer/catalog.toml
           cp installer/catalog.toml out/installer-catalog.toml
           python3 installer/release_requirements.py out/yog-release.json --sdk-archive out/yog-toolchain-sdk.zip
-          gh release create "$tag" "${jars[@]}" out/yog-runtime-symbols.zip out/installer-catalog.toml out/yog-release.json out/yog-toolchain-sdk.zip \
+          gh release create "$tag" "${jars[@]}" out/yog-runtime-symbols.zip out/installer-catalog.toml out/yog-release.json out/yog-toolchain-sdk.zip out/yog-loader-sdk.zip \
             --verify-tag \
             --title "Yog $version" "${notes[@]}" "${pre[@]}"
