@@ -116,6 +116,16 @@ impl Gen<'_> {
             ));
         }
         if prefix == plan.stages.len()
+            && let PipelineTerminal::Contains { value, .. } = &plan.terminal
+        {
+            let value = self.expr(value);
+            let window = self.array_window(&source, &plan.stages);
+            return Some(format!(
+                "dev.yog.script.host.Array.windowContains({source}, {}, {}, {value})",
+                window.start, window.length
+            ));
+        }
+        if prefix == plan.stages.len()
             && let PipelineTerminal::ElementAt(index) = &plan.terminal
         {
             let index = self.expr(index);
@@ -202,6 +212,10 @@ impl Gen<'_> {
             PipelineTerminal::All(callback) => {
                 format!("{code}.allMatch({})", self.expr(callback.lambda))
             }
+            PipelineTerminal::Contains { value, .. } => format!(
+                "dev.yog.script.host.Array.streamContains({code}, {})",
+                self.expr(value)
+            ),
             PipelineTerminal::First => format!(
                 "{code}.findFirst().orElseThrow(() -> new java.lang.IllegalStateException(\"the sequence has no items\"))"
             ),

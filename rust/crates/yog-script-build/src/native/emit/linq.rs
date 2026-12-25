@@ -152,6 +152,27 @@ pub(super) fn emit_pipeline(
         .count();
     let (source, prefix) = window_prefix(source, plan.stages.drain(..window), types, scope)?;
     if plan.stages.is_empty()
+        && let PipelineTerminal::Contains { value, element } = &plan.terminal
+    {
+        let value = expression(value, types, scope)?;
+        let name = &source.name;
+        let result = if matches!(element, Type::F32 | Type::F64) {
+            let scalar = collection_scalar::scalar(element)?;
+            format!(
+                "let ys_needle: {scalar} = {value}; if ys_needle.is_nan() {{ ({name}).iter().any(|item| item.is_nan()) }} else {{ let bits = ys_needle.to_bits(); ({name}).iter().any(|item| item.to_bits() == bits) }}"
+            )
+        } else {
+            format!("({name}).contains(&({value}))")
+        };
+        return Ok(
+            if prefix.is_empty() && !matches!(element, Type::F32 | Type::F64) {
+                result
+            } else {
+                format!("{{ {prefix} {result} }}")
+            },
+        );
+    }
+    if plan.stages.is_empty()
         && let PipelineTerminal::ElementAt(index) = &plan.terminal
     {
         let index = expression(index, types, scope)?;
@@ -322,6 +343,16 @@ fn emit_terminal(
             let input = collection_scalar::scalar(&callback.input)?;
             let body = expression(callback.body, types, scope)?;
             format!("{code}.all(|{parameter}: {input}| {{ let _ = {parameter}; {body} }})")
+        }
+        PipelineTerminal::Contains { value, element } => {
+            let value = expression(value, types, scope)?;
+            let scalar = collection_scalar::scalar(&element)?;
+            let equal = if matches!(element, Type::F32 | Type::F64) {
+                collection_scalar::float_equality("item", "ys_needle")
+            } else {
+                "item == ys_needle".into()
+            };
+            format!("{{ let ys_needle: {scalar} = {value}; {code}.any(|item| {equal}) }}")
         }
         PipelineTerminal::First => format!("{code}.next().expect(\"the sequence has no items\")"),
         PipelineTerminal::Last => format!("{code}.last().expect(\"the sequence has no items\")"),

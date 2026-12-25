@@ -359,3 +359,22 @@ public sealed class Query {
         "{java}"
     );
 }
+
+#[test]
+fn contains_uses_checked_windows_and_streams_only_for_total_queries() {
+    let source = r#"
+using System.Linq;
+public sealed class Query {
+    public readonly bool Direct(in bool[] a, bool needle) => a.Contains(needle);
+    public readonly bool Window(in f32[] a, i32 take, f32 needle) => a.TakeLast(take).Reverse().Contains(needle);
+    public readonly bool Filter(in i32[] a, i32 needle) => a.Where(x => x > 0).Contains(needle);
+    public readonly bool FloatFilter(in f32[] a, f32 needle) => a.Where(x => true).Contains(needle);
+    public readonly bool Risk(in i32[] a, i32 divisor, i32 needle) => a.Where(x => x / divisor > 0).Contains(needle);
+    public readonly bool RiskNeedle(in i32[] a, i32 divisor) => a.Contains(10 / divisor);
+}
+"#;
+    let java = support::java(source).unwrap();
+    assert_eq!(java.matches("Array.windowContains(").count(), 2, "{java}");
+    assert_eq!(java.matches("Array.streamContains(").count(), 1, "{java}");
+    assert_eq!(java.matches("Enumerable.Contains(").count(), 3, "{java}");
+}

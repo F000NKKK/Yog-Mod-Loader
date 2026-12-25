@@ -1,0 +1,34 @@
+using System.Linq;
+
+public sealed class PrimitiveContains {
+    public readonly bool Direct(in i32[] values, i32 needle) => values.Contains(needle);
+
+    public readonly bool Window(in i32[] values, i32 take, i32 skip, i32 needle) =>
+        values.TakeLast(take).Reverse().Skip(skip).Contains(needle);
+
+    public readonly bool Fused(in i32[] values, i32 take, i32 needle) =>
+        values.TakeLast(take).Reverse().Where(x => x > 0).Select(x => x * 3).Contains(needle + 1);
+
+    public readonly bool LongValue(in i64[] values, i64 needle) => values.Contains(needle);
+
+    public readonly bool BoolValue(in bool[] values, bool needle) =>
+        values.Reverse().Take(2).Contains(needle);
+
+    public readonly bool FloatValue(in f32[] values, f32 needle) => values.Contains(needle);
+
+    public readonly bool FloatWindow(in f32[] values, f32 needle) =>
+        values.TakeLast(2).Reverse().Contains(needle);
+
+    public readonly bool DoubleValue(in f64[] values, f64 needle) => values.Contains(needle);
+
+    public readonly bool DoubleFused(in f64[] values, f64 needle) =>
+        values.Where(x => true).Contains(needle);
+
+    public readonly bool ReadOnly(in IReadOnlyList<i32> values, i32 needle) =>
+        values.Skip(1).Contains(needle);
+
+    public readonly bool Local(in i32[] values, i32 needle) {
+        let mut list = new List<i32>(in values);
+        return list.Skip(0).Reverse().Take(2).Contains(needle);
+    }
+}

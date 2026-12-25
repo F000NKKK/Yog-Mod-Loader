@@ -1603,3 +1603,51 @@ A separate unpinned run yielded 153.77 ns / 1.89 µs / 30.74 µs versus
 individual latency or a game benchmark.
 Reproduce with `cargo test --locked -p yog-script-build --test
 jvm_linq_pipeline local_jvm_last_or_default_cost -- --ignored --nocapture`.
+
+### Checked primitive membership
+
+`Enumerable.Contains` now participates in the same checked shared
+pipeline as the other scalar terminals. For the five native primitive
+types, a contiguous array or supported list/view searches borrowed
+storage directly. Integral and Boolean windows use Rust slice membership;
+floating windows choose the NaN or exact-bit comparison once before
+traversal. The JVM uses unboxed primitive-array window overloads and
+never constructs a sequence view or boxes each element. Reversed pure
+windows need not be materialized: membership is independent of direction.
+
+Proven total filter/projection pipelines stop at the first matching item.
+The native backend uses the fused iterator and the JVM uses the supported
+IntStream, LongStream or DoubleStream path. The needle is evaluated once,
+before enumeration. Float/double membership follows boxed collection
+equality on both backends: all NaN payloads compare equal, and positive
+and negative zero remain distinct. Scalar arithmetic equality is unchanged.
+Effectful or potentially faulting callbacks/needle expressions, uncertain
+conversions, non-array JVM sources and unsupported JVM stream types retain
+the general JVM implementation; unsupported native cases are diagnosed,
+not silently approximated. No new public YS overload or generic ABI is
+introduced.
+
+The same authored fixture is run as generated Rust (debug and optimized)
+and on the real JVM against the ordinary bundled LINQ implementation:
+all five primitives, empty and reversed/suffix windows, extreme counts,
+owned lists/read-only views, infinities, subnormals, signed zeros and
+both quiet and signaling NaN payloads. The fallback tests check early
+exit, callback visit count and faults, and needle faults on empty sources.
+39 LINQ tests plus exact generated library, strict Clippy and formatting.
+
+Local JVM measurements (AMD EPYC 9V45, JDK 21, 1024 mixed
+late/early/missing queries each batch, seven alternating samples, five
+warmup batches, CPU 3 and CPU 4 separately). Median average per query:
+
+| i32 elements | Generic ns, CPUs 3 / 4 | Checked ns, CPUs 3 / 4 | Generic bytes/query | Checked bytes/query |
+|---:|---:|---:|---:|---:|
+| 16 | 1162.5 / 1263.0 | 30.8 / 33.4 | 448 | 0 |
+| 1024 | 2683.4 / 2699.3 | 165.9 / 193.5 | 14560 / 14512 | 0 |
+| 16384 | 31222.5 / 35297.3 | 1445.6 / 1548.5 | 198880 / 198832 | 0 |
+
+Allocation is thread-allocated bytes during the measured batch, including
+the generic adapter/boxing; both use prebuilt source arrays and needles.
+These are workload-specific local JVM results, not native timing or
+overall game performance; no particular instruction set is promised.
+Reproduce with `cargo test --locked -p yog-script-build --test
+jvm_linq_pipeline local_jvm_contains_cost -- --ignored --nocapture`.

@@ -1,0 +1,41 @@
+fn main() {
+    let q = YsPrimitiveContains::new();
+    for n in 0..40 {
+        for seed in 0..5 {
+            let values: Vec<i32> = (0..n).map(|i| (i * 3 + seed) % 17 - 8).collect();
+            for needle in [i32::MIN, -9, -1, 0, 1, 8, 24, i32::MAX] {
+                assert_eq!(q.ys_Direct(&values, needle), values.contains(&needle));
+                assert_eq!(q.ys_ReadOnly(&values, needle), values.iter().skip(1).any(|x| *x == needle));
+                assert_eq!(q.ys_Local(&values, needle), values.iter().rev().take(2).any(|x| *x == needle));
+                for take in [i32::MIN,-1,0,1,16,80,i32::MAX] {
+                    let window = values.iter().rev().take(take.max(0) as usize);
+                    assert_eq!(q.ys_Fused(&values,take,needle), window.clone().filter(|x| **x>0).any(|x| x.wrapping_mul(3)==needle.wrapping_add(1)));
+                    for skip in [i32::MIN,-1,0,1,7,80,i32::MAX] {
+                        assert_eq!(q.ys_Window(&values,take,skip,needle), window.clone().skip(skip.max(0) as usize).any(|x| *x==needle));
+                    }
+                }
+            }
+        }
+    }
+    assert!(q.ys_LongValue(&[i64::MIN,0,i64::MAX],i64::MAX));
+    assert!(!q.ys_LongValue(&[],i64::MIN));
+    assert!(q.ys_BoolValue(&[true,false,true],false));
+    assert!(!q.ys_BoolValue(&[true,false,false],true));
+    assert!(!q.ys_BoolValue(&[],false));
+    let fs = [0x00000000,0x80000000,0x7f800000,0xff800000,0x7fa01234,0xffc05678,0x00000001,0x3f800000].map(f32::from_bits);
+    let ds = [0x0000000000000000,0x8000000000000000,0x7ff0000000000000,0xfff0000000000000,0x7ff0000000001234,0xfff8000000005678,1,0x3ff0000000000000].map(f64::from_bits);
+    for a in 0..fs.len() {
+        for b in a..=fs.len() {
+            for needle in fs {
+                let eq = |v: &f32| v.to_bits()==needle.to_bits() || v.is_nan() && needle.is_nan();
+                assert_eq!(q.ys_FloatValue(&fs[a..b],needle),fs[a..b].iter().any(eq));
+                assert_eq!(q.ys_FloatWindow(&fs[a..b],needle),fs[a..b].iter().rev().take(2).any(eq));
+            }
+            for needle in ds {
+                let eq = |v: &f64| v.to_bits()==needle.to_bits() || v.is_nan() && needle.is_nan();
+                assert_eq!(q.ys_DoubleValue(&ds[a..b],needle),ds[a..b].iter().any(eq));
+                assert_eq!(q.ys_DoubleFused(&ds[a..b],needle),ds[a..b].iter().any(eq));
+            }
+        }
+    }
+}

@@ -394,3 +394,71 @@ public sealed class DefaultCallbackOrder {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn same_authored_contains_matches_real_jvm() {
+    let Some(result) = support::run(
+        &[(
+            "PrimitiveContains.ys",
+            include_str!("fixtures/native_linq_pipeline/PrimitiveContains.ys"),
+        )],
+        include_str!("fixtures/native_linq_pipeline/contains_jvm_driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn contains_fallback_keeps_effects_and_needle_before_enumeration() {
+    let source = r#"
+using System.Linq;
+public sealed class ContainsEffects {
+    public readonly bool Fault(in i32[] values, i32 needle) =>
+        values.Where(x => 10 / x > 0).Contains(needle);
+    public readonly i32 Visits(in i32[] values, i32 needle) {
+        let mut visits = 0;
+        let found = values.Where(x => {
+            visits += 1;
+            return x > 0;
+        }).Contains(needle);
+        return visits * 10 + (found ? 1 : 0);
+    }
+    public readonly bool Needle(in i32[] values, i32 divisor) =>
+        values.Where(x => 10 / x > 0).Contains(10 / divisor);
+}
+"#;
+    let Some(result) = support::run(
+        &[("ContainsEffects.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> {
+            var q = new t.ContainsEffectsScript.ContainsEffects();
+            if(!q.Fault(new int[]{1,0},1))return "early stop";
+            if(q.Visits(new int[]{-1,2,3},2)!=21||q.Visits(new int[]{-1,2,3},4)!=30)return "visits";
+            try{q.Fault(new int[]{1,0},2);return "callback fault lost";}catch(ArithmeticException expected){}
+            try{q.Needle(new int[]{},0);return "needle fault lost";}catch(ArithmeticException expected){}
+            return "PASS";
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+#[ignore = "local JVM timing; checked primitive membership versus bundled generic traversal"]
+fn local_jvm_contains_cost() {
+    let Some(result) = support::run(
+        &[(
+            "PrimitiveContains.ys",
+            include_str!("fixtures/native_linq_pipeline/PrimitiveContains.ys"),
+        )],
+        include_str!("fixtures/native_linq_pipeline/contains_bench.java.txt"),
+    ) else {
+        return;
+    };
+    assert!(
+        !result.contains("invalid") && !result.contains("mismatch"),
+        "{result}"
+    );
+    eprintln!("{result}");
+}

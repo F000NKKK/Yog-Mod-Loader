@@ -58,6 +58,71 @@ public final class Array {
         return at < 0 ? null : array[at];
     }
 
+    /** Membership of a checked primitive window. Direction cannot affect
+     * equality or callbacks (the window has none). Floating membership
+     * uses boxed collection equality: one NaN class, distinct zero bits. */
+    public static boolean windowContains(int[] array, int start, int length, int value) {
+        for (int i = start, end = start + length; i < end; i++) {
+            if (array[i] == value) return true;
+        }
+        return false;
+    }
+
+    public static boolean windowContains(long[] array, int start, int length, long value) {
+        for (int i = start, end = start + length; i < end; i++) {
+            if (array[i] == value) return true;
+        }
+        return false;
+    }
+
+    public static boolean windowContains(boolean[] array, int start, int length, boolean value) {
+        for (int i = start, end = start + length; i < end; i++) {
+            if (array[i] == value) return true;
+        }
+        return false;
+    }
+
+    public static boolean windowContains(float[] array, int start, int length, float value) {
+        if (java.lang.Float.isNaN(value)) {
+            for (int i = start, end = start + length; i < end; i++) {
+                if (java.lang.Float.isNaN(array[i])) return true;
+            }
+        } else {
+            int bits = java.lang.Float.floatToRawIntBits(value);
+            for (int i = start, end = start + length; i < end; i++) {
+                if (java.lang.Float.floatToRawIntBits(array[i]) == bits) return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean windowContains(double[] array, int start, int length, double value) {
+        if (java.lang.Double.isNaN(value)) {
+            for (int i = start, end = start + length; i < end; i++) {
+                if (java.lang.Double.isNaN(array[i])) return true;
+            }
+        } else {
+            long bits = java.lang.Double.doubleToRawLongBits(value);
+            for (int i = start, end = start + length; i < end; i++) {
+                if (java.lang.Double.doubleToRawLongBits(array[i]) == bits) return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean streamContains(java.util.stream.IntStream stream, int value) {
+        return stream.anyMatch(item -> item == value);
+    }
+
+    public static boolean streamContains(java.util.stream.LongStream stream, long value) {
+        return stream.anyMatch(item -> item == value);
+    }
+
+    public static boolean streamContains(java.util.stream.DoubleStream stream, double value) {
+        long bits = java.lang.Double.doubleToLongBits(value);
+        return stream.anyMatch(item -> java.lang.Double.doubleToLongBits(item) == bits);
+    }
+
     /** A nullable Single still faults when a second item exists. */
     public static int singleWindowIndexOrMissing(int length) {
         if (length > 1) {

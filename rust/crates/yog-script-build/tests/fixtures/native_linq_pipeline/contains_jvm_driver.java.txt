@@ -1,0 +1,46 @@
+((java.util.function.Supplier<String>) () -> {
+    var q = new t.PrimitiveContainsScript.PrimitiveContains();
+    for(int n=0;n<40;n++)for(int seed=0;seed<5;seed++){
+        int[] values=new int[n];for(int i=0;i<n;i++)values[i]=(i*3+seed)%17-8;
+        var list=dev.yog.script.host.Array.AsList(values);
+        for(int needle:new int[]{Integer.MIN_VALUE,-9,-1,0,1,8,24,Integer.MAX_VALUE}){
+            if(q.Direct(values,needle)!=dev.yog.script.linq.Enumerable.Contains(list,needle))return "direct";
+            if(q.ReadOnly(list,needle)!=dev.yog.script.linq.Enumerable.Contains(dev.yog.script.linq.Enumerable.Skip(list,1),needle))return "readonly";
+            if(q.Local(values,needle)!=dev.yog.script.linq.Enumerable.Contains(dev.yog.script.linq.Enumerable.Take(dev.yog.script.linq.Enumerable.Reverse(list),2),needle))return "local";
+            for(int take:new int[]{Integer.MIN_VALUE,-1,0,1,16,80,Integer.MAX_VALUE}){
+                boolean fused=false;
+                for(int i=n-1;i>=Math.max(0,n-Math.max(0,take));i--)if(values[i]>0&&values[i]*3==needle+1)fused=true;
+                if(q.Fused(values,take,needle)!=fused)return "fused";
+                for(int skip:new int[]{Integer.MIN_VALUE,-1,0,1,7,80,Integer.MAX_VALUE}){
+                    boolean expected=false;
+                    int first=Math.min(n,Math.max(0,skip));
+                    for(int i=n-1-first;i>=Math.max(0,n-Math.max(0,take));i--)if(values[i]==needle)expected=true;
+                    if(q.Window(values,take,skip,needle)!=expected)return "window";
+                }
+            }
+        }
+    }
+    if(!q.LongValue(new long[]{Long.MIN_VALUE,0,Long.MAX_VALUE},Long.MAX_VALUE)||q.LongValue(new long[]{},Long.MIN_VALUE))return "long";
+    if(!q.BoolValue(new boolean[]{true,false,true},false)||q.BoolValue(new boolean[]{true,false,false},true)||q.BoolValue(new boolean[]{},false))return "bool";
+    int[] fb={0,0x80000000,0x7f800000,0xff800000,0x7fa01234,0xffc05678,1,0x3f800000};
+    long[] db={0,0x8000000000000000L,0x7ff0000000000000L,0xfff0000000000000L,0x7ff0000000001234L,0xfff8000000005678L,1,0x3ff0000000000000L};
+    float[] fs=new float[fb.length];double[] ds=new double[db.length];
+    for(int i=0;i<fb.length;i++){fs[i]=Float.intBitsToFloat(fb[i]);ds[i]=Double.longBitsToDouble(db[i]);}
+    for(int lo=0;lo<fs.length;lo++)for(int hi=lo;hi<=fs.length;hi++){
+        float[] f=java.util.Arrays.copyOfRange(fs,lo,hi);
+        double[] d=java.util.Arrays.copyOfRange(ds,lo,hi);
+        var fl=dev.yog.script.host.Array.AsList(f);
+        var dl=dev.yog.script.host.Array.AsList(d);
+        for(float needle:fs){
+            if(q.FloatValue(f,needle)!=dev.yog.script.linq.Enumerable.Contains(fl,needle))return "float";
+            if(q.FloatWindow(f,needle)!=dev.yog.script.linq.Enumerable.Contains(dev.yog.script.linq.Enumerable.TakeLast(fl,2),needle))return "float window";
+        }
+        for(double needle:ds){
+            boolean expected=dev.yog.script.linq.Enumerable.Contains(dl,needle);
+            if(q.DoubleValue(d,needle)!=expected||q.DoubleFused(d,needle)!=expected)return "double";
+        }
+    }
+    try{q.Direct(null,0);return "null direct";}catch(NullPointerException expected){}
+    try{q.Fused(null,4,0);return "null fused";}catch(NullPointerException expected){}
+    return "PASS";
+}).get()

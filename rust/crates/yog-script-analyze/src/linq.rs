@@ -208,6 +208,7 @@ pub enum PipelineTerminal<'a> {
     LongCount,
     Any,
     All(PrimitiveCallback<'a>),
+    Contains { value: &'a Expr, element: Type },
     First,
     Last,
     Single,
@@ -250,6 +251,7 @@ impl Types {
             && !matches!(
                 terminal,
                 PipelineTerminal::All(_)
+                    | PipelineTerminal::Contains { .. }
                     | PipelineTerminal::First
                     | PipelineTerminal::Last
                     | PipelineTerminal::Single
@@ -345,6 +347,23 @@ impl Types {
                     result: expected,
                 },
                 selector,
+            ));
+        }
+        if name == "Contains" && result == &Type::Bool {
+            let [value] = args else { return None };
+            if value.name.is_some()
+                || value.pass.is_some()
+                || self.of(&value.value) != Some(item)
+                || !self.total_scalar_expression(&value.value)
+            {
+                return None;
+            }
+            return Some((
+                PipelineTerminal::Contains {
+                    value: &value.value,
+                    element: item.clone(),
+                },
+                None,
             ));
         }
         let indexed = name == "ElementAt" && result == item;
