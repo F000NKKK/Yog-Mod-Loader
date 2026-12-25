@@ -66,6 +66,33 @@ public sealed class ReadyWork {
         }
         return result;
     }
+    public static async Task<i32> Stepped(i32 limit, bool early) {
+        let mut result = 0;
+        let mut i = 0;
+        for (; i < limit; i += 1) {
+            let mut j = 0;
+            while (j < 4) {
+                j += 1;
+                if (j == 2) continue;
+                if (j == 4) break;
+                result += await Task.FromResult(j);
+            }
+            if (i == 1 && early) return result;
+        }
+        let mut k = 0;
+        for (;;) {
+            k += 1;
+            if (k == 2) continue;
+            if (k >= 3) break;
+            result += k;
+        }
+        do {
+            result += 5;
+            k -= 1;
+            if (k > 0) continue;
+        } while (k > 1);
+        return result;
+    }
     public static async Task<i64> Promoted(i32 value, i64 offset, i32 count) {
         let combined = await Task.FromResult((value + 1) + offset);
         if (combined >= 0) return combined << count;

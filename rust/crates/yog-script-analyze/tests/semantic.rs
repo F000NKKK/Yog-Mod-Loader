@@ -1035,3 +1035,44 @@ public sealed class Worker {
     let read = role("ReadAsync").next().unwrap();
     assert_eq!(read.kind, SemanticKind::Method);
 }
+
+#[test]
+fn async_stepped_loop_bindings_keep_scope_and_references() {
+    let source = r#"using System.Threading.Tasks;
+using System.Threading.Channels;
+public sealed class Worker {
+    public static async Task<i32> Run(ChannelReader<i32> steps, ChannelReader<bool> flags) {
+        let mut sum = 0;
+        for (let mut i = 0; i < 10; i += await steps.ReadAsync()) {
+            if (i == 0) continue;
+            sum += i;
+        }
+        let i = 1;
+        do {
+            sum += i;
+        } while (await flags.ReadAsync());
+        return sum;
+    }
+}"#;
+    let (diagnostics, tokens) =
+        yog_script_analyze::check_with_semantics("Worker.ys", source, Env::default());
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let role = |name| {
+        tokens.iter().filter(move |token| {
+            &source[token.span.start as usize..token.span.end as usize] == name
+        })
+    };
+    let items = role("i").collect::<Vec<_>>();
+    assert_eq!(items.len(), 7);
+    assert!(items[0].is_declaration && items[5].is_declaration);
+    for token in &items[1..5] {
+        assert_eq!(token.definition, Some(items[0].span));
+    }
+    assert_eq!(items[6].definition, Some(items[5].span));
+    assert_eq!(
+        role("await")
+            .filter(|token| token.kind == SemanticKind::Keyword)
+            .count(),
+        2
+    );
+}

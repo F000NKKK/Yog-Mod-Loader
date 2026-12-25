@@ -1094,3 +1094,35 @@ fn scalar_while_matches_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const STEPPED_WORK: &str = include_str!("fixtures/native_async/SteppedWork.ys");
+
+#[test]
+fn scalar_stepped_loops_reuse_enclosing_native_frame() {
+    let code = lower_project_with_runtime(&[NativeSource {
+        name: "SteppedWork.ys",
+        text: STEPPED_WORK,
+    }])
+    .unwrap()
+    .code;
+    assert_eq!(code.matches("Task::start(async move").count(), 3);
+    assert!(code.contains("break '_ys_step_"));
+    assert!(code.contains("break '_ys_loop_"));
+    assert!(!code.contains(".read_task()"));
+    run_native(
+        "SteppedWork.ys",
+        STEPPED_WORK,
+        include_str!("fixtures/native_async/stepped-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn scalar_stepped_loops_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("SteppedWork.ys", STEPPED_WORK)],
+        include_str!("fixtures/native_async/stepped-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

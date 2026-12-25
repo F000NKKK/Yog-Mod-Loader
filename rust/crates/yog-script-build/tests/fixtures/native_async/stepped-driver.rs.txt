@@ -1,0 +1,44 @@
+use yog_script_runtime::Channel;
+fn main() {
+    let plan: SchedulerPlan=yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+    assert_eq!(plan.drivers,DriverPlan::Compute);
+    let scheduler=Scheduler::from_plan(plan).unwrap();
+    for (count, expected) in [(0,1),(1,2),(2,4),(3,10),(5,18),(100,18)] {
+        let task=YsSteppedWork::ys_Eager(count);
+        assert!(task.is_completed_successfully());
+        assert_eq!(*wait(task.observe()).unwrap(),expected);
+    }
+    let steps=Channel::<i32>::unbounded();
+    let task=scheduler.with_context(|| YsSteppedWork::ys_ForStep(steps.reader(),10));
+    assert!(!task.is_completed());
+    for v in [1,1,1,100] { steps.writer().try_write(v).unwrap(); }
+    assert_eq!(*wait(task.observe()).unwrap(),2);
+    assert_eq!(steps.reader().try_read(),Some(100));
+    let flags=Channel::<bool>::unbounded();
+    let values=Channel::<i32>::unbounded();
+    let task=scheduler.with_context(|| YsSteppedWork::ys_DoCondition(flags.reader(), values.reader()));
+    for value in [7,0,9,-1,88] { values.writer().try_write(value).unwrap(); }
+    for flag in [true,true,true,false] { flags.writer().try_write(flag).unwrap(); }
+    assert_eq!(*wait(task.observe()).unwrap(),16);
+    assert_eq!(flags.reader().try_read(),Some(false));
+    assert_eq!(values.reader().try_read(),Some(88));
+    for outcome in [0,1,2] {
+        let input=Channel::<i32>::unbounded();
+        input.writer().try_write(4).unwrap(); input.writer().try_write(88).unwrap();
+        let gate=TaskCompletionSource::new();
+        let task=scheduler.with_context(|| YsSteppedWork::ys_Nested(input.reader(),gate.task()));
+        assert!(!task.is_completed());
+        match outcome {
+            0 => { gate.try_set_result(11); assert_eq!(*wait(task.observe()).unwrap(),16); }
+            1 => { let e=TaskError::fault("chosen"); gate.try_set_error(e.clone()); assert_eq!(wait(task.observe()).unwrap_err(),e); }
+            _ => { gate.try_cancel(); assert_eq!(wait(task.observe()).unwrap_err(),TaskError::Cancelled); }
+        }
+        assert_eq!(input.reader().try_read(),Some(88));
+    }
+    let task=scheduler.with_context(|| YsSteppedWork::ys_ForStep(steps.reader(),10));
+    assert!(!task.is_completed());
+    scheduler.shutdown(Duration::from_secs(1));
+    assert_eq!(wait(task.observe()).unwrap_err(),TaskError::Cancelled);
+    steps.writer().try_write(23).unwrap();
+    assert_eq!(steps.reader().try_read(),Some(23));
+}

@@ -1,0 +1,61 @@
+using System.Threading.Tasks;
+using System.Threading.Channels;
+
+public sealed class SteppedWork {
+    public static async Task<i32> Eager(i32 count) {
+        let mut result = 0;
+        for (let mut i = 1; i <= count; i += 1) {
+            if (i == 2) continue;
+            if (i == 5) break;
+            result += await Task.FromResult(i);
+        }
+        let mut i = 1;
+        do {
+            result += i;
+            i += 1;
+            if (i == 2) continue;
+            if (i == 5) break;
+        } while (i <= count);
+        return result;
+    }
+
+    public static async Task<i32> ForStep(ChannelReader<i32> steps, i32 limit) {
+        let mut result = 0;
+        for (let mut i = 0; i < limit; i += await steps.ReadAsync()) {
+            if (i == 1) continue;
+            if (i == 3) break;
+            result += i;
+        }
+        return result;
+    }
+
+    public static async Task<i32> DoCondition(ChannelReader<bool> flags, ChannelReader<i32> values) {
+        let mut sum = 0;
+        do {
+            let item = await values.ReadAsync();
+            if (item == 0) continue;
+            if (item < 0) return sum;
+            sum += item;
+        } while (await flags.ReadAsync());
+        return sum;
+    }
+
+    public static async Task<i32> Nested(ChannelReader<i32> reader, Task<i32> gate) {
+        let mut result = 0;
+        await foreach (let value in reader.ReadAllAsync()) {
+            for (let mut i = 0; i < value; i += 1) {
+                let mut j = 0;
+                do {
+                    j += 1;
+                    if (j == 1) continue;
+                    if (i == 2) return result + await gate;
+                    if (j == 3) break;
+                    result += j;
+                } while (j < 4);
+                if (i == 0) continue;
+                result += i;
+            }
+        }
+        return result;
+    }
+}

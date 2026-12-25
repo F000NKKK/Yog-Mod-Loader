@@ -15,13 +15,39 @@ pub(super) enum Flow {
     Branch,
     ScalarLoop,
     ChannelLoop,
+    SteppedLoop { label: usize, in_channel: bool },
+}
+
+impl Flow {
+    fn in_channel(self) -> bool {
+        matches!(
+            self,
+            Self::ChannelLoop
+                | Self::SteppedLoop {
+                    in_channel: true,
+                    ..
+                }
+        )
+    }
+
+    fn ordinary_loop(self) -> Self {
+        if self.in_channel() {
+            Self::ChannelLoop
+        } else {
+            Self::ScalarLoop
+        }
+    }
 }
 
 impl ReadyBody<'_> {
     pub(super) fn scalar_control(&mut self, statement: &Stmt, code: &mut String) -> Result<bool> {
         if !matches!(
             statement,
-            Stmt::If { .. } | Stmt::Block(_) | Stmt::While { .. }
+            Stmt::If { .. }
+                | Stmt::Block(_)
+                | Stmt::While { .. }
+                | Stmt::For { .. }
+                | Stmt::DoWhile { .. }
         ) {
             return Ok(false);
         }
@@ -85,25 +111,42 @@ impl ReadyBody<'_> {
                 Ok(())
             }
             Stmt::While { cond, body } => self.scalar_while(cond, body, code, flow),
+            Stmt::For {
+                init,
+                cond,
+                step,
+                body,
+            } => self.scalar_for(
+                (init.as_deref(), cond.as_ref(), step.as_deref()),
+                body,
+                code,
+                flow,
+            ),
+            Stmt::DoWhile { body, cond } => self.scalar_do(body, cond, code, flow),
             Stmt::Break(_) if flow != Flow::Branch => {
+                if let Flow::SteppedLoop { label, .. } = flow {
+                    let _ = writeln!(code, "break '_ys_loop_{label};");
+                    return Ok(());
+                }
                 code.push_str("break;\n");
                 Ok(())
             }
             Stmt::Continue(_) if flow != Flow::Branch => {
+                if let Flow::SteppedLoop { label, .. } = flow {
+                    let _ = writeln!(code, "break '_ys_step_{label};");
+                    return Ok(());
+                }
                 code.push_str("continue;\n");
                 Ok(())
             }
             Stmt::Return(Some(value), _) => {
                 let value = self.return_scalar(value)?;
-                match flow {
-                    // A channel loop always has a runtime frame.
-                    Flow::ChannelLoop => {
-                        let _ = writeln!(code, "return Ok({value});");
-                    }
-                    Flow::Branch | Flow::ScalarLoop => {
-                        self.early_return = true;
-                        let _ = writeln!(code, "break 'ys_result {value};");
-                    }
+                // A channel loop always has a runtime frame.
+                if flow.in_channel() {
+                    let _ = writeln!(code, "return Ok({value});");
+                } else {
+                    self.early_return = true;
+                    let _ = writeln!(code, "break 'ys_result {value};");
                 }
                 Ok(())
             }
@@ -127,12 +170,89 @@ impl ReadyBody<'_> {
         if self.checked(cond)? != &Type::Bool {
             return Err("native async loop condition must be bool".into());
         }
-        let flow = match outer {
-            Flow::ChannelLoop => Flow::ChannelLoop,
-            Flow::Branch | Flow::ScalarLoop => Flow::ScalarLoop,
-        };
+        let flow = outer.ordinary_loop();
         let _ = writeln!(code, "while {} {{", self.scalar(cond)?);
         self.scalar_scope(body, code, flow)?;
+        code.push_str("}\n");
+        Ok(())
+    }
+
+    /// The initializer owns a lexical scope shared by the test and step.
+    /// Continue must execute the step, but break and return must not.
+    fn scalar_for(
+        &mut self,
+        header: (Option<&Stmt>, Option<&Expr>, Option<&Stmt>),
+        body: &Stmt,
+        code: &mut String,
+        outer: Flow,
+    ) -> Result<()> {
+        let locals = self.locals.clone();
+        let mutable = self.mutable_scalars.clone();
+        code.push_str("{\n");
+        let (init, cond, step) = header;
+        let result = (|| {
+            if let Some(init) = init {
+                self.scoped_statement(init, code, Flow::Branch)?;
+            }
+            let label = code.len();
+            if let Some(cond) = cond {
+                if self.checked(cond)? != &Type::Bool {
+                    return Err("native async for condition must be bool".into());
+                }
+                let _ = writeln!(code, "'_ys_loop_{label}: while {} {{", self.scalar(cond)?);
+            } else {
+                let _ = writeln!(code, "'_ys_loop_{label}: loop {{");
+            }
+            self.stepped_body(body, code, outer, label)?;
+            if let Some(step) = step {
+                self.scoped_statement(step, code, Flow::Branch)?;
+            }
+            code.push_str("}\n}\n");
+            Ok(())
+        })();
+        self.locals = locals;
+        self.mutable_scalars = mutable;
+        result
+    }
+
+    /// The body executes before the first condition, even if it is false.
+    /// A continued iteration still evaluates its checked condition.
+    fn scalar_do(
+        &mut self,
+        body: &Stmt,
+        cond: &Expr,
+        code: &mut String,
+        outer: Flow,
+    ) -> Result<()> {
+        if self.checked(cond)? != &Type::Bool {
+            return Err("native async do-while condition must be bool".into());
+        }
+        let label = code.len();
+        let _ = writeln!(code, "'_ys_loop_{label}: loop {{");
+        self.stepped_body(body, code, outer, label)?;
+        let _ = writeln!(code, "if !({}) {{ break; }}", self.scalar(cond)?);
+        code.push_str("}\n");
+        Ok(())
+    }
+
+    /// The labeled block is a control-flow edge, not a closure or task;
+    /// leaving it runs the step/condition in the same frame.
+    fn stepped_body(
+        &mut self,
+        body: &Stmt,
+        code: &mut String,
+        outer: Flow,
+        label: usize,
+    ) -> Result<()> {
+        let _ = writeln!(code, "'_ys_step_{label}: {{");
+        self.scalar_scope(
+            body,
+            code,
+            Flow::SteppedLoop {
+                label,
+                in_channel: outer.in_channel(),
+            },
+        )?;
         code.push_str("}\n");
         Ok(())
     }

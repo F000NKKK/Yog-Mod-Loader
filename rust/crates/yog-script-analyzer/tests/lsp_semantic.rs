@@ -1401,6 +1401,17 @@ public sealed class Worker {
         let item = 1;
         return sum + item;
     }
+    public static async Task<i32> Stepped(ChannelReader<i32> steps, ChannelReader<bool> flags) {
+        let mut count = 0;
+        for (let mut i = 0; i < 10; i += await steps.ReadAsync()) {
+            if (i == 0) continue;
+            count += i;
+        }
+        do {
+            count += 1;
+        } while (await flags.ReadAsync());
+        return count;
+    }
 }"#;
     let uri = file_uri(std::env::temp_dir().join("typed-channel-return.ys")).unwrap();
     let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
@@ -1459,6 +1470,13 @@ public sealed class Worker {
         (24, "item", "variable"),
         (26, "item", "variable"),
         (27, "item", "variable"),
+        (31, "i", "variable"),
+        (31, "await", "keyword"),
+        (31, "ReadAsync", "method"),
+        (32, "i", "variable"),
+        (33, "i", "variable"),
+        (37, "await", "keyword"),
+        (37, "ReadAsync", "method"),
     ] {
         assert!(
             marks.contains(&(row, name.into(), role.into())),

@@ -1,0 +1,31 @@
+((java.util.function.Supplier<String>) () -> {
+    for(int[] c:new int[][]{{0,1},{1,2},{2,4},{3,10},{5,18},{100,18}}) {
+        var task=t.SteppedWorkScript.SteppedWork.Eager(c[0]);
+        if(!task.IsCompletedSuccessfully()||task.Result()!=c[1])return "eager "+c[0]+": "+task.Result();
+    }
+    var steps=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    var pending=t.SteppedWorkScript.SteppedWork.ForStep(steps.Reader(),10);
+    if(pending.IsCompleted())return "early step";
+    for(int v:new int[]{1,1,1,100})steps.Writer().TryWrite(v);
+    if(pending.Result()!=2||steps.Reader().TryRead()!=100)return "step";
+    var flags=dev.yog.script.threading.channels.Channel.<Boolean>CreateUnbounded();
+    var values=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    var condition=t.SteppedWorkScript.SteppedWork.DoCondition(flags.Reader(),values.Reader());
+    for(int v:new int[]{7,0,9,-1,88})values.Writer().TryWrite(v);
+    for(boolean f:new boolean[]{true,true,true,false})flags.Writer().TryWrite(f);
+    if(condition.Result()!=16||flags.Reader().TryRead()!=false||values.Reader().TryRead()!=88)return "condition";
+    for(int outcome=0;outcome<3;outcome++) {
+        var input=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+        input.Writer().TryWrite(4);input.Writer().TryWrite(88);
+        var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var task=t.SteppedWorkScript.SteppedWork.Nested(input.Reader(),gate.Task());
+        if(task.IsCompleted())return "early nested";
+        switch(outcome) {
+            case 0 -> {gate.SetResult(11);if(task.Result()!=16)return "nested result "+task.Result();}
+            case 1 -> {gate.SetException(new dev.yog.script.Error("chosen"));try{task.Result();return "not faulted";}catch(RuntimeException expected){if(!task.IsFaulted())return "status";}}
+            default -> {gate.TrySetCanceled();try{task.Result();return "not cancelled";}catch(java.util.concurrent.CancellationException expected){}}
+        }
+        if(input.Reader().TryRead()!=88)return "tail";
+    }
+    return "PASS";
+}).get()

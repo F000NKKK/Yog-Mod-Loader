@@ -1056,7 +1056,7 @@ frame. A branch that is not selected never evaluates its await, receives
 from a channel, or performs its cancellation check. Shared channel-loop
 control flow uses the same scoped scalar machinery, but still settles the
 runtime frame directly. Arbitrary object/task locals inside branching
-scopes, general iterator/for/do-while loops, implicit return conversions and checked integral
+scopes, general iterator loops, implicit return conversions and checked integral
 failure remain outside the checked subset. Real generated Rust debug and
 optimized code and JVM fixtures verify nested and exhaustive branches,
 mutable scalars, integer wrapping, an awaited condition, skipped faulted
@@ -1076,6 +1076,18 @@ loops, wrapped accumulation, awaited channel conditions, skipped and
 unread items, selected return success/fault/cancellation, and shutdown of
 a suspended receive. No implicit suspension is inserted into a synchronous
 compute loop; this does not implement preemptive scheduling.
+Checked scalar `for` and `do-while` extend the same frame and lexical
+scope proof. The counted-loop initializer is evaluated once, the step
+only after a completed or continued iteration, and a do-while condition
+only after the body or continue. Generated labels encode the actual
+control edges; they do not allocate a closure or create a child Task.
+Nested loops select the nearest edge, while a return settles the
+enclosing method. Real native debug/optimized and JVM fixtures cover
+zero iterations, lexical reuse of the initializer name, awaited steps
+and conditions, early return/fault/cancellation inside a nested channel
+loop, unread tail items, and scheduler shutdown at a suspended step.
+The same limits on checked scalar expressions and locals remain; these
+loops do not introduce implicit suspension or preemption.
 
 
 The bundled `ChannelReader<T>.ReadAllAsync(CancellationToken token)`

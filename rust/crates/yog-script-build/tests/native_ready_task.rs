@@ -77,6 +77,12 @@ fn main() {{
         assert_eq!(task.result(),expected);
         assert_eq!(task.result(),expected);
     }}
+    for (limit, early, expected) in [(0,true,11),(1,false,15),(2,true,8),(3,false,23)] {{
+        let stepped=YsReadyWork::ys_Stepped(limit,early);
+        assert!(stepped.is_completed_successfully());
+        assert_eq!(stepped.result(),expected);
+        assert_eq!(stepped.result(),expected);
+    }}
     for (limit,early,expected) in [(0,true,0),(1,false,4),(2,true,5),(10,false,40)] {{
         let looped=YsReadyWork::ys_Loops(limit,early);
         assert_eq!(looped.result(),expected);
@@ -133,6 +139,10 @@ fn ready_tasks_match_jvm_eager_and_repeated_observation() {
         success &= t.ReadyWorkScript.ReadyWork.Exhaustive(true,true).Result() == 1;
         success &= t.ReadyWorkScript.ReadyWork.Exhaustive(true,false).Result() == 2;
         success &= t.ReadyWorkScript.ReadyWork.Exhaustive(false,true).Result() == 3;
+        success &= t.ReadyWorkScript.ReadyWork.Stepped(0,true).Result()==11;
+        success &= t.ReadyWorkScript.ReadyWork.Stepped(1,false).Result()==15;
+        success &= t.ReadyWorkScript.ReadyWork.Stepped(2,true).Result()==8;
+        success &= t.ReadyWorkScript.ReadyWork.Stepped(3,false).Result()==23;
         success &= t.ReadyWorkScript.ReadyWork.Loops(0,true).Result()==0;
         success &= t.ReadyWorkScript.ReadyWork.Loops(1,false).Result()==4;
         success &= t.ReadyWorkScript.ReadyWork.Loops(2,true).Result()==5;
