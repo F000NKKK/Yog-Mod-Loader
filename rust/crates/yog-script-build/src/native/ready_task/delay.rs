@@ -1,4 +1,4 @@
-//! Checked, unobserved Task.Delay intrinsic fusion.
+//! Resolved Task.Delay, fused or materialized without changing its overload.
 
 use yog_script_analyze::{
     Type, Types,
@@ -64,6 +64,24 @@ pub(super) struct DelayPlan {
 
 impl DelayPlan {
     pub fn render(self) -> String {
+        let call = self.call("await");
+        format!("{call}.await?;")
+    }
+
+    fn validates_at_call(&self) -> bool {
+        self.token.is_some() && matches!(self.duration, DurationPlan::Dynamic(..))
+    }
+
+    fn materialized(self) -> String {
+        let fallible = self.validates_at_call();
+        let mut call = self.call("start");
+        if fallible {
+            call.push('?');
+        }
+        call
+    }
+
+    fn call(self, operation: &str) -> String {
         let (suffix, argument) = match self.duration {
             DurationPlan::Nanos(nanos) => (
                 "delay",
@@ -75,13 +93,26 @@ impl DelayPlan {
         let (prefix, token) = self.token.map_or(("", String::new()), |token| {
             ("cancellable_", format!(", &{token}"))
         });
-        format!(
-            "::yog_script_runtime::Task::<()>::await_{prefix}{suffix}({argument}{token}).await?;"
-        )
+        format!("::yog_script_runtime::Task::<()>::{operation}_{prefix}{suffix}({argument}{token})")
     }
 }
 
 impl ReadyBody<'_> {
+    /// A locally saved delay must start at its call, not its first await.
+    /// Its own timer handle keeps running if the enclosing method returns.
+    pub(super) fn delay_task(&mut self, value: &Expr) -> Result<Option<String>> {
+        let Some(method) = self.types.method(value) else {
+            return Ok(None);
+        };
+        if method.owner.as_deref() != Some(TASK) || method.name != DELAY {
+            return Ok(None);
+        }
+        let plan = self.delay_plan(value)?;
+        self.timers = true;
+        self.checks_failure |= plan.validates_at_call();
+        Ok(Some(plan.materialized()))
+    }
+
     /// The unobserved, immediately awaited delay can be fused into the
     /// enclosing frame; there is no independently visible child Task.
     pub(super) fn delay_plan(&self, value: &Expr) -> Result<DelayPlan> {

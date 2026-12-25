@@ -41,8 +41,11 @@ parameters with optional cancellation. TimeSpan retains exact 100 ns
 ticks at the native boundary; checked conversion faults before cancellation
 on invalid input. The timer is fused into the enclosing frame, without
 a separate child Task. A zero delay still uses the shared timer driver.
-General duration expressions and separately observable delay tasks remain
-future work.
+A locally materialized Task.Delay starts immediately, independently of
+observation, with one timer frame and repeatable status/results. Dropping
+its handle does not stop the timer. A pre-cancelled valid delay creates no
+timer; invalid cancellable durations fail at the call. General duration
+expressions and escaping Task aliases remain future work.
 
 The compiler generates the typed state machine and execution route; I/O,
 wakeup order and thread assignment are decided dynamically, so scheduling cannot

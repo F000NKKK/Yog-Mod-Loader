@@ -621,8 +621,17 @@ frame and requests the Timers driver, without a child task or scheduler.
 Cancellation wins if both branches are ready in one poll; an already
 cancelled token completes without an entered scheduler. Dropping the
 losing future releases timer and token observation. A None token follows
-the direct timer path. Materialized native delay handles remain
-unsupported, as does a native game-side tick scheduler.
+the direct timer path. An inferred immutable local delay handle starts
+its monotonic deadline at the call and supports status properties and
+repeated awaits. It uses one independently scheduled producer frame, not
+a speculative first poll or a second supervisor. A pre-cancelled valid delay
+returns a cancelled child without scheduling anything; invalid dynamic
+cancellable durations fault the caller before it can observe a handle.
+Dropping a handle or another scheduler's observer does not cancel the
+producer; cancellation from its token or shutdown of its owning scheduler
+does. A caller that only inspects the child and never suspends does not
+allocate a pinned parent frame. A native game-side tick scheduler remains
+unsupported.
 
 ### Native pending Task inputs (experimental runtime link)
 
@@ -671,9 +680,23 @@ at compile time. No child completion, extra timer worker, or JNI is used.
 negative and zero unobserved delays, NaN, signed extremes, fractional
 nanoseconds, exact tick overflow, 256 suspended frames on two workers,
 pre-cancelled/invalid inputs and cancellation after an upstream task
-completes. Arbitrary duration expressions, general TimeSpan operations and
-observable delay handles are not yet lowered. On shutdown a suspended
+completes. `DelayTaskWork.ys` additionally checks eager local handles,
+repeated observation, detached timers and validation before observation on
+both targets. Arbitrary duration expressions, general TimeSpan operations
+and escaping task aliases are not yet lowered. On shutdown a suspended
 native frame is cancelled, not left waiting on a timer.
+
+The local `delay-task-bench-driver.rs.txt` can be appended to the
+generator's `script --runtime DelayTaskWork.ys` output and built in a
+temporary Cargo binary linking the source runtime, in Release with thin
+LTO and one codegen unit. Its pre-cancelled 60-second delay comparison
+uses 262,144 calls per batch, ten batches per implementation in ABBA
+order. On a local Rust 1.100.0 worker the generic eager-future model
+allocated twice (456 bytes total) per completed parent; generated
+specialization allocated once (24 bytes, the shared parent result).
+Median instrumented time was 115.9 vs 63.9 ns per call. This is a
+pre-cancelled call microbenchmark, not a pending timer throughput or
+Minecraft performance measurement.
 
 ### Cancellation context in native state machines
 
@@ -852,7 +875,7 @@ without inventing a deadline expiry; a live source can subsequently be
 rearmed on a different scheduler. No new executor or worker pool is created.
 Native host source drop retains its established cancellation semantics,
 unlike explicit JVM source disposal. Generated YS creation of native
-sources and independently observable `Task.Delay` handles remain separate work.
+sources remains separate work.
 
 ## On the JVM
 

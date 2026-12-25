@@ -175,6 +175,62 @@ impl Task<()> {
         }
     }
 
+    /// Schedule an independently observable delay now on the entered
+    /// timer scheduler. Dropping the returned handle does not stop it.
+    #[must_use]
+    pub fn start_delay(duration: std::time::Duration) -> Self {
+        crate::scheduler::start_timer(duration, &crate::CancellationToken::none())
+    }
+
+    /// The materialized cancellation-aware delay. An already-cancelled
+    /// token settles the handle without creating or scheduling a timer.
+    #[must_use]
+    pub fn start_cancellable_delay(
+        duration: std::time::Duration,
+        token: &crate::CancellationToken,
+    ) -> Self {
+        crate::scheduler::start_timer(duration, token)
+    }
+
+    #[must_use]
+    pub fn start_seconds(seconds: f64) -> Self {
+        Self::start_delay(crate::time_span::seconds_delay(seconds))
+    }
+
+    #[must_use]
+    pub fn start_time_span(span: crate::TimeSpan) -> Self {
+        Self::start_delay(span.delay())
+    }
+
+    /// Validate before returning a task, as the JVM Task.Delay overload
+    /// faults its caller on an invalid duration, even when never awaited.
+    ///
+    /// # Errors
+    /// Invalid or unrepresentable cancellable duration.
+    pub fn start_cancellable_seconds(
+        seconds: f64,
+        token: &crate::CancellationToken,
+    ) -> Result<Self, TaskError> {
+        Ok(Self::start_cancellable_delay(
+            crate::time_span::cancellable_seconds_delay(seconds)?,
+            token,
+        ))
+    }
+
+    /// The exact 100 ns tick validation precedes task construction.
+    ///
+    /// # Errors
+    /// Negative duration or nanosecond overflow.
+    pub fn start_cancellable_time_span(
+        span: crate::TimeSpan,
+        token: &crate::CancellationToken,
+    ) -> Result<Self, TaskError> {
+        Ok(Self::start_cancellable_delay(
+            span.cancellable_delay()?,
+            token,
+        ))
+    }
+
     /// Fused immediately-awaited host timer. The enclosing compiled frame
     /// owns its registration; no extra worker task or completion allocation.
     /// Requires a scheduler with a timer driver.

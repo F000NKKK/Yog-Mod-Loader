@@ -576,3 +576,51 @@ fn dynamic_durations_match_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const DELAY_TASKS: &str = include_str!("fixtures/native_async/DelayTaskWork.ys");
+
+#[test]
+fn materialized_timers_start_independently_and_validate_synchronously() {
+    let source = NativeSource {
+        name: "DelayTaskWork.ys",
+        text: DELAY_TASKS,
+    };
+    assert!(lower_project(&[source]).is_err());
+    let code = lower_project_with_runtime(&[source]).unwrap().code;
+    assert!(code.contains("DriverPlan::Timers"));
+    for intrinsic in [
+        "start_seconds(",
+        "start_cancellable_time_span(",
+        "start_cancellable_seconds(",
+        "start_cancellable_delay(",
+        "start_time_span(",
+        "start_delay(",
+    ] {
+        assert!(code.contains(intrinsic), "{code}");
+    }
+    let detached = code
+        .split("fn ys_Detached")
+        .nth(1)
+        .unwrap()
+        .split("fn ys_PreCancelled")
+        .next()
+        .unwrap();
+    assert!(!detached.contains("Task::start(async move"), "{detached}");
+    assert!(detached.contains("start_cancellable_seconds") && detached.contains("})()"));
+    run_native(
+        "DelayTaskWork.ys",
+        DELAY_TASKS,
+        include_str!("fixtures/native_async/delay-task-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn materialized_timers_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("DelayTaskWork.ys", DELAY_TASKS)],
+        include_str!("fixtures/native_async/delay-task-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

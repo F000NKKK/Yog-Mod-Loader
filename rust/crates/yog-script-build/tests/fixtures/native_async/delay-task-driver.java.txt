@@ -1,0 +1,45 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var timer=t.DelayTaskWorkScript.DelayTaskWork.AfterGate(0.010,gate.Task());
+        if(timer.IsCompleted())return "upstream gate bypassed";
+        Thread.sleep(100);
+        gate.SetResult(27);
+        if(!timer.Result())return "timer started only on observation";
+        var none=dev.yog.script.threading.CancellationToken.None();
+        for(double seconds:new double[]{0,0.0000000005,0.001})
+            if(!t.DelayTaskWorkScript.DelayTaskWork.CancellableSeconds(seconds,none).Result())return "seconds";
+        for(long ticks:new long[]{-1,0,1,10_000})
+            if(!t.DelayTaskWorkScript.DelayTaskWork.PlainSpan(dev.yog.script.TimeSpan.FromTicks(ticks)).Result())return "plain span";
+        if(!t.DelayTaskWorkScript.DelayTaskWork.Literal().Result())return "literal";
+        var source=new dev.yog.script.threading.CancellationTokenSource();
+        var tasks=new java.util.ArrayList<dev.yog.script.threading.tasks.Task1<Boolean>>();
+        for(int i=0;i<256;i++)tasks.add(i%2==0?
+            t.DelayTaskWorkScript.DelayTaskWork.CancellableSeconds(60,source.Token()):
+            t.DelayTaskWorkScript.DelayTaskWork.CancellableSpan(dev.yog.script.TimeSpan.FromTicks(600_000_000),source.Token()));
+        if(tasks.stream().anyMatch(x->x.IsCompleted()))return "early timer";
+        source.Cancel();
+        for(var task:tasks){
+            if(!task.IsCanceled()||task.IsFaulted())return "wrong cancellation";
+            for(int i=0;i<2;i++){try{task.Result();return "lost cancellation";}catch(java.util.concurrent.CancellationException expected){}}
+        }
+        if(!t.DelayTaskWorkScript.DelayTaskWork.PreCancelled(source.Token()).Result())return "pre-cancelled local";
+        if(!t.DelayTaskWorkScript.DelayTaskWork.ValidateWithoutAwait(dev.yog.script.TimeSpan.FromTicks(0),source.Token()).Result())return "valid pre-cancelled";
+        for(long ticks:new long[]{-1,Long.MAX_VALUE,Long.MIN_VALUE})
+            if(!t.DelayTaskWorkScript.DelayTaskWork.ValidateWithoutAwait(dev.yog.script.TimeSpan.FromTicks(ticks),source.Token()).IsFaulted())return "invalid span";
+        for(double invalid:new double[]{-1,Double.NaN,Double.POSITIVE_INFINITY,Double.NEGATIVE_INFINITY,1e15})
+            if(!t.DelayTaskWorkScript.DelayTaskWork.Detached(invalid,source.Token()).IsFaulted())return "invalid seconds";
+        var live=new dev.yog.script.threading.CancellationTokenSource();
+        var poolField=dev.yog.script.threading.ThreadPool.class.getDeclaredField("POOL");poolField.setAccessible(true);
+        var pool=(java.util.concurrent.ScheduledThreadPoolExecutor)poolField.get(null);
+        int before=pool.getQueue().size();
+        for(int i=0;i<64;i++){
+            var task=t.DelayTaskWorkScript.DelayTaskWork.Detached(60,live.Token());
+            if(!task.IsCompletedSuccessfully()||!task.Result())return "detached parent suspended";
+        }
+        if(pool.getQueue().size()!=before+64)return "timer dropped with handle";
+        live.Cancel();
+        if(pool.getQueue().size()!=before)return "detached timers retained";
+        return "PASS";
+    }catch(Throwable failure){return failure.toString();}
+}).get()

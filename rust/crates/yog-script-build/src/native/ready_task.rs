@@ -79,7 +79,7 @@ pub(super) fn render(
         cancellation_inputs: BTreeSet::new(),
         delay_inputs: BTreeMap::new(),
         channel_bindings: BTreeMap::new(),
-        uses_channel: Cell::new(false),
+        suspends: Cell::new(false),
         checks_failure: false,
         uses_ready: Cell::new(false),
         runtime_linked: allow_pending,
@@ -227,7 +227,7 @@ struct ReadyBody<'a> {
     cancellation_inputs: BTreeSet<String>,
     delay_inputs: BTreeMap<String, delay::DelayInput>,
     channel_bindings: BTreeMap<String, channel::Binding>,
-    uses_channel: Cell<bool>,
+    suspends: Cell<bool>,
     checks_failure: bool,
     uses_ready: Cell<bool>,
     runtime_linked: bool,
@@ -236,7 +236,7 @@ struct ReadyBody<'a> {
 
 impl ReadyBody<'_> {
     fn requires_frame(&self) -> bool {
-        self.timers || !self.pending_inputs.is_empty() || self.uses_channel.get()
+        !self.pending_inputs.is_empty() || self.suspends.get()
     }
 
     fn returns_outcome(&self) -> bool {
@@ -258,12 +258,13 @@ impl ReadyBody<'_> {
                 return Ok(());
             }
             if let Some((task, _)) = self.materialized_task(expr)? {
-                self.uses_channel.set(true);
+                self.suspends.set(true);
                 let _ = writeln!(code, "let _ = {task}.observe().await?;");
                 return Ok(());
             }
             let plan = self.delay_plan(expr)?;
             self.timers = true;
+            self.suspends.set(true);
             let _ = writeln!(code, "{}", plan.render());
             return Ok(());
         }
@@ -384,6 +385,7 @@ impl ReadyBody<'_> {
             || self.pending_inputs.contains(&name.text)
             || self.materialized_tasks.contains(&name.text)
             || self.cancellation_inputs.contains(&name.text)
+            || self.delay_inputs.contains_key(&name.text)
             || self.channel_bindings.contains_key(&name.text)
         {
             return Err("native ready task locals must not shadow one another".into());
@@ -392,6 +394,9 @@ impl ReadyBody<'_> {
             self.channel_bindings.insert(name.text.clone(), binding);
             rendered
         } else if let Some(rendered) = self.channel_task(value)? {
+            self.materialized_tasks.insert(name.text.clone());
+            rendered
+        } else if let Some(rendered) = self.delay_task(value)? {
             self.materialized_tasks.insert(name.text.clone());
             rendered
         } else if let Type::Own(task, _) = self.checked(value)? {
@@ -487,7 +492,7 @@ impl ReadyBody<'_> {
             if !scalar {
                 return Err("native void Task cannot be used as a scalar await".into());
             }
-            self.uses_channel.set(true);
+            self.suspends.set(true);
             return Ok(format!("(*{task}.observe().await?)"));
         }
         if let ExprKind::Ident(name) = &task.kind

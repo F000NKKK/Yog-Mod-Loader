@@ -195,6 +195,41 @@ where
     }
 }
 
+/// A materialized timer has no user prefix to poll eagerly. Construct
+/// the monotonic deadline at the call, then schedule its one owned frame
+/// directly. This avoids start_current's speculative Box and noop poll.
+pub(crate) fn start_timer(duration: Duration, token: &CancellationToken) -> Task<()> {
+    if token.is_cancelled() {
+        return Task::from_error(TaskError::Cancelled);
+    }
+    let handle = match Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == RuntimeFlavor::MultiThread => handle,
+        _ => return Task::from_error(TaskError::fault("delay requires an entered Yog scheduler")),
+    };
+    let timer = match catch_unwind(AssertUnwindSafe(|| tokio::time::sleep(duration))) {
+        Ok(timer) => timer,
+        Err(panic) => return Task::from_error(TaskError::Fault(panic_text(&*panic))),
+    };
+    // A None token does not allocate or register cancellation observation.
+    if !token.can_be_cancelled() {
+        return spawn_on(&handle, async move {
+            timer.await;
+            Ok(())
+        })
+        .task();
+    }
+    let token = token.clone();
+    spawn_on(&handle, async move {
+        token
+            .race(async move {
+                timer.await;
+                Ok(())
+            })
+            .await
+    })
+    .task()
+}
+
 fn spawn_on<T, F>(handle: &Handle, future: F) -> ScheduledTask<T>
 where
     T: Send + Sync + 'static,

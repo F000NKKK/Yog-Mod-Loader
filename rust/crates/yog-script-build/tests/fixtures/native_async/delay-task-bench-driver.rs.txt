@@ -1,0 +1,63 @@
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    hint::black_box,
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
+    time::{Duration, Instant},
+};
+use yog_script_runtime::{CancellationToken, CancellationTokenSource, Task};
+struct CountAlloc;
+static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+static BYTES: AtomicUsize = AtomicUsize::new(0);
+// SAFETY: all allocation/deallocation operations are delegated unchanged to System.
+unsafe impl GlobalAlloc for CountAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Relaxed);
+        BYTES.fetch_add(layout.size(), Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+#[global_allocator]
+static ALLOC: CountAlloc = CountAlloc;
+#[inline(never)]
+fn generic(token: CancellationToken) -> Task<bool> {
+    let child =
+        Task::start(
+            async move { Task::await_cancellable_delay(Duration::from_secs(60), &token).await },
+        );
+    Task::from_result(child.is_cancelled() && !child.is_faulted())
+}
+#[inline(never)]
+fn measure(f: fn(CancellationToken) -> Task<bool>, token: &CancellationToken) -> (f64, f64, f64) {
+    const N: usize = 262144;
+    ALLOCS.store(0, Relaxed);
+    BYTES.store(0, Relaxed);
+    let t = Instant::now();
+    for _ in 0..N {
+        let task = black_box(f(black_box(token.clone())));
+        assert!(*black_box(task.result().unwrap().unwrap()));
+    }
+    (
+        t.elapsed().as_nanos() as f64 / N as f64,
+        ALLOCS.load(Relaxed) as f64 / N as f64,
+        BYTES.load(Relaxed) as f64 / N as f64,
+    )
+}
+fn main() {
+    let source = CancellationTokenSource::new();
+    source.cancel();
+    let token = source.token();
+    for _ in 0..5 {
+        for (label, f) in [
+            ("generic", generic as fn(_) -> _),
+            ("generated", YsDelayTaskWork::ys_PreCancelled),
+            ("generated", YsDelayTaskWork::ys_PreCancelled),
+            ("generic", generic),
+        ] {
+            let (ns, a, b) = measure(f, &token);
+            println!("{label},{ns:.3},{a:.3},{b:.3}");
+        }
+    }
+}

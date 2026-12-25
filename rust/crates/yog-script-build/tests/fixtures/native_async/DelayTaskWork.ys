@@ -1,0 +1,53 @@
+using System.Threading;
+using System.Threading.Tasks;
+
+public sealed class DelayTaskWork {
+    public static async Task<bool> AfterGate(Seconds delay, Task<i32> gate) {
+        let timer = Task.Delay(delay);
+        let value = await gate;
+        let elapsedBeforeAwait = timer.IsCompletedSuccessfully;
+        await timer;
+        await timer;
+        return elapsedBeforeAwait && timer.IsCompletedSuccessfully && value == 27;
+    }
+
+    public static async Task<bool> CancellableSpan(TimeSpan delay, CancellationToken token) {
+        let timer = Task.Delay(delay, token);
+        await timer;
+        await timer;
+        return timer.IsCompletedSuccessfully;
+    }
+
+    public static async Task<bool> CancellableSeconds(Seconds delay, CancellationToken token) {
+        let timer = Task.Delay(delay, token);
+        await timer;
+        return timer.IsCompletedSuccessfully;
+    }
+
+    public static async Task<bool> Detached(Seconds delay, CancellationToken token) {
+        let timer = Task.Delay(delay, token);
+        return !timer.IsCompleted;
+    }
+
+    public static async Task<bool> PreCancelled(CancellationToken token) {
+        let timer = Task.Delay(60s, token);
+        return timer.IsCanceled && !timer.IsFaulted;
+    }
+
+    public static async Task<bool> ValidateWithoutAwait(TimeSpan delay, CancellationToken token) {
+        let timer = Task.Delay(delay, token);
+        return !timer.IsFaulted;
+    }
+
+    public static async Task<bool> Literal() {
+        let timer = Task.Delay(5ms);
+        await timer;
+        return timer.IsCompletedSuccessfully;
+    }
+
+    public static async Task<bool> PlainSpan(TimeSpan delay) {
+        let timer = Task.Delay(delay);
+        await timer;
+        return timer.IsCompletedSuccessfully;
+    }
+}

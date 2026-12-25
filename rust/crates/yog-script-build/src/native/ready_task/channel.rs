@@ -289,7 +289,7 @@ impl ReadyBody<'_> {
             }
             _ => return Err("unsupported native immediately awaited channel operation".into()),
         };
-        self.uses_channel.set(true);
+        self.suspends.set(true);
         Ok(Some(rendered))
     }
 
