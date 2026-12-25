@@ -1,0 +1,46 @@
+fn main() {
+    let queries = YsPrimitiveTerminals::new();
+    let mut seed=0x9E3779B9u32;
+    for n in [0,1,2,15,16,17,63,64,65,1024,65536] {
+        let values=(0..n).map(|_| {seed^=seed<<13;seed^=seed>>17;seed^=seed<<5; (seed as i32)%127}).collect::<Vec<_>>();
+        for minimum in [-128,-20,0,20,127] {
+            assert_eq!(queries.ys_All(&values,minimum),values.iter().all(|x|*x>minimum));
+            assert_eq!(queries.ys_AllFiltered(&values,minimum),values.iter().filter(|x|**x>minimum).all(|x|x*2>=0));
+            assert_eq!(queries.ys_SumFiltered(&values,minimum),values.iter().filter(|x|**x>minimum).sum());
+            let first=values.iter().copied().filter(|x|*x>minimum).map(|x|-x).find(|x|*x!=0);
+            let actual=std::panic::catch_unwind(||queries.ys_FirstMatching(&values,minimum));
+            assert_eq!(actual.ok(),first);
+        }
+        assert_eq!(std::panic::catch_unwind(||queries.ys_First(&values)).ok(),values.first().copied());
+        assert_eq!(queries.ys_Sum(&values),values.iter().sum());
+        assert_eq!(queries.ys_SumSelected(&values),values.iter().map(|x|x%17).sum());
+        assert_eq!(queries.ys_SumWidened(&values),n as i64*5_000_000_000);
+        assert_eq!(queries.ys_SumWidenedDirect(&values),n as i64*5_000_000_000);
+        assert_eq!(queries.ys_SumList(&values),values.iter().sum());
+        let doubles=values.iter().map(|x|*x as f64/31.0).collect::<Vec<_>>();
+        let floats=values.iter().map(|x|*x as f32/31.0).collect::<Vec<_>>();
+        assert_eq!(queries.ys_SumDouble(&doubles).to_bits(),doubles.iter().fold(0.0f64,|a,b|a+b).to_bits());
+        assert_eq!(queries.ys_SumFloat(&floats).to_bits(),floats.iter().fold(0.0f32,|a,b|a+b).to_bits());
+        assert_eq!(queries.ys_SumFloatSelected(&floats).to_bits(),floats.iter().fold(0.0f32,|a,b|a+b*2.0).to_bits());
+        assert_eq!(queries.ys_SumDoubleSelected(&doubles).to_bits(),doubles.iter().fold(0.0f64,|a,b|a+b*2.0).to_bits());
+    }
+    for values in [[i32::MAX,1,-1],[i32::MIN,-1,1]] {
+        assert!(std::panic::catch_unwind(||queries.ys_Sum(&values)).is_err());
+    }
+    for values in [[i64::MAX,1,-1],[i64::MIN,-1,1]] {
+        assert!(std::panic::catch_unwind(||queries.ys_SumLong(&values)).is_err());
+    }
+    assert_eq!(queries.ys_SumLong(&[i64::MAX,-1,1]),i64::MAX);
+    assert_eq!(queries.ys_Sum(&[i32::MAX,-1,1]),i32::MAX);
+    for values in [vec![],vec![-0.0,-0.0],vec![1e16,1.0,-1e16],vec![f64::INFINITY,f64::NEG_INFINITY],vec![f64::NAN,1.0],vec![f64::MIN_POSITIVE, -f64::MIN_POSITIVE]] {
+        let expected=values.iter().fold(0.0f64,|a,b|a+b);
+        let actual=queries.ys_SumDouble(&values);
+        assert!(actual.to_bits()==expected.to_bits() || actual.is_nan()&&expected.is_nan());
+        let filtered=values.iter().filter(|x|!x.is_nan()).map(|x|x*2.0).fold(0.0f64,|a,b|a+b);
+        let actual=queries.ys_SumDoubleFiltered(&values);
+        assert!(actual.to_bits()==filtered.to_bits() || actual.is_nan()&&filtered.is_nan());
+        if let Some(first)=values.first(){assert_eq!(queries.ys_FirstSign(&values),*first<0.0);}
+    }
+    assert_eq!(queries.ys_SumFloat(&[-0.0,-0.0]).to_bits(),0);
+    assert!(queries.ys_SumFloat(&[f32::INFINITY,f32::NEG_INFINITY]).is_nan());
+}

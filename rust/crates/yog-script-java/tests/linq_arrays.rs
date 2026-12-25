@@ -79,3 +79,40 @@ public sealed class Query {
         "{java}"
     );
 }
+
+#[test]
+fn primitive_terminals_use_checked_ordered_reductions_and_generic_fallback() {
+    let source = r#"
+using System.Linq;
+public sealed class Query {
+    public readonly bool All(in i32[] a) => a.Where(x => x > 0).All(x => x < 3);
+    public readonly i32 First(in i32[] a) => a.First(x => x > 0);
+    public readonly i32 Sum(in i32[] a) => a.Sum(x => x % 17);
+    public readonly i64 Wide(in i32[] a) => a.Select(x => 5000000000).Sum();
+    public readonly f64 Double(in f64[] a) => a.Sum();
+    public readonly f32 Float(in f32[] a) => a.Sum();
+    public readonly i32 Risk(in i32[] a, i32 divisor) => a.Sum(x => x / divisor);
+}
+"#;
+    let java = support::java(source).unwrap();
+    assert!(java.contains(".allMatch("), "{java}");
+    assert!(java.contains(".findFirst().orElseThrow("), "{java}");
+    assert!(
+        java.contains(".reduce(0, java.lang.Math::addExact)"),
+        "{java}"
+    );
+    assert!(
+        java.contains(".reduce(0L, java.lang.Math::addExact)"),
+        "{java}"
+    );
+    assert!(
+        java.contains(".reduce(0.0d, java.lang.Double::sum)"),
+        "{java}"
+    );
+    assert!(java.contains("Enumerable.Sum$2("), "{java}");
+    assert_eq!(
+        java.matches("java.util.Arrays.stream(a)").count(),
+        5,
+        "{java}"
+    );
+}

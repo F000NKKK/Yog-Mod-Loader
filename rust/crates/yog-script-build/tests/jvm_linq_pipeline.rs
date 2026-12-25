@@ -26,10 +26,27 @@ fn effectful_and_potentially_throwing_queries_keep_general_jvm_semantics() {
             if (query.Visits(new int[]{-3, 0, 4, 5}) != 3) return "Any visited too much";
             if (query.Visits(new int[]{-3, 0}) != -2) return "missing visits";
             if (query.CountDivided(new int[]{0, 1, 2}, 1) != 3) return "wrong count";
+            if (query.AllVisits(new int[]{3, 0, 4}) != -2 || query.AllVisits(new int[]{2, 3}) != 2) return "All effects";
+            if (query.FirstVisits(new int[]{-3, 0, 4, 5}) != 7) return "First effects";
+            if (query.SumVisits(new int[]{1, 2, 3}) != 9) return "Sum effects";
             try { query.CountDivided(new int[]{1}, 0); }
             catch (ArithmeticException expected) { return "PASS"; }
             return "projection failure was skipped";
         }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn same_authored_terminals_preserve_checked_sums_and_first_on_jvm() {
+    let Some(result) = support::run(
+        &[(
+            "PrimitiveTerminals.ys",
+            include_str!("fixtures/native_linq_pipeline/PrimitiveTerminals.ys"),
+        )],
+        include_str!("fixtures/native_linq_pipeline/terminals_jvm_driver.java.txt"),
     ) else {
         return;
     };

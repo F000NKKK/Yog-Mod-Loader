@@ -1,0 +1,43 @@
+// Append to generated PrimitiveTerminals native source. Compare against a
+// checked scalar loop and a staged materialization, not a previous backend.
+use std::{hint::black_box,time::Instant};
+
+#[inline(never)]
+fn staged(values: &[i32], minimum: i32) -> i32 {
+    values.iter().copied().filter(|x| *x > minimum).collect::<Vec<_>>()
+        .into_iter().try_fold(0i32, i32::checked_add).unwrap()
+}
+
+#[inline(never)]
+fn scalar(values: &[i32], minimum: i32) -> i32 {
+    let mut total=0i32;
+    for &x in values { if x > minimum {total=total.checked_add(x).unwrap();} }
+    total
+}
+
+fn main() {
+    let query=YsPrimitiveTerminals::new();
+    let mut random=0x12345678u32;
+    for n in [1024,65536] {
+        let values=(0..n).map(|_| {random=random.wrapping_mul(1664525).wrapping_add(1013904223); (random as i32)%127}).collect::<Vec<_>>();
+        for minimum in [0,17] {
+            assert_eq!(query.ys_SumFiltered(&values,minimum),scalar(&values,minimum));
+            assert_eq!(staged(&values,minimum),scalar(&values,minimum));
+        }
+        let mut samples=[[0.0;9];3];
+        let repeats=1048576/n;
+        for i in 0..9 {
+            for path in [i%3,(i+1)%3,(i+2)%3] {
+                let start=Instant::now();
+                for j in 0..repeats {
+                    let minimum=black_box(if j%2==0{0}else{17});
+                    let input=black_box(&values);
+                    black_box(match path {0=>staged(input,minimum),1=>scalar(input,minimum),_=>query.ys_SumFiltered(input,minimum)});
+                }
+                samples[path][i]=start.elapsed().as_secs_f64()*1e9/(repeats*n) as f64;
+            }
+        }
+        for sample in &mut samples {sample.sort_by(f64::total_cmp);}
+        println!("{n}: staged {:.3}, scalar {:.3}, generated {:.3} ns/element",samples[0][4],samples[1][4],samples[2][4]);
+    }
+}

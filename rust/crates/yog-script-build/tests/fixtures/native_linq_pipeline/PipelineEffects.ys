@@ -12,4 +12,31 @@ public sealed class PipelineEffects {
 
     public readonly i32 CountDivided(in i32[] values, i32 divisor) =>
         values.Select(x => x / divisor).Count();
+
+    public readonly i32 AllVisits(in i32[] values) {
+        let mut visits = 0;
+        let accepted = values.All(x => {
+            visits += 1;
+            return x > 0;
+        });
+        return accepted ? visits : -visits;
+    }
+
+    public readonly i32 FirstVisits(in i32[] values) {
+        let mut visits = 0;
+        let selected = values.First(x => {
+            visits += 1;
+            return x > 0;
+        });
+        return visits + selected;
+    }
+
+    public readonly i32 SumVisits(in i32[] values) {
+        let mut visits = 0;
+        let sum = values.Sum(x => {
+            visits += 1;
+            return x;
+        });
+        return sum + visits;
+    }
 }

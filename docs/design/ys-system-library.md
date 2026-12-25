@@ -167,8 +167,9 @@ compile with `rustc --edition 2024 -O` and optionally
 
 The checked shared pipeline plan recognizes an immediately consumed chain
 of bundled `Where` and `Select` extensions, followed by `Count`,
-`LongCount`, `Any` or `ToArray` (including the direct predicate overload
-of `Count` or `Any`). It proves a local contiguous storage source and
+`LongCount`, `Any`, `All`, `First`, `Sum` or `ToArray` (including direct
+predicate overloads of `Count`, `Any`, `All`, `First` and selector overloads
+of numeric `Sum`). It proves a local contiguous storage source and
 the exact primitive delegate arguments/result. Expression callbacks can
 read scalar locals, use wrapping integer arithmetic, primitive comparisons,
 conditionals and nonthrowing division/remainder; integer divisors must
@@ -181,11 +182,12 @@ native lowering is diagnosed instead of pretending to implement a
 general enumerable.
 
 Rust lowers i32/i64/f32/f64/bool array or supported list/view pipelines to
-one monomorphized iterator chain, with no intermediate collection or boxed
-callbacks. Count uses a narrow i32 accumulator only when the source length
+one monomorphized iterator chain (or a sequential checked sum loop), with
+no intermediate collection or boxed callbacks. Count uses a narrow i32 accumulator only when the source length
 fits i32: no filter/map can increase the number of items. A larger
-host-provided slice uses the original wide checked count. Any exits as soon
-as a match exists; ToArray alone materializes the output. JVM array chains
+host-provided slice uses the original wide checked count. Any and First
+exit on a match, All exits on the first failure and is true for an empty
+sequence; First panics for no item. ToArray alone materializes the output. JVM array chains
 with i32/i64/f64 stages use corresponding primitive streams (including
 cross-width maps); f32, bool, list or arbitrary interface pipelines retain
 the generic path. The public collection API and provider ABI do not change.
@@ -215,6 +217,38 @@ implementation. The actual generated native x86-64 kernel uses packed
 narrow path; the wide checked branch remains. Portable builds do not
 require those instructions. These measure this query, not whole-mod
 throughput.
+
+#### Ordered numeric sums and terminal predicates
+
+The checked `Sum` overloads preserve intermediate integer overflow (even
+if a later value would restore the range), and binary32/binary64 left-to-right
+addition with positive zero as the seed. Neither widening the accumulator,
+reassociation, SIMD reduction nor Java's compensated `DoubleStream.sum()`
+is substituted. Rust emits a single lexical loop with checked integer add
+or ordinary floating addition. JVM int/long/double streams use ordered
+`reduce` with `Math.addExact` or `Double.sum`; f32 and unsupported storage
+retain the existing generic JVM path. All/First honor short-circuit order;
+First retains the existing no-items exception on the JVM.
+
+`PrimitiveTerminals.ys` exercises the same authored source on native Rust
+(debug and optimized) and actual JDK 21: all numeric widths and direct
+selectors, readonly lists, empty sequences, intermediate overflows,
+NaN/infinities, signed zero, cancelling floating-point terms and negative
+counterexamples. `PipelineEffects.ys` verifies that general JVM callbacks
+still observe All/First/Sum side effects. No public API change.
+
+Pinned AMD EPYC 9V45/Rust 1.100/JDK 21, nine-sample medians, CPU 3/4,
+`Where(x > threshold).Sum()` on 65,536 bounded signed i32 items:
+JVM existing generic runtime 7.47–10.61 vs generated primitive stream
+2.97–3.31 ns/input (7.401→0.004 allocated bytes/input); on 1024 items
+7.13–13.13 vs 0.38–0.53 ns/input (7.82→0.25 bytes/input). This compares
+the actual generic runtime call and the generated class, not a whole mod.
+Native initial iterator candidate 2.98–3.91 vs final checked loop
+2.83–3.11 ns/input on 65,536; direct checked Rust scalar reference
+2.46–3.42. On 1024 items the final loop is 0.26–0.37 ns/input vs
+0.17–0.25 for the direct loop. Integer overflow checks remain;
+no SIMD speedup is claimed for sums. Reproduce with `terminals_bench.java.txt`
+and `terminals_rust_bench.txt` beside the actual authored fixture.
 
 Native sealed classes can initialize private list storage at declaration and run a checked constructor body on the fresh instance. Multiple constructors use the checked overload index; the original first constructor remains `new`, and subsequent overloads have distinct `new_overload_N` entry points. Borrowed flat-array arguments are passed as slices, and ownership checks still reject incomplete fields, aliasing and constructor chains outside this subset.
 

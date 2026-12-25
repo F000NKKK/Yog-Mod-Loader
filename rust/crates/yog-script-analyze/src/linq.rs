@@ -132,7 +132,7 @@ impl Types {
 pub struct PrimitivePipeline<'a> {
     pub source: &'a Expr,
     pub stages: Vec<PrimitiveStage<'a>>,
-    pub terminal: PipelineTerminal,
+    pub terminal: PipelineTerminal<'a>,
 }
 
 pub enum PrimitiveStage<'a> {
@@ -147,11 +147,13 @@ pub struct PrimitiveCallback<'a> {
     pub body: &'a Expr,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum PipelineTerminal {
+pub enum PipelineTerminal<'a> {
     Count,
     LongCount,
     Any,
+    All(PrimitiveCallback<'a>),
+    First,
+    Sum(Type),
     ToArray,
 }
 
@@ -165,30 +167,24 @@ impl Types {
         let mut stages = Vec::new();
         let (root, item) = self.pipeline_source(source, &mut stages)?;
         let used = self.method(call)?;
-        if used.type_args.as_slice() != std::slice::from_ref(&item) {
+        let result = self.of(call)?;
+        // Sum without a selector is the only non-generic terminal here.
+        let expected = if name == "Sum" && args.is_empty() {
+            &[][..]
+        } else {
+            std::slice::from_ref(&item)
+        };
+        if used.type_args.as_slice() != expected {
             return None;
         }
-        let terminal = match (name, self.of(call)?) {
-            ("Count", Type::I32) => PipelineTerminal::Count,
-            ("LongCount", Type::I64) => PipelineTerminal::LongCount,
-            ("Any", Type::Bool) => PipelineTerminal::Any,
-            ("ToArray", Type::Array(element, 1)) if element.as_ref() == &item => {
-                PipelineTerminal::ToArray
-            }
-            _ => return None,
-        };
-        match args {
-            [] => {}
-            [predicate] if matches!(terminal, PipelineTerminal::Count | PipelineTerminal::Any) => {
-                stages.push(PrimitiveStage::Filter(self.primitive_callback(
-                    predicate,
-                    &item,
-                    &Type::Bool,
-                )?));
-            }
-            _ => return None,
-        }
-        if stages.is_empty() {
+        let (terminal, final_stage) = self.pipeline_terminal(name, args, &item, result)?;
+        stages.extend(final_stage);
+        if stages.is_empty()
+            && !matches!(
+                terminal,
+                PipelineTerminal::All(_) | PipelineTerminal::First | PipelineTerminal::Sum(_)
+            )
+        {
             return None;
         }
         Some(PrimitivePipeline {
@@ -196,6 +192,64 @@ impl Types {
             stages,
             terminal,
         })
+    }
+
+    /// The terminal and its optional final map/filter. All keeps its
+    /// predicate separate: filtering would make a failed predicate invisible.
+    fn pipeline_terminal<'a>(
+        &self,
+        name: &str,
+        args: &'a [Arg],
+        item: &Type,
+        result: &Type,
+    ) -> Option<(PipelineTerminal<'a>, Option<PrimitiveStage<'a>>)> {
+        if name == "Sum" {
+            if !matches!(result, Type::I32 | Type::I64 | Type::F32 | Type::F64) {
+                return None;
+            }
+            let selector = match args {
+                [] if item == result => None,
+                [selector] => Some(PrimitiveStage::Map(
+                    self.primitive_callback(selector, item, result)?,
+                )),
+                _ => return None,
+            };
+            return Some((PipelineTerminal::Sum(result.clone()), selector));
+        }
+        let terminal = match (name, result) {
+            ("Count", Type::I32) => PipelineTerminal::Count,
+            ("LongCount", Type::I64) => PipelineTerminal::LongCount,
+            ("Any", Type::Bool) => PipelineTerminal::Any,
+            ("All", Type::Bool) => {
+                let [predicate] = args else { return None };
+                return Some((
+                    PipelineTerminal::All(self.primitive_callback(predicate, item, &Type::Bool)?),
+                    None,
+                ));
+            }
+            ("First", ty) if ty == item => PipelineTerminal::First,
+            ("ToArray", Type::Array(element, 1)) if element.as_ref() == item => {
+                PipelineTerminal::ToArray
+            }
+            _ => return None,
+        };
+        let filter = match args {
+            [] => None,
+            [predicate]
+                if matches!(
+                    terminal,
+                    PipelineTerminal::Count | PipelineTerminal::Any | PipelineTerminal::First
+                ) =>
+            {
+                Some(PrimitiveStage::Filter(self.primitive_callback(
+                    predicate,
+                    item,
+                    &Type::Bool,
+                )?))
+            }
+            _ => return None,
+        };
+        Some((terminal, filter))
     }
 
     fn pipeline_call<'a>(&self, call: &'a Expr) -> Option<(&'a Expr, &'a str, &'a [Arg])> {

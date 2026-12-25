@@ -1,0 +1,30 @@
+((java.util.function.Supplier<String>) () -> {
+    var q = new t.PrimitiveTerminalsScript.PrimitiveTerminals();
+    var r = new java.util.Random(0x9E3779B9);
+    for(int n:new int[]{0,1,2,15,16,17,63,64,65,1024,65536}) {
+        int[] values = new int[n]; float[] floats=new float[n]; double[] doubles=new double[n];
+        int sum=0, selected=0; float f=0, fs=0; double d=0, ds=0;
+        for(int i=0;i<n;i++){values[i]=r.nextInt()%127;sum+=values[i];selected+=values[i]%17;floats[i]=values[i]/31f;doubles[i]=values[i]/31d;f+=floats[i];d+=doubles[i];fs+=floats[i]*2f;ds+=doubles[i]*2d;}
+        if(q.Sum(values)!=sum || q.SumSelected(values)!=selected || q.SumWidened(values)!=n*5000000000L || q.SumWidenedDirect(values)!=n*5000000000L) return "sum";
+        if(Float.floatToIntBits(q.SumFloat(floats))!=Float.floatToIntBits(f) || Double.doubleToLongBits(q.SumDouble(doubles))!=Double.doubleToLongBits(d) || Float.floatToIntBits(q.SumFloatSelected(floats))!=Float.floatToIntBits(fs) || Double.doubleToLongBits(q.SumDoubleSelected(doubles))!=Double.doubleToLongBits(ds)) return "float sum";
+        for(int minimum:new int[]{-128,-20,0,20,127}) {
+            boolean all=true,filtered=true;int subtotal=0;Integer first=null;
+            for(int x:values){all&=x>minimum;if(x>minimum){filtered&=x*2>=0;subtotal+=x;if(first==null && x!=0) first=-x;}}
+            if(q.All(values,minimum)!=all || q.AllFiltered(values,minimum)!=filtered || q.SumFiltered(values,minimum)!=subtotal) return "filter";
+            try{int found=q.FirstMatching(values,minimum);if(first==null || found!=first) return "first match";}
+            catch(IllegalStateException error){if(first!=null || !error.getMessage().equals("the sequence has no items")) return "first error";}
+        }
+        try{int found=q.First(values);if(n==0||found!=values[0])return "first";}
+        catch(IllegalStateException error){if(n!=0||!error.getMessage().equals("the sequence has no items"))return "first empty";}
+    }
+    for(int[] values:new int[][]{{Integer.MAX_VALUE,1,-1},{Integer.MIN_VALUE,-1,1}}){try{q.Sum(values);return "i32 overflow";}catch(ArithmeticException expected){}}
+    for(long[] values:new long[][]{{Long.MAX_VALUE,1,-1},{Long.MIN_VALUE,-1,1}}){try{q.SumLong(values);return "i64 overflow";}catch(ArithmeticException expected){}}
+    if(q.Sum(new int[]{Integer.MAX_VALUE,-1,1})!=Integer.MAX_VALUE || q.SumLong(new long[]{Long.MAX_VALUE,-1,1})!=Long.MAX_VALUE) return "overflow false positive";
+    for(double[] values:new double[][]{{},{-0.0,-0.0},{1e16,1,-1e16},{Double.POSITIVE_INFINITY,Double.NEGATIVE_INFINITY},{Double.NaN,1},{Double.MIN_NORMAL,-Double.MIN_NORMAL}}){
+        double expected=0,filtered=0;for(double v:values){expected+=v;if(!Double.isNaN(v))filtered+=v*2;}
+        if(Double.doubleToLongBits(q.SumDouble(values))!=Double.doubleToLongBits(expected) || Double.doubleToLongBits(q.SumDoubleFiltered(values))!=Double.doubleToLongBits(filtered)) return "IEEE order";
+        if(values.length>0 && q.FirstSign(values)!=(values[0]<0))return "bool first";
+    }
+    if(Float.floatToIntBits(q.SumFloat(new float[]{-0f,-0f}))!=0 || !Float.isNaN(q.SumFloat(new float[]{Float.POSITIVE_INFINITY,Float.NEGATIVE_INFINITY})))return "f32 limits";
+    return "PASS";
+}).get()

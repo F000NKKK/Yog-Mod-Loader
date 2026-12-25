@@ -78,7 +78,7 @@ fn local(value: &Expr) -> Result<String> {
 pub(super) fn detached_array(value: &Expr, types: &yog_script_analyze::Types) -> bool {
     if types
         .primitive_pipeline(value)
-        .is_some_and(|p| p.terminal == PipelineTerminal::ToArray)
+        .is_some_and(|p| matches!(p.terminal, PipelineTerminal::ToArray))
     {
         return true;
     }
@@ -91,13 +91,17 @@ pub(super) fn detached_array(value: &Expr, types: &yog_script_analyze::Types) ->
 }
 
 /// Each iterator adapter is monomorphized into the consumer. Only ToArray
-/// materializes results; Count, LongCount and Any allocate nothing.
+/// materializes results; the scalar terminals allocate nothing.
 pub(super) fn emit_pipeline(
     plan: PrimitivePipeline<'_>,
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
     let source = local(plan.source)?;
+    let terminal = match plan.terminal {
+        PipelineTerminal::Sum(ty) => return emit_sum(&source, plan.stages, &ty, types, scope),
+        other => other,
+    };
     let mut code = format!("({source}).iter().copied()");
     for stage in plan.stages {
         let (callback, filter) = match stage {
@@ -117,7 +121,7 @@ pub(super) fn emit_pipeline(
             ));
         }
     }
-    Ok(match plan.terminal {
+    Ok(match terminal {
         PipelineTerminal::Count => {
             // Each filter/map yields at most one element per input. On a
             // slice that fits i32 the reduction cannot overflow, so LLVM
@@ -133,6 +137,55 @@ pub(super) fn emit_pipeline(
             format!("i64::try_from({code}.count()).expect(\"LINQ count exceeds i64\")")
         }
         PipelineTerminal::Any => format!("{code}.next().is_some()"),
+        PipelineTerminal::All(callback) => {
+            let parameter = ident("v", callback.parameter)?;
+            let input = collection_scalar::scalar(&callback.input)?;
+            let body = expression(callback.body, types, scope)?;
+            format!("{code}.all(|{parameter}: {input}| {{ let _ = {parameter}; {body} }})")
+        }
+        PipelineTerminal::First => format!("{code}.next().expect(\"the sequence has no items\")"),
+        PipelineTerminal::Sum(_) => unreachable!("sum has its own sequential reduction"),
         PipelineTerminal::ToArray => format!("{code}.collect::<Vec<_>>()"),
     })
+}
+
+/// A checked sum must preserve the first failing intermediate addition. Emit
+/// one scalar loop rather than building Vecs or widening/reassociating the
+/// reduction. Each stage has its own lexical callback scope.
+fn emit_sum(
+    source: &str,
+    stages: Vec<PrimitiveStage<'_>>,
+    result: &Type,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    let scalar = collection_scalar::scalar(result)?;
+    let (initial, addition) = match result {
+        Type::I32 | Type::I64 => (
+            format!("0{scalar}"),
+            "ys_sum = ys_sum.checked_add(ys_item).expect(\"LINQ sum overflow\");",
+        ),
+        Type::F32 | Type::F64 => (format!("0.0{scalar}"), "ys_sum += ys_item;"),
+        _ => return Err("unsupported native LINQ sum type".into()),
+    };
+    let mut code =
+        format!("{{ let mut ys_sum = {initial}; for ys_item in ({source}).iter().copied() {{");
+    for stage in stages {
+        let (callback, filter) = match stage {
+            PrimitiveStage::Filter(callback) => (callback, true),
+            PrimitiveStage::Map(callback) => (callback, false),
+        };
+        let parameter = ident("v", callback.parameter)?;
+        let input = collection_scalar::scalar(&callback.input)?;
+        let body = expression(callback.body, types, scope)?;
+        let evaluated =
+            format!("{{ let {parameter}: {input} = ys_item; let _ = {parameter}; {body} }}");
+        if filter {
+            code.push_str(&format!("if !{evaluated} {{ continue; }}"));
+        } else {
+            code.push_str(&format!("let ys_item = {evaluated};"));
+        }
+    }
+    code.push_str(&format!("{addition} }} ys_sum }}"));
+    Ok(code)
 }

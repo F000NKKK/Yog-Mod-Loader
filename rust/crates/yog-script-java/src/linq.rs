@@ -89,6 +89,18 @@ impl Gen<'_> {
             PipelineTerminal::Count => format!("java.lang.Math.toIntExact({code}.count())"),
             PipelineTerminal::LongCount => format!("{code}.count()"),
             PipelineTerminal::Any => format!("{code}.findFirst().isPresent()"),
+            PipelineTerminal::All(callback) => {
+                format!("{code}.allMatch({})", self.expr(callback.lambda))
+            }
+            PipelineTerminal::First => format!(
+                "{code}.findFirst().orElseThrow(() -> new java.lang.IllegalStateException(\"the sequence has no items\"))"
+            ),
+            PipelineTerminal::Sum(ty) => match ty {
+                Type::I32 => format!("{code}.reduce(0, java.lang.Math::addExact)"),
+                Type::I64 => format!("{code}.reduce(0L, java.lang.Math::addExact)"),
+                Type::F64 => format!("{code}.reduce(0.0d, java.lang.Double::sum)"),
+                _ => return None,
+            },
             PipelineTerminal::ToArray => format!("{code}.toArray()"),
         })
     }

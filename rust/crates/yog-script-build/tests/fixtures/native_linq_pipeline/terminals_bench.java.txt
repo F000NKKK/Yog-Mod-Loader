@@ -1,0 +1,51 @@
+// Run separately for the existing generic runtime path or the generated
+// checked primitive pipeline. Values are bounded to avoid overflow.
+import java.lang.management.ManagementFactory;
+import dev.yog.script.host.Array;
+import dev.yog.script.linq.Enumerable;
+
+public class LinqTerminalsBench {
+    private static volatile int sink;
+
+    private static int expected(int[] values, int threshold) {
+        int result = 0;
+        for (int x : values) if (x > threshold) result = Math.addExact(result, x);
+        return result;
+    }
+
+    private static void measure(t.PrimitiveTerminalsScript.PrimitiveTerminals query,
+                                int[] values, int repeats, int expected, boolean generic,
+                                com.sun.management.ThreadMXBean allocations, boolean report) {
+        long id = java.lang.Thread.currentThread().threadId();
+        long bytesBefore = allocations.getThreadAllocatedBytes(id);
+        long start = System.nanoTime();
+        int result = 0;
+        for (int i = 0; i < repeats; i++) {
+            int threshold = (i & 1) == 0 ? 0 : 17;
+            result += generic
+                ? Enumerable.Sum(Enumerable.Where(Array.AsList(values), x -> x > threshold))
+                : query.SumFiltered(values, threshold);
+        }
+        long elapsed = System.nanoTime() - start;
+        long bytes = allocations.getThreadAllocatedBytes(id) - bytesBefore;
+        sink = result;
+        if (result != expected) throw new AssertionError(result);
+        if (report) System.out.printf(java.util.Locale.ROOT, "%.3f ns/element, %.3f B/element%n",
+            (double) elapsed / repeats / values.length, (double) bytes / repeats / values.length);
+    }
+
+    public static void main(String[] args) {
+        int n = Integer.parseInt(args[0]); boolean generic = args[1].equals("generic");
+        int[] values = new int[n]; int random = 0x12345678;
+        for (int i = 0; i < n; i++) {
+            random = random * 1664525 + 1013904223;
+            values[i] = random % 127;
+        }
+        int repeats = 524288 / n;
+        var query = new t.PrimitiveTerminalsScript.PrimitiveTerminals();
+        var allocations = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+        int expected = (expected(values, 0) + expected(values, 17)) * (repeats / 2);
+        for (int i = 0; i < 12; i++) measure(query, values, repeats, expected, generic, allocations, false);
+        for (int i = 0; i < 9; i++) measure(query, values, repeats, expected, generic, allocations, true);
+    }
+}

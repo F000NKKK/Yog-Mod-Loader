@@ -1,0 +1,23 @@
+using System.Linq;
+
+public sealed class PrimitiveTerminals {
+    public readonly bool All(in i32[] values, i32 minimum) => values.All(x => x > minimum);
+    public readonly bool AllFiltered(in i32[] values, i32 minimum) =>
+        values.Where(x => x > minimum).Select(x => x * 2).All(x => x >= 0);
+    public readonly i32 First(in i32[] values) => values.First();
+    public readonly i32 FirstMatching(in i32[] values, i32 minimum) =>
+        values.Where(x => x > minimum).Select(x => -x).First(x => x != 0);
+    public readonly bool FirstSign(in f64[] values) => values.Select(x => x < 0.0).First();
+    public readonly i32 Sum(in i32[] values) => values.Sum();
+    public readonly i32 SumFiltered(in i32[] values, i32 minimum) => values.Where(x => x > minimum).Sum();
+    public readonly i32 SumSelected(in i32[] values) => values.Sum(x => x % 17);
+    public readonly i64 SumLong(in i64[] values) => values.Sum();
+    public readonly i64 SumWidened(in i32[] values) => values.Select(x => 5000000000).Sum();
+    public readonly i64 SumWidenedDirect(in i32[] values) => values.Sum(x => 5000000000);
+    public readonly f32 SumFloat(in f32[] values) => values.Sum();
+    public readonly f32 SumFloatSelected(in f32[] values) => values.Sum(x => x * 2.0f32);
+    public readonly f64 SumDouble(in f64[] values) => values.Sum();
+    public readonly f64 SumDoubleSelected(in f64[] values) => values.Sum(x => x * 2.0);
+    public readonly f64 SumDoubleFiltered(in f64[] values) => values.Where(x => x == x).Select(x => x * 2.0).Sum();
+    public readonly i32 SumList(in IReadOnlyList<i32> values) => values.Sum();
+}

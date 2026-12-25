@@ -60,8 +60,66 @@ fn refuses_effectful_fallible_or_escaping_pipelines() {
         "public readonly i32 Count(in i32[] a) => a.Count(x => { return x > 0; });",
         "public readonly i32 Count(in i32[] a) => a.Select(x => x / 0).Count();",
         "public readonly i32 Count(in i32[] a) => a.Select(x => x + a[0]).Count();",
+        "public readonly i32 Sum(in i32[] a, i32 divisor) => a.Sum(x => x / divisor);",
+        "public readonly bool All(in i32[] a) => a.All(x => a[x] > 0);",
+        "public readonly i32 First(in i32[] a) => a.First(x => { return x > 0; });",
     ] {
         let code = format!("using System.Linq; public sealed class Queries {{ {source} }}");
         assert!(lower("Queries.ys", &code).is_err(), "{source}");
     }
+}
+
+#[test]
+fn checked_terminals_preserve_order_overflow_and_empty_sequences() {
+    let code = lower(
+        "PrimitiveTerminals.ys",
+        include_str!("fixtures/native_linq_pipeline/PrimitiveTerminals.ys"),
+    )
+    .unwrap_or_else(|e| panic!("{e:#?}"))
+    .code;
+    assert!(code.contains(".all("));
+    assert!(code.contains(".next().expect("));
+    assert!(code.contains("let mut ys_sum = 0i32;"));
+    assert!(code.contains("let mut ys_sum = 0i64;"));
+    assert!(code.contains("ys_sum.checked_add(ys_item)"));
+    assert!(code.contains("let mut ys_sum = 0.0f32;"));
+    assert!(code.contains("let mut ys_sum = 0.0f64;"));
+    assert!(code.contains("ys_sum += ys_item;"));
+    assert!(!code.contains(".collect::<Vec<_>>()"));
+    let directory =
+        std::env::temp_dir().join(format!("yog-native-terminals-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let input = directory.join("main.rs");
+    std::fs::write(
+        &input,
+        format!(
+            "{code}\n{}",
+            include_str!("fixtures/native_linq_pipeline/terminals_rust_driver.txt")
+        ),
+    )
+    .unwrap();
+    let executable = directory.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for flags in [&[][..], &["-O"][..]] {
+        let result = Command::new(&rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&input)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let output = Command::new(&executable).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    std::fs::remove_dir_all(directory).unwrap();
 }
