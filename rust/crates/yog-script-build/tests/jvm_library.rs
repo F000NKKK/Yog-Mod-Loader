@@ -505,3 +505,110 @@ fn generic_numeric_operands_compare_values_not_box_identity() {
     };
     assert_eq!(result, "true");
 }
+
+#[test]
+fn queued_logger_fault_releases_inflight_and_pending_before_publishing_completion() {
+    let source = r#"using System.Logging;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+public readonly sealed class FailingBatchSink : QueuedLoggerProvider {
+    public readonly Atomic<i32> Calls = new Atomic<i32>(0);
+    public readonly Atomic<i32> InBatch = new Atomic<i32>(0);
+    public readonly TaskCompletionSource FirstEntered = new TaskCompletionSource();
+    public readonly TaskCompletionSource FirstGate = new TaskCompletionSource();
+    public readonly TaskCompletionSource Entered = new TaskCompletionSource();
+    public readonly TaskCompletionSource Gate = new TaskCompletionSource();
+    public FailingBatchSink(i32 batch, bool structured) : base(16, batch, structured) {}
+    protected override Task WriteAsync(QueuedEntry entry) => Write(1);
+    protected override Task WriteBatchAsync(IReadOnlyList<QueuedEntry> entries) => Write(entries.Count);
+    protected override Task WriteStructuredAsync(StructuredLogEntry entry) => Write(1);
+    protected override Task WriteStructuredBatchAsync(IReadOnlyList<StructuredLogEntry> entries) => Write(entries.Count);
+    private Task Write(i32 count) {
+        if (Calls.Increment() == 1) {
+            FirstEntered.TrySetResult();
+            return FirstGate.Task;
+        }
+        InBatch.Store(count);
+        Entered.TrySetResult();
+        return Gate.Task;
+    }
+}"#;
+    let Some(result) = support::run(
+        &[("FailingBatchSink.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> {
+        var timeout = dev.yog.script.TimeSpan.FromSeconds(4);
+        var context = new dev.yog.script.threading.SynchronizationContext() {
+            @Override public void Post(dev.yog.script.Action work) {
+                // A game/UI thread may stop pumping after admission. The
+                // writer must close itself without this context's help.
+            }
+        };
+        for(int batch : new int[]{1,4}) for(boolean cancel : new boolean[]{false,true}) for(boolean structured : new boolean[]{false,true}) {
+            var sink = new t.FailingBatchSinkScript.FailingBatchSink(batch,structured);
+            var log = sink.CreateLogger("fault");
+            var type = dev.yog.script.Type.Of(dev.yog.script.host.String.class);
+            var level = dev.yog.script.logging.LogLevel.Information;
+            var id = new dev.yog.script.logging.EventId(1,null);
+            var formatting = new java.util.concurrent.CountDownLatch(1);
+            var release = new java.util.concurrent.CountDownLatch(1);
+            var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+            try {
+                dev.yog.script.threading.SynchronizationContext.SetSynchronizationContext(context);
+                log.Log(type,level,id,"first",null,(m,e)->m);
+                dev.yog.script.threading.SynchronizationContext.SetSynchronizationContext(null);
+                if(!sink.FirstEntered.Task().Wait(timeout)) return "first write not started";
+                for(int i=0;i<9;i++) log.Log(type,level,id,"queued",null,(m,e)->m);
+                try {log.Log(type,level,id,"bad formatter",null,(m,e)->{throw new IllegalArgumentException("formatter failed");});return "formatter failure lost";}
+                catch(IllegalArgumentException expected) {if(sink._accepted.Load()!=10) return "formatter reservation leaked";}
+                var held = pool.submit(() -> log.Log(type,level,id,"held",null,(m,e)->{
+                    formatting.countDown();
+                    try {if(!release.await(4,java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("formatter timeout");}
+                    catch(InterruptedException ex) {throw new IllegalStateException(ex);}
+                    return m;
+                }));
+                if(!formatting.await(4,java.util.concurrent.TimeUnit.SECONDS)) return "formatter not entered";
+                sink.FirstGate.SetResult();
+                if(!sink.Entered.Task().Wait(timeout) || sink.InBatch.Load()!=batch) return "wrong batch";
+                var flush = sink.FlushAsync();
+                var later = sink.FlushAsync();
+                if(flush.IsCompleted() || later.IsCompleted()) return "premature flush";
+                if(cancel) sink.Gate.SetCanceled();
+                else sink.Gate.SetException(new dev.yog.script.Error("target failed"));
+                for(var pending : new dev.yog.script.threading.tasks.Task[]{flush,later}) {
+                    try {pending.Wait(timeout); return "failed writer succeeded";}
+                    catch(java.util.concurrent.CancellationException expected) {
+                        if(!cancel || !pending.IsCanceled()) return "wrong cancelled result";
+                    }
+                    catch(RuntimeException expected) {
+                        if(cancel || !pending.IsFaulted() || !String.valueOf(pending.failureOf()).contains("target failed")) return "wrong failure";
+                    }
+                }
+                // Read internals only in this test: the one producer still
+                // formatting owns the sole reservation that may remain.
+                if(!sink._closing.Load() || sink._accepted.Load()!=1 ||
+                    !sink._queue.Reader().Completion().IsCompleted()) return "completion before drain cleanup: "+sink._accepted.Load();
+                var lateFormats = new java.util.concurrent.atomic.AtomicInteger();
+                log.Log(type,level,id,"late",null,(m,e)->{lateFormats.incrementAndGet();return m;});
+                release.countDown();
+                held.get(4,java.util.concurrent.TimeUnit.SECONDS);
+                if(lateFormats.get()!=0 || sink._accepted.Load()!=0 || sink.DroppedCount()!=0 ||
+                    sink.Calls.Load()!=2) return "reservation or admission leaked";
+                var disposing = sink.DisposeAsync();
+                try {disposing.Wait(timeout); return "dispose lost writer outcome";}
+                catch(java.util.concurrent.CancellationException expected) {if(!cancel || !disposing.IsCanceled()) return "wrong disposal cancellation";}
+                catch(RuntimeException expected) {if(cancel || !disposing.IsFaulted() || !String.valueOf(disposing.failureOf()).contains("target failed")) return "wrong disposal failure";}
+            } catch(Exception e) {return e.toString();}
+            finally {
+                dev.yog.script.threading.SynchronizationContext.SetSynchronizationContext(null);
+                release.countDown(); sink.FirstGate.TrySetResult(); sink.Gate.TrySetResult();
+                pool.shutdownNow();
+            }
+        }
+        return "PASS";
+    }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

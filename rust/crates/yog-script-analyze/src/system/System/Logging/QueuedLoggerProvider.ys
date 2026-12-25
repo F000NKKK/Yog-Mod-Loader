@@ -21,6 +21,8 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     private readonly i32 _batchSize = 1;
     private readonly bool _structured = false;
     private readonly Atomic<i32> _accepted = new Atomic<i32>(0);
+    // Only the single drain writes this count; terminal cleanup runs after it.
+    private readonly Atomic<i32> _inFlight = new Atomic<i32>(0);
     private readonly Atomic<i64> _dropped = new Atomic<i64>(0i64);
     private readonly Atomic<bool> _closing = new Atomic<bool>(false);
 
@@ -72,7 +74,7 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     /// The list is an ordered, detached snapshot owned by this invocation.
     protected virtual async Task WriteBatchAsync(IReadOnlyList<QueuedEntry> entries) {
         foreach (let entry in entries) {
-            await WriteAsync(entry);
+            await WriteAsync(entry).ConfigureAwait(false);
         }
     }
 
@@ -83,7 +85,7 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     protected virtual Task WriteStructuredAsync(StructuredLogEntry entry) => WriteAsync(entry.Entry);
 
     protected virtual async Task WriteStructuredBatchAsync(IReadOnlyList<StructuredLogEntry> entries) {
-        foreach (let entry in entries) { await WriteStructuredAsync(entry); }
+        foreach (let entry in entries) { await WriteStructuredAsync(entry).ConfigureAwait(false); }
     }
 
     /// Whether entries of `level` are queued at all (all but `None`).
@@ -122,8 +124,6 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
         }
     }
 
-    private void ReleaseEntry() => ReleaseEntries(1);
-
     private void ReleaseEntries(i32 count) {
         if (_capacity != 0) { _accepted.Add(-count); }
     }
@@ -145,12 +145,13 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     /// Its writer, started once.
     private Task Started() => _writing.GetOrInit(() => StartDrain());
 
-    private Task StartDrain() {
+    private async Task StartDrain() {
         let writing = RunDrain();
-        writing.ContinueWith(done => {
-            if (!done.IsCompletedSuccessfully) { DiscardPending(); }
-        });
-        return writing;
+        // Wait for settlement without observing its outcome until the queue
+        // is closed and its accepted entries have been returned.
+        await Task.WhenAny(writing).ConfigureAwait(false);
+        if (!writing.IsCompletedSuccessfully) { DiscardPending(); }
+        await writing.ConfigureAwait(false);
     }
 
     /// Task.Run returns a Task<Task> for an asynchronous delegate; wait
@@ -165,29 +166,49 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     private void DiscardPending() {
         _closing.Store(true);
         _queue.Writer.Complete();
+        let mut count = _inFlight.Load(MemoryOrder.Relaxed);
+        _inFlight.Store(0, MemoryOrder.Relaxed);
         while (true) {
             let discarded = _queue.Reader.TryRead();
             if (discarded == null) { break; }
-            if (discarded.Entry != null) { ReleaseEntry(); }
+            if (discarded.Entry != null) { count += 1; }
         }
+        ReleaseEntries(count);
+    }
+
+    private void BeginWrite(i32 count) {
+        if (_capacity != 0) { _inFlight.Store(count, MemoryOrder.Relaxed); }
+    }
+
+    private void FinishWrite(i32 count) {
+        ReleaseEntries(count);
+        if (_capacity != 0) { _inFlight.Store(0, MemoryOrder.Relaxed); }
     }
 
     private async Task Drain() {
-        await foreach (let q in _queue.Reader.ReadAllAsync()) {
-            if (q.Entry != null) {
-                if (_batchSize == 1) {
-                    await Dispatch(() => WriteOne(q));
-                    ReleaseEntry();
-                } else {
-                    await WriteAvailableBatch(q);
+        // Consume ready entries directly. Only an empty queue needs a task.
+        // Do not capture a producer's game/UI context after a channel wake.
+        while (true) {
+            let q = _queue.Reader.TryRead();
+            if (q != null) {
+                if (q.Entry != null) {
+                    if (_batchSize == 1) {
+                        BeginWrite(1);
+                        await Dispatch(() => WriteOne(q)).ConfigureAwait(false);
+                        FinishWrite(1);
+                    } else {
+                        await WriteAvailableBatch(q).ConfigureAwait(false);
+                    }
                 }
-            }
-            if (q.Flushed != null) {
-                await Dispatch(() => FlushTargetAsync());
-                q.Flushed.TrySetResult();
+                if (q.Flushed != null) {
+                    await Dispatch(() => FlushTargetAsync()).ConfigureAwait(false);
+                    q.Flushed.TrySetResult();
+                }
+            } else if (!await _queue.Reader.WaitToReadAsync().ConfigureAwait(false)) {
+                break;
             }
         }
-        await Dispatch(() => FlushTargetAsync());
+        await Dispatch(() => FlushTargetAsync()).ConfigureAwait(false);
     }
 
     /// A channel wake can resume the drain on a producer. Dispatch actual
@@ -223,11 +244,12 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
             if (next.Structured != null) { snapshots?.Add(next.Structured); }
             count += 1;
         }
-        if (snapshots != null) { await Dispatch(() => WriteStructuredBatchAsync(move snapshots)); }
-        if (entries != null) { await Dispatch(() => WriteBatchAsync(move entries)); }
-        ReleaseEntries(count);
+        BeginWrite(count);
+        if (snapshots != null) { await Dispatch(() => WriteStructuredBatchAsync(move snapshots)).ConfigureAwait(false); }
+        if (entries != null) { await Dispatch(() => WriteBatchAsync(move entries)).ConfigureAwait(false); }
+        FinishWrite(count);
         if (barrier != null) {
-            await Dispatch(() => FlushTargetAsync());
+            await Dispatch(() => FlushTargetAsync()).ConfigureAwait(false);
             barrier.TrySetResult();
         }
     }
