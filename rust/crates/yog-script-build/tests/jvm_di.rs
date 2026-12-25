@@ -357,3 +357,46 @@ fn scoped_plan_preserves_mixed_lifetimes_and_async_flags_under_concurrent_scope_
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn lifetime_disposal_plans_ignore_unactivated_slots_and_other_lifetimes() {
+    let Some(result) = support::run(
+        SOURCE,
+        r#"((java.util.function.Supplier<String>) () -> {
+            try {
+                var builder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+                var singleton=dev.yog.script.Type.Of(t.DependencyInjectionScript.FixedClock.class);
+                var unusedSingleton=dev.yog.script.Type.Of(t.DependencyInjectionScript.TransientProbe.class);
+                var scoped=dev.yog.script.Type.Of(t.DependencyInjectionScript.CycleProbe.class);
+                var unusedScoped=dev.yog.script.Type.Of(t.DependencyInjectionScript.MissingProbe.class);
+                var trace=new java.util.ArrayList<String>();
+                var global=dev.yog.script.dependencyinjection.Lifetime.Singleton;
+                var local=dev.yog.script.dependencyinjection.Lifetime.Scoped;
+                builder.Register(singleton,global,()->new dev.yog.script.Shared<>(new t.DependencyInjectionScript.FixedClock()));
+                builder.Register(unusedSingleton,global,()->new dev.yog.script.Shared<>(new t.DependencyInjectionScript.TransientProbe()));
+                builder.Register(scoped,local,()->new dev.yog.script.Shared<>(new t.DependencyInjectionScript.CycleProbe()));
+                builder.Register(unusedScoped,local,()->new dev.yog.script.Shared<>(new t.DependencyInjectionScript.MissingProbe()));
+                builder.OnDisposeAsync(singleton,value->{trace.add("root");return dev.yog.script.threading.tasks.Task.CompletedTask();});
+                builder.OnDisposeAsync(unusedSingleton,value->{trace.add("unused root");return dev.yog.script.threading.tasks.Task.CompletedTask();});
+                builder.OnDisposeAsync(scoped,value->{trace.add("scope");return dev.yog.script.threading.tasks.Task.CompletedTask();});
+                builder.OnDisposeAsync(unusedScoped,value->{trace.add("unused scope");return dev.yog.script.threading.tasks.Task.CompletedTask();});
+                var root=builder.Build();
+                var empty=root.CreateScope();
+                empty.Dispose();
+                if(!trace.isEmpty())return "empty scope "+trace;
+                var first=root.CreateScope();var second=root.CreateScope();
+                first.Resolve(singleton); first.Resolve(scoped);
+                second.Resolve(scoped);
+                first.Dispose();first.Dispose();
+                if(!trace.equals(java.util.List.of("scope")))return "first "+trace;
+                second.Dispose();
+                if(!trace.equals(java.util.List.of("scope","scope")))return "second "+trace;
+                root.Dispose();root.Dispose();
+                return trace.equals(java.util.List.of("scope","scope","root"))?"PASS":trace.toString();
+            }catch(Throwable failure){return failure.toString();}
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

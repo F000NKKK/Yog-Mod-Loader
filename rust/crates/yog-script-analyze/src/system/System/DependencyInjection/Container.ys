@@ -10,7 +10,8 @@ public readonly sealed class Container : IDisposable, IAsyncDisposable {
     private readonly Lock<Dictionary<Type, Registration>> _registrations;
     private readonly Lock<Dictionary<Type, bool>> _asyncRequired;
     private readonly Lock<Dictionary<Type, ActivationSlot>?> _singletons;
-    private readonly Registration[] _disposalOrder;
+    private readonly Registration[] _singletonDisposalOrder;
+    private readonly Registration[] _scopedDisposalOrder;
     private readonly Type[] _scopedServices;
     private readonly bool[] _scopedAsync;
 
@@ -18,12 +19,19 @@ public readonly sealed class Container : IDisposable, IAsyncDisposable {
         let plan = GraphValidation.Validate(registrations);
         let asyncRequirements = plan.AsyncRequirements;
         let order = plan.Order;
-        let mut disposalOrder = new List<Registration>();
+        let mut singletonDisposalOrder = new List<Registration>();
+        let mut scopedDisposalOrder = new List<Registration>();
         for (let mut index = order.Length - 1; index >= 0; index -= 1) {
             let entry = registrations[order[index]];
-            if (entry.Disposer != null) { disposalOrder.Add(entry); }
+            if (entry.Disposer == null) { continue; }
+            if (entry.Lifetime == Lifetime.Singleton) {
+                singletonDisposalOrder.Add(entry);
+            } else if (entry.Lifetime == Lifetime.Scoped) {
+                scopedDisposalOrder.Add(entry);
+            }
         }
-        _disposalOrder = disposalOrder.ToArray();
+        _singletonDisposalOrder = singletonDisposalOrder.ToArray();
+        _scopedDisposalOrder = scopedDisposalOrder.ToArray();
         let mut singletons = new Dictionary<Type, ActivationSlot>();
         let mut scopedServices = new List<Type>();
         let mut scopedAsync = new List<bool>();
@@ -75,10 +83,13 @@ public readonly sealed class Container : IDisposable, IAsyncDisposable {
         return scoped;
     }
 
-    /// The graph order is shared by every cache, not recomputed per scope.
-    internal readonly List<Func<Task>> DisposalCallbacks(in Dictionary<Type, ActivationSlot> slots) {
+    /// The lifetime-specific reverse graph order is computed once.
+    internal readonly List<Func<Task>> DisposalCallbacks(in Dictionary<Type, ActivationSlot> slots) =>
+        CollectDisposalCallbacks(in slots, in _scopedDisposalOrder);
+
+    private readonly List<Func<Task>> CollectDisposalCallbacks(in Dictionary<Type, ActivationSlot> slots, in Registration[] order) {
         let mut callbacks = new List<Func<Task>>();
-        foreach (let entry in _disposalOrder) {
+        foreach (let entry in order) {
             let slot = slots.TryGetValue(entry.Service);
             if (slot != null) {
                 let value = slot.Activated;
@@ -94,7 +105,7 @@ public readonly sealed class Container : IDisposable, IAsyncDisposable {
     private readonly List<Func<Task>> SingletonDisposalCallbacks() {
         let mut callbacks = new List<Func<Task>>();
         lock (_singletons, ref let slots) {
-            if (slots != null) { callbacks = DisposalCallbacks(in slots); }
+            if (slots != null) { callbacks = CollectDisposalCallbacks(in slots, in _singletonDisposalOrder); }
             slots = null;
         }
         return move callbacks;
