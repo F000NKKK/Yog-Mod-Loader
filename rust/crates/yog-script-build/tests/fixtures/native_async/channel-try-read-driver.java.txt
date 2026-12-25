@@ -1,0 +1,29 @@
+((java.util.function.Supplier<String>) () -> {
+    for(int value:new int[]{Integer.MIN_VALUE,0,Integer.MAX_VALUE})
+        if(!t.ChannelTryReadWorkScript.ChannelTryReadWork.Drain(value).Result())return "drain";
+    for(boolean value:new boolean[]{true,false})
+        if(!t.ChannelTryReadWorkScript.ChannelTryReadWork.Flags(value).Result())return "flags";
+    for(int bits:new int[]{0,0x80000000,0x7fc00042,0x7f800000})
+        if(Float.floatToRawIntBits(t.ChannelTryReadWorkScript.ChannelTryReadWork.FloatBits(Float.intBitsToFloat(bits)).Result())!=bits)return "bits";
+    var channel=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    channel.Writer().TryWrite(17);
+    var hit=t.ChannelTryReadWorkScript.ChannelTryReadWork.Fallback(channel.Reader(),gate.Task());
+    if(!hit.IsCompletedSuccessfully()||hit.Result()!=17||gate.Task().IsCompleted())return "hit";
+    var miss=t.ChannelTryReadWorkScript.ChannelTryReadWork.Fallback(channel.Reader(),gate.Task());
+    if(miss.IsCompleted())return "miss";
+    gate.SetResult(42);
+    if(miss.Result()!=42)return "fallback";
+    channel.Writer().TryWrite(-7);
+    if(channel.Reader().TryRead()!=-7)return "pending receive";
+    var failed=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    failed.SetException(new dev.yog.script.Error("fallback failed"));
+    channel.Writer().TryWrite(19);
+    if(t.ChannelTryReadWorkScript.ChannelTryReadWork.Fallback(channel.Reader(),failed.Task()).Result()!=19)return "faulted but unused fallback";
+    if(!t.ChannelTryReadWorkScript.ChannelTryReadWork.Fallback(channel.Reader(),failed.Task()).IsFaulted())return "fallback fault";
+    var longs=dev.yog.script.threading.channels.Channel.<Long>CreateUnbounded();
+    longs.Writer().TryWrite(11L);
+    longs.Writer().TryWrite(Long.MAX_VALUE);
+    if(t.ChannelTryReadWorkScript.ChannelTryReadWork.Discard(longs.Reader(),0L).Result()!=Long.MAX_VALUE||longs.Reader().TryRead()!=null)return "discard";
+    return "PASS";
+}).get()

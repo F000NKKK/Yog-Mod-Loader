@@ -1,0 +1,38 @@
+use yog_script_runtime::Channel;
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+fn main() {
+    assert_eq!(PLAN.drivers, DriverPlan::Compute);
+    for value in [i32::MIN, 0, i32::MAX] {
+        assert!(*wait(YsChannelTryReadWork::ys_Drain(value).observe()).unwrap());
+    }
+    for value in [true, false] {
+        assert!(*wait(YsChannelTryReadWork::ys_Flags(value).observe()).unwrap());
+    }
+    for bits in [0u32, 0x80000000, 0x7fc00042, 0x7f800000] {
+        assert_eq!(wait(YsChannelTryReadWork::ys_FloatBits(f32::from_bits(bits)).observe()).unwrap().to_bits(), bits);
+    }
+    let scheduler = Scheduler::from_plan(PLAN).unwrap();
+    let channel = Channel::<i32>::unbounded();
+    let gate = TaskCompletionSource::new();
+    channel.writer().try_write(17).unwrap();
+    let hit = scheduler.with_context(|| YsChannelTryReadWork::ys_Fallback(channel.reader(), gate.task()));
+    assert!(hit.is_completed_successfully());
+    assert_eq!(*wait(hit.observe()).unwrap(), 17);
+    assert!(!gate.task().is_completed());
+    let miss = scheduler.with_context(|| YsChannelTryReadWork::ys_Fallback(channel.reader(), gate.task()));
+    assert!(!miss.is_completed());
+    gate.try_set_result(42);
+    assert_eq!(*wait(miss.observe()).unwrap(), 42);
+    // A missed immediate receive never consumes a future arrival.
+    channel.writer().try_write(-7).unwrap();
+    assert_eq!(channel.reader().try_read(), Some(-7));
+    let failed = yog_script_runtime::Task::from_error(TaskError::fault("fallback failed"));
+    channel.writer().try_write(19).unwrap();
+    assert_eq!(*wait(YsChannelTryReadWork::ys_Fallback(channel.reader(), failed.clone()).observe()).unwrap(),19);
+    assert!(matches!(wait(YsChannelTryReadWork::ys_Fallback(channel.reader(), failed).observe()), Err(TaskError::Fault(_))));
+    let longs = Channel::<i64>::unbounded();
+    longs.writer().try_write(11).unwrap();
+    longs.writer().try_write(i64::MAX).unwrap();
+    assert_eq!(*wait(YsChannelTryReadWork::ys_Discard(longs.reader(),0).observe()).unwrap(), i64::MAX);
+    assert_eq!(longs.reader().try_read(), None);
+}

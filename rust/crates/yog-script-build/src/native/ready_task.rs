@@ -80,6 +80,7 @@ pub(super) fn render(
         types,
         scope,
         locals: BTreeSet::new(),
+        nullable_channel_locals: BTreeMap::new(),
         tasks: BTreeSet::new(),
         pending_inputs: BTreeSet::new(),
         materialized_tasks: BTreeSet::new(),
@@ -238,6 +239,7 @@ struct ReadyBody<'a> {
     types: &'a Types,
     scope: &'a emit::Scope<'a>,
     locals: BTreeSet<String>,
+    nullable_channel_locals: BTreeMap<String, Type>,
     tasks: BTreeSet<String>,
     pending_inputs: BTreeSet<String>,
     materialized_tasks: BTreeSet<String>,
@@ -467,6 +469,13 @@ impl ReadyBody<'_> {
         } else if let Some((binding, rendered)) = self.channel_local(value)? {
             self.channel_bindings.insert(name.text.clone(), binding);
             rendered
+        } else if let Some(Type::Nullable(item)) = self.types.of(value)
+            && let Some(rendered) = self.channel_nullable(value)?
+        {
+            self.nullable_channel_locals
+                .insert(name.text.clone(), item.as_ref().clone());
+            self.locals.insert(name.text.clone());
+            rendered
         } else if let Some(rendered) = self.channel_task(value)? {
             self.materialized_tasks.insert(name.text.clone());
             rendered
@@ -550,7 +559,17 @@ impl ReadyBody<'_> {
                 emit::expression(value, self.types, &emit::Scope::default())
             }
             ExprKind::Ident(name) if self.locals.contains(name) && self.types.is_local(value) => {
-                emit::ident("v", name)
+                let local = emit::ident("v", name)?;
+                if let Some(item) = self.nullable_channel_locals.get(name) {
+                    if self.checked(value)? != item {
+                        return Err("native nullable channel local requires a proven value".into());
+                    }
+                    Ok(format!(
+                        "{local}.expect(\"checked non-null channel value\")"
+                    ))
+                } else {
+                    Ok(local)
+                }
             }
             ExprKind::Unary {
                 op: UnOp::Await,
@@ -576,6 +595,9 @@ impl ReadyBody<'_> {
     }
 
     fn binary(&self, op: BinOp, left: &Expr, right: &Expr) -> Result<String> {
+        if let Some(rendered) = self.channel_nullable_binary(op, left, right)? {
+            return Ok(rendered);
+        }
         let ty = self.checked(left)?;
         // IEEE floating division and remainder never fault, including zero
         // divisors. Integral division remains outside this ready subset.

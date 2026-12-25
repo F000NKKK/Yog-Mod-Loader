@@ -1,0 +1,42 @@
+using System.Threading.Channels;
+using System.Threading.Tasks;
+
+public sealed class ChannelTryReadWork {
+    public static async Task<bool> Drain(i32 value) {
+        let channel = Channel.CreateBounded<i32>(1);
+        let reader = channel.Reader;
+        let empty = reader.TryRead() == null;
+        channel.Writer.TryWrite(value);
+        let pending = channel.Writer.WriteAsync(29);
+        let first = reader.TryRead();
+        await pending;
+        let next = channel.Reader.TryRead() ?? 0;
+        channel.Writer.Complete();
+        let drained = null == reader.TryRead();
+        await reader.Completion;
+        return empty && first != null && first == value && next == 29 && drained;
+    }
+
+    public static async Task<i32> Fallback(ChannelReader<i32> reader, Task<i32> fallback) {
+        return reader.TryRead() ?? await fallback;
+    }
+
+    public static async Task<bool> Flags(bool value) {
+        let channel = Channel.CreateUnbounded<bool>();
+        channel.Writer.TryWrite(value);
+        let first = channel.Reader.TryRead();
+        let missing = channel.Reader.TryRead();
+        return first != null && (first ?? !value) == value && missing == null;
+    }
+
+    public static async Task<f32> FloatBits(f32 value) {
+        let channel = Channel.CreateUnbounded<f32>();
+        channel.Writer.TryWrite(value);
+        return channel.Reader.TryRead() ?? 1.0f32;
+    }
+
+    public static async Task<i64> Discard(ChannelReader<i64> reader, i64 fallback) {
+        reader.TryRead();
+        return reader.TryRead() ?? fallback;
+    }
+}

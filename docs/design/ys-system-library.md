@@ -916,6 +916,17 @@ item nor creates a worker/Task. The actual generated native and JVM
 factory fixtures compare counts before a write, while another write is
 pending, after admission, at closure and after the drain. The property is
 not a reservation and remains an observation under concurrent reads.
+The bundled scalar `ChannelReader<T>.TryRead()` also lowers to the native
+queue's immediate read, returning a local `Option<T>`, not a Task. The
+checked nullable result can be held in immutable inferred locals across
+awaits, discarded, tested against null, or consumed by a lazy `??`
+fallback (including an awaited fallback). A miss on an empty or drained
+channel never registers a receive; removing an item admits a waiting
+writer through the existing queue operation. No nullable task payload,
+escaping nullable ABI, arbitrary object item, or general async iterator
+support is implied. Generated Rust and the real JVM library are exercised
+with the same source, including zero/false, floating-point raw bits,
+backpressure, completion, shared endpoints and lazy fallback.
 Checked immutable aliases of a channel root, reader, or writer now clone
 only the reference-counted native handle, not the queue. A shared capacity,
 pending admission, count and completion remain visible through both names.

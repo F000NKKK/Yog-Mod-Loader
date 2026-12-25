@@ -6,7 +6,7 @@ mod factory;
 use std::fmt::Write;
 use yog_script_analyze::{
     Type, Types,
-    ast::{self, Arg, Expr, ExprKind, Stmt, TypeKind},
+    ast::{self, Arg, BinOp, Expr, ExprKind, Stmt, TypeKind},
 };
 use yog_script_ids::system::{CHANNEL, CHANNEL_READER, CHANNEL_WRITER, TASK};
 
@@ -300,6 +300,70 @@ impl ReadyBody<'_> {
         Ok(Some(rendered))
     }
 
+    /// TryRead consumes exactly one immediate item, without registering
+    /// a pending receive. Its Option may stay in an immutable scalar local
+    /// or be consumed by a checked null test or coalescing expression.
+    pub(super) fn channel_nullable(&self, value: &Expr) -> Result<Option<String>> {
+        let checked = self.checked(value)?;
+        if let ExprKind::Ident(name) = &value.kind
+            && let Some(item) = self.nullable_channel_locals.get(name)
+            && checked.non_null() == item
+            && self.types.is_local(value)
+        {
+            return Ok(Some(emit::ident("v", name)?));
+        }
+        let Type::Nullable(item) = checked else {
+            return Ok(None);
+        };
+        task_scalar(item)?;
+        let Some(call) = self.endpoint_call(value)? else {
+            return Ok(None);
+        };
+        match (call.endpoint.owner, call.name, call.args) {
+            (CHANNEL_READER, "TryRead", [])
+                if call.taken.is_empty() && call.item == item.as_ref() =>
+            {
+                Ok(Some(format!("{}.try_read()", call.receiver)))
+            }
+            _ => Err("unsupported native nullable channel value".into()),
+        }
+    }
+
+    pub(super) fn channel_nullable_binary(
+        &self,
+        op: BinOp,
+        left: &Expr,
+        right: &Expr,
+    ) -> Result<Option<String>> {
+        let (a, b) = (self.checked(left)?, self.checked(right)?);
+        if op == BinOp::Coalesce
+            && a.non_null() == b
+            && let Some(read) = self.channel_nullable(left)?
+        {
+            // A match, not a closure: the fallback may itself suspend.
+            return Ok(Some(format!(
+                "(match {read} {{ Some(value) => value, None => {} }})",
+                self.scalar(right)?
+            )));
+        }
+        if matches!(op, BinOp::Eq | BinOp::NotEq) {
+            let nullable = match (a, b) {
+                (Type::Nullable(_), Type::Null) => left,
+                (Type::Null, Type::Nullable(_)) => right,
+                _ => return Ok(None),
+            };
+            if let Some(read) = self.channel_nullable(nullable)? {
+                let check = if op == BinOp::Eq {
+                    "is_none"
+                } else {
+                    "is_some"
+                };
+                return Ok(Some(format!("({read}).{check}()")));
+            }
+        }
+        Ok(None)
+    }
+
     pub(super) fn channel_scalar(&self, value: &Expr) -> Result<Option<String>> {
         if let ExprKind::Member {
             expr,
@@ -347,6 +411,13 @@ impl ReadyBody<'_> {
                 if call.taken.is_empty() && *call.result == Type::Void =>
             {
                 let _ = writeln!(code, "let _ = {}.complete();", call.receiver);
+                Ok(true)
+            }
+            (CHANNEL_READER, "TryRead", []) => {
+                let operation = self
+                    .channel_nullable(value)?
+                    .ok_or("native channel read needs a checked nullable result")?;
+                let _ = writeln!(code, "let _ = {operation};");
                 Ok(true)
             }
             (CHANNEL_WRITER, "TryWrite", [_]) => {

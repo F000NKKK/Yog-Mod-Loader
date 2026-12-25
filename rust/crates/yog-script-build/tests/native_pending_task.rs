@@ -884,3 +884,35 @@ fn cooperative_yield_same_authored_source_on_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const CHANNEL_TRY_READ: &str = include_str!("fixtures/native_async/ChannelTryReadWork.ys");
+
+#[test]
+fn native_immediate_channel_read_preserves_nullable_and_lazy_fallback() {
+    let source = NativeSource {
+        name: "ChannelTryReadWork.ys",
+        text: CHANNEL_TRY_READ,
+    };
+    let code = lower_project_with_runtime(&[source]).unwrap().code;
+    assert!(code.contains(".try_read()"));
+    assert!(code.contains(".is_none()"));
+    assert!(code.contains(".is_some()"));
+    assert!(code.contains("match v_reader.try_read()"));
+    assert!(!code.contains(".read_task()"));
+    run_native(
+        "ChannelTryReadWork.ys",
+        CHANNEL_TRY_READ,
+        include_str!("fixtures/native_async/channel-try-read-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn immediate_channel_read_matches_real_jvm() {
+    let Some(result) = support::run(
+        &[("ChannelTryReadWork.ys", CHANNEL_TRY_READ)],
+        include_str!("fixtures/native_async/channel-try-read-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
