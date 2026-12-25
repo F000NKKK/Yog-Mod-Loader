@@ -219,6 +219,15 @@ impl<'a> ClassSource<'a> {
         method: &Method,
         tasks: &mut super::ready_task::Requirements,
     ) -> Result<String> {
+        if let Some(code) = super::di::render(
+            declaration,
+            method,
+            &self.checked.types,
+            &self.scope,
+            visibility(declaration),
+        )? {
+            return Ok(code);
+        }
         if declaration.has(Modifier::Async) {
             let mut scope = self.scope.clone();
             scope.instance_receiver = !declaration.has(Modifier::Static);

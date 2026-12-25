@@ -1,0 +1,7 @@
+using System.DependencyInjection;
+
+public sealed class HostServices {
+    public static Shared<Clock> Clock(in Scope scope) => scope.Resolve<Clock>();
+    public static Shared<Clock> PrimaryClock(in Scope scope) { return scope.ResolveKeyed<Clock, Primary>(); }
+    public static Shared<i32> Count(in Scope scope) => scope.Resolve<i32>();
+}

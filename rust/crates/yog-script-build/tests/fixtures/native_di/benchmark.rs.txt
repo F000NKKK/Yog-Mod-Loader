@@ -1,0 +1,31 @@
+use std::{alloc::{GlobalAlloc, Layout,System},sync::atomic::{AtomicUsize,Ordering},hint::black_box,time::Instant};
+use yog_di::{Scope, Arc, ContainerBuilder, Lifetime};
+struct Count;
+static ALLOCS: AtomicUsize=AtomicUsize::new(0);
+unsafe impl GlobalAlloc for Count {
+    unsafe fn alloc(&self,l:Layout)->*mut u8 { ALLOCS.fetch_add(1,Ordering::Relaxed); unsafe {System.alloc(l)} }
+    unsafe fn dealloc(&self,p:*mut u8,l:Layout) {unsafe {System.dealloc(p,l)}}
+}
+#[global_allocator] static ALLOCATOR: Count=Count;
+#[inline(never)] #[unsafe(no_mangle)] pub fn direct(s:&Scope)->Arc<YsClock>{s.resolve::<YsClock>().unwrap_or_else(|e|panic!("{e}"))}
+#[inline(never)] #[unsafe(no_mangle)] pub fn generated(s:&Scope)->Arc<YsClock>{YsHostServices::ys_Clock(s)}
+#[inline(never)] #[unsafe(no_mangle)] pub fn direct_keyed(s:&Scope)->Arc<YsClock>{s.resolve_keyed::<YsClock,YsPrimary>().unwrap_or_else(|e|panic!("{e}"))}
+#[inline(never)] #[unsafe(no_mangle)] pub fn generated_keyed(s:&Scope)->Arc<YsClock>{YsHostServices::ys_PrimaryClock(s)}
+fn sample(s:&Scope,f:fn(&Scope)->Arc<YsClock>)->f64{
+    let before=ALLOCS.load(Ordering::Relaxed);let start=Instant::now();
+    for _ in 0..(1<<18){drop(black_box(f(black_box(s))));}
+    let elapsed=start.elapsed().as_secs_f64()*1e9/(1<<18) as f64;
+    assert_eq!(ALLOCS.load(Ordering::Relaxed),before);elapsed
+}
+fn median(s:&Scope,a:fn(&Scope)->Arc<YsClock>,b:fn(&Scope)->Arc<YsClock>,label:&str){
+    let mut x=[0.0;18];let mut y=[0.0;18];
+    for i in 0..9{ x[i*2]=sample(s,a);y[i*2]=sample(s,b);y[i*2+1]=sample(s,b);x[i*2+1]=sample(s,a);}
+    x.sort_by(f64::total_cmp); y.sort_by(f64::total_cmp);
+    println!("{label} direct {:.3} generated {:.3} ns/lookup, allocations both 0",x[9],y[9]);
+}
+fn main(){
+    let mut b=ContainerBuilder::new();b.instance::<YsClock>(Arc::new(YsClock::new(42))).unwrap();
+    b.register_keyed::<YsClock,YsPrimary,_,_>(Lifetime::Scoped,(),|()|Arc::new(YsClock::new(73))).unwrap();
+    let root=b.build().unwrap();let s=root.scope();drop(generated(&s));drop(generated_keyed(&s));
+    median(&s,direct,generated,"singleton");median(&s,direct_keyed,generated_keyed,"keyed");
+}

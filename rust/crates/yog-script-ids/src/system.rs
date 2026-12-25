@@ -22,6 +22,11 @@ pub const TIME_SPAN: &str = "TimeSpan";
 /// The namespace of the bundled task and awaiter declarations.
 pub const THREADING_TASKS: [&str; 3] = [ROOT, "Threading", "Tasks"];
 
+/// The checked native host DI boundary.
+pub const DEPENDENCY_INJECTION: [&str; 2] = [ROOT, "DependencyInjection"];
+pub const DI_SCOPE: &str = "Scope";
+pub const SHARED: &str = "Shared";
+
 /// The bundled channels and their shared endpoints.
 pub const THREADING_CHANNELS: [&str; 3] = [ROOT, "Threading", "Channels"];
 pub const CHANNEL: &str = "Channel";

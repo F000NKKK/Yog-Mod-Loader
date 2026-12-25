@@ -2,6 +2,7 @@
 //! Emits safe Rust and export names, without building a mod or binding JNI.
 
 mod class;
+mod di;
 mod emit;
 mod files;
 mod inline_policy;
@@ -133,7 +134,8 @@ fn is_native_import(decl: &Decl) -> bool {
         if path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::LINQ)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING_TASKS)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING_CHANNELS)
-            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING))
+            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING)
+            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::DEPENDENCY_INJECTION))
 }
 
 fn single_native_type(checked: &Checked) -> Option<&Decl> {

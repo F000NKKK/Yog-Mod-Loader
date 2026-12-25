@@ -19,6 +19,11 @@ yog-script-generator script --runtime PendingWork.ys > PendingWork.g.rs
 
 Сгенерированный Rust требует локальный `yog-script-runtime`. Планировщик получает план без I/O и таймеров для продолжений скалярных Task. Обычная сборка модов не добавляет эту неопубликованную зависимость.
 
+Этот режим также поддерживает прямое разрешение `Shared<T>` через переданный
+хостом `in Scope` из System.DependencyInjection. В Rust-хосте нужно подключить
+`yog-di` и `yog-script-runtime`, а также сгенерировать исходники всех типов
+сервиса и ключа. См. [контракт общего Scope](../yog-di/README.ru.md).
+
 [`yog-script-toolchain`](../yog-script-toolchain/README.md).
 
 **MIT OR Apache-2.0**. [LICENSING.md](../../../LICENSING.md).

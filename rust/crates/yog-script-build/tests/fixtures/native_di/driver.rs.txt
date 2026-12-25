@@ -1,0 +1,60 @@
+fn main() {
+    use yog_di::{Arc, ContainerBuilder, Lifetime};
+    let mut builder = ContainerBuilder::new();
+    let clock = Arc::new(YsClock::new(42));
+    builder.instance::<YsClock>(clock.clone()).unwrap();
+    builder.register_keyed::<YsClock, YsPrimary, _, _>(Lifetime::Scoped, (), |()| Arc::new(YsClock::new(73))).unwrap();
+    builder.register::<i32, _, _>(Lifetime::Scoped, (), |()| Arc::new(17)).unwrap();
+    let root = builder.build().unwrap();
+    let mut first = root.scope();
+    let second = root.scope();
+    let ys = YsHostServices::ys_Clock(&first);
+    assert!(Arc::ptr_eq(&clock,&ys));
+    assert_eq!(ys.ys_Ticks(),42);
+    assert!(Arc::ptr_eq(&ys,&second.resolve::<YsClock>().unwrap()));
+    let primary = YsHostServices::ys_PrimaryClock(&first);
+    assert_eq!(primary.ys_Ticks(),73);
+    assert!(Arc::ptr_eq(&primary,&first.resolve_keyed::<YsClock, YsPrimary>().unwrap()));
+    assert!(!Arc::ptr_eq(&primary,&YsHostServices::ys_PrimaryClock(&second)));
+    assert!(!Arc::ptr_eq(&primary,&ys));
+    let count = YsHostServices::ys_Count(&first);
+    assert!(Arc::ptr_eq(&count,&first.resolve::<i32>().unwrap()));
+    assert!(!Arc::ptr_eq(&count,&YsHostServices::ys_Count(&second)));
+    assert_eq!(*count,17);
+    std::thread::scope(|threads| {
+        for _ in 0..8 {
+            let first = &first;
+            let ys = &ys;
+            let primary = &primary;
+            threads.spawn(move || {
+                for _ in 0..256 {
+                    assert!(Arc::ptr_eq(ys,&YsHostServices::ys_Clock(first)));
+                    assert!(Arc::ptr_eq(primary,&YsHostServices::ys_PrimaryClock(first)));
+                }
+            });
+        }
+    });
+    let mut asynchronous = ContainerBuilder::new();
+    let activations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = activations.clone();
+    asynchronous.register_async::<YsClock,_,_,_>(Lifetime::Singleton, (), move |()| {
+        counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        async { Arc::new(YsClock::new(0)) }
+    }).unwrap();
+    let async_root = asynchronous.build().unwrap();
+    let async_scope = async_root.scope();
+    let Err(failure) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| YsHostServices::ys_Clock(&async_scope))) else { panic!("async lookup incorrectly accepted"); };
+    assert!(failure.downcast_ref::<String>().unwrap().contains("async activation required"));
+    assert_eq!(activations.load(std::sync::atomic::Ordering::Relaxed),0);
+    let missing_root = ContainerBuilder::new().build().unwrap();
+    let missing = missing_root.scope();
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| YsHostServices::ys_Clock(&missing))).is_err());
+    { let mut closed = std::pin::pin!(first.dispose_async());
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(matches!(std::future::Future::poll(closed.as_mut(), &mut context), std::task::Poll::Ready(Ok(()))));
+    }
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| YsHostServices::ys_Clock(&first))).is_err());
+    // External Arc remains live after scope closure.
+    assert_eq!(ys.ys_Ticks(),42);
+    println!("PASS");
+}

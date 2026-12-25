@@ -1,0 +1,50 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        var builder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+        var clockType=dev.yog.script.Type.Of(t.ClockScript.Clock.class);
+        var primaryType=dev.yog.script.Type.Of(t.PrimaryScript.Primary.class);
+        var countType=dev.yog.script.Type.Of(dev.yog.script.host.Int32.class);
+        var clock=new dev.yog.script.Shared<>(new t.ClockScript.Clock(42));
+        builder.Register(clockType,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->clock);
+        builder.RegisterKeyed(clockType,primaryType,dev.yog.script.dependencyinjection.Lifetime.Scoped,()->new dev.yog.script.Shared<>(new t.ClockScript.Clock(73)));
+        builder.Register(countType,dev.yog.script.dependencyinjection.Lifetime.Scoped,()->new dev.yog.script.Shared<>(17));
+        var root=builder.Build();
+        var first=root.CreateScope();
+        var second=root.CreateScope();
+        var ys=t.HostServicesScript.HostServices.Clock(first);
+        if(!dev.yog.script.Shared.Same(clock,ys)||ys.Value().Ticks()!=42)return "singleton";
+        if(!dev.yog.script.Shared.Same(ys,second.Resolve(clockType)))return "shared identity";
+        var primary=t.HostServicesScript.HostServices.PrimaryClock(first);
+        if(primary.Value().Ticks()!=73 || !dev.yog.script.Shared.Same(primary,first.ResolveKeyed(clockType,primaryType)))return "keyed";
+        if(dev.yog.script.Shared.Same(primary,t.HostServicesScript.HostServices.PrimaryClock(second))||dev.yog.script.Shared.Same(primary,ys))return "key separation";
+        var count=t.HostServicesScript.HostServices.Count(first);
+        if(!dev.yog.script.Shared.Same(count,first.Resolve(countType)))return "scope identity";
+        if(dev.yog.script.Shared.Same(count,t.HostServicesScript.HostServices.Count(second)))return "scope separation";
+        if(count.Value()!=17)return "count";
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            var results=new java.util.ArrayList<java.util.concurrent.Future<Boolean>>();
+            for(int i=0;i<8;i++)results.add(pool.submit(()->{
+                for(int n=0;n<256;n++){
+                    if(!dev.yog.script.Shared.Same(ys,t.HostServicesScript.HostServices.Clock(first)))return false;
+                    if(!dev.yog.script.Shared.Same(primary,t.HostServicesScript.HostServices.PrimaryClock(first)))return false;
+                }
+                return true;
+            }));
+            for(var result:results)if(!result.get())return "concurrent identity";
+        } finally {pool.shutdown();}
+        var asyncBuilder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+        asyncBuilder.RegisterAsync(clockType,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->{throw new AssertionError("sync lookup activated async service");});
+        var asyncScope=asyncBuilder.Build().CreateScope();
+        try { t.HostServicesScript.HostServices.Clock(asyncScope); return "async accepted"; }
+        catch(dev.yog.script.YsPanic expected){if(!expected.getMessage().contains("async activation required"))return expected.getMessage();}
+        var missing=new dev.yog.script.dependencyinjection.ContainerBuilder().Build().CreateScope();
+        try { t.HostServicesScript.HostServices.Clock(missing);return "missing accepted"; }
+        catch(dev.yog.script.YsPanic expected){}
+        first.Dispose();
+        try { t.HostServicesScript.HostServices.Clock(first); return "disposed accepted"; }
+        catch(dev.yog.script.YsPanic expected){}
+        if(ys.Value().Ticks()!=42)return "external reference";
+        return "PASS";
+    }catch(Throwable failure){return failure.toString();}
+}).get()

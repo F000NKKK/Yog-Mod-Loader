@@ -58,3 +58,14 @@
 之间传递 Rust/JVM 对象。
 
 参见[使用示例](README.md)。
+
+### 共享原生宿主 Scope
+
+实验性 `--runtime` 生成器支持带 `in Scope scope` 参数、返回
+`Shared<Clock>` 的方法直接调用 `scope.Resolve<Clock>()` 或
+`scope.ResolveKeyed<Clock, Primary>()`。生成的 Rust 方法接收
+`&yog_di::Scope`，返回 `yog_di::Arc<YsClock>`。Rust 宿主在已有
+ContainerBuilder 中注册同一个生成类型；两个调用方共享同一个对象、
+生命周期缓存和依赖图。当前只支持具体生成类、值记录和受支持的标量的
+直接同步解析。通用原生 YS 注册、异步解析及 JVM 与 Rust 之间的对象共享
+尚未实现；JVM 仍使用独立的现有容器。

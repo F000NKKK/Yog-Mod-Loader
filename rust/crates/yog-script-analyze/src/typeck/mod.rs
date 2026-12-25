@@ -276,6 +276,24 @@ fn check_with_editor<'d>(
                 .get(name)
                 .is_some_and(|ns| ns == &yog_script_ids::system::COLLECTIONS_GENERIC)
     });
+    let library_di_scope = own
+        .get(yog_script_ids::system::DI_SCOPE, 0)
+        .is_some_and(|ty| ty.library)
+        && own
+            .namespaces
+            .get(yog_script_ids::system::DI_SCOPE)
+            .is_some_and(|ns| {
+                ns.iter()
+                    .map(String::as_str)
+                    .eq(yog_script_ids::system::DEPENDENCY_INJECTION)
+            })
+        && own
+            .get(yog_script_ids::system::SHARED, 1)
+            .is_some_and(|ty| ty.library)
+        && own
+            .namespaces
+            .get(yog_script_ids::system::SHARED)
+            .is_some_and(|ns| ns == &[yog_script_ids::system::ROOT]);
     let library_tasks = [0, 1].into_iter().all(|arity| {
         own.get(yog_script_ids::system::TASK, arity)
             .is_some_and(|ty| ty.library)
@@ -389,6 +407,7 @@ fn check_with_editor<'d>(
             let mut types = Types::with_semantics(written_types.is_some());
             types.collections = collections;
             types.library_tasks = library_tasks;
+            types.library_di_scope = library_di_scope;
             types.library_completion_sources = library_completion_sources;
             types.library_time_span = library_time_span;
             types.library_cancellation_token = library_cancellation_token;

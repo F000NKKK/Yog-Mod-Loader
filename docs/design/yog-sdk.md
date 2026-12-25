@@ -155,3 +155,28 @@ a source does not fault a published pending task. Generated code preserves
 repeatable observations and checks duplicate terminal transitions. Arbitrary
 escaping completion-source aliases and authored Error payloads remain unsupported
 by the native compiler and are rejected rather than approximated.
+
+### Shared Rust host DI
+
+The explicit runtime-linked native generator now accepts a checked static
+member with exactly one borrowed `in Scope` parameter, returning a direct
+`Shared<T>` from the bundled `Resolve<T>()` or `ResolveKeyed<T, TKey>()`.
+The emitted signature takes the existing `&yog_di::Scope` and returns
+`yog_di::Arc<T>`; generated class and record symbols are the same symbols
+which the Rust host registers. No secondary resolution table or lifetime
+authority exists. The normal native mod generator remains unchanged and
+rejects this opt-in host binding. This is a shared Rust/native-YS graph, not
+an implicit JVM-to-Rust object bridge. Other authored method shapes,
+registration, arbitrary generic services and native async DI are still
+outside the checked subset.
+
+The isolated local benchmark can be reproduced with
+`cargo test -p yog-script-build --test native_di shared_di_generated_lookup_benchmark -- --ignored --nocapture`
+from the Rust workspace (the fixture compiles the generated host in release
+mode). On AMD EPYC 9V45 / Rust 1.100, pinned CPU 3/4, 18 ABBA samples of
+262,144 cached resolutions each, direct vs generated were respectively
+39.41/39.47 and 40.27/40.03 ns (singleton), 39.57/39.80 and 40.53/40.50 ns
+(keyed scoped). No allocation occurred in either cached lookup.
+The successful generated call and direct call use the same Rust resolution
+routine in disassembly. These are isolated cached-lookups, not whole-mod
+throughput or a cross-language roundtrip benchmark.

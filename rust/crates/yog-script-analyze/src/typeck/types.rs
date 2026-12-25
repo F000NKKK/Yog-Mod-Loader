@@ -14,6 +14,7 @@ use crate::ast::Expr;
 pub struct Types {
     pub(crate) collections: crate::CollectionKinds,
     pub(super) library_tasks: bool,
+    pub(super) library_di_scope: bool,
     pub(super) library_completion_sources: bool,
     pub(super) library_time_span: bool,
     pub(super) library_cancellation_token: bool,
@@ -134,6 +135,11 @@ pub struct MethodUse {
 type AttributeDetails = (crate::token::Span, String, Option<String>, String);
 
 impl Types {
+    /// True only for the bundled DI scope and Shared<T> contract.
+    pub fn library_di_scope(&self) -> bool {
+        self.library_di_scope
+    }
+
     /// True only when both arities of the bundled Task contract are unshadowed.
     pub fn library_tasks(&self) -> bool {
         self.library_tasks

@@ -171,3 +171,34 @@ service alive.
 This crate does not extend the Yog ABI, replace the service bus, or transfer
 Rust/JVM objects across language boundaries. The container has no global
 registry and performs no lookup in a service's own methods.
+
+### A shared native host scope
+
+With the experimental runtime-linked generator, a checked Yog Script member
+can expose a typed lookup without building a second container:
+
+```csharp
+using System.DependencyInjection;
+
+public sealed class HostServices {
+    public static Shared<Clock> Clock(in Scope scope) => scope.Resolve<Clock>();
+}
+```
+
+Generate the service and its consumer together and link `yog-di` and
+`yog-script-runtime`. The generated Rust signature takes `&yog_di::Scope`
+and returns `yog_di::Arc<YsClock>`. The host registers the same generated
+`YsClock` type in its existing `ContainerBuilder`, then calls the generated
+member with its own scope. `ResolveKeyed<Clock, Primary>()` similarly uses
+the existing typed qualifier, cache, disposal and activation graph. Rust and
+native YS receive the identical shared object, not copies or a secondary
+registry.
+
+This first native subset requires direct synchronous resolution of a
+concrete generated sealed class, value record, or supported scalar and
+a concrete qualifier. Missing/disposed/async-required services retain the
+existing resolution failure; an authored adapter faults rather than
+fabricating a value. JVM uses its existing independent YS container; sharing
+objects between a JVM and Rust process or runtime is not supported by this
+binding. General source-level registration and async native DI lowering
+remain subsequent work.

@@ -1,0 +1,150 @@
+mod support;
+
+use std::process::Command;
+use yog_script_build::native::{NativeSource, lower_project, lower_project_with_runtime};
+
+const CLOCK: &str = include_str!("fixtures/native_di/Clock.ys");
+const PRIMARY: &str = include_str!("fixtures/native_di/Primary.ys");
+const SERVICES: &str = include_str!("fixtures/native_di/HostServices.ys");
+const SOURCES: &[NativeSource<'_>] = &[
+    NativeSource {
+        name: "Primary.ys",
+        text: PRIMARY,
+    },
+    NativeSource {
+        name: "Clock.ys",
+        text: CLOCK,
+    },
+    NativeSource {
+        name: "HostServices.ys",
+        text: SERVICES,
+    },
+];
+
+#[test]
+fn native_host_scope_uses_the_existing_rust_graph() {
+    assert!(lower_project(SOURCES).is_err());
+    let code = lower_project_with_runtime(SOURCES)
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(code.contains(".resolve::<YsClock>()"), "{code}");
+    assert!(code.contains(".resolve::<i32>()"), "{code}");
+    assert!(
+        code.contains(".resolve_keyed::<YsClock, YsPrimary>()"),
+        "{code}"
+    );
+    let probe = NativeProbe::new(
+        &code,
+        include_str!("fixtures/native_di/driver.rs.txt"),
+        "contract",
+    );
+    for flags in [&[][..], &["--release"][..]] {
+        assert_eq!(probe.run(flags).trim(), "PASS");
+    }
+}
+
+struct NativeProbe {
+    work: std::path::PathBuf,
+}
+
+impl NativeProbe {
+    fn new(code: &str, driver: &str, label: &str) -> Self {
+        let work =
+            std::env::temp_dir().join(format!("yog-native-di-{label}-{}", std::process::id()));
+        std::fs::create_dir_all(work.join("src")).unwrap();
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap();
+        let runtime = crates.join("yog-script-runtime").canonicalize().unwrap();
+        let di = crates.join("yog-di").canonicalize().unwrap();
+        std::fs::write(work.join("Cargo.toml"), format!("[package]\nname = \"yog-native-di-probe\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[dependencies]\nyog-script-runtime = {{ path = {:?} }}\nyog-di = {{ path = {:?} }}\n",runtime.display().to_string(),di.display().to_string())).unwrap();
+        std::fs::copy(crates.join("../Cargo.lock"), work.join("Cargo.lock")).unwrap();
+        std::fs::write(work.join("src/main.rs"), format!("{code}\n{driver}")).unwrap();
+        Self { work }
+    }
+
+    fn run(&self, flags: &[&str]) -> String {
+        let run = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .current_dir(&self.work)
+            .env("CARGO_TARGET_DIR", self.work.join("target"))
+            .env("RUSTFLAGS", "-D warnings")
+            .args(["run", "--offline", "--quiet"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        String::from_utf8(run.stdout).unwrap()
+    }
+}
+
+impl Drop for NativeProbe {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.work);
+        }
+    }
+}
+
+#[test]
+#[ignore = "local release-mode microbenchmark"]
+fn shared_di_generated_lookup_benchmark() {
+    let code = lower_project_with_runtime(SOURCES).unwrap().code;
+    let probe = NativeProbe::new(
+        &code,
+        include_str!("fixtures/native_di/benchmark.rs.txt"),
+        "bench",
+    );
+    eprintln!("{}", probe.run(&["--release"]));
+}
+
+#[test]
+fn same_host_scope_source_matches_real_jvm() {
+    let Some(result) = support::run(
+        &[
+            ("Clock.ys", CLOCK),
+            ("HostServices.ys", SERVICES),
+            ("Primary.ys", PRIMARY),
+        ],
+        include_str!("fixtures/native_di/driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn authored_scope_name_is_not_mistaken_for_the_system_di_scope() {
+    let own_scope = "public sealed class Scope { public readonly i32 Value => 7; }";
+    let consumer =
+        "public sealed class Consumer { public static i32 Read(in Scope scope) => scope.Value; }";
+    let code = lower_project_with_runtime(&[
+        NativeSource {
+            name: "Scope.ys",
+            text: own_scope,
+        },
+        NativeSource {
+            name: "Consumer.ys",
+            text: consumer,
+        },
+    ])
+    .unwrap()
+    .code;
+    assert!(code.contains("&YsScope"), "{code}");
+    assert!(!code.contains("::yog_di::"), "{code}");
+}
+
+#[test]
+fn unsupported_scope_escape_is_rejected_by_native_lowering() {
+    let source = "using System.DependencyInjection; public sealed class Unsupported { public static Scope Escape(in Scope scope) => scope; }";
+    assert!(
+        lower_project_with_runtime(&[NativeSource {
+            name: "Unsupported.ys",
+            text: source
+        }])
+        .is_err()
+    );
+}
