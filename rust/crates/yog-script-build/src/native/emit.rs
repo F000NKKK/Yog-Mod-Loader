@@ -309,6 +309,18 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         ExprKind::Int(n) if ty(types, e)? == &Type::U8 && u8::try_from(*n).is_ok() => {
             Ok(format!("{n}u8"))
         }
+        ExprKind::Unit { value, unit } if unit == "i32" && ty(types, e)? == &Type::I32 => {
+            let integer = value
+                .parse::<i32>()
+                .map_err(|_| "native i32 literal requires an exact decimal i32")?;
+            Ok(format!("{integer}i32"))
+        }
+        ExprKind::Unit { value, unit } if unit == "i64" && ty(types, e)? == &Type::I64 => {
+            let integer = value
+                .parse::<i64>()
+                .map_err(|_| "native i64 literal requires an exact decimal i64")?;
+            Ok(format!("{integer}i64"))
+        }
         ExprKind::Unit { value, unit } if unit == "u8" && ty(types, e)? == &Type::U8 => {
             let byte = value
                 .parse::<u8>()
@@ -416,18 +428,32 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             op: UnOp::Neg,
             expr,
         } => match ty(types, expr)? {
-            Type::I32 | Type::I64 => Ok(format!("({}).wrapping_neg()", emit(expr)?)),
+            Type::I32 | Type::I64 => {
+                // The magnitude of a signed minimum is only legal under
+                // unary minus, not as a standalone positive literal.
+                if let ExprKind::Unit { value, unit } = &expr.kind {
+                    match (ty(types, expr)?, unit.as_str(), value.parse::<u64>()) {
+                        (Type::I32, "i32", Ok(2147483648)) => return Ok("i32::MIN".into()),
+                        (Type::I64, "i64", Ok(9223372036854775808)) => return Ok("i64::MIN".into()),
+                        _ => {}
+                    }
+                }
+                Ok(format!("({}).wrapping_neg()", emit(expr)?))
+            }
             Type::F32 | Type::F64 => Ok(format!("(-({}))", emit(expr)?)),
             _ => Err("unsupported native negation".into()),
         },
         ExprKind::Cast { expr, .. }
             if matches!(
                 (ty(types, expr)?, ty(types, e)?),
-                (Type::I32 | Type::I64 | Type::F64, Type::F32)
+                (Type::I32, Type::I64)
+                    | (Type::I64, Type::I32)
+                    | (Type::I32 | Type::I64 | Type::F64, Type::F32)
                     | (Type::F32, Type::I32 | Type::I64 | Type::F64)
             ) =>
         {
-            // These unchecked conversions share Java's rounding/saturation
+            // Signed widening sign-extends and unchecked narrowing truncates
+            // low bits. Floating conversions share Java's rounding/saturation
             // rules. Checked contexts and user conversion operators are
             // refused elsewhere, rather than silently changing semantics.
             if ty(types, e)? == &Type::F32

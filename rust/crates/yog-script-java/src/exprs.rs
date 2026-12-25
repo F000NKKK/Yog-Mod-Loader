@@ -195,6 +195,12 @@ impl Gen<'_> {
     /// A quantity as written (`250ms`): a number of its unit, a multiple of
     /// seconds as seconds (`0.25`).
     fn unit(&mut self, value: &str, unit: &str, e: &Expr) -> String {
+        // The lexer defines suffixed integers as decimal, never Java octal.
+        if matches!(unit, "i32" | "i64")
+            && let Ok(integer) = value.parse::<u64>()
+        {
+            return self.number(&integer.to_string(), e);
+        }
         let factor = SECOND_SUFFIXES
             .iter()
             .find(|(s, _)| *s == unit)

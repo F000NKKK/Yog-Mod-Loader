@@ -2,7 +2,7 @@
 mod support;
 
 use std::{fs, process::Command};
-use yog_script_build::native::lower;
+use yog_script_build::native::{NativeSource, lower, lower_project};
 
 const SOURCE: &str = r#"
 public sealed class Bits {
@@ -24,15 +24,43 @@ public sealed class Bits {
     public readonly i64 WideNot(i64 a) => ~a;
     public readonly i64 WideLeft(i64 a, i32 n) => a << n;
     public readonly i64 WideRight(i64 a, i32 n) => a >> n;
+    public readonly i64 Widen(i32 value) => (i64)value;
+    public readonly i32 Narrow(i64 value) => (i32)value;
+    public readonly i64 Mix(i64 hash, i32 value) => (hash ^ (i64)value) * 1099511628211i64;
+    public readonly i64 Rotate(i64 value) => (value << 17) | ((value >> 47) & 131071i64);
+    public readonly i64 WideMin() => -9223372036854775808i64;
+    public readonly i64 WideMax() => 9223372036854775807i64;
+    public readonly i32 NarrowMin() => -2147483648i32;
+    public readonly i32 NarrowMax() => 2147483647i32;
+    public readonly i64 Decimal() => 000_019i64;
+    public readonly i32 Decimal32() => 000_019i32;
     public readonly bool Both(bool a, bool b) => a & b;
     public readonly bool Either(bool a, bool b) => a | b;
     public readonly bool Exclusive(bool a, bool b) => a ^ b;
 }
 "#;
 
+const FINGERPRINT: &str = r#"
+public record Fingerprint(i64 Full) {
+    public readonly Fingerprint Mix(i32 value) => new Fingerprint((Full ^ (i64)value) * 1099511628211i64);
+    public readonly i64 Rotate() => (Full << 17) | ((Full >> 47) & 131071i64);
+}
+"#;
+
 #[test]
 fn signed_bit_operations_match_masked_counts_in_debug_and_release() {
-    let generated = lower("Bits.ys", SOURCE).unwrap().code;
+    let generated = lower_project(&[
+        NativeSource {
+            name: "Bits.ys",
+            text: SOURCE,
+        },
+        NativeSource {
+            name: "Fingerprint.ys",
+            text: FINGERPRINT,
+        },
+    ])
+    .unwrap()
+    .code;
     let directory = std::env::temp_dir().join(format!("yog-native-bits-{}", std::process::id()));
     fs::create_dir_all(&directory).unwrap();
     let source = directory.join("main.rs");
@@ -73,10 +101,22 @@ fn signed_bit_operations_match_masked_counts_in_debug_and_release() {
 #[test]
 fn jvm_bit_operations_match_the_native_contract() {
     let Some(result) = support::run(
-        &[("Bits.ys", SOURCE)],
+        &[("Bits.ys", SOURCE), ("Fingerprint.ys", FINGERPRINT)],
         include_str!("fixtures/native_classes/bits-driver.java.txt"),
     ) else {
         return;
     };
     assert_eq!(result, "PASS");
+}
+
+#[test]
+fn invalid_signed_literals_and_checked_narrowing_are_refused() {
+    for source in [
+        "public sealed class C { public i64 F() => 9223372036854775808i64; }",
+        "public sealed class C { public i32 F() => 2147483648i32; }",
+        "public sealed class C { public i64 F() => 1.5i64; }",
+        "public sealed class C { public i32 F(i64 x) { checked { return (i32)x; } } }",
+    ] {
+        assert!(lower("Refusal.ys", source).is_err(), "{source}");
+    }
 }

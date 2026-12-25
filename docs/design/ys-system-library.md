@@ -542,6 +542,21 @@ checks all 256 positions of the VLSI model, separate owned arrays, signed
 zero and raw NaN payloads, later constants, wrapping arithmetic, and
 shadowed constructor parameters on real Rust (debug/release) and JVM code.
 
+### Native signed-width numeric expressions
+
+Native value expressions support explicit unchecked `i32` ↔ `i64`
+casts and exact decimal `i32`/`i64` suffixes, including the minimum value
+written with unary minus. Widening sign-extends and narrowing retains the
+low 32 bits; the Rust emitter uses a primitive cast, without allocation or
+runtime dispatch. The JVM normalizes decimal suffix spelling so leading
+zeros cannot introduce Java octal interpretation. Out-of-range positive
+literals, fractional suffixes and checked narrowing remain rejected by
+native lowering. This lets VLSI hash and rotate expressions use direct
+width conversions rather than arithmetic workarounds. The same fixture
+checks signed extremes and 65,536 deterministic full-width samples in Rust
+debug/optimized and on the JVM against the platform's bit operations.
+Mixed-width implicit coercion and provider ABI remain unchanged.
+
 ### Native binary32 arithmetic
 
 Ordinary native methods and sealed-class scalar fields can now use

@@ -4,12 +4,26 @@
     int[] values = {Integer.MIN_VALUE,Integer.MAX_VALUE,-1234567,-1,0,1,1234567};
     long[] wide = {Long.MIN_VALUE,Long.MAX_VALUE,-1234567890123L,-1,0,1,1234567890123L};
     int[] counts = java.util.stream.IntStream.concat(java.util.stream.IntStream.rangeClosed(-130,130),java.util.stream.IntStream.of(Integer.MIN_VALUE,Integer.MAX_VALUE)).toArray();
+    if(bits.WideMin()!=Long.MIN_VALUE || bits.WideMax()!=Long.MAX_VALUE || bits.NarrowMin()!=Integer.MIN_VALUE || bits.NarrowMax()!=Integer.MAX_VALUE || bits.Decimal()!=19L || bits.Decimal32()!=19) return "signed literals";
+    long random = 0x9e3779b97f4a7c15L;
+    for(int i=0;i<65536;i++) {
+        random ^= random << 13;
+        random ^= random >>> 7;
+        random ^= random << 17;
+        long sample=random;
+        int b=(int)(random>>>32);
+        if(bits.Widen(b)!=(long)b || bits.Narrow(sample)!=(int)sample || bits.Mix(sample,b)!=((sample^(long)b)*1099511628211L) || bits.Rotate(sample)!=Long.rotateLeft(sample,17)) return "signed conversions";
+        var fingerprint = new t.FingerprintScript.Fingerprint(sample);
+        if(fingerprint.Mix(b).Full()!=((sample^(long)b)*1099511628211L) || fingerprint.Rotate()!=Long.rotateLeft(sample,17)) return "record conversions";
+    }
     for(int leftValue:values) {
+        if(bits.Widen(leftValue)!=(long)leftValue) return "widen";
         if(bits.Not(leftValue)!=~leftValue) return "not";
         for(int rightValue:values) if(bits.And(leftValue,rightValue)!=(leftValue&rightValue) || bits.Or(leftValue,rightValue)!=(leftValue|rightValue) || bits.Xor(leftValue,rightValue)!=(leftValue^rightValue)) return "bits";
         for(int n:counts) if(bits.Left(leftValue,n)!=(leftValue<<n) || bits.Right(leftValue,n)!=(leftValue>>n)) return "shift";
     }
     for(long leftValue:wide) {
+        if(bits.Narrow(leftValue)!=(int)leftValue) return "narrow";
         if(bits.WideNot(leftValue)!=~leftValue) return "wide not";
         for(long rightValue:wide) if(bits.WideAnd(leftValue,rightValue)!=(leftValue&rightValue) || bits.WideOr(leftValue,rightValue)!=(leftValue|rightValue) || bits.WideXor(leftValue,rightValue)!=(leftValue^rightValue)) return "wide bits";
         for(int n:counts) if(bits.WideLeft(leftValue,n)!=(leftValue<<n) || bits.WideRight(leftValue,n)!=(leftValue>>n)) return "wide shift";

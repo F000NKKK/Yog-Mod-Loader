@@ -6,7 +6,29 @@ fn main() {
     assert_eq!(bits.ys_Effects(), 3);
     let values = [i32::MIN, i32::MAX, -1234567, -1, 0, 1, 1234567];
     let wide = [i64::MIN, i64::MAX, -1234567890123, -1, 0, 1, 1234567890123];
+    assert_eq!(bits.ys_WideMin(), i64::MIN);
+    assert_eq!(bits.ys_WideMax(), i64::MAX);
+    assert_eq!(bits.ys_NarrowMin(), i32::MIN);
+    assert_eq!(bits.ys_NarrowMax(), i32::MAX);
+    assert_eq!(bits.ys_Decimal(), 19);
+    assert_eq!(bits.ys_Decimal32(), 19);
+    let mut random = 0x9e3779b97f4a7c15u64;
+    for _ in 0..65536 {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        let a = random as i64;
+        let b = (random >> 32) as i32;
+        assert_eq!(bits.ys_Widen(b), i64::from(b));
+        assert_eq!(bits.ys_Narrow(a), a as i32);
+        assert_eq!(bits.ys_Mix(a,b), (a ^ i64::from(b)).wrapping_mul(1099511628211));
+        assert_eq!(bits.ys_Rotate(a), a.rotate_left(17));
+        let fingerprint = YsFingerprint::new(a);
+        assert_eq!(fingerprint.ys_Mix(b).ys_Full(), (a ^ i64::from(b)).wrapping_mul(1099511628211));
+        assert_eq!(fingerprint.ys_Rotate(), a.rotate_left(17));
+    }
     for a in values {
+        assert_eq!(bits.ys_Widen(a), i64::from(a));
         assert_eq!(bits.ys_Not(a), !a);
         for b in values {
             assert_eq!(bits.ys_And(a,b), a & b);
@@ -19,6 +41,7 @@ fn main() {
         }
     }
     for a in wide {
+        assert_eq!(bits.ys_Narrow(a), a as i32);
         assert_eq!(bits.ys_WideNot(a), !a);
         for b in wide {
             assert_eq!(bits.ys_WideAnd(a,b), a & b);
