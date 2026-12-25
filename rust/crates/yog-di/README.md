@@ -134,6 +134,19 @@ are removed. Sync-only services keep their existing synchronous resolution path;
 their factories execute on the caller, even when requested through `resolve_async`.
 This API does not require a particular executor.
 
+### Optional activation
+
+Use `scope.try_resolve::<T>()` or
+`scope.try_resolve_keyed::<T, Key>()` to receive
+`Result<Option<Arc<T>>, Error>`. The async equivalents
+`try_resolve_async` and `try_resolve_keyed_async` return the same
+result when awaited. Only an absent exact registration yields
+`Ok(None)`; a failed factory (including a reported missing dependency),
+disposed scope or synchronous resolution of an async-only registration
+remains an error. Optional and required requests share the same lifetime
+slots, including pending asynchronous activations. No separate probe or
+fallback to the unqualified service is performed.
+
 ### Asynchronous lifetime disposal
 
 Register an explicit typed asynchronous disposer after registering a cached

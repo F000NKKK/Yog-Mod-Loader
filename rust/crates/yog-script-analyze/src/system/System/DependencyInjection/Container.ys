@@ -63,11 +63,13 @@ public readonly sealed class Container : IDisposable, IAsyncDisposable {
     internal readonly ScopeLifetime CreateScopeLifetime() => _lifetime.Child();
 
     internal readonly RegistrationPlan Plan(Type key) {
-        lock (_registrations, ref let entries) {
-            let entry = entries.TryGetValue(key);
-            if (entry == null) { panic!("missing service " + (key.FullName ?? key.Name)); }
-            return entry;
-        }
+        let entry = TryPlan(key);
+        if (entry == null) { panic!("missing service " + (key.FullName ?? key.Name)); }
+        return entry;
+    }
+
+    internal readonly RegistrationPlan? TryPlan(Type key) {
+        lock (_registrations, ref let entries) { return entries.TryGetValue(key); }
     }
 
     internal readonly ActivationSlot SingletonSlot(Type key) {

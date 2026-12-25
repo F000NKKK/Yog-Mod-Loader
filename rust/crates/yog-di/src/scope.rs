@@ -63,6 +63,36 @@ impl Scope {
         self.resolve_at(ServiceKey::keyed::<T, K>())
     }
 
+    /// Optional activation: only an absent registration returns `None`.
+    /// A disposed scope, async-only activation or factory error propagates.
+    /// # Errors
+    /// The scope is disposed or the registered service cannot be activated.
+    pub fn try_resolve<T: ?Sized + Send + Sync + 'static>(&self) -> Result<Option<Arc<T>>, Error> {
+        self.try_resolve_at(ServiceKey::of::<T>())
+    }
+
+    /// Optional activation of the exact qualified service, without fallback.
+    /// # Errors
+    /// The scope is disposed or the registered service cannot be activated.
+    pub fn try_resolve_keyed<T: ?Sized + Send + Sync + 'static, K: ?Sized + 'static>(
+        &self,
+    ) -> Result<Option<Arc<T>>, Error> {
+        self.try_resolve_at(ServiceKey::keyed::<T, K>())
+    }
+
+    fn try_resolve_at<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        key: ServiceKey,
+    ) -> Result<Option<Arc<T>>, Error> {
+        if self.closed {
+            return Err(Error::ScopeDisposed);
+        }
+        self.graph
+            .find_index(key)
+            .map(|index| self.resolve_sync_index(key, index))
+            .transpose()
+    }
+
     fn resolve_at<T: ?Sized + Send + Sync + 'static>(
         &self,
         key: ServiceKey,
@@ -110,6 +140,37 @@ impl Scope {
         self.resolve_async_at(ServiceKey::keyed::<T, K>()).await
     }
 
+    /// Optional async activation, sharing the regular lifetime slots.
+    /// # Errors
+    /// The scope is disposed or the registered activation fails.
+    pub async fn try_resolve_async<T: ?Sized + Send + Sync + 'static>(
+        &self,
+    ) -> Result<Option<Arc<T>>, Error> {
+        self.try_resolve_async_at(ServiceKey::of::<T>()).await
+    }
+
+    /// Optional async activation of the exact qualified service.
+    /// # Errors
+    /// The scope is disposed or the registered activation fails.
+    pub async fn try_resolve_keyed_async<T: ?Sized + Send + Sync + 'static, K: ?Sized + 'static>(
+        &self,
+    ) -> Result<Option<Arc<T>>, Error> {
+        self.try_resolve_async_at(ServiceKey::keyed::<T, K>()).await
+    }
+
+    async fn try_resolve_async_at<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        key: ServiceKey,
+    ) -> Result<Option<Arc<T>>, Error> {
+        if self.closed {
+            return Err(Error::ScopeDisposed);
+        }
+        let Some(index) = self.graph.find_index(key) else {
+            return Ok(None);
+        };
+        self.resolve_async_index(key, index).await.map(Some)
+    }
+
     async fn resolve_async_at<T: ?Sized + Send + Sync + 'static>(
         &self,
         key: ServiceKey,
@@ -118,6 +179,14 @@ impl Scope {
             return Err(Error::ScopeDisposed);
         }
         let index = self.graph.index(key)?;
+        self.resolve_async_index(key, index).await
+    }
+
+    async fn resolve_async_index<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        key: ServiceKey,
+        index: usize,
+    ) -> Result<Arc<T>, Error> {
         if !self.graph.requires_async[index] {
             return self.resolve_sync_index(key, index);
         }

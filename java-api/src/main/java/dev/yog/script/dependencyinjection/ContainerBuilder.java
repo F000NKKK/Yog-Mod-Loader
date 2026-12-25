@@ -39,9 +39,9 @@ public final class ContainerBuilder {
     }
     private <T> void RegisterAt(dev.yog.script.Type $typeT, dev.yog.script.Type key, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.Func1<dev.yog.script.Shared<T>> factory) {
         Add(new dev.yog.script.dependencyinjection.Registration(key, lifetime, new dev.yog.script.Type[] {  }, (scope) -> {
-    return factory.Invoke();
+    return dev.yog.script.dependencyinjection.Registration.ValidateValue(factory.Invoke());
 }, (scope) -> {
-    return dev.yog.script.threading.tasks.Task.<Object>FromResult(factory.Invoke());
+    return dev.yog.script.threading.tasks.Task.<Object>FromResult(dev.yog.script.dependencyinjection.Registration.ValidateValue(factory.Invoke()));
 }, null));
     }
     public <T, TInput> void Register(dev.yog.script.Type $typeT, dev.yog.script.Type $typeTInput, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.dependencyinjection.Dependency<TInput> dependencies, dev.yog.script.Func2<TInput, dev.yog.script.Shared<T>> factory) {
@@ -52,7 +52,7 @@ public final class ContainerBuilder {
     }
     private <T, TInput> void RegisterAt(dev.yog.script.Type $typeT, dev.yog.script.Type $typeTInput, dev.yog.script.Type key, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.dependencyinjection.Dependency<TInput> dependencies, dev.yog.script.Func2<TInput, dev.yog.script.Shared<T>> factory) {
         Add(new dev.yog.script.dependencyinjection.Registration(key, lifetime, dependencies.Keys(), (scope) -> {
-    return factory.Invoke(dependencies.Activate(scope));
+    return dev.yog.script.dependencyinjection.Registration.ValidateValue(factory.Invoke(dependencies.Activate(scope)));
 }, (scope) -> {
     final class $Async$t2 extends dev.yog.script.threading.tasks.Async<Object> {
         dev.yog.script.dependencyinjection.Scope scope$p;
@@ -65,7 +65,7 @@ public final class ContainerBuilder {
             $state = 1;
             if ($suspend($t1)) return;
             case 1:
-            if (true) { $finish(factory.Invoke($t1.Result())); return; }
+            if (true) { $finish(dev.yog.script.dependencyinjection.Registration.ValidateValue(factory.Invoke($t1.Result()))); return; }
             if (true) { $finish(null); return; }
             default:
             return;
@@ -73,7 +73,7 @@ public final class ContainerBuilder {
     }
 }
         @Override
-        protected String $shape() { return "9a6768acdf087e72"; }
+        protected String $shape() { return "16a764e7cee6e77e"; }
     }
     final var $m$t2 = new $Async$t2();
     $m$t2.scope$p = scope;
@@ -100,7 +100,7 @@ public final class ContainerBuilder {
             $state = 1;
             if ($suspend($t3)) return;
             case 1:
-            if (true) { $finish($t3.Result()); return; }
+            if (true) { $finish(dev.yog.script.dependencyinjection.Registration.ValidateValue($t3.Result())); return; }
             if (true) { $finish(null); return; }
             default:
             return;
@@ -108,7 +108,7 @@ public final class ContainerBuilder {
     }
 }
         @Override
-        protected String $shape() { return "ba25cd8cd78a6f65"; }
+        protected String $shape() { return "0941aceae1734667"; }
     }
     final var $m$t4 = new $Async$t4();
     $m$t4.scope$p = scope;
@@ -140,7 +140,7 @@ public final class ContainerBuilder {
             $state = 2;
             if ($suspend($t6)) return;
             case 2:
-            if (true) { $finish($t6.Result()); return; }
+            if (true) { $finish(dev.yog.script.dependencyinjection.Registration.ValidateValue($t6.Result())); return; }
             if (true) { $finish(null); return; }
             default:
             return;
@@ -148,7 +148,7 @@ public final class ContainerBuilder {
     }
 }
         @Override
-        protected String $shape() { return "9e434550be0248cd"; }
+        protected String $shape() { return "d29807ebae9376cb"; }
     }
     final var $m$t7 = new $Async$t7();
     $m$t7.scope$p = scope;

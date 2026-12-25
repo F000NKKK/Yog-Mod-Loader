@@ -70,3 +70,19 @@ fn keyed_graph_rejects_missing_cycles_captive_and_duplicates() {
         );
     }
 }
+
+#[test]
+fn optional_resolution_preserves_lifetimes_and_failures() {
+    let mut sources = SOURCES.to_vec();
+    sources.push((
+        "OptionalProbe.ys",
+        include_str!("fixtures/di_keyed/OptionalProbe.ys"),
+    ));
+    let Some(result) = support::run(
+        &sources,
+        include_str!("fixtures/di_keyed/optional-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

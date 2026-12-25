@@ -1820,6 +1820,47 @@ JVM keyed fixture also verifies detached builder snapshots and nested
 qualifier identity. This is registration discovery, not a nullable
 `TryResolve` ABI or a new performance benchmark.
 
+### Optional activation without hiding factory failures
+
+`Scope.TryResolve<T>()` and `TryResolveKeyed<T, TKey>()` return
+`Shared<T>?`; the corresponding `TryResolveAsync<T>()` and
+`TryResolveKeyedAsync<T, TKey>()` return `Task<Shared<T>?>`.
+Rust hosts use `try_resolve`, `try_resolve_keyed`, `try_resolve_async`
+and `try_resolve_keyed_async`, with `Result<Option<Arc<T>>, Error>`.
+Only absence of the exact registration is optional. A registered
+factory's error (even if it describes a missing dependency), a disposed
+scope, or a synchronous request for an async-only registration still
+fails. Java host factories returning a null Shared in violation of
+the typed registration contract are rejected before cache publication.
+Async failures and cancellation remain observable and retryable.
+
+An optional activation uses the same one graph lookup and existing
+lifetime slot as required activation, including concurrent pending
+singleton/scoped resolution. No preflight metadata lookup, exception
+catch masquerading as absence, or new registration/cache is involved.
+The JVM missing path returns a completed null task; a present path uses
+the ordinary activation task with its read-only result widened to
+nullable, without another continuation or scheduler. YS/JVM and Rust
+host tests check exact nested keys, missing registrations, shared
+identity, failure/retry, cancellation and closed scopes. Native YS
+nullable Shared lowering is not yet implemented; use the existing
+IsRegistered/Resolve path there.
+
+The public JVM benchmark `di-optional-bench.java.txt` compares a live
+cached scoped service with the former IsRegistered + Resolve pattern.
+JDK 21, `-Xbatch`, pinned CPUs 3/4, two processes per jar, eight warmups
+and seven batches of 65 536 calls; handles/tasks escape to a fixed ring.
+On the final jar, ordinary probes + sync resolution allocated 72 bytes
+per call versus 48 for TryResolve, and probes + async resolution
+allocated 152 versus 128 for TryResolveAsync. Timing medians on CPUs
+3/4 were 59.61/58.79 versus 50.69/61.12 ns (sync) and
+94.72/101.94 versus 77.97/75.64 ns (async). Required sync/async allocation
+was unchanged from the baseline jar (48/128 bytes). Timings varied
+between runs; the allocation reduction, not a universal latency or
+game-speed claim, is the reproducible result. Compile the fixture
+against the current API jar, run with `before` against the previous jar
+or `current` against the new jar (which also runs optional methods).
+
 ### Direct typed `List<T>.ToArray()` on the JVM
 
 An exact checked call to the bundled `List<T>.ToArray` with a closed

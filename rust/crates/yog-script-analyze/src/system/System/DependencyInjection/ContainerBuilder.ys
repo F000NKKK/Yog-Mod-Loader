@@ -17,8 +17,8 @@ public sealed class ContainerBuilder {
     }
 
     private void RegisterAt<T>(Type key, Lifetime lifetime, Func<Shared<T>> factory) {
-        Add(new Registration(key, lifetime, new Type[] {}, scope => factory(),
-            scope => Task.FromResult<object>(factory()), null));
+        Add(new Registration(key, lifetime, new Type[] {}, scope => Registration.ValidateValue(factory()),
+            scope => Task.FromResult<object>(Registration.ValidateValue(factory())), null));
     }
 
     public void Register<T, TInput>(Lifetime lifetime, Dependency<TInput> dependencies, Func<TInput, Shared<T>> factory) {
@@ -30,8 +30,8 @@ public sealed class ContainerBuilder {
     }
 
     private void RegisterAt<T, TInput>(Type key, Lifetime lifetime, Dependency<TInput> dependencies, Func<TInput, Shared<T>> factory) {
-        Add(new Registration(key, lifetime, dependencies.Keys, scope => factory(dependencies.Activate(scope)),
-            async scope => factory(await dependencies.ActivateAsync(scope)), null));
+        Add(new Registration(key, lifetime, dependencies.Keys, scope => Registration.ValidateValue(factory(dependencies.Activate(scope))),
+            async scope => Registration.ValidateValue(factory(await dependencies.ActivateAsync(scope))), null));
     }
 
     public void RegisterAsync<T>(Lifetime lifetime, Func<Task<Shared<T>>> factory) {
@@ -44,7 +44,7 @@ public sealed class ContainerBuilder {
 
     private void RegisterAsyncAt<T>(Type key, Lifetime lifetime, Func<Task<Shared<T>>> factory) {
         Add(new Registration(key, lifetime, new Type[] {}, null,
-            async scope => await factory(), null));
+            async scope => Registration.ValidateValue(await factory()), null));
     }
 
     public void RegisterAsync<T, TInput>(Lifetime lifetime, Dependency<TInput> dependencies, Func<TInput, Task<Shared<T>>> factory) {
@@ -57,7 +57,7 @@ public sealed class ContainerBuilder {
 
     private void RegisterAsyncAt<T, TInput>(Type key, Lifetime lifetime, Dependency<TInput> dependencies, Func<TInput, Task<Shared<T>>> factory) {
         Add(new Registration(key, lifetime, dependencies.Keys, null,
-            async scope => await factory(await dependencies.ActivateAsync(scope)), null));
+            async scope => Registration.ValidateValue(await factory(await dependencies.ActivateAsync(scope))), null));
     }
 
     /// Attach explicit asynchronous cleanup to an activated cached service.

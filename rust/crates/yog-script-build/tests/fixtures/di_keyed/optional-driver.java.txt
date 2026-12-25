@@ -1,0 +1,77 @@
+((java.util.function.Supplier<String>) () -> {
+    var service=dev.yog.script.Type.Of(t.IQualifiedClockScript.IQualifiedClock.class);
+    var primary=dev.yog.script.Type.Of(t.PrimaryKeyScript.PrimaryKey.class);
+    var secondary=dev.yog.script.Type.Of(t.SecondaryKeyScript.SecondaryKey.class);
+    var nested=dev.yog.script.Type.Of(t.QualifiedKeyScript.QualifiedKey.class).MakeGenericType(new dev.yog.script.Type[]{primary});
+    nested=dev.yog.script.Type.Of(t.QualifiedKeyScript.QualifiedKey.class).MakeGenericType(new dev.yog.script.Type[]{nested});
+    var calls=new java.util.concurrent.atomic.AtomicInteger();
+    var disps=new java.util.concurrent.atomic.AtomicInteger();
+    var builder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+    builder.<t.IQualifiedClockScript.IQualifiedClock,Object>RegisterKeyed(service,nested,dev.yog.script.dependencyinjection.Lifetime.Scoped,()->{
+        calls.incrementAndGet();
+        return new dev.yog.script.Shared<>(new t.QualifiedClockScript.QualifiedClock(17));
+    });
+    builder.OnDisposeKeyedAsync(service,nested,value->{disps.incrementAndGet();return dev.yog.script.threading.tasks.Task.CompletedTask();});
+    var root=builder.Build();var scope=root.CreateScope();
+    if(scope.TryResolve(service)!=null||scope.TryResolveKeyed(service,secondary)!=null||calls.get()!=0)return "missing";
+    var missing=scope.TryResolveAsync(service);
+    if(!missing.IsCompletedSuccessfully()||missing.Result()!=null)return "missing task";
+    if(!t.OptionalProbeScript.OptionalProbe.Read(scope).Result()||calls.get()!=1)return "authored source";
+    var optional=scope.TryResolveKeyed(service,nested);
+    if(optional!=scope.ResolveKeyed(service,nested)||optional!=scope.TryResolveKeyedAsync(service,nested).Result())return "shared identity";
+    scope.Dispose();root.Dispose();
+    if(disps.get()!=1)return "disposer";
+    try{scope.TryResolve(service);return "disposed sync";}catch(dev.yog.script.YsPanic expected){}
+    if(!scope.TryResolveAsync(service).IsFaulted())return "disposed async";
+    var failures=new java.util.concurrent.atomic.AtomicInteger();
+    var broken=new dev.yog.script.dependencyinjection.ContainerBuilder();
+    broken.<t.IQualifiedClockScript.IQualifiedClock,t.PrimaryKeyScript.PrimaryKey>RegisterKeyed(service,primary,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->{
+        if(failures.incrementAndGet()<=2)throw new dev.yog.script.YsPanic("missing service from factory","");
+        return new dev.yog.script.Shared<>(new t.QualifiedClockScript.QualifiedClock(3));
+    });
+    var brokenRoot=broken.Build();var brokenScope=brokenRoot.CreateScope();
+    try{brokenScope.TryResolveKeyed(service,primary);return "swallowed factory";}catch(dev.yog.script.YsPanic expected){}
+    var failed=brokenScope.TryResolveKeyedAsync(service,primary);
+    if(!failed.IsFaulted()||!String.valueOf(failed.failureOf()).contains("missing service from factory"))return "swallowed async factory";
+    if(brokenScope.TryResolveKeyed(service,primary)==null||failures.get()!=3)return "retry";
+    brokenScope.Dispose();brokenRoot.Dispose();
+    var nullCalls=new java.util.concurrent.atomic.AtomicInteger();
+    var invalidBuilder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+    invalidBuilder.<t.IQualifiedClockScript.IQualifiedClock>Register(service,dev.yog.script.dependencyinjection.Lifetime.Scoped,()->{
+        if(nullCalls.incrementAndGet()==1)return null;
+        return new dev.yog.script.Shared<>(new t.QualifiedClockScript.QualifiedClock(4));
+    });
+    invalidBuilder.<t.IQualifiedClockScript.IQualifiedClock,t.PrimaryKeyScript.PrimaryKey>RegisterKeyedAsync(service,primary,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->{
+        if(nullCalls.incrementAndGet()==3)return dev.yog.script.threading.tasks.Task.FromResult(null);
+        return dev.yog.script.threading.tasks.Task.FromResult(new dev.yog.script.Shared<>(new t.QualifiedClockScript.QualifiedClock(5)));
+    });
+    var invalidRoot=invalidBuilder.Build();var invalid=invalidRoot.CreateScope();
+    try{invalid.TryResolve(service);return "registered null";}catch(dev.yog.script.YsPanic expected){}
+    if(invalid.TryResolve(service)==null)return "null cached";
+    var invalidAsync=invalid.TryResolveKeyedAsync(service,primary);
+    try{invalidAsync.Result();return "registered async null";}catch(dev.yog.script.YsPanic expected){}
+    if(invalid.TryResolveKeyedAsync(service,primary).Result()==null||nullCalls.get()!=4)return "async null cached";
+    invalid.Dispose();invalidRoot.Dispose();
+    var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<dev.yog.script.Shared<t.IQualifiedClockScript.IQualifiedClock>>();
+    var starts=new java.util.concurrent.atomic.AtomicInteger();
+    var asyncBuilder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+    asyncBuilder.<t.IQualifiedClockScript.IQualifiedClock,t.PrimaryKeyScript.PrimaryKey>RegisterKeyedAsync(service,primary,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->{
+        if(starts.incrementAndGet()==1)return gate.Task();
+        return dev.yog.script.threading.tasks.Task.FromResult(new dev.yog.script.Shared<>(new t.QualifiedClockScript.QualifiedClock(11)));
+    });
+    var asyncRoot=asyncBuilder.Build();var one=asyncRoot.CreateScope();var two=asyncRoot.CreateScope();
+    try{one.TryResolveKeyed(service,primary);return "sync async-only";}catch(dev.yog.script.YsPanic expected){}
+    var first=one.TryResolveKeyedAsync(service,primary);var second=two.ResolveKeyedAsync(service,primary);
+    if(first.IsCompleted()||second.IsCompleted()||starts.get()!=1)return "pending shared";
+    if(!one.DisposeAsync().IsFaulted())return "dispose while active";
+    gate.SetCanceled();
+    for(var task:java.util.List.of(first,second)){
+        try{task.Result();return "cancel lost";}catch(java.util.concurrent.CancellationException expected){}
+        if(!task.IsCanceled()||task.IsFaulted())return "cancel status";
+    }
+    var recovered=one.TryResolveKeyedAsync(service,primary);
+    var cached=two.ResolveKeyedAsync(service,primary);
+    if(!recovered.IsCompletedSuccessfully()||recovered.Result()!=cached.Result()||starts.get()!=2)return "cancel retry";
+    one.Dispose();two.Dispose();asyncRoot.Dispose();
+    return "PASS";
+}).get()

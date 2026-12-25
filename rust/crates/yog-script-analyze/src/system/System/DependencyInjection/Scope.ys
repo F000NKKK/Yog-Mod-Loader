@@ -27,8 +27,23 @@ public readonly sealed class Scope : IDisposable, IAsyncDisposable {
 
     internal readonly Shared<T> ResolveAt<T>(Type key) => _lifetime.Run<Shared<T>>(() => ActivateSync<T>(key));
 
-    private readonly Shared<T> ActivateSync<T>(Type key) {
-        let plan = _root.Plan(key);
+    /// Only absence returns null; registered activation errors propagate.
+    public readonly Shared<T>? TryResolve<T>() => TryResolveAt<T>(typeof(T));
+
+    public readonly Shared<T>? TryResolveKeyed<T, TKey>() => TryResolveAt<T>(typeof(KeyedService<T, TKey>));
+
+    private readonly Shared<T>? TryResolveAt<T>(Type key) =>
+        _lifetime.Run<Shared<T>?>(() => ActivateOptionalSync<T>(key));
+
+    private readonly Shared<T>? ActivateOptionalSync<T>(Type key) {
+        let plan = _root.TryPlan(key);
+        if (plan == null) { return null; }
+        return ActivateSync<T>(key, plan);
+    }
+
+    private readonly Shared<T> ActivateSync<T>(Type key) => ActivateSync<T>(key, _root.Plan(key));
+
+    private readonly Shared<T> ActivateSync<T>(Type key, RegistrationPlan plan) {
         let entry = plan.Registration;
         let slot = Slot(key, entry.Lifetime);
         if (plan.RequiresAsync) { panic!("async activation required for " + (key.FullName ?? key.Name)); }
@@ -42,8 +57,24 @@ public readonly sealed class Scope : IDisposable, IAsyncDisposable {
     internal readonly Task<Shared<T>> ResolveAsyncAt<T>(Type key) =>
         _lifetime.RunAsync<Shared<T>>(() => ActivateAsync<T>(key));
 
-    private readonly Task<Shared<T>> ActivateAsync<T>(Type key) {
-        let plan = _root.Plan(key);
+    public readonly Task<Shared<T>?> TryResolveAsync<T>() => TryResolveAsyncAt<T>(typeof(T));
+
+    public readonly Task<Shared<T>?> TryResolveKeyedAsync<T, TKey>() => TryResolveAsyncAt<T>(typeof(KeyedService<T, TKey>));
+
+    private readonly Task<Shared<T>?> TryResolveAsyncAt<T>(Type key) =>
+        _lifetime.RunAsync<Shared<T>?>(() => ActivateOptionalAsync<T>(key));
+
+    private readonly Task<Shared<T>?> ActivateOptionalAsync<T>(Type key) {
+        let plan = _root.TryPlan(key);
+        if (plan == null) { return Task.FromResult<Shared<T>?>(null); }
+        // The existing task exposes only observation, so widening its
+        // successful result to nullable needs no second Task or adapter.
+        return (Task<Shared<T>?>)ActivateAsync<T>(key, plan);
+    }
+
+    private readonly Task<Shared<T>> ActivateAsync<T>(Type key) => ActivateAsync<T>(key, _root.Plan(key));
+
+    private readonly Task<Shared<T>> ActivateAsync<T>(Type key, RegistrationPlan plan) {
         let entry = plan.Registration;
         let slot = Slot(key, entry.Lifetime);
         if (!plan.RequiresAsync) { return Task.FromResult(ResolveSync<T>(entry, slot)); }

@@ -101,13 +101,14 @@ impl Graph {
     }
 
     pub(crate) fn index(&self, key: ServiceKey) -> Result<usize, Error> {
-        self.indexes
-            .get(&key)
-            .copied()
-            .ok_or(Error::MissingService {
-                service: key,
-                required_by: None,
-            })
+        self.find_index(key).ok_or(Error::MissingService {
+            service: key,
+            required_by: None,
+        })
+    }
+
+    pub(crate) fn find_index(&self, key: ServiceKey) -> Option<usize> {
+        self.indexes.get(&key).copied()
     }
 }
 
