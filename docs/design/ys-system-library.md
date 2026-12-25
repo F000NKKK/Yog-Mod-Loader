@@ -926,10 +926,26 @@ an interpreter of the nodes.
    thread-safe predicate run before queue reservation and payload capture.
    Suppression is distinct from capacity loss. A binding shares its
    original queue and worker, and retains its rule snapshot even after
-   configuration changes. Native emission still uses the original
-   Info/Warn/Error ABI; portable seven-level filter thresholds are a
-   separate type. General System.Logging codegen and target layouts/full
-   NLog-style configuration are not yet implemented. The native/JVM rule
+   configuration changes. The legacy native Info/Warn/Error ABI is
+   unchanged. The typed queue and target now accept a generic event type
+   with `LogEvent` as the default. `StructuredLogEvent` uses portable
+   `LogLevel` (six emitting levels, None suppressed), a shared category
+   name, original template and ordered detached scalar fields including
+   exact signed/unsigned integers, binary32/binary64, bool, null and text.
+   Structured and legacy targets reuse the same admission, batch, worker
+   and terminal protocol. `LogLayout` compiles literals and NLog-inspired
+   metadata/field renderers once, rejects unknown/incomplete selectors
+   and writes directly into a reusable target buffer. It preserves
+   duplicate fields and selects the last on name lookup. Native local
+   pinned release measurement (AMD EPYC 9V45/Rust 1.100, CPUs 3/4,
+   65536 attempts, median nine): parsing on every render 212–221 ns vs
+   compiled layout 53.6–56.3 ns (reference, not old product throughput).
+   JVM queued providers now reserve before calling the user's formatter;
+   a scope-owned reservation releases on a capture failure or rejected
+   send, and closing prevents fresh capture. The unbounded form creates
+   no reservation object. General System.Logging native codegen, JVM
+   structured queued layout parity and full NLog configuration remain
+   future work. The native/JVM rule
    fixtures exercise provider/alias precedence, case-insensitive patterns,
    non-overlapping wildcards, UTF-16 ties, default levels and predicates.
    On AMD EPYC 9V74/Rust 1.100, a pinned release benchmark of disabled warnings

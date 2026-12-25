@@ -364,3 +364,6 @@ fn event_identity_and_configuration_match_the_contract() {
 
 #[path = "queued/filters.rs"]
 mod filters;
+
+#[path = "queued/structured.rs"]
+mod structured;

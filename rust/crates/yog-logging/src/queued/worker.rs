@@ -9,33 +9,30 @@ use super::{
 
 /// An explicitly configured target. Borrowed batches remain valid through
 /// the returned future; static dispatch avoids boxing a future per event.
-pub trait LogTarget: Send + 'static {
+pub trait LogTarget<E = LogEvent>: Send + 'static {
     /// Write every event in the batch in order. A failure is terminal.
     /// # Errors
     /// The target could not complete its write.
-    fn write_batch(
-        &mut self,
-        entries: &[LogEvent],
-    ) -> impl Future<Output = Result<(), TaskError>> + Send;
+    fn write_batch(&mut self, entries: &[E]) -> impl Future<Output = Result<(), TaskError>> + Send;
 }
 
-pub(super) enum Work {
-    Event(ReservedEvent),
+pub(super) enum Work<E> {
+    Event(ReservedEvent<E>),
     Flush(TaskCompletionSource<()>),
     Close,
 }
 
-pub(super) struct Worker<T> {
+pub(super) struct Worker<T, E> {
     target: T,
-    receiver: UnboundedReceiver<Work>,
+    receiver: UnboundedReceiver<Work<E>>,
     batch_size: NonZeroUsize,
-    batch: Batch,
+    batch: Batch<E>,
 }
 
-impl<T: LogTarget> Worker<T> {
+impl<T: LogTarget<E>, E: Send + 'static> Worker<T, E> {
     pub(super) fn new(
         target: T,
-        receiver: UnboundedReceiver<Work>,
+        receiver: UnboundedReceiver<Work<E>>,
         batch_size: NonZeroUsize,
     ) -> Self {
         Self {
@@ -59,7 +56,7 @@ impl<T: LogTarget> Worker<T> {
         Ok(())
     }
 
-    async fn write_available(&mut self, first: ReservedEvent) -> Result<(), TaskError> {
+    async fn write_available(&mut self, first: ReservedEvent<E>) -> Result<(), TaskError> {
         self.batch.push(first);
         let barrier = self.gather();
         self.target.write_batch(self.batch.entries()).await?;

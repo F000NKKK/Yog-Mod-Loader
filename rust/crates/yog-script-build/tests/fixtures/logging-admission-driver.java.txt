@@ -1,0 +1,41 @@
+((java.util.function.Supplier<String>) () -> {
+    var timeout = dev.yog.script.TimeSpan.FromSeconds(4);
+    var sink = new t.LoggingAdmissionSinkScript.LoggingAdmissionSink(2);
+    var logger = sink.CreateLogger("admission");
+    var level = dev.yog.script.logging.LogLevel.Information;
+    var stateType = dev.yog.script.Type.Of(dev.yog.script.host.String.class);
+    var event = new dev.yog.script.logging.EventId(1, "test");
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    try {
+        try {
+            logger.Log(stateType, level, event, "failed", null, (s, e) -> {
+                throw new IllegalStateException("formatter failed");
+            });
+            return "formatter error lost";
+        } catch (IllegalStateException expected) {}
+        logger.Log(stateType, level, event, "one", null, (s, e) -> {
+            calls.incrementAndGet();
+            return s;
+        });
+        if (!sink.Entered.Task().Wait(timeout)) return "target not entered";
+        logger.Log(stateType, level, event, "two", null, (s, e) -> {
+            calls.incrementAndGet();
+            return s;
+        });
+        logger.Log(stateType, level, event, "full", null, (s, e) -> {
+            throw new AssertionError("full formatter ran");
+        });
+        var flushed = sink.FlushAsync();
+        if (flushed.IsCompleted() || calls.get() != 2 || sink.DroppedCount() != 1)
+            return "reservation leaked or full marker acknowledged";
+        var closing = sink.DisposeAsync();
+        if (closing.IsCompleted()) return "premature close";
+        logger.Log(stateType, level, event, "late", null, (s, e) -> {
+            throw new AssertionError("closed formatter ran");
+        });
+        sink.Gate.SetResult();
+        if (!flushed.Wait(timeout) || !closing.Wait(timeout) ||
+            sink.Written.Load() != 2 || sink.DroppedCount() != 1) return "drain mismatch";
+        return "PASS";
+    } finally { sink.Gate.TrySetResult(); }
+}).get()

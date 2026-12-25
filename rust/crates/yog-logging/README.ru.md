@@ -71,8 +71,16 @@ Accepted, Full (отброшено новое) или Closed; поток не ж
 `FilteredWrite::Queue(QueueWrite)` той же очереди. Сохраняйте связанный
 логгер для повторного использования, не выбирайте правила на каждую запись.
 Семь порогов `LogLevel` не меняют существующий ABI `Level` Info/Warn/Error.
-Автоматический lowering System.Logging из YS, layouts и полная конфигурация
-уровня NLog ещё не реализованы.
+`QueuedLogger<StructuredLogEvent>` и `LogTarget<StructuredLogEvent>`
+используют тот же механизм пакетов, резервирования и завершения,
+но принимают все шесть записываемых уровней `LogLevel`, исходный шаблон и
+типизированные именованные поля `LogField`. Старые `LogEvent` и `Level`
+остаются без изменений. `LogLayout::compile` заранее разбирает NLog-подобный
+шаблон с `${level}`, `${logger}`, `${message}` и
+`${event-properties:item=Name}` и другими полями; `write_to` пишет
+в переиспользуемый буфер без повторного разбора. Неизвестный renderer
+явно отвергается. Автоматический lowering System.Logging из YS и полная
+конфигурация NLog ещё не реализованы.
 
 ```sh
 cargo test --locked -p yog-logging --features queued

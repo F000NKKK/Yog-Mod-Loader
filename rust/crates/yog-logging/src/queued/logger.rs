@@ -34,21 +34,30 @@ impl std::error::Error for QueueConfigError {}
 
 /// A multi-producer logging handle. Admission never waits for space or target
 /// I/O. Cloning shares the same bound, worker, and terminal outcome.
-#[derive(Clone)]
-pub struct QueuedLogger {
+pub struct QueuedLogger<E = LogEvent> {
     accounting: Arc<Accounting>,
-    sender: UnboundedSender<Work>,
+    sender: UnboundedSender<Work<E>>,
     completion: Task<()>,
 }
 
-impl QueuedLogger {
+impl<E> Clone for QueuedLogger<E> {
+    fn clone(&self) -> Self {
+        Self {
+            accounting: Arc::clone(&self.accounting),
+            sender: self.sender.clone(),
+            completion: self.completion.clone(),
+        }
+    }
+}
+
+impl<E: Send + 'static> QueuedLogger<E> {
     /// Start a single drain on the existing scheduler. The bound includes
     /// in-flight events. A batch never waits to fill.
     /// # Errors
     /// The batch size exceeds capacity.
     pub fn new(
         scheduler: &Scheduler,
-        target: impl LogTarget,
+        target: impl LogTarget<E>,
         capacity: NonZeroUsize,
         batch_size: NonZeroUsize,
     ) -> Result<Self, QueueConfigError> {
@@ -68,13 +77,13 @@ impl QueuedLogger {
     }
 
     /// Accept an already formatted event or discard it.
-    pub fn try_log(&self, event: LogEvent) -> QueueWrite {
+    pub fn try_log(&self, event: E) -> QueueWrite {
         self.try_log_with(|| event)
     }
 
     /// Reserve capacity before formatting. The closure is never run when
     /// admission refuses the event, and is not run under a queue lock.
-    pub fn try_log_with(&self, format: impl FnOnce() -> LogEvent) -> QueueWrite {
+    pub fn try_log_with(&self, format: impl FnOnce() -> E) -> QueueWrite {
         if self.sender.is_closed() || self.accounting.is_closing() {
             return QueueWrite::Closed;
         }
@@ -112,7 +121,7 @@ impl QueuedLogger {
 
     /// Inserts an ordered barrier immediately, even before the returned
     /// future is polled. Dropping an observer does not cancel the writer.
-    pub fn flush(&self) -> impl Future<Output = Result<(), TaskError>> + Send + use<> {
+    pub fn flush(&self) -> impl Future<Output = Result<(), TaskError>> + Send + use<E> {
         let marker = self.flush_marker();
         let completion = self.completion();
         async move {

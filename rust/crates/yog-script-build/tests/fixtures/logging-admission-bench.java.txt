@@ -1,0 +1,43 @@
+// Compile with the actual authored LoggingAdmissionSink fixture classes.
+// Run against the prior and current yog-java-api jars in fresh pinned JVMs.
+import java.lang.management.ManagementFactory;
+
+public class LoggingAdmissionBench {
+    private static volatile int sinkCount;
+
+    public static void main(String[] args) {
+        boolean older = args[0].equals("before");
+        var sink = new t.LoggingAdmissionSinkScript.LoggingAdmissionSink(1);
+        var logger = sink.CreateLogger("admission");
+        var level = dev.yog.script.logging.LogLevel.Information;
+        var stateType = dev.yog.script.Type.Of(dev.yog.script.host.String.class);
+        var event = new dev.yog.script.logging.EventId(1, "test");
+        logger.Log(stateType, level, event, "first", null, (s,e) -> s);
+        var timeout = dev.yog.script.TimeSpan.FromSeconds(4);
+        if (!sink.Entered.Task().Wait(timeout)) throw new AssertionError("target not gated");
+        try {
+            var attempts = new java.util.concurrent.atomic.AtomicInteger();
+            dev.yog.script.Func3<String,dev.yog.script.Error,String> formatter = (s,e) ->
+                s + Integer.toString(attempts.incrementAndGet());
+            var allocations = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+            int repeats = 65536;
+            for (int sample = 0; sample < 21; sample++) {
+                long id = java.lang.Thread.currentThread().threadId();
+                long bytesBefore = allocations.getThreadAllocatedBytes(id);
+                long start = System.nanoTime();
+                for (int i = 0; i < repeats; i++)
+                    logger.Log(stateType, level, event, "packet", null, formatter);
+                long elapsed = System.nanoTime() - start;
+                long bytes = allocations.getThreadAllocatedBytes(id) - bytesBefore;
+                sinkCount = attempts.get();
+                if (sinkCount != (older ? (sample + 1) * repeats : 0)) throw new AssertionError(sinkCount);
+                if (sample >= 12) System.out.printf(java.util.Locale.ROOT, "%.3f ns/attempt, %.3f B/attempt%n",
+                    (double) elapsed / repeats, (double) bytes / repeats);
+            }
+            if (sink.DroppedCount() != 21L * repeats) throw new AssertionError("drop count");
+        } finally {
+            sink.Gate.TrySetResult();
+            if (!sink.DisposeAsync().Wait(timeout)) throw new AssertionError("drain failed");
+        }
+    }
+}

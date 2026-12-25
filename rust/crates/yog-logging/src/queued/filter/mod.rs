@@ -83,13 +83,13 @@ impl LoggerFilterOptions {
     /// Bind one provider/category to the existing shared queue and target.
     /// No new queue, scheduler or worker is allocated.
     #[must_use]
-    pub fn bind(
+    pub fn bind<E>(
         &self,
-        queue: &QueuedLogger,
+        queue: &QueuedLogger<E>,
         provider: &str,
         alias: Option<&str>,
         category: &str,
-    ) -> CategoryLogger {
+    ) -> CategoryLogger<E> {
         CategoryLogger::new(
             queue.clone(),
             Arc::from(provider),

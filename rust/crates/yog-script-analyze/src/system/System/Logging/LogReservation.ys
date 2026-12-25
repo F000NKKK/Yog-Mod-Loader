@@ -1,0 +1,26 @@
+namespace System.Logging;
+
+using System.Threading;
+
+/// A bounded producer's slot until its entry is handed to the queue.
+/// If capturing or publishing fails, disposing this authority returns
+/// the slot. The writer owns it after Commit.
+internal sealed class LogReservation : IDisposable {
+    private readonly Atomic<i32> _accepted;
+    private bool _committed = false;
+
+    public LogReservation(Atomic<i32> accepted) {
+        _accepted = accepted;
+    }
+
+    public void Commit() {
+        _committed = true;
+    }
+
+    public void Dispose() {
+        if (!_committed) {
+            _committed = true;
+            _accepted.Decrement();
+        }
+    }
+}

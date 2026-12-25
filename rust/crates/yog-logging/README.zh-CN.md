@@ -59,7 +59,12 @@ cargo test --locked -p yog-logging
 对已过滤事件返回 `FilteredWrite::Filtered`，不格式化、不预留容量，也不增加
 过载丢弃计数；其余返回同一队列的 `FilteredWrite::Queue(QueueWrite)`。
 七个 `LogLevel` 阈值不改变原有 Info/Warn/Error `Level` ABI。
-尚未实现完整的 YS System.Logging 原生降级、布局或 NLog 式配置。
+`QueuedLogger<StructuredLogEvent>` 与 `LogTarget<StructuredLogEvent>`
+复用同一队列、批次和完成机制，并支持六个可输出的 LogLevel、原始模板以及
+有类型的命名字段。旧的 LogEvent 和 Level ABI 不变。
+`LogLayout::compile` 预先解析类似 NLog 的文本布局；`write_to` 使用目标端
+复用的缓冲区，不重复解析。未知的布局选择器在配置阶段拒绝。
+完整 YS System.Logging 原生降级和 NLog 配置仍待实现。
 
 ```sh
 cargo test --locked -p yog-logging --features queued

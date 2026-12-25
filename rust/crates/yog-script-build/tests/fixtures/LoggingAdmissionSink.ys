@@ -1,0 +1,17 @@
+using System.Logging;
+using System.Threading;
+using System.Threading.Tasks;
+
+public readonly sealed class LoggingAdmissionSink : QueuedLoggerProvider {
+    public readonly TaskCompletionSource Entered = new TaskCompletionSource();
+    public readonly TaskCompletionSource Gate = new TaskCompletionSource();
+    public readonly Atomic<i32> Written = new Atomic<i32>(0);
+
+    public LoggingAdmissionSink(i32 capacity) : base(capacity) {}
+
+    protected override async Task WriteAsync(QueuedEntry entry) {
+        Entered.TrySetResult();
+        await Gate.Task;
+        Written.Increment();
+    }
+}

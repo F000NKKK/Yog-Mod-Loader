@@ -98,15 +98,47 @@ accepted/rejected admission returns `FilteredWrite::Queue(QueueWrite)`.
 The existing queue and target are shared; no new worker is created.
 
 The seven portable `LogLevel` thresholds do not renumber the existing
-three-level native `Level` ABI; native payload emission currently retains
-Info/Warn/Error. Automatic YS-to-Rust System.Logging lowering, target layouts
-and full NLog-style configuration remain future work.
+three-level native `Level` ABI. The legacy `QueuedLogger` and `LogTarget`
+default to `LogEvent`; a typed target may instead choose
+`QueuedLogger<StructuredLogEvent>` / `LogTarget<StructuredLogEvent>`
+using the same reservation, batch, flush, shutdown and worker machinery.
+
+### Structured records and compiled layouts
+
+The structured binding accepts the six emitting `LogLevel` values
+(`None` is suppressed) and a lazy `StructuredLogPayload`. It retains
+the original template and ordered named `LogField` values (null, bool,
+i32/i64/u64, f32/f64 and static/owned text). Bound categories use shared
+immutable strings. Duplicate field names are retained; lookup selects
+the last occurrence. The legacy `LogEvent` struct and synchronous sink
+are unchanged.
+
+Compile a small NLog-inspired text layout once, for example:
+
+```rust
+use yog_logging::queued::LogLayout;
+
+let layout = LogLayout::compile(
+    "${level} ${logger} ${message} [${event-properties:item=Count}]"
+).unwrap();
+// In a target's write_batch: buffer.clear(); layout.write_to(entry, &mut buffer)?;
+```
+
+Selectors: `${level}`, `${logger}`, `${message}`, `${event-id}`,
+`${event-name}`, `${exception}`, `${message-template}` and
+`${event-properties:item=Name}`. `$$` means a literal dollar. Unknown
+or unterminated selectors fail at configuration time. Missing values
+render empty, explicit null fields as `null`. `write_to` appends to a
+target-owned reusable buffer without reparsing or constructing a new
+message string. Automatic YS-to-Rust System.Logging lowering and full
+NLog-compatible configuration/targets remain future work.
 
 ```sh
 cargo test --locked -p yog-logging --features queued
 cargo test --locked -p yog-logging --features queued --release
 cargo test --locked -p yog-logging --features queued --release --test queued local_admission_cost -- --ignored --nocapture --test-threads=1
 cargo test --locked -p yog-logging --features queued --release --test queued local_disabled_filter_cost -- --ignored --nocapture --test-threads=1
+cargo test --locked -p yog-logging --features queued --release --test queued local_compiled_layout_cost -- --ignored --nocapture --test-threads=1
 ```
 
 ## License

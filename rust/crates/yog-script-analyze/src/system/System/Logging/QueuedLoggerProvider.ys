@@ -21,6 +21,7 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     private readonly i32 _batchSize = 1;
     private readonly Atomic<i32> _accepted = new Atomic<i32>(0);
     private readonly Atomic<i64> _dropped = new Atomic<i64>(0i64);
+    private readonly Atomic<bool> _closing = new Atomic<bool>(false);
 
     /// The unbounded form does not discard entries due to capacity.
     public QueuedLoggerProvider() { _capacity = 0; }
@@ -69,11 +70,19 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
 
     public readonly ILogger CreateLogger(string categoryName) => new QueuedLogger(this, categoryName);
 
-    /// `entry` queued, its writer started the first time.
-    private void Enqueue(QueuedEntry entry) {
+    /// Only accepted entries capture mutable producer state. A formatter
+    /// that panics or races closure cannot strand a bounded reservation.
+    private void Enqueue<TState>(LogLevel level, string category, i32 eventNumber, string? eventName,
+            TState state, Error? error, Func<TState, Error?, string> formatter) {
+        if (_closing.Load()) { return; }
         let writing = Started();
         if (writing.IsCompleted || !ReserveEntry()) { return; }
-        if (!_queue.Writer.TryWrite(new Queued(entry, null))) { ReleaseEntry(); }
+        using (let mut reservation = _capacity != 0 ? new LogReservation(_accepted) : null) {
+            let message = formatter(state, error);
+            if (_queue.Writer.TryWrite(new Queued(new QueuedEntry(level, category, new EventId(eventNumber, eventName), message, error), null))) {
+                reservation?.Commit();
+            }
+        }
     }
 
     /// Nonblocking admission. The CAS reserves before publishing a record so
@@ -131,6 +140,7 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     /// No more admissions after a terminal writer failure; release queued
     /// entries. Existing flush callers are awakened by the writer task.
     private void DiscardPending() {
+        _closing.Store(true);
         _queue.Writer.Complete();
         while (true) {
             let discarded = _queue.Reader.TryRead();
@@ -176,6 +186,7 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
 
     /// Writes what's queued, then stops.
     public async Task DisposeAsync() {
+        _closing.Store(true);
         _queue.Writer.Complete();
         await Started();
     }
@@ -196,8 +207,7 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
 
         public readonly void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Error? error, Func<TState, Error?, string> formatter) {
             if (IsEnabled(logLevel)) {
-                let message = formatter(state, error);
-                _provider.Enqueue(new QueuedEntry(logLevel, _category, eventId, message, error));
+                _provider.Enqueue(logLevel, _category, eventId.Id, eventId.Name, state, error, formatter);
             }
         }
 
