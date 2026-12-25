@@ -77,6 +77,7 @@ pub(super) fn render(
         pending_inputs: BTreeSet::new(),
         materialized_tasks: BTreeSet::new(),
         cancellation_inputs: BTreeSet::new(),
+        delay_inputs: BTreeMap::new(),
         channel_bindings: BTreeMap::new(),
         uses_channel: Cell::new(false),
         checks_failure: false,
@@ -224,6 +225,7 @@ struct ReadyBody<'a> {
     pending_inputs: BTreeSet<String>,
     materialized_tasks: BTreeSet<String>,
     cancellation_inputs: BTreeSet<String>,
+    delay_inputs: BTreeMap<String, delay::DelayInput>,
     channel_bindings: BTreeMap<String, channel::Binding>,
     uses_channel: Cell<bool>,
     checks_failure: bool,
@@ -262,18 +264,7 @@ impl ReadyBody<'_> {
             }
             let plan = self.delay_plan(expr)?;
             self.timers = true;
-            let nanos = plan.nanos;
-            if let Some(token) = plan.token {
-                let _ = writeln!(
-                    code,
-                    "::yog_script_runtime::Task::<()>::await_cancellable_delay(::std::time::Duration::from_nanos({nanos}), &{token}).await?;"
-                );
-            } else {
-                let _ = writeln!(
-                    code,
-                    "::yog_script_runtime::Task::<()>::await_delay(::std::time::Duration::from_nanos({nanos})).await?;"
-                );
-            }
+            let _ = writeln!(code, "{}", plan.render());
             return Ok(());
         }
         if self.channel_statement(statement, code)?
@@ -324,6 +315,13 @@ impl ReadyBody<'_> {
                         "{}: ::yog_script_runtime::CancellationToken",
                         emit::ident("v", &p.name.text)?
                     ));
+                }
+                if let Some(input) = delay::DelayInput::from_source(&p.ty) {
+                    if !self.runtime_linked || !input.bundled(self.types) {
+                        return Err("native dynamic delay requires the bundled duration and runtime-linked generation (--runtime)".into());
+                    }
+                    self.delay_inputs.insert(p.name.text.clone(), input);
+                    return Ok(format!("{}: {}", emit::ident("v", &p.name.text)?, input.rust_type()));
                 }
                 let ty = emit::decl_type(&p.ty)?;
                 if !is_scalar(&ty) {

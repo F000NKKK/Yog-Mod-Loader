@@ -173,10 +173,6 @@ fn literal_delay_selects_timer_driver_without_a_child_task() {
     assert_eq!(code.matches("Task::<()>::await_delay(").count(), 4);
     for method in [
         "public readonly async Task<i32> Run() { await Task.Delay(1s); return 1; }",
-        "public static async Task<i32> Run(Seconds delay) { await Task.Delay(delay); return 1; }",
-        "public static async Task<i32> Run() { await Task.Delay(0s); return 1; }",
-        "public static async Task<i32> Run() { await Task.Delay(-1s); return 1; }",
-        "public static async Task<i32> Run() { await Task.Delay(999999999999999h); return 1; }",
         "public static async Task<i32> Run() { await Task.Delay(1t); return 1; }",
     ] {
         let source =
@@ -306,8 +302,8 @@ fn cancellable_delay_fuses_into_the_timer_frame_and_uses_the_existing_token() {
     assert_eq!(code.matches("await_cancellable_delay(").count(), 3);
     assert!(!code.contains("CancellationSource::new"));
     for method in [
-        "public static async Task<i32> Run(Seconds delay, CancellationToken token) { await Task.Delay(delay, token); return 1; }",
         "public static async Task<i32> Run(CancellationToken token) { await Task.Delay(1s, CancellationToken.None); return 1; }",
+        "public static async Task<i32> Run(Seconds delay, CancellationToken token) { await Task.Delay(delay + 1s, token); return 1; }",
     ] {
         let source = format!(
             "using System.Threading; using System.Threading.Tasks; public sealed class Unsupported {{ {method} }}"
@@ -522,6 +518,59 @@ fn binary32_tasks_and_channel_frames_match_real_jvm() {
     let Some(result) = support::run(
         &[("ChannelFloatWork.ys", FLOAT_CHANNEL)],
         include_str!("fixtures/native_async/channel-float-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+const DYNAMIC_DELAY: &str = include_str!("fixtures/native_async/DynamicDelayWork.ys");
+
+#[test]
+fn dynamic_durations_use_typed_timer_frames_and_exact_cancellation() {
+    let source = NativeSource {
+        name: "DynamicDelayWork.ys",
+        text: DYNAMIC_DELAY,
+    };
+    assert!(lower_project(&[source]).is_err());
+    let code = lower_project_with_runtime(&[source]).unwrap().code;
+    assert!(code.contains("DriverPlan::Timers"));
+    for intrinsic in [
+        "await_seconds(",
+        "await_time_span(",
+        "await_cancellable_seconds(",
+        "await_cancellable_time_span(",
+    ] {
+        assert!(code.contains(intrinsic), "{code}");
+    }
+    assert!(code.contains("v_delay: ::yog_script_runtime::TimeSpan"));
+    let shadowed = r#"
+        using System.Threading.Tasks;
+        public sealed class TimeSpan {}
+        public sealed class Work {
+            public static async Task<i32> Run(TimeSpan delay) { await Task.Delay(delay); return 1; }
+        }
+    "#;
+    assert!(
+        lower_project_with_runtime(&[NativeSource {
+            name: "Work.ys",
+            text: shadowed
+        }])
+        .is_err()
+    );
+    assert!(code.contains("Duration::from_nanos(0)"));
+    run_native(
+        "DynamicDelayWork.ys",
+        DYNAMIC_DELAY,
+        include_str!("fixtures/native_async/dynamic-delay-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn dynamic_durations_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("DynamicDelayWork.ys", DYNAMIC_DELAY)],
+        include_str!("fixtures/native_async/dynamic-delay-driver.java.txt"),
     ) else {
         return;
     };

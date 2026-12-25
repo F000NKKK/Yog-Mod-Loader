@@ -1,0 +1,35 @@
+using System.Threading;
+using System.Threading.Tasks;
+
+public sealed class DynamicDelayWork {
+    public static async Task<i32> SecondsDelay(Seconds delay) {
+        await Task.Delay(delay);
+        return 11;
+    }
+
+    public static async Task<i32> CancellableSeconds(Seconds delay, CancellationToken token) {
+        await Task.Delay(delay, token);
+        return 12;
+    }
+
+    public static async Task<i32> SpanDelay(TimeSpan delay) {
+        await Task.Delay(delay);
+        return 13;
+    }
+
+    public static async Task<i32> CancellableSpan(TimeSpan delay, CancellationToken token) {
+        await Task.Delay(delay, token);
+        return 14;
+    }
+
+    public static async Task<i32> Zero() {
+        await Task.Delay(0s);
+        return 15;
+    }
+
+    public static async Task<i32> AfterInput(Task<i32> input, Seconds delay, CancellationToken token) {
+        let value = await input;
+        await Task.Delay(delay, token);
+        return value;
+    }
+}

@@ -564,16 +564,16 @@ cannot be persisted by saved async methods: the live cancellation source
 cannot be recreated from a saved duration. Ordinary saved delays remain
 unchanged.
 
-Runtime-linked native generation accepts the directly awaited positive
-literal Seconds overload with an ordinary checked token parameter. It
+Runtime-linked native generation accepts an immediately awaited checked
+Seconds literal or ordinary Seconds/TimeSpan parameter with an optional
+ordinary checked cancellation token parameter. It
 fuses cancellation selection and the timer into the existing typed
 frame and requests the Timers driver, without a child task or scheduler.
 Cancellation wins if both branches are ready in one poll; an already
 cancelled token completes without an entered scheduler. Dropping the
 losing future releases timer and token observation. A None token follows
-the direct timer path. Dynamic/TimeSpan native delay arguments and
-materialized native delay handles remain unsupported, as does a native
-game-side tick scheduler.
+the direct timer path. Materialized native delay handles remain
+unsupported, as does a native game-side tick scheduler.
 
 ### Native pending Task inputs (experimental runtime link)
 
@@ -599,17 +599,32 @@ values, captured instance receivers and general async
 method calls remain separate compiler work. The JVM and native fixture
 exercise identical authored code, completion order and repeated observation.
 
-Static runtime-linked methods can also immediately await a positive literal
-`Task.Delay(250ms)` or another checked Seconds suffix. The compiler resolves
+Static runtime-linked methods can immediately await a checked literal
+`Task.Delay(250ms)` or another Seconds suffix, or an ordinary Seconds or
+TimeSpan parameter. The compiler resolves
 the bundled overload, folds the duration to JVM-rounded nanoseconds and
 fuses the unobserved delay into the enclosing state machine. This avoids
 creating an independently scheduled child task/completion. The unit's
 compile-time plan enables the timer driver only when such a delay exists;
 the same worker pool wakes parked frames. It does not simulate Minecraft's
-side-tick synchronization context. Zero/negative durations, dynamic
-durations, the TimeSpan overload and observable delay handles remain
-unsupported in this native lowering. On shutdown a suspended frame is
-cancelled, not left waiting on a timer.
+side-tick synchronization context. A dynamic Seconds parameter is f64;
+a bundled TimeSpan parameter uses a transparent signed i64 tick value
+(`TimeSpan::from_ticks` at the native host boundary). Uncancelled delays
+round and saturate as JVM Math.round and clamp nonpositive results to zero
+on the shared timer driver. Zero still schedules rather than promising a
+synchronous completion. Cancellation-aware Seconds validate finite
+nonnegative nanoseconds less than 2^63, while TimeSpan multiplies its
+signed ticks by 100 with exact overflow checking; validation wins over
+an already-cancelled token, matching the JVM. Valid literals are folded
+at compile time. No child completion, extra timer worker, or JNI is used.
+
+`DynamicDelayWork.ys` runs on actual JVM JDK21 and generated Rust Debug/Release:
+negative and zero unobserved delays, NaN, signed extremes, fractional
+nanoseconds, exact tick overflow, 256 suspended frames on two workers,
+pre-cancelled/invalid inputs and cancellation after an upstream task
+completes. Arbitrary duration expressions, general TimeSpan operations and
+observable delay handles are not yet lowered. On shutdown a suspended
+native frame is cancelled, not left waiting on a timer.
 
 ### Cancellation context in native state machines
 
@@ -788,7 +803,7 @@ without inventing a deadline expiry; a live source can subsequently be
 rearmed on a different scheduler. No new executor or worker pool is created.
 Native host source drop retains its established cancellation semantics,
 unlike explicit JVM source disposal. Generated YS creation of native
-sources and cancellable `Task.Delay` overloads remain separate work.
+sources and independently observable `Task.Delay` handles remain separate work.
 
 ## On the JVM
 

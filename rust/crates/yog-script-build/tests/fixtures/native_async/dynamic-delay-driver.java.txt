@@ -1,0 +1,54 @@
+((java.util.function.Supplier<String>) () -> {
+    var none=dev.yog.script.threading.CancellationToken.None();
+    var timeout=dev.yog.script.TimeSpan.FromSeconds(8);
+    for(double seconds:new double[]{-1,-0.0,0,Double.NaN,Double.NEGATIVE_INFINITY,0.0000000005,0.001}){
+        var task=t.DynamicDelayWorkScript.DynamicDelayWork.SecondsDelay(seconds);
+        if(!task.Wait(timeout)||task.Result()!=11)return "seconds";
+    }
+    for(long ticks:new long[]{Long.MIN_VALUE,-1,0,1,10000}){
+        var task=t.DynamicDelayWorkScript.DynamicDelayWork.SpanDelay(dev.yog.script.TimeSpan.FromTicks(ticks));
+        if(!task.Wait(timeout)||task.Result()!=13)return "span";
+    }
+    for(double seconds:new double[]{0,-0.0,0.0000000005,0.001}){
+        var task=t.DynamicDelayWorkScript.DynamicDelayWork.CancellableSeconds(seconds,none);
+        if(!task.Wait(timeout)||task.Result()!=12)return "cancellable seconds";
+    }
+    for(long ticks:new long[]{0,1,10000}){
+        var task=t.DynamicDelayWorkScript.DynamicDelayWork.CancellableSpan(dev.yog.script.TimeSpan.FromTicks(ticks),none);
+        if(!task.Wait(timeout)||task.Result()!=14)return "cancellable span";
+    }
+    if(t.DynamicDelayWorkScript.DynamicDelayWork.Zero().Result()!=15)return "zero";
+    var source=new dev.yog.script.threading.CancellationTokenSource();
+    var tasks=new java.util.ArrayList<dev.yog.script.threading.tasks.Task1<Integer>>();
+    for(int i=0;i<256;i++)tasks.add(i%2==0?
+        t.DynamicDelayWorkScript.DynamicDelayWork.CancellableSeconds(60,source.Token()):
+        t.DynamicDelayWorkScript.DynamicDelayWork.CancellableSpan(dev.yog.script.TimeSpan.FromTicks(600_000_000),source.Token()));
+    if(tasks.stream().anyMatch(x->x.IsCompleted()))return "early timer";
+    source.Cancel();
+    for(var task:tasks){
+        if(!task.IsCanceled()||task.IsFaulted())return "cancellation";
+        for(int i=0;i<2;i++){try{task.Result();return "lost cancellation";}catch(java.util.concurrent.CancellationException expected){}}
+    }
+    if(!t.DynamicDelayWorkScript.DynamicDelayWork.CancellableSeconds(0,source.Token()).IsCanceled()||
+        !t.DynamicDelayWorkScript.DynamicDelayWork.CancellableSpan(dev.yog.script.TimeSpan.FromTicks(0),source.Token()).IsCanceled())return "pre-cancelled";
+    if(!t.DynamicDelayWorkScript.DynamicDelayWork.CancellableSpan(dev.yog.script.TimeSpan.FromTicks(Long.MAX_VALUE/100),source.Token()).IsCanceled())return "maximum valid ticks";
+    for(double seconds:new double[]{-1,-Double.MIN_NORMAL,Double.NaN,Double.POSITIVE_INFINITY,Double.NEGATIVE_INFINITY,1e15}){
+        var task=t.DynamicDelayWorkScript.DynamicDelayWork.CancellableSeconds(seconds,source.Token());
+        if(!task.IsFaulted())return "invalid seconds "+seconds;
+    }
+    for(long ticks:new long[]{Long.MIN_VALUE,-1,Long.MAX_VALUE,Long.MAX_VALUE/100+1}){
+        var task=t.DynamicDelayWorkScript.DynamicDelayWork.CancellableSpan(dev.yog.script.TimeSpan.FromTicks(ticks),source.Token());
+        if(!task.IsFaulted())return "invalid ticks "+ticks;
+    }
+    var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var later=new dev.yog.script.threading.CancellationTokenSource();
+    var pending=t.DynamicDelayWorkScript.DynamicDelayWork.AfterInput(gate.Task(),60,later.Token());
+    later.Cancel();
+    if(pending.IsCompleted()||gate.Task().IsCompleted())return "upstream cancellation";
+    gate.SetResult(27);
+    if(!pending.IsCanceled())return "post-gate cancellation";
+    long before=System.nanoTime();
+    if(t.DynamicDelayWorkScript.DynamicDelayWork.SpanDelay(dev.yog.script.TimeSpan.FromTicks(200_000)).Result()!=13||System.nanoTime()-before<19_000_000)return "early completion";
+    if(t.DynamicDelayWorkScript.DynamicDelayWork.SpanDelay(dev.yog.script.TimeSpan.FromTicks(Long.MAX_VALUE)).IsCompleted())return "extreme future timer";
+    return "PASS";
+}).get()

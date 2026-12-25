@@ -194,6 +194,49 @@ impl Task<()> {
         Ok(())
     }
 
+    /// Dynamic Seconds delay in the enclosing frame.
+    ///
+    /// # Errors
+    /// No entered timer scheduler.
+    #[doc(hidden)]
+    pub async fn await_seconds(seconds: f64) -> Result<(), TaskError> {
+        Self::await_delay(crate::time_span::seconds_delay(seconds)).await
+    }
+
+    /// Validate dynamic Seconds before racing the timer and cancellation.
+    ///
+    /// # Errors
+    /// Invalid duration, cancellation or unavailable scheduler.
+    #[doc(hidden)]
+    pub async fn await_cancellable_seconds(
+        seconds: f64,
+        token: &crate::CancellationToken,
+    ) -> Result<(), TaskError> {
+        let duration = crate::time_span::cancellable_seconds_delay(seconds)?;
+        Self::await_cancellable_delay(duration, token).await
+    }
+
+    /// Dynamic TimeSpan delay in the enclosing frame.
+    ///
+    /// # Errors
+    /// No entered timer scheduler.
+    #[doc(hidden)]
+    pub async fn await_time_span(span: crate::TimeSpan) -> Result<(), TaskError> {
+        Self::await_delay(span.delay()).await
+    }
+
+    /// Validate exact TimeSpan ticks before racing cancellation.
+    ///
+    /// # Errors
+    /// Invalid duration, overflow, cancellation or unavailable scheduler.
+    #[doc(hidden)]
+    pub async fn await_cancellable_time_span(
+        span: crate::TimeSpan,
+        token: &crate::CancellationToken,
+    ) -> Result<(), TaskError> {
+        Self::await_cancellable_delay(span.cancellable_delay()?, token).await
+    }
+
     /// The same fused timer, with the token's cancellation-first selection.
     /// Dropping the losing timer or token observer releases its registration.
     ///

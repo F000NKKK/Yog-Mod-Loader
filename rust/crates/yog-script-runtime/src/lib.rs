@@ -10,6 +10,7 @@ mod plan;
 mod scheduler;
 mod shared;
 mod task;
+mod time_span;
 
 pub use cancellation::{CancellationSource, CancellationToken, CancellationTokenSource};
 pub use channel::{BoundedChannelFullMode, Channel, ChannelReader, ChannelWriter, TryWriteError};
@@ -18,3 +19,4 @@ pub use error::{TaskError, TaskStatus};
 pub use plan::{DriverPlan, SchedulerPlan};
 pub use scheduler::{ScheduledTask, Scheduler};
 pub use task::{Task, TaskFuture, TaskOutcome};
+pub use time_span::TimeSpan;

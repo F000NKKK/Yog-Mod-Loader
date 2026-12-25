@@ -1,0 +1,61 @@
+fn main() {
+    use yog_script_runtime::{CancellationToken, CancellationTokenSource, TaskStatus, TimeSpan};
+    let plan: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+    assert_eq!(plan.drivers, DriverPlan::Timers);
+    let scheduler = Scheduler::from_plan(plan).unwrap();
+    let none = CancellationToken::none();
+    for seconds in [-1.0, -0.0, 0.0, f64::NAN, f64::NEG_INFINITY, 0.0000000005, 0.001] {
+        assert_eq!(*wait(scheduler.with_context(|| YsDynamicDelayWork::ys_SecondsDelay(seconds)).observe()).unwrap(),11);
+    }
+    for ticks in [i64::MIN, -1, 0, 1, 10000] {
+        assert_eq!(*wait(scheduler.with_context(|| YsDynamicDelayWork::ys_SpanDelay(TimeSpan::from_ticks(ticks))).observe()).unwrap(),13);
+    }
+    for seconds in [0.0, -0.0, 0.0000000005, 0.001] {
+        assert_eq!(*wait(scheduler.with_context(|| YsDynamicDelayWork::ys_CancellableSeconds(seconds,none.clone())).observe()).unwrap(),12);
+    }
+    for ticks in [0,1,10000] {
+        assert_eq!(*wait(scheduler.with_context(|| YsDynamicDelayWork::ys_CancellableSpan(TimeSpan::from_ticks(ticks),none.clone())).observe()).unwrap(),14);
+    }
+    assert_eq!(*wait(scheduler.with_context(YsDynamicDelayWork::ys_Zero).observe()).unwrap(),15);
+    let source = CancellationTokenSource::new();
+    let tasks = (0..256).map(|i| scheduler.with_context(|| if i%2==0 {
+        YsDynamicDelayWork::ys_CancellableSeconds(60.0,source.token())
+    } else {
+        YsDynamicDelayWork::ys_CancellableSpan(TimeSpan::from_ticks(600_000_000),source.token())
+    })).collect::<Vec<_>>();
+    assert!(tasks.iter().all(|task| !task.is_completed()));
+    source.cancel();
+    for task in tasks {
+        assert_eq!(wait(task.observe()),Err(TaskError::Cancelled));
+        assert_eq!(wait(task.observe()),Err(TaskError::Cancelled));
+        assert_eq!(task.status(),TaskStatus::Cancelled);
+    }
+    assert_eq!(YsDynamicDelayWork::ys_CancellableSeconds(0.0,source.token()).status(),TaskStatus::Cancelled);
+    assert_eq!(YsDynamicDelayWork::ys_CancellableSpan(TimeSpan::from_ticks(0),source.token()).status(),TaskStatus::Cancelled);
+    assert_eq!(YsDynamicDelayWork::ys_CancellableSpan(TimeSpan::from_ticks(i64::MAX/100),source.token()).status(),TaskStatus::Cancelled);
+    for seconds in [-1.0,-f64::MIN_POSITIVE,f64::NAN,f64::INFINITY,f64::NEG_INFINITY,1e15] {
+        let task = YsDynamicDelayWork::ys_CancellableSeconds(seconds,source.token());
+        assert_eq!(task.status(),TaskStatus::Faulted, "{seconds}");
+    }
+    for ticks in [i64::MIN,-1,i64::MAX,i64::MAX/100+1] {
+        let task = YsDynamicDelayWork::ys_CancellableSpan(TimeSpan::from_ticks(ticks),source.token());
+        assert_eq!(task.status(),TaskStatus::Faulted,"{ticks}");
+    }
+    let source = CancellationTokenSource::new();
+    let gate = TaskCompletionSource::new();
+    let task = scheduler.with_context(|| YsDynamicDelayWork::ys_AfterInput(gate.task(),60.0,source.token()));
+    source.cancel();
+    assert!(!task.is_completed() && !gate.task().is_completed());
+    gate.try_set_result(27);
+    assert_eq!(wait(task.observe()),Err(TaskError::Cancelled));
+    let clock = Instant::now();
+    let task=scheduler.with_context(|| YsDynamicDelayWork::ys_SpanDelay(TimeSpan::from_ticks(200_000)));
+    assert_eq!(*wait(task.observe()).unwrap(),13);
+    assert!(clock.elapsed()>=Duration::from_millis(19));
+    let pending = scheduler.with_context(|| YsDynamicDelayWork::ys_CancellableSeconds(60.0, none));
+    let huge=scheduler.with_context(|| YsDynamicDelayWork::ys_SpanDelay(TimeSpan::from_ticks(i64::MAX)));
+    assert!(!huge.is_completed());
+    scheduler.shutdown(Duration::from_secs(1));
+    assert_eq!(wait(huge.observe()),Err(TaskError::Cancelled));
+    assert_eq!(wait(pending.observe()),Err(TaskError::Cancelled));
+}

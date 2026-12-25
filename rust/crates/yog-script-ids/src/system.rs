@@ -16,6 +16,7 @@ pub const TEXT: [&str; 2] = [ROOT, "Text"];
 /// The namespace of the bundled cancellation declarations.
 pub const THREADING: [&str; 2] = [ROOT, "Threading"];
 pub const CANCELLATION_TOKEN: &str = "CancellationToken";
+pub const TIME_SPAN: &str = "TimeSpan";
 
 /// The namespace of the bundled task and awaiter declarations.
 pub const THREADING_TASKS: [&str; 3] = [ROOT, "Threading", "Tasks"];

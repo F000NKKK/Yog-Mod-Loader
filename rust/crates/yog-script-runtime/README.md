@@ -14,7 +14,7 @@ without cancelling the producer or other observers.
 Tokio's work-stealing executor. A constant `SchedulerPlan` selects worker count
 and a compute-only, timer, I/O or full event-driver configuration; drivers
 not required by the plan are not enabled. The experimental runtime-linked generator emits a compute-only plan for
-scalar Task input continuations and a timer plan for supported literal delays;
+scalar Task input continuations and a timer plan for supported literal or parameterized delays;
 the host supplies worker count. A scheduled frame receives one
 executor task, not one thread or a second supervisor task. Its failure or
 cancellation is published to every observer. For unwinding builds, panics are
@@ -36,6 +36,14 @@ creation; there is no hidden thread-per-call runtime. A pending frame
 without a scheduler faults rather than blocking. General generated async
 methods remain future work; ordinary ready-only native lowering still elides
 the runtime.
+Directly awaited Task.Delay supports ordinary Seconds and TimeSpan
+parameters with optional cancellation. TimeSpan retains exact 100 ns
+ticks at the native boundary; checked conversion faults before cancellation
+on invalid input. The timer is fused into the enclosing frame, without
+a separate child Task. A zero delay still uses the shared timer driver.
+General duration expressions and separately observable delay tasks remain
+future work.
+
 The compiler generates the typed state machine and execution route; I/O,
 wakeup order and thread assignment are decided dynamically, so scheduling cannot
 be a fixed compile-time timeline.

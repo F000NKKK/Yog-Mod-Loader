@@ -14,6 +14,7 @@ use crate::ast::Expr;
 pub struct Types {
     pub(crate) collections: crate::CollectionKinds,
     pub(super) library_tasks: bool,
+    pub(super) library_time_span: bool,
     pub(super) library_cancellation_token: bool,
     pub(super) library_math: bool,
     pub(super) library_channels: bool,
@@ -134,6 +135,11 @@ impl Types {
     /// True only when both arities of the bundled Task contract are unshadowed.
     pub fn library_tasks(&self) -> bool {
         self.library_tasks
+    }
+
+    /// True only for the unshadowed bundled System.TimeSpan.
+    pub fn library_time_span(&self) -> bool {
+        self.library_time_span
     }
 
     /// True only for the unshadowed bundled System.Threading token.
