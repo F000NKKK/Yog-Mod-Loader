@@ -11,7 +11,7 @@ yog-script 工具，使用 yog-script-build 编译器核心检查 .ys/.yns 并�
 ## 安装
 
 ```sh
-cargo install --locked yog-script --version 0.10.3
+cargo install --locked yog-script --version 0.10.4
 yog-script --help
 ```
 
