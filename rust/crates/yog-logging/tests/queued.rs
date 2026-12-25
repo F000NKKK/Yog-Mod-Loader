@@ -361,3 +361,6 @@ fn event_identity_and_configuration_match_the_contract() {
     );
     assert!(matches!(result, Err(yog_logging::queued::QueueConfigError)));
 }
+
+#[path = "queued/filters.rs"]
+mod filters;

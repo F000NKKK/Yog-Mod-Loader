@@ -720,9 +720,27 @@ an interpreter of the nodes.
    as a group. No locks are held across I/O. Dropped events are counted only
    for capacity; the lazy formatter is skipped on Full/Closed. The existing
    native log macros, sink and default dependency graph are unchanged.
-   Native levels still use the existing three-level host ABI; general
-   System.Logging codegen and target/rule/layout configuration are not yet
-   implemented. Real local Rust tests cover concurrent capacity (1001 events
+   Native category bindings now select `LoggerFilterRule` once from
+   `LoggerFilterOptions`. Exact provider/alias names, case-insensitive
+   prefix or one non-overlapping wildcard, original UTF-16 pattern length
+   and last-rule tie-breaking follow the authored System.Logging selector.
+   Invalid patterns fail at configuration time. A bound category never
+   scans the rules on the event path; the selected level and optional
+   thread-safe predicate run before queue reservation and payload capture.
+   Suppression is distinct from capacity loss. A binding shares its
+   original queue and worker, and retains its rule snapshot even after
+   configuration changes. Native emission still uses the original
+   Info/Warn/Error ABI; portable seven-level filter thresholds are a
+   separate type. General System.Logging codegen and target layouts/full
+   NLog-style configuration are not yet implemented. The native/JVM rule
+   fixtures exercise provider/alias precedence, case-insensitive patterns,
+   non-overlapping wildcards, UTF-16 ties, default levels and predicates.
+   On AMD EPYC 9V74/Rust 1.100, a pinned release benchmark of disabled warnings
+   over 65 rules (65536 attempts per sample, median nine) measured bound
+   filtering 1.071/0.549 ns per attempt on CPUs 3/4, versus 288.919/229.109 ns
+   for deliberately reselecting the same rules each time. This is a local
+   threshold-only comparison, not logging I/O throughput or a historical
+   regression baseline. Real local Rust tests cover concurrent capacity (1001 events
    from eight producers, 257 accepted, 744 dropped, nine target calls),
    flush barriers, target panics/fault/cancellation, scheduler shutdown,
    in-flight producer close races, and numeric EventId equality. On AMD EPYC

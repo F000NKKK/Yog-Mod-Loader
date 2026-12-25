@@ -3,10 +3,16 @@
 
 mod accounting;
 mod batch;
+mod category_logger;
 mod event;
+mod filter;
 mod logger;
 mod worker;
 
-pub use event::{EventId, LogEvent};
+pub use category_logger::{CategoryLogger, FilteredWrite};
+pub use event::{EventId, LogEvent, LogPayload};
+pub use filter::{
+    InvalidCategoryPattern, LogLevel, LoggerFilterOptions, LoggerFilterRule, SelectedFilter,
+};
 pub use logger::{QueueConfigError, QueueWrite, QueuedLogger};
 pub use worker::LogTarget;

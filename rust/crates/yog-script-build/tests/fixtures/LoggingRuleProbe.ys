@@ -1,0 +1,33 @@
+using System.Logging;
+
+public static class LoggingRuleProbe {
+    public static LogLevel Select(string provider, string? alias, string category) {
+        let mut options = new LoggerFilterOptions();
+        options.Rules.Add(new LoggerFilterRule(null, "App", LogLevel.Warning, null));
+        options.Rules.Add(new LoggerFilterRule(null, "App.Network", LogLevel.Error, null));
+        options.Rules.Add(new LoggerFilterRule("Game", null, LogLevel.Debug, null));
+        options.Rules.Add(new LoggerFilterRule("Game", "App*Network", LogLevel.Critical, null));
+        options.Rules.Add(new LoggerFilterRule("Game", "APP*NETWORK", LogLevel.None, null));
+        options.Rules.Add(new LoggerFilterRule("Game", "a*a", LogLevel.Error, null));
+        options.Rules.Add(new LoggerFilterRule(null, "ÄPP", LogLevel.Debug, null));
+        let selection = LoggerRuleSelector.Select(in options, (provider, alias), category);
+        return selection.Item1;
+    }
+
+    public static LogLevel UnicodeTie() {
+        let mut options = new LoggerFilterOptions();
+        options.Rules.Add(new LoggerFilterRule(null, "é*", LogLevel.Critical, null));
+        options.Rules.Add(new LoggerFilterRule(null, "*x", LogLevel.Warning, null));
+        let selection = LoggerRuleSelector.Select(in options, ("any", (string?)null), "Éx");
+        return selection.Item1;
+    }
+
+    public static bool Predicate(string provider, string category, LogLevel level) {
+        let mut options = new LoggerFilterOptions();
+        options.MinLevel = LogLevel.Warning;
+        options.Rules.Add(new LoggerFilterRule("alias", "network*", null,
+            (name, group, severity) => name == "Full.Provider" && group == "Network.Inbound" && severity == LogLevel.Error));
+        let (minimum, filter) = LoggerRuleSelector.Select(in options, (provider, (string?)"alias"), category);
+        return level != LogLevel.None && level >= minimum && (filter == null || filter(provider, category, level));
+    }
+}

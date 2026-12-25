@@ -62,14 +62,51 @@ accepted sends, and returns a repeatable Task outcome. In-flight sends
 racing shutdown either reach the drain or return Closed. Failed/cancelled
 targets propagate the original terminal outcome to waiters.
 
-The native host contract is not yet automatic YS-to-Rust lowering of
-System.Logging or full NLog-style configuration. It deliberately keeps
-the existing three-level native ABI.
+### Provider and category rules
+
+Bind a category once, then log only enabled events:
+
+```rust
+use yog_logging::{Level, queued::{
+    LoggerFilterOptions, LoggerFilterRule, LogLevel, LogPayload, EventId,
+    QueuedLogger, FilteredWrite,
+}};
+
+fn report(queue: &QueuedLogger) -> FilteredWrite {
+    let mut rules = LoggerFilterOptions::new(LogLevel::Information);
+    rules.add_rule(LoggerFilterRule::new(
+        Some("Game"), Some("Network*Inbound"), Some(LogLevel::Warning),
+    ).unwrap());
+    let logger = rules.bind(queue, "Yog.Game", Some("Game"), "Network.Inbound");
+    logger.try_log_with(Level::Warn, || LogPayload {
+        event_id: EventId { id: 21, name: None },
+        message: "Packet delayed".into(),
+        error: None,
+    })
+}
+```
+
+In production, keep and clone the bound `CategoryLogger` rather than
+reselecting rules per event. Provider/alias names are exact; case-insensitive
+category prefix or single-wildcard matching follows the authored
+System.Logging selector (provider specificity, longest pattern measured in
+UTF-16, last matching rule wins ties). Invalid multiple wildcards are
+rejected at rule construction. An optional thread-safe `with_filter`
+predicate runs after the minimum-level check. Suppressed events return
+`FilteredWrite::Filtered` without formatting, reservation or overload loss;
+accepted/rejected admission returns `FilteredWrite::Queue(QueueWrite)`.
+The existing queue and target are shared; no new worker is created.
+
+The seven portable `LogLevel` thresholds do not renumber the existing
+three-level native `Level` ABI; native payload emission currently retains
+Info/Warn/Error. Automatic YS-to-Rust System.Logging lowering, target layouts
+and full NLog-style configuration remain future work.
 
 ```sh
 cargo test --locked -p yog-logging --features queued
 cargo test --locked -p yog-logging --features queued --release
 cargo test --locked -p yog-logging --features queued --release --test queued local_admission_cost -- --ignored --nocapture --test-threads=1
+cargo test --locked -p yog-logging --features queued --release --test queued local_disabled_filter_cost -- --ignored --nocapture --test-threads=1
 ```
 
 ## License

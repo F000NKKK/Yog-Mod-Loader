@@ -31,3 +31,12 @@ pub struct LogEvent {
     pub message: String,
     pub error: Option<String>,
 }
+
+/// Owned event-specific data captured only after filtering and admission.
+/// The category and host severity are supplied by the bound logger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogPayload {
+    pub event_id: EventId,
+    pub message: String,
+    pub error: Option<String>,
+}

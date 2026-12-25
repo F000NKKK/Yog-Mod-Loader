@@ -49,7 +49,17 @@ cargo test --locked -p yog-logging
 `flush()` 立即插入标记；`shutdown()` 关闭入口并处理已接受的事件。
 目标故障或取消会传递到等待者。不创建额外调度器。
 
-目前这是原生宿主 API，尚未实现完整的 YS System.Logging 原生降级或 NLog 式配置。
+`LoggerFilterOptions` 和 `LoggerFilterRule` 在 `options.bind(&queue, provider, alias, category)`
+绑定类别时选择规则。提供者名称和别名精确匹配；类别不区分大小写，支持前缀或单个
+`*`。优先级与 System.Logging 一致：指定提供者优先、最长模式（UTF-16），
+同长度时最后匹配的规则优先。无效模式在构建时拒绝。`with_filter` 可添加
+线程安全的谓词，在最低级别检查后调用。
+
+重复使用绑定的 `CategoryLogger`。`try_log_with(level, || LogPayload { ... })`
+对已过滤事件返回 `FilteredWrite::Filtered`，不格式化、不预留容量，也不增加
+过载丢弃计数；其余返回同一队列的 `FilteredWrite::Queue(QueueWrite)`。
+七个 `LogLevel` 阈值不改变原有 Info/Warn/Error `Level` ABI。
+尚未实现完整的 YS System.Logging 原生降级、布局或 NLog 式配置。
 
 ```sh
 cargo test --locked -p yog-logging --features queued
