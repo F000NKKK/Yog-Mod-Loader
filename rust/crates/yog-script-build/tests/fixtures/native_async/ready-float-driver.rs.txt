@@ -1,0 +1,30 @@
+fn same(actual: f32, expected: f32) {
+    assert!(actual.to_bits() == expected.to_bits() || actual.is_nan() && expected.is_nan(),
+        "{:08x} != {:08x}", actual.to_bits(), expected.to_bits());
+}
+fn main() {
+    assert_eq!(std::mem::size_of::<YogTask<f32>>(), 4);
+    assert_eq!(YsReadyFloatWork::ys_Midpoint().result().to_bits(),0x3f800001);
+    assert_eq!(YsReadyFloatWork::ys_Subnormal().result().to_bits(),1);
+    let mut random=0x9E3779B9_u32;
+    let special=[0,0x80000000,1,0x80000001,0x00800000,0x7f7fffff,0xff7fffff,0x7f800000,0xff800000,0x7fc12345,0x7f812345,0xffc54321,0x3f800000,0xbf800000];
+    let mut pairs=special.iter().flat_map(|&a|special.iter().map(move |&b|(a,b))).collect::<Vec<_>>();
+    for _ in 0..65536 {
+        let mut next=||{random^=random<<13;random^=random>>17;random^=random<<5;random};
+        pairs.push((next(),next()));
+    }
+    for (a,b) in pairs {
+        let x=f32::from_bits(a);let y=f32::from_bits(b);
+        let identity=YsReadyFloatWork::ys_Identity(x);
+        assert!(identity.is_completed_successfully());
+        assert_eq!(identity.result().to_bits(),a);
+        assert_eq!(identity.result().to_bits(),a);
+        assert_eq!(YsReadyFloatWork::new(x).ys_Read().result().to_bits(),a);
+        same(YsReadyFloatWork::ys_Negate(x).result(),-x);
+        same(YsReadyFloatWork::ys_Repeat(x,y).result(),(x+x)*y/3.0f32);
+        same(YsReadyFloatWork::ys_Divide(x,y).result(),x/y);
+        same(YsReadyFloatWork::ys_Remainder(x,y).result(),x%y);
+    }
+    let wide=YsReadyFloatWork::ys_DivideWide(1.0, -0.0).result();
+    assert_eq!(wide.to_bits(), f64::NEG_INFINITY.to_bits());
+}

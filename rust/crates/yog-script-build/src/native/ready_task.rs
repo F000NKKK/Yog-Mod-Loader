@@ -20,7 +20,7 @@ mod cancellation;
 mod channel;
 mod delay;
 
-use super::{Result, emit, numeric_type};
+use super::{Result, emit};
 
 /// Shared exactly once per output, not once per authored file. The result is
 /// borrowed so a completed task can be awaited repeatedly without reexecution.
@@ -183,7 +183,18 @@ fn result_scalar(method: &Method) -> Result<String> {
 }
 
 fn is_scalar(ty: &str) -> bool {
-    matches!(ty, "i32" | "i64" | "f64" | "bool")
+    matches!(ty, "i32" | "i64" | "f32" | "f64" | "bool")
+}
+
+/// Async values never cross the numeric provider wire ABI. Use the same
+/// checked local scalar representation, but retain the task payload subset.
+fn task_scalar(ty: &Type) -> Result<&'static str> {
+    let scalar = emit::local_scalar(ty)?;
+    if is_scalar(scalar) {
+        Ok(scalar)
+    } else {
+        Err("unsupported native task scalar type".into())
+    }
 }
 
 /// Only ordinary, owned scalar Task parameters may enter the experimental
@@ -343,7 +354,7 @@ impl ReadyBody<'_> {
                 value
             }
         };
-        if numeric_type(self.checked(value)?)? != scalar {
+        if task_scalar(self.checked(value)?)? != scalar {
             return Err("native ready task return must keep the exact checked scalar type".into());
         }
         let value = self.scalar(value)?;
@@ -416,7 +427,7 @@ impl ReadyBody<'_> {
     }
 
     fn scalar(&self, value: &Expr) -> Result<String> {
-        numeric_type(self.checked(value)?)?;
+        task_scalar(self.checked(value)?)?;
         if let Some(status) = self.materialized_status(value)? {
             return Ok(status);
         }
@@ -427,7 +438,7 @@ impl ReadyBody<'_> {
             return emit::expression(value, self.types, self.scope);
         }
         match &value.kind {
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) => {
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit { .. } => {
                 emit::expression(value, self.types, &emit::Scope::default())
             }
             ExprKind::Ident(name) if self.locals.contains(name) && self.types.is_local(value) => {
@@ -443,7 +454,7 @@ impl ReadyBody<'_> {
                 expr,
             } => match self.checked(expr)? {
                 Type::I32 | Type::I64 => Ok(format!("({}).wrapping_neg()", self.scalar(expr)?)),
-                Type::F64 => Ok(format!("(-({}))", self.scalar(expr)?)),
+                Type::F32 | Type::F64 => Ok(format!("(-({}))", self.scalar(expr)?)),
                 _ => Err("unsupported native ready task negation".into()),
             },
             ExprKind::Unary {
@@ -458,7 +469,11 @@ impl ReadyBody<'_> {
 
     fn binary(&self, op: BinOp, left: &Expr, right: &Expr) -> Result<String> {
         let ty = self.checked(left)?;
-        if self.checked(right)? != ty || matches!(op, BinOp::Div | BinOp::Rem) {
+        // IEEE floating division and remainder never fault, including zero
+        // divisors. Integral division remains outside this ready subset.
+        if self.checked(right)? != ty
+            || (matches!(op, BinOp::Div | BinOp::Rem) && !matches!(ty, Type::F32 | Type::F64))
+        {
             return Err(
                 "native ready task rejects mixed types and possibly failing division".into(),
             );
@@ -481,7 +496,7 @@ impl ReadyBody<'_> {
             && self.pending_inputs.contains(name)
             && self.types.is_local(task)
         {
-            if !matches!(self.checked(task)?, Type::Own(owner, args) if owner == TASK && args.len() == 1 && numeric_type(&args[0]).is_ok())
+            if !matches!(self.checked(task)?, Type::Own(owner, args) if owner == TASK && args.len() == 1 && task_scalar(&args[0]).is_ok())
             {
                 return Err("native pending await requires an exact checked Task<T> input".into());
             }
@@ -508,7 +523,7 @@ impl ReadyBody<'_> {
         let Type::Own(owner, args) = self.checked(value)? else {
             return Err("native materialized binding requires Task".into());
         };
-        if owner != TASK || args.len() > 1 || args.iter().any(|ty| numeric_type(ty).is_err()) {
+        if owner != TASK || args.len() > 1 || args.iter().any(|ty| task_scalar(ty).is_err()) {
             return Err("native materialized binding requires exact scalar or void Task".into());
         }
         Ok(Some((emit::ident("v", name)?, !args.is_empty())))

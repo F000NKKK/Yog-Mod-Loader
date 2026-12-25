@@ -1,0 +1,52 @@
+((java.util.function.Supplier<String>) () -> {
+    java.util.function.BiPredicate<Float,Float> same=(left,right)->Float.floatToIntBits(left)==Float.floatToIntBits(right);
+    int[] special={0,0x80000000,1,0x80000001,0x00800000,0x7f7fffff,0xff7fffff,0x7f800000,0xff800000,0x7fc12345,0x7f812345,0xffc54321};
+    int random=0x9E3779B9;
+    int[] bits=java.util.Arrays.copyOf(special,special.length+4096);
+    for(int i=special.length;i<bits.length;i++){random^=random<<13;random^=random>>>17;random^=random<<5;bits[i]=random;}
+    for(int word:bits){
+        float value=Float.intBitsToFloat(word);
+        var task=t.ChannelFloatWorkScript.ChannelFloatWork.ReadyHandles(value);
+        if(!task.IsCompletedSuccessfully()||Float.floatToRawIntBits(task.Result())!=word||Float.floatToRawIntBits(task.Result())!=word)return "eager payload";
+        if(!same.test(t.ChannelFloatWorkScript.ChannelFloatWork.Backpressure(value,-0f).Result(),value+(-0f)))return "backpressure";
+    }
+    if(!t.ChannelFloatWorkScript.ChannelFloatWork.FaultedReceive().IsFaulted())return "closed receive";
+    for(int i=0;i<256;i++){
+        var channel=dev.yog.script.threading.channels.Channel.<Float>CreateUnbounded();
+        var task=t.ChannelFloatWorkScript.ChannelFloatWork.Receive(channel.Reader());
+        if(task.IsCompleted())return "early read";
+        int word=bits[i];channel.Writer().TryWrite(Float.intBitsToFloat(word));
+        if(Float.floatToRawIntBits(task.Result())!=word || Float.floatToRawIntBits(task.Result())!=word)return "repeated read";
+    }
+    var readiness=dev.yog.script.threading.channels.Channel.<Float>CreateUnbounded();
+    var direct=t.ChannelFloatWorkScript.ChannelFloatWork.DirectReady(readiness.Reader());
+    var materialized=t.ChannelFloatWorkScript.ChannelFloatWork.WaitReady(readiness.Reader());
+    if(direct.IsCompleted()||materialized.IsCompleted())return "early readiness";
+    readiness.Writer().TryWrite(Float.intBitsToFloat(0x7f812345));
+    if(!direct.Result()||!materialized.Result()||Float.floatToRawIntBits(readiness.Reader().TryRead())!=0x7f812345)return "readiness consumed payload";
+    readiness.Writer().Complete();
+    if(t.ChannelFloatWorkScript.ChannelFloatWork.DirectReady(readiness.Reader()).Result()||t.ChannelFloatWorkScript.ChannelFloatWork.WaitReady(readiness.Reader()).Result())return "closed readiness";
+    var source=dev.yog.script.threading.channels.Channel.<Float>CreateUnbounded();
+    var destination=dev.yog.script.threading.channels.Channel.<Float>CreateBounded(1);
+    destination.Writer().TryWrite(1f);
+    var pending=t.ChannelFloatWorkScript.ChannelFloatWork.Transfer(source.Reader(),destination.Writer());
+    source.Writer().TryWrite(-0f);
+    if(pending.IsCompleted()||destination.Reader().TryRead()!=1f)return "backpressure early";
+    if(Float.floatToRawIntBits(pending.Result())!=0x80000000 || Float.floatToRawIntBits(destination.Reader().TryRead())!=0x80000000)return "transfer bits";
+    var channel=dev.yog.script.threading.channels.Channel.<Float>CreateUnbounded();
+    var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Float>();
+    var gated=t.ChannelFloatWorkScript.ChannelFloatWork.AwaitAfterGate(channel.Reader(),gate.Task());
+    channel.Writer().TryWrite(0.25f);
+    if(channel.Reader().Count()!=0||gated.IsCompleted())return "eager operation";
+    gate.SetResult(0.75f);if(gated.Result()!=1.25f)return "gated float";
+    var divisor=new dev.yog.script.threading.tasks.TaskCompletionSource1<Float>();
+    var divide=t.ChannelFloatWorkScript.ChannelFloatWork.Divide(divisor.Task(),-0f);
+    divisor.SetResult(1f);if(divide.Result()!=Float.NEGATIVE_INFINITY)return "division";
+    var cancelled=new dev.yog.script.threading.tasks.TaskCompletionSource1<Float>();
+    var cancelledTask=t.ChannelFloatWorkScript.ChannelFloatWork.Divide(cancelled.Task(),1f);
+    cancelled.SetCanceled();try{cancelledTask.Result();return "cancel lost";}catch(RuntimeException expected){if(!cancelledTask.IsCanceled())return "cancel status";}
+    var fault=new dev.yog.script.threading.tasks.TaskCompletionSource1<Float>();
+    var faultTask=t.ChannelFloatWorkScript.ChannelFloatWork.Divide(fault.Task(),1f);
+    fault.SetException(new dev.yog.script.Error("upstream"));try{faultTask.Result();return "fault lost";}catch(RuntimeException expected){if(!faultTask.IsFaulted())return "fault status";}
+    return "PASS";
+}).get()

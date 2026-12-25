@@ -1,0 +1,41 @@
+// Append to actual standalone ReadyFloatWork generation; compare the eager
+// task with the same checked arithmetic, not a previous async backend.
+use std::{alloc::{GlobalAlloc, Layout, System},hint::black_box,sync::atomic::{AtomicUsize,Ordering},time::Instant};
+struct AllocationCounter;
+static ALLOCATIONS:AtomicUsize=AtomicUsize::new(0);
+// SAFETY: every operation forwards the original pointer and layout unchanged
+// to System. The atomic count does not allocate or unwind.
+unsafe impl GlobalAlloc for AllocationCounter {
+    unsafe fn alloc(&self,layout:Layout)->*mut u8{
+        ALLOCATIONS.fetch_add(1,Ordering::Relaxed);
+        unsafe{System.alloc(layout)}
+    }
+    unsafe fn dealloc(&self,ptr:*mut u8,layout:Layout){unsafe{System.dealloc(ptr,layout)}}
+    unsafe fn realloc(&self,ptr:*mut u8,layout:Layout,size:usize)->*mut u8{
+        ALLOCATIONS.fetch_add(1,Ordering::Relaxed);
+        unsafe{System.realloc(ptr,layout,size)}
+    }
+}
+#[global_allocator]
+static COUNTER:AllocationCounter=AllocationCounter;
+#[inline(never)]
+fn direct(x:f32,y:f32)->f32{(x+x)*y/3.0f32}
+#[inline(never)]
+fn generated(x:f32,y:f32)->f32{YsReadyFloatWork::ys_Repeat(x,y).result()}
+fn main(){
+    let mut random=0x9E3779B9u32;
+    let values=(0..65536).map(|_|{random^=random<<13;random^=random>>17;random^=random<<5;((random as i32%32767)as f32/17.0,((random>>16)as i16)as f32/31.0)}).collect::<Vec<_>>();
+    for &(x,y) in &values{assert_eq!(direct(x,y).to_bits(),generated(x,y).to_bits());}
+    let mut samples=[[0.0;9];2];
+    for i in 0..9{
+        for path in [i%2,(i+1)%2]{
+            let before=ALLOCATIONS.load(Ordering::Relaxed);let start=Instant::now();
+            for _ in 0..16{for &(x,y) in black_box(&values){black_box(if path==0{direct(x,y)}else{generated(x,y)});}}
+            let time=start.elapsed().as_nanos() as f64/(16*values.len())as f64;
+            assert_eq!(ALLOCATIONS.load(Ordering::Relaxed)-before,0);
+            samples[path][i]=time;
+        }
+    }
+    for sample in &mut samples{sample.sort_by(f64::total_cmp);}
+    println!("direct {:.3}, generated {:.3} ns/operation; 0 allocated/reallocated",samples[0][4],samples[1][4]);
+}

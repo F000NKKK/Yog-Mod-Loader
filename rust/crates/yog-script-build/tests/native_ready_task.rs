@@ -144,3 +144,73 @@ fn ready_only_lowering_refuses_pending_and_faulting_work() {
         .is_err()
     );
 }
+
+const FLOAT: &str = include_str!("fixtures/native_async/ReadyFloatWork.ys");
+
+#[test]
+fn ready_binary32_tasks_keep_payload_and_arithmetic_without_runtime() {
+    let code = lower("ReadyFloatWork.ys", FLOAT)
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(code.contains("YogTask<f32>"));
+    assert!(!code.contains("yog_script_runtime"));
+    let directory = std::env::temp_dir().join(format!("yog-ready-float-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let source = directory.join("main.rs");
+    std::fs::write(
+        &source,
+        format!(
+            "{code}\n{}",
+            include_str!("fixtures/native_async/ready-float-driver.rs.txt")
+        ),
+    )
+    .unwrap();
+    let binary = directory.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for flags in [&[][..], &["-O"][..]] {
+        let output = Command::new(&rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&source)
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(Command::new(&binary).status().unwrap().success());
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn ready_binary32_tasks_match_jvm_ieee_semantics() {
+    let Some(result) = support::run(
+        &[("ReadyFloatWork.ys", FLOAT)],
+        include_str!("fixtures/native_async/ready-float-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn async_payload_subset_does_not_inherit_other_local_or_provider_types() {
+    let byte = "using System.Threading.Tasks; public sealed class Work { public static async Task<u8> Run(u8 value) => await Task.FromResult(value); }";
+    assert!(lower("Work.ys", byte).is_err());
+    let channel = "using System.Threading.Tasks; using System.Threading.Channels; public sealed class Work { public static async Task<u8> Run(ChannelReader<u8> reader) => await reader.ReadAsync(); }";
+    assert!(
+        yog_script_build::native::lower_project_with_runtime(&[NativeSource {
+            name: "Work.ys",
+            text: channel
+        }])
+        .is_err()
+    );
+    let provider = "mod Work { [Provide(\"test:f32\")] static f32 Run(f32 value) => value; }";
+    assert!(lower("Work.ys", provider).is_err());
+    let division = "using System.Threading.Tasks; public sealed class Work { public static async Task<i32> Run(i32 value, i32 divisor) => await Task.FromResult(value / divisor); }";
+    assert!(lower("Work.ys", division).is_err());
+}

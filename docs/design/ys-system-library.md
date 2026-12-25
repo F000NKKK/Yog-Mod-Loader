@@ -318,8 +318,8 @@ runs on a real JVM and native Rust in debug and release, including a decimal
 midpoint and the least subnormal, NaNs/infinities, signed zeros, conversions,
 edge arithmetic and in-place depth writes. NaN payload bits are not an
 arithmetic portability contract. This change is local native lowering:
-provider wire types, native async task payloads and unsupported math
-functions remain separate. The supported generic collection subset now
+provider wire types and unsupported math functions remain separate;
+async binary32 payloads are described below. The supported generic collection subset now
 includes binary32 as described above.
 Mixed-width implicit coercion and checked conversion contexts remain refused.
 On an AMD EPYC 9V45, actual generator output compiled with Rust 1.100
@@ -450,7 +450,7 @@ storage. The JVM retains its general insertion-ordered implementation.
 ### Native ready tasks
 
 A checked static or readonly instance `async Task<T>` method with primitive input and result types
-(`i32`, `i64`, `f64`, `bool`) can use the native backend when its body is
+(`i32`, `i64`, `f32`, `f64`, `bool`) can use the native backend when its body is
 provably non-throwing and every awaited value comes from the bundled
 `Task.FromResult` contract. Readonly instance methods can read scalar fields without borrowing them beyond the call. Immutable inferred locals may retain the same
 completed task for repeated awaits. Its result is evaluated eagerly and
@@ -464,6 +464,34 @@ identity, faulting arithmetic and callbacks are explicitly rejected by
 this pass. The JVM retains its general async state machine and scheduler.
 The same ready-task fixture is run on a real JVM and on native Rust to
 check completion, repeated reads and integer overflow semantics.
+
+Native async binary32 shares the checked ordinary local scalar lowering:
+`Task<f32>` and `Channel<f32>` retain binary32 payloads through ready
+construction, owned pending input, eager channel read/write task handles,
+fused awaits, readiness and channel completion. Floating division and
+remainder (both f32 and f64) are non-faulting IEEE operations, including
+zero divisors, infinities and NaNs; integer division and checked arithmetic
+remain outside the ready subset. No new provider wire type, JNI crossing,
+nullable payload or arbitrary generic lowering is implied.
+
+The actual `ReadyFloatWork.ys` and `ChannelFloatWork.ys` fixtures run on
+Rust in debug/release and real JDK 21. Ready identity and channel transport
+retain even raw NaN payload encodings and signed zeros; arithmetic compares
+IEEE values (NaN classification, not a particular propagated NaN encoding).
+65,732 arithmetic pairs, decimal midpoint and least-subnormal literal
+rounding, 4,108 raw payloads, and 256 suspended frames on
+native two-worker execution exercise repeated awaits, bounded backpressure,
+non-consuming readiness, cancellation and fault. The ready `YogTask<f32>`
+is exactly four bytes. A local benchmark of the actual generated eager
+`Repeat` method vs direct binary32 arithmetic (AMD EPYC 9V45/Rust 1.100,
+CPUs 3/4, 65,536 values repeated 16 times, median nine) yields
+0.908–1.056 vs 0.902–0.985 ns/operation, zero allocation/reallocation for
+both paths. The optimized native binary merges the two benchmark wrappers
+into one body containing `vaddss`, `vmulss`, `vdivss`; no binary64
+widening or task scheduling overhead remains in this ready case. This is
+parity for eager arithmetic, not a claim about pending throughput or JVM
+boxing. Benchmark driver `ready-float-bench.rs.txt` is next to the fixture.
+
 
 ### Task cancellation and cancellable delays
 
@@ -602,7 +630,7 @@ host measurements, not comparisons with the JVM or a full-game benchmark.
 
 Runtime-linked native generation now also accepts ordinary owned bundled
 `ChannelReader<T>` and `ChannelWriter<T>` parameters for the existing scalar
-async subset (`i32`, `i64`, `f64`, `bool`). An immediate
+async subset (`i32`, `i64`, `f32`, `f64`, `bool`). An immediate
 `await reader.ReadAsync()`, `await reader.WaitToReadAsync()` or
 `await writer.WriteAsync(value)` lowers to the shared runtime's read,
 readiness or send future in the enclosing frame. This preserves backpressure,

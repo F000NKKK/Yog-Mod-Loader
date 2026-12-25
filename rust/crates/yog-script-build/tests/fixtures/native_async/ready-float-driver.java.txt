@@ -1,0 +1,21 @@
+((java.util.function.Supplier<String>) () -> {
+    if(Float.floatToRawIntBits(t.ReadyFloatWorkScript.ReadyFloatWork.Midpoint().Result())!=0x3f800001 || Float.floatToRawIntBits(t.ReadyFloatWorkScript.ReadyFloatWork.Subnormal().Result())!=1)return "literal rounding";
+    int[] special={0,0x80000000,1,0x80000001,0x00800000,0x7f7fffff,0xff7fffff,0x7f800000,0xff800000,0x7fc12345,0x7f812345,0xffc54321,0x3f800000,0xbf800000};
+    java.util.function.BiPredicate<Float,Float> same=(left,right)->Float.floatToIntBits(left)==Float.floatToIntBits(right);
+    int random=0x9E3779B9;
+    for(int i=0;i<special.length*special.length+65536;i++) {
+        int wordX,wordY;
+        if(i<special.length*special.length){wordX=special[i/special.length];wordY=special[i%special.length];}
+        else{
+            random^=random<<13;random^=random>>>17;random^=random<<5;wordX=random;
+            random^=random<<13;random^=random>>>17;random^=random<<5;wordY=random;
+        }
+        float x=Float.intBitsToFloat(wordX),y=Float.intBitsToFloat(wordY);
+        var identity=t.ReadyFloatWorkScript.ReadyFloatWork.Identity(x);
+        if(!identity.IsCompletedSuccessfully() || Float.floatToRawIntBits(identity.Result())!=wordX || Float.floatToRawIntBits(identity.Result())!=wordX)return "ready identity";
+        if(Float.floatToRawIntBits(new t.ReadyFloatWorkScript.ReadyFloatWork(x).Read().Result())!=wordX)return "readonly";
+        if(!same.test(t.ReadyFloatWorkScript.ReadyFloatWork.Negate(x).Result(),-x) || !same.test(t.ReadyFloatWorkScript.ReadyFloatWork.Repeat(x,y).Result(),(x+x)*y/3f) || !same.test(t.ReadyFloatWorkScript.ReadyFloatWork.Divide(x,y).Result(),x/y) || !same.test(t.ReadyFloatWorkScript.ReadyFloatWork.Remainder(x,y).Result(),x%y))return "arithmetic";
+    }
+    if(t.ReadyFloatWorkScript.ReadyFloatWork.DivideWide(1.0,-0.0).Result()!=Double.NEGATIVE_INFINITY)return "f64 zero";
+    return "PASS";
+}).get()

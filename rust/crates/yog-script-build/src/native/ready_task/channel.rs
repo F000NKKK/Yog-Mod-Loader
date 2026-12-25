@@ -10,7 +10,7 @@ use yog_script_analyze::{
 };
 use yog_script_ids::system::{CHANNEL, CHANNEL_READER, CHANNEL_WRITER, TASK};
 
-use super::{ReadyBody, Result, emit, is_scalar, numeric_type};
+use super::{ReadyBody, Result, emit, is_scalar, task_scalar};
 
 #[derive(Clone)]
 pub(super) struct Binding {
@@ -51,7 +51,7 @@ impl Binding {
         };
         Ok(Some(Self {
             owner,
-            scalar: numeric_type(item)?.into(),
+            scalar: task_scalar(item)?.into(),
         }))
     }
 
@@ -69,7 +69,7 @@ impl Binding {
 
     fn matches(&self, checked: &Type) -> bool {
         matches!(checked, Type::Own(owner, items) if owner == self.owner
-            && matches!(items.as_slice(), [item] if numeric_type(item).ok() == Some(self.scalar.as_str())))
+            && matches!(items.as_slice(), [item] if task_scalar(item).ok() == Some(self.scalar.as_str())))
     }
 }
 

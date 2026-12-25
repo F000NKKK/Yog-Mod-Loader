@@ -24,7 +24,11 @@ forcibly interrupted. The host owns the scheduler and may explicitly shut it dow
 with a timeout at the synchronous application boundary.
 
 The experimental `yog-script-generator script --runtime File.ys` path
-links this source-built crate for static scalar Task-input continuations.
+links this source-built crate for static scalar Task-input continuations
+(`i32`, `i64`, `f32`, `f64`, `bool`). Binary32 tasks and channel payloads
+keep their original width and raw transport bits; the ready-only generated
+`YogTask<f32>` is four bytes without a runtime allocation. IEEE floating
+division/remainder are non-faulting, including zero divisors.
 `Task::start` eagerly polls the compiled frame, then schedules the same
 pinned future on an entered multi-threaded runtime if it is pending.
 The host enters it through `Scheduler::with_context` at synchronous task

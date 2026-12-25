@@ -1,0 +1,52 @@
+using System.Threading.Channels;
+using System.Threading.Tasks;
+
+public sealed class ChannelFloatWork {
+    public static async Task<f32> Receive(ChannelReader<f32> reader) => await reader.ReadAsync();
+    public static async Task<bool> DirectReady(ChannelReader<f32> reader) => await reader.WaitToReadAsync();
+    public static async Task<bool> WaitReady(ChannelReader<f32> reader) {
+        let pending = reader.WaitToReadAsync();
+        let first = await pending;
+        let second = await pending;
+        return first && second;
+    }
+    public static async Task<f32> Transfer(ChannelReader<f32> reader, ChannelWriter<f32> writer) {
+        let value = await reader.ReadAsync();
+        await writer.WriteAsync(value);
+        return value;
+    }
+    public static async Task<f32> ReadyHandles(f32 value) {
+        let channel = Channel.CreateBounded<f32>(1);
+        let pending = channel.Reader.ReadAsync();
+        let written = channel.Writer.WriteAsync(value);
+        await written;
+        channel.Writer.Complete();
+        let result = await pending;
+        await channel.Reader.Completion;
+        return result;
+    }
+    public static async Task<f32> Backpressure(f32 first, f32 second) {
+        let channel = Channel.CreateBounded<f32>(1);
+        channel.Writer.TryWrite(first);
+        let pending = channel.Writer.WriteAsync(second);
+        let consumed = await channel.Reader.ReadAsync();
+        await pending;
+        channel.Writer.Complete();
+        let received = await channel.Reader.ReadAsync();
+        return consumed + received;
+    }
+    public static async Task<f32> AwaitAfterGate(ChannelReader<f32> reader, Task<f32> gate) {
+        let pending = reader.ReadAsync();
+        let delta = await gate;
+        let first = await pending;
+        let second = await pending;
+        return first + second + delta;
+    }
+    public static async Task<f32> Divide(Task<f32> input, f32 divisor) => (await input) / divisor;
+    public static async Task<f32> FaultedReceive() {
+        let channel = Channel.CreateUnbounded<f32>();
+        channel.Writer.Complete();
+        let pending = channel.Reader.ReadAsync();
+        return await pending;
+    }
+}

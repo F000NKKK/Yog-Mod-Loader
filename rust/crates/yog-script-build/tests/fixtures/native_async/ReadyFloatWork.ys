@@ -1,0 +1,21 @@
+using System.Threading.Tasks;
+
+public sealed class ReadyFloatWork {
+    private readonly f32 _value;
+    public ReadyFloatWork(f32 value) { _value = value; }
+
+    public readonly async Task<f32> Read() => await Task.FromResult(_value);
+    public static async Task<f32> Identity(f32 value) => await Task.FromResult(value);
+    public static async Task<f32> Midpoint() => await Task.FromResult(1.0000000596046448f32);
+    public static async Task<f32> Subnormal() => await Task.FromResult(1.401298464324817e-45f32);
+    public static async Task<f32> Negate(f32 value) => -(await Task.FromResult(value));
+    public static async Task<f32> Repeat(f32 value, f32 multiplier) {
+        let task = Task.FromResult(value);
+        let first = await task;
+        let second = await task;
+        return (first + second) * multiplier / 3.0f32;
+    }
+    public static async Task<f32> Divide(f32 value, f32 divisor) => await Task.FromResult(value / divisor);
+    public static async Task<f32> Remainder(f32 value, f32 divisor) => await Task.FromResult(value % divisor);
+    public static async Task<f64> DivideWide(f64 value, f64 divisor) => await Task.FromResult(value / divisor);
+}

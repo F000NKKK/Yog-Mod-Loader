@@ -492,3 +492,38 @@ fn materialized_channel_operations_match_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const FLOAT_CHANNEL: &str = include_str!("fixtures/native_async/ChannelFloatWork.ys");
+
+#[test]
+fn native_binary32_tasks_and_channel_frames_preserve_bits_and_outcomes() {
+    let source = NativeSource {
+        name: "ChannelFloatWork.ys",
+        text: FLOAT_CHANNEL,
+    };
+    assert!(lower_project(&[source]).is_err());
+    let code = lower_project_with_runtime(&[source])
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(code.contains("ChannelReader<f32>"));
+    assert!(code.contains("Channel::<f32>::create_bounded("));
+    assert!(code.contains("Task<f32>"));
+    assert!(code.contains("DriverPlan::Compute"));
+    assert!(!code.contains("as f64"));
+    run_native(
+        "ChannelFloatWork.ys",
+        FLOAT_CHANNEL,
+        include_str!("fixtures/native_async/channel-float-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn binary32_tasks_and_channel_frames_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("ChannelFloatWork.ys", FLOAT_CHANNEL)],
+        include_str!("fixtures/native_async/channel-float-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
