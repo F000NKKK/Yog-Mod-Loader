@@ -4,6 +4,7 @@ mod collection_scalar;
 mod collections;
 pub(super) mod dictionary;
 mod linq;
+mod nullable;
 mod owned;
 pub(super) use binary_plan::checked_binary;
 pub(super) use body::Body;
@@ -85,6 +86,7 @@ pub(super) struct Scope<'a> {
     pub host_di_owned_parameters: BTreeSet<&'a str>,
     pub host_di_owned_locals: BTreeSet<&'a str>,
     pub host_di_optional_locals: BTreeSet<String>,
+    pub(super) nullable_scalars: BTreeMap<String, Type>,
     pub constants: BTreeSet<&'a str>,
     pub fields: BTreeSet<&'a str>,
     pub readonly_fields: BTreeSet<&'a str>,
@@ -290,6 +292,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         return Err(
             "overloaded operators and conversions are not supported in native lowering".into(),
         );
+    }
+    if let Some(code) = nullable::read(e, types, scope) {
+        return code;
     }
     if let Some(code) = super::di::expression(e, types, scope) {
         return code;
@@ -610,7 +615,7 @@ fn nullable_binary(
             if item.as_ref() != b || collection_scalar::scalar(item).is_err() {
                 return Err("native coalescing requires an exact scalar fallback".into());
             }
-            let lookup = nullable_scalar_lookup(left, types, scope)?;
+            let lookup = nullable::lookup(left, types, scope)?;
             let fallback = expression(right, types, scope)?;
             Ok(format!(
                 "(match {lookup} {{ Some(value) => value, None => {fallback} }})"
@@ -629,29 +634,10 @@ fn nullable_binary(
             "is_some"
         };
         return Some(
-            nullable_scalar_lookup(nullable, types, scope)
-                .map(|lookup| format!("({lookup}).{test}()")),
+            nullable::lookup(nullable, types, scope).map(|lookup| format!("({lookup}).{test}()")),
         );
     }
     None
-}
-
-/// Native nullable scalar results remain local to the null test/coalesce.
-/// Do not silently extend the provider ABI or accept arbitrary nullable
-/// callbacks; the checked LINQ plan proves storage and effect semantics.
-fn nullable_scalar_lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
-    if let Some(plan) = types.primitive_pipeline(value)
-        && matches!(
-            plan.terminal,
-            yog_script_analyze::PipelineTerminal::ElementAtOrDefault(_)
-                | yog_script_analyze::PipelineTerminal::FirstOrDefault
-                | yog_script_analyze::PipelineTerminal::LastOrDefault
-                | yog_script_analyze::PipelineTerminal::SingleOrDefault
-        )
-    {
-        return linq::emit_pipeline(plan, types, scope);
-    }
-    dictionary::nullable_lookup(value, types, scope)
 }
 
 /// A ref argument is a unique array place. Do not retain, copy or rebind the

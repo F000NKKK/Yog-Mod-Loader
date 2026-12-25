@@ -1,0 +1,95 @@
+using System.Linq;
+
+public sealed class NullableLocals {
+    private Dictionary<i32, i64> _values = new Dictionary<i32, i64>();
+    private i32 _reads = 0;
+    private i32 _defaults = 0;
+
+    public void Put(i32 key, i64 value) { _values[key] = value; }
+    public readonly i32 Reads => _reads;
+    public readonly i32 Defaults => _defaults;
+    private i32 Read(i32 key) { _reads += 1; return key; }
+    private i64 Fallback() { _defaults += 1; return 90i64; }
+
+    public i64 Remember(i32 key) {
+        let value: i64? = _values.TryGetValue(Read(key));
+        let alias = value;
+        _values[key] = 99i64;
+        if (value == null) { return alias ?? Fallback(); }
+        return value + (alias ?? 0i64);
+    }
+
+    public readonly i32 Scoped(in i32[] values) {
+        let first = values.Where(x => x > 0).FirstOrDefault();
+        let mut sum = first ?? 0;
+        if (first != null) {
+            sum += values.Where(item => item > 0).Count();
+            let actual = first;
+            sum += values.Count(x => x == actual);
+        }
+        {
+            let blockValue = 5;
+            sum += blockValue;
+        }
+        foreach (let item in values) {
+            if (item == 2) { sum += item; }
+        }
+        for (let mut i = 0; i < 2; i += 1) {
+            sum += i;
+        }
+        return sum + (first ?? 0);
+    }
+
+    public readonly i32 Reuse(in i32[] values, i32 index, i32 divisor) {
+        let value = values.ElementAtOrDefault(index);
+        if (null != value) {
+            return value + value;
+        }
+        return value ?? (10 / divisor);
+    }
+
+    public readonly i32 Single(in i32[] values, i32 divisor) {
+        let value = values.SingleOrDefault();
+        return value ?? (10 / divisor);
+    }
+
+    public readonly i32 Saved(in i32[] values) {
+        let selected = values.Where(x => x > 0).FirstOrDefault();
+        return (selected ?? 0) + (selected ?? 0);
+    }
+
+    public readonly i32 Repeated(in i32[] values) {
+        return (values.Where(x => x > 0).FirstOrDefault() ?? 0)
+            + (values.Where(x => x > 0).FirstOrDefault() ?? 0);
+    }
+
+    public readonly i32 ListSnapshot(in i32[] values) {
+        let mut list = new List<i32>(in values);
+        let selected = list.LastOrDefault();
+        list.Add(99);
+        return selected ?? -1;
+    }
+
+    public readonly i32 View(in IReadOnlyList<i32> values) {
+        let selected = values.FirstOrDefault(x => x > 0);
+        if (selected == null) { return -1; }
+        return selected + selected;
+    }
+
+    public readonly bool Flag(in bool[] values) {
+        let flag = values.LastOrDefault();
+        return flag ?? true;
+    }
+
+    public readonly f32 FloatValue(in f32[] values) {
+        let value = values.FirstOrDefault();
+        if (value != null) { return value; }
+        return 99.0f32;
+    }
+
+    public readonly f64 DoubleValue(in f64[] values) {
+        let value = values.LastOrDefault();
+        if (null == value) { return 99.0; }
+        return value;
+    }
+}

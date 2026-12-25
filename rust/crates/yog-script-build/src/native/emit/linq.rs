@@ -299,13 +299,30 @@ fn iterator_chain(
         };
         let parameter = ident("v", callback.parameter)?;
         let input = collection_scalar::scalar(&callback.input)?;
-        let body = expression(callback.body, types, scope)?;
+        let body = callback_expression(callback.parameter, callback.body, types, scope)?;
         let borrow = if borrowed { "&" } else { "" };
         code.push_str(&format!(
             ".{method}(|{borrow}{parameter}: {borrow}{input}| {{ let _ = {parameter}; {body} }})"
         ));
     }
     Ok(code)
+}
+
+/// A lambda's own parameter shadows an outer nullable binding. Other
+/// proven scalar captures keep the enclosing Option and narrowing.
+fn callback_expression(
+    parameter: &str,
+    body: &Expr,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    if scope.nullable_scalars.contains_key(parameter) {
+        let mut inner = scope.clone();
+        inner.nullable_scalars.remove(parameter);
+        expression(body, types, &inner)
+    } else {
+        expression(body, types, scope)
+    }
 }
 
 fn emit_terminal(
@@ -341,7 +358,7 @@ fn emit_terminal(
         PipelineTerminal::All(callback) => {
             let parameter = ident("v", callback.parameter)?;
             let input = collection_scalar::scalar(&callback.input)?;
-            let body = expression(callback.body, types, scope)?;
+            let body = callback_expression(callback.parameter, callback.body, types, scope)?;
             format!("{code}.all(|{parameter}: {input}| {{ let _ = {parameter}; {body} }})")
         }
         PipelineTerminal::Contains { value, element } => {
@@ -491,7 +508,7 @@ fn emit_sum(
         };
         let parameter = ident("v", callback.parameter)?;
         let input = collection_scalar::scalar(&callback.input)?;
-        let body = expression(callback.body, types, scope)?;
+        let body = callback_expression(callback.parameter, callback.body, types, scope)?;
         let evaluated =
             format!("{{ let {parameter}: {input} = ys_item; let _ = {parameter}; {body} }}");
         if filter {

@@ -1,5 +1,7 @@
 //! Lower checked statements while preserving owned array moves and borrowed places.
-use super::{Result, Scope, binary, collection_scalar, expression, ident, local_scalar, ty};
+use super::{
+    Result, Scope, binary, collection_scalar, expression, ident, local_scalar, nullable, ty,
+};
 use yog_script_analyze::{
     Type, Types,
     ast::{Binding, Block, Expr, ExprKind, Stmt},
@@ -7,17 +9,17 @@ use yog_script_analyze::{
 
 pub(in crate::native) struct Body<'a> {
     types: &'a Types,
-    scope: &'a Scope<'a>,
+    scope: Scope<'a>,
     result: &'a str,
     pub code: String,
     loops: Vec<bool>,
 }
 
 impl<'a> Body<'a> {
-    pub fn new(types: &'a Types, scope: &'a Scope<'a>, result: &'a str) -> Self {
+    pub fn new(types: &'a Types, scope: &Scope<'a>, result: &'a str) -> Self {
         Self {
             types,
-            scope,
+            scope: scope.clone(),
             result,
             code: String::new(),
             loops: Vec::new(),
@@ -25,7 +27,7 @@ impl<'a> Body<'a> {
     }
 
     fn emit(&self, e: &Expr) -> Result<String> {
-        expression(e, self.types, self.scope)
+        expression(e, self.types, &self.scope)
     }
 
     pub fn return_expr(&mut self, e: &Expr) -> Result<()> {
@@ -41,7 +43,7 @@ impl<'a> Body<'a> {
                     && self.types.is_local(e)
                     && !self.scope.borrowed_parameter(e, self.types)
                 || self.scope.detached_array_call(e, self.types)
-                || super::collections::detached_array(e, self.types, self.scope)
+                || super::collections::detached_array(e, self.types, &self.scope)
                 || super::linq::detached_array(e, self.types))
         {
             return Err("native owned array result must be a fresh array, owned local or detached owned method result".into());
@@ -54,10 +56,13 @@ impl<'a> Body<'a> {
     }
 
     pub fn block(&mut self, block: &Block) -> Result<()> {
-        for statement in &block.stmts {
-            self.statement(statement)?;
-        }
-        Ok(())
+        let bindings = self.scope.nullable_scalars.clone();
+        let result = block
+            .stmts
+            .iter()
+            .try_for_each(|statement| self.statement(statement));
+        self.scope.nullable_scalars = bindings;
+        result
     }
 
     fn enclosed(&mut self, statement: &Stmt) -> Result<()> {
@@ -65,7 +70,10 @@ impl<'a> Body<'a> {
         if let Stmt::Block(block) = statement {
             self.block(block)?;
         } else {
-            self.statement(statement)?;
+            let bindings = self.scope.nullable_scalars.clone();
+            let result = self.statement(statement);
+            self.scope.nullable_scalars = bindings;
+            result?;
         }
         self.code.push_str("}\n");
         Ok(())
@@ -119,9 +127,14 @@ impl<'a> Body<'a> {
             self.emit(iter)?
         ));
         self.loops.push(false);
-        self.enclosed(body)?;
+        // The loop item may shadow an outer nullable scalar, but the
+        // iterator expression above still sees the outer binding.
+        let bindings = self.scope.nullable_scalars.clone();
+        self.scope.nullable_scalars.remove(&name.text);
+        let result = self.enclosed(body);
+        self.scope.nullable_scalars = bindings;
         self.loops.pop();
-        Ok(())
+        result
     }
 
     /// A local owned or borrowed receiver cannot be rebound during the RHS.
@@ -184,14 +197,23 @@ impl<'a> Body<'a> {
                 value: Some(value),
                 mutable,
             } => {
-                if let Some(code) = crate::native::di::local(statement, self.types, self.scope)? {
+                if let Some(code) = crate::native::di::local(statement, self.types, &self.scope)? {
                     self.code.push_str(&code);
+                    self.scope.nullable_scalars.remove(&name.text);
+                    return Ok(());
+                }
+                if let Some((item, code)) =
+                    nullable::local(declared.as_ref(), value, *mutable, self.types, &self.scope)?
+                {
+                    self.code
+                        .push_str(&format!("let {} = {code};\n", ident("v", &name.text)?));
+                    self.scope.nullable_scalars.insert(name.text.clone(), item);
                     return Ok(());
                 }
                 let t = ty(self.types, value)?;
                 if matches!(t, Type::Array(_, 1))
                     && !matches!(value.kind, ExprKind::NewArray { .. })
-                    && !super::collections::detached_array(value, self.types, self.scope)
+                    && !super::collections::detached_array(value, self.types, &self.scope)
                     && !super::linq::detached_array(value, self.types)
                 {
                     return Err("aliased local arrays are not supported by native lowering".into());
@@ -206,9 +228,10 @@ impl<'a> Body<'a> {
                         declared.as_ref(),
                         value,
                         self.types,
-                        self.scope,
+                        &self.scope,
                     )?;
                     self.code.push_str(&code);
+                    self.scope.nullable_scalars.remove(&name.text);
                     return Ok(());
                 }
                 let collection = self.scope.collections.checked(t);
@@ -245,13 +268,17 @@ impl<'a> Body<'a> {
                     ident("v", &name.text)?,
                     self.emit(value)?
                 ));
+                self.scope.nullable_scalars.remove(&name.text);
             }
             Stmt::Assign { place, op, value } => {
-                if crate::native::di::shared_place(place, self.types, self.scope) {
+                if nullable::binding(place, self.types, &self.scope).is_some() {
+                    return Err("native nullable scalar locals are immutable".into());
+                }
+                if crate::native::di::shared_place(place, self.types, &self.scope) {
                     return Err("native Shared service is readonly".into());
                 }
                 if let Some(result) =
-                    super::dictionary::assign(place, op.as_ref(), value, self.types, self.scope)
+                    super::dictionary::assign(place, op.as_ref(), value, self.types, &self.scope)
                 {
                     self.code.push_str(&result?);
                     return Ok(());
@@ -271,7 +298,7 @@ impl<'a> Body<'a> {
                         self.scope.collections.checked(ty(self.types, expr)?),
                         Some((yog_script_analyze::CollectionKind::List, _))
                     )
-                    && !super::collections::mutable_list_place(expr, self.types, self.scope)
+                    && !super::collections::mutable_list_place(expr, self.types, &self.scope)
                 {
                     return Err("native list index mutation requires an owned mutable place".into());
                 }
@@ -391,6 +418,7 @@ impl<'a> Body<'a> {
                 body,
             } => {
                 self.code.push_str("{\n");
+                let bindings = self.scope.nullable_scalars.clone();
                 self.statement(init)?;
                 let depth = self.loops.len();
                 crate::native::source_map::mark(&mut self.code, cond.span);
@@ -405,6 +433,7 @@ impl<'a> Body<'a> {
                 self.enclosed(body)?;
                 self.loops.pop();
                 self.statement(step)?;
+                self.scope.nullable_scalars = bindings;
                 self.code.push_str("}\n}\n");
             }
             Stmt::Break(_) | Stmt::Continue(_) => {
@@ -428,14 +457,14 @@ impl<'a> Body<'a> {
             }
             Stmt::Return(Some(e), _) => self.return_value(e)?,
             Stmt::Return(None, _) if self.result == "()" => self.code.push_str("return;\n"),
-            Stmt::Expr(e) if super::dictionary::is_call(e, self.types, self.scope) => {
+            Stmt::Expr(e) if super::dictionary::is_call(e, self.types, &self.scope) => {
                 self.code.push_str(&format!("{};\n", self.emit(e)?));
             }
             // A checked native instance call may execute as a void statement.
             Stmt::Expr(e)
                 if (self.scope.instance_receiver
-                    || super::collections::is_list_call(e, self.types, self.scope)
-                    || super::owned::is_owned_class_call(e, self.types, self.scope))
+                    || super::collections::is_list_call(e, self.types, &self.scope)
+                    || super::owned::is_owned_class_call(e, self.types, &self.scope))
                     && matches!(e.kind, ExprKind::Call { .. })
                     && self
                         .types

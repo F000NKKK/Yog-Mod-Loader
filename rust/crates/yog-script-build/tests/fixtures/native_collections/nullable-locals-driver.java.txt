@@ -1,0 +1,18 @@
+((java.util.function.Supplier<String>) () -> {
+    var model=new t.NullableLocalsScript.NullableLocals();
+    model.Put(1,7L);
+    if(model.Remember(1)!=14||model.Remember(2)!=90||model.Reads()!=2||model.Defaults()!=1)return "snapshots";
+    if(model.Remember(2)!=198||model.Reads()!=3||model.Defaults()!=1)return "lookup count";
+    if(model.Scoped(new int[0])!=6||model.Scoped(new int[]{-1,2,2,3})!=19)return "scopes";
+    if(model.Reuse(new int[]{0},0,0)!=0||model.Reuse(new int[]{Integer.MAX_VALUE},0,0)!=-2||model.Reuse(new int[]{1},-1,2)!=5)return "narrowing";
+    if(model.Single(new int[]{8},0)!=8)return "single";
+    try{model.Single(new int[]{1,2},0);return "cardinality";}catch(RuntimeException expected){if(!String.valueOf(expected).contains("more than one item"))return "wrong cardinality";}
+    try{model.Single(new int[0],0);return "fallback";}catch(ArithmeticException expected){}
+    for(int[] values:new int[][]{new int[0],{-1,-2},{0,7,9},{Integer.MAX_VALUE,0}})if(model.Saved(values)!=model.Repeated(values))return "reuse pipeline";
+    if(model.ListSnapshot(new int[0])!=-1||model.ListSnapshot(new int[]{1,2})!=2||model.View(dev.yog.script.host.Array.AsList(new int[]{-1,0}))!=-1||model.View(dev.yog.script.host.Array.AsList(new int[]{-1,0,8}))!=16)return "list snapshot";
+    if(model.Flag(new boolean[]{false})||!model.Flag(new boolean[0]))return "bool";
+    if(model.FloatValue(new float[0])!=99.0f||model.DoubleValue(new double[0])!=99.0)return "empty float";
+    for(int bits:new int[]{0,0x80000000,0x7FC00123,0x7FA45678,1,0xFF800000})if(Float.floatToRawIntBits(model.FloatValue(new float[]{Float.intBitsToFloat(bits)}))!=bits)return "f32";
+    for(long bits:new long[]{0L,0x8000000000000000L,0x7FF8000000000123L,0x7FF0000000000234L,1L,0xFFF0000000000000L})if(Double.doubleToRawLongBits(model.DoubleValue(new double[]{Double.longBitsToDouble(bits)}))!=bits)return "f64";
+    return "PASS";
+}).get()

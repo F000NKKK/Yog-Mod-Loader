@@ -1,0 +1,33 @@
+use std::{hint::black_box,time::Instant};
+fn main() {
+    let model=YsNullableLocals::new();
+    for length in [16usize,1024,16384] {
+        let inputs=(0..16).map(|i|{
+            let mut values=vec![-1;length];
+            if i%4!=0 { values[length-1-i%length]=i as i32; }
+            values
+        }).collect::<Vec<_>>();
+        let count=(1_048_576/length).max(128);
+        let sample=|old:bool|{
+            let start=Instant::now();
+            let mut digest=0i32;
+            for k in 0..count {
+                let values=black_box(inputs[k%inputs.len()].as_slice());
+                let value=if old {black_box(&model).ys_Repeated(values)} else {black_box(&model).ys_Saved(values)};
+                digest=digest.wrapping_add(value);
+            }
+            black_box(digest);
+            start.elapsed().as_nanos() as f64/count as f64
+        };
+        let mut old=Vec::new();let mut new=Vec::new();
+        for _ in 0..5 {black_box(sample(true));black_box(sample(false));}
+        for round in 0..7 {
+            for before in [round%2==0,round%2!=0] {
+                let t=sample(before);
+                if before{old.push(t)}else{new.push(t)}
+            }
+        }
+        old.sort_by(f64::total_cmp);new.sort_by(f64::total_cmp);
+        println!("{length}: {:.3} -> {:.3} ns/query",old[3],new[3]);
+    }
+}

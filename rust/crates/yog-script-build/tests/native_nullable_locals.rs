@@ -1,0 +1,123 @@
+mod support;
+
+use std::process::Command;
+use yog_script_build::native::lower;
+
+const SOURCE: &str = include_str!("fixtures/native_collections/NullableLocals.ys");
+
+#[test]
+fn nullable_locals_match_native_rust_without_repeating_lookups() {
+    let code = lower("NullableLocals.ys", SOURCE)
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(code.contains(".expect(\"checked non-null scalar\")"));
+    assert!(code.contains("let v_alias = v_value;"));
+    let saved = code
+        .split("fn ys_Saved")
+        .nth(1)
+        .unwrap()
+        .split("fn ys_Repeated")
+        .next()
+        .unwrap();
+    assert_eq!(saved.matches(".filter(").count(), 1);
+    run_native(
+        &code,
+        include_str!("fixtures/native_collections/nullable-locals-driver.rs.txt"),
+        "parity",
+        false,
+    );
+}
+
+fn run_native(code: &str, driver: &str, label: &str, optimized_only: bool) {
+    let dir = std::env::temp_dir().join(format!(
+        "yog-nullable-locals-{label}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("main.rs");
+    std::fs::write(&input, format!("{code}\n{driver}")).unwrap();
+    let exe = dir.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    for flags in [&[][..], &["-O"][..]] {
+        if optimized_only && flags.is_empty() {
+            continue;
+        }
+        let output = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&input)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{code}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(Command::new(&exe).status().unwrap().success());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn nullable_native_binding_restores_outer_value_after_nested_shadowing() {
+    // The existing ordinary JVM generator does not yet rename shadowed
+    // locals; exercise the native lexical binding independently.
+    let source = r#"using System.Linq; public sealed class Shadow {
+        public readonly i32 Run(in i32[] array) {
+            let item = array.FirstOrDefault();
+            let mut result = 0;
+            { let item = item ?? 7; result += item; }
+            foreach (let item in array) { result += item; }
+            for (let mut item = 0; item < 2; item += 1) { result += item; }
+            result += array.Count(item => item > 0);
+            return result + (item ?? 9);
+        }
+    }"#;
+    let code = lower("Shadow.ys", source)
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    run_native(
+        &code,
+        "fn main() { let s=YsShadow::new(); assert_eq!(s.ys_Run(&[]),17); assert_eq!(s.ys_Run(&[2,3]),12); }",
+        "shadow",
+        false,
+    );
+}
+
+#[test]
+#[ignore = "local release comparison of two generated queries"]
+fn local_nullable_reuse_cost() {
+    let code = lower("NullableLocals.ys", SOURCE).unwrap().code;
+    run_native(
+        &code,
+        include_str!("fixtures/native_collections/nullable-locals-bench.rs.txt"),
+        "bench",
+        true,
+    );
+}
+
+#[test]
+fn nullable_locals_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("NullableLocals.ys", SOURCE)],
+        include_str!("fixtures/native_collections/nullable-locals-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn native_nullable_scalars_do_not_extend_mutable_storage_or_abi() {
+    for body in [
+        "public readonly i32 Run(in i32[] a) { let mut value = a.FirstOrDefault(); return value ?? 1; }",
+        "public readonly i32 Run(in i32[] a) { let value = a.FirstOrDefault(); return value; }",
+        "public readonly i32? Run(in i32[] a) { let value = a.FirstOrDefault(); return value; }",
+        "public readonly i32 Run(i32? value) => value ?? 0;",
+        "public readonly i32 Run(in i32[] a) { let value = a.FirstOrDefault(x => x / 0 > 0); return value ?? 1; }",
+    ] {
+        let source = format!("using System.Linq; public sealed class Bad {{ {body} }}");
+        assert!(lower("Bad.ys", &source).is_err(), "{source}");
+    }
+}

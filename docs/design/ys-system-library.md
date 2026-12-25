@@ -746,8 +746,8 @@ Fallbacks requiring hoisted control flow and non-reifiable or object-typed
 reference coalescing are separate work.
 
 The insertion-order contract is not removed: iteration, `Keys`, `Values`,
-escaping dictionary references, arbitrary interfaces and nullable storage
-or service signatures are outside this native subset. These operations
+escaping dictionary references, arbitrary interfaces and general nullable
+storage or service signatures are outside this native subset. These operations
 are rejected rather than silently replacing ordered storage with unordered
 storage. The JVM retains its general insertion-ordered implementation.
 
@@ -1714,8 +1714,9 @@ contiguous list and read-only view storage. A safe filtered/projected
 pipeline uses a single traversal (first stops at the first match; single
 stops on the second). Single on an empty sequence yields null, but a
 second item still raises the existing cardinality error. Native `Option`
-results are consumed inline by null tests and lazy coalescing; no general
-nullable storage or provider ABI is added. Direct JVM primitive arrays
+results initially were consumed inline by null tests and lazy coalescing;
+the checked local extension below now retains these results, without a
+general nullable storage or provider ABI. Direct JVM primitive arrays
 box only an existing result; fused JVM primitive streams return an
 optional scalar and box only the final result. Effectful/faulting
 callbacks and unsupported JVM stream element types remain on general
@@ -1990,3 +1991,40 @@ test --locked -p yog-script-build --test jvm_list_copy` to keep generated
 classes, then compile `ListCopyBench.java.txt` as `ListCopyBench.java`
 against those classes and the actual API jar, run with `java -Xbatch
 -Xms256m -Xmx512m ... ListCopyBench` pinned to a single CPU.
+
+
+### Checked local nullable scalar storage
+
+Native ordinary method bodies now retain checked nullable collection
+results as immutable `Option<T>` locals for the five existing primitive
+collection scalars. A typed or inferred local can hold one exact bundled
+dictionary lookup or a checked LINQ endpoint, and an immutable copy of
+that local keeps the captured value rather than repeating the lookup.
+A null test inspects the Option, a lazy coalesce consumes the copied
+scalar or invokes its fallback only on a miss, and a typechecker-proven
+non-null branch reads the original scalar. The Rust emitter has lexical
+nullable binding state (restored after blocks, for initializers, foreach
+and lambda parameters); it never unwraps an unrelated shadowed binding.
+No heap box, extra traversal, unchecked unwrap or new nullable provider
+ABI is introduced; mutable/escaping nullable locals, arbitrary nullable
+classes and unproven callbacks remain unsupported.
+
+The identical authored fixture runs on native debug and optimized Rust
+and real JVM: dictionary lookup once despite later mutation, immutable
+alias, conditional narrowed reads, null/false/zero distinction, owned
+List snapshot after append, borrowed readonly List, signed extrema,
+raw float NaN/signed-zero bits, lazy fallback and Single cardinality
+fault before fallback. Native lexical shadowing is tested separately:
+the existing ordinary JVM generator still needs declaration-aware
+renaming for same-name shadowed locals/lambda parameters (javac rejects
+them today); this change does not claim that broader JVM capability.
+
+The fixture `nullable-locals-bench.rs.txt` compares two actual generated
+pure queries (two identical filtered endpoints versus a saved local
+used twice) in Rust 1.100 -O on AMD EPYC 9V45, CPU3/4, five warmup pairs
+and seven alternating batches (max(128, 1048576 / length) calls), 16
+mixed input arrays with late matches and misses. Median batch time per
+query in ns: length16 4.398/5.066 to 2.479/2.778, length1024
+539.916/509.695 to 249.249/248.456, length16384 8057.797/8741.242
+to 3750.828/3645.516. This compares explicit saved versus repeated
+query source, not a universal optimizer or full-game speedup.
