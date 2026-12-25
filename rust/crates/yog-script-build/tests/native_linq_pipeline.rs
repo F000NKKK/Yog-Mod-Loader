@@ -63,6 +63,9 @@ fn refuses_effectful_fallible_or_escaping_pipelines() {
         "public readonly i32 Sum(in i32[] a, i32 divisor) => a.Sum(x => x / divisor);",
         "public readonly bool All(in i32[] a) => a.All(x => a[x] > 0);",
         "public readonly i32 First(in i32[] a) => a.First(x => { return x > 0; });",
+        "public readonly i32 Count(in i32[] a) => a.TakeLast(a[0]).Count();",
+        "public readonly i32 Count(in i32[] a) => a.Where(x => x > 0).TakeLast(2).Count();",
+        "public readonly i32 Count(in i32[] a) => a.Where(x => x > 0).Reverse().Count();",
         "public readonly i32 Count(in i32[] a) => a.Take(a[0]).Count();",
         "public readonly i32 Count(in i32[] a, i32 divisor) => a.Skip(1 / divisor).Count();",
         "public readonly i32 Count(in i32[] a) => a.TakeWhile(x => { return x > 0; }).Count();",
@@ -148,6 +151,54 @@ fn checked_windows_preserve_order_and_bounded_counts() {
         format!(
             "{code}\n{}",
             include_str!("fixtures/native_linq_pipeline/windows_rust_driver.txt")
+        ),
+    )
+    .unwrap();
+    let executable = directory.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for flags in [&[][..], &["-O"][..]] {
+        let result = Command::new(&rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&input)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let output = Command::new(&executable).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn checked_tails_and_reversal_preserve_contiguous_order() {
+    let code = lower(
+        "PrimitiveTails.ys",
+        include_str!("fixtures/native_linq_pipeline/PrimitiveTails.ys"),
+    )
+    .unwrap_or_else(|e| panic!("{e:#?}"))
+    .code;
+    assert!(code.contains("ys_window.len()-ys_count"));
+    assert!(code.contains(".rev().copied()"));
+    assert!(code.contains(".last().expect("));
+    let directory = std::env::temp_dir().join(format!("yog-native-tails-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let input = directory.join("main.rs");
+    std::fs::write(
+        &input,
+        format!(
+            "{code}\n{}",
+            include_str!("fixtures/native_linq_pipeline/tails_rust_driver.txt")
         ),
     )
     .unwrap();

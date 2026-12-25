@@ -1,0 +1,40 @@
+((java.util.function.Supplier<String>) () -> {
+    var q=new t.PrimitiveTailsScript.PrimitiveTails();
+    for(int n:new int[]{0,1,2,17,64,1024,65536}){
+        int[] values=new int[n];for(int i=0;i<n;i++)values[i]=i%13-6;
+        int[] reversed=new int[n];for(int i=0;i<n;i++)reversed[i]=values[n-1-i];
+        if(q.Twice(values)!=n)return "reverse twice";
+        for(int skip:new int[]{Integer.MIN_VALUE,-1,0,1,13,1024,Integer.MAX_VALUE}){
+            for(int take:new int[]{Integer.MIN_VALUE,-1,0,1,17,1024,Integer.MAX_VALUE}){
+                int s=Math.max(0,skip),t=Math.max(0,take);
+                int end=Math.max(0,n-s),start=Math.max(0,end-t);
+                if(!java.util.Arrays.equals(q.Copy(values,skip,take),java.util.Arrays.copyOfRange(values,start,end)))return "tail copy";
+                if(q.LongCount(dev.yog.script.host.Array.AsList(values),skip,take)!=end-start)return "readonly list";
+                int length=Math.min(n,t);int[] expected=java.util.Arrays.copyOf(reversed,length);
+                if(!java.util.Arrays.equals(q.ReverseCopy(values,skip,take),java.util.Arrays.copyOfRange(expected,Math.min(s,length),length)))return "reverse copy";
+                if(q.Count(values,skip,take)!=Math.max(0,length-s))return "cardinality";
+                int[] mixed=java.util.Arrays.copyOf(values,Math.max(0,length-s));
+                if(!java.util.Arrays.equals(q.Mixed(values,skip,take),mixed))return "mixed directions";
+                try{int actual=q.First(values,take);if(length==0||actual!=expected[0])return "first";}catch(IllegalStateException ex){if(length!=0||!ex.getMessage().equals("the sequence has no items"))return "first empty";}
+                int[] selected=java.util.Arrays.stream(expected).filter(x->x>0).map(x->x*3).limit(5).toArray();
+                if(!java.util.Arrays.equals(q.Filtered(values,take),selected))return "filter";
+                if(q.All(values,take)!=java.util.Arrays.stream(expected).takeWhile(x->x!=0).allMatch(x->x>0))return "all";
+                long[] longs=java.util.Arrays.stream(values).asLongStream().toArray();
+                if(q.SumLong(longs,take)!=java.util.Arrays.stream(expected).asLongStream().sum())return "long sum";
+            }
+        }
+        if(q.Any(new boolean[n],Integer.MAX_VALUE)||q.Any(new boolean[n],-1)!=(n>0))return "bool cardinality";
+    }
+    int[] original={1,2,3}, copy=q.Copy(original,0,2);copy[0]=17;
+    if(original[1]!=2||copy[1]!=3)return "detached";
+    try{q.Sum(new int[]{-1,1,Integer.MAX_VALUE});return "intermediate overflow";}catch(ArithmeticException expected){}
+    if(q.Sum(new int[]{1,-1,Integer.MAX_VALUE})!=Integer.MAX_VALUE)return "false overflow";
+    if(q.SumDouble(new double[]{1e16,-1e16,1})!=0||Double.doubleToLongBits(q.SumDouble(new double[]{-0d,-0d}))!=0||!Double.isNaN(q.SumDouble(new double[]{Double.POSITIVE_INFINITY,Double.NEGATIVE_INFINITY})))return "IEEE";
+    float[] input={1,-0f,Float.intBitsToFloat(0x7fa12345)},f=q.FloatCopy(input,2),r=q.FloatReverse(input);
+    if(Float.floatToIntBits(f[0])!=0x80000000||!Float.isNaN(f[1])||Float.floatToRawIntBits(r[0])!=0x7fa12345||Float.floatToIntBits(r[1])!=0x80000000)return "floats";
+    if(!java.util.Arrays.equals(q.LongReverse(new long[]{Long.MAX_VALUE,Long.MIN_VALUE}),new long[]{Long.MIN_VALUE,Long.MAX_VALUE}))return "i64 reverse";
+    double[] doubles=q.DoubleReverse(new double[]{-0d,Double.longBitsToDouble(0x7ff0000000001234L)});
+    if(Double.doubleToRawLongBits(doubles[0])!=0x7ff0000000001234L||Double.doubleToRawLongBits(doubles[1])!=0x8000000000000000L)return "f64 raw reverse";
+    if(!java.util.Arrays.equals(q.BoolReverse(new boolean[]{true,false,false}),new boolean[]{false,false,true}))return "bool reverse";
+    return "PASS";
+}).get()

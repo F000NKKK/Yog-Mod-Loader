@@ -2,7 +2,7 @@
 use super::Gen;
 use yog_script_analyze::{
     PipelineTerminal, PrimitiveLinqOperation, PrimitivePipeline, PrimitiveStage, SequenceStorage,
-    Type,
+    Type, WindowKind,
     ast::{Arg, Expr},
 };
 
@@ -62,16 +62,44 @@ impl Gen<'_> {
         if let Some(cardinality) = self.window_cardinality(&plan) {
             return Some(cardinality);
         }
+        let source = self.raw_linq_array(plan.source);
+        let prefix = plan
+            .stages
+            .iter()
+            .take_while(|stage| stage.contiguous())
+            .count();
+        let special = plan.stages[..prefix].iter().any(|stage| {
+            matches!(
+                stage,
+                PrimitiveStage::TakeLast(_) | PrimitiveStage::SkipLast(_) | PrimitiveStage::Reverse
+            )
+        });
+        let (window, prefix) = if special {
+            (
+                Some(self.array_window(&source, &plan.stages[..prefix])),
+                prefix,
+            )
+        } else {
+            (None, 0)
+        };
+        if let Some(window) = &window
+            && prefix == plan.stages.len()
+            && matches!(plan.terminal, PipelineTerminal::ToArray)
+        {
+            return Some(window.copy(&source));
+        }
         primitive_stream(item)?;
-        // Validate every result before rendering any source or callback.
-        for stage in &plan.stages {
+        // Validate every result before rendering any callback.
+        for stage in &plan.stages[prefix..] {
             if let PrimitiveStage::Map(callback) = stage {
                 primitive_stream(self.types.of(callback.body)?)?;
             }
         }
-        let source = self.raw_linq_array(plan.source);
-        let mut code = format!("java.util.Arrays.stream({source})");
-        for stage in plan.stages {
+        let mut code = window.map_or_else(
+            || format!("java.util.Arrays.stream({source})"),
+            |window| window.stream(&source),
+        );
+        for stage in plan.stages.into_iter().skip(prefix) {
             match stage {
                 PrimitiveStage::Filter(callback) => {
                     let lambda = self.expr(callback.lambda);
@@ -103,6 +131,7 @@ impl Gen<'_> {
                     let lambda = self.expr(callback.lambda);
                     code.push_str(&format!(".{method}({lambda})"));
                 }
+                _ => unreachable!("suffix and reverse are only contiguous prefix stages"),
             }
         }
         Some(match plan.terminal {
@@ -133,25 +162,15 @@ impl Gen<'_> {
                 plan.terminal,
                 PipelineTerminal::Count | PipelineTerminal::LongCount | PipelineTerminal::Any
             )
-            && plan
-                .stages
-                .iter()
-                .all(|stage| matches!(stage, PrimitiveStage::Take(_) | PrimitiveStage::Skip(_)))
+            && plan.stages.iter().all(PrimitiveStage::contiguous)
         {
             let source = self.raw_linq_array(plan.source);
             let mut length = format!("({source}).length");
             for stage in &plan.stages {
-                length = match stage {
-                    PrimitiveStage::Take(count) => format!(
-                        "java.lang.Math.min({length}, java.lang.Math.max(0, {}))",
-                        self.expr(count)
-                    ),
-                    PrimitiveStage::Skip(count) => format!(
-                        "java.lang.Math.max(0, {length} - java.lang.Math.max(0, {}))",
-                        self.expr(count)
-                    ),
-                    _ => unreachable!("only count windows were selected"),
-                };
+                if let Some((kind, count)) = stage.window() {
+                    let count = self.expr(count);
+                    length = window_length(&length, &count, kind);
+                }
             }
             return Some(match plan.terminal {
                 PipelineTerminal::Count => length,
@@ -161,6 +180,87 @@ impl Gen<'_> {
             });
         }
         None
+    }
+
+    /// Source and count expressions have already been proved local and
+    /// total. Keep a physical start and a separate length so expanding
+    /// composed ranges never duplicates the entire previous range.
+    fn array_window(&mut self, source: &str, stages: &[PrimitiveStage<'_>]) -> ArrayWindow {
+        let mut window = ArrayWindow {
+            start: "0".into(),
+            length: format!("({source}).length"),
+            reversed: false,
+        };
+        for stage in stages {
+            if matches!(stage, PrimitiveStage::Reverse) {
+                window.reversed = !window.reversed;
+                continue;
+            }
+            let (kind, count) = stage.window().expect("only contiguous stages selected");
+            let kind = kind.physical(window.reversed);
+            let count = self.expr(count);
+            window.narrow(kind, &count);
+        }
+        window
+    }
+}
+
+struct ArrayWindow {
+    start: String,
+    length: String,
+    reversed: bool,
+}
+
+impl ArrayWindow {
+    fn narrow(&mut self, kind: WindowKind, count: &str) {
+        let next_length = window_length(&self.length, count, kind);
+        // Both additions are bounded by the previous length, so start +
+        // length is always <= the original array length.
+        let offset = match kind {
+            WindowKind::SkipFront => Some(format!(
+                "java.lang.Math.min({}, java.lang.Math.max(0, {count}))",
+                self.length
+            )),
+            WindowKind::TakeBack => Some(format!(
+                "java.lang.Math.max(0, {} - java.lang.Math.max(0, {count}))",
+                self.length
+            )),
+            _ => None,
+        };
+        if let Some(offset) = offset {
+            self.start = format!("({} + {offset})", self.start);
+        }
+        self.length = next_length;
+    }
+
+    fn end(&self) -> String {
+        format!("({} + {})", self.start, self.length)
+    }
+
+    fn copy(&self, source: &str) -> String {
+        let method = if self.reversed {
+            "dev.yog.script.host.Array.reverseCopy"
+        } else {
+            "java.util.Arrays.copyOfRange"
+        };
+        format!("{method}({source}, {}, {})", self.start, self.end())
+    }
+
+    fn stream(&self, source: &str) -> String {
+        let method = if self.reversed {
+            "dev.yog.script.host.Array.reverseStream"
+        } else {
+            "java.util.Arrays.stream"
+        };
+        format!("{method}({source}, {}, {})", self.start, self.end())
+    }
+}
+
+fn window_length(length: &str, count: &str, kind: WindowKind) -> String {
+    if kind.takes() {
+        format!("java.lang.Math.min({length}, java.lang.Math.max(0, {count}))")
+    } else {
+        format!("java.lang.Math.max(0, {length} - java.lang.Math.max(0, {count}))")
     }
 }
 

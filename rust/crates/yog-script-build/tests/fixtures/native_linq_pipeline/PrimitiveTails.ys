@@ -1,0 +1,31 @@
+using System.Linq;
+
+public sealed class PrimitiveTails {
+    public readonly i32[] Copy(in i32[] values, i32 skip, i32 take) =>
+        values.SkipLast(skip).TakeLast(take).ToArray();
+    public readonly i32[] ReverseCopy(in i32[] values, i32 skip, i32 take) =>
+        values.TakeLast(take).Reverse().Skip(skip).ToArray();
+    public readonly i32[] Mixed(in i32[] values, i32 skip, i32 take) =>
+        values.Reverse().TakeLast(take).Skip(skip).Reverse().ToArray();
+    public readonly i32 Count(in i32[] values, i32 skip, i32 take) =>
+        values.Reverse().TakeLast(take).SkipLast(skip).Count();
+    public readonly i64 LongCount(in IReadOnlyList<i32> values, i32 skip, i32 take) =>
+        values.SkipLast(skip).Reverse().TakeLast(take).LongCount();
+    public readonly bool Any(in bool[] values, i32 skip) => values.Reverse().SkipLast(skip).Any();
+    public readonly i32 First(in i32[] values, i32 take) => values.TakeLast(take).Reverse().First();
+    public readonly i32[] Filtered(in i32[] values, i32 take) =>
+        values.TakeLast(take).Reverse().Where(x => x > 0).Select(x => x * 3).Take(5).ToArray();
+    public readonly i32 Sum(in i32[] values) => values.Reverse().Sum();
+    public readonly i64 SumLong(in i64[] values, i32 take) =>
+        values.TakeLast(take).Reverse().Sum();
+    public readonly f64 SumDouble(in f64[] values) => values.Reverse().Sum();
+    public readonly bool All(in i32[] values, i32 take) =>
+        values.TakeLast(take).Reverse().TakeWhile(x => x != 0).All(x => x > 0);
+    public readonly f32[] FloatCopy(in f32[] values, i32 take) =>
+        values.TakeLast(take).ToArray();
+    public readonly f32[] FloatReverse(in f32[] values) => values.Reverse().ToArray();
+    public readonly i64[] LongReverse(in i64[] values) => values.Reverse().ToArray();
+    public readonly f64[] DoubleReverse(in f64[] values) => values.Reverse().ToArray();
+    public readonly bool[] BoolReverse(in bool[] values) => values.Reverse().ToArray();
+    public readonly i32 Twice(in i32[] values) => values.Reverse().Reverse().Count();
+}

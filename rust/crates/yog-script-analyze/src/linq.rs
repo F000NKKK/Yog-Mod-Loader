@@ -140,8 +140,55 @@ pub enum PrimitiveStage<'a> {
     Map(PrimitiveCallback<'a>),
     Take(&'a Expr),
     Skip(&'a Expr),
+    TakeLast(&'a Expr),
+    SkipLast(&'a Expr),
+    Reverse,
     TakeWhile(PrimitiveCallback<'a>),
     SkipWhile(PrimitiveCallback<'a>),
+}
+
+/// A bounded window in its logical sequence order. Both backends map it
+/// to the same physical end of contiguous storage.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WindowKind {
+    TakeFront,
+    SkipFront,
+    TakeBack,
+    SkipBack,
+}
+
+impl WindowKind {
+    pub fn physical(self, reversed: bool) -> Self {
+        if !reversed {
+            return self;
+        }
+        match self {
+            Self::TakeFront => Self::TakeBack,
+            Self::SkipFront => Self::SkipBack,
+            Self::TakeBack => Self::TakeFront,
+            Self::SkipBack => Self::SkipFront,
+        }
+    }
+
+    pub fn takes(self) -> bool {
+        matches!(self, Self::TakeFront | Self::TakeBack)
+    }
+}
+
+impl<'a> PrimitiveStage<'a> {
+    pub fn window(&self) -> Option<(WindowKind, &'a Expr)> {
+        Some(match self {
+            Self::Take(count) => (WindowKind::TakeFront, count),
+            Self::Skip(count) => (WindowKind::SkipFront, count),
+            Self::TakeLast(count) => (WindowKind::TakeBack, count),
+            Self::SkipLast(count) => (WindowKind::SkipBack, count),
+            _ => return None,
+        })
+    }
+
+    pub fn contiguous(&self) -> bool {
+        self.window().is_some() || matches!(self, Self::Reverse)
+    }
 }
 
 pub struct PrimitiveCallback<'a> {
@@ -292,7 +339,6 @@ impl Types {
             return pipeline_scalar(&element).then_some((source, element));
         }
         let (parent, name, args) = self.pipeline_call(source)?;
-        let [callback] = args else { return None };
         let (root, input) = self.pipeline_source(parent, stages)?;
         let (kind, output) = self.collections().checked(self.of(source)?)?;
         if kind != CollectionKind::Enumerable || !pipeline_scalar(output) {
@@ -301,6 +347,15 @@ impl Types {
         let used = self.method(source)?;
         let same_item =
             output == &input && used.type_args.as_slice() == std::slice::from_ref(&input);
+        let contiguous = stages.iter().all(PrimitiveStage::contiguous);
+        if name == "Reverse" {
+            if !args.is_empty() || !same_item || !contiguous {
+                return None;
+            }
+            stages.push(PrimitiveStage::Reverse);
+            return Some((root, output.clone()));
+        }
+        let [callback] = args else { return None };
         let stage = match name {
             "Where" if same_item => {
                 PrimitiveStage::Filter(self.primitive_callback(callback, &input, &Type::Bool)?)
@@ -308,17 +363,20 @@ impl Types {
             "Select" if used.type_args.as_slice() == [input.clone(), output.clone()] => {
                 PrimitiveStage::Map(self.primitive_callback(callback, &input, output)?)
             }
-            "Take" | "Skip"
+            "Take" | "Skip" | "TakeLast" | "SkipLast"
                 if same_item
+                    && (matches!(name, "Take" | "Skip") || contiguous)
                     && callback.name.is_none()
                     && callback.pass.is_none()
                     && self.of(&callback.value) == Some(&Type::I32)
                     && self.total_scalar_expression(&callback.value) =>
             {
-                if name == "Take" {
-                    PrimitiveStage::Take(&callback.value)
-                } else {
-                    PrimitiveStage::Skip(&callback.value)
+                match name {
+                    "Take" => PrimitiveStage::Take(&callback.value),
+                    "Skip" => PrimitiveStage::Skip(&callback.value),
+                    "TakeLast" => PrimitiveStage::TakeLast(&callback.value),
+                    "SkipLast" => PrimitiveStage::SkipLast(&callback.value),
+                    _ => unreachable!("only count windows were selected"),
                 }
             }
             "TakeWhile" if same_item => {

@@ -60,4 +60,16 @@ public sealed class PipelineEffects {
 
     public readonly i32 CountWindow(in i32[] values, in i32[] counts) =>
         values.Take(counts[0]).Count();
+
+    public readonly i32 TailVisits(in i32[] values) {
+        let mut visits = 0;
+        let count = values.Where(x => {
+            visits += 1;
+            return x > 0;
+        }).TakeLast(2).Reverse().Count();
+        return count * 100 + visits;
+    }
+
+    public readonly i32 TailCount(in i32[] values, in i32[] counts) =>
+        values.TakeLast(counts[0]).Count();
 }

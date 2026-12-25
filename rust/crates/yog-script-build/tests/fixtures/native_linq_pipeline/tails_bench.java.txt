@@ -1,0 +1,50 @@
+// Reproduce with the actual compiled PrimitiveTails.ys class and API jar.
+// Generic uses the existing runtime call/conversion; direct is a reference.
+import java.lang.management.ManagementFactory;
+import java.util.Arrays;
+import dev.yog.script.host.Array;
+import dev.yog.script.linq.Enumerable;
+
+public class LinqTailsBench {
+    private static volatile int[] sink;
+    private static int[] query(t.PrimitiveTailsScript.PrimitiveTails q, int[] values,
+        int skip,int take, boolean reverse, String path) {
+        if(path.equals("generated"))return reverse?q.ReverseCopy(values,skip,take):q.Copy(values,skip,take);
+        if(path.equals("generic")){
+            var sequence=reverse
+                ? Enumerable.Skip(Enumerable.Reverse(Enumerable.TakeLast(Array.AsList(values),take)),skip)
+                : Enumerable.TakeLast(Enumerable.SkipLast(Array.AsList(values),skip),take);
+            return Array.Of(Enumerable.ToArray(sequence),int[].class);
+        }
+        if(!reverse){
+            int end=values.length-skip;
+            return Arrays.copyOfRange(values,end-take,end);
+        }
+        int[] output=new int[take-skip];
+        for(int i=0;i<output.length;i++)output[i]=values[values.length-1-skip-i];
+        return output;
+    }
+    private static void measure(t.PrimitiveTailsScript.PrimitiveTails q,int[] values,
+        int repeats,long expected,boolean reverse,String path,boolean report) {
+        var allocations=(com.sun.management.ThreadMXBean)ManagementFactory.getThreadMXBean();
+        long id=Thread.currentThread().getId(),bytesBefore=allocations.getThreadAllocatedBytes(id),start=System.nanoTime(),result=0;
+        for(int i=0;i<repeats;i++){
+            int skip=13+i%7,take=64+i%17;
+            int[] a=query(q,values,skip,take,reverse,path);
+            sink=a;result+=a[0]+a[a.length-1]+a.length;
+        }
+        long elapsed=System.nanoTime()-start,bytes=allocations.getThreadAllocatedBytes(id)-bytesBefore;
+        if(result!=expected)throw new AssertionError(result);
+        if(report)System.out.printf(java.util.Locale.ROOT,"%.3f ns/query, %.3f B/query%n",(double)elapsed/repeats,(double)bytes/repeats);
+    }
+    public static void main(String[] args) {
+        int n=Integer.parseInt(args[0]); boolean reverse=args[1].equals("reverse");String path=args[2];
+        int[] values=new int[n];for(int i=0;i<n;i++)values[i]=i%4093-2046;
+        int repeats=path.equals("generic")?Math.max(32,65536/n*16):100000;
+        var q=new t.PrimitiveTailsScript.PrimitiveTails();
+        long expected=0;
+        for(int i=0;i<repeats;i++){int[] a=query(q,values,13+i%7,64+i%17,reverse,"direct");expected+=a[0]+a[a.length-1]+a.length;}
+        for(int i=0;i<6;i++)measure(q,values,repeats,expected,reverse,path,false);
+        for(int i=0;i<9;i++)measure(q,values,repeats,expected,reverse,path,true);
+    }
+}

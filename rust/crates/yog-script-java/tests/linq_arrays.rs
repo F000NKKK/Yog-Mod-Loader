@@ -161,3 +161,29 @@ public sealed class Query {
     assert!(!java.contains("java.util.Arrays.stream("));
     assert!(!java.contains("Enumerable.Take(") && !java.contains("Enumerable.Skip("));
 }
+
+#[test]
+fn suffix_windows_and_reversal_specialize_only_contiguous_prefixes() {
+    let source = r#"
+using System.Linq;
+public sealed class Query {
+    public readonly i32 Count(in i32[] a, i32 skip, i32 take) =>
+        a.SkipLast(skip).Reverse().TakeLast(take).Count();
+    public readonly f32[] Copy(in f32[] a, i32 take) => a.TakeLast(take).ToArray();
+    public readonly i64 Sum(in i64[] a, i32 take) => a.TakeLast(take).Reverse().Sum();
+    public readonly bool[] Reverse(in bool[] a) => a.Reverse().ToArray();
+    public readonly i32 Risk(in i32[] a) => a.Where(x => x > 0).TakeLast(2).Count();
+    public readonly i32 Indexed(in i32[] a) => a.SkipLast(a[0]).Count();
+    public readonly bool Any(in bool[] a, i32 skip) => a.Reverse().SkipLast(skip).Any();
+}
+"#;
+    let java = support::java(source).unwrap();
+    assert!(java.contains("java.util.Arrays.copyOfRange(a,"), "{java}");
+    assert!(
+        java.contains("dev.yog.script.host.Array.reverseStream(a,"),
+        "{java}"
+    );
+    assert!(java.contains("Enumerable.TakeLast(") && java.contains("Enumerable.SkipLast("));
+    assert!(!java.contains("Enumerable.Reverse("), "{java}");
+    assert_eq!(java.matches("reverseStream(").count(), 1);
+}

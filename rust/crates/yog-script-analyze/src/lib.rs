@@ -14,7 +14,7 @@ mod lexer;
 mod linq;
 pub use linq::{
     PipelineTerminal, PrimitiveLinq, PrimitiveLinqOperation, PrimitivePipeline, PrimitiveStage,
-    SequenceStorage,
+    SequenceStorage, WindowKind,
 };
 pub mod macros;
 pub mod parser;

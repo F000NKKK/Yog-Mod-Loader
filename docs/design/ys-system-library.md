@@ -166,7 +166,7 @@ compile with `rustc --edition 2024 -O` and optionally
 ### Fused primitive LINQ pipelines
 
 The checked shared pipeline plan recognizes an immediately consumed chain
-of bundled `Where`, `Select`, `Take`, `Skip`, `TakeWhile` and `SkipWhile` extensions, followed by `Count`,
+of bundled `Where`, `Select`, `Take`, `Skip`, `TakeWhile`, `SkipWhile` and contiguous-prefix `TakeLast`, `SkipLast`, `Reverse` extensions, followed by `Count`,
 `LongCount`, `Any`, `All`, `First`, `Sum` or `ToArray` (including direct
 predicate overloads of `Count`, `Any`, `All`, `First` and selector overloads
 of numeric `Sum`). It proves a local contiguous storage source and
@@ -268,8 +268,8 @@ arithmetic, no stream or boxing, for i32/i64/f32/f64/bool. Other supported
 primitive pipelines use limit/skip/takeWhile/dropWhile on primitive streams.
 Indexed reads, effectful callbacks and potentially throwing count expressions
 retain general JVM behavior; native unsupported chains diagnose instead.
-Escaping query objects, trailing windows and indexed callback overloads
-are not added by this specialization.
+Escaping query objects, noncontiguous trailing windows and indexed
+callback overloads are not added by this specialization.
 
 The same authored `PrimitiveWindows.ys` runs in real JDK 21 and generated
 Rust debug/release against independent references: 343 combinations of
@@ -295,6 +295,55 @@ loop, element loads or allocation; the source length cannot affect
 cardinality cost. These are isolated query measurements, not VLSI or
 Minecraft performance claims. Reproduce using `windows_bench.java.txt` and
 `windows_rust_bench.txt` beside the actual source fixture.
+
+#### Suffix windows and reverse direction
+
+An initial checked contiguous prefix also accepts TakeLast, SkipLast and
+Reverse. The shared window kind maps its logical front/back to the
+physical slice direction; reversal changes that direction without
+materializing a sequence. Subsequent ordinary filters, maps and window
+stages retain their order. A suffix/reversal after a filtered or otherwise
+noncontiguous sequence remains a generic JVM operation and is rejected by
+the checked native subset rather than silently dropping elements.
+
+Native Rust narrows the borrowed slice and selects forward/reverse
+iteration; pure cardinality and First are direct length/endpoint reads.
+JVM pure cardinality is still scalar min/max over the length, including
+Reverse. Forward detached array materialization uses Arrays.copyOfRange;
+reverseCopy writes exactly one destination primitive array, including
+binary32, binary64 and bool with raw payload preservation. A reversed
+i32/i64/f64 prefix followed by additional work uses a checked primitive
+reverse stream over physical indices, no intermediate array or boxed items.
+Other unsupported stages retain the generic JVM path. The copy and stream
+entry points are internal generator-facing host operations, not additions
+to the authored System.Array API.
+
+Same authored `PrimitiveTails.ys` runs on actual JVM JDK21 and generated
+Rust Debug/Release, covering 343 combinations of array length and count
+extremes, mixed direction/suffix order, borrowed list cardinality, selected
+values, empty First, checked integer intermediate overflow in reversed
+order, IEEE rounding order, and raw NaN/signed-zero copies. Separate
+effectful and indexed-count fixtures confirm fallback retains evaluation.
+
+AMD EPYC 9V45/Rust 1.100/JDK 21, median nine, pinned CPU 3/4, full 65,536
+item source and varying selected windows of 64–80 items (copy) and 45–67
+items (reverse copy). Timings are ns/query and compare the actual generic
+runtime call/array conversion versus the generated checked class:
+
+| Operation | JVM generic | Generated JVM | Generic allocated B/query | Generated B/query |
+|---|---:|---:|---:|---:|
+| SkipLast + TakeLast + ToArray | 273807–300363 | 20.98–31.32 | 1772178 | 305.88 |
+| TakeLast + Reverse + Skip + ToArray | 201671–336455 | 30.54–55.73 | 1248986.5 | 242.02 |
+
+The final reversed copy removes 208 B/query of primitive stream setup
+compared with the initial generated reverse-stream candidate; only the
+output allocation remains. Native final measured direct/specialized
+65,536 input: forward 15.32–15.53 / 15.57 ns/query, reverse 16.47–17.09 /
+16.27–16.64. Near manual parity, not a previous native compiler comparison.
+Native cardinality disassembly uses sar/andn, cmp/cmov and sub, with no
+element loads or loop. These are isolated query measurements, not full
+mod or Minecraft speedups. Reproduce with `tails_bench.java.txt` and
+`tails_rust_bench.txt`.
 
 Native sealed classes can initialize private list storage at declaration and run a checked constructor body on the fresh instance. Multiple constructors use the checked overload index; the original first constructor remains `new`, and subsequent overloads have distinct `new_overload_N` entry points. Borrowed flat-array arguments are passed as slices, and ownership checks still reject incomplete fields, aliasing and constructor chains outside this subset.
 

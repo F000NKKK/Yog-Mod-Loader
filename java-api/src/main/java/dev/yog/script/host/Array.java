@@ -17,6 +17,71 @@ import dev.yog.script.collections.generic.Order;
 public final class Array {
     private Array() {}
 
+    /** Internal primitive encounter-order stream for checked generated LINQ
+     * windows. No reversed array, interface view or boxed element is made.
+     * The range is checked before constructing the stream, as Arrays.stream. */
+    public static java.util.stream.IntStream reverseStream(int[] array, int from, int to) {
+        java.util.Objects.checkFromToIndex(from, to, array.length);
+        return java.util.stream.IntStream.range(0, to - from).map(i -> array[to - 1 - i]);
+    }
+
+    public static java.util.stream.LongStream reverseStream(long[] array, int from, int to) {
+        java.util.Objects.checkFromToIndex(from, to, array.length);
+        return java.util.stream.IntStream.range(0, to - from).mapToLong(i -> array[to - 1 - i]);
+    }
+
+    public static java.util.stream.DoubleStream reverseStream(double[] array, int from, int to) {
+        java.util.Objects.checkFromToIndex(from, to, array.length);
+        return java.util.stream.IntStream.range(0, to - from).mapToDouble(i -> array[to - 1 - i]);
+    }
+
+    /** A detached, reversed primitive window. Allocate the exact destination
+     * only, preserving raw float/double payloads through primitive copies. */
+    public static int[] reverseCopy(int[] array, int from, int to) {
+        java.util.Objects.checkFromToIndex(from, to, array.length);
+        int[] result = new int[to - from];
+        for (int i = 0; i < result.length; i++) {
+            result[i] = array[to - 1 - i];
+        }
+        return result;
+    }
+
+    public static long[] reverseCopy(long[] array, int from, int to) {
+        java.util.Objects.checkFromToIndex(from, to, array.length);
+        long[] result = new long[to - from];
+        for (int i = 0; i < result.length; i++) {
+            result[i] = array[to - 1 - i];
+        }
+        return result;
+    }
+
+    public static float[] reverseCopy(float[] array, int from, int to) {
+        java.util.Objects.checkFromToIndex(from, to, array.length);
+        float[] result = new float[to - from];
+        for (int i = 0; i < result.length; i++) {
+            result[i] = array[to - 1 - i];
+        }
+        return result;
+    }
+
+    public static double[] reverseCopy(double[] array, int from, int to) {
+        java.util.Objects.checkFromToIndex(from, to, array.length);
+        double[] result = new double[to - from];
+        for (int i = 0; i < result.length; i++) {
+            result[i] = array[to - 1 - i];
+        }
+        return result;
+    }
+
+    public static boolean[] reverseCopy(boolean[] array, int from, int to) {
+        java.util.Objects.checkFromToIndex(from, to, array.length);
+        boolean[] result = new boolean[to - from];
+        for (int i = 0; i < result.length; i++) {
+            result[i] = array[to - 1 - i];
+        }
+        return result;
+    }
+
     // Members.
 
     public static int Length(java.lang.Object array, int rank) {
