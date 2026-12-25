@@ -5,8 +5,8 @@ use super::{method_parameters, visibility};
 use crate::native::{Result, constructor_symbol, emit};
 use std::collections::{BTreeMap, BTreeSet};
 use yog_script_analyze::{
-    Checked, CollectionKind, Types,
-    ast::{Ctor, Decl, DeclKind, Expr, ExprKind, Field, Modifier, Pass, Stmt},
+    Checked, CollectionKind, Type, Types,
+    ast::{BinOp, Ctor, Decl, DeclKind, Expr, ExprKind, Field, Modifier, Pass, Stmt, UnOp},
 };
 
 #[derive(Clone, Default)]
@@ -47,9 +47,11 @@ impl<'a> Fields<'a> {
         self.layout.push_str(&format!("{symbol}: {declared},\n"));
         self.kinds.insert(name, declared);
         if let Some(value) = value {
-            if !literal(value) && !fresh_class(value, literal) {
+            if !literal(value, types, scope)
+                && !fresh_class(value, |arg| literal(arg, types, scope))
+            {
                 return Err(
-                    "native field initializer requires a scalar, fixed numeric array or fresh class with scalar literals"
+                    "native field initializer requires a scalar, constant-sized numeric array or fresh class with proven constant arguments"
                         .into(),
                 );
             }
@@ -271,7 +273,7 @@ impl<'a> Fields<'a> {
             let name = scope
                 .instance_field(place, types)
                 .ok_or("native constructor requires an instance field")?;
-            if !constructor_value(value, types) {
+            if !constructor_value(value, types, scope) {
                 return Err(
                     "native constructor requires an owned initializer without receiver access"
                         .into(),
@@ -287,23 +289,61 @@ impl<'a> Fields<'a> {
     }
 }
 
-fn literal(value: &Expr) -> bool {
+/// A receiver-independent i32 expression using only checked native
+/// constants and built-in integer operations. Reuse normal wrapping
+/// emission, so length checking and failure order remain unchanged.
+fn constant_i32(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> bool {
+    if types.of(value) != Some(&Type::I32)
+        || types.operator(value).is_some()
+        || types.conversion(value).is_some()
+    {
+        return false;
+    }
+    match &value.kind {
+        ExprKind::Int(n) => i32::try_from(*n).is_ok(),
+        ExprKind::Ident(_) | ExprKind::Member { .. } => {
+            scope.constant_reference(value, types).is_some()
+        }
+        ExprKind::Unary {
+            op: UnOp::Neg | UnOp::BitNot,
+            expr,
+        } => constant_i32(expr, types, scope),
+        ExprKind::Binary {
+            op:
+                BinOp::Add
+                | BinOp::Sub
+                | BinOp::Mul
+                | BinOp::BitAnd
+                | BinOp::BitOr
+                | BinOp::BitXor
+                | BinOp::Shl
+                | BinOp::Shr,
+            left,
+            right,
+        } => constant_i32(left, types, scope) && constant_i32(right, types, scope),
+        _ => false,
+    }
+}
+
+fn literal(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> bool {
     matches!(
         value.kind,
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_)
-    ) || matches!(&value.kind, ExprKind::NewArray { sizes, .. } if sizes.iter().all(|size| matches!(size.kind, ExprKind::Int(_))))
+    ) || constant_i32(value, types, scope)
+        || matches!(&value.kind, ExprKind::NewArray { sizes, .. } if sizes.iter().all(|size| constant_i32(size, types, scope)))
 }
 
 fn fresh_class(value: &Expr, valid: impl Fn(&Expr) -> bool) -> bool {
     matches!(&value.kind, ExprKind::New { ty: Some(_), args, init, items } if init.is_empty() && items.is_empty() && args.as_deref().unwrap_or_default().iter().all(|arg| arg.name.is_none() && arg.pass.is_none() && valid(&arg.value)))
 }
 
-fn constructor_value(value: &Expr, types: &Types) -> bool {
-    literal(value)
+fn constructor_value(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> bool {
+    literal(value, types, scope)
         || fresh_class(value, |arg| {
-            literal(arg) || (matches!(arg.kind, ExprKind::Ident(_)) && types.is_local(arg))
+            literal(arg, types, scope)
+                || (matches!(arg.kind, ExprKind::Ident(_)) && types.is_local(arg))
         })
         || matches!(&value.kind, ExprKind::Ident(_) if types.is_local(value))
         || matches!(&value.kind, ExprKind::Move(inner) if matches!(inner.kind, ExprKind::Ident(_)) && types.is_local(inner))
-        || matches!(&value.kind, ExprKind::NewArray { sizes, .. } if sizes.iter().all(|size| matches!(size.kind, ExprKind::Int(_)) || types.is_local(size)))
+        || matches!(&value.kind, ExprKind::NewArray { sizes, .. } if sizes.iter().all(|size| constant_i32(size, types, scope) || types.is_local(size)))
 }

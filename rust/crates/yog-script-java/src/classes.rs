@@ -339,7 +339,28 @@ impl Gen<'_> {
                 };
                 self.code.line(format!("{SUPER}({args});"));
                 self.keep_types(taking);
+                // Field initializers are checked outside the constructor's
+                // parameter scope, even though Java evaluates them here.
+                // Qualify any own constant that the parameters would shadow.
+                let shadowed = body
+                    .iter()
+                    .filter_map(|member| {
+                        let DeclKind::Field(field) = &member.kind else {
+                            return None;
+                        };
+                        (member.has(Modifier::Const)
+                            && c.params.iter().any(|p| p.name.text == field.name.text))
+                        .then(|| {
+                            (
+                                field.name.text.clone(),
+                                format!("{name}.{}", Self::ident(&field.name.text)),
+                            )
+                        })
+                    })
+                    .collect();
+                let outer = std::mem::replace(&mut self.initializer_constants, shadowed);
                 self.first_values(body);
+                self.initializer_constants = outer;
                 if let Some(t) = tail {
                     self.code.line(t);
                 }

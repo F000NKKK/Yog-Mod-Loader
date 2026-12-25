@@ -205,6 +205,8 @@ pub(crate) struct Gen<'c> {
     /// what leaves its body for a `continue` (`break $t1;`, a split one's
     /// jump); Java's own none.
     continues: Vec<Option<String>>,
+    /// Constant references in field initializers shadowed by a generated constructor parameter.
+    initializer_constants: Vec<(String, String)>,
     /// The method's `ref` and `out` parameters: cells (`x.value`).
     cells: std::collections::HashSet<String>,
     /// What the call being written gives back to its `ref` and `out`
@@ -301,6 +303,7 @@ impl<'c> Gen<'c> {
             kept_types: Vec::new(),
             raisers: Vec::new(),
             continues: Vec::new(),
+            initializer_constants: Vec::new(),
             cells: std::collections::HashSet::new(),
             given_back: Vec::new(),
             runtime_call: false,

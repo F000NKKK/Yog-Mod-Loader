@@ -233,6 +233,45 @@ impl Scope<'_> {
             || matches!(&e.kind, ExprKind::Index { expr, .. } if self.instance_place(expr, types))
     }
 
+    /// The exact native constant selected by a checked, non-local name.
+    /// Field-initializer proofs use the same lookup as expression emission.
+    pub(super) fn constant_reference<'e>(
+        &self,
+        value: &'e Expr,
+        types: &Types,
+    ) -> Option<(&'e str, Option<&'e str>)> {
+        match &value.kind {
+            ExprKind::Ident(name)
+                if !types.is_local(value)
+                    && self.instance_field(value, types).is_none()
+                    && self.constants.contains(name.as_str()) =>
+            {
+                Some((name.as_str(), None))
+            }
+            ExprKind::Member {
+                expr,
+                name,
+                safe: false,
+            } if !types.is_local(expr) => {
+                let ExprKind::Ident(owner) = &expr.kind else {
+                    return None;
+                };
+                if self.owner == Some(owner.as_str()) && self.constants.contains(name.text.as_str())
+                {
+                    return Some((name.text.as_str(), None));
+                }
+                (matches!(types.of(value), Some(Type::I32 | Type::F32))
+                    && self.public_constants.is_some_and(|constants| {
+                        constants
+                            .get(owner.as_str())
+                            .is_some_and(|fields| fields.contains(name.text.as_str()))
+                    }))
+                .then_some((name.text.as_str(), Some(owner.as_str())))
+            }
+            _ => None,
+        }
+    }
+
     fn constant(&self, name: &str) -> Result<String> {
         let symbol = ident("k", name)?;
         Ok(if self.owner.is_some() {
@@ -296,7 +335,17 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             Ok(format!("self.{}", ident("f", name)?))
         }
         ExprKind::Ident(name) if types.is_local(e) => ident("v", name),
-        ExprKind::Ident(name) if scope.constants.contains(name.as_str()) => scope.constant(name),
+        ExprKind::Ident(_) | ExprKind::Member { .. }
+            if scope.constant_reference(e, types).is_some() =>
+        {
+            let (name, owner) = scope
+                .constant_reference(e, types)
+                .expect("checked constant");
+            match owner {
+                Some(owner) => Ok(format!("Ys{}::{}", owner, ident("k", name)?)),
+                None => scope.constant(name),
+            }
+        }
         ExprKind::Ident(name)
             if scope.instance_receiver && scope.properties.contains(name.as_str()) =>
         {
@@ -306,34 +355,10 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             expr,
             name,
             safe: false,
-        } if scope
-            .owner
-            .is_some_and(|owner| matches!(&expr.kind, ExprKind::Ident(s) if s == owner))
-            && scope.constants.contains(name.text.as_str())
-            && !types.is_local(expr) =>
-        {
-            scope.constant(&name.text)
-        }
-        ExprKind::Member {
-            expr,
-            name,
-            safe: false,
         } if matches!(expr.kind, ExprKind::This)
             && scope.properties.contains(name.text.as_str()) =>
         {
             Ok(format!("self.{}()", ident("ys", &name.text)?))
-        }
-        ExprKind::Member {
-            expr,
-            name,
-            safe: false,
-        } if matches!(&expr.kind, ExprKind::Ident(owner) if scope.public_constants.is_some_and(|constants| constants.get(owner.as_str()).is_some_and(|fields| fields.contains(name.text.as_str()))) && !types.is_local(expr))
-            && matches!(ty(types, e)?, Type::I32 | Type::F32) =>
-        {
-            let ExprKind::Ident(owner) = &expr.kind else {
-                unreachable!()
-            };
-            Ok(format!("Ys{}::{}", owner, ident("k", &name.text)?))
         }
         ExprKind::Member {
             expr,

@@ -518,6 +518,30 @@ and new provider metadata are identical; the same 4096 nested-quote
 cases execute in generated Rust debug/release and the actual JVM, with
 identical rounded results and rejection of malformed inputs.
 
+### Constant-sized native field storage
+
+A sealed native class can initialize a flat primitive array with a checked
+receiver-independent i32 expression, not just a length literal. Own literal
+constants (including declarations later in the class) and public literal
+constants of another native class share the normal expression resolver.
+Addition, subtraction, multiplication, shifts and bitwise operations use
+the same wrapping rules as ordinary native i32 code. For example, the VLSI
+coordinate model can write `new f32[GraphChipIndex.SlotCount * 2]` rather
+than repeat the board protocol size. Each constructed object still owns its
+own buffer. The same proof applies to constant i32 scalar initializers and
+fresh constructor-owned storage. It does not evaluate arbitrary static
+calls, instance reads, overloaded operators, checked expressions, or
+potentially faulting integer divisions. Existing runtime length checks
+and ownership restrictions are retained.
+
+The JVM generator qualifies own constant references in initializers when
+a constructor's parameter would shadow them in generated Java. This
+preserves the source binding instead of substituting an unrelated parameter;
+the constructor body still reads its actual parameter. The shared regression
+checks all 256 positions of the VLSI model, separate owned arrays, signed
+zero and raw NaN payloads, later constants, wrapping arithmetic, and
+shadowed constructor parameters on real Rust (debug/release) and JVM code.
+
 ### Native binary32 arithmetic
 
 Ordinary native methods and sealed-class scalar fields can now use

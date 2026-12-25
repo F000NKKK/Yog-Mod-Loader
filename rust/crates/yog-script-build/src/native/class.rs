@@ -84,9 +84,20 @@ impl<'a> ClassSource<'a> {
     }
 
     fn collect(&mut self, body: &'a [Decl]) -> Result<()> {
+        // Literal constants have no instance initialization order. Make
+        // them available before lowering the fields that reference them.
+        for member in body {
+            if let DeclKind::Field(field) = &member.kind
+                && member.has(Modifier::Const)
+            {
+                self.field(member, field)?;
+            }
+        }
         for member in body {
             if let DeclKind::Field(field) = &member.kind {
-                self.field(member, field)?;
+                if !member.has(Modifier::Const) {
+                    self.field(member, field)?;
+                }
             } else if let DeclKind::Method(method) = &member.kind {
                 if member.has(Modifier::Static) {
                     self.scope.static_methods.insert(&method.name.text);

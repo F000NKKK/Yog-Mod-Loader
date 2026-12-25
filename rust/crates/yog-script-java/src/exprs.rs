@@ -66,6 +66,13 @@ impl Gen<'_> {
             ExprKind::Char(c) => java_char(*c, &self.code.str(&c.to_string())),
             ExprKind::RawStr(s) => self.code.str(s),
             ExprKind::Str(segs) => self.string(e, segs),
+            ExprKind::Ident(name)
+                if !self.types.is_local(e)
+                    && let Some((_, qualified)) =
+                        self.initializer_constants.iter().find(|(n, _)| n == name) =>
+            {
+                qualified.clone()
+            }
             ExprKind::Ident(name) if let Some(field) = self.field_of(name) => field.to_string(),
             ExprKind::Ident(name) if self.cells.contains(name) => {
                 format!("{}.{REF_VALUE}", Self::ident(name))
