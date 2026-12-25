@@ -1374,9 +1374,10 @@ fn stdio_distinguishes_accessor_keywords_constants_and_user_identifiers() {
 fn stdio_highlights_typed_channel_binding_and_awaited_return() {
     let source = r#"using System.Threading.Channels;
 using System.Threading.Tasks;
+using System.Threading;
 public sealed class Worker {
-    public static async Task<i32> First(ChannelReader<i32> reader, Task<i32> gate) {
-        await foreach (i32 item in reader.ReadAllAsync()) {
+    public static async Task<i32> First(ChannelReader<i32> reader, Task<i32> gate, CancellationToken token) {
+        await foreach (i32 item in reader.ReadAllAsync(token)) {
             return item + await gate;
         }
         return 0;
@@ -1412,29 +1413,30 @@ public sealed class Worker {
     let result: SemanticTokens = serde_json::from_value(response["result"].clone()).unwrap();
     let marks = decode_marks(source, &result, legend);
     for (row, name, role) in [
-        (3, "async", "keyword"),
-        (4, "await", "keyword"),
-        (4, "ReadAllAsync", "method"),
-        (4, "item", "variable"),
-        (5, "item", "variable"),
+        (4, "async", "keyword"),
         (5, "await", "keyword"),
-        (5, "gate", "parameter"),
+        (5, "ReadAllAsync", "method"),
+        (5, "item", "variable"),
+        (6, "item", "variable"),
+        (6, "await", "keyword"),
+        (6, "gate", "parameter"),
+        (5, "token", "parameter"),
     ] {
         assert!(
             marks.contains(&(row, name.into(), role.into())),
             "{marks:?}"
         );
     }
-    let declaration = source.lines().nth(4).unwrap().find("item").unwrap();
-    let usage = source.lines().nth(5).unwrap().find("item").unwrap();
-    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":3,"method":"textDocument/documentHighlight","params":{"textDocument":{"uri":uri},"position":{"line":5,"character":usage}}})).unwrap();
+    let declaration = source.lines().nth(5).unwrap().find("item").unwrap();
+    let usage = source.lines().nth(6).unwrap().find("item").unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":3,"method":"textDocument/documentHighlight","params":{"textDocument":{"uri":uri},"position":{"line":6,"character":usage}}})).unwrap();
     let highlights = reply(&mut output);
     assert_eq!(highlights["id"], 3);
     assert_eq!(
         highlights["result"],
         json!([
-            {"range":{"start":{"line":4,"character":declaration},"end":{"line":4,"character":declaration+4}}},
-            {"range":{"start":{"line":5,"character":usage},"end":{"line":5,"character":usage+4}}}
+            {"range":{"start":{"line":5,"character":declaration},"end":{"line":5,"character":declaration+4}}},
+            {"range":{"start":{"line":6,"character":usage},"end":{"line":6,"character":usage+4}}}
         ])
     );
     write_frame(

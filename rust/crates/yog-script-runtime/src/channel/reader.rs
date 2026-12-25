@@ -66,6 +66,18 @@ impl<T> ChannelReader<T> {
         }
     }
 
+    /// Fused enumeration with cancellation. Cancellation wins before a
+    /// receive is polled; a suspended receive owns no queued item.
+    ///
+    /// # Errors
+    /// The observed token was cancelled.
+    pub async fn read_next_cancellable(
+        &self,
+        token: &CancellationToken,
+    ) -> Result<Option<T>, TaskError> {
+        token.race(async { Ok(self.read_next().await) }).await
+    }
+
     /// Wait for a value without consuming it. Another reader may win the item.
     pub async fn wait_to_read(&self) -> bool {
         loop {

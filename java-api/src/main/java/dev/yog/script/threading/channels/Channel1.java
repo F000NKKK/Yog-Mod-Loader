@@ -1,6 +1,8 @@
 package dev.yog.script.threading.channels;
 
 import dev.yog.script.TypedObject;
+import dev.yog.script.IDisposable;
+import dev.yog.script.threading.CancellationToken;
 import dev.yog.script.threading.tasks.Task;
 import dev.yog.script.threading.tasks.Task1;
 import java.util.ArrayDeque;
@@ -129,9 +131,15 @@ public final class Channel1<T> extends TypedObject {
 
     /** The next item, if there's one now (a waiting writer's moving in after it). */
     T tryRead() {
+        return tryRead(CancellationToken.None());
+    }
+
+    /** Observe cancellation before removing an item under the channel gate. */
+    T tryRead(CancellationToken token) {
         T item;
         Pending<T> moved = null;
         synchronized (this) {
+            token.ThrowIfCancellationRequested();
             item = items.pollFirst();
             if (item != null && !completed && !writers.isEmpty()) {
                 moved = writers.pollFirst();
@@ -159,6 +167,30 @@ public final class Channel1<T> extends TypedObject {
         }
         t.finish(now);
         return t;
+    }
+
+    /** A cancellable readiness observer owns no item. Remove it on
+     * cancellation and release the token registration on every settlement. */
+    Task1<Boolean> waitToRead(CancellationToken token) {
+        if (token.IsCancellationRequested()) {
+            Task1<Boolean> cancelled = new Task1<>();
+            cancelled.tryCancel();
+            return cancelled;
+        }
+        Task1<Boolean> ready = waitToRead();
+        if (!token.CanBeCanceled() || ready.IsCompleted()) {
+            return ready;
+        }
+        IDisposable registration = token.Register(() -> {
+            synchronized (this) {
+                readers.remove(ready);
+            }
+            // The producer may already have detached this observer;
+            // both settlements compete, but neither consumes an item.
+            ready.tryCancel();
+        });
+        ready.onDoneUncaptured(registration::Dispose);
+        return ready;
     }
 
     synchronized int count() {

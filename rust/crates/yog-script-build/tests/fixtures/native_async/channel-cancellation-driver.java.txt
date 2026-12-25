@@ -1,0 +1,73 @@
+((java.util.function.Supplier<String>) () -> {
+    var pre=new dev.yog.script.threading.CancellationTokenSource();
+    pre.Cancel();
+    var queued=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    queued.Writer().TryWrite(17);
+    var cancelled=t.ChannelCancellationWorkScript.ChannelCancellationWork.First(queued.Reader(),pre.Token());
+    for(int repeat=0;repeat<2;repeat++){
+        try{cancelled.Result();return "pre cancelled";}catch(java.util.concurrent.CancellationException expected){}
+    }
+    if(!cancelled.IsCanceled()||queued.Reader().TryRead()!=17)return "pre-cancel item lost";
+    queued.Writer().Complete();
+    try{t.ChannelCancellationWorkScript.ChannelCancellationWork.Sum(queued.Reader(),pre.Token()).Result();return "closed cancellation";}catch(java.util.concurrent.CancellationException expected){}
+    if(t.ChannelCancellationWorkScript.ChannelCancellationWork.None(queued.Reader()).Result()!=0)return "none empty";
+    var live=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    live.Writer().TryWrite(Integer.MAX_VALUE);live.Writer().TryWrite(1);live.Writer().Complete();
+    if(t.ChannelCancellationWorkScript.ChannelCancellationWork.Sum(live.Reader(),dev.yog.script.threading.CancellationToken.None()).Result()!=Integer.MIN_VALUE)return "none sum";
+    var pending=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    var source=new dev.yog.script.threading.CancellationTokenSource();
+    var task=t.ChannelCancellationWorkScript.ChannelCancellationWork.First(pending.Reader(),source.Token());
+    if(task.IsCompleted())return "not pending";
+    source.Cancel();
+    try{task.Result();return "pending cancellation";}catch(java.util.concurrent.CancellationException expected){}
+    try {
+        var readers=pending.getClass().getDeclaredField("readers");readers.setAccessible(true);
+        var callbacks=source.getClass().getDeclaredField("callbacks");callbacks.setAccessible(true);
+        synchronized(pending){if(!((java.util.List<?>)readers.get(pending)).isEmpty())return "retained channel observer";}
+        synchronized(source){if(callbacks.get(source)!=null&&!((java.util.Set<?>)callbacks.get(source)).isEmpty())return "retained cancellation observer";}
+    }catch(ReflectiveOperationException problem){throw new AssertionError(problem);}
+    pending.Writer().TryWrite(13);
+    if(pending.Reader().TryRead()!=13)return "pending lost item";
+    var between=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    between.Writer().TryWrite(1);between.Writer().TryWrite(2);
+    try{t.ChannelCancellationWorkScript.ChannelCancellationWork.CancelBetween(between).Result();return "between cancellation";}catch(java.util.concurrent.CancellationException expected){}
+    if(between.Reader().TryRead()!=2)return "between tail lost";
+    var ordinary=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    var notYet=new dev.yog.script.threading.CancellationTokenSource();
+    var first=t.ChannelCancellationWorkScript.ChannelCancellationWork.First(ordinary.Reader(),notYet.Token());
+    ordinary.Writer().TryWrite(21);
+    if(first.Result()!=21)return "first";
+    try {
+        var callbacks=notYet.getClass().getDeclaredField("callbacks");callbacks.setAccessible(true);
+        synchronized(notYet){if(callbacks.get(notYet)!=null&&!((java.util.Set<?>)callbacks.get(notYet)).isEmpty())return "success retained registration";}
+    }catch(ReflectiveOperationException problem){throw new AssertionError(problem);}
+    notYet.Cancel();
+    if(first.Result()!=21)return "success changed";
+    var inBody=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    inBody.Writer().TryWrite(3);inBody.Writer().TryWrite(4);
+    var bodyToken=new dev.yog.script.threading.CancellationTokenSource();
+    var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var body=t.ChannelCancellationWorkScript.ChannelCancellationWork.AwaitInside(inBody.Reader(),bodyToken.Token(),gate.Task());
+    if(body.IsCompleted())return "gate early";
+    bodyToken.Cancel();
+    if(body.IsCompleted())return "unrelated gate cancelled";
+    gate.SetResult(5);
+    try{body.Result();return "next receive not cancelled";}catch(java.util.concurrent.CancellationException expected){}
+    if(inBody.Reader().TryRead()!=4)return "body tail lost";
+    for(int n=0;n<128;n++){
+        final int value=n;
+        var input=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+        var token=new dev.yog.script.threading.CancellationTokenSource();
+        var race=t.ChannelCancellationWorkScript.ChannelCancellationWork.First(input.Reader(),token.Token());
+        var send=new Thread(()->input.Writer().TryWrite(value));
+        var cancel=new Thread(token::Cancel);
+        send.start();cancel.start();
+        try{send.join();cancel.join();}catch(InterruptedException interrupted){throw new AssertionError(interrupted);}
+        try{
+            if(race.Result()!=value||input.Reader().TryRead()!=null)return "race success lost or duplicated";
+        }catch(java.util.concurrent.CancellationException expected){
+            if(input.Reader().TryRead()!=value)return "race cancellation lost or duplicated";
+        }
+    }
+    return "PASS";
+}).get()

@@ -3,7 +3,7 @@ package dev.yog.script.threading.channels;
 import dev.yog.script.TypedObject;
 import dev.yog.script.YsPanic;
 import dev.yog.script.collections.generic.IAsyncEnumerable;
-import dev.yog.script.collections.generic.IAsyncEnumerator;
+import dev.yog.script.threading.CancellationToken;
 import dev.yog.script.threading.tasks.Task;
 import dev.yog.script.threading.tasks.Task1;
 
@@ -54,38 +54,12 @@ public final class ChannelReader<T> extends TypedObject {
     }
 
     public IAsyncEnumerable<T> ReadAllAsync() {
-        return () -> new IAsyncEnumerator<T>() {
-            private T current;
+        return ReadAllAsync(CancellationToken.None());
+    }
 
-            @Override
-            public T Current() {
-                return current;
-            }
-
-            @Override
-            public Task1<Boolean> MoveNextAsync() {
-                Task1<Boolean> moved = new Task1<>();
-                step(moved);
-                return moved;
-            }
-
-            private void step(Task1<Boolean> moved) {
-                T now = of.tryRead();
-                if (now != null) {
-                    current = now;
-                    moved.finish(true);
-                    return;
-                }
-                Task1<Boolean> more = of.waitToRead();
-                more.onDoneUncaptured(() -> {
-                    if (Boolean.TRUE.equals(more.Result())) {
-                        step(moved);
-                    } else {
-                        moved.finish(false);
-                    }
-                });
-            }
-        };
+    public IAsyncEnumerable<T> ReadAllAsync(CancellationToken token) {
+        java.util.Objects.requireNonNull(token);
+        return () -> new ChannelEnumerator<>(of, token);
     }
 
     public Task Completion() {

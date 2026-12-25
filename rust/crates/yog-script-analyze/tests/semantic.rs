@@ -913,9 +913,10 @@ public sealed class Worker {
 fn explicit_channel_binding_and_awaited_return_keep_semantic_references() {
     let source = r#"using System.Threading.Channels;
 using System.Threading.Tasks;
+using System.Threading;
 public sealed class Worker {
-    public static async Task<i32> First(ChannelReader<i32> reader, Task<i32> gate) {
-        await foreach (i32 item in reader.ReadAllAsync()) {
+    public static async Task<i32> First(ChannelReader<i32> reader, Task<i32> gate, CancellationToken token) {
+        await foreach (i32 item in reader.ReadAllAsync(token)) {
             return item + await gate;
         }
         return 0;
@@ -946,6 +947,7 @@ public sealed class Worker {
     for (name, kind) in [
         ("item", SemanticKind::Variable),
         ("gate", SemanticKind::Parameter),
+        ("token", SemanticKind::Parameter),
     ] {
         let declaration = role(name).find(|token| token.is_declaration).unwrap();
         assert_eq!(declaration.kind, kind);

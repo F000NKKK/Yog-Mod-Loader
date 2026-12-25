@@ -982,6 +982,30 @@ return, lazy fall-through, a second explicit awaited receive, pending
 return success/fault/cancellation, and raw floating payload on both
 backends. Native scheduler shutdown cancels a suspended reader or return
 expression without consuming a later value.
+The bundled `ChannelReader<T>.ReadAllAsync(CancellationToken token)`
+overload is now available on both backends; the parameterless overload
+remains unchanged at the source surface. Native scalar channel iteration
+binds the endpoint and proven token once in the enclosing frame, and
+awaits `read_next_cancellable(ys_token).await?` directly. The shared
+cancellation selector checks the token before polling the receive; None
+uses the existing fused receive without registering a cancellation
+observer. Cancelling an empty suspended receive leaves any later item
+untouched; a receive that already committed remains successful. The JVM
+shares one channel enumerator for both overloads. Its cancellable
+readiness observer owns no item, is removed from the channel when
+cancelled, and releases its token registration on settlement. No token
+callback or task continuation is invoked under the channel monitor.
+The token applies to enumeration, not to an unrelated await in the loop
+body. Cancellation settles the original task as cancelled, not faulted
+or falsely completed. Checked tests use the same authored source on the
+real JVM and generated Rust (debug/release), with pre-cancelled ready and
+drained channels, a pending read, cancellation between items, None,
+eager success, an unrelated body await, 128 concurrent writer/cancel
+races per run, and JVM registration cleanup after both cancellation and
+success. No item can be lost to a cancelled readiness observation.
+Arbitrary native async iterator parameters and cancellation of an
+unrelated awaited task remain separate features.
+
 The editor now classifies an applicable resolved bundled method (such
 as ReadAllAsync) as a method when it lacks a project declaration;
 it does not fabricate a definition/navigation location. Semantic

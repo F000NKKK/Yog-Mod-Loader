@@ -1,0 +1,47 @@
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+
+public sealed class ChannelCancellationWork {
+    public static async Task<i32> Sum(ChannelReader<i32> reader, CancellationToken token) {
+        let mut total = 0;
+        await foreach (i32 value in reader.ReadAllAsync(token)) {
+            total += value;
+        }
+        return total;
+    }
+
+    public static async Task<i32> First(ChannelReader<i32> reader, CancellationToken token) {
+        await foreach (let value in reader.ReadAllAsync(token)) {
+            return value;
+        }
+        return -1;
+    }
+
+    public static async Task<i32> CancelBetween(Channel<i32> channel) {
+        let source = new CancellationTokenSource();
+        let mut total = 0;
+        await foreach (let value in channel.Reader.ReadAllAsync(source.Token)) {
+            total += value;
+            source.Cancel();
+        }
+        return total;
+    }
+
+    public static async Task<i32> AwaitInside(ChannelReader<i32> reader, CancellationToken token, Task<i32> gate) {
+        let mut total = 0;
+        await foreach (let value in reader.ReadAllAsync(token)) {
+            let delta = await gate;
+            total += value + delta;
+        }
+        return total;
+    }
+
+    public static async Task<i32> None(ChannelReader<i32> reader) {
+        let mut total = 0;
+        await foreach (let value in reader.ReadAllAsync(CancellationToken.None)) {
+            total += value;
+        }
+        return total;
+    }
+}

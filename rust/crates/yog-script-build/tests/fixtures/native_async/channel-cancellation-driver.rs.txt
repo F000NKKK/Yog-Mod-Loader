@@ -1,0 +1,70 @@
+use yog_script_runtime::{Channel, CancellationSource, CancellationToken};
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+fn main() {
+    assert_eq!(PLAN.drivers, DriverPlan::Compute);
+    let source=CancellationSource::new();
+    source.cancel();
+    let queued=Channel::<i32>::unbounded();
+    queued.writer().try_write(17).unwrap();
+    let task=YsChannelCancellationWork::ys_First(queued.reader(),source.token());
+    assert_eq!(wait(task.observe()).unwrap_err(),TaskError::Cancelled);
+    assert_eq!(wait(task.observe()).unwrap_err(),TaskError::Cancelled);
+    assert_eq!(queued.reader().try_read(),Some(17));
+    queued.writer().complete();
+    assert_eq!(wait(YsChannelCancellationWork::ys_Sum(queued.reader(),source.token()).observe()).unwrap_err(),TaskError::Cancelled);
+    assert_eq!(*wait(YsChannelCancellationWork::ys_None(queued.reader()).observe()).unwrap(),0);
+    let live=Channel::<i32>::unbounded();
+    for x in [i32::MAX,1] {live.writer().try_write(x).unwrap();}
+    live.writer().complete();
+    assert_eq!(*wait(YsChannelCancellationWork::ys_Sum(live.reader(),CancellationToken::none()).observe()).unwrap(),i32::MIN);
+    let scheduler=Scheduler::from_plan(PLAN).unwrap();
+    let pending=Channel::<i32>::unbounded();
+    let source=CancellationSource::new();
+    let task=scheduler.with_context(||YsChannelCancellationWork::ys_First(pending.reader(),source.token()));
+    assert!(!task.is_completed());
+    source.cancel();
+    assert_eq!(wait(task.observe()).unwrap_err(),TaskError::Cancelled);
+    pending.writer().try_write(13).unwrap();
+    assert_eq!(pending.reader().try_read(),Some(13));
+    let between=Channel::<i32>::unbounded();
+    between.writer().try_write(1).unwrap();
+    between.writer().try_write(2).unwrap();
+    let result=YsChannelCancellationWork::ys_CancelBetween(between.clone());
+    assert_eq!(wait(result.observe()).unwrap_err(),TaskError::Cancelled);
+    assert_eq!(between.reader().try_read(),Some(2));
+    let ordinary=Channel::<i32>::unbounded();
+    let source=CancellationSource::new();
+    let task=scheduler.with_context(||YsChannelCancellationWork::ys_First(ordinary.reader(),source.token()));
+    ordinary.writer().try_write(21).unwrap();
+    assert_eq!(*wait(task.observe()).unwrap(),21);
+    source.cancel();
+    assert_eq!(*wait(task.observe()).unwrap(),21);
+    let input=Channel::<i32>::unbounded();
+    input.writer().try_write(3).unwrap();input.writer().try_write(4).unwrap();
+    let source=CancellationSource::new();
+    let gate=TaskCompletionSource::new();
+    let task=scheduler.with_context(||YsChannelCancellationWork::ys_AwaitInside(input.reader(),source.token(),gate.task()));
+    assert!(!task.is_completed());
+    source.cancel();
+    assert!(!task.is_completed());
+    gate.try_set_result(5);
+    assert_eq!(wait(task.observe()).unwrap_err(),TaskError::Cancelled);
+    assert_eq!(input.reader().try_read(),Some(4));
+    // Either concurrent winner is valid, but the item is never lost.
+    for value in 0..128 {
+        let input=Channel::<i32>::unbounded();
+        let source=CancellationSource::new();
+        let task=scheduler.with_context(||YsChannelCancellationWork::ys_First(input.reader(),source.token()));
+        std::thread::scope(|s| {
+            let writer=input.writer();
+            s.spawn(move||writer.try_write(value).unwrap());
+            s.spawn(||source.cancel());
+        });
+        match wait(task.observe()) {
+            Ok(actual)=>{assert_eq!(*actual,value);assert_eq!(input.reader().try_read(),None);}
+            Err(TaskError::Cancelled)=>assert_eq!(input.reader().try_read(),Some(value)),
+            Err(other)=>panic!("{other:?}"),
+        }
+    }
+    scheduler.shutdown(Duration::from_secs(1));
+}

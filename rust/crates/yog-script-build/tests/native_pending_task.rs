@@ -990,3 +990,34 @@ fn local_native_channel_iteration_cost() {
         include_str!("fixtures/native_async/channel-iteration-bench.rs.txt"),
     );
 }
+
+const CHANNEL_CANCELLATION: &str = include_str!("fixtures/native_async/ChannelCancellationWork.ys");
+
+#[test]
+fn native_channel_cancellation_binds_token_and_fuses_each_receive() {
+    let code = lower_project_with_runtime(&[NativeSource {
+        name: "ChannelCancellationWork.ys",
+        text: CHANNEL_CANCELLATION,
+    }])
+    .unwrap_or_else(|e| panic!("{e:#?}"))
+    .code;
+    assert!(code.contains("ys_reader.read_next_cancellable(ys_token).await?"));
+    assert!(code.contains("let ys_token = &v_token"));
+    assert!(!code.contains(".read_task()"));
+    run_native(
+        "ChannelCancellationWork.ys",
+        CHANNEL_CANCELLATION,
+        include_str!("fixtures/native_async/channel-cancellation-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn channel_cancellation_matches_real_jvm() {
+    let Some(result) = support::run(
+        &[("ChannelCancellationWork.ys", CHANNEL_CANCELLATION)],
+        include_str!("fixtures/native_async/channel-cancellation-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

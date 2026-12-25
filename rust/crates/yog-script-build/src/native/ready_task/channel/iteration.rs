@@ -7,7 +7,7 @@ use yog_script_analyze::{
     Type,
     ast::{Binding, Stmt},
 };
-use yog_script_ids::system::{ASYNC_ENUMERABLE, CHANNEL_READER};
+use yog_script_ids::system::{ASYNC_ENUMERABLE, CANCELLATION_TOKEN, CHANNEL_READER};
 
 use super::{ReadyBody, Result, emit, task_scalar};
 
@@ -36,8 +36,6 @@ impl ReadyBody<'_> {
         if !self.types.library_channel_iteration()
             || call.endpoint.owner != CHANNEL_READER
             || call.name != "ReadAllAsync"
-            || !call.args.is_empty()
-            || !call.taken.is_empty()
             || *call.result != Type::Own(ASYNC_ENUMERABLE.into(), vec![call.item.clone()])
             || self.types.item(iter) != Some(call.item)
         {
@@ -51,6 +49,14 @@ impl ReadyBody<'_> {
         {
             return Err("native await foreach binding requires the exact scalar item type".into());
         }
+        let token = match call.args {
+            [] if call.taken.is_empty() => None,
+            [token] if call.taken == [Type::own(CANCELLATION_TOKEN)] => Some(
+                self.token_expression(&token.value)?
+                    .ok_or("native await foreach requires a bundled cancellation token")?,
+            ),
+            _ => return Err("unsupported native channel iteration overload".into()),
+        };
         let receiver = call.receiver;
         self.check_new_local(&name.text)?;
         let local = emit::ident("v", &name.text)?;
@@ -61,10 +67,14 @@ impl ReadyBody<'_> {
         // A body consisting solely of a return cannot visit a second
         // element. Lower the one receive directly, avoiding a never-loop.
         let control = if single_return(body) { "if" } else { "while" };
-        let _ = writeln!(
-            code,
-            "{{ let ys_reader = &{receiver};\n{control} let Some({local}) = ys_reader.read_next().await {{"
-        );
+        let _ = writeln!(code, "{{ let ys_reader = &{receiver};");
+        let receive = if let Some(token) = token {
+            let _ = writeln!(code, "let ys_token = &{token};");
+            "ys_reader.read_next_cancellable(ys_token).await?"
+        } else {
+            "ys_reader.read_next().await"
+        };
+        let _ = writeln!(code, "{control} let Some({local}) = {receive} {{");
         self.locals.insert(name.text.clone());
         let result = self.channel_loop_scope(body, code);
         self.locals.remove(&name.text);

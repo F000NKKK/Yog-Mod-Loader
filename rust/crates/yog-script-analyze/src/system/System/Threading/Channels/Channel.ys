@@ -1,6 +1,7 @@
 namespace System.Threading.Channels;
 
 using System.Threading.Tasks;
+using System.Threading;
 
 /// What a bounded channel does with a write when it's full.
 public enum BoundedChannelFullMode { Wait, DropNewest, DropOldest, DropWrite }
@@ -56,6 +57,8 @@ public readonly class ChannelReader<T> {
     public Task<bool> WaitToReadAsync();
     /// Every item, as it comes, until the channel is completed: `await foreach`.
     public IAsyncEnumerable<T> ReadAllAsync();
+    /// Cancel a pending or subsequent receive without consuming its item.
+    public IAsyncEnumerable<T> ReadAllAsync(CancellationToken token);
     /// Done once the channel is completed and read.
     public Task Completion { get; }
     public i32 Count { get; }

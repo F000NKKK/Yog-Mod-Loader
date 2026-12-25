@@ -594,3 +594,31 @@ fn task_registration_racing_close_and_read_settles_at_most_once() {
         assert!(channel.reader().completion().is_completed_successfully());
     }
 }
+
+#[test]
+fn cancelled_channel_iteration_does_not_consume_or_retain_an_item() {
+    let channel = Channel::<i32>::unbounded();
+    let reader = channel.reader();
+    let writer = channel.writer();
+    let source = CancellationSource::new();
+    let token = source.token();
+    let mut next = pin!(reader.read_next_cancellable(&token));
+    assert!(
+        next.as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+    source.cancel();
+    writer.try_write(23).unwrap();
+    assert_eq!(wait(next), Err(TaskError::Cancelled));
+    assert_eq!(reader.try_read(), Some(23));
+    writer.complete();
+    assert_eq!(
+        wait(reader.read_next_cancellable(&token)),
+        Err(TaskError::Cancelled)
+    );
+    assert_eq!(
+        wait(reader.read_next_cancellable(&CancellationToken::none())),
+        Ok(None)
+    );
+}
