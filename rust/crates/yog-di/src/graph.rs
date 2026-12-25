@@ -18,6 +18,7 @@ type AsyncFactory = Box<dyn for<'a> Fn(&'a Scope) -> ResolveFuture<'a, Erased> +
 pub(crate) struct Entry {
     pub(crate) key: ServiceKey,
     pub(crate) lifetime: Lifetime,
+    pub(crate) cache_index: usize,
     pub(crate) dependencies: Vec<ServiceKey>,
     pub(crate) create: Option<Factory>,
     pub(crate) create_async: AsyncFactory,
@@ -50,10 +51,11 @@ impl Slot {
 pub(crate) struct Graph {
     pub(crate) entries: Vec<Entry>,
     indexes: HashMap<ServiceKey, usize>,
-    pub(crate) singletons: Vec<Option<Slot>>,
+    pub(crate) singletons: Vec<Slot>,
     pub(crate) requires_async: Vec<bool>,
-    // Dependencies precede their consumers, making release deterministic.
-    pub(crate) order: Vec<usize>,
+    // Dense slot indices follow dependency order within each lifetime.
+    singleton_order: Vec<usize>,
+    pub(crate) scoped_order: Vec<usize>,
     pub(crate) closed: bool,
     // Pending disposer futures are Send, not necessarily Sync; exclusive
     // disposal uses get_mut and never holds this lock across await.
@@ -62,20 +64,22 @@ pub(crate) struct Graph {
 
 impl Graph {
     pub(crate) fn new(
-        entries: Vec<Entry>,
+        mut entries: Vec<Entry>,
         indexes: HashMap<ServiceKey, usize>,
     ) -> Result<Self, Error> {
         let edges = dependency_indexes(&entries, &indexes)?;
         let order = topological_order(&entries, &edges)?;
         check_captive(&entries, &edges, &order)?;
         let requires_async = async_requirements(&entries, &edges, &order);
-        let singletons = slots(&entries, &requires_async, Lifetime::Singleton);
+        let (singleton_order, scoped_order) = cache_orders(&mut entries, &order);
+        let singletons = slots(&requires_async, &singleton_order);
         Ok(Self {
             entries,
             indexes,
             singletons,
             requires_async,
-            order,
+            singleton_order,
+            scoped_order,
             closed: false,
             disposal: Mutex::new(None),
         })
@@ -86,9 +90,9 @@ impl Graph {
         let disposal = self
             .disposal
             .get_mut()
-            .get_or_insert_with(|| Box::new(Disposal::new(self.order.len())));
+            .get_or_insert_with(|| Box::new(Disposal::new(self.singletons.len())));
         disposal
-            .drain(&mut self.singletons, &self.entries, &self.order)
+            .drain(&mut self.singletons, &self.entries, &self.singleton_order)
             .await
     }
 
@@ -103,34 +107,44 @@ impl Graph {
     }
 }
 
-/// Allocates a cache slot only for each entry of the specified lifetime.
-pub(crate) fn slots(
-    entries: &[Entry],
-    requires_async: &[bool],
-    lifetime: Lifetime,
-) -> Vec<Option<Slot>> {
-    entries
+/// Compile each cached entry's dense slot index once. Keeping the original
+/// dependency order within each lifetime preserves reverse teardown through
+/// transient dependencies without storing their unused slots.
+fn cache_orders(entries: &mut [Entry], order: &[usize]) -> (Vec<usize>, Vec<usize>) {
+    let mut singleton = Vec::new();
+    let mut scoped = Vec::new();
+    for index in order.iter().copied() {
+        let entry = &mut entries[index];
+        let lifetime_order = match entry.lifetime {
+            Lifetime::Singleton => &mut singleton,
+            Lifetime::Scoped => &mut scoped,
+            Lifetime::Transient => continue,
+        };
+        entry.cache_index = lifetime_order.len();
+        lifetime_order.push(index);
+    }
+    (singleton, scoped)
+}
+
+/// Allocate exactly the slots owned by this lifetime, including zero.
+pub(crate) fn slots(requires_async: &[bool], order: &[usize]) -> Vec<Slot> {
+    order
         .iter()
-        .zip(requires_async)
-        .map(|(entry, requires_async)| {
-            (entry.lifetime == lifetime).then(|| Slot::new(*requires_async))
-        })
+        .map(|&index| Slot::new(requires_async[index]))
         .collect()
 }
 
-pub(crate) fn release(slots: &mut [Option<Slot>], order: &[usize]) {
+pub(crate) fn release(slots: &mut [Slot]) {
     // Drop consumers first; escaped Arc handles still obey Rust ownership.
-    for index in order.iter().rev().copied() {
-        if let Some(slot) = slots[index].as_mut() {
-            drop(slot.take());
-        }
+    for slot in slots.iter_mut().rev() {
+        drop(slot.take());
     }
 }
 
 impl Drop for Graph {
     fn drop(&mut self) {
         drop(self.disposal.get_mut().take());
-        release(&mut self.singletons, &self.order);
+        release(&mut self.singletons);
     }
 }
 

@@ -282,19 +282,22 @@ fn scope_releases_consumers_before_dependencies_and_keeps_escaped_handles() {
     let mut builder = ContainerBuilder::new();
     let output = Arc::clone(&log);
     builder
-        .register::<Tracked<A>, _, _>(Lifetime::Scoped, (), move |()| {
+        .register::<Tracked<B>, _, _>(Lifetime::Scoped, dependency::<Tracked<A>>(), move |_| {
             Arc::new(Tracked {
-                id: 1,
+                id: 2,
                 log: Arc::clone(&output),
                 _tag: std::marker::PhantomData,
             })
         })
         .unwrap();
+    builder
+        .register::<Transient, _, _>(Lifetime::Transient, (), |()| Arc::new(Transient))
+        .unwrap();
     let output = Arc::clone(&log);
     builder
-        .register::<Tracked<B>, _, _>(Lifetime::Scoped, dependency::<Tracked<A>>(), move |_| {
+        .register::<Tracked<A>, _, _>(Lifetime::Scoped, (), move |()| {
             Arc::new(Tracked {
-                id: 2,
+                id: 1,
                 log: Arc::clone(&output),
                 _tag: std::marker::PhantomData,
             })

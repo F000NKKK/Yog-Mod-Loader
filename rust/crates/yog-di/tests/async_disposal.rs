@@ -1,3 +1,4 @@
+mod scope_layout;
 mod support;
 
 use std::sync::atomic::{AtomicUsize, Ordering};

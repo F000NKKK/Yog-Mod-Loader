@@ -13,14 +13,14 @@ use yog_sync::Mutex;
 /// way to invalidate or forcibly destroy an externally owned value.
 pub struct Scope {
     graph: Arc<Graph>,
-    scoped: Vec<Option<Slot>>,
+    scoped: Vec<Slot>,
     closed: bool,
     disposal: Mutex<Option<Box<Disposal>>>,
 }
 
 impl Scope {
     pub(crate) fn new(graph: Arc<Graph>) -> Self {
-        let scoped = slots(&graph.entries, &graph.requires_async, Lifetime::Scoped);
+        let scoped = slots(&graph.requires_async, &graph.scoped_order);
         Self {
             graph,
             scoped,
@@ -69,7 +69,7 @@ impl Scope {
             return Err(Error::AsyncActivationRequired(key));
         }
         let entry = &self.graph.entries[index];
-        let erased = match self.slot(index, entry.lifetime) {
+        let erased = match self.slot(entry) {
             Some(Slot::Sync(slot)) => self.cached(entry, slot)?,
             None => self.create(entry)?,
             Some(Slot::Async(_)) => return Err(Error::AsyncActivationRequired(key)),
@@ -108,7 +108,7 @@ impl Scope {
             return self.resolve_sync_index(key, index);
         }
         let entry = &self.graph.entries[index];
-        let erased = match self.slot(index, entry.lifetime) {
+        let erased = match self.slot(entry) {
             Some(Slot::Async(slot)) => match slot.claim().await {
                 Claim::Cached(value) => value,
                 Claim::Activate(activation) => {
@@ -133,16 +133,20 @@ impl Scope {
         let disposal = self
             .disposal
             .get_mut()
-            .get_or_insert_with(|| Box::new(Disposal::new(self.graph.order.len())));
+            .get_or_insert_with(|| Box::new(Disposal::new(self.scoped.len())));
         disposal
-            .drain(&mut self.scoped, &self.graph.entries, &self.graph.order)
+            .drain(
+                &mut self.scoped,
+                &self.graph.entries,
+                &self.graph.scoped_order,
+            )
             .await
     }
 
-    fn slot(&self, index: usize, lifetime: Lifetime) -> Option<&Slot> {
-        match lifetime {
-            Lifetime::Singleton => self.graph.singletons[index].as_ref(),
-            Lifetime::Scoped => self.scoped[index].as_ref(),
+    fn slot(&self, entry: &Entry) -> Option<&Slot> {
+        match entry.lifetime {
+            Lifetime::Singleton => Some(&self.graph.singletons[entry.cache_index]),
+            Lifetime::Scoped => Some(&self.scoped[entry.cache_index]),
             Lifetime::Transient => None,
         }
     }
@@ -180,6 +184,6 @@ impl Scope {
 impl Drop for Scope {
     fn drop(&mut self) {
         drop(self.disposal.get_mut().take());
-        release(&mut self.scoped, &self.graph.order);
+        release(&mut self.scoped);
     }
 }

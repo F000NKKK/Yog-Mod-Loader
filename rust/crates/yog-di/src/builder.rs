@@ -115,6 +115,7 @@ impl ContainerBuilder {
         self.add(Entry {
             key,
             lifetime,
+            cache_index: 0,
             dependencies: keys,
             create: Some(Box::new(move |scope| {
                 let (dependencies, factory) = sync.as_ref();
@@ -236,6 +237,7 @@ impl ContainerBuilder {
         self.add(Entry {
             key,
             lifetime,
+            cache_index: 0,
             dependencies: keys,
             create: None,
             dispose: None,

@@ -32,7 +32,7 @@ impl Disposal {
     /// drain before their dependencies, including after a reported error.
     pub(crate) async fn drain(
         &mut self,
-        slots: &mut [Option<Slot>],
+        slots: &mut [Slot],
         entries: &[Entry],
         order: &[usize],
     ) -> Result<(), Error> {
@@ -60,7 +60,7 @@ impl Disposal {
             }
             self.remaining -= 1;
             let index = order[self.remaining];
-            let Some(service) = slots[index].as_mut().and_then(Slot::take) else {
+            let Some(service) = slots[self.remaining].take() else {
                 continue;
             };
             if let Some(dispose) = entries[index].dispose.as_ref() {
