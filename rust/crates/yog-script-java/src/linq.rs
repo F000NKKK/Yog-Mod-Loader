@@ -92,6 +92,16 @@ impl Gen<'_> {
         if prefix == plan.stages.len() && matches!(plan.terminal, PipelineTerminal::Single) {
             return Some(self.array_window(&source, &plan.stages).single(&source));
         }
+        if prefix == plan.stages.len()
+            && let PipelineTerminal::ElementAt(index) = &plan.terminal
+        {
+            let index = self.expr(index);
+            let window = self.array_window(&source, &plan.stages);
+            return Some(format!(
+                "({source})[dev.yog.script.host.Array.checkedWindowIndex({}, {}, {}, {index})]",
+                window.start, window.length, window.reversed
+            ));
+        }
         let special = plan.stages[..prefix].iter().any(|stage| {
             matches!(
                 stage,
@@ -168,6 +178,12 @@ impl Gen<'_> {
             PipelineTerminal::Single => format!(
                 "{code}.reduce(($ysLinqLeft,$ysLinqRight) -> {{ throw new java.lang.IllegalStateException(\"the sequence has more than one item\"); }}).orElseThrow(() -> new java.lang.IllegalStateException(\"the sequence has no items\"))"
             ),
+            PipelineTerminal::ElementAt(index) => {
+                let index = self.expr(index);
+                format!(
+                    "{code}.skip(dev.yog.script.host.Array.checkedWindowIndex(0, java.lang.Integer.MAX_VALUE, false, {index})).findFirst().orElseThrow(() -> new java.lang.IllegalStateException(\"the sequence has no items\"))"
+                )
+            }
             PipelineTerminal::Sum(ty) => match ty {
                 Type::I32 => format!("{code}.reduce(0, java.lang.Math::addExact)"),
                 Type::I64 => format!("{code}.reduce(0L, java.lang.Math::addExact)"),

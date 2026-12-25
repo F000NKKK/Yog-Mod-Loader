@@ -17,6 +17,15 @@ import dev.yog.script.collections.generic.Order;
 public final class Array {
     private Array() {}
 
+    /** Internal bounds check for checked generated LINQ windows. A logical
+     * index is resolved in constant time without materializing the window. */
+    public static int checkedWindowIndex(int start, int length, boolean reversed, int index) {
+        if (index < 0 || index >= length) {
+            throw new IllegalStateException("the sequence has no items");
+        }
+        return reversed ? start + length - 1 - index : start + index;
+    }
+
     /** Internal primitive encounter-order stream for checked generated LINQ
      * windows. No reversed array, interface view or boxed element is made.
      * The range is checked before constructing the stream, as Arrays.stream. */

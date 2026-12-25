@@ -331,3 +331,52 @@ fn checked_single_preserves_cardinality_and_fused_pipeline() {
     }
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn checked_element_at_preserves_index_and_fused_pipeline() {
+    let code = lower(
+        "PrimitiveElementAt.ys",
+        include_str!("fixtures/native_linq_pipeline/PrimitiveElementAt.ys"),
+    )
+    .unwrap_or_else(|e| panic!("{e:#?}"))
+    .code;
+    assert!(code.contains("the sequence has no items"));
+    assert!(code.contains(".nth(ys_index)"));
+    assert!(!code.contains(".collect::<Vec<_>>()"));
+    let directory =
+        std::env::temp_dir().join(format!("yog-native-element-at-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let input = directory.join("main.rs");
+    std::fs::write(
+        &input,
+        format!(
+            "{code}\n{}",
+            include_str!("fixtures/native_linq_pipeline/element_at_rust_driver.txt")
+        ),
+    )
+    .unwrap();
+    let executable = directory.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for flags in [&[][..], &["-O"][..]] {
+        let result = Command::new(&rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&input)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let output = Command::new(&executable).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}

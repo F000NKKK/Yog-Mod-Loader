@@ -177,3 +177,41 @@ public sealed class IndexQueries {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn same_authored_element_at_uses_checked_windows_and_fused_queries() {
+    let Some(result) = support::run(
+        &[(
+            "PrimitiveElementAt.ys",
+            include_str!("fixtures/native_linq_pipeline/PrimitiveElementAt.ys"),
+        )],
+        r#"((java.util.function.Supplier<String>) () -> {
+            var q = new t.PrimitiveElementAtScript.PrimitiveElementAt();
+            for (int n=0;n<20;n++) for (int seed=0;seed<7;seed++) {
+                int[] values=new int[n];for(int i=0;i<n;i++)values[i]=(i*3+seed)%7-3;
+                for(int index:new int[]{Integer.MIN_VALUE,-1,0,1,2,7,30,Integer.MAX_VALUE}) {
+                    try {
+                        int actual=q.Direct(values,index);
+                        if(index<0||index>=values.length||actual!=values[index])return "direct wrong";
+                    }catch(IllegalStateException e){if(index>=0&&index<values.length||!e.getMessage().equals("the sequence has no items"))return "direct error";}
+                    for(int take:new int[]{-1,0,1,2,7,30,Integer.MAX_VALUE}){
+                        var expected=new java.util.ArrayList<Integer>();
+                        for(int i=values.length-1;i>=Math.max(0,values.length-Math.max(0,take));i--)if(values[i]>0)expected.add(values[i]*3);
+                        try {
+                            int actual=q.Fused(values,take,index);
+                            if(index<0||index>=expected.size()||actual!=expected.get(index))return "fused wrong";
+                        }catch(IllegalStateException e){if(index>=0&&index<expected.size()||!e.getMessage().equals("the sequence has no items"))return "fused error";}
+                    }
+                }
+            }
+            if(q.LongWindow(new long[]{Long.MIN_VALUE,7,9},1,1)!=Long.MIN_VALUE)return "long";
+            if(q.BoolWindow(new boolean[]{true,false},2,1))return "bool";
+            if(Float.floatToRawIntBits(q.FloatWindow(new float[]{1,-0.0f},0))!=0x80000000)return "float";
+            if(Double.doubleToRawLongBits(q.DoubleValue(new double[]{Double.longBitsToDouble(0x7ff0000000001234L)},0))!=0x7ff0000000001234L)return "double";
+            return "PASS";
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

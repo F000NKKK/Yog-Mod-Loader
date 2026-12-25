@@ -144,6 +144,20 @@ pub(super) fn emit_pipeline(
         .count();
     let (source, prefix) = window_prefix(source, plan.stages.drain(..window), types, scope)?;
     if plan.stages.is_empty()
+        && let PipelineTerminal::ElementAt(index) = &plan.terminal
+    {
+        let index = expression(index, types, scope)?;
+        let name = &source.name;
+        let access = if source.reversed {
+            format!("{name}.len().checked_sub(ys_index + 1).and_then(|i| {name}.get(i))")
+        } else {
+            format!("{name}.get(ys_index)")
+        };
+        return Ok(format!(
+            "{{ {prefix} let ys_index = usize::try_from({index}).ok().expect(\"the sequence has no items\"); *{access}.expect(\"the sequence has no items\") }}"
+        ));
+    }
+    if plan.stages.is_empty()
         && (window != 0
             || matches!(
                 plan.terminal,
@@ -287,6 +301,12 @@ fn emit_terminal(
         PipelineTerminal::Single => format!(
             "{{ let mut ys_iter = {code}; let ys_one = ys_iter.next().expect(\"the sequence has no items\"); assert!(ys_iter.next().is_none(), \"the sequence has more than one item\"); ys_one }}"
         ),
+        PipelineTerminal::ElementAt(index) => {
+            let index = expression(index, types, scope)?;
+            format!(
+                "{{ let ys_index = usize::try_from({index}).ok().expect(\"the sequence has no items\"); {code}.nth(ys_index).expect(\"the sequence has no items\") }}"
+            )
+        }
         PipelineTerminal::Sum(ty) => {
             let scalar = collection_scalar::scalar(&ty)?;
             match ty {

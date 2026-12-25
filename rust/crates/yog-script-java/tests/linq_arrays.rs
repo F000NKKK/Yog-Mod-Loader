@@ -281,3 +281,30 @@ public sealed class Query {
     ));
     assert!(java.contains("Enumerable.Single("), "{java}");
 }
+
+#[test]
+fn element_at_direct_and_fused_only_for_total_indices_and_callbacks() {
+    let source = r#"
+using System.Linq;
+public sealed class Query {
+    public readonly bool Direct(in bool[] a, i32 index) => a.ElementAt(index);
+    public readonly f32 Window(in f32[] a, i32 take, i32 index) => a.TakeLast(take).Reverse().ElementAt(index);
+    public readonly i32 Filter(in i32[] a, i32 index) => a.Where(x => x > 0).ElementAt(index);
+    public readonly i32 Risk(in i32[] a, i32 divisor, i32 index) => a.Where(x => x / divisor > 0).ElementAt(index);
+    public readonly i32 RiskIndex(in i32[] a, i32 divisor) => a.ElementAt(10 / divisor);
+    public readonly i32? Default(in i32[] a, i32 index) => a.ElementAtOrDefault(index);
+}
+"#;
+    let java = support::java(source).unwrap();
+    assert_eq!(
+        java.matches("Array.checkedWindowIndex(").count(),
+        3,
+        "{java}"
+    );
+    assert!(
+        java.contains(".skip(dev.yog.script.host.Array.checkedWindowIndex"),
+        "{java}"
+    );
+    assert_eq!(java.matches("Enumerable.ElementAt(").count(), 2, "{java}");
+    assert!(java.contains("Enumerable.ElementAtOrDefault("), "{java}");
+}

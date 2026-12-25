@@ -211,6 +211,7 @@ pub enum PipelineTerminal<'a> {
     First,
     Last,
     Single,
+    ElementAt(&'a Expr),
     Sum(Type),
     Min(Type),
     Max(Type),
@@ -248,6 +249,7 @@ impl Types {
                     | PipelineTerminal::First
                     | PipelineTerminal::Last
                     | PipelineTerminal::Single
+                    | PipelineTerminal::ElementAt(_)
                     | PipelineTerminal::Sum(_)
                     | PipelineTerminal::Min(_)
                     | PipelineTerminal::Max(_)
@@ -336,6 +338,17 @@ impl Types {
                 },
                 selector,
             ));
+        }
+        if name == "ElementAt" && result == item {
+            let [index] = args else { return None };
+            if index.name.is_some()
+                || index.pass.is_some()
+                || self.of(&index.value) != Some(&Type::I32)
+                || !self.total_scalar_expression(&index.value)
+            {
+                return None;
+            }
+            return Some((PipelineTerminal::ElementAt(&index.value), None));
         }
         let terminal = match (name, result) {
             ("Count", Type::I32) => PipelineTerminal::Count,

@@ -1,0 +1,28 @@
+fn outcome(f: impl FnOnce() -> i32 + std::panic::UnwindSafe, expected: Option<i32>) {
+    match (std::panic::catch_unwind(f), expected) {
+        (Ok(v), Some(one)) => assert_eq!(v, one),
+        (Err(err), None) => assert_eq!(err.downcast_ref::<&str>().copied().or_else(|| err.downcast_ref::<String>().map(String::as_str)), Some("the sequence has no items")),
+        _ => panic!("wrong index outcome"),
+    }
+}
+fn main() {
+    std::panic::set_hook(Box::new(|_| {}));
+    let q = YsPrimitiveElementAt::new();
+    for n in 0..20 {
+        for seed in 0..7 {
+            let a=(0..n).map(|i|(i*3+seed)%7-3).collect::<Vec<i32>>();
+            for index in [i32::MIN,-1,0,1,2,7,30,i32::MAX] {
+                outcome(||q.ys_Direct(&a,index),usize::try_from(index).ok().and_then(|i|a.get(i)).copied());
+                for take in [-1,0,1,2,7,30,i32::MAX] {
+                    let t=take.max(0) as usize;
+                    let want=a[a.len().saturating_sub(t)..].iter().rev().filter(|x|**x>0).map(|x|x*3).collect::<Vec<_>>();
+                    outcome(||q.ys_Fused(&a,take,index),usize::try_from(index).ok().and_then(|i|want.get(i)).copied());
+                }
+            }
+        }
+    }
+    assert_eq!(q.ys_LongWindow(&[i64::MIN,7,9],1,1),i64::MIN);
+    assert!(!q.ys_BoolWindow(&[true,false],2,1));
+    assert_eq!(q.ys_FloatWindow(&[1.0,-0.0],0).to_bits(),0x80000000);
+    assert_eq!(q.ys_DoubleValue(&[f64::from_bits(0x7ff0000000001234)],0).to_bits(),0x7ff0000000001234);
+}

@@ -1,0 +1,14 @@
+using System.Linq;
+
+public sealed class PrimitiveElementAt {
+    public readonly i32 Direct(in i32[] values, i32 index) => values.ElementAt(index);
+    public readonly i64 LongWindow(in i64[] values, i32 skip, i32 index) =>
+        values.Reverse().Skip(skip).ElementAt(index);
+    public readonly f32 FloatWindow(in f32[] values, i32 index) =>
+        values.TakeLast(2).Reverse().ElementAt(index);
+    public readonly bool BoolWindow(in bool[] values, i32 take, i32 index) =>
+        values.Take(take).ElementAt(index);
+    public readonly f64 DoubleValue(in f64[] values, i32 index) => values.ElementAt(index);
+    public readonly i32 Fused(in i32[] values, i32 take, i32 index) =>
+        values.TakeLast(take).Reverse().Where(x => x > 0).Select(x => x * 3).ElementAt(index);
+}
