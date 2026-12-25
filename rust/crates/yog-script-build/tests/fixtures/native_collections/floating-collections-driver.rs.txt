@@ -1,0 +1,98 @@
+fn canonical(v: f32) -> u32 {
+    if v.is_nan() { 0x7fc00000 } else { v.to_bits() }
+}
+fn canonical64(v: f64) -> u64 {
+    if v.is_nan() { 0x7ff8000000000000 } else { v.to_bits() }
+}
+fn main() {
+    let edge = [
+        0.0, -0.0, 1.0, -1.0, f32::from_bits(1), f32::MAX,
+        f32::INFINITY, f32::NEG_INFINITY, f32::NAN,
+        f32::from_bits(0xffc00042), f32::from_bits(0x7fc12345),
+    ];
+    let wide = [0.0, -0.0, f64::NAN, f64::from_bits(0xfff8000000000042), f64::INFINITY, f64::NEG_INFINITY];
+    for a in wide {
+        for b in wide {
+            assert_eq!(YsFloatingCollections::ys_DoubleKey(a,b), canonical64(a)==canonical64(b));
+        }
+    }
+    for a in edge {
+        for b in edge {
+            let equal = canonical(a) == canonical(b);
+            assert_eq!(YsFloatingCollections::ys_Equal(&[a], &[b]), equal);
+            assert_eq!(YsFloatingCollections::ys_EqualList(&[a], &[b]), equal);
+            let mut list = YsFloatingCollections::new();
+            list.ys_Add(a);
+            assert_eq!(list.ys_Find(b), if equal {0}else{-1});
+            assert_eq!(list.ys_RemoveValue(b), equal);
+            assert_eq!(list.ys_Snapshot().len(), if equal {0}else{1});
+            let mut map = YsFloatingCollections::new();
+            assert!(map.ys_TryPut(a, b));
+            assert_eq!(map.ys_Has(b), equal);
+            assert!(map.ys_HasValue(b));
+            assert_eq!(map.ys_Get(a).to_bits(), b.to_bits());
+            assert_eq!(map.ys_Missing(b), !equal);
+            assert_eq!(map.ys_Remove(b), equal);
+        }
+    }
+    let mut map = YsFloatingCollections::new();
+    let nan = f32::from_bits(0x7fc12345);
+    assert!(map.ys_TryPut(f32::NAN, -0.0));
+    assert!(!map.ys_TryPut(nan, 1.0));
+    assert_eq!(map.ys_Effects(),1212);
+    assert_eq!(map.ys_Lookup(nan, 9.0).to_bits(), (-0.0f32).to_bits());
+    assert_eq!(map.ys_Effects(),12121);
+    assert_eq!(map.ys_Lookup(0.0, 9.0),9.0);
+    assert_eq!(map.ys_Effects(),1212112);
+    assert_eq!(map.ys_Eager(nan, 9.0).to_bits(),(-0.0f32).to_bits());
+    assert_eq!(map.ys_Effects(),121211212);
+    map.ys_Put(-0.0, nan);
+    assert_eq!(map.ys_Effects(),121211212i32.wrapping_mul(100).wrapping_add(12));
+    assert_eq!(map.ys_Get(-0.0).to_bits(),nan.to_bits());
+    assert!(!map.ys_Has(0.0));
+    assert_eq!(map.ys_Stored(),2);
+    map.ys_Clear();
+    assert_eq!(map.ys_Stored(),0);
+    assert!(std::panic::catch_unwind(||YsFloatingCollections::ys_Duplicate(nan,f32::NAN)).is_err());
+
+    for n in 0..=65 {
+        let a = (0..n).map(|i| if i%7==0 { f32::NAN } else { -0.0 }).collect::<Vec<_>>();
+        let mut b = a.iter().map(|x| if x.is_nan() { f32::from_bits(0xffc12345) } else { *x }).collect::<Vec<_>>();
+        assert!(YsFloatingCollections::ys_Equal(&a,&b));
+        for i in 0..n {
+            let previous=b[i]; b[i]=0.0;
+            assert!(!YsFloatingCollections::ys_Equal(&a,&b));
+            b[i]=previous;
+        }
+        let a = (0..n).map(|i| if i%7==0 { f64::NAN } else { -0.0 }).collect::<Vec<_>>();
+        let mut b = a.iter().map(|x| if x.is_nan() { f64::from_bits(0xfff8000000000042) } else { *x }).collect::<Vec<_>>();
+        assert!(YsFloatingCollections::ys_EqualDouble(&a,&b));
+        for i in 0..n {
+            let previous=b[i]; b[i]=0.0;
+            assert!(!YsFloatingCollections::ys_EqualDouble(&a,&b));
+            b[i]=previous;
+        }
+    }
+    let mut seed = 0x7b42a313u32;
+    let mut next = || { seed ^= seed<<13;seed ^= seed>>17;seed ^= seed<<5;f32::from_bits(seed) };
+    for n in [0,1,7,8,15,16,17,31,32,63,64,127,128,1024,4096] {
+        let values=(0..n).map(|_|next()).collect::<Vec<_>>();
+        let mut other=values.clone();
+        let same=YsFloatingCollections::ys_Copy(&values);
+        assert!(same.iter().zip(&values).all(|(a,b)|a.to_bits()==b.to_bits()));
+        assert_eq!(YsFloatingCollections::ys_Count(&values),n);
+        assert_eq!(YsFloatingCollections::ys_LongCount(&values),i64::from(n));
+        assert_eq!(YsFloatingCollections::ys_Any(&values),n!=0);
+        if n>0 {
+            other[n as usize-1]=next();
+            let eq=values.iter().zip(&other).all(|(a,b)|canonical(*a)==canonical(*b));
+            assert_eq!(YsFloatingCollections::ys_Equal(&values,&other),eq);
+            assert!(!YsFloatingCollections::ys_Equal(&values,&other[..other.len()-1]));
+        }
+        let appended=YsFloatingCollections::ys_CopyAndAppend(&values,-0.0);
+        assert_eq!(appended[0].to_bits(),(-0.0f32).to_bits());
+        assert_eq!(appended.len(),values.len()*2+1);
+        assert!(appended[1..].iter().zip(values.iter().rev().cycle()).all(|(a,b)|a.to_bits()==b.to_bits()));
+    }
+    assert_eq!(YsFloatingCollections::ys_SumArray(&[1.0,2.0,4.0]),7.0);
+}

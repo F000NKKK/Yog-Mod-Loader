@@ -1,4 +1,5 @@
 mod body;
+mod collection_scalar;
 mod collections;
 pub(super) mod dictionary;
 mod linq;
@@ -105,7 +106,7 @@ impl Scope<'_> {
     pub(super) fn decl_type(&self, ty: &ast::Type) -> Result<String> {
         if let Some((_, item)) = self.collections.written(ty) {
             let item = decl_type(item)?;
-            if matches!(item.as_str(), "u8" | "f32") {
+            if item == "u8" {
                 return Err(
                     "native local-only scalar collection views require a flat array".into(),
                 );
@@ -133,7 +134,7 @@ impl Scope<'_> {
 
     pub(super) fn checked_type(&self, ty: &Type) -> Result<String> {
         if let Some((_, item)) = self.collections.checked(ty) {
-            return Ok(format!("Vec<{}>", numeric_type(item)?));
+            return Ok(format!("Vec<{}>", collection_scalar::scalar(item)?));
         }
         match ty {
             Type::Own(name, args)
@@ -536,7 +537,7 @@ fn nullable_binary(
         && let Type::Nullable(item) = a
     {
         return Some((|| {
-            if item.as_ref() != b || numeric_type(item).is_err() {
+            if item.as_ref() != b || collection_scalar::scalar(item).is_err() {
                 return Err("native coalescing requires an exact scalar fallback".into());
             }
             let lookup = dictionary::nullable_lookup(left, types, scope)?;

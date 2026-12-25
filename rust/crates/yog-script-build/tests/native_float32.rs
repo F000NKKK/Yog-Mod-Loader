@@ -83,7 +83,6 @@ fn local_float32_does_not_change_service_abi_or_enable_unchecked_features() {
         "public sealed class C { public f32[] F(ref f32[] x) => x; }",
         "public sealed class C { public void Touch(ref f32[] x, in f32[] y) { x[0] = y[0]; } public void F(ref f32[] x) { Touch(ref x, in x); } }",
         "public sealed class C { public void F(ref f32[] x) { x = new f32[2]; } }",
-        "public sealed class C { private List<f32> _values = new List<f32>(); }",
         "public sealed class C { public i32 F(f32 x) { checked { return (i32)x; } } }",
     ] {
         assert!(lower("Refusal.ys", source).is_err(), "{source}");

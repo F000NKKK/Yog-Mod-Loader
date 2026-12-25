@@ -2,7 +2,7 @@
 //! operations that do not observe insertion order are lowered to HashMap.
 //! Views, enumerators, arbitrary aliases and escaping values are rejected.
 
-use super::{Result, Scope, expression, ident, numeric_type, ty};
+use super::{Result, Scope, collection_scalar, expression, ident, ty};
 use yog_script_analyze::{
     Type, Types,
     ast::{self, Arg, BinOp, Expr, ExprKind, Name},
@@ -10,13 +10,15 @@ use yog_script_analyze::{
 use yog_script_ids::system::DICTIONARY;
 
 pub(in crate::native) fn layout(key: &Type, value: &Type) -> Result<String> {
-    if !matches!(key, Type::I32 | Type::I64 | Type::Bool) {
-        return Err("native dictionary requires an integral or boolean key".into());
-    }
+    let key = match key {
+        Type::F32 => "u32",
+        Type::F64 => "u64",
+        Type::I32 | Type::I64 | Type::Bool => collection_scalar::scalar(key)?,
+        _ => return Err("unsupported native dictionary key".into()),
+    };
     Ok(format!(
-        "::std::collections::HashMap<{}, {}>",
-        numeric_type(key)?,
-        numeric_type(value)?
+        "::std::collections::HashMap<{key}, {}>",
+        collection_scalar::scalar(value)?
     ))
 }
 
@@ -27,9 +29,13 @@ pub(in crate::native) fn declared_layout(ty: &ast::Type, scope: &Scope<'_>) -> R
         .ok_or("native dictionary declaration requires the bundled type")?;
     let key = super::decl_type(key)?;
     let value = super::decl_type(value)?;
-    if !matches!(key.as_str(), "i32" | "i64" | "bool")
-        || !matches!(value.as_str(), "i32" | "i64" | "bool" | "f64")
-    {
+    let key = match key.as_str() {
+        "f32" => "u32",
+        "f64" => "u64",
+        "i32" | "i64" | "bool" => key.as_str(),
+        _ => return Err("unsupported native dictionary key declaration".into()),
+    };
+    if !matches!(value.as_str(), "i32" | "i64" | "bool" | "f32" | "f64") {
         return Err("unsupported native dictionary scalar declaration".into());
     }
     Ok(format!("::std::collections::HashMap<{key}, {value}>"))
@@ -151,7 +157,7 @@ pub(super) fn index(
         .dictionary(ty(types, receiver)?)
         .ok_or("expected native dictionary")?;
     let place = place(receiver, types, scope)?;
-    let key = exact(key, key_type, types, scope)?;
+    let key = collection_scalar::key_expression(key_type, &exact(key, key_type, types, scope)?);
     Ok(format!("{{ let key = {key}; {place}[&key] }}"))
 }
 
@@ -179,7 +185,7 @@ pub(super) fn assign(
             return Err("native dictionary compound assignment is not supported".into());
         }
         let receiver = mutable_place(expr, types, scope)?;
-        let key = exact(key, key_type, types, scope)?;
+        let key = collection_scalar::key_expression(key_type, &exact(key, key_type, types, scope)?);
         let value = exact(value, value_type, types, scope)?;
         Ok(format!(
             "{{ let key = {key}; let value = {value}; let _ = {receiver}.insert(key, value); }}\n"
@@ -210,7 +216,7 @@ pub(super) fn nullable_lookup(value: &Expr, types: &Types, scope: &Scope<'_>) ->
         return Err("native nullable expression must be a scalar dictionary lookup".into());
     };
     if !matches!(&callee.kind, ExprKind::Member { name, safe: false, .. } if name.text == "TryGetValue")
-        || !matches!(ty(types, value)?, Type::Nullable(item) if numeric_type(item).is_ok())
+        || !matches!(ty(types, value)?, Type::Nullable(item) if collection_scalar::scalar(item).is_ok())
         || types.operator(value).is_some()
         || types.conversion(value).is_some()
         || types.recast(value).is_some()
@@ -283,25 +289,32 @@ impl DictionaryCall<'_, '_> {
         exact(&arg.value, ty, self.types, self.scope)
     }
 
+    fn key_argument(&self, arg: &Arg) -> Result<String> {
+        Ok(collection_scalar::key_expression(
+            self.key,
+            &self.argument(arg, self.key)?,
+        ))
+    }
+
     fn render(&self, nullable: bool) -> Result<String> {
         let place = &self.place;
         match (self.name, self.args) {
             ("Add" | "TryAdd", [key, item]) => self.add(key, item),
             ("TryGetValue", [key]) if nullable => Ok(format!(
                 "{{ let key = {}; {place}.get(&key).copied() }}",
-                self.argument(key, self.key)?
+                self.key_argument(key)?
             )),
             ("ContainsKey", [key]) => Ok(format!(
                 "{{ let key = {}; {place}.contains_key(&key) }}",
-                self.argument(key, self.key)?
+                self.key_argument(key)?
             )),
             ("Remove", [key]) => self.mutation(format!(
                 "{{ let key = {}; {place}.remove(&key).is_some() }}",
-                self.argument(key, self.key)?
+                self.key_argument(key)?
             )),
             ("GetValueOrDefault", [key, fallback]) => Ok(format!(
                 "{{ let key = {}; let fallback = {}; {place}.get(&key).copied().unwrap_or(fallback) }}",
-                self.argument(key, self.key)?,
+                self.key_argument(key)?,
                 self.argument(fallback, self.item)?
             )),
             ("ContainsValue", [value]) => self.contains_value(value),
@@ -313,7 +326,7 @@ impl DictionaryCall<'_, '_> {
     }
 
     fn add(&self, key: &Arg, item: &Arg) -> Result<String> {
-        let key = self.argument(key, self.key)?;
+        let key = self.key_argument(key)?;
         let item = self.argument(item, self.item)?;
         let place = &self.place;
         let vacant = "::std::collections::hash_map::Entry::Vacant";
@@ -337,8 +350,8 @@ impl DictionaryCall<'_, '_> {
         let value = self.argument(value, self.item)?;
         let compare = match self.item {
             // Boxed JVM equality treats signed zeros distinctly and NaNs equally.
-            Type::F64 => "item.to_bits() == needle.to_bits() || (item.is_nan() && needle.is_nan())",
-            Type::I32 | Type::I64 | Type::Bool => "*item == needle",
+            Type::F32 | Type::F64 => collection_scalar::float_equality("item", "needle"),
+            Type::I32 | Type::I64 | Type::Bool => "*item == needle".to_owned(),
             _ => return Err("unsupported native dictionary value equality".into()),
         };
         Ok(format!(

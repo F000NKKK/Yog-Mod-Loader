@@ -1,0 +1,62 @@
+((java.util.function.Supplier<String>) () -> {
+    var edge = new float[]{0.0f,-0.0f,1f,-1f,Float.intBitsToFloat(1),Float.MAX_VALUE,Float.POSITIVE_INFINITY,Float.NEGATIVE_INFINITY,Float.NaN,Float.intBitsToFloat(0xffc00042),Float.intBitsToFloat(0x7fc12345)};
+    var wide = new double[]{0.0,-0.0,Double.NaN,Double.longBitsToDouble(0xfff8000000000042L),Double.POSITIVE_INFINITY,Double.NEGATIVE_INFINITY};
+    for(double first:wide) for(double second:wide)
+        if(t.FloatingCollectionsScript.FloatingCollections.DoubleKey(first,second)!=(Double.doubleToLongBits(first)==Double.doubleToLongBits(second)))return "double key";
+    for(float first:edge)for(float second:edge){
+        boolean equal=Float.floatToIntBits(first)==Float.floatToIntBits(second);
+        if(t.FloatingCollectionsScript.FloatingCollections.Equal(new float[]{first},new float[]{second})!=equal)return "array equal";
+        var src=new dev.yog.script.collections.generic.List<Float>();src.Add(first);
+        if(t.FloatingCollectionsScript.FloatingCollections.EqualList(src,new float[]{second})!=equal)return "list equal";
+        var list=new t.FloatingCollectionsScript.FloatingCollections();
+        list.Add(first);
+        if(list.Find(second)!=(equal?0:-1)||list.RemoveValue(second)!=equal||list.Snapshot().length!=(equal?0:1))return "list";
+        var map=new t.FloatingCollectionsScript.FloatingCollections();
+        if(!map.TryPut(first,second)||map.Has(second)!=equal||!map.HasValue(second)||Float.floatToRawIntBits(map.Get(first))!=Float.floatToRawIntBits(second)||map.Missing(second)==equal||map.Remove(second)!=equal)return "map";
+    }
+    var map=new t.FloatingCollectionsScript.FloatingCollections();
+    float nan=Float.intBitsToFloat(0x7fc12345);
+    if(!map.TryPut(Float.NaN,-0.0f)||map.TryPut(nan,1f)||map.Effects()!=1212)return "duplicate/effects";
+    if(Float.floatToRawIntBits(map.Lookup(nan,9f))!=0x80000000||map.Effects()!=12121)return "hit";
+    if(map.Lookup(0.0f,9f)!=9f||map.Effects()!=1212112)return "miss";
+    if(Float.floatToRawIntBits(map.Eager(nan,9f))!=0x80000000||map.Effects()!=121211212)return "eager";
+    map.Put(-0.0f,nan);
+    if(map.Effects()!=121211212*100+12||Float.floatToRawIntBits(map.Get(-0.0f))!=0x7fc12345||map.Has(0.0f)||map.Stored()!=2)return "index";
+    map.Clear();
+    if(map.Stored()!=0)return "clear";
+    try{t.FloatingCollectionsScript.FloatingCollections.Duplicate(nan,Float.NaN);return "duplicate accepted";}catch(IllegalArgumentException ex){}
+    for (int n=0;n<=65;n++) {
+        float[] left=new float[n], right=new float[n];
+        double[] wideLeft=new double[n], wideRight=new double[n];
+        for(int i=0;i<n;i++){
+            left[i]=i%7==0?Float.NaN:-0.0f; right[i]=i%7==0?Float.intBitsToFloat(0xffc12345):-0.0f;
+            wideLeft[i]=i%7==0?Double.NaN:-0.0; wideRight[i]=i%7==0?Double.longBitsToDouble(0xfff8000000000042L):-0.0;
+        }
+        if(!t.FloatingCollectionsScript.FloatingCollections.Equal(left,right)||!t.FloatingCollectionsScript.FloatingCollections.EqualDouble(wideLeft,wideRight))return "block NaN";
+        for(int i=0;i<n;i++){
+            float prev=right[i];right[i]=0.0f;
+            double prevWide=wideRight[i];wideRight[i]=0.0;
+            if(t.FloatingCollectionsScript.FloatingCollections.Equal(left,right)||t.FloatingCollectionsScript.FloatingCollections.EqualDouble(wideLeft,wideRight))return "block mismatch";
+            right[i]=prev;wideRight[i]=prevWide;
+        }
+    }
+    var random=new java.util.Random(0x7b42a313);
+    for(int n:new int[]{0,1,7,8,15,16,17,31,32,63,64,127,128,1024,4096}){
+        float[] values=new float[n];
+        for(int i=0;i<n;i++)values[i]=Float.intBitsToFloat(random.nextInt());
+        var copy=t.FloatingCollectionsScript.FloatingCollections.Copy(values);
+        for(int i=0;i<n;i++)if(Float.floatToRawIntBits(copy[i])!=Float.floatToRawIntBits(values[i]))return "copy";
+        if(t.FloatingCollectionsScript.FloatingCollections.Count(values)!=n||t.FloatingCollectionsScript.FloatingCollections.LongCount(values)!=n||t.FloatingCollectionsScript.FloatingCollections.Any(dev.yog.script.host.Array.AsList(values))!=(n!=0))return "count";
+        var other=values.clone();
+        if(n>0){
+            other[n-1]=Float.intBitsToFloat(random.nextInt());
+            if(t.FloatingCollectionsScript.FloatingCollections.Equal(values,other)!=java.util.Arrays.equals(values,other))return "random equality";
+            if(t.FloatingCollectionsScript.FloatingCollections.Equal(values,java.util.Arrays.copyOf(other,n-1)))return "length";
+        }
+        var appended=t.FloatingCollectionsScript.FloatingCollections.CopyAndAppend(values,-0.0f);
+        if(appended.length!=n*2+1||Float.floatToRawIntBits(appended[0])!=0x80000000)return "append";
+        for(int i=1;i<appended.length;i++)if(Float.floatToRawIntBits(appended[i])!=Float.floatToRawIntBits(values[n-1-(i-1)%n]))return "reverse";
+    }
+    if(t.FloatingCollectionsScript.FloatingCollections.SumArray(new float[]{1f,2f,4f})!=7f)return "sum";
+    return "PASS";
+}).get()

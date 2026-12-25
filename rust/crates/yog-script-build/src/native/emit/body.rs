@@ -1,5 +1,5 @@
 //! Lower checked statements while preserving owned array moves and borrowed places.
-use super::{Result, Scope, binary, expression, ident, local_scalar, numeric_type, ty};
+use super::{Result, Scope, binary, collection_scalar, expression, ident, local_scalar, ty};
 use yog_script_analyze::{
     Type, Types,
     ast::{Binding, Block, Expr, ExprKind, Stmt},
@@ -100,7 +100,7 @@ impl<'a> Body<'a> {
         let item = if matches!(ty(self.types, iter)?, Type::Array(_, 1)) {
             local_scalar(item)?
         } else {
-            numeric_type(item)?
+            collection_scalar::scalar(item)?
         };
         if let Some(declared) = declared
             && self.scope.decl_type(declared)? != item

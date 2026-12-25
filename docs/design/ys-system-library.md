@@ -127,7 +127,41 @@ System.Linq.Expressions       Expression<Func<…>> (`ys.md` §3)
 
 ### Lowering collection queries
 
-The checked overload, library declaration provenance, element type and storage produce one query plan shared by the JVM and native Rust renderers; source code uses ordinary `System.Linq` calls. On the JVM, direct `Count()`, `LongCount()`, `Any()`, `ToArray()` and `SequenceEqual()` on local, one-dimensional primitive arrays avoid the `IEnumerable<T>` adapter and boxing. `SequenceEqual` uses `java.util.Arrays.equals`, preserving the library's equality semantics (including floating-point NaN and signed zero) and null rejection. The JVM can select its own vectorized mismatch intrinsic. User-defined extensions, interface-typed sources, predicates, uncertain conversions and non-local expressions use the general sequence path, without changing evaluation order. `ToArray()` creates a detached primitive array using JVM array cloning, including when the source is empty. Native Rust also lowers `Count`, `Any`, `ToArray` and `SequenceEqual` for local `i32`, `i64`, `bool` and `f64` arrays directly against existing storage; `ToArray` explicitly copies the borrowed slice into owned storage. Integer and Boolean comparisons use slice equality, while floating-point comparison retains the existing JVM library's NaN and signed-zero semantics. Native local and private owned instance `List<T>` storage (`T` = `i32`, `i64`, `bool`, `f64`) lowers to `Vec<T>`, and `in List<T>`, `in IReadOnlyList<T>`, `in IReadOnlyCollection<T>` and `in IEnumerable<T>` parameters use borrowed slices for provably contiguous sources. Array-to-sequence-view and list-to-sequence-view calls preserve storage without allocating an interface object. Read-only `foreach` over a borrowed contiguous primitive sequence emits a slice iterator yielding copied scalars; early `break` and `continue` preserve loop behavior. Dynamic enumerable implementations, mutable iteration, escaping views and async iteration are outside this native subset. Empty and contiguous-source construction, indexing, `Count`, `IsReadOnly`, `Add`, `AddRange`, `Insert`, `Remove`, `RemoveAt`, `Clear`, `Reverse`, `Contains`, `IndexOf`, `ToArray` and integral/Boolean `Sort` are supported in this subset; the same primitive LINQ terminals can use the native view. Private instance fields require fresh owned list initialization; field access and supported calls use the vector directly, and `ToArray` returns a detached copy. Arbitrary implementations of the interface, escaping lists, interface fields, field aliasing/reassignment, general enumerable sources, other native types and terminals (including `LongCount`, not lowered by the native terminal emitter yet) are rejected explicitly. The JVM still uses the general sequence implementation for interface sources and callbacks. Neither backend silently substitutes a user-authored extension.
+The checked overload, library declaration provenance, element type and storage produce one query plan shared by the JVM and native Rust renderers; source code uses ordinary `System.Linq` calls. On the JVM, direct `Count()`, `LongCount()`, `Any()`, `ToArray()` and `SequenceEqual()` on local, one-dimensional primitive arrays avoid the `IEnumerable<T>` adapter and boxing. `SequenceEqual` uses `java.util.Arrays.equals`, preserving the library's equality semantics (including floating-point NaN and signed zero) and null rejection. The JVM can select its own vectorized mismatch intrinsic. User-defined extensions, interface-typed sources, predicates, uncertain conversions and non-local expressions use the general sequence path, without changing evaluation order. `ToArray()` creates a detached primitive array using JVM array cloning, including when the source is empty. Native Rust also lowers `Count`, `LongCount`, `Any`, `ToArray` and `SequenceEqual` for local `i32`, `i64`, `bool`, `f32` and `f64` arrays directly against existing storage; `ToArray` explicitly copies the borrowed slice into owned storage. Integer and Boolean comparisons use slice equality, while floating-point comparison retains the existing JVM library's NaN and signed-zero semantics. Native local and private owned instance `List<T>` storage (`T` = `i32`, `i64`, `bool`, `f32`, `f64`) lowers to `Vec<T>`, and `in List<T>`, `in IReadOnlyList<T>`, `in IReadOnlyCollection<T>` and `in IEnumerable<T>` parameters use borrowed slices for provably contiguous sources. Array-to-sequence-view and list-to-sequence-view calls preserve storage without allocating an interface object. Read-only `foreach` over a borrowed contiguous primitive sequence emits a slice iterator yielding copied scalars; early `break` and `continue` preserve loop behavior. Dynamic enumerable implementations, mutable iteration, escaping views and async iteration are outside this native subset. Empty and contiguous-source construction, indexing, `Count`, `IsReadOnly`, `Add`, `AddRange`, `Insert`, `Remove`, `RemoveAt`, `Clear`, `Reverse`, `Contains`, `IndexOf`, `ToArray` and integral/Boolean `Sort` are supported in this subset; the same primitive LINQ terminals can use the native view. Private instance fields require fresh owned list initialization; field access and supported calls use the vector directly, and `ToArray` returns a detached copy. Arbitrary implementations of the interface, escaping lists, interface fields, field aliasing/reassignment, general enumerable sources, other native types and terminals are rejected explicitly. The JVM still uses the general sequence implementation for interface sources and callbacks. Neither backend silently substitutes a user-authored extension.
+
+
+#### Fixed-width floating sequence equality
+
+The generated native floating terminal compares 64-byte chunks (16 f32 or
+8 f64 elements) using bit equality OR paired NaN classification. A
+non-short-circuit Boolean reduction within the chunk permits LLVM SIMD;
+the loop short-circuits between failed blocks, retains the scalar
+small-array/tail path and rejects mismatched lengths or first elements
+before scanning. There are no unsafe casts, boxed values, extra buffers or
+ISA assumptions. This is boxed collection equality only; IEEE scalar
+comparison is unchanged.
+
+Actual JVM/native fixtures check every mismatch position across block
+boundaries 0–65, distinct NaN payloads, signed zero, floating dictionary
+key/value operations, eager and lazy defaults, and detached collection
+copies. The actual generated Rust fixture benchmark on AMD EPYC 9V45,
+Rust 1.100, CPU 3, median nine alternating samples, equal arrays with
+different NaN encodings, scalar reference → generated (ns):
+
+| Element count | f32 portable -O | f32 native CPU | f64 portable -O | f64 native CPU |
+|---:|---:|---:|---:|---:|
+| 1024 | 328.16 → 98.84 | 359.37 → 49.71 | 517.04 → 268.79 | 322.35 → 93.20 |
+| 65536 | 22194.57 → 8111.27 | 22081.74 → 3238.75 | 33265.74 → 23964.31 | 20920.04 → 8335.47 |
+
+The first-mismatch path remains approximately scalar latency, and very
+small f32 slices can pay about 1–1.5 ns of dispatch overhead. Actual x86-64
+native disassembly shows zmm loads and packed comparison masks for the
+16-element block; portable builds select their available ISA. This is
+local sequence equality, not full mod speed. To repeat, generate
+`FloatingCollections.ys` with `yog-script-generator script`, append
+`floating-equality-bench.rs.txt` from the same test fixture directory,
+compile with `rustc --edition 2024 -O` and optionally
+`-C target-cpu=native`, then pin the executable to one core.
 
 Native sealed classes can initialize private list storage at declaration and run a checked constructor body on the fresh instance. Multiple constructors use the checked overload index; the original first constructor remains `new`, and subsequent overloads have distinct `new_overload_N` entry points. Borrowed flat-array arguments are passed as slices, and ownership checks still reject incomplete fields, aliasing and constructor chains outside this subset.
 
@@ -183,8 +217,9 @@ runs on a real JVM and native Rust in debug and release, including a decimal
 midpoint and the least subnormal, NaNs/infinities, signed zeros, conversions,
 edge arithmetic and in-place depth writes. NaN payload bits are not an
 arithmetic portability contract. This change is local native lowering:
-provider wire types, generic `f32` collections, native LINQ terminals and
-async task payloads, and unsupported math functions remain separate.
+provider wire types, native async task payloads and unsupported math
+functions remain separate. The supported generic collection subset now
+includes binary32 as described above.
 Mixed-width implicit coercion and checked conversion contexts remain refused.
 On an AMD EPYC 9V45, actual generator output compiled with Rust 1.100
 `-O` uses scalar `subss`/`mulss` for the edge calculation and packed
@@ -276,8 +311,11 @@ host noise and do not establish an overall FPS improvement.
 ### Native scalar dictionaries
 
 A fresh local or private owned `Dictionary<TKey, TValue>` can use unboxed
-native `HashMap<K, V>` storage for `i32`, `i64` or `bool` keys and
-`i32`, `i64`, `bool` or `f64` values. Only the bundled declaration is
+native `HashMap<K, V>` storage for `i32`, `i64`, `bool`, `f32` and
+`f64` keys and values. Floating keys are stored as canonical u32/u64
+bit representations: all NaNs share one key, signed zeros remain distinct.
+Canonicalization evaluates the key once before value/fallback expressions;
+it does not alter the original floating payload of stored values. Only the bundled declaration is
 recognized. The native subset includes the empty constructor, `Count`,
 index reads/writes, `Add`, `TryAdd`, `ContainsKey`, `ContainsValue`,
 `Remove`, `GetValueOrDefault` and `Clear`. It evaluates keys, values and

@@ -100,7 +100,6 @@ fn native_dictionary_rejects_order_observation_and_aliasing() {
         "public sealed class Bad { public static i32 Run() { let mut d = new Dictionary<i32,i32>(); foreach (let key in d.Keys) { return key; } return 0; } }",
         "public sealed class Bad { public static Dictionary<i32,i32> Run() => new Dictionary<i32,i32>(); }",
         "public sealed class Bad { public static i32 Run(in Dictionary<i32,i32> d) => d.Count; }",
-        "public sealed class Bad { public static i32 Run() { let mut d = new Dictionary<f64,i32>(); d.Add(1.0,2); return d.Count; } }",
         "public sealed class Bad { public static i32 Run() { let mut d = new Dictionary<i32,i32>(); d.Add(1,2); d[1] += 3; return d[1]; } }",
         "public sealed class Bad { private readonly Dictionary<i32,i32> _map = new Dictionary<i32,i32>(); public void Mutate() { _map.Clear(); } }",
         "public sealed class Bad { private Dictionary<i32,i32> _map = new Dictionary<i32,i32>(); public readonly void Mutate() { _map[1] = 2; } }",

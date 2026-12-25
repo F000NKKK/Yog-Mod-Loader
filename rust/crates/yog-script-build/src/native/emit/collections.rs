@@ -1,6 +1,6 @@
 //! Direct native storage for an owned List and borrowed sequence views.
 //! No aliases or dynamically dispatched interface implementations are inferred.
-use super::{Result, Scope, expression, numeric_type, ty};
+use super::{Result, Scope, collection_scalar, expression, ty};
 use yog_script_analyze::{
     CollectionKind, Type, Types,
     ast::{Arg, Expr, ExprKind, Pass},
@@ -27,7 +27,7 @@ pub(super) fn construct(value: &Expr, types: &Types, scope: &Scope<'_>) -> Resul
     {
         return Err("unsupported native list initializer".into());
     }
-    let scalar = numeric_type(element)?;
+    let scalar = collection_scalar::scalar(element)?;
     match args.as_deref().unwrap_or_default() {
         [] => Ok(format!("Vec::<{scalar}>::new()")),
         [source] => Ok(format!(
@@ -216,8 +216,8 @@ impl ListCall<'_, '_> {
             return Ok(format!("({place}).contains(&{needle})"));
         }
         let test = match self.element {
-            Type::I32 | Type::I64 | Type::Bool => "*v == needle",
-            Type::F64 => "v.to_bits() == needle.to_bits() || (v.is_nan() && needle.is_nan())",
+            Type::I32 | Type::I64 | Type::Bool => "*v == needle".to_owned(),
+            Type::F32 | Type::F64 => collection_scalar::float_equality("v", "needle"),
             _ => return Err("unsupported native list equality type".into()),
         };
         let find = format!("({place}).iter().position(|v| {test})");

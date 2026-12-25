@@ -1,0 +1,74 @@
+using System.Linq;
+
+public sealed class FloatingCollections {
+    private List<f32> _values = new List<f32>();
+    private Dictionary<f32, f32> _map = new Dictionary<f32, f32>();
+    private i32 _effects = 0;
+
+    public i32 Effects => _effects;
+    public i32 Stored => _map.Count;
+
+    private f32 Key(f32 value) {
+        _effects = _effects * 10 + 1;
+        return value;
+    }
+
+    private f32 Value(f32 value) {
+        _effects = _effects * 10 + 2;
+        return value;
+    }
+
+    public bool TryPut(f32 key, f32 value) => _map.TryAdd(Key(key), Value(value));
+
+    public void Put(f32 key, f32 value) {
+        _map[Key(key)] = Value(value);
+    }
+
+    public readonly bool Has(f32 key) => _map.ContainsKey(key);
+    public readonly bool HasValue(f32 value) => _map.ContainsValue(value);
+    public readonly f32 Get(f32 key) => _map[key];
+    public readonly bool Missing(f32 key) => _map.TryGetValue(key) == null;
+    public f32 Lookup(f32 key, f32 fallback) => _map.TryGetValue(Key(key)) ?? Value(fallback);
+    public f32 Eager(f32 key, f32 fallback) => _map.GetValueOrDefault(Key(key), Value(fallback));
+    public bool Remove(f32 key) => _map.Remove(key);
+    public void Clear() { _map.Clear(); }
+
+    public void Add(f32 value) { _values.Add(value); }
+    public bool RemoveValue(f32 value) => _values.Remove(value);
+    public readonly i32 Find(f32 value) => _values.IndexOf(value);
+    public readonly f32[] Snapshot() => _values.ToArray();
+
+    public static bool Equal(in f32[] left, in f32[] right) => left.SequenceEqual(in right);
+    public static bool EqualDouble(in f64[] left, in f64[] right) => left.SequenceEqual(in right);
+    public static bool EqualList(in List<f32> values, in f32[] other) => values.SequenceEqual(in other);
+    public static i32 Count(in f32[] values) => values.Count();
+    public static i64 LongCount(in f32[] values) => values.LongCount();
+    public static bool Any(in IReadOnlyCollection<f32> values) => values.Any();
+    public static f32[] Copy(in f32[] values) => values.ToArray();
+    public static f32[] CopyAndAppend(in f32[] values, f32 value) {
+        let mut result = new List<f32>(in values);
+        result.AddRange(in values);
+        result.Add(value);
+        result.Reverse();
+        return result.ToArray();
+    }
+    public static f32 Sum(in IEnumerable<f32> values) {
+        let mut result = 0.0f32;
+        foreach (let value in values) {
+            result += value;
+        }
+        return result;
+    }
+    public static f32 SumArray(in f32[] values) => Sum(in values);
+
+    public static bool DoubleKey(f64 first, f64 second) {
+        let mut map = new Dictionary<f64, i32>();
+        map.Add(first, 9);
+        return map.ContainsKey(second) && map[second] == 9;
+    }
+    public static void Duplicate(f32 first, f32 second) {
+        let mut map = new Dictionary<f32, f32>();
+        map.Add(first, 1.0f32);
+        map.Add(second, 2.0f32);
+    }
+}
