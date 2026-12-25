@@ -1,8 +1,9 @@
 {
-  "expected_sha": "3ca725d3caa68076dce23e15d5c366ac714534ae",
+  "expected_sha": "860bff0e0594fd94eba3ff49f34fb023e53fc87f",
   "packages": [
-    "yog-di",
-    "yog-symbols"
+    "yog-script-runtime",
+    "yog-codegen-java",
+    "yog-script-ids"
   ],
   "publish": true
 }
