@@ -1,8 +1,14 @@
 //! Unmodified value-model sources from VLSI, compiled by the real native backend.
+mod support;
+
 use std::{fs, process::Command};
 use yog_script_build::native::{NativeSource, lower, lower_project};
 
 const RECORDS: &[(&str, &str)] = &[
+    (
+        "MeshBufferCursor.ys",
+        include_str!("fixtures/native_records/MeshBufferCursor.ys"),
+    ),
     (
         "CellChangeFactory.ys",
         "public sealed class CellChangeFactory {
@@ -48,9 +54,26 @@ fn actual_vlsi_records_construct_and_copy_without_heap_objects() {
     assert!(!generated.code.contains("Vec<"));
     assert!(!generated.code.contains("Box<"));
     assert!(generated.exports.is_empty());
-    assert!(generated.code.contains("#[inline]\npub fn ys_Create"));
+    for name in ["Create", "Seek", "Advance", "Width"] {
+        assert!(
+            generated
+                .code
+                .contains(&format!("#[inline]\npub fn ys_{name}(")),
+            "missing hint for {name}"
+        );
+    }
     let driver = r#"
 fn main() {
+    for address in 0..=65535 {
+        for components in [1, 3] {
+            let mut cursor = YsMeshBufferCursor::new(0, 0, 4096, components).ys_Seek(address);
+            for k in 0..=components {
+                assert_eq!(cursor.ys_Address(), (address + k / components) % 4096);
+                assert_eq!(cursor.ys_Component(), k % components);
+                cursor = cursor.ys_Advance();
+            }
+        }
+    }
     assert_eq!(std::mem::size_of::<YsLongRange>(), 16);
     let long_range = YsLongRange::new(-7_000_000_000, 5_000_000_000);
     assert_eq!(long_range.ys_Width(), 12_000_000_000);
@@ -143,4 +166,19 @@ fn record_construction_requires_exact_positional_components() {
             "{method}"
         );
     }
+}
+
+#[test]
+fn jvm_mesh_cursor_matches_native_and_wire_arithmetic() {
+    let source = [(
+        "MeshBufferCursor.ys",
+        include_str!("fixtures/native_records/MeshBufferCursor.ys"),
+    )];
+    let Some(result) = support::run(
+        &source,
+        include_str!("fixtures/native_records/mesh-cursor-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
 }

@@ -1,0 +1,10 @@
+// A write cursor over the circular mesh buffer. A vertex advances through
+// three coordinates; an index advances after each word.
+public record MeshBufferCursor(i32 Address, i32 Component, i32 Capacity, i32 Components) {
+    public readonly MeshBufferCursor Seek(i32 address) => new MeshBufferCursor(
+        address % Capacity, 0, Capacity, Components);
+
+    public readonly MeshBufferCursor Advance() => new MeshBufferCursor(
+        Component + 1 == Components ? (Address + 1) % Capacity : Address,
+        Component + 1 == Components ? 0 : Component + 1, Capacity, Components);
+}

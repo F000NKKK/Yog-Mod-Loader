@@ -181,6 +181,7 @@ impl<'a> Records<'a> {
             {
                 return Err("native record method requires an exact result type".into());
             }
+            let inline = super::inline_policy::hint(member, method, &checked.types, &scope);
             let value = self.expression(value, checked, &scope)?;
             let visibility = if member.has(Modifier::Public) {
                 "pub "
@@ -188,7 +189,7 @@ impl<'a> Records<'a> {
                 ""
             };
             methods.push_str(&format!(
-                "{visibility}fn {}({}) -> {ret} {{ {value} }}\n",
+                "{inline}{visibility}fn {}({}) -> {ret} {{ {value} }}\n",
                 emit::ident("ys", &method.name.text)?,
                 params.join(", ")
             ));

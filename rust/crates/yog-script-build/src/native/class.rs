@@ -2,7 +2,6 @@
 //! computed properties. Unsupported reference semantics are rejected.
 
 mod constructor;
-mod inline_policy;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,7 +13,9 @@ use yog_script_analyze::{
     },
 };
 
-use super::{PublicClassMembers, PublicConstants, Result, RustSource, emit, record::Records};
+use super::{
+    PublicClassMembers, PublicConstants, Result, RustSource, emit, inline_policy, record::Records,
+};
 use constructor::Fields;
 
 pub(super) fn source<'a>(

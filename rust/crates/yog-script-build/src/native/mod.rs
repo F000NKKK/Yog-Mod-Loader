@@ -4,6 +4,7 @@
 mod class;
 mod emit;
 mod files;
+mod inline_policy;
 mod project;
 mod provider;
 mod ready_task;

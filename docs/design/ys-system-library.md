@@ -359,6 +359,14 @@ async lowering are not marked by this pass. It does not emit
 `#[inline(always)]`, alter public symbol names, float rounding, ownership,
 wire/provider ABI, or Java output.
 
+The same checked shape policy also applies to readonly positional-record
+methods. `MeshBufferCursor.ys`, used by the VLSI register writer, exercises
+returning the same value-record type after a conditional circular transition.
+All 65,536 register addresses, one- and three-component cursors, and their
+wrap transitions agree on native Rust (debug/release) and actual JVM. The
+optimized independent cursor consumer already inlines these particularly
+small methods without hints; no separate speedup is attributed to the hint.
+
 The actual VLSI FaceLighting and ViewVertex sources are native compiler
 fixtures. A generated library and independent Rust consumer compile in
 debug and optimized modes and compare 32768 binary32 triangle shades with
