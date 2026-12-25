@@ -23,8 +23,17 @@
         if(dev.yog.script.Shared.Same(count,t.HostServicesScript.HostServices.Count(second)))return "scope separation";
         if(count.Value()!=17)return "count";
         var consumer=new t.HostServicesScript.HostServices(6);
+        if(!dev.yog.script.Shared.Same(clock,t.HostServicesScript.HostServices.TryClock(first))
+            || !dev.yog.script.Shared.Same(primary,t.HostServicesScript.HostServices.TryPrimary(first))
+            || !t.HostServicesScript.HostServices.ActivatesClock(first)
+            || consumer.ReadOptional(first,3)!=93||consumer.ReadOptionalCount(first)!=23||consumer.ReadOptionalPrimary(first)!=79)return "optional identity";
         if(consumer.ReadShared(ys,3)!=93||consumer.ReadSharedCount(count)!=23||consumer.Relay(ys,3)!=93)return "borrowed handle";
-        if(consumer.ReadSettings(new dev.yog.script.Shared<>(new t.SettingsScript.Settings(-8,15)))!=23)return "borrowed record";
+        var settings=new dev.yog.script.Shared<>(new t.SettingsScript.Settings(-8,15));
+        if(consumer.ReadSettings(settings)!=23)return "borrowed record";
+        var recordBuilder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+        recordBuilder.Register(dev.yog.script.Type.Of(t.SettingsScript.Settings.class),dev.yog.script.dependencyinjection.Lifetime.Singleton,()->settings);
+        var recordScope=recordBuilder.Build().CreateScope();
+        if(!dev.yog.script.Shared.Same(settings,t.HostServicesScript.HostServices.TrySettings(recordScope))||consumer.ReadOptionalSettings(recordScope)!=23||consumer.ReadOptionalSettings(first)!=6)return "optional record";
         if(consumer.Read(first,3)!=93||consumer.ReadPrimary(first)!=79||consumer.ReadCount(first)!=23||
             consumer.Direct(first)!=42||consumer.FromService(first)!=48)return "consumer";
 
@@ -50,19 +59,32 @@
         if(consumer.OptionalCount(first)!=23)return "optional registered";
         for(int n=0;n<128;n++)if(consumer.Read(transientScope,3)!=2*n+9)return "transient result";
         if(calls.get()!=128)return "duplicate resolution";
+        if(consumer.ReadOptional(transientScope,3)!=265||calls.get()!=129||!t.HostServicesScript.HostServices.ActivatesClock(transientScope)||calls.get()!=130||consumer.ReadOptionalPrimary(transientScope)!=6)return "optional single lookup";
         var asyncBuilder=new dev.yog.script.dependencyinjection.ContainerBuilder();
         asyncBuilder.RegisterAsync(clockType,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->{throw new AssertionError("sync lookup activated async service");});
         var asyncScope=asyncBuilder.Build().CreateScope();
         if(!t.HostServicesScript.HostServices.HasClock(asyncScope)||t.HostServicesScript.HostServices.HasPrimaryClock(asyncScope))return "async registration probe";
         try { t.HostServicesScript.HostServices.Clock(asyncScope); return "async accepted"; }
         catch(dev.yog.script.YsPanic expected){if(!expected.getMessage().contains("async activation required"))return expected.getMessage();}
+        var broken=new dev.yog.script.dependencyinjection.ContainerBuilder();
+        var attempts=new java.util.concurrent.atomic.AtomicInteger();
+        broken.Register(clockType,dev.yog.script.dependencyinjection.Lifetime.Scoped,()->{
+            if(attempts.getAndIncrement()==0)throw new dev.yog.script.YsPanic("missing service from factory","");
+            return new dev.yog.script.Shared<>(new t.ClockScript.Clock(8));
+        });
+        var brokenScope=broken.Build().CreateScope();
+        try{consumer.ReadOptional(brokenScope,3);return "optional swallowed factory";}catch(dev.yog.script.YsPanic expected){}
+        if(consumer.ReadOptional(brokenScope,3)!=25||attempts.get()!=2)return "optional retry";
         var missing=new dev.yog.script.dependencyinjection.ContainerBuilder().Build().CreateScope();
+        if(t.HostServicesScript.HostServices.TryClock(missing)!=null||t.HostServicesScript.HostServices.TryPrimary(missing)!=null||t.HostServicesScript.HostServices.ActivatesClock(missing)||consumer.ReadOptional(missing,3)!=6||consumer.ReadOptionalCount(missing)!=6)return "optional missing";
+        try{t.HostServicesScript.HostServices.TryClock(asyncScope);return "optional async accepted";}catch(dev.yog.script.YsPanic expected){}
         try { t.HostServicesScript.HostServices.Clock(missing);return "missing accepted"; }
         catch(dev.yog.script.YsPanic expected){}
         first.Dispose();
         if(!t.HostServicesScript.HostServices.HasClock(first)||!t.HostServicesScript.HostServices.HasPrimaryClock(first))return "closed metadata";
         try { t.HostServicesScript.HostServices.Clock(first); return "disposed accepted"; }
         catch(dev.yog.script.YsPanic expected){}
+        try{t.HostServicesScript.HostServices.TryClock(first);return "optional disposed accepted";}catch(dev.yog.script.YsPanic expected){}
         if(ys.Value().Ticks()!=42)return "external reference";
         try{consumer.Read(first,3);return "disposed consumer accepted";}catch(dev.yog.script.YsPanic expected){}
         return "PASS";

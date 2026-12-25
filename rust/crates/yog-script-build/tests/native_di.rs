@@ -28,7 +28,7 @@ const SOURCES: &[NativeSource<'_>] = &[
 
 #[test]
 fn native_host_scope_uses_the_existing_rust_graph() {
-    assert!(lower_project(SOURCES).is_ok());
+    lower_project(SOURCES).unwrap_or_else(|e| panic!("{e:#?}"));
     let code = lower_project_with_runtime(SOURCES)
         .unwrap_or_else(|e| panic!("{e:#?}"))
         .code;
@@ -56,6 +56,13 @@ fn native_host_scope_uses_the_existing_rust_graph() {
         code.contains(".resolve_keyed::<YsClock, YsPrimary>()"),
         "{code}"
     );
+    assert!(code.contains(".try_resolve::<YsClock>()"), "{code}");
+    assert!(
+        code.contains(".try_resolve_keyed::<YsClock, YsPrimary>()"),
+        "{code}"
+    );
+    assert!(code.contains("Option<::yog_di::Arc<YsClock>>"), "{code}");
+    assert!(code.contains("v_clock.as_ref().expect"), "{code}");
     let probe = NativeProbe::new(
         &code,
         include_str!("fixtures/native_di/driver.rs.txt"),
@@ -253,3 +260,31 @@ fn borrowed_shared_handle_does_not_authorize_mutation_or_unchecked_escape() {
 mod async_resolution;
 #[path = "native_di/injected.rs"]
 mod injected;
+
+#[test]
+fn native_optional_shared_rejects_unproven_binding_and_aliasing() {
+    for body in [
+        "let mut clock = scope.TryResolve<Clock>(); if (clock != null) return clock.Value.Ticks; return 0;",
+        "let clock = scope.TryResolve<Clock>(); return clock.Value.Ticks;",
+        "let clock = scope.TryResolve<Clock>(); let alias = clock; if (alias != null) return alias.Value.Ticks; return 0;",
+        "let clock = scope.TryResolve<Clock>(); if (clock != null) { let clock = scope.Resolve<Clock>(); return clock.Value.Ticks; } return 0;",
+    ] {
+        let source = format!(
+            "using System.DependencyInjection; public sealed class Consumer {{ public static i32 Read(in Scope scope) {{ {body} }} }}"
+        );
+        assert!(
+            lower_project_with_runtime(&[
+                NativeSource {
+                    name: "Clock.ys",
+                    text: CLOCK
+                },
+                NativeSource {
+                    name: "Consumer.ys",
+                    text: &source
+                },
+            ])
+            .is_err(),
+            "{source}"
+        );
+    }
+}

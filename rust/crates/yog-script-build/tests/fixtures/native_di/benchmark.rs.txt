@@ -39,6 +39,7 @@ fn median<T>(mut direct:impl FnMut()->T,mut generated:impl FnMut()->T,label:&str
 fn main(){
     let mut b=ContainerBuilder::new();b.instance::<YsClock>(Arc::new(YsClock::new(42))).unwrap();
     b.register_keyed::<YsClock,YsPrimary,_,_>(Lifetime::Scoped,(),|()|Arc::new(YsClock::new(73))).unwrap();
+    b.register::<i32,_,_>(Lifetime::Scoped,(),|()|Arc::new(17)).unwrap();
     let root=b.build().unwrap();let s=root.scope();drop(generated(&s));drop(generated_keyed(&s));
     let consumer=YsHostServices::new(6);
     let cached=direct(&s);
@@ -50,4 +51,11 @@ fn main(){
         ||generated_read(black_box(&s),black_box(&consumer),black_box(3)),"consumer");
     median(||direct_borrow(black_box(&cached),black_box(&consumer),black_box(3)),
         ||generated_borrow(black_box(&cached),black_box(&consumer),black_box(3)),"borrowed");
+    let empty_root=ContainerBuilder::new().build().unwrap();
+    let empty=empty_root.scope();
+    for (scope,label) in [(&s,"optional present probe+resolve / TryResolve"),(&empty,"optional missing probe+resolve / TryResolve")] {
+        assert_eq!(consumer.ys_OptionalCount(scope),consumer.ys_ReadOptionalCount(scope));
+        median(||black_box(&consumer).ys_OptionalCount(black_box(scope)),
+            ||black_box(&consumer).ys_ReadOptionalCount(black_box(scope)),label);
+    }
 }

@@ -1899,9 +1899,31 @@ The JVM missing path returns a completed null task; a present path uses
 the ordinary activation task with its read-only result widened to
 nullable, without another continuation or scheduler. YS/JVM and Rust
 host tests check exact nested keys, missing registrations, shared
-identity, failure/retry, cancellation and closed scopes. Native YS
-nullable Shared lowering is not yet implemented; use the existing
-IsRegistered/Resolve path there.
+identity, failure/retry, cancellation and closed scopes.
+
+The checked native synchronous subset uses the same host graph for
+`TryResolve` and `TryResolveKeyed`: direct nullable handle adapters return
+`Option<Arc<T>>` for exactly supported scalar, record and sealed service
+types. An immutable local keeps that one Option, null tests inspect it
+without another lookup, and a checked non-null branch borrows the same
+Arc for readonly members or `in Shared<T>` arguments. Direct null tests
+perform the activating lookup once. An absent service returns None;
+activation errors and disposed/async-only scope errors follow the
+existing native resolution failure path. The equivalent source runs on
+native Rust debug/release and the actual JVM; native fixtures also
+check transient activation counts, external handle identity and retry.
+Arbitrary nullable aliases, mutable/escaping nullable locals,
+ambiguous local shadowing and native async optional lowering remain
+outside this checked subset.
+
+The native fixture `native_di/benchmark.rs.txt` compares the actual
+generated IsRegistered + Resolve consumer with the TryResolve consumer
+on live scopes, Rust 1.100 release, CPUs 3/4, 18 alternating batches of
+262 144 calls per variant. Cached scoped i32: 47.096/49.152 to
+38.138/40.310 ns; absent in an empty scope: 1.341/1.447 to
+1.642/1.731 ns. No heap allocation in either path. Missing resolution
+still checks scope liveness (a metadata probe does not), so these
+benchmarks are not interchangeable on a closed scope.
 
 The public JVM benchmark `di-optional-bench.java.txt` compares a live
 cached scoped service with the former IsRegistered + Resolve pattern.

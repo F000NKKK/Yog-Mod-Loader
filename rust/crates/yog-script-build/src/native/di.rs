@@ -10,6 +10,7 @@ use super::{Result, emit};
 
 mod async_resolution;
 pub(in crate::native) mod injection;
+mod optional;
 mod shared;
 pub(in crate::native) use shared::{
     argument, borrowed_class, constructor_argument, local, shared_place,
@@ -49,9 +50,11 @@ pub(super) fn render(
     );
     let params = parameters(declaration, method, parameter, &method_scope)?;
     let method_name = emit::ident("ys", &method.name.text)?;
-    let returns_handle = method.ret.as_ref().is_some_and(|ret| {
-        matches!(&ret.kind, TypeKind::Path { path, .. } if path.len() == 1 && path[0].text == SHARED)
-    });
+    optional::bind_locals(method, types, &mut method_scope)?;
+    let returns_handle = method
+        .ret
+        .as_ref()
+        .is_some_and(|ret| shared_item(ret).is_some() || optional::written_item(ret).is_some());
     let (result, code) = if returns_handle {
         shared_result(method, types, &method_scope)?
     } else {
@@ -73,7 +76,22 @@ fn shared_result(
     let parameter = scope
         .host_di_scope
         .ok_or("native Shared return requires a host Scope")?;
-    let plan = Resolution::checked(returned_expression(method)?, types, parameter)?;
+    let value = returned_expression(method)?;
+    if let Some(item) = method.ret.as_ref().and_then(optional::written_item) {
+        let plan = Resolution::checked_kind(value, types, parameter, ResolutionKind::Optional)?;
+        if !named_type(item, authored_name(plan.service)?) {
+            return Err("native DI requires the exact declared optional Shared return".into());
+        }
+        let service = native_type(plan.service, scope)?;
+        return Ok((
+            format!("Option<::yog_di::Arc<{service}>>"),
+            format!(
+                "    {}\n",
+                plan.render_kind(parameter, scope, ResolutionKind::Optional)?
+            ),
+        ));
+    }
+    let plan = Resolution::checked(value, types, parameter)?;
     plan.validate_return(method)?;
     let service = native_type(plan.service, scope)?;
     let resolve = plan.render(parameter, scope)?;
@@ -195,6 +213,7 @@ enum ResolutionKind {
     Sync,
     Async,
     Probe,
+    Optional,
 }
 
 impl ResolutionKind {
@@ -204,6 +223,7 @@ impl ResolutionKind {
             Self::Sync => shared,
             Self::Async => Type::Own(yog_script_ids::system::TASK.to_owned(), vec![shared]),
             Self::Probe => Type::Bool,
+            Self::Optional => Type::Nullable(Box::new(shared)),
         }
     }
 }
@@ -262,10 +282,12 @@ impl<'a> Resolution<'a> {
         let (service, key) = match (kind, name.text.as_str(), resolved.type_args.as_slice()) {
             (ResolutionKind::Sync, "Resolve", [service])
             | (ResolutionKind::Async, "ResolveAsync", [service])
-            | (ResolutionKind::Probe, "IsRegistered", [service]) => (service, None),
+            | (ResolutionKind::Probe, "IsRegistered", [service])
+            | (ResolutionKind::Optional, "TryResolve", [service]) => (service, None),
             (ResolutionKind::Sync, "ResolveKeyed", [service, key])
             | (ResolutionKind::Async, "ResolveKeyedAsync", [service, key])
-            | (ResolutionKind::Probe, "IsRegisteredKeyed", [service, key]) => (service, Some(key)),
+            | (ResolutionKind::Probe, "IsRegisteredKeyed", [service, key])
+            | (ResolutionKind::Optional, "TryResolveKeyed", [service, key]) => (service, Some(key)),
             _ => {
                 return Err("native DI requires an exact bundled Scope operation".into());
             }
@@ -299,6 +321,7 @@ impl<'a> Resolution<'a> {
             ResolutionKind::Sync => ("resolve", ""),
             ResolutionKind::Async => ("resolve", "_async"),
             ResolutionKind::Probe => ("is_registered", ""),
+            ResolutionKind::Optional => ("try_resolve", ""),
         };
         match self.key {
             Some(key) => Ok(format!(
@@ -310,7 +333,16 @@ impl<'a> Resolution<'a> {
     }
 
     fn render(&self, parameter: &str, scope: &emit::Scope<'_>) -> Result<String> {
-        let lookup = self.lookup(scope, ResolutionKind::Sync)?;
+        self.render_kind(parameter, scope, ResolutionKind::Sync)
+    }
+
+    fn render_kind(
+        &self,
+        parameter: &str,
+        scope: &emit::Scope<'_>,
+        kind: ResolutionKind,
+    ) -> Result<String> {
+        let lookup = self.lookup(scope, kind)?;
         let receiver = emit::ident("v", parameter)?;
         Ok(format!(
             "{receiver}.{lookup}.unwrap_or_else(|error| panic!(\"{{error}}\"))"
@@ -352,6 +384,9 @@ pub(in crate::native) fn expression(
                 plan.lookup(scope, ResolutionKind::Probe)?
             ))
         })());
+    }
+    if let Some(result) = optional::null_test(value, types, scope) {
+        return Some(result);
     }
     shared::expression(value, types, scope)
 }

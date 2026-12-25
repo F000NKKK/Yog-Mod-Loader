@@ -47,4 +47,29 @@ public sealed class HostServices {
         if (scope.IsRegistered<i32>()) { return scope.Resolve<i32>().Value + _offset; }
         return _offset;
     }
+
+    public static Shared<Clock>? TryClock(in Scope scope) => scope.TryResolve<Clock>();
+    public static Shared<Clock>? TryPrimary(in Scope scope) => scope.TryResolveKeyed<Clock, Primary>();
+    public static Shared<Settings>? TrySettings(in Scope scope) => scope.TryResolve<Settings>();
+    public readonly i32 ReadOptionalSettings(in Scope scope) {
+        let settings = scope.TryResolve<Settings>();
+        if (settings != null) { return ReadSettings(in settings); }
+        return _offset;
+    }
+    public static bool ActivatesClock(in Scope scope) => null != scope.TryResolve<Clock>();
+    public readonly i32 ReadOptional(in Scope scope, i32 delta) {
+        let clock = scope.TryResolve<Clock>();
+        if (clock == null) { return _offset; }
+        return ReadShared(in clock, delta);
+    }
+    public readonly i32 ReadOptionalCount(in Scope scope) {
+        let count: Shared<i32>? = scope.TryResolve<i32>();
+        if (null != count) { return count.Value + _offset; }
+        return _offset;
+    }
+    public readonly i32 ReadOptionalPrimary(in Scope scope) {
+        let clock = scope.TryResolveKeyed<Clock, Primary>();
+        if (clock != null) { return clock.Value.Ticks + _offset; }
+        return _offset;
+    }
 }

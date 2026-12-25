@@ -26,6 +26,9 @@ pub(in crate::native) fn local(
     else {
         return Ok(None);
     };
+    if let Some(code) = super::optional::local(statement, types, scope, parameter)? {
+        return Ok(Some(code));
+    }
     let Some(Type::Own(owner, items)) = types.of(value) else {
         return Ok(None);
     };
@@ -138,7 +141,8 @@ fn enabled(scope: &emit::Scope<'_>) -> bool {
 
 fn borrowed_parameter(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> bool {
     matches!(&value.kind, ExprKind::Ident(name)
-        if scope.host_di_shared_parameters.contains(name.as_str()) && types.is_local(value))
+        if (scope.host_di_shared_parameters.contains(name.as_str())
+            || scope.host_di_optional_locals.contains(name.as_str())) && types.is_local(value))
 }
 
 fn handle(receiver: &Expr, types: &Types, scope: &emit::Scope<'_>) -> Result<String> {
@@ -147,6 +151,15 @@ fn handle(receiver: &Expr, types: &Types, scope: &emit::Scope<'_>) -> Result<Str
         && scope.host_di_shared_fields.contains(field)
     {
         return Ok(format!("self.{}", emit::ident("f", field)?));
+    }
+    if let ExprKind::Ident(name) = &receiver.kind
+        && types.is_local(receiver)
+        && scope.host_di_optional_locals.contains(name)
+    {
+        return Ok(format!(
+            "{}.as_ref().expect(\"checked non-null Shared\")",
+            emit::ident("v", name)?
+        ));
     }
     if let ExprKind::Ident(name) = &receiver.kind
         && types.is_local(receiver)
