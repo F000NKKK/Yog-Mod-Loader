@@ -1,7 +1,7 @@
 //! JVM rendering of the checked array query plan; no language decisions here.
 use super::Gen;
 use yog_script_analyze::{
-    PrimitiveLinqOperation, SequenceStorage,
+    PipelineTerminal, PrimitiveLinqOperation, PrimitiveStage, SequenceStorage, Type,
     ast::{Arg, Expr},
 };
 
@@ -12,6 +12,9 @@ impl Gen<'_> {
         callee: &Expr,
         args: &[Arg],
     ) -> Option<String> {
+        if let Some(query) = self.primitive_array_pipeline(call) {
+            return Some(query);
+        }
         let plan = self.types.primitive_linq(call, callee, args)?;
         if plan.storage != SequenceStorage::Array {
             return None;
@@ -36,5 +39,68 @@ impl Gen<'_> {
             }
             PrimitiveLinqOperation::SequenceEqual(_, _) => return None,
         })
+    }
+}
+
+impl Gen<'_> {
+    /// Use the JVM's primitive streams where every checked stage has a
+    /// primitive target. Unsupported stages use the ordinary generic LINQ
+    /// implementation in full, with no partially emitted conversion.
+    fn primitive_array_pipeline(&mut self, call: &Expr) -> Option<String> {
+        let plan = self.types.primitive_pipeline(call)?;
+        if self
+            .index
+            .place(self.types.method(call)?.owner.as_deref()?, 0)
+            != "dev.yog.script.linq.Enumerable"
+        {
+            return None;
+        }
+        let Type::Array(item, 1) = self.types.of(plan.source)? else {
+            return None;
+        };
+        primitive_stream(item)?;
+        // Validate every result before rendering any source or callback.
+        for stage in &plan.stages {
+            if let PrimitiveStage::Map(callback) = stage {
+                primitive_stream(self.types.of(callback.body)?)?;
+            }
+        }
+        let source = self.raw_linq_array(plan.source);
+        let mut code = format!("java.util.Arrays.stream({source})");
+        for stage in plan.stages {
+            match stage {
+                PrimitiveStage::Filter(callback) => {
+                    let lambda = self.expr(callback.lambda);
+                    code.push_str(&format!(".filter({lambda})"));
+                }
+                PrimitiveStage::Map(callback) => {
+                    let target = self.types.of(callback.body)?;
+                    let method = if target == &callback.input {
+                        "map"
+                    } else {
+                        primitive_stream(target)?
+                    };
+                    let lambda = self.expr(callback.lambda);
+                    code.push_str(&format!(".{method}({lambda})"));
+                }
+            }
+        }
+        Some(match plan.terminal {
+            PipelineTerminal::Count => format!("java.lang.Math.toIntExact({code}.count())"),
+            PipelineTerminal::LongCount => format!("{code}.count()"),
+            PipelineTerminal::Any => format!("{code}.findFirst().isPresent()"),
+            PipelineTerminal::ToArray => format!("{code}.toArray()"),
+        })
+    }
+}
+
+/// A checked stream result can be materialized as an exact JVM primitive
+/// array, without boxing; f32 and bool have no matching Java Stream class.
+fn primitive_stream(ty: &Type) -> Option<&'static str> {
+    match ty {
+        Type::I32 => Some("mapToInt"),
+        Type::I64 => Some("mapToLong"),
+        Type::F64 => Some("mapToDouble"),
+        _ => None,
     }
 }

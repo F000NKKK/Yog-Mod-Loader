@@ -1,0 +1,46 @@
+// Compile once against the authored fixture; run against the generic or
+// primitive-stream generated class directories in separate warmed JVMs.
+import java.lang.management.ManagementFactory;
+
+public class LinqPipelineBench {
+    private static volatile int sink;
+
+    private static int expected(int[] values, int minimum) {
+        int count = 0;
+        for (int x : values) if (x > minimum && (x * 3 + 1) % 2 == 0) count++;
+        return count;
+    }
+
+    private static void measure(t.PrimitiveQueriesScript.PrimitiveQueries query,
+                                int[] values, int repeats, int expected,
+                                com.sun.management.ThreadMXBean allocations, boolean report) {
+        long id = java.lang.Thread.currentThread().threadId();
+        long bytesBefore = allocations.getThreadAllocatedBytes(id);
+        long start = System.nanoTime();
+        int count = 0;
+        for (int i = 0; i < repeats; i++)
+            count += query.Count(values, (i & 1) == 0 ? 0 : 17);
+        long elapsed = System.nanoTime() - start;
+        long bytes = allocations.getThreadAllocatedBytes(id) - bytesBefore;
+        sink = count;
+        if (count != expected) throw new AssertionError(count);
+        if (report) System.out.printf(java.util.Locale.ROOT, "%.3f ns/element, %.3f B/element%n",
+            (double) elapsed / repeats / values.length, (double) bytes / repeats / values.length);
+    }
+
+    public static void main(String[] args) {
+        int n = Integer.parseInt(args[0]);
+        int[] values = new int[n];
+        int random = 0x12345678;
+        for (int i = 0; i < n; i++) {
+            random = random * 1664525 + 1013904223;
+            values[i] = random;
+        }
+        int repeats = 524288 / n;
+        var query = new t.PrimitiveQueriesScript.PrimitiveQueries();
+        var allocations = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+        int expected = (expected(values, 0) + expected(values, 17)) * (repeats / 2);
+        for (int i = 0; i < 12; i++) measure(query, values, repeats, expected, allocations, false);
+        for (int i = 0; i < 9; i++) measure(query, values, repeats, expected, allocations, true);
+    }
+}

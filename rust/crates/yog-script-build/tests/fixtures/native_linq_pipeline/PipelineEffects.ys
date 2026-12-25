@@ -1,0 +1,15 @@
+using System.Linq;
+
+public sealed class PipelineEffects {
+    public readonly i32 Visits(in i32[] values) {
+        let mut visits = 0;
+        let found = values.Where(x => {
+            visits += 1;
+            return x > 0;
+        }).Any();
+        return found ? visits : -visits;
+    }
+
+    public readonly i32 CountDivided(in i32[] values, i32 divisor) =>
+        values.Select(x => x / divisor).Count();
+}

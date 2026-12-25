@@ -1,8 +1,9 @@
 //! Rust rendering of proven primitive sequence queries. Borrow the existing
 //! storage and let rustc/LLVM lower slice equality to optimized comparison.
-use super::{Result, collection_scalar, ident};
+use super::{Result, Scope, collection_scalar, expression, ident};
 use yog_script_analyze::{
-    PrimitiveLinq, PrimitiveLinqOperation, Type,
+    PipelineTerminal, PrimitiveLinq, PrimitiveLinqOperation, PrimitivePipeline, PrimitiveStage,
+    Type, Types,
     ast::{Expr, ExprKind},
 };
 
@@ -75,10 +76,63 @@ fn local(value: &Expr) -> Result<String> {
 
 /// This terminal always creates a detached copy, even when the input is borrowed.
 pub(super) fn detached_array(value: &Expr, types: &yog_script_analyze::Types) -> bool {
+    if types
+        .primitive_pipeline(value)
+        .is_some_and(|p| p.terminal == PipelineTerminal::ToArray)
+    {
+        return true;
+    }
     let ExprKind::Call { callee, args } = &value.kind else {
         return false;
     };
     types
         .primitive_linq(value, callee, args)
         .is_some_and(|plan| matches!(plan.operation, PrimitiveLinqOperation::ToArray))
+}
+
+/// Each iterator adapter is monomorphized into the consumer. Only ToArray
+/// materializes results; Count, LongCount and Any allocate nothing.
+pub(super) fn emit_pipeline(
+    plan: PrimitivePipeline<'_>,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    let source = local(plan.source)?;
+    let mut code = format!("({source}).iter().copied()");
+    for stage in plan.stages {
+        let (callback, filter) = match stage {
+            PrimitiveStage::Filter(callback) => (callback, true),
+            PrimitiveStage::Map(callback) => (callback, false),
+        };
+        let parameter = ident("v", callback.parameter)?;
+        let input = collection_scalar::scalar(&callback.input)?;
+        let body = expression(callback.body, types, scope)?;
+        if filter {
+            code.push_str(&format!(
+                ".filter(|&{parameter}: &{input}| {{ let _ = {parameter}; {body} }})"
+            ));
+        } else {
+            code.push_str(&format!(
+                ".map(|{parameter}: {input}| {{ let _ = {parameter}; {body} }})"
+            ));
+        }
+    }
+    Ok(match plan.terminal {
+        PipelineTerminal::Count => {
+            // Each filter/map yields at most one element per input. On a
+            // slice that fits i32 the reduction cannot overflow, so LLVM
+            // can use the narrower SIMD accumulator. Keep the wide checked
+            // path for an arbitrary host-supplied slice.
+            format!(
+                "{{ let ys_iter = {code}; if ({source}).len() <= i32::MAX as usize {{ \
+                 ys_iter.fold(0i32, |count, _| count.wrapping_add(1)) \
+                 }} else {{ i32::try_from(ys_iter.count()).expect(\"LINQ count exceeds i32\") }} }}"
+            )
+        }
+        PipelineTerminal::LongCount => {
+            format!("i64::try_from({code}.count()).expect(\"LINQ count exceeds i64\")")
+        }
+        PipelineTerminal::Any => format!("{code}.next().is_some()"),
+        PipelineTerminal::ToArray => format!("{code}.collect::<Vec<_>>()"),
+    })
 }

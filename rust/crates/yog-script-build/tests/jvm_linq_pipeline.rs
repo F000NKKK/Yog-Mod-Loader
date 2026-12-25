@@ -1,0 +1,37 @@
+mod support;
+
+#[test]
+fn same_authored_primitive_queries_match_jvm_and_reference() {
+    let Some(result) = support::run(
+        &[(
+            "PrimitiveQueries.ys",
+            include_str!("fixtures/native_linq_pipeline/PrimitiveQueries.ys"),
+        )],
+        include_str!("fixtures/native_linq_pipeline/jvm_driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn effectful_and_potentially_throwing_queries_keep_general_jvm_semantics() {
+    let Some(result) = support::run(
+        &[(
+            "PipelineEffects.ys",
+            include_str!("fixtures/native_linq_pipeline/PipelineEffects.ys"),
+        )],
+        r#"((java.util.function.Supplier<String>) () -> {
+            var query = new t.PipelineEffectsScript.PipelineEffects();
+            if (query.Visits(new int[]{-3, 0, 4, 5}) != 3) return "Any visited too much";
+            if (query.Visits(new int[]{-3, 0}) != -2) return "missing visits";
+            if (query.CountDivided(new int[]{0, 1, 2}, 1) != 3) return "wrong count";
+            try { query.CountDivided(new int[]{1}, 0); }
+            catch (ArithmeticException expected) { return "PASS"; }
+            return "projection failure was skipped";
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

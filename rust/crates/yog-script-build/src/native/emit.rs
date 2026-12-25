@@ -620,6 +620,9 @@ fn call(
     if let Some(result) = collections::call(expression_node, callee, args, types, scope) {
         return result;
     }
+    if let Some(plan) = types.primitive_pipeline(expression_node) {
+        return linq::emit_pipeline(plan, types, scope);
+    }
     if let Some(plan) = types.primitive_linq(expression_node, callee, args) {
         return linq::emit(plan);
     }

@@ -12,7 +12,10 @@ mod borrowck;
 pub mod index;
 mod lexer;
 mod linq;
-pub use linq::{PrimitiveLinq, PrimitiveLinqOperation, SequenceStorage};
+pub use linq::{
+    PipelineTerminal, PrimitiveLinq, PrimitiveLinqOperation, PrimitivePipeline, PrimitiveStage,
+    SequenceStorage,
+};
 pub mod macros;
 pub mod parser;
 pub mod resolve;

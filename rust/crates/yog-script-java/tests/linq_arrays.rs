@@ -17,7 +17,11 @@ public static class Queries {
     assert!(java.contains("java.util.Arrays.equals(java.util.Objects.requireNonNull(left), java.util.Objects.requireNonNull(right))"), "{java}");
     assert!(java.contains("(values).length"), "{java}");
     assert!(java.contains("return (values).clone();"), "{java}");
-    assert!(java.contains("Enumerable.Count"), "{java}");
+    assert!(
+        java.contains("java.util.Arrays.stream(values).filter"),
+        "{java}"
+    );
+    assert!(!java.contains("Enumerable.Count"), "{java}");
 }
 
 #[test]
@@ -48,4 +52,30 @@ public static class Queries {
     let java = support::java(source).unwrap();
     assert!(java.contains("Enumerable.Count(values)"), "{java}");
     assert!(!java.contains("(values).length"), "{java}");
+}
+
+#[test]
+fn primitive_pipelines_specialize_only_total_callbacks_and_supported_jvm_stream_types() {
+    let source = r#"
+using System.Linq;
+public sealed class Query {
+    public readonly i32[] Copy(in i32[] a, i32 minimum) => a.Where(x => x > minimum).Select(x => x * 3).ToArray();
+    public readonly i64[] Widen(in i32[] a) => a.Select(x => 5000000000).ToArray();
+    public readonly i32 Risk(in i32[] a, i32 divisor) => a.Select(x => x / divisor).Count();
+    public readonly f32[] Float(in f32[] a) => a.Select(x => x * 2.0f32).ToArray();
+    public readonly bool[] Bool(in i32[] a) => a.Select(x => x > 0).ToArray();
+}
+"#;
+    let java = support::java(source).unwrap();
+    assert!(java.contains("java.util.Arrays.stream(a).filter"), "{java}");
+    assert!(java.contains(".mapToLong("), "{java}");
+    assert!(
+        java.contains("Enumerable.Select") && java.contains("Enumerable.Count"),
+        "{java}"
+    );
+    assert_eq!(
+        java.matches("java.util.Arrays.stream(a)").count(),
+        2,
+        "{java}"
+    );
 }

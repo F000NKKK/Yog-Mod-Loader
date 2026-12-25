@@ -1,0 +1,40 @@
+fn main() {
+    let queries = YsPrimitiveQueries::new();
+    let mut random = 0x12345678u32;
+    for n in [0, 1, 2, 15, 16, 17, 63, 64, 65, 1024, 65536] {
+        let values = (0..n).map(|i| {
+            random = random.wrapping_mul(1664525).wrapping_add(1013904223);
+            match i % 31 {
+                0 => i32::MIN,
+                1 => i32::MAX,
+                2 => 0,
+                _ => random as i32,
+            }
+        }).collect::<Vec<_>>();
+        let original = values.clone();
+        for minimum in [i32::MIN, -17, 0, 19, i32::MAX] {
+            let count = values.iter().copied().filter(|x| *x > minimum)
+                .map(|x| x.wrapping_mul(3).wrapping_add(1)).filter(|x| x % 2 == 0).count();
+            assert_eq!(queries.ys_Count(&values, minimum), count as i32);
+            assert_eq!(queries.ys_CountList(&values, minimum), values.iter().filter(|x| **x > minimum).count() as i32);
+            assert_eq!(queries.ys_Any(&values, minimum), values.iter().any(|x| x.wrapping_add(1) < minimum));
+            let expected = values.iter().copied().filter(|x| *x >= minimum).map(i32::wrapping_neg).collect::<Vec<_>>();
+            let mut copy = queries.ys_Copy(&values, minimum);
+            assert_eq!(copy, expected);
+            if let Some(first) = copy.first_mut() { *first ^= 1; }
+        }
+        assert_eq!(queries.ys_LongCount(&values), values.iter().filter(|x| **x % 5 == 0).count() as i64);
+        assert_eq!(queries.ys_AnyFiltered(&values), values.iter().any(|x| *x > 0 && *x % 3 == 0));
+        assert_eq!(queries.ys_CopyLocal(&values), values.iter().map(|x| x.wrapping_mul(2)).filter(|x| *x >= 0).collect::<Vec<_>>());
+        assert_eq!(values, original);
+        let floats = values.iter().map(|x| f32::from_bits(*x as u32)).collect::<Vec<_>>();
+        let projected = queries.ys_Floating(&floats);
+        let expected = floats.iter().filter(|x| !x.is_nan()).map(|x| (x * 2.0).to_bits());
+        assert!(projected.iter().map(|x| x.to_bits()).eq(expected));
+    }
+    assert_eq!(queries.ys_Widen(&[1, 2, 3]), [5_000_000_000i64; 3]);
+    assert_eq!(queries.ys_CountLong(&[i64::MAX, 1, i64::MIN], 0), 2);
+    let floats = [f64::NAN, -0.0, 0.0, -1.0, f64::NEG_INFINITY, f64::INFINITY];
+    assert!(queries.ys_Doubles(&floats).iter().map(|x| x.to_bits()).eq(floats.iter().filter(|x| **x >= 0.0).map(|x| (x+1.0).to_bits())));
+    assert_eq!(queries.ys_Signs(&floats), [false, false, false, true, true, false]);
+}

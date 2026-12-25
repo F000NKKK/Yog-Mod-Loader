@@ -126,3 +126,239 @@ impl Types {
         }
     }
 }
+
+/// Immediate consumption of a checked lazy primitive sequence. A plan never
+/// represents an escaping enumerable or a dynamic callback.
+pub struct PrimitivePipeline<'a> {
+    pub source: &'a Expr,
+    pub stages: Vec<PrimitiveStage<'a>>,
+    pub terminal: PipelineTerminal,
+}
+
+pub enum PrimitiveStage<'a> {
+    Filter(PrimitiveCallback<'a>),
+    Map(PrimitiveCallback<'a>),
+}
+
+pub struct PrimitiveCallback<'a> {
+    pub lambda: &'a Expr,
+    pub parameter: &'a str,
+    pub input: Type,
+    pub body: &'a Expr,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PipelineTerminal {
+    Count,
+    LongCount,
+    Any,
+    ToArray,
+}
+
+impl Types {
+    /// Recognize only exact bundled LINQ calls on contiguous native
+    /// primitive storage. Projections may be skipped by a count on the JVM;
+    /// requiring callbacks to be total and effect-free makes that observable
+    /// behavior identical to the native single traversal.
+    pub fn primitive_pipeline<'a>(&self, call: &'a Expr) -> Option<PrimitivePipeline<'a>> {
+        let (source, name, args) = self.pipeline_call(call)?;
+        let mut stages = Vec::new();
+        let (root, item) = self.pipeline_source(source, &mut stages)?;
+        let used = self.method(call)?;
+        if used.type_args.as_slice() != std::slice::from_ref(&item) {
+            return None;
+        }
+        let terminal = match (name, self.of(call)?) {
+            ("Count", Type::I32) => PipelineTerminal::Count,
+            ("LongCount", Type::I64) => PipelineTerminal::LongCount,
+            ("Any", Type::Bool) => PipelineTerminal::Any,
+            ("ToArray", Type::Array(element, 1)) if element.as_ref() == &item => {
+                PipelineTerminal::ToArray
+            }
+            _ => return None,
+        };
+        match args {
+            [] => {}
+            [predicate] if matches!(terminal, PipelineTerminal::Count | PipelineTerminal::Any) => {
+                stages.push(PrimitiveStage::Filter(self.primitive_callback(
+                    predicate,
+                    &item,
+                    &Type::Bool,
+                )?));
+            }
+            _ => return None,
+        }
+        if stages.is_empty() {
+            return None;
+        }
+        Some(PrimitivePipeline {
+            source: root,
+            stages,
+            terminal,
+        })
+    }
+
+    fn pipeline_call<'a>(&self, call: &'a Expr) -> Option<(&'a Expr, &'a str, &'a [Arg])> {
+        if self.operator(call).is_some()
+            || self.conversion(call).is_some()
+            || self.recast(call).is_some()
+        {
+            return None;
+        }
+        let ExprKind::Call { callee, args } = &call.kind else {
+            return None;
+        };
+        let ExprKind::Member {
+            expr: source,
+            name,
+            safe: false,
+        } = &callee.kind
+        else {
+            return None;
+        };
+        let used = self.method(call)?;
+        (used.extension
+            && used.library_linq_extension
+            && used.owner.as_deref() == Some("Enumerable")
+            && used.owner_arity == 0
+            && used.rest_from.is_none())
+        .then_some((source, name.text.as_str(), args))
+    }
+
+    fn pipeline_source<'a>(
+        &self,
+        source: &'a Expr,
+        stages: &mut Vec<PrimitiveStage<'a>>,
+    ) -> Option<(&'a Expr, Type)> {
+        if let Some((element, _)) = self.primitive_storage(source) {
+            return pipeline_scalar(&element).then_some((source, element));
+        }
+        let (parent, name, args) = self.pipeline_call(source)?;
+        let [callback] = args else { return None };
+        let (root, input) = self.pipeline_source(parent, stages)?;
+        let (kind, output) = self.collections().checked(self.of(source)?)?;
+        if kind != CollectionKind::Enumerable || !pipeline_scalar(output) {
+            return None;
+        }
+        let used = self.method(source)?;
+        match name {
+            "Where"
+                if output == &input
+                    && used.type_args.as_slice() == std::slice::from_ref(&input) =>
+            {
+                stages.push(PrimitiveStage::Filter(self.primitive_callback(
+                    callback,
+                    &input,
+                    &Type::Bool,
+                )?));
+            }
+            "Select" if used.type_args.as_slice() == [input.clone(), output.clone()] => {
+                stages.push(PrimitiveStage::Map(
+                    self.primitive_callback(callback, &input, output)?,
+                ));
+            }
+            _ => return None,
+        }
+        Some((root, output.clone()))
+    }
+
+    fn primitive_callback<'a>(
+        &self,
+        argument: &'a Arg,
+        input: &Type,
+        output: &Type,
+    ) -> Option<PrimitiveCallback<'a>> {
+        use crate::ast::LambdaBody;
+        if argument.name.is_some() || argument.pass.is_some() {
+            return None;
+        }
+        let ExprKind::Lambda {
+            params,
+            body: LambdaBody::Expr(body),
+            asynchronous: false,
+        } = &argument.value.kind
+        else {
+            return None;
+        };
+        let [parameter] = params.as_slice() else {
+            return None;
+        };
+        if self.of(&argument.value)
+            != Some(&Type::Fn(vec![input.clone()], Box::new(output.clone())))
+            || self.of(body) != Some(output)
+            || !self.total_scalar_expression(body)
+        {
+            return None;
+        }
+        Some(PrimitiveCallback {
+            lambda: &argument.value,
+            parameter: parameter.name.text.as_str(),
+            input: input.clone(),
+            body,
+        })
+    }
+
+    /// No indexing, calls, field/property reads, checked arithmetic or
+    /// mutation. Scalar locals may be captured because the entire query is
+    /// consumed immediately and none of its callbacks can change them.
+    fn total_scalar_expression(&self, value: &Expr) -> bool {
+        use crate::ast::{BinOp, UnOp};
+        if !self.of(value).is_some_and(pipeline_scalar)
+            || self.operator(value).is_some()
+            || self.conversion(value).is_some()
+            || self.recast(value).is_some()
+        {
+            return false;
+        }
+        match &value.kind {
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) => true,
+            ExprKind::Unit { unit, .. } => unit == "f32",
+            ExprKind::Ident(_) => self.is_local(value),
+            ExprKind::Unary {
+                op: UnOp::Neg | UnOp::Not,
+                expr,
+            } => self.total_scalar_expression(expr),
+            ExprKind::Binary { op, left, right } => {
+                let allowed = match op {
+                    BinOp::Eq
+                    | BinOp::NotEq
+                    | BinOp::Lt
+                    | BinOp::LtEq
+                    | BinOp::Gt
+                    | BinOp::GtEq
+                    | BinOp::Add
+                    | BinOp::Sub
+                    | BinOp::Mul
+                    | BinOp::And
+                    | BinOp::Or => true,
+                    BinOp::Div | BinOp::Rem => {
+                        matches!(self.of(left), Some(Type::F32 | Type::F64))
+                            || matches!(right.kind, ExprKind::Int(n) if n != 0)
+                    }
+                    _ => false,
+                };
+                allowed
+                    && self.of(left) == self.of(right)
+                    && self.total_scalar_expression(left)
+                    && self.total_scalar_expression(right)
+            }
+            ExprKind::Conditional {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.total_scalar_expression(cond)
+                    && self.total_scalar_expression(then)
+                    && self.total_scalar_expression(otherwise)
+            }
+            _ => false,
+        }
+    }
+}
+
+fn pipeline_scalar(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::I32 | Type::I64 | Type::F32 | Type::F64 | Type::Bool
+    )
+}

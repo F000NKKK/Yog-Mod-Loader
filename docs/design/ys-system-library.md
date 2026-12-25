@@ -163,6 +163,59 @@ local sequence equality, not full mod speed. To repeat, generate
 compile with `rustc --edition 2024 -O` and optionally
 `-C target-cpu=native`, then pin the executable to one core.
 
+### Fused primitive LINQ pipelines
+
+The checked shared pipeline plan recognizes an immediately consumed chain
+of bundled `Where` and `Select` extensions, followed by `Count`,
+`LongCount`, `Any` or `ToArray` (including the direct predicate overload
+of `Count` or `Any`). It proves a local contiguous storage source and
+the exact primitive delegate arguments/result. Expression callbacks can
+read scalar locals, use wrapping integer arithmetic, primitive comparisons,
+conditionals and nonthrowing division/remainder; integer divisors must
+be nonzero literals. Calls, field or indexed reads, user conversions,
+checked arithmetic, mutation, escaping sequences, indexed and block
+callbacks are not specialized. This total/effect-free restriction also
+makes it safe for the backend to skip irrelevant projections when counting.
+Ordinary JVM LINQ remains the fallback for unsupported chains; unsupported
+native lowering is diagnosed instead of pretending to implement a
+general enumerable.
+
+Rust lowers i32/i64/f32/f64/bool array or supported list/view pipelines to
+one monomorphized iterator chain, with no intermediate collection or boxed
+callbacks. Count uses a narrow i32 accumulator only when the source length
+fits i32: no filter/map can increase the number of items. A larger
+host-provided slice uses the original wide checked count. Any exits as soon
+as a match exists; ToArray alone materializes the output. JVM array chains
+with i32/i64/f64 stages use corresponding primitive streams (including
+cross-width maps); f32, bool, list or arbitrary interface pipelines retain
+the generic path. The public collection API and provider ABI do not change.
+
+The same authored `PrimitiveQueries.ys` runs on a real JDK 21 and in
+generated Rust debug/release, including empty inputs, signed extremes,
+wrapping arithmetic, scalar captures, typed projections, detached arrays,
+NaN, signed zeros and infinity. An independent JVM test proves that
+effectful and potentially throwing callbacks still take the general path.
+Local reproducible benchmark drivers live alongside the fixture.
+
+Pinned AMD EPYC 9V45, median of nine alternating samples, two CPU cores,
+`Where(x > threshold).Select(x * 3 + 1).Count(x % 2 == 0)` over 65536
+signed i32 values (ns/input element):
+
+| Backend | Before | Fused / narrow count |
+|---|---:|---:|
+| JVM, actual generic vs primitive-stream generated class | 11.53–15.50 | 5.02–5.77 |
+| Rust portable, initial fused wide accumulator vs narrow | 0.163–0.238 | 0.088–0.089 |
+| Rust target-cpu=native, fused wide vs narrow | 0.033–0.043 | 0.016–0.023 |
+
+The JVM allocated 24.012 B/element on the generic path and 0.006 B/element
+with primitive streams (ThreadMXBean). The synthetic staged Rust reference
+uses explicit intermediate vectors; it is not a previous native compiler
+implementation. The actual generated native x86-64 kernel uses packed
+`vpcmpgtd` and masked 32-bit `vpaddd` on zmm registers for the proven
+narrow path; the wide checked branch remains. Portable builds do not
+require those instructions. These measure this query, not whole-mod
+throughput.
+
 Native sealed classes can initialize private list storage at declaration and run a checked constructor body on the fresh instance. Multiple constructors use the checked overload index; the original first constructor remains `new`, and subsequent overloads have distinct `new_overload_N` entry points. Borrowed flat-array arguments are passed as slices, and ownership checks still reject incomplete fields, aliasing and constructor chains outside this subset.
 
 Exceptions aren't Yog Script's way: what fails gives a `Result` or `T?`

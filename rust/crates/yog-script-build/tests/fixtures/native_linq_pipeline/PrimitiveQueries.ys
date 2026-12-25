@@ -1,0 +1,41 @@
+using System.Linq;
+
+public sealed class PrimitiveQueries {
+    public readonly i32 Count(in i32[] values, i32 minimum) =>
+        values.Where(x => x > minimum).Select(x => x * 3 + 1).Count(x => x % 2 == 0);
+
+    public readonly i64 LongCount(in i32[] values) =>
+        values.Where(x => x % 5 == 0).LongCount();
+
+    public readonly bool Any(in i32[] values, i32 limit) =>
+        values.Select(x => x + 1).Any(x => x < limit);
+
+    public readonly bool AnyFiltered(in i32[] values) =>
+        values.Where(x => x > 0).Where(x => x % 3 == 0).Any();
+
+    public readonly i32[] Copy(in i32[] values, i32 minimum) =>
+        values.Where(x => x >= minimum).Select(x => -x).ToArray();
+
+    public readonly i32[] CopyLocal(in i32[] values) {
+        let copy = values.Select(x => x * 2).Where(x => x >= 0).ToArray();
+        return copy;
+    }
+
+    public readonly i32 CountList(in IReadOnlyList<i32> values, i32 minimum) =>
+        values.Count(x => x > minimum);
+
+    public readonly f32[] Floating(in f32[] values) =>
+        values.Where(x => x == x).Select(x => x * 2.0f32).ToArray();
+
+    public readonly i64[] Widen(in i32[] values) =>
+        values.Select(x => 5000000000).ToArray();
+
+    public readonly i64 CountLong(in i64[] values, i64 minimum) =>
+        values.Where(x => x > minimum).Select(x => x * x).LongCount();
+
+    public readonly f64[] Doubles(in f64[] values) =>
+        values.Where(x => x >= 0.0).Select(x => x + 1.0).ToArray();
+
+    public readonly bool[] Signs(in f64[] values) =>
+        values.Select(x => x < 0.0).ToArray();
+}

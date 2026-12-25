@@ -1,0 +1,53 @@
+// Append to actual yog-script-generator output; compile -O and optionally
+// -C target-cpu=native. Compare a staged reference (not a previous backend)
+// and the equivalent direct scalar source, all on the same input.
+use std::{hint::black_box, time::Instant};
+
+#[inline(never)]
+fn staged(values: &[i32], minimum: i32) -> i32 {
+    let filtered = values.iter().copied().filter(|x| *x > minimum).collect::<Vec<_>>();
+    let mapped = filtered.iter().map(|x| x.wrapping_mul(3).wrapping_add(1)).collect::<Vec<_>>();
+    mapped.iter().filter(|x| **x % 2 == 0).count() as i32
+}
+
+#[inline(never)]
+fn scalar(values: &[i32], minimum: i32) -> i32 {
+    let mut count = 0;
+    for &x in values {
+        if x > minimum && x.wrapping_mul(3).wrapping_add(1) % 2 == 0 { count += 1; }
+    }
+    count
+}
+
+fn main() {
+    let model = YsPrimitiveQueries::new();
+    for n in [1024, 65536] {
+        let mut random = 0x12345678u32;
+        let values = (0..n).map(|_| {
+            random = random.wrapping_mul(1664525).wrapping_add(1013904223);
+            random as i32
+        }).collect::<Vec<_>>();
+        let mut samples = [[0.0; 9]; 3];
+        let count = scalar(&values, 0);
+        assert_eq!(model.ys_Count(&values, 0), count);
+        assert_eq!(staged(&values, 0), count);
+        let repeats = 1048576 / n;
+        for i in 0..9 {
+            for stage in [i % 3, (i+1) % 3, (i+2) % 3] {
+                let start = Instant::now();
+                for j in 0..repeats {
+                    let threshold = black_box(if j % 2 == 0 { 0 } else { 17 });
+                    let input = black_box(&values);
+                    black_box(match stage {
+                        0 => staged(input, threshold),
+                        1 => scalar(input, threshold),
+                        _ => model.ys_Count(input, threshold),
+                    });
+                }
+                samples[stage][i] = start.elapsed().as_secs_f64()*1e9/(repeats*n) as f64;
+            }
+        }
+        for series in &mut samples { series.sort_by(f64::total_cmp); }
+        println!("{n}: staged {:.3}, scalar {:.3}, generated {:.3} ns/element", samples[0][4], samples[1][4], samples[2][4]);
+    }
+}

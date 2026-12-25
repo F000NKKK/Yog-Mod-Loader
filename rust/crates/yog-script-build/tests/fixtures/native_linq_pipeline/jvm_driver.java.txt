@@ -1,0 +1,48 @@
+((java.util.function.Supplier<String>) () -> {
+    var queries = new t.PrimitiveQueriesScript.PrimitiveQueries();
+    int random = 0x12345678;
+    for (int n : new int[]{0, 1, 2, 15, 16, 17, 63, 64, 65, 1024, 65536}) {
+        int[] values = new int[n];
+        for (int i = 0; i < n; i++) {
+            random = random * 1664525 + 1013904223;
+            values[i] = switch (i % 31) {
+                case 0 -> Integer.MIN_VALUE;
+                case 1 -> Integer.MAX_VALUE;
+                case 2 -> 0;
+                default -> random;
+            };
+        }
+        var original = values.clone();
+        var list = new dev.yog.script.collections.generic.List<Integer>();
+        for (int value : values) list.Add(value);
+        for (int minimum : new int[]{Integer.MIN_VALUE, -17, 0, 19, Integer.MAX_VALUE}) {
+            long count = java.util.Arrays.stream(values).filter(x -> x > minimum)
+                .map(x -> x * 3 + 1).filter(x -> x % 2 == 0).count();
+            if (queries.Count(values, minimum) != count) return "Count " + n;
+            if (queries.CountList(list, minimum) != java.util.Arrays.stream(values).filter(x -> x > minimum).count()) return "CountList";
+            if (queries.Any(values, minimum) != java.util.Arrays.stream(values).anyMatch(x -> x + 1 < minimum)) return "Any";
+            int[] expected = java.util.Arrays.stream(values).filter(x -> x >= minimum).map(x -> -x).toArray();
+            int[] copy = queries.Copy(values, minimum);
+            if (!java.util.Arrays.equals(copy, expected)) return "Copy";
+            if (copy.length > 0) copy[0] ^= 1;
+        }
+        if (queries.LongCount(values) != java.util.Arrays.stream(values).filter(x -> x % 5 == 0).count()) return "LongCount";
+        if (queries.AnyFiltered(values) != java.util.Arrays.stream(values).anyMatch(x -> x > 0 && x % 3 == 0)) return "AnyFiltered";
+        if (!java.util.Arrays.equals(queries.CopyLocal(values), java.util.Arrays.stream(values).map(x -> x * 2).filter(x -> x >= 0).toArray())) return "CopyLocal";
+        if (!java.util.Arrays.equals(original, values)) return "source changed";
+        float[] floats = new float[n];
+        for (int i = 0; i < n; i++) floats[i] = Float.intBitsToFloat(values[i]);
+        float[] projected = queries.Floating(floats);
+        int index = 0;
+        for (float v : floats) if (!Float.isNaN(v)) {
+            if (Float.floatToIntBits(projected[index++]) != Float.floatToIntBits(v * 2.0f)) return "Floating";
+        }
+        if (index != projected.length) return "Floating length";
+    }
+    if (!java.util.Arrays.equals(queries.Widen(new int[]{1,2,3}), new long[]{5000000000L,5000000000L,5000000000L})) return "Widen";
+    if (queries.CountLong(new long[]{Long.MAX_VALUE,1,Long.MIN_VALUE},0) != 2) return "CountLong";
+    if (!java.util.Arrays.equals(queries.Doubles(new double[]{Double.NaN,-0.0,0.0,-1.0,Double.NEGATIVE_INFINITY,Double.POSITIVE_INFINITY}), new double[]{1.0,1.0,Double.POSITIVE_INFINITY})) return "Doubles";
+    if (!java.util.Arrays.equals(queries.Signs(new double[]{Double.NaN,-0.0,0.0,-1.0,Double.NEGATIVE_INFINITY,Double.POSITIVE_INFINITY}),
+                                 new boolean[]{false,false,false,true,true,false})) return "Signs";
+    return "PASS";
+}).get()
