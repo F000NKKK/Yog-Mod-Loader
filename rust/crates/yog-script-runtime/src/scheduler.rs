@@ -68,27 +68,13 @@ impl Scheduler {
     pub(crate) fn deadline_timer(
         &self,
         duration: Duration,
-    ) -> Result<tokio::time::Sleep, TaskError> {
+    ) -> Result<crate::deadline::PreparedDeadline, TaskError> {
         if !matches!(self.drivers, DriverPlan::Timers | DriverPlan::Full) {
             return Err(TaskError::fault(
                 "cancellation deadline requires a timer driver",
             ));
         }
-        let due = std::time::Instant::now()
-            .checked_add(duration)
-            .ok_or_else(|| TaskError::fault("cancellation deadline exceeds timer range"))?;
-        Ok(self.with_context(|| tokio::time::sleep_until(tokio::time::Instant::from_std(due))))
-    }
-
-    pub(crate) fn spawn_deadline(
-        &self,
-        future: impl Future<Output = ()> + Send + 'static,
-    ) -> AbortHandle {
-        self.runtime
-            .as_ref()
-            .expect("active scheduler")
-            .spawn(future)
-            .abort_handle()
+        self.with_context(|| crate::deadline::PreparedDeadline::current(duration))
     }
 
     /// Schedule a future immediately, then return an independently observable

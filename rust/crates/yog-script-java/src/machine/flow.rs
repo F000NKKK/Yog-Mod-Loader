@@ -21,16 +21,39 @@ pub(super) struct Loop {
 impl Gen<'_> {
     /// A block of the machine's code, its locals fields.
     pub(crate) fn machine_block(&mut self, b: &Block) {
-        self.machine_stmts(&b.stmts, false);
+        self.machine_stmts(&b.stmts, false, false);
     }
 
     /// Statements of the machine's code, its locals fields; the last
     /// expression without `;` (a lambda's) what it finishes with when it
     /// gives a value (`gives_value`).
-    pub(crate) fn machine_stmts(&mut self, stmts: &[Stmt], gives_value: bool) {
+    pub(crate) fn machine_stmts(
+        &mut self,
+        stmts: &[Stmt],
+        gives_value: bool,
+        terminal_owned: bool,
+    ) {
         let depth = self.renamed.len();
         self.machine_labels(stmts, |g| {
             for (i, s) in stmts.iter().enumerate() {
+                let owned = terminal_owned
+                    && matches!(
+                        s,
+                        Stmt::Local {
+                            mutable: false,
+                            ty: None,
+                            value: Some(Expr {
+                                kind: ExprKind::New { .. },
+                                ..
+                            }),
+                            binding: Binding::One(_),
+                            ..
+                        }
+                    )
+                    && !stmt_awaits(s)
+                    && g.dropped_local(s, &stmts[i + 1..])
+                        .is_some_and(|p| p.is_untransferred());
+                let before = g.renamed.len();
                 match s {
                     Stmt::Value(v) if gives_value && i + 1 == stmts.len() => {
                         if !g.await_unwritable(v) {
@@ -40,6 +63,13 @@ impl Gen<'_> {
                     }
                     Stmt::Label(n) => g.machine_label(&n.text),
                     s => g.machine_stmt(s),
+                }
+                if owned
+                    && g.renamed.len() == before + 1
+                    && let Some((_, field)) = g.renamed.last()
+                    && let Some(machine) = &mut g.machine
+                {
+                    machine.owned_terminal.push(field.clone());
                 }
             }
         });

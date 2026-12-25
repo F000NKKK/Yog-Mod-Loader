@@ -305,6 +305,18 @@ fn check_with_editor<'d>(
                     .map(String::as_str)
                     .eq(yog_script_ids::system::THREADING)
             });
+    let library_cancellation_source = library_cancellation_token
+        && own
+            .get(yog_script_ids::system::CANCELLATION_TOKEN_SOURCE, 0)
+            .is_some_and(|ty| ty.library)
+        && own
+            .namespaces
+            .get(yog_script_ids::system::CANCELLATION_TOKEN_SOURCE)
+            .is_some_and(|ns| {
+                ns.iter()
+                    .map(String::as_str)
+                    .eq(yog_script_ids::system::THREADING)
+            });
     let library_channels = [
         yog_script_ids::system::CHANNEL_READER,
         yog_script_ids::system::CHANNEL_WRITER,
@@ -366,6 +378,7 @@ fn check_with_editor<'d>(
             types.library_tasks = library_tasks;
             types.library_time_span = library_time_span;
             types.library_cancellation_token = library_cancellation_token;
+            types.library_cancellation_source = library_cancellation_source;
             types.library_math = library_math;
             types.library_channels = library_channels;
             types.library_channel_factory = library_channel_factory;

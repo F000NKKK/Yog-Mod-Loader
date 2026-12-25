@@ -302,8 +302,8 @@ fn cancellable_delay_fuses_into_the_timer_frame_and_uses_the_existing_token() {
     assert_eq!(code.matches("await_cancellable_delay(").count(), 3);
     assert!(!code.contains("CancellationSource::new"));
     for method in [
-        "public static async Task<i32> Run(CancellationToken token) { await Task.Delay(1s, CancellationToken.None); return 1; }",
         "public static async Task<i32> Run(Seconds delay, CancellationToken token) { await Task.Delay(delay + 1s, token); return 1; }",
+        "public static async Task<i32> Run(CancellationToken token) { let source = CancellationTokenSource.Linked(token, token); source.Cancel(); return 1; }",
     ] {
         let source = format!(
             "using System.Threading; using System.Threading.Tasks; public sealed class Unsupported {{ {method} }}"
@@ -619,6 +619,50 @@ fn materialized_timers_match_real_jvm() {
     let Some(result) = support::run(
         &[("DelayTaskWork.ys", DELAY_TASKS)],
         include_str!("fixtures/native_async/delay-task-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+const SOURCE_WORK: &str = include_str!("fixtures/native_async/CancellationSourceWork.ys");
+
+#[test]
+fn authored_source_owns_deadline_and_preserves_disposal_semantics() {
+    let source = NativeSource {
+        name: "CancellationSourceWork.ys",
+        text: SOURCE_WORK,
+    };
+    assert!(lower_project(&[source]).is_err());
+    let code = lower_project_with_runtime(&[source])
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(code.contains("DriverPlan::Timers"));
+    assert!(code.contains("ScriptCancellationSource::new()"));
+    assert!(code.contains(".cancel_after("));
+    assert!(code.contains(".dispose();"));
+    assert!(code.contains("CancellationToken::none()"));
+    let manual = code
+        .split("fn ys_Manual")
+        .nth(1)
+        .unwrap()
+        .split("fn ys_PreCancelled")
+        .next()
+        .unwrap();
+    assert!(!manual.contains("Task::start(async move"), "{manual}");
+    assert!(manual.contains(".cancel()?;"));
+    run_native(
+        "CancellationSourceWork.ys",
+        SOURCE_WORK,
+        include_str!("fixtures/native_async/cancellation-source-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn authored_cancellation_sources_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("CancellationSourceWork.ys", SOURCE_WORK)],
+        include_str!("fixtures/native_async/cancellation-source-driver.java.txt"),
     ) else {
         return;
     };

@@ -1,0 +1,26 @@
+((java.util.function.Supplier<String>) () -> {
+    var events = new java.util.ArrayList<String>();
+    var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var work = t.AsyncOwnershipProbeScript.AsyncOwnershipProbe.Run(gate.Task(),
+        () -> events.add("first"), () -> events.add("second"), () -> events.add("body"));
+    if(work.IsCompleted() || !events.isEmpty()) return "premature cleanup";
+    gate.SetResult(27);
+    if(work.Result()!=27 || !events.equals(java.util.List.of("body","second","first"))) return "success ordering";
+    events.clear();
+    var primary = new IllegalStateException("body");
+    var first = new IllegalArgumentException("first");
+    var second = new AssertionError("second");
+    var failure = t.AsyncOwnershipProbeScript.AsyncOwnershipProbe.Run(gate.Task(),
+        () -> { events.add("first"); throw first; },
+        () -> { events.add("second"); throw second; },
+        () -> { events.add("body"); throw primary; });
+    if(!failure.IsFaulted() || failure.failureOf()!=primary ||
+        !java.util.Arrays.equals(primary.getSuppressed(), new Throwable[]{second,first}) ||
+        !events.equals(java.util.List.of("body","second","first"))) return "body failure ordering";
+    events.clear();
+    var clean = t.AsyncOwnershipProbeScript.AsyncOwnershipProbe.Run(gate.Task(),
+        () -> events.add("first"), () -> { events.add("second"); throw second; }, () -> events.add("body"));
+    if(!clean.IsFaulted() || clean.failureOf()!=second ||
+        !events.equals(java.util.List.of("body","second","first"))) return "cleanup failure ordering";
+    return "PASS";
+}).get()

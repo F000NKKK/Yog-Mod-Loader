@@ -55,6 +55,13 @@ impl<T> TaskCompletionSource<T> {
         }
     }
 
+    /// A disposed authored cancellation source can no longer signal, but
+    /// its existing tokens must remain non-cancelled (and pending forever).
+    /// Ordinary tasks must still report abandoned completion authorities.
+    pub(crate) fn leave_pending(&mut self) {
+        self.shared.take();
+    }
+
     pub(crate) fn complete(&self, outcome: TaskOutcome<T>) -> bool {
         self.shared
             .as_ref()

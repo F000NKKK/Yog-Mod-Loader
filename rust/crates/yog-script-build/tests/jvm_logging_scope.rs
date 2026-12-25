@@ -56,3 +56,23 @@ fn aggregate_scope_drains_all_resources_and_preserves_acquisition_failure() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn async_owned_locals_release_in_reverse_order_before_task_settles() {
+    let Some(result) = support::run(
+        &[
+            (
+                "ScopeOwnershipProbe.ys",
+                include_str!("fixtures/ScopeOwnershipProbe.ys"),
+            ),
+            (
+                "AsyncOwnershipProbe.ys",
+                include_str!("fixtures/AsyncOwnershipProbe.ys"),
+            ),
+        ],
+        include_str!("fixtures/async-owned-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

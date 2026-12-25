@@ -12,7 +12,9 @@ mod shared;
 mod task;
 mod time_span;
 
-pub use cancellation::{CancellationSource, CancellationToken, CancellationTokenSource};
+pub use cancellation::{
+    CancellationSource, CancellationToken, CancellationTokenSource, ScriptCancellationSource,
+};
 pub use channel::{BoundedChannelFullMode, Channel, ChannelReader, ChannelWriter, TryWriteError};
 pub use completion::TaskCompletionSource;
 pub use error::{TaskError, TaskStatus};

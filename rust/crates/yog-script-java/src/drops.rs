@@ -16,6 +16,12 @@ pub(crate) struct DropLocal<'a> {
     transfers: bool,
 }
 
+impl DropLocal<'_> {
+    pub(crate) fn is_untransferred(&self) -> bool {
+        !self.transfers
+    }
+}
+
 impl Gen<'_> {
     /// A disposable local needs cleanup on every path where it still
     /// owns its value. Direct adjacent returns transfer without a guard.

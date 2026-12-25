@@ -787,9 +787,9 @@ tasks. Each observer unregisters its own wakers on drop. A fused
 `CancellationToken::race` provides cancellation-first selection at suspension
 points, with a direct path for None; it does not roll back side effects.
 Native source drop cancels its lifetime. Both backends now distinguish
-terminal cancellation from ordinary faults. Native source construction in
-YS, callback registration, and general channel/select lowering are not
-part of this subset.
+terminal cancellation from ordinary faults. Authored native source construction and deadline operations are supported
+in the linear runtime-linked subset below; callback registration and general
+channel/select lowering are not part of this subset.
 
 ### Native in-memory channel foundation
 
@@ -945,8 +945,19 @@ stop outstanding deadline work. Scheduler shutdown drops its pending timer
 without inventing a deadline expiry; a live source can subsequently be
 rearmed on a different scheduler. No new executor or worker pool is created.
 Native host source drop retains its established cancellation semantics,
-unlike explicit JVM source disposal. Generated YS creation of native
-sources remains separate work.
+unlike explicit JVM source disposal.
+
+Runtime-linked linear async Yog Script may construct the bundled
+`CancellationTokenSource`, read its Token and status, Cancel, CancelAfter,
+disarm and Dispose, with the original token usable across awaits.
+The generated Rust source owns the same runtime authority through a
+transparent lifetime wrapper; releasing it disarms the deadline without
+cancelling detached child tasks or faulting surviving tokens.
+JVM async machines release fresh immutable untransferred disposable
+locals from a linear method scope in reverse order before settling the task,
+preserving primary and suppressed cleanup failures. Other ownership scopes,
+transfers, saved/reloaded cancellation sources, linked sources and callback
+registration in generated native code are outside this parity claim.
 
 ## On the JVM
 

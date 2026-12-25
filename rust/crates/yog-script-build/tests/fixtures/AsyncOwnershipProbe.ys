@@ -1,0 +1,11 @@
+using System.Threading.Tasks;
+
+public sealed class AsyncOwnershipProbe {
+    public static async Task<i32> Run(Task<i32> gate, Action firstDrop, Action secondDrop, Action body) {
+        let first = new ScopeOwnershipProbe(firstDrop);
+        let second = new ScopeOwnershipProbe(secondDrop);
+        let value = await gate;
+        body();
+        return value;
+    }
+}

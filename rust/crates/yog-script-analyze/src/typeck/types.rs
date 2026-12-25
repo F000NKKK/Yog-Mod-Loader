@@ -16,6 +16,7 @@ pub struct Types {
     pub(super) library_tasks: bool,
     pub(super) library_time_span: bool,
     pub(super) library_cancellation_token: bool,
+    pub(super) library_cancellation_source: bool,
     pub(super) library_math: bool,
     pub(super) library_channels: bool,
     pub(super) library_channel_factory: bool,
@@ -145,6 +146,11 @@ impl Types {
     /// True only for the unshadowed bundled System.Threading token.
     pub fn library_cancellation_token(&self) -> bool {
         self.library_cancellation_token
+    }
+
+    /// True only when the bundled token and its owning source are unshadowed.
+    pub fn library_cancellation_source(&self) -> bool {
+        self.library_cancellation_source
     }
 
     /// True only for the unshadowed bundled channel endpoint declarations.

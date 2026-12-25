@@ -51,6 +51,11 @@ public abstract class Async<T> implements Runnable {
     /** The method's code, from {@link #$state} on. */
     protected abstract void $step();
 
+    /** Releases compiler-proven owned fields on task settlement. */
+    protected Throwable $releaseOwned(Throwable primary) {
+        return primary;
+    }
+
     /** Its code's fingerprint (the compiler's): a reload carries it only into the same code. */
     protected String $shape() {
         return "";
@@ -98,11 +103,11 @@ public abstract class Async<T> implements Runnable {
         java.util.Map<Object, Object> outer = dev.yog.script.threading.ExecutionContext.capture();
         try {
             $step();
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             if (logged && !(e instanceof java.util.concurrent.CancellationException)) {
                 YogLog.error("Yog Script: an async method panicked: " + e.getMessage());
             }
-            task.fail(e);
+            task.fail($releaseOwned(e));
         } finally {
             dev.yog.script.threading.ExecutionContext.restore(outer);
         }
@@ -121,6 +126,9 @@ public abstract class Async<T> implements Runnable {
 
     /** It finished, giving {@code value}. */
     protected final void $finish(T value) {
+        Throwable failure = $releaseOwned(null);
+        if (failure instanceof RuntimeException error) throw error;
+        if (failure instanceof Error error) throw error;
         task.finish(value);
     }
 

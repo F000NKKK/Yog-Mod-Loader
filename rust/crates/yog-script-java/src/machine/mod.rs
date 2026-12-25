@@ -43,6 +43,8 @@ pub(crate) struct Machine {
     pub typed: Vec<(String, String)>,
     /// Each `await`'s state (where it goes on from) and the field holding what it waits for.
     pub awaited: Vec<(usize, String)>,
+    /// Fresh, non-transferred disposable locals owned until task settlement.
+    pub owned_terminal: Vec<String>,
     /// The states it has so far; the first, `0`, where it starts.
     pub states: usize,
     /// Its task's `T`, boxed: what a `try`'s failure finishes it as.
@@ -234,7 +236,7 @@ impl Gen<'_> {
                 (Self::ident(name), field)
             })
             .collect();
-        let step = self.machine_step(shape);
+        let step = self.machine_step(shape, saved_wait.is_none());
         self.renamed.truncate(depth);
         let machine = std::mem::replace(&mut self.machine, outer_machine).unwrap_or_default();
         self.this_name = outer_this;
@@ -253,8 +255,12 @@ impl Gen<'_> {
         machine.fields.iter().for_each(|f| {
             self.code.line(f);
         });
-        let fingerprint = shape_of(&machine.fields, &step);
+        let cleanup = self.owned_terminal_cleanup(&machine);
+        let fingerprint = shape_of(&machine.fields, &format!("{step}{cleanup}"));
         self.code.line(step);
+        if !cleanup.is_empty() {
+            self.code.line(cleanup);
+        }
         if saved_wait.is_some() {
             self.wait_members(&machine);
         }
@@ -303,7 +309,7 @@ impl Gen<'_> {
 
     /// The machine's `$step`: its code in states, finishing with nothing
     /// when it ends without `return`.
-    fn machine_step(&mut self, shape: &Shape<'_>) -> String {
+    fn machine_step(&mut self, shape: &Shape<'_>, terminal_owned: bool) -> String {
         let outer = std::mem::take(&mut self.code);
         self.code
             .open(format!("{OVERRIDE} {PROTECTED} {VOID} {STEP}()"));
@@ -311,7 +317,11 @@ impl Gen<'_> {
         self.code.open(format!("{SWITCH} ({STATE})"));
         self.code.line(format!("{CASE} 0:"));
         match shape.body {
-            Body::Block(stmts) => self.machine_stmts(stmts, shape.gives_value),
+            Body::Block(stmts) => self.machine_stmts(
+                stmts,
+                shape.gives_value,
+                terminal_owned && !shape.iterator && linear_terminal_scope(stmts),
+            ),
             Body::Expr(e) if shape.gives_value => {
                 if !self.await_unwritable(e) {
                     let v = self.handed_expr(e);
@@ -332,6 +342,36 @@ impl Gen<'_> {
         self.code.close("");
         let text = std::mem::replace(&mut self.code, outer).finish();
         text.trim_end().to_string()
+    }
+
+    /// Release owned fields in reverse acquisition order, preserving a body failure.
+    fn owned_terminal_cleanup(&mut self, machine: &Machine) -> String {
+        if machine.owned_terminal.is_empty() {
+            return String::new();
+        }
+        let outer = std::mem::take(&mut self.code);
+        self.code.open(
+            "@Override protected java.lang.Throwable $releaseOwned(java.lang.Throwable primary)",
+        );
+        for field in machine.owned_terminal.iter().rev() {
+            self.code.open(format!("if ({field} != null)"));
+            self.code.open("try");
+            self.code.line(format!("{field}.Dispose();"));
+            self.code.close("");
+            self.code
+                .open("catch (java.lang.RuntimeException | java.lang.Error cleanup)");
+            self.code.line("if (primary == null) primary = cleanup;");
+            self.code
+                .line("else if (primary != cleanup) primary.addSuppressed(cleanup);");
+            self.code.close("");
+            self.code.open("finally");
+            self.code.line(format!("{field} = null;"));
+            self.code.close("");
+            self.code.close("");
+        }
+        self.code.line("return primary;");
+        self.code.close("");
+        std::mem::replace(&mut self.code, outer).finish()
     }
 
     /// `return v;` in the machine: its task finished with `v` (nothing's `null`).
@@ -401,6 +441,13 @@ impl Gen<'_> {
             None => SUPER.to_string(),
         }
     }
+}
+
+/// Restrict terminal ownership to a single linear scope, not loop- or branch-local values.
+fn linear_terminal_scope(stmts: &[Stmt]) -> bool {
+    stmts
+        .iter()
+        .all(|s| matches!(s, Stmt::Local { .. } | Stmt::Expr(_) | Stmt::Return(..)))
 }
 
 /// The fingerprint of a machine's code (its `fields` and `step`): the same

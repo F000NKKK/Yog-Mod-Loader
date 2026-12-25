@@ -1,0 +1,91 @@
+using System.Threading;
+using System.Threading.Tasks;
+
+public sealed class CancellationSourceWork {
+    public static async Task<bool> Manual() {
+        let source = new CancellationTokenSource();
+        let token = source.Token;
+        let none = CancellationToken.None;
+        let initially = token.CanBeCanceled && !token.IsCancellationRequested && !none.CanBeCanceled;
+        source.Cancel();
+        source.Cancel();
+        return initially && source.IsCancellationRequested && token.IsCancellationRequested;
+    }
+
+    public static async Task<bool> PreCancelled() {
+        let source = new CancellationTokenSource();
+        source.Cancel();
+        let timer = Task.Delay(60s, source.Token);
+        return timer.IsCanceled && !timer.IsFaulted;
+    }
+
+    public static async Task<bool> Throw() {
+        let source = new CancellationTokenSource();
+        source.Cancel();
+        source.Token.ThrowIfCancellationRequested();
+        return true;
+    }
+
+    public static async Task<bool> Deadline(TimeSpan deadline) {
+        let source = new CancellationTokenSource();
+        let token = source.Token;
+        source.CancelAfter(deadline);
+        await Task.Delay(60s, token);
+        return true;
+    }
+
+    public static async Task<bool> Disarmed(TimeSpan deadline, TimeSpan disarm, Seconds wait) {
+        let source = new CancellationTokenSource();
+        let token = source.Token;
+        source.CancelAfter(deadline);
+        source.CancelAfter(disarm);
+        await Task.Delay(wait, token);
+        return !source.IsCancellationRequested && !token.IsCancellationRequested;
+    }
+
+    public static async Task<bool> Disposed(TimeSpan deadline, Seconds wait) {
+        let source = new CancellationTokenSource();
+        let token = source.Token;
+        source.CancelAfter(deadline);
+        source.Dispose();
+        source.Dispose();
+        await Task.Delay(wait, token);
+        return token.CanBeCanceled && !token.IsCancellationRequested;
+    }
+
+    public static async Task<bool> DisposedCancel() {
+        let source = new CancellationTokenSource();
+        source.Dispose();
+        source.Cancel();
+        return true;
+    }
+
+    public static async Task<bool> InvalidAfterCancel(TimeSpan delay) {
+        let source = new CancellationTokenSource();
+        source.Cancel();
+        source.CancelAfter(delay);
+        return source.IsCancellationRequested;
+    }
+
+    public static async Task<bool> Detached(TimeSpan deadline, Seconds wait) {
+        let source = new CancellationTokenSource();
+        let timer = Task.Delay(wait, source.Token);
+        source.CancelAfter(deadline);
+        return !timer.IsCompleted;
+    }
+
+    public static async Task<bool> AcrossGate(Task<i32> gate) {
+        let source = new CancellationTokenSource();
+        let timer = Task.Delay(60s, source.Token);
+        let value = await gate;
+        source.Cancel();
+        await timer;
+        return value == 27;
+    }
+
+    public static async Task<bool> NoToken() {
+        let token = CancellationToken.None;
+        token.ThrowIfCancellationRequested();
+        return !token.CanBeCanceled && !token.IsCancellationRequested;
+    }
+}

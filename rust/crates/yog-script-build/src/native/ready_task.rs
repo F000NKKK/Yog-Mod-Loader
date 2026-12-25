@@ -76,7 +76,8 @@ pub(super) fn render(
         tasks: BTreeSet::new(),
         pending_inputs: BTreeSet::new(),
         materialized_tasks: BTreeSet::new(),
-        cancellation_inputs: BTreeSet::new(),
+        cancellation_tokens: BTreeSet::new(),
+        cancellation_sources: BTreeSet::new(),
         delay_inputs: BTreeMap::new(),
         channel_bindings: BTreeMap::new(),
         suspends: Cell::new(false),
@@ -224,7 +225,8 @@ struct ReadyBody<'a> {
     tasks: BTreeSet<String>,
     pending_inputs: BTreeSet<String>,
     materialized_tasks: BTreeSet<String>,
-    cancellation_inputs: BTreeSet<String>,
+    cancellation_tokens: BTreeSet<String>,
+    cancellation_sources: BTreeSet<String>,
     delay_inputs: BTreeMap<String, delay::DelayInput>,
     channel_bindings: BTreeMap<String, channel::Binding>,
     suspends: Cell<bool>,
@@ -311,7 +313,7 @@ impl ReadyBody<'_> {
                     if !self.runtime_linked || !self.types.library_cancellation_token() {
                         return Err("native CancellationToken requires the bundled token and runtime-linked generation (--runtime)".into());
                     }
-                    self.cancellation_inputs.insert(p.name.text.clone());
+                    self.cancellation_tokens.insert(p.name.text.clone());
                     return Ok(format!(
                         "{}: ::yog_script_runtime::CancellationToken",
                         emit::ident("v", &p.name.text)?
@@ -384,13 +386,20 @@ impl ReadyBody<'_> {
             || self.tasks.contains(&name.text)
             || self.pending_inputs.contains(&name.text)
             || self.materialized_tasks.contains(&name.text)
-            || self.cancellation_inputs.contains(&name.text)
+            || self.cancellation_tokens.contains(&name.text)
+            || self.cancellation_sources.contains(&name.text)
             || self.delay_inputs.contains_key(&name.text)
             || self.channel_bindings.contains_key(&name.text)
         {
             return Err("native ready task locals must not shadow one another".into());
         }
-        let rendered = if let Some((binding, rendered)) = self.channel_local(value)? {
+        let rendered = if let Some(rendered) = self.cancellation_source_local(value)? {
+            self.cancellation_sources.insert(name.text.clone());
+            rendered
+        } else if let Some(rendered) = self.cancellation_token_local(value)? {
+            self.cancellation_tokens.insert(name.text.clone());
+            rendered
+        } else if let Some((binding, rendered)) = self.channel_local(value)? {
             self.channel_bindings.insert(name.text.clone(), binding);
             rendered
         } else if let Some(rendered) = self.channel_task(value)? {
@@ -433,6 +442,9 @@ impl ReadyBody<'_> {
         task_scalar(self.checked(value)?)?;
         if let Some(status) = self.materialized_status(value)? {
             return Ok(status);
+        }
+        if let Some(property) = self.cancellation_scalar(value)? {
+            return Ok(property);
         }
         if let Some(operation) = self.channel_scalar(value)? {
             return Ok(operation);

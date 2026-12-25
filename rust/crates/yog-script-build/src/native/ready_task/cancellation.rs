@@ -1,15 +1,18 @@
-//! Lower only explicit, checked cancellation points; do not inject implicit
-//! cancellation between unrelated instructions or change observable awaits.
+//! Checked source ownership and explicit cancellation points for compiled
+//! scalar async frames. No implicit cancellation of unrelated operations.
 
 use std::fmt::Write;
 
 use yog_script_analyze::{
     Type,
-    ast::{self, ExprKind, Stmt, TypeKind},
+    ast::{self, Arg, Expr, ExprKind, Stmt, TypeKind},
 };
-use yog_script_ids::{members::THROW_IF_CANCELLATION_REQUESTED, system::CANCELLATION_TOKEN};
+use yog_script_ids::{
+    members::{DISPOSE, THROW_IF_CANCELLATION_REQUESTED},
+    system::{CANCELLATION_TOKEN, CANCELLATION_TOKEN_SOURCE, TIME_SPAN},
+};
 
-use super::{ReadyBody, Result, emit};
+use super::{ReadyBody, Result, delay::DelayInput, emit};
 
 pub(super) fn is_token_type(ty: &ast::Type) -> bool {
     matches!(&ty.kind, TypeKind::Path { path, args }
@@ -17,6 +20,132 @@ pub(super) fn is_token_type(ty: &ast::Type) -> bool {
 }
 
 impl ReadyBody<'_> {
+    /// Only a new, unaliased source local has the authored IDisposable
+    /// ownership contract. Never lower an arbitrary object or linked source.
+    pub(super) fn cancellation_source_local(&self, value: &Expr) -> Result<Option<String>> {
+        if self.checked(value)? != &Type::own(CANCELLATION_TOKEN_SOURCE) {
+            return Ok(None);
+        }
+        let ExprKind::New {
+            ty: Some(_),
+            args: Some(args),
+            init,
+            items,
+        } = &value.kind
+        else {
+            return Err("native cancellation source requires an owned constructor local".into());
+        };
+        if !self.runtime_linked
+            || !self.types.library_cancellation_source()
+            || !args.is_empty()
+            || !init.is_empty()
+            || !items.is_empty()
+            || self.types.constructor(value) != Some(0)
+        {
+            return Err("native cancellation source requires the bundled parameterless constructor (--runtime)".into());
+        }
+        Ok(Some(
+            "::yog_script_runtime::ScriptCancellationSource::new()".into(),
+        ))
+    }
+
+    fn source_expression(&self, value: &Expr) -> Result<Option<String>> {
+        let ExprKind::Ident(name) = &value.kind else {
+            return Ok(None);
+        };
+        if !self.cancellation_sources.contains(name) {
+            return Ok(None);
+        }
+        if !self.runtime_linked
+            || !self.types.library_cancellation_source()
+            || !self.types.is_local(value)
+            || self.checked(value)? != &Type::own(CANCELLATION_TOKEN_SOURCE)
+        {
+            return Err("native cancellation source must be a checked owned local".into());
+        }
+        Ok(Some(emit::ident("v", name)?))
+    }
+
+    pub(super) fn cancellation_token_local(&self, value: &Expr) -> Result<Option<String>> {
+        if self.checked(value)? != &Type::own(CANCELLATION_TOKEN) {
+            return Ok(None);
+        }
+        // An inferred Token or None local is a fresh read-only handle;
+        // other token aliases are not yet lowered.
+        if !matches!(value.kind, ExprKind::Member { .. }) {
+            return Err("native cancellation token local requires Token or None".into());
+        }
+        self.token_expression(value)
+    }
+
+    pub(super) fn token_expression(&self, value: &Expr) -> Result<Option<String>> {
+        let rendered = match &value.kind {
+            ExprKind::Ident(name)
+                if self.cancellation_tokens.contains(name) && self.types.is_local(value) =>
+            {
+                emit::ident("v", name)?
+            }
+            ExprKind::Member {
+                expr,
+                name,
+                safe: false,
+            } if name.text == "Token" => {
+                let Some(source) = self.source_expression(expr)? else {
+                    return Ok(None);
+                };
+                format!("{source}.token()")
+            }
+            ExprKind::Member {
+                expr,
+                name,
+                safe: false,
+            } if name.text == "None"
+                && matches!(&expr.kind, ExprKind::Ident(owner) if owner == CANCELLATION_TOKEN)
+                && !self.types.is_local(expr) =>
+            {
+                "::yog_script_runtime::CancellationToken::none()".into()
+            }
+            _ => return Ok(None),
+        };
+        if !self.runtime_linked
+            || !self.types.library_cancellation_token()
+            || self.checked(value)? != &Type::own(CANCELLATION_TOKEN)
+        {
+            return Err("native cancellation token must have the exact bundled type".into());
+        }
+        Ok(Some(rendered))
+    }
+
+    pub(super) fn cancellation_scalar(&self, value: &Expr) -> Result<Option<String>> {
+        let ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } = &value.kind
+        else {
+            return Ok(None);
+        };
+        let getter = match name.text.as_str() {
+            "IsCancellationRequested" => "is_cancelled",
+            "CanBeCanceled" => "can_be_cancelled",
+            _ => return Ok(None),
+        };
+        let receiver = if let Some(token) = self.token_expression(expr)? {
+            token
+        } else if getter == "is_cancelled" {
+            let Some(source) = self.source_expression(expr)? else {
+                return Ok(None);
+            };
+            source
+        } else {
+            return Ok(None);
+        };
+        if self.checked(value)? != &Type::Bool {
+            return Err("native cancellation status requires the bundled bool property".into());
+        }
+        Ok(Some(format!("{receiver}.{getter}()")))
+    }
+
     pub(super) fn cancellation_statement(
         &mut self,
         statement: &Stmt,
@@ -36,40 +165,108 @@ impl ReadyBody<'_> {
         else {
             return Ok(false);
         };
-        if name.text != THROW_IF_CANCELLATION_REQUESTED {
-            return Ok(false);
+        if name.text == THROW_IF_CANCELLATION_REQUESTED {
+            let token = self
+                .token_expression(expr)?
+                .ok_or("native cancellation check requires a checked token")?;
+            self.validate_cancellation_call(
+                value,
+                args,
+                CANCELLATION_TOKEN,
+                THROW_IF_CANCELLATION_REQUESTED,
+                &[],
+            )?;
+            self.checks_failure = true;
+            let _ = writeln!(code, "{token}.throw_if_cancellation_requested()?;");
+            return Ok(true);
         }
-        let ExprKind::Ident(token) = &expr.kind else {
-            return Err("native cancellation check requires a token parameter".into());
+        let Some(source) = self.source_expression(expr)? else {
+            return Ok(false);
         };
+        match name.text.as_str() {
+            "Cancel" => {
+                self.validate_cancellation_call(
+                    value,
+                    args,
+                    CANCELLATION_TOKEN_SOURCE,
+                    "Cancel",
+                    &[],
+                )?;
+                self.checks_failure = true;
+                let _ = writeln!(code, "{source}.cancel()?;");
+            }
+            "CancelAfter" => {
+                self.validate_cancellation_call(
+                    value,
+                    args,
+                    CANCELLATION_TOKEN_SOURCE,
+                    "CancelAfter",
+                    &[Type::own(TIME_SPAN)],
+                )?;
+                let [arg] = args.as_slice() else {
+                    return Err("native CancelAfter requires a TimeSpan parameter".into());
+                };
+                let ExprKind::Ident(duration) = &arg.value.kind else {
+                    return Err("native CancelAfter requires a TimeSpan parameter".into());
+                };
+                if !self.types.library_time_span()
+                    || !self.types.is_local(&arg.value)
+                    || self.delay_inputs.get(duration) != Some(&DelayInput::TimeSpan)
+                    || self.checked(&arg.value)? != &Type::own(TIME_SPAN)
+                {
+                    return Err("native CancelAfter requires the bundled TimeSpan parameter".into());
+                }
+                self.timers = true;
+                self.checks_failure = true;
+                let _ = writeln!(
+                    code,
+                    "{source}.cancel_after({})?;",
+                    emit::ident("v", duration)?
+                );
+            }
+            DISPOSE => {
+                self.validate_cancellation_call(
+                    value,
+                    args,
+                    CANCELLATION_TOKEN_SOURCE,
+                    DISPOSE,
+                    &[],
+                )?;
+                let _ = writeln!(code, "{source}.dispose();");
+            }
+            _ => return Err("unsupported native cancellation source operation".into()),
+        }
+        Ok(true)
+    }
+
+    fn validate_cancellation_call(
+        &self,
+        value: &Expr,
+        args: &[Arg],
+        owner: &str,
+        name: &str,
+        params: &[Type],
+    ) -> Result<()> {
         let method = self
             .types
             .method(value)
-            .ok_or("native cancellation check requires a resolved method")?;
-        if !self.runtime_linked
-            || !self.types.library_cancellation_token()
-            || !self.cancellation_inputs.contains(token)
-            || !self.types.is_local(expr)
-            || self.checked(expr)? != &Type::Own(CANCELLATION_TOKEN.to_owned(), Vec::new())
-            || method.owner.as_deref() != Some(CANCELLATION_TOKEN)
+            .ok_or("native cancellation requires a resolved method")?;
+        if method.owner.as_deref() != Some(owner)
             || method.owner_arity != 0
-            || method.name != THROW_IF_CANCELLATION_REQUESTED
+            || method.name != name
             || method.extension
             || method.generics != 0
             || method.rest_from.is_some()
-            || !method.params.is_empty()
-            || !args.is_empty()
+            || method.params.as_slice() != params
+            || args.len() != params.len()
+            || args
+                .iter()
+                .any(|arg| arg.name.is_some() || arg.pass.is_some())
             || method.ret != Type::Void
             || self.checked(value)? != &Type::Void
         {
-            return Err("native cancellation check requires the bundled CancellationToken.ThrowIfCancellationRequested()".into());
+            return Err("native cancellation requires the exact bundled method".into());
         }
-        self.checks_failure = true;
-        let _ = writeln!(
-            code,
-            "{}.throw_if_cancellation_requested()?;",
-            emit::ident("v", token)?
-        );
-        Ok(true)
+        Ok(())
     }
 }

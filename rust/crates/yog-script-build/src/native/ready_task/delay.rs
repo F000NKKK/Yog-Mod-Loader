@@ -205,19 +205,12 @@ impl ReadyBody<'_> {
     }
 
     fn delay_token(&self, token: &Arg, token_type: &Type) -> Result<String> {
-        let ExprKind::Ident(name) = &token.value.kind else {
-            return Err("native cancellable delay requires an ordinary token parameter".into());
-        };
-        if !self.types.library_cancellation_token()
-            || !self.cancellation_inputs.contains(name)
-            || !self.types.is_local(&token.value)
-            || self.checked(&token.value)? != token_type
-            || token.pass.is_some()
-            || token.name.is_some()
+        if token.pass.is_some() || token.name.is_some() || self.checked(&token.value)? != token_type
         {
-            return Err("native cancellable delay requires the bundled token parameter".into());
+            return Err("native cancellable delay requires the bundled token".into());
         }
-        emit::ident("v", name)
+        self.token_expression(&token.value)?
+            .ok_or_else(|| "native cancellable delay requires a checked local token".into())
     }
 }
 

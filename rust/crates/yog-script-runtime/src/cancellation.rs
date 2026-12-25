@@ -9,12 +9,16 @@ use std::{
     time::Duration,
 };
 
-use crate::{Scheduler, Task, TaskCompletionSource, TaskError, deadline::Deadline};
+use crate::{
+    Scheduler, Task, TaskCompletionSource, TaskError, TimeSpan,
+    deadline::{Deadline, PreparedDeadline},
+};
 use yog_sync::{Arc, Mutex};
 
 enum DeadlineSlot {
     Open(Option<Deadline>),
     Closed,
+    Disposed,
 }
 
 /// Owns the cancellation lifetime. Cancelling or dropping the source wakes
@@ -81,13 +85,23 @@ impl CancellationSource {
     }
 
     pub fn cancel(&self) {
+        // Native host ownership cannot be disposed through this surface.
+        let _ = self.cancel_checked();
+    }
+
+    fn cancel_checked(&self) -> Result<(), TaskError> {
         let previous = {
             let mut slot = self.deadline.lock();
-            std::mem::replace(&mut *slot, DeadlineSlot::Closed)
+            match *slot {
+                DeadlineSlot::Disposed => return Err(disposed()),
+                DeadlineSlot::Closed => DeadlineSlot::Closed,
+                DeadlineSlot::Open(_) => std::mem::replace(&mut *slot, DeadlineSlot::Closed),
+            }
         };
         drop(previous);
         // No deadline lock held while waking observers.
         self.source.try_cancel();
+        Ok(())
     }
 
     /// Replace the source's deadline on the supplied host scheduler.
@@ -97,12 +111,28 @@ impl CancellationSource {
     /// # Errors
     /// The scheduler lacks the timer driver or the duration is not representable.
     pub fn cancel_after(&self, scheduler: &Scheduler, duration: Duration) -> Result<(), TaskError> {
-        if self.is_cancelled() {
-            return Ok(());
+        self.arm_deadline(|| scheduler.deadline_timer(duration))
+    }
+
+    fn arm_deadline(
+        &self,
+        prepare: impl FnOnce() -> Result<PreparedDeadline, TaskError>,
+    ) -> Result<(), TaskError> {
+        {
+            let slot = self.deadline.lock();
+            if matches!(*slot, DeadlineSlot::Disposed) {
+                return Err(disposed());
+            }
+            if self.is_cancelled() || matches!(*slot, DeadlineSlot::Closed) {
+                return Ok(());
+            }
         }
         // Validate the new timer before disarming the old one.
-        let sleep = scheduler.deadline_timer(duration)?;
+        let timer = prepare()?;
         let mut slot = self.deadline.lock();
+        if matches!(*slot, DeadlineSlot::Disposed) {
+            return Err(disposed());
+        }
         if self.is_cancelled() {
             return Ok(());
         }
@@ -116,31 +146,121 @@ impl CancellationSource {
             *slot = DeadlineSlot::Closed;
             return Ok(());
         }
-        *current = Some(Deadline::new(
-            scheduler,
-            sleep,
-            self.token(),
-            self.source.task(),
-        ));
+        *current = Some(Deadline::new(timer, self.token(), self.source.task()));
         Ok(())
     }
 
     /// Disarm a pending deadline without cancelling the token. If the
     /// deadline already won, its cancellation is not rolled back.
     pub fn clear_deadline(&self) {
+        let _ = self.clear_checked();
+    }
+
+    fn clear_checked(&self) -> Result<(), TaskError> {
         let mut slot = self.deadline.lock();
+        if matches!(*slot, DeadlineSlot::Disposed) {
+            return Err(disposed());
+        }
         if let DeadlineSlot::Open(current) = &mut *slot
             && let Some(previous) = current.take()
             && !previous.revoke()
         {
             *slot = DeadlineSlot::Closed;
         }
+        Ok(())
+    }
+
+    /// The authored IDisposable lifetime closes admission and revokes an
+    /// armed deadline without requesting cancellation. A timer that already
+    /// claimed cancellation may still publish its terminal signal.
+    fn dispose(&self) {
+        let previous = {
+            let mut slot = self.deadline.lock();
+            if let DeadlineSlot::Open(Some(timer)) = &*slot {
+                // Linearize disposal against the timer before releasing
+                // admission; a timer already claiming wins as on the JVM.
+                timer.revoke();
+            }
+            std::mem::replace(&mut *slot, DeadlineSlot::Disposed)
+        };
+        drop(previous);
     }
 }
 
 impl Drop for CancellationSource {
     fn drop(&mut self) {
-        self.cancel();
+        if matches!(*self.deadline.get_mut(), DeadlineSlot::Disposed) {
+            self.source.leave_pending();
+        } else {
+            self.cancel();
+        }
+    }
+}
+
+fn disposed() -> TaskError {
+    TaskError::fault("cancellation source is disposed")
+}
+
+/// The compiled IDisposable source uses the same native authority and
+/// deadline. Unlike the native host's cancellation-on-drop lease, releasing
+/// an authored source does not request cancellation.
+pub struct ScriptCancellationSource(CancellationSource);
+
+impl Default for ScriptCancellationSource {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ScriptCancellationSource {
+    #[must_use]
+    pub fn new() -> Self {
+        Self(CancellationSource::new())
+    }
+
+    #[must_use]
+    pub fn token(&self) -> CancellationToken {
+        self.0.token()
+    }
+
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
+
+    /// # Errors
+    /// The source has been explicitly disposed.
+    pub fn cancel(&self) -> Result<(), TaskError> {
+        self.0.cancel_checked()
+    }
+
+    /// Replace the deadline using the caller's entered scheduler.
+    /// Exactly minus one millisecond disarms it without cancellation.
+    /// # Errors
+    /// Invalid ticks, disposed source or missing timer driver.
+    pub fn cancel_after(&self, delay: TimeSpan) -> Result<(), TaskError> {
+        // Validate before the source state, matching the bundled JVM overload.
+        const DISARM_TICKS: i64 = -10_000;
+        if delay.ticks() == DISARM_TICKS {
+            return self.0.clear_checked();
+        }
+        if delay.ticks() < 0 {
+            return Err(TaskError::fault("invalid cancellation delay"));
+        }
+        let duration = delay
+            .cancellable_delay()
+            .map_err(|_| TaskError::fault("cancellation delay exceeds timer range"))?;
+        self.0.arm_deadline(|| PreparedDeadline::current(duration))
+    }
+
+    pub fn dispose(&self) {
+        self.0.dispose();
+    }
+}
+
+impl Drop for ScriptCancellationSource {
+    fn drop(&mut self) {
+        self.dispose();
     }
 }
 

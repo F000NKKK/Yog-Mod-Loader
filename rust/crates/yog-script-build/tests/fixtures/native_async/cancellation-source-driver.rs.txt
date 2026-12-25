@@ -1,0 +1,31 @@
+fn main() {
+    use yog_script_runtime::{TaskStatus, TimeSpan};
+    let plan: SchedulerPlan=yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+    assert_eq!(plan.drivers, DriverPlan::Timers);
+    let scheduler=Scheduler::from_plan(plan).unwrap();
+    let long=TimeSpan::from_ticks(600_000_000);
+    let disable=TimeSpan::from_ticks(-10_000);
+    assert!(*YsCancellationSourceWork::ys_Manual().result().unwrap().unwrap());
+    assert!(*YsCancellationSourceWork::ys_PreCancelled().result().unwrap().unwrap());
+    assert!(*YsCancellationSourceWork::ys_NoToken().result().unwrap().unwrap());
+    assert_eq!(YsCancellationSourceWork::ys_Throw().status(),TaskStatus::Cancelled);
+    assert_eq!(YsCancellationSourceWork::ys_DisposedCancel().status(),TaskStatus::Faulted);
+    for ticks in [-1,i64::MIN,i64::MAX] {
+        assert_eq!(YsCancellationSourceWork::ys_InvalidAfterCancel(TimeSpan::from_ticks(ticks)).status(),TaskStatus::Faulted);
+    }
+    for ticks in [0,-10_000,1] {
+        assert!(*YsCancellationSourceWork::ys_InvalidAfterCancel(TimeSpan::from_ticks(ticks)).result().unwrap().unwrap());
+    }
+    let tasks=(0..128).map(|_|scheduler.with_context(||YsCancellationSourceWork::ys_Deadline(TimeSpan::from_ticks(200_000)))).collect::<Vec<_>>();
+    for task in tasks { assert_eq!(wait(task.observe()),Err(TaskError::Cancelled)); }
+    assert!(*wait(scheduler.with_context(||YsCancellationSourceWork::ys_Disarmed(long,disable,0.005)).observe()).unwrap());
+    assert!(*wait(scheduler.with_context(||YsCancellationSourceWork::ys_Disposed(long,0.005)).observe()).unwrap());
+    let gate=TaskCompletionSource::new();
+    let pending=scheduler.with_context(||YsCancellationSourceWork::ys_AcrossGate(gate.task()));
+    assert!(!pending.is_completed());
+    gate.try_set_result(27);
+    assert_eq!(wait(pending.observe()),Err(TaskError::Cancelled));
+    let detached=scheduler.with_context(||YsCancellationSourceWork::ys_Detached(long,0.05));
+    assert!(*detached.result().unwrap().unwrap());
+    scheduler.shutdown(Duration::from_secs(1));
+}
