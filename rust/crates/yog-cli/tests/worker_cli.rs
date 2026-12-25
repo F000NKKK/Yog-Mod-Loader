@@ -67,12 +67,27 @@ fn installed_workers_expose_their_own_version_without_a_project_or_daemon() {
             support::worker("yog-script-compiler"),
         ),
     ] {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(name)
+            .join("Cargo.toml");
+        if manifest.is_file() {
+            let source = std::fs::read_to_string(manifest).unwrap();
+            let declared = source
+                .lines()
+                .find_map(|line| {
+                    line.strip_prefix("version = \"")
+                        .and_then(|line| line.strip_suffix('"'))
+                })
+                .expect("independent worker package version");
+            assert_eq!(support::worker_version(name), declared);
+        }
         for flag in ["--version", "-V"] {
             let result = run(program, &[flag]);
             assert!(result.status.success());
             assert_eq!(
                 String::from_utf8(result.stdout).unwrap().trim(),
-                format!("{name} 0.1.0")
+                format!("{name} {}", support::worker_version(name))
             );
             assert!(result.stderr.is_empty());
         }

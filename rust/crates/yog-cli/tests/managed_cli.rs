@@ -97,17 +97,28 @@ impl Profile {
     }
 
     fn diagnostic(&self, label: &str, detail: &str) -> String {
-        let log = self
-            .root
-            .join("home/workers/standalone")
-            .join(env!("CARGO_PKG_VERSION"))
-            .join("supervisor.log");
-        let log = fs::read_to_string(log).unwrap_or_default();
-        format!("{label}: {detail}; supervisor log:\n{log}")
+        let profiles = self.root.join("home/workers/standalone");
+        let mut logs = Vec::new();
+        if let Ok(entries) = fs::read_dir(profiles) {
+            for entry in entries.flatten() {
+                let log = entry.path().join("supervisor.log");
+                if let Ok(contents) = fs::read_to_string(&log) {
+                    logs.push(format!("{}:\n{contents}", log.display()));
+                }
+            }
+        }
+        format!("{label}: {detail}; supervisor logs:\n{}", logs.join("\n"))
     }
 
     fn run(&self, cwd: &Path, args: &[&str]) -> Output {
-        self.execute(self.command(cwd, args)).unwrap()
+        let output = self.execute(self.command(cwd, args)).unwrap();
+        if !output.status.success() {
+            eprintln!(
+                "{}",
+                self.diagnostic("managed CLI", &String::from_utf8_lossy(&output.stderr))
+            );
+        }
+        output
     }
 
     fn status(&self) -> Value {
@@ -290,29 +301,22 @@ fn stop_all_reaps_two_sdk_supervisors_using_shared_worker_receipts() {
             })
         })
         .expect("Rustup proxy directory");
-    let analyzer = Command::new(executable("yog-script-analyzer"))
-        .arg("--version")
-        .output()
-        .unwrap();
-    assert!(analyzer.status.success(), "{analyzer:?}");
-    let banner = std::str::from_utf8(&analyzer.stdout).unwrap();
-    let analyzer_version = banner.trim().strip_prefix("yog-script-analyzer ").unwrap();
     let mut components = String::new();
     for (component, version, path) in [
         ("yog.cli", env!("CARGO_PKG_VERSION"), profile.cli.clone()),
         (
             "yog.script.generator",
-            "0.1.0",
+            support::worker_version("yog-script-generator"),
             executable("yog-script-generator"),
         ),
         (
             "yog.script.compiler",
-            "0.1.0",
+            support::worker_version("yog-script-compiler"),
             executable("yog-script-compiler"),
         ),
         (
             "yog.script.analyzer",
-            analyzer_version,
+            support::worker_version("yog-script-analyzer"),
             executable("yog-script-analyzer"),
         ),
         (id::RUST_TOOLCHAIN, env!("CARGO_PKG_RUST_VERSION"), rust_bin),

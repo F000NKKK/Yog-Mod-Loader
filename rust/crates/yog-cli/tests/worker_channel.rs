@@ -91,7 +91,7 @@ impl Channel {
         let event = self.recv();
         assert_eq!(event["event"], "ready");
         assert_eq!(event["service"], role);
-        assert_eq!(event["build"], "0.1.0");
+        assert_eq!(event["build"], support::worker_version(role));
     }
 }
 

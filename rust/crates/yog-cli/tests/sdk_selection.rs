@@ -74,7 +74,7 @@ fn explicit_sdk_missing_or_incompatible_fails_before_project_mutation() {
         ("yog.script.generator", "9.0.0", generator),
         (
             "yog.script.compiler",
-            "0.1.0",
+            support::worker_version("yog-script-compiler"),
             support::worker("yog-script-compiler"),
         ),
         ("yog.script.analyzer", "0.1.2", cli),
@@ -198,12 +198,12 @@ fn actual_selected_cli_installation_runs_project_command() {
         ("yog.cli", env!("CARGO_PKG_VERSION"), delegate.clone()),
         (
             "yog.script.generator",
-            "0.1.0",
+            support::worker_version("yog-script-generator"),
             PathBuf::from(support::worker("yog-script-generator")),
         ),
         (
             "yog.script.compiler",
-            "0.1.0",
+            support::worker_version("yog-script-compiler"),
             PathBuf::from(support::worker("yog-script-compiler")),
         ),
         ("yog.script.analyzer", "0.1.2", PathBuf::from(cli)),
