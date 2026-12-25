@@ -5,7 +5,6 @@ import dev.yog.script.YsPanic;
 import dev.yog.script.threading.tasks.Task;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.List;
 
 /**
  * Yog Script's {@code System.Threading.Semaphore} ({@code SemaphoreSlim}):
@@ -23,6 +22,9 @@ public final class Semaphore {
     }
 
     public Semaphore(int initialCount, int maxCount) {
+        if (initialCount < 0 || maxCount <= 0 || initialCount > maxCount) {
+            throw new YsPanic("invalid semaphore counts", "Semaphore");
+        }
         this.count = initialCount;
         this.max = maxCount;
     }
@@ -63,21 +65,28 @@ public final class Semaphore {
     }
 
     public int Release(int releaseCount) {
-        List<Task> woken = new ArrayList<>();
+        Task first = null;
+        ArrayList<Task> rest = null;
         int before;
         synchronized (this) {
             before = count;
-            if (count + releaseCount > max) {
-                throw new YsPanic("released past the semaphore's most", "Semaphore.Release");
+            if (releaseCount <= 0 || releaseCount > max - count) {
+                throw new YsPanic("invalid semaphore release count", "Semaphore.Release");
             }
             int left = releaseCount;
-            while (left > 0 && !waiting.isEmpty()) {
-                woken.add(waiting.pollFirst());
+            if (!waiting.isEmpty()) {
+                first = waiting.pollFirst();
                 left--;
+                while (left > 0 && !waiting.isEmpty()) {
+                    if (rest == null) rest = new ArrayList<>();
+                    rest.add(waiting.pollFirst());
+                    left--;
+                }
             }
             count += left;
         }
-        woken.forEach(Task::finish);
+        if (first != null) first.finish();
+        if (rest != null) rest.forEach(Task::finish);
         return before;
     }
 

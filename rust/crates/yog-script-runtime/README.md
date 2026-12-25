@@ -193,3 +193,31 @@ awaiting that selected task later preserves its fault or cancellation.
 Task status inspection and repeated awaits do not cancel losing tasks.
 Arbitrary generic object payloads, heterogeneous task arrays and general
 nested generics are not implied by this slice.
+
+## Asynchronous semaphore
+
+The bundled `System.Threading.Semaphore` supports checked native
+`--runtime` lowering of an owned semaphore parameter or an immutable local
+created with one/two i32 counts. `WaitAsync()`, `CurrentCount` and
+`Release([count])` use the same reference-counted native semaphore state.
+The JVM and Rust implementations validate initial/maximum counts and
+positive releases without signed overflow or partial state mutation.
+
+An independently materialized `WaitAsync()` eagerly reserves a permit or
+registers a FIFO completion authority. A ready permit reuses its completed
+unit task; repeated awaits do not consume additional permits, and dropping
+an observer does not withdraw the reservation. Direct
+`await gate.WaitAsync()` lowers to `gate.acquire().await?`: no intermediate
+Task handle or reference-count traffic for ready admission. Both routes use
+the same queue for pending work, without a dedicated worker or timer.
+Release commits admission under a short lock, then wakes detached waiters
+outside it; one-permit release does not allocate a detached batch vector.
+
+Native blocking Wait/timeout and a cancellation-token overload are not
+implemented by this checked slice. The existing JVM blocking Wait API is
+retained. A local Release benchmark (AMD EPYC 9V45, Rust 1.100, pinned CPU
+3/4, 18 alternating samples of 262144 ready acquisition/release operations)
+measured 56.231/56.052 ns for materialized Task observation and
+26.335/26.163 ns for direct fused await, with zero allocations per
+warmed operation on both paths. This is primitive-level timing, not whole
+application or scheduler throughput.

@@ -49,3 +49,16 @@ TryWrite、Complete 以及直接等待 ReadAsync、WriteAsync、WaitToReadAsync 
 无需额外工作任务或进入调度器。释放容量时原子接收已登记的写入；观察者取消不会
 取消对应的通道操作。关闭拒绝剩余等待操作，所有端点消失时释放完成源。
 动态满载模式、逃逸的 Task 别名、select 和任意泛型编译仍待实现。
+
+## 异步信号量
+
+实验性原生 `--runtime` 后端支持 System.Threading.Semaphore 的拥有型参数或
+不可变局部构造（一个或两个 i32 参数），以及 WaitAsync、CurrentCount、Release。
+JVM 和 Rust 均验证初始容量和释放数量，防止整数溢出及部分状态更新。
+WaitAsync 立即预留许可或按 FIFO 排队，重复等待不会重复获取许可，
+丢弃观察者也不会撤销预留。直接 await 降级为 acquire().await?，
+许可就绪时不创建中间 Task 或更新引用计数；等待路径共享相同队列，
+无需独立工作线程或定时器。释放在短临界区提交，然后在锁外通知等待者。
+此子集尚不支持原生阻塞 Wait、超时或取消令牌重载。
+本地 EPYC 9V45/Rust 1.100 基准（CPU 3/4）：物化 Task 约 56 ns，
+直接等待约 26 ns，两种已预热路径均无分配；不代表整个应用性能。

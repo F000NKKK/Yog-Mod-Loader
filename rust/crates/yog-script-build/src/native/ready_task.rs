@@ -21,6 +21,7 @@ mod channel;
 mod completion;
 mod delay;
 mod join;
+mod semaphore;
 use join::Materialized;
 
 use super::{Result, emit};
@@ -87,6 +88,7 @@ pub(super) fn render(
         message_inputs: BTreeSet::new(),
         delay_inputs: BTreeMap::new(),
         channel_bindings: BTreeMap::new(),
+        semaphores: BTreeSet::new(),
         suspends: Cell::new(false),
         checks_failure: false,
         uses_ready: Cell::new(false),
@@ -243,6 +245,7 @@ struct ReadyBody<'a> {
     message_inputs: BTreeSet<String>,
     delay_inputs: BTreeMap<String, delay::DelayInput>,
     channel_bindings: BTreeMap<String, channel::Binding>,
+    semaphores: BTreeSet<String>,
     suspends: Cell<bool>,
     checks_failure: bool,
     uses_ready: Cell<bool>,
@@ -273,6 +276,11 @@ impl ReadyBody<'_> {
                 let _ = writeln!(code, "{operation};");
                 return Ok(());
             }
+            if let Some(operation) = self.semaphore_await(expr)? {
+                self.suspends.set(true);
+                let _ = writeln!(code, "{operation};");
+                return Ok(());
+            }
             if let Some((task, _)) = self.materialized_task(expr)? {
                 self.suspends.set(true);
                 let _ = writeln!(code, "let _ = {task}.observe().await?;");
@@ -287,6 +295,7 @@ impl ReadyBody<'_> {
         if self.channel_statement(statement, code)?
             || self.cancellation_statement(statement, code)?
             || self.completion_statement(statement, code)?
+            || self.semaphore_statement(statement, code)?
         {
             return Ok(());
         }
@@ -333,6 +342,14 @@ impl ReadyBody<'_> {
                         "{}: ::yog_script_runtime::CancellationToken",
                         emit::ident("v", &p.name.text)?
                     ));
+                }
+                if semaphore::is_type(&p.ty) {
+                    if !self.runtime_linked || !self.types.library_semaphore() {
+                        return Err("native Semaphore requires bundled type and runtime linking (--runtime)".into());
+                    }
+                    self.semaphores.insert(p.name.text.clone());
+                    self.checks_failure = true;
+                    return Ok(format!("{}: ::yog_script_runtime::Semaphore", emit::ident("v", &p.name.text)?));
                 }
                 if let Some(input) = delay::DelayInput::from_source(&p.ty) {
                     if !self.runtime_linked || !input.bundled(self.types) {
@@ -416,6 +433,7 @@ impl ReadyBody<'_> {
             || self.message_inputs.contains(&name.text)
             || self.delay_inputs.contains_key(&name.text)
             || self.channel_bindings.contains_key(&name.text)
+            || self.semaphores.contains(&name.text)
         {
             return Err("native ready task locals must not shadow one another".into());
         }
@@ -447,6 +465,13 @@ impl ReadyBody<'_> {
             self.joined_arrays.insert(name.text.clone());
             rendered
         } else if let Some(rendered) = self.selected_task_local(value)? {
+            self.materialized_tasks.insert(name.text.clone());
+            rendered
+        } else if let Some(rendered) = self.semaphore_local(value)? {
+            self.semaphores.insert(name.text.clone());
+            self.checks_failure = true;
+            rendered
+        } else if let Some(rendered) = self.semaphore_task(value)? {
             self.materialized_tasks.insert(name.text.clone());
             rendered
         } else if let Some(rendered) = self.delay_task(value)? {
@@ -497,6 +522,9 @@ impl ReadyBody<'_> {
             return Ok(operation);
         }
         if let Some(operation) = self.channel_scalar(value)? {
+            return Ok(operation);
+        }
+        if let Some(operation) = self.semaphore_scalar(value)? {
             return Ok(operation);
         }
         if self.scope.instance_receiver && self.scope.instance_field(value, self.types).is_some() {
@@ -569,6 +597,9 @@ impl ReadyBody<'_> {
     /// A materialized operation uses the runtime Task result, not the
     /// always-ready inline value representation used by Task.FromResult.
     fn materialized_task(&self, value: &Expr) -> Result<Option<(String, Materialized)>> {
+        if let Some(task) = self.semaphore_task(value)? {
+            return Ok(Some((task, Materialized::Void)));
+        }
         if let Some(task) = self.joined_task(value)? {
             return Ok(Some(task));
         }

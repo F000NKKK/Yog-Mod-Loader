@@ -1,0 +1,24 @@
+((java.util.function.Supplier<String>) () -> {
+    var gate = new dev.yog.script.threading.Semaphore(0,3);
+    var first = t.SemaphoreWorkScript.SemaphoreWork.Acquire(gate,10);
+    var second = t.SemaphoreWorkScript.SemaphoreWork.Direct(gate,20);
+    var third = t.SemaphoreWorkScript.SemaphoreWork.Direct(gate,30);
+    if(first.IsCompleted()||second.IsCompleted()||third.IsCompleted()) return "early";
+    if(t.SemaphoreWorkScript.SemaphoreWork.Release(gate,2).Result()!=0) return "release";
+    if(first.Result()!=10||first.Result()!=10||second.Result()!=20||third.IsCompleted()) return "fifo";
+    gate.Release();
+    if(third.Result()!=30||gate.CurrentCount()!=0) return "last";
+    gate.Release(3);
+    if(t.SemaphoreWorkScript.SemaphoreWork.Cycle(gate).Result()!=5||gate.CurrentCount()!=3) return "cycle";
+    if(!t.SemaphoreWorkScript.SemaphoreWork.Release(gate,1).IsFaulted()||gate.CurrentCount()!=3) return "overflow";
+    if(t.SemaphoreWorkScript.SemaphoreWork.Local(2).Result()!=4) return "local";
+    if(!t.SemaphoreWorkScript.SemaphoreWork.Local(-1).IsFaulted()) return "negative";
+    if(t.SemaphoreWorkScript.SemaphoreWork.DefaultMaximum().Result()!=0) return "default";
+    try {new dev.yog.script.threading.Semaphore(2,1); return "invalid initial";} catch(dev.yog.script.YsPanic expected) {}
+    var large = new dev.yog.script.threading.Semaphore(Integer.MAX_VALUE-1,Integer.MAX_VALUE);
+    for(int count:new int[]{0,-1,2,Integer.MAX_VALUE}) {
+        try {large.Release(count); return "invalid release";} catch(dev.yog.script.YsPanic expected) {}
+        if(large.CurrentCount()!=Integer.MAX_VALUE-1) return "mutation";
+    }
+    return "PASS";
+}).get()

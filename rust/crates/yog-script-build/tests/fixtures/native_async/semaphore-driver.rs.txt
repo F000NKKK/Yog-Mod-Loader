@@ -1,0 +1,37 @@
+fn main() {
+    use yog_script_runtime::Semaphore;
+    let gate = Semaphore::new(0,3).unwrap();
+    let workers = NonZeroUsize::new(2).unwrap();
+    let plan = yog_scheduler_plan(workers);
+    assert_eq!(plan, SchedulerPlan::new(workers, DriverPlan::Compute));
+    let scheduler = Scheduler::from_plan(plan).unwrap();
+    let first = scheduler.with_context(|| YsSemaphoreWork::ys_Acquire(gate.clone(),10));
+    let second = scheduler.with_context(|| YsSemaphoreWork::ys_Direct(gate.clone(),20));
+    let third = scheduler.with_context(|| YsSemaphoreWork::ys_Direct(gate.clone(),30));
+    assert!(!first.is_completed() && !second.is_completed() && !third.is_completed());
+    let independent = TaskCompletionSource::new();
+    let unrelated = scheduler.spawn({
+        let ready = independent.task();
+        async move { *ready.observe().await.unwrap() }
+    });
+    independent.try_set_result(42);
+    assert_eq!(*wait(unrelated.task().observe()).unwrap(),42);
+    assert_eq!(*wait(YsSemaphoreWork::ys_Release(gate.clone(),2).observe()).unwrap(),0);
+    assert_eq!(*wait(first.observe()).unwrap(),10);
+    assert_eq!(*wait(first.observe()).unwrap(),10);
+    assert_eq!(*wait(second.observe()).unwrap(),20);
+    assert!(!third.is_completed());
+    gate.release(1).unwrap();
+    assert_eq!(*wait(third.observe()).unwrap(),30);
+    assert_eq!(gate.current_count(),0);
+    gate.release(3).unwrap();
+    assert_eq!(*wait(YsSemaphoreWork::ys_Cycle(gate.clone()).observe()).unwrap(),5);
+    assert_eq!(gate.current_count(),3);
+    assert!(YsSemaphoreWork::ys_Release(gate.clone(),1).is_faulted());
+    assert_eq!(gate.current_count(),3);
+    assert_eq!(*wait(YsSemaphoreWork::ys_Local(2).observe()).unwrap(),4);
+    let invalid = YsSemaphoreWork::ys_Local(-1);
+    assert!(matches!(invalid.result().unwrap(), Err(TaskError::Fault(_))));
+    assert_eq!(*wait(YsSemaphoreWork::ys_DefaultMaximum().observe()).unwrap(),0);
+    scheduler.shutdown(Duration::from_secs(1));
+}

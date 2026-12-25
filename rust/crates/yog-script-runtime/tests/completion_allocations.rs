@@ -166,3 +166,75 @@ fn ready_scalar_combination_uses_only_the_contiguous_array_and_shared_result() {
         2
     );
 }
+
+#[test]
+fn warmed_semaphore_acquire_release_is_allocation_free() {
+    use yog_script_runtime::Semaphore;
+    let gate = Semaphore::new(1, 1).unwrap();
+    assert_eq!(
+        allocations(|| {
+            for _ in 0..4096 {
+                let acquired = black_box(gate.wait_async());
+                assert!(acquired.is_completed_successfully());
+                assert_eq!(gate.release(1).unwrap(), 0);
+            }
+        }),
+        0
+    );
+}
+
+#[test]
+#[ignore = "local release-mode microbenchmark"]
+fn native_semaphore_direct_await_benchmark() {
+    use std::{
+        future::Future,
+        pin::pin,
+        task::{Context, Poll, Waker},
+        time::Instant,
+    };
+    use yog_script_runtime::Semaphore;
+    let gate = Semaphore::new(1, 1).unwrap();
+    let direct = || {
+        let mut acquisition = pin!(gate.acquire());
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(matches!(
+            acquisition.as_mut().poll(&mut context),
+            Poll::Ready(Ok(()))
+        ));
+        assert_eq!(gate.release(1).unwrap(), 0);
+    };
+    let materialized = || {
+        let acquired = gate.wait_async();
+        let mut observation = pin!(acquired.observe());
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(matches!(
+            observation.as_mut().poll(&mut context),
+            Poll::Ready(Ok(_))
+        ));
+        assert_eq!(gate.release(1).unwrap(), 0);
+    };
+    assert_eq!(allocations(direct), 0);
+    assert_eq!(allocations(materialized), 0);
+    fn measure(work: impl Fn()) -> f64 {
+        const N: usize = 1 << 18;
+        let start = Instant::now();
+        for _ in 0..N {
+            black_box(&work)();
+        }
+        start.elapsed().as_secs_f64() * 1e9 / N as f64
+    }
+    let mut fused = Vec::new();
+    let mut old = Vec::new();
+    for _ in 0..9 {
+        old.push(measure(materialized));
+        fused.push(measure(direct));
+        fused.push(measure(direct));
+        old.push(measure(materialized));
+    }
+    old.sort_by(f64::total_cmp);
+    fused.sort_by(f64::total_cmp);
+    eprintln!(
+        "semaphore acquire/release ns: materialized {:.3}, fused {:.3}",
+        old[9], fused[9]
+    );
+}

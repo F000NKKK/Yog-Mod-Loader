@@ -307,6 +307,18 @@ fn check_with_editor<'d>(
                 .map(String::as_str)
                 .eq(yog_script_ids::system::THREADING_TASKS)
         });
+    let library_semaphore = library_tasks
+        && own
+            .get(yog_script_ids::system::SEMAPHORE, 0)
+            .is_some_and(|ty| ty.library)
+        && own
+            .namespaces
+            .get(yog_script_ids::system::SEMAPHORE)
+            .is_some_and(|ns| {
+                ns.iter()
+                    .map(String::as_str)
+                    .eq(yog_script_ids::system::THREADING)
+            });
     let library_completion_sources = library_tasks
         && [0, 1].into_iter().all(|arity| {
             own.get(yog_script_ids::system::TASK_COMPLETION_SOURCE, arity)
@@ -417,6 +429,7 @@ fn check_with_editor<'d>(
             let mut types = Types::with_semantics(written_types.is_some());
             types.collections = collections;
             types.library_tasks = library_tasks;
+            types.library_semaphore = library_semaphore;
             types.library_di_scope = library_di_scope;
             types.library_completion_sources = library_completion_sources;
             types.library_error = library_error;

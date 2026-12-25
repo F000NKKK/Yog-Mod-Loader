@@ -14,6 +14,7 @@ use crate::ast::Expr;
 pub struct Types {
     pub(crate) collections: crate::CollectionKinds,
     pub(super) library_tasks: bool,
+    pub(super) library_semaphore: bool,
     pub(super) library_di_scope: bool,
     pub(super) library_completion_sources: bool,
     pub(super) library_error: bool,
@@ -146,6 +147,11 @@ impl Types {
     /// True only when both arities of the bundled Task contract are unshadowed.
     pub fn library_tasks(&self) -> bool {
         self.library_tasks
+    }
+
+    /// True only for the bundled System.Threading.Semaphore.
+    pub fn library_semaphore(&self) -> bool {
+        self.library_semaphore
     }
 
     /// True only when both arities of the bundled completion source are unshadowed.
