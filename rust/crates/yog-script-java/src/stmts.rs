@@ -335,23 +335,19 @@ impl Gen<'_> {
         {
             return self.listen(&event, value);
         }
+        if let ExprKind::Index { expr, args, .. } = &place.kind
+            && !matches!(
+                self.types.of(expr).map(Type::non_null),
+                Some(Type::Array(..))
+            )
+            && self.has_indexer(expr)
+        {
+            return self.assign_indexer(place, expr, args, op.copied(), value);
+        }
         let v = self.handed_expr(value);
         if let ExprKind::Index { expr, args, .. } = &place.kind {
             let list = self.expr(expr);
             let at: Vec<String> = args.iter().map(|a| self.expr(a)).collect();
-            if !matches!(
-                self.types.of(expr).map(Type::non_null),
-                Some(Type::Array(..))
-            ) && self.has_indexer(expr)
-            {
-                let at = at.join(", ");
-                let v = match op {
-                    Some(op) => self.op_value(place, *op, &Self::index_read(&list, &at), &v),
-                    None => v,
-                };
-                self.code.line(Self::index_write(&list, &at, &v));
-                return;
-            }
             // An array's item.
             let slot = Self::array_slot(&list, &at);
             let set = self.set(place, op.copied(), &slot, &v);
@@ -368,6 +364,50 @@ impl Gen<'_> {
         if op.is_none() {
             self.rearm_drop(place);
         }
+    }
+
+    /// The receiver, indices and old value of a compound indexer assignment
+    /// are evaluated once, in source order, before even a hoisted RHS.
+    fn assign_indexer(
+        &mut self,
+        place: &Expr,
+        receiver: &Expr,
+        args: &[Expr],
+        op: Option<BinOp>,
+        value: &Expr,
+    ) {
+        let target_expr = self.expr(receiver);
+        let target = self.temp();
+        self.code.line(format!("{VAR} {target} = {target_expr};"));
+        let outer = self.counted.replace(target.clone());
+        let mut indexes = Vec::with_capacity(args.len());
+        for arg in args {
+            let written = self.expr(arg);
+            // Null has no effects to duplicate and Java cannot infer var from null.
+            if written == NULL {
+                indexes.push(written);
+            } else {
+                let once = self.temp();
+                self.code.line(format!("{VAR} {once} = {written};"));
+                indexes.push(once);
+            }
+        }
+        self.counted = outer;
+        let at = indexes.join(", ");
+        let previous = op.map(|_| {
+            let previous = self.temp();
+            self.code.line(format!(
+                "{VAR} {previous} = {};",
+                Self::index_read(&target, &at)
+            ));
+            previous
+        });
+        let rhs = self.handed_expr(value);
+        let result = match (op, previous) {
+            (Some(op), Some(previous)) => self.op_value(place, op, &previous, &rhs),
+            _ => rhs,
+        };
+        self.code.line(Self::index_write(&target, &at, &result));
     }
 
     /// `x.Name = v` of a property Java reads by its getter (a runtime

@@ -173,24 +173,26 @@ public final class ContainerBuilder {
         if (!java.util.Objects.equals(registration.Disposer(), null)) {
             dev.yog.script.Ys.panic(String.valueOf(("duplicate disposal callback " + (((Object) (key.FullName()) instanceof String $t9) ? $t9 : key.Name()))), "ContainerBuilder.ys:76");
         }
-        _registrations.set_Item(key, registration.WithDisposer((value) -> {
+        var $t10 = _registrations;
+        var $t11 = key;
+        $t10.set_Item($t11, registration.WithDisposer((value) -> {
     return callback.Invoke(((dev.yog.script.Shared<T>) value));
 }));
     }
     private void Add(dev.yog.script.dependencyinjection.Registration registration) {
         if (_registrations.ContainsKey(registration.Service())) {
-            dev.yog.script.Ys.panic(String.valueOf(("duplicate service " + (((Object) (registration.Service().FullName()) instanceof String $t10) ? $t10 : registration.Service().Name()))), "ContainerBuilder.ys:82");
+            dev.yog.script.Ys.panic(String.valueOf(("duplicate service " + (((Object) (registration.Service().FullName()) instanceof String $t12) ? $t12 : registration.Service().Name()))), "ContainerBuilder.ys:82");
         }
         _registrations.Add(registration.Service(), registration);
     }
     public void RegisterModule(dev.yog.script.dependencyinjection.IModule module) {
         var staging = new dev.yog.script.dependencyinjection.ContainerBuilder();
-        dev.yog.script.Ref<dev.yog.script.dependencyinjection.ContainerBuilder> $t11;
-        module.Load($t11 = new dev.yog.script.Ref<>(staging));
-        staging = $t11.value;
+        dev.yog.script.Ref<dev.yog.script.dependencyinjection.ContainerBuilder> $t13;
+        module.Load($t13 = new dev.yog.script.Ref<>(staging));
+        staging = $t13.value;
         for (var entry : staging._registrations) {
             if (_registrations.ContainsKey(entry.Key())) {
-                dev.yog.script.Ys.panic(String.valueOf(("duplicate service " + (((Object) (entry.Key().FullName()) instanceof String $t12) ? $t12 : entry.Key().Name()))), "ContainerBuilder.ys:94");
+                dev.yog.script.Ys.panic(String.valueOf(("duplicate service " + (((Object) (entry.Key().FullName()) instanceof String $t14) ? $t14 : entry.Key().Name()))), "ContainerBuilder.ys:94");
             }
         }
         for (var entry : staging._registrations) {

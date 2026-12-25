@@ -124,9 +124,10 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
-    /// The borrowed receiver cannot be rebound. Evaluate the index once
-    /// before the RHS, and for compound assignment read its old value once.
-    fn ref_index_assignment(
+    /// A local owned or borrowed receiver cannot be rebound during the RHS.
+    /// Evaluate its index once before the RHS, reading the previous element
+    /// before the RHS for compound assignment, just as on the JVM.
+    fn index_assignment(
         &mut self,
         receiver: &Expr,
         indexes: &[Expr],
@@ -135,10 +136,10 @@ impl<'a> Body<'a> {
         element: &Type,
     ) -> Result<()> {
         let [index] = indexes else {
-            return Err("native ref array requires one index".into());
+            return Err("native indexed write requires one index".into());
         };
         if ty(self.types, index)? != &Type::I32 {
-            return Err("native ref array index must be i32".into());
+            return Err("native indexed write requires an i32 index".into());
         }
         let receiver = self.emit(receiver)?;
         let index = self.emit(index)?;
@@ -275,7 +276,14 @@ impl<'a> Body<'a> {
                     return Err("native list index mutation requires an owned mutable place".into());
                 }
                 let t = ty(self.types, place)?;
-                if ty(self.types, value)? != t || self.types.assigned(place).is_some() {
+                let shift_count = matches!(
+                    op,
+                    Some(yog_script_analyze::ast::BinOp::Shl | yog_script_analyze::ast::BinOp::Shr)
+                ) && matches!(t, Type::I32 | Type::I64)
+                    && ty(self.types, value)? == &Type::I32;
+                if (ty(self.types, value)? != t && !shift_count)
+                    || self.types.assigned(place).is_some()
+                {
                     return Err(
                         "native assignment requires a scalar without implicit conversion".into(),
                     );
@@ -329,9 +337,15 @@ impl<'a> Body<'a> {
                     args,
                     safe: false,
                 } = &place.kind
-                    && self.scope.mutable_borrowed_parameter(expr, self.types)
+                    && matches!(expr.kind, ExprKind::Ident(_))
+                    && self.types.is_local(expr)
+                    && (matches!(ty(self.types, expr)?, Type::Array(_, 1))
+                        || matches!(
+                            self.scope.collections.checked(ty(self.types, expr)?),
+                            Some((yog_script_analyze::CollectionKind::List, _))
+                        ))
                 {
-                    return self.ref_index_assignment(expr, args, op.as_ref(), value, t);
+                    return self.index_assignment(expr, args, op.as_ref(), value, t);
                 }
                 let dest = self.emit(place)?;
                 let value = self.emit(value)?;

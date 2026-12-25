@@ -89,8 +89,13 @@ fn an_indexer_is_its_accessors() {
     for want in [
         "public int get_Item(int i)",
         "public void set_Item(int i, int value)",
-        "g.set_Item(0, g.get_Item(1));",
-        "g.set_Item(1, g.get_Item(1) + 2);",
+        "var $t4 = g;",
+        "var $t5 = 0;",
+        "$t4.set_Item($t5, g.get_Item(1));",
+        "var $t6 = g;",
+        "var $t7 = 1;",
+        "var $t8 = $t6.get_Item($t7);",
+        "$t6.set_Item($t7, $t8 + 2);",
     ] {
         assert!(out.contains(want), "missing `{want}` in:\n{out}");
     }
@@ -178,7 +183,9 @@ fn collections_are_the_librarys() {
     for want in [
         "public static int Sum(dev.yog.script.collections.generic.List<Integer> xs)",
         "for (var x : xs)",
-        "xs.set_Item(0, total);",
+        "var $t1 = xs;",
+        "var $t2 = 0;",
+        "$t1.set_Item($t2, total);",
         "xs.Count()",
         "xs.get_Item(1)",
         "ages.ContainsKey(name)",

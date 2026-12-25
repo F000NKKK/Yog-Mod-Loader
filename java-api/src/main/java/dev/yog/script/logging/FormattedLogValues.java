@@ -45,7 +45,9 @@ public final class FormattedLogValues implements dev.yog.script.collections.gene
             if (java.util.Objects.equals(found, null)) {
                 final var made = new dev.yog.script.logging.LogValuesFormatter(format);
                 if ((cache.Count() < MaxCachedFormatters)) {
-                    cache.set_Item(format, made);
+                    var $t3 = cache;
+                    var $t4 = format;
+                    $t3.set_Item($t4, made);
                 }
                 found = made;
             }
@@ -54,7 +56,7 @@ public final class FormattedLogValues implements dev.yog.script.collections.gene
             $t2.set_Value(cache);
             $t2.Dispose();
         }
-        return (((Object) (found) instanceof dev.yog.script.logging.LogValuesFormatter $t3) ? $t3 : new dev.yog.script.logging.LogValuesFormatter(format));
+        return (((Object) (found) instanceof dev.yog.script.logging.LogValuesFormatter $t5) ? $t5 : new dev.yog.script.logging.LogValuesFormatter(format));
     }
     public int Count() {
         return (java.util.Objects.equals(_formatter, null) ? 1 : (_formatter.ValueNames.Count() + 1));
@@ -68,7 +70,7 @@ public final class FormattedLogValues implements dev.yog.script.collections.gene
         return new dev.yog.script.collections.generic.KeyValuePair<String, Object>(name, value);
     }
     public dev.yog.script.collections.generic.IEnumerator<dev.yog.script.collections.generic.KeyValuePair<String, Object>> GetEnumerator() {
-        final class $Async$t4 extends dev.yog.script.collections.generic.Iteration<dev.yog.script.collections.generic.KeyValuePair<String, Object>> {
+        final class $Async$t6 extends dev.yog.script.collections.generic.Iteration<dev.yog.script.collections.generic.KeyValuePair<String, Object>> {
             int i$v1;
             @Override protected void $step() {
     $loop: while (true) {
@@ -92,8 +94,8 @@ public final class FormattedLogValues implements dev.yog.script.collections.gene
     }
 }
         }
-        final var $m$t4 = new $Async$t4();
-        return $m$t4;
+        final var $m$t6 = new $Async$t6();
+        return $m$t6;
     }
     public String ToString() {
         return (java.util.Objects.equals(_formatter, null) ? _original : _formatter.Format(_values));

@@ -80,7 +80,9 @@ public final class LoggerFactory implements dev.yog.script.logging.ILoggerFactor
             for (var p : s.Providers) {
                 logger.Add(new dev.yog.script.logging.ProviderLogger(p, categoryName, s.Options));
             }
-            s.Loggers.set_Item(categoryName, logger);
+            var $t2 = s.Loggers;
+            var $t3 = categoryName;
+            $t2.set_Item($t3, logger);
             return logger;
         }
         finally {
@@ -92,8 +94,8 @@ public final class LoggerFactory implements dev.yog.script.logging.ILoggerFactor
         if ((provider instanceof dev.yog.script.logging.ISupportExternalScope supports)) {
             supports.SetScopeProvider(_scopes);
         }
-        var $t2 = _state.Enter();
-        dev.yog.script.logging.LoggerFactory.State s = $t2.Value();
+        var $t4 = _state.Enter();
+        dev.yog.script.logging.LoggerFactory.State s = $t4.Value();
         try {
             if (s.Disposed) {
                 dev.yog.script.Ys.panic(String.valueOf("the logger factory is disposed"), "LoggerFactory.ys:71");
@@ -104,13 +106,13 @@ public final class LoggerFactory implements dev.yog.script.logging.ILoggerFactor
             s.Providers.Add(provider);
         }
         finally {
-            $t2.set_Value(s);
-            $t2.Dispose();
+            $t4.set_Value(s);
+            $t4.Dispose();
         }
     }
     public void Dispose() {
-        var $t3 = _state.Enter();
-        dev.yog.script.logging.LoggerFactory.State s = $t3.Value();
+        var $t5 = _state.Enter();
+        dev.yog.script.logging.LoggerFactory.State s = $t5.Value();
         try {
             if (s.Disposed) {
                 return;
@@ -121,8 +123,8 @@ public final class LoggerFactory implements dev.yog.script.logging.ILoggerFactor
             }
         }
         finally {
-            $t3.set_Value(s);
-            $t3.Dispose();
+            $t5.set_Value(s);
+            $t5.Dispose();
         }
     }
 }

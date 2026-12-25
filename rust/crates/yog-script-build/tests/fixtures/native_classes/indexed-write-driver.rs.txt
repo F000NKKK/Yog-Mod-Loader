@@ -1,0 +1,20 @@
+fn main() {
+    let mut model=YsIndexedWrite::new();
+    assert_eq!(model.ys_Set(),7);
+    assert_eq!(model.ys_Effects(),12);
+    assert_eq!(model.ys_Add(),7);
+    assert_eq!(model.ys_Effects(),1212);
+    assert_eq!(model.ys_Bitwise(),10);
+    assert_eq!(model.ys_Effects(),12121212);
+    let mut list=YsIndexedWrite::new();
+    assert_eq!(list.ys_ListWrite(),7);
+    assert_eq!(list.ys_Effects(),1212);
+    let mut wide=YsIndexedWrite::new();
+    assert_eq!(wide.ys_WideShift(),4294967296);
+    assert_eq!(wide.ys_Effects(),1212);
+    let mut failed=YsIndexedWrite::new();
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(||failed.ys_InvalidSet())).is_err());
+    assert_eq!(failed.ys_Effects(),12);
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(||failed.ys_InvalidAdd())).is_err());
+    assert_eq!(failed.ys_Effects(),121);
+}
