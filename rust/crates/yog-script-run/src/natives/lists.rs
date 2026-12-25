@@ -1,6 +1,6 @@
 //! A list's members.
 
-use yog_script_ids::members::{ADD, CLEAR, CONTAINS, COUNT, INDEX_OF, LENGTH, REMOVE_AT};
+use yog_script_ids::members::{ADD, CLEAR, CONTAINS, COUNT, INDEX_OF, LENGTH, REMOVE_AT, TO_ARRAY};
 
 use std::cell::RefCell;
 
@@ -30,6 +30,9 @@ pub(super) fn call(items: &RefCell<Vec<Value>>, name: &str, args: &[Value]) -> O
                 .and_then(|k| i64::try_from(k).ok())
                 .unwrap_or(-1),
         ),
+        // Materialize a new array; value elements copy, reference elements
+        // retain their identity just as in the compiler backends.
+        (TO_ARRAY, []) => Value::list(items.borrow().iter().map(Value::copied).collect()),
         (CLEAR, []) => {
             items.borrow_mut().clear();
             Value::Void

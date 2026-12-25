@@ -247,3 +247,32 @@ fn nested_macro_rename_preserves_runtime_result() {
     assert_eq!(run(source, "Use", vec![]), Ok(int(16)));
     assert_eq!(run(&renamed, "Use", vec![]), Ok(int(16)));
 }
+
+#[test]
+fn to_array_materializes_detached_contiguous_storage() {
+    let source = r#"
+        using System.Linq;
+        i32 Copy(in i32[] input) {
+            let mut snapshot = input.ToArray();
+            let initial = snapshot[0];
+            snapshot[0] = 77;
+            return initial * 100 + input[0];
+        }
+        i32 ListCopy(List<i32> items) {
+            let mut snapshot = items.ToArray();
+            snapshot[0] = 9;
+            items.Clear();
+            return snapshot[0] * 10 + snapshot[1];
+        }
+        i32 Empty() => new i32[0].ToArray().Length;
+    "#;
+    assert_eq!(
+        run(source, "Copy", vec![Value::list(vec![int(3)])]),
+        Ok(int(303))
+    );
+    assert_eq!(
+        run(source, "ListCopy", vec![Value::list(vec![int(4), int(5)])]),
+        Ok(int(95))
+    );
+    assert_eq!(run(source, "Empty", vec![]), Ok(int(0)));
+}

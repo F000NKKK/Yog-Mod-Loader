@@ -41,6 +41,7 @@ pub const CONTAINS: &str = "Contains";
 pub const INDEX_OF: &str = "IndexOf";
 pub const CLEAR: &str = "Clear";
 pub const REMOVE_AT: &str = "RemoveAt";
+pub const TO_ARRAY: &str = "ToArray";
 
 // `Math`.
 pub const MAX: &str = "Max";
