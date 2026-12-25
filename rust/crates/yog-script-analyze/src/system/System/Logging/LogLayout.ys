@@ -1,0 +1,59 @@
+namespace System.Logging;
+
+using System.Collections.Generic;
+using System.Text;
+
+/// Compiled NLog-inspired layout over detached entries. Unknown renderers
+/// fail before a provider starts. Two dollars emit one literal dollar.
+public readonly sealed class LogLayout {
+    private readonly LogLayoutPart[] _parts;
+    private const string FieldPrefix = "event-properties:item=";
+
+    public LogLayout(string pattern) {
+        let mut parts = new List<LogLayoutPart>();
+        let mut literal = new StringBuilder();
+        let mut index = 0;
+        while (index < pattern.Length) {
+            if (pattern[index] == '$' && index + 1 < pattern.Length) {
+                if (pattern[index + 1] == '$') {
+                    literal.Append('$'); index += 2; continue;
+                }
+                if (pattern[index + 1] == '{') {
+                    if (literal.Length > 0) {
+                        parts.Add(new LogLayoutPart(LogLayoutKind.Literal, literal.ToString()));
+                        literal.Clear();
+                    }
+                    let rest = pattern.Substring(index + 2);
+                    let end = rest.IndexOf('}');
+                    if (end < 0) { panic!("unterminated log layout renderer"); }
+                    let part = Part(rest.Substring(0, end));
+                    if (part == null) { panic!("unknown log layout renderer"); } else { parts.Add(part); }
+                    index += end + 3; continue;
+                }
+            }
+            literal.Append(pattern[index]); index += 1;
+        }
+        if (literal.Length > 0) { parts.Add(new LogLayoutPart(LogLayoutKind.Literal, literal.ToString())); }
+        _parts = parts.ToArray();
+    }
+
+    private LogLayoutPart? Part(string name) {
+        if (name == "level") { return new LogLayoutPart(LogLayoutKind.Level, ""); }
+        if (name == "logger") { return new LogLayoutPart(LogLayoutKind.Category, ""); }
+        if (name == "message") { return new LogLayoutPart(LogLayoutKind.Message, ""); }
+        if (name == "event-id") { return new LogLayoutPart(LogLayoutKind.EventId, ""); }
+        if (name == "event-name") { return new LogLayoutPart(LogLayoutKind.EventName, ""); }
+        if (name == "exception") { return new LogLayoutPart(LogLayoutKind.Exception, ""); }
+        if (name == "message-template") { return new LogLayoutPart(LogLayoutKind.Template, ""); }
+        if (name.StartsWith(FieldPrefix) && name.Length > FieldPrefix.Length) {
+            return new LogLayoutPart(LogLayoutKind.Field, name.Substring(FieldPrefix.Length));
+        }
+        return null;
+    }
+
+    public string Render(StructuredLogEntry entry) {
+        let mut output = new StringBuilder();
+        foreach (let part in _parts) { output.Append(part.Render(entry)); }
+        return output.ToString();
+    }
+}

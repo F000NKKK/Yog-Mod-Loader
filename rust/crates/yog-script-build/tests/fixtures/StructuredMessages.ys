@@ -1,0 +1,6 @@
+using System.Logging;
+
+public static partial class StructuredMessages {
+    [LoggerMessage(17, LogLevel.Warning, "Moved {Count} to {Target}")]
+    public static partial void Moved(ILogger logger, i32 count, string target);
+}

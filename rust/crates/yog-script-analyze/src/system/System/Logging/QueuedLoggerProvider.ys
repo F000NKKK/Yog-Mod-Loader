@@ -19,6 +19,7 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     private readonly Once<Task> _writing = new Once<Task>();
     private readonly i32 _capacity;
     private readonly i32 _batchSize = 1;
+    private readonly bool _structured = false;
     private readonly Atomic<i32> _accepted = new Atomic<i32>(0);
     private readonly Atomic<i64> _dropped = new Atomic<i64>(0i64);
     private readonly Atomic<bool> _closing = new Atomic<bool>(false);
@@ -43,6 +44,16 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
         _batchSize = batchSize;
     }
 
+    protected QueuedLoggerProvider(bool structured) { _capacity = 0; _structured = structured; }
+    protected QueuedLoggerProvider(i32 capacity, i32 batchSize, bool structured) {
+        if (capacity <= 0 || batchSize <= 0 || batchSize > capacity) {
+            panic!("queued logger batch size must be positive and within capacity");
+        }
+        _capacity = capacity;
+        _batchSize = batchSize;
+        _structured = structured;
+    }
+
     /// The maximum number of entries in one target call.
     public i32 BatchSize => _batchSize;
 
@@ -52,7 +63,7 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     public i64 DroppedCount => _dropped.Load();
 
     /// What it's asked to write: an entry, or where a flush waits.
-    private readonly record Queued(QueuedEntry? Entry, TaskCompletionSource? Flushed);
+    private readonly record Queued(QueuedEntry? Entry, TaskCompletionSource? Flushed, StructuredLogEntry? Structured);
 
     /// Writes `entry` (to a file, a socket, the game's log).
     protected abstract Task WriteAsync(QueuedEntry entry);
@@ -63,6 +74,12 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
         foreach (let entry in entries) {
             await WriteAsync(entry);
         }
+    }
+
+    protected virtual Task WriteStructuredAsync(StructuredLogEntry entry) => WriteAsync(entry.Entry);
+
+    protected virtual async Task WriteStructuredBatchAsync(IReadOnlyList<StructuredLogEntry> entries) {
+        foreach (let entry in entries) { await WriteStructuredAsync(entry); }
     }
 
     /// Whether entries of `level` are queued at all (all but `None`).
@@ -79,7 +96,9 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
         if (writing.IsCompleted || !ReserveEntry()) { return; }
         using (let mut reservation = _capacity != 0 ? new LogReservation(_accepted) : null) {
             let message = formatter(state, error);
-            if (_queue.Writer.TryWrite(new Queued(new QueuedEntry(level, category, new EventId(eventNumber, eventName), message, error), null))) {
+            let entry = new QueuedEntry(level, category, new EventId(eventNumber, eventName), message, error);
+            let structured = _structured ? new StructuredLogEntry(entry, state) : null;
+            if (_queue.Writer.TryWrite(new Queued(entry, null, structured))) {
                 reservation?.Commit();
             }
         }
@@ -110,7 +129,7 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     public async Task FlushAsync() {
         let writing = Started();
         let flushed = new TaskCompletionSource();
-        if (writing.IsCompleted || !_queue.Writer.TryWrite(new Queued(null, flushed))) {
+        if (writing.IsCompleted || !_queue.Writer.TryWrite(new Queued(null, flushed, null))) {
             await writing;
             return;
         }
@@ -153,10 +172,11 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
         await foreach (let q in _queue.Reader.ReadAllAsync()) {
             if (q.Entry != null) {
                 if (_batchSize == 1) {
-                    await WriteAsync(q.Entry);
+                    if (q.Structured != null) { await WriteStructuredAsync(q.Structured); }
+                    else { await WriteAsync(q.Entry); }
                     ReleaseEntry();
                 } else {
-                    await WriteAvailableBatch(q.Entry);
+                    await WriteAvailableBatch(q);
                 }
             }
             q.Flushed?.TrySetResult();
@@ -165,21 +185,26 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
 
     /// Gather only immediately available entries, stopping at the first
     /// flush barrier. A failed target never acknowledges that barrier.
-    private async Task WriteAvailableBatch(QueuedEntry first) {
-        let mut entries = new List<QueuedEntry>();
-        entries.Add(first);
+    private async Task WriteAvailableBatch(Queued first) {
+        let mut entries = !_structured ? new List<QueuedEntry>() : null;
+        let mut snapshots = _structured ? new List<StructuredLogEntry>() : null;
+        if (first.Entry != null) { entries?.Add(first.Entry); }
+        if (first.Structured != null) { snapshots?.Add(first.Structured); }
+        let mut count = 1;
         let mut barrier: TaskCompletionSource? = null;
-        while (entries.Count < _batchSize) {
+        while (count < _batchSize) {
             let next = _queue.Reader.TryRead();
             if (next == null) { break; }
             if (next.Entry == null) {
                 barrier = next.Flushed;
                 break;
             }
-            entries.Add(next.Entry);
+            entries?.Add(next.Entry);
+            if (next.Structured != null) { snapshots?.Add(next.Structured); }
+            count += 1;
         }
-        let count = entries.Count;
-        await WriteBatchAsync(move entries);
+        if (snapshots != null) { await WriteStructuredBatchAsync(move snapshots); }
+        if (entries != null) { await WriteBatchAsync(move entries); }
         ReleaseEntries(count);
         barrier?.TrySetResult();
     }

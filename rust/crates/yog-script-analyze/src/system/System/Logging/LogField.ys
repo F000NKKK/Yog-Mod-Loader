@@ -1,0 +1,24 @@
+namespace System.Logging;
+
+/// One detached named value. Primitive JVM boxes and text are immutable;
+/// other objects are rendered on the producer before they can change.
+public readonly sealed class LogField {
+    public readonly string Name;
+    public readonly object? Value;
+
+    public LogField(string name, object? value) {
+        Name = name;
+        if (value == null) {
+            Value = null;
+        } else {
+            let kind = value.GetType();
+            if (kind.IsPrimitive || kind == typeof(string) || kind == typeof(decimal)) {
+                Value = move value;
+            } else {
+                Value = LogValuesFormatter.FormatValue(move value);
+            }
+        }
+    }
+
+    public string Text => Value == null ? "null" : Value.ToString();
+}

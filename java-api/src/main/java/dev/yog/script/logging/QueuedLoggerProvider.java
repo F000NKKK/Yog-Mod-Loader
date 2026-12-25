@@ -11,6 +11,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         d.Field("_writing", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.Once.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }), o -> ((dev.yog.script.logging.QueuedLoggerProvider) o)._writing, null);
         d.Field("_capacity", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.host.Int32.class), o -> ((dev.yog.script.logging.QueuedLoggerProvider) o)._capacity, null);
         d.Field("_batchSize", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.host.Int32.class), o -> ((dev.yog.script.logging.QueuedLoggerProvider) o)._batchSize, null);
+        d.Field("_structured", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class), o -> ((dev.yog.script.logging.QueuedLoggerProvider) o)._structured, null);
         d.Field("_accepted", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Atomic.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) }), o -> ((dev.yog.script.logging.QueuedLoggerProvider) o)._accepted, null);
         d.Field("_dropped", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Atomic.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) }), o -> ((dev.yog.script.logging.QueuedLoggerProvider) o)._dropped, null);
         d.Field("_closing", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Atomic.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) }), o -> ((dev.yog.script.logging.QueuedLoggerProvider) o)._closing, null);
@@ -19,6 +20,8 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         d.Property("DroppedCount", 0, dev.yog.script.Type.Of(dev.yog.script.host.Int64.class), o -> ((dev.yog.script.logging.QueuedLoggerProvider) o).DroppedCount(), null);
         d.Method("WriteAsync", dev.yog.script.reflection.MemberInfo.PROTECTED | dev.yog.script.reflection.MemberInfo.ABSTRACT, new String[] {  }, (o, a) -> ((dev.yog.script.logging.QueuedLoggerProvider) o).WriteAsync((dev.yog.script.logging.QueuedEntry) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class)).Takes("entry", dev.yog.script.Type.Of(dev.yog.script.logging.QueuedEntry.class), false);
         d.Method("WriteBatchAsync", dev.yog.script.reflection.MemberInfo.PROTECTED | dev.yog.script.reflection.MemberInfo.VIRTUAL, new String[] {  }, (o, a) -> ((dev.yog.script.logging.QueuedLoggerProvider) o).WriteBatchAsync((dev.yog.script.collections.generic.IReadOnlyList) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class)).Takes("entries", dev.yog.script.Type.Of(dev.yog.script.collections.generic.IReadOnlyList.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.QueuedEntry.class) }), false);
+        d.Method("WriteStructuredAsync", dev.yog.script.reflection.MemberInfo.PROTECTED | dev.yog.script.reflection.MemberInfo.VIRTUAL, new String[] {  }, (o, a) -> ((dev.yog.script.logging.QueuedLoggerProvider) o).WriteStructuredAsync((dev.yog.script.logging.StructuredLogEntry) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class)).Takes("entry", dev.yog.script.Type.Of(dev.yog.script.logging.StructuredLogEntry.class), false);
+        d.Method("WriteStructuredBatchAsync", dev.yog.script.reflection.MemberInfo.PROTECTED | dev.yog.script.reflection.MemberInfo.VIRTUAL, new String[] {  }, (o, a) -> ((dev.yog.script.logging.QueuedLoggerProvider) o).WriteStructuredBatchAsync((dev.yog.script.collections.generic.IReadOnlyList) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class)).Takes("entries", dev.yog.script.Type.Of(dev.yog.script.collections.generic.IReadOnlyList.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.StructuredLogEntry.class) }), false);
         d.Method("Enabled", dev.yog.script.reflection.MemberInfo.PROTECTED | dev.yog.script.reflection.MemberInfo.VIRTUAL, new String[] {  }, (o, a) -> ((dev.yog.script.logging.QueuedLoggerProvider) o).Enabled((dev.yog.script.logging.LogLevel) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class)).Takes("level", dev.yog.script.Type.Of(dev.yog.script.logging.LogLevel.class), false);
         d.Method("CreateLogger", 0, new String[] {  }, (o, a) -> ((dev.yog.script.logging.QueuedLoggerProvider) o).CreateLogger((String) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.logging.ILogger.class)).Takes("categoryName", dev.yog.script.Type.Of(dev.yog.script.host.String.class), false);
         d.Method("Enqueue", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] { "TState" }, (o, a) -> { ((dev.yog.script.logging.QueuedLoggerProvider) o).Enqueue((dev.yog.script.Type) a[0], (dev.yog.script.logging.LogLevel) a[1], (String) a[2], (Integer) a[3], (String) a[4], a[5], (dev.yog.script.Error) a[6], (dev.yog.script.Func3) a[7]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("level", dev.yog.script.Type.Of(dev.yog.script.logging.LogLevel.class), false).Takes("category", dev.yog.script.Type.Of(dev.yog.script.host.String.class), false).Takes("eventNumber", dev.yog.script.Type.Of(dev.yog.script.host.Int32.class), false).Takes("eventName", dev.yog.script.Type.Of(dev.yog.script.host.String.class), false).Takes("state", d.MethodParameter(0), false).Takes("error", dev.yog.script.Type.Of(dev.yog.script.Error.class), false).Takes("formatter", dev.yog.script.Type.Of(dev.yog.script.Func3.class).MakeGenericType(new dev.yog.script.Type[] { d.MethodParameter(0), dev.yog.script.Type.Of(dev.yog.script.Error.class), dev.yog.script.Type.Of(dev.yog.script.host.String.class) }), false);
@@ -31,7 +34,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         d.Method("RunDrain", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> ((dev.yog.script.logging.QueuedLoggerProvider) o).RunDrain()).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class));
         d.Method("DiscardPending", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> { ((dev.yog.script.logging.QueuedLoggerProvider) o).DiscardPending(); return null; }).Returns(dev.yog.script.Type.Of(Void.class));
         d.Method("Drain", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> ((dev.yog.script.logging.QueuedLoggerProvider) o).Drain()).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class));
-        d.Method("WriteAvailableBatch", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> ((dev.yog.script.logging.QueuedLoggerProvider) o).WriteAvailableBatch((dev.yog.script.logging.QueuedEntry) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class)).Takes("first", dev.yog.script.Type.Of(dev.yog.script.logging.QueuedEntry.class), false);
+        d.Method("WriteAvailableBatch", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> ((dev.yog.script.logging.QueuedLoggerProvider) o).WriteAvailableBatch((dev.yog.script.logging.QueuedLoggerProvider.Queued) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class)).Takes("first", dev.yog.script.Type.Of(dev.yog.script.logging.QueuedLoggerProvider.Queued.class), false);
         d.Method("DisposeAsync", 0, new String[] {  }, (o, a) -> ((dev.yog.script.logging.QueuedLoggerProvider) o).DisposeAsync()).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class));
         d.Method("Dispose", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.logging.QueuedLoggerProvider) o).Dispose(); return null; }).Returns(dev.yog.script.Type.Of(Void.class));
     }
@@ -39,6 +42,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     public dev.yog.script.Once<dev.yog.script.threading.tasks.Task> _writing;
     public int _capacity;
     public int _batchSize;
+    public boolean _structured;
     public dev.yog.script.threading.Atomic<Integer> _accepted;
     public dev.yog.script.threading.Atomic<Long> _dropped;
     public dev.yog.script.threading.Atomic<Boolean> _closing;
@@ -47,6 +51,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         this._queue = dev.yog.script.threading.channels.Channel.<dev.yog.script.logging.QueuedLoggerProvider.Queued>CreateUnbounded();
         this._writing = dev.yog.script.Type.made(new dev.yog.script.Once<dev.yog.script.threading.tasks.Task>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) });
         this._batchSize = 1;
+        this._structured = false;
         this._accepted = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
         this._dropped = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Long>(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
         this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
@@ -57,11 +62,12 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         this._queue = dev.yog.script.threading.channels.Channel.<dev.yog.script.logging.QueuedLoggerProvider.Queued>CreateUnbounded();
         this._writing = dev.yog.script.Type.made(new dev.yog.script.Once<dev.yog.script.threading.tasks.Task>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) });
         this._batchSize = 1;
+        this._structured = false;
         this._accepted = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
         this._dropped = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Long>(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
         this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         if ((capacity <= 0)) {
-            dev.yog.script.Ys.panic(String.valueOf("queued logger capacity must be positive"), "QueuedLoggerProvider.ys:32");
+            dev.yog.script.Ys.panic(String.valueOf("queued logger capacity must be positive"), "QueuedLoggerProvider.ys:33");
         }
         _capacity = capacity;
     }
@@ -70,14 +76,43 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         this._queue = dev.yog.script.threading.channels.Channel.<dev.yog.script.logging.QueuedLoggerProvider.Queued>CreateUnbounded();
         this._writing = dev.yog.script.Type.made(new dev.yog.script.Once<dev.yog.script.threading.tasks.Task>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) });
         this._batchSize = 1;
+        this._structured = false;
         this._accepted = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
         this._dropped = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Long>(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
         this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         if ((((capacity <= 0) || (batchSize <= 0)) || (batchSize > capacity))) {
-            dev.yog.script.Ys.panic(String.valueOf("queued logger batch size must be positive and within capacity"), "QueuedLoggerProvider.ys:40");
+            dev.yog.script.Ys.panic(String.valueOf("queued logger batch size must be positive and within capacity"), "QueuedLoggerProvider.ys:41");
         }
         _capacity = capacity;
         _batchSize = batchSize;
+    }
+    public QueuedLoggerProvider(boolean structured) {
+        super();
+        this._queue = dev.yog.script.threading.channels.Channel.<dev.yog.script.logging.QueuedLoggerProvider.Queued>CreateUnbounded();
+        this._writing = dev.yog.script.Type.made(new dev.yog.script.Once<dev.yog.script.threading.tasks.Task>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) });
+        this._batchSize = 1;
+        this._structured = false;
+        this._accepted = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
+        this._dropped = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Long>(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
+        this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
+        _capacity = 0;
+        _structured = structured;
+    }
+    public QueuedLoggerProvider(int capacity, int batchSize, boolean structured) {
+        super();
+        this._queue = dev.yog.script.threading.channels.Channel.<dev.yog.script.logging.QueuedLoggerProvider.Queued>CreateUnbounded();
+        this._writing = dev.yog.script.Type.made(new dev.yog.script.Once<dev.yog.script.threading.tasks.Task>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) });
+        this._batchSize = 1;
+        this._structured = false;
+        this._accepted = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
+        this._dropped = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Long>(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
+        this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
+        if ((((capacity <= 0) || (batchSize <= 0)) || (batchSize > capacity))) {
+            dev.yog.script.Ys.panic(String.valueOf("queued logger batch size must be positive and within capacity"), "QueuedLoggerProvider.ys:50");
+        }
+        _capacity = capacity;
+        _batchSize = batchSize;
+        _structured = structured;
     }
     public int BatchSize() {
         return _batchSize;
@@ -88,15 +123,16 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     public long DroppedCount() {
         return _dropped.Load(dev.yog.script.threading.MemoryOrder.SeqCst);
     }
-    public record Queued(dev.yog.script.logging.QueuedEntry Entry, dev.yog.script.threading.tasks.TaskCompletionSource Flushed) {
+    public record Queued(dev.yog.script.logging.QueuedEntry Entry, dev.yog.script.threading.tasks.TaskCompletionSource Flushed, dev.yog.script.logging.StructuredLogEntry Structured) {
         public static final dev.yog.script.Type $TYPE = dev.yog.script.Type.Declare(dev.yog.script.logging.QueuedLoggerProvider.Queued.class, "System.Logging.Queued", dev.yog.script.Type.CLASS, new String[] {  }, dev.yog.script.logging.QueuedLoggerProvider.Queued::$describe);
         @SuppressWarnings({"unchecked", "rawtypes"})
         private static void $describe(dev.yog.script.reflection.TypeDescription d) {
             d.Property("Entry", 0, dev.yog.script.Type.Of(dev.yog.script.logging.QueuedEntry.class), o -> ((dev.yog.script.logging.QueuedLoggerProvider.Queued) o).Entry(), null);
             d.Property("Flushed", 0, dev.yog.script.Type.Of(dev.yog.script.threading.tasks.TaskCompletionSource.class), o -> ((dev.yog.script.logging.QueuedLoggerProvider.Queued) o).Flushed(), null);
-            d.Constructor(0, a -> new dev.yog.script.logging.QueuedLoggerProvider.Queued((dev.yog.script.logging.QueuedEntry) a[0], (dev.yog.script.threading.tasks.TaskCompletionSource) a[1])).Takes("Entry", dev.yog.script.Type.Of(dev.yog.script.logging.QueuedEntry.class), false).Takes("Flushed", dev.yog.script.Type.Of(dev.yog.script.threading.tasks.TaskCompletionSource.class), false);
+            d.Property("Structured", 0, dev.yog.script.Type.Of(dev.yog.script.logging.StructuredLogEntry.class), o -> ((dev.yog.script.logging.QueuedLoggerProvider.Queued) o).Structured(), null);
+            d.Constructor(0, a -> new dev.yog.script.logging.QueuedLoggerProvider.Queued((dev.yog.script.logging.QueuedEntry) a[0], (dev.yog.script.threading.tasks.TaskCompletionSource) a[1], (dev.yog.script.logging.StructuredLogEntry) a[2])).Takes("Entry", dev.yog.script.Type.Of(dev.yog.script.logging.QueuedEntry.class), false).Takes("Flushed", dev.yog.script.Type.Of(dev.yog.script.threading.tasks.TaskCompletionSource.class), false).Takes("Structured", dev.yog.script.Type.Of(dev.yog.script.logging.StructuredLogEntry.class), false);
         }
-        @Override public String toString() { return "Queued { " + "Entry = " + java.util.Objects.toString(Entry, "") + ", " + "Flushed = " + java.util.Objects.toString(Flushed, "") + " }"; }
+        @Override public String toString() { return "Queued { " + "Entry = " + java.util.Objects.toString(Entry, "") + ", " + "Flushed = " + java.util.Objects.toString(Flushed, "") + ", " + "Structured = " + java.util.Objects.toString(Structured, "") + " }"; }
     }
     protected abstract dev.yog.script.threading.tasks.Task WriteAsync(dev.yog.script.logging.QueuedEntry entry);
     protected dev.yog.script.threading.tasks.Task WriteBatchAsync(dev.yog.script.collections.generic.IReadOnlyList<dev.yog.script.logging.QueuedEntry> entries) {
@@ -134,6 +170,44 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         $m$t3.run();
         return $m$t3.$task();
     }
+    protected dev.yog.script.threading.tasks.Task WriteStructuredAsync(dev.yog.script.logging.StructuredLogEntry entry) {
+        return WriteAsync(entry.Entry);
+    }
+    protected dev.yog.script.threading.tasks.Task WriteStructuredBatchAsync(dev.yog.script.collections.generic.IReadOnlyList<dev.yog.script.logging.StructuredLogEntry> entries) {
+        final class $Async$t6 extends dev.yog.script.threading.tasks.Async<Object> {
+            dev.yog.script.collections.generic.IReadOnlyList<dev.yog.script.logging.StructuredLogEntry> entries$p;
+            dev.yog.script.logging.StructuredLogEntry entry$v1;
+            java.util.Iterator<dev.yog.script.logging.StructuredLogEntry> $t4;
+            dev.yog.script.threading.tasks.Task $t5;
+            @Override protected void $step() {
+    $loop: while (true) {
+        switch ($state) {
+            case 0:
+            $t4 = entries$p.iterator();
+            case 2:
+            if (!($t4.hasNext())) if (true) { $state = 3; continue $loop; }
+            entry$v1 = $t4.next();
+            $t5 = WriteStructuredAsync(entry$v1);
+            $state = 4;
+            if ($suspend($t5)) return;
+            case 4:
+            $t5.check();
+            if (true) { $state = 2; continue $loop; }
+            case 3:
+            if (true) { $finish(null); return; }
+            default:
+            return;
+        }
+    }
+}
+            @Override
+            protected String $shape() { return "18719bfe9d44df04"; }
+        }
+        final var $m$t6 = new $Async$t6();
+        $m$t6.entries$p = entries;
+        $m$t6.run();
+        return $m$t6.$task();
+    }
     protected boolean Enabled(dev.yog.script.logging.LogLevel level) {
         return !java.util.Objects.equals(level, dev.yog.script.logging.LogLevel.None);
     }
@@ -153,9 +227,11 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
             try {
                  {
                     final var message = formatter.Invoke(state, error);
-                    if (_queue.Writer().TryWrite(new dev.yog.script.logging.QueuedLoggerProvider.Queued(new dev.yog.script.logging.QueuedEntry(level, category, new dev.yog.script.logging.EventId(eventNumber, eventName), message, error), null))) {
-                        var $t4 = reservation;
-                        if ($t4 != null) $t4.Commit();
+                    final var entry = new dev.yog.script.logging.QueuedEntry(level, category, new dev.yog.script.logging.EventId(eventNumber, eventName), message, error);
+                    final var structured = (_structured ? new dev.yog.script.logging.StructuredLogEntry(entry, state) : null);
+                    if (_queue.Writer().TryWrite(new dev.yog.script.logging.QueuedLoggerProvider.Queued(entry, null, structured))) {
+                        var $t7 = reservation;
+                        if ($t7 != null) $t7.Commit();
                     }
                 }
             }
@@ -188,42 +264,42 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         }
     }
     public dev.yog.script.threading.tasks.Task FlushAsync() {
-        final class $Async$t8 extends dev.yog.script.threading.tasks.Async<Object> {
+        final class $Async$t11 extends dev.yog.script.threading.tasks.Async<Object> {
             dev.yog.script.threading.tasks.Task writing$v1;
             dev.yog.script.threading.tasks.TaskCompletionSource flushed$v2;
-            dev.yog.script.threading.tasks.Task $t5;
-            dev.yog.script.threading.tasks.Task1<dev.yog.script.threading.tasks.Task> $t6;
+            dev.yog.script.threading.tasks.Task $t8;
+            dev.yog.script.threading.tasks.Task1<dev.yog.script.threading.tasks.Task> $t9;
             dev.yog.script.threading.tasks.Task completed$v7;
-            dev.yog.script.threading.tasks.Task $t7;
+            dev.yog.script.threading.tasks.Task $t10;
             @Override protected void $step() {
     $loop: while (true) {
         switch ($state) {
             case 0:
             writing$v1 = Started();
             flushed$v2 = new dev.yog.script.threading.tasks.TaskCompletionSource();
-            if (!((writing$v1.IsCompleted() || (!_queue.Writer().TryWrite(new dev.yog.script.logging.QueuedLoggerProvider.Queued(null, flushed$v2)))))) if (true) { $state = 3; continue $loop; }
-            $t5 = writing$v1;
+            if (!((writing$v1.IsCompleted() || (!_queue.Writer().TryWrite(new dev.yog.script.logging.QueuedLoggerProvider.Queued(null, flushed$v2, null)))))) if (true) { $state = 3; continue $loop; }
+            $t8 = writing$v1;
             $state = 5;
-            if ($suspend($t5)) return;
+            if ($suspend($t8)) return;
             case 5:
-            $t5.check();
+            $t8.check();
             if (true) { $finish(null); return; }
             if (true) { $state = 4; continue $loop; }
             case 3:
             case 4:
-            $t6 = dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[] { flushed$v2.Task(), writing$v1 });
+            $t9 = dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[] { flushed$v2.Task(), writing$v1 });
             $state = 6;
-            if ($suspend($t6)) return;
+            if ($suspend($t9)) return;
             case 6:
-            completed$v7 = $t6.Result();
+            completed$v7 = $t9.Result();
             if (flushed$v2.Task().IsCompletedSuccessfully()) {
                 if (true) { $finish(null); return; }
             }
-            $t7 = completed$v7;
+            $t10 = completed$v7;
             $state = 8;
-            if ($suspend($t7)) return;
+            if ($suspend($t10)) return;
             case 8:
-            $t7.check();
+            $t10.check();
             if (true) { $finish(null); return; }
             default:
             return;
@@ -231,11 +307,11 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     }
 }
             @Override
-            protected String $shape() { return "044be4f594076ee5"; }
+            protected String $shape() { return "dccf287af76533ac"; }
         }
-        final var $m$t8 = new $Async$t8();
-        $m$t8.run();
-        return $m$t8.$task();
+        final var $m$t11 = new $Async$t11();
+        $m$t11.run();
+        return $m$t11.$task();
     }
     private dev.yog.script.threading.tasks.Task Started() {
         return _writing.GetOrInit(() -> {
@@ -252,26 +328,26 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         return writing;
     }
     private dev.yog.script.threading.tasks.Task RunDrain() {
-        final class $Async$t11 extends dev.yog.script.threading.tasks.Async<Object> {
-            dev.yog.script.threading.tasks.Task1<dev.yog.script.threading.tasks.Task> $t9;
+        final class $Async$t14 extends dev.yog.script.threading.tasks.Async<Object> {
+            dev.yog.script.threading.tasks.Task1<dev.yog.script.threading.tasks.Task> $t12;
             dev.yog.script.threading.tasks.Task inner$v2;
-            dev.yog.script.threading.tasks.Task $t10;
+            dev.yog.script.threading.tasks.Task $t13;
             @Override protected void $step() {
     $loop: while (true) {
         switch ($state) {
             case 0:
-            $t9 = dev.yog.script.threading.tasks.Task.<dev.yog.script.threading.tasks.Task>Run(() -> {
+            $t12 = dev.yog.script.threading.tasks.Task.<dev.yog.script.threading.tasks.Task>Run(() -> {
     return Drain();
 }).Task$ConfigureAwait(false);
             $state = 1;
-            if ($suspend($t9)) return;
+            if ($suspend($t12)) return;
             case 1:
-            inner$v2 = $t9.Result();
-            $t10 = inner$v2.ConfigureAwait(false);
+            inner$v2 = $t12.Result();
+            $t13 = inner$v2.ConfigureAwait(false);
             $state = 3;
-            if ($suspend($t10)) return;
+            if ($suspend($t13)) return;
             case 3:
-            $t10.check();
+            $t13.check();
             if (true) { $finish(null); return; }
             default:
             return;
@@ -281,9 +357,9 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
             @Override
             protected String $shape() { return "3021928c6154788e"; }
         }
-        final var $m$t11 = new $Async$t11();
-        $m$t11.run();
-        return $m$t11.$task();
+        final var $m$t14 = new $Async$t14();
+        $m$t14.run();
+        return $m$t14.$task();
     }
     private void DiscardPending() {
         _closing.Store(true, dev.yog.script.threading.MemoryOrder.SeqCst);
@@ -299,54 +375,64 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         }
     }
     private dev.yog.script.threading.tasks.Task Drain() {
-        final class $Async$t19 extends dev.yog.script.threading.tasks.Async<Object> {
+        final class $Async$t23 extends dev.yog.script.threading.tasks.Async<Object> {
             dev.yog.script.logging.QueuedLoggerProvider.Queued q$v1;
-            dev.yog.script.collections.generic.IAsyncEnumerator<dev.yog.script.logging.QueuedLoggerProvider.Queued> $t12;
-            dev.yog.script.threading.tasks.Task1<Boolean> $t13;
-            dev.yog.script.threading.tasks.Task $t14;
-            dev.yog.script.threading.tasks.Task $t15;
-            dev.yog.script.threading.tasks.TaskCompletionSource $t16;
+            dev.yog.script.collections.generic.IAsyncEnumerator<dev.yog.script.logging.QueuedLoggerProvider.Queued> $t15;
+            dev.yog.script.threading.tasks.Task1<Boolean> $t16;
+            dev.yog.script.threading.tasks.Task $t17;
             dev.yog.script.threading.tasks.Task $t18;
+            dev.yog.script.threading.tasks.Task $t19;
+            dev.yog.script.threading.tasks.TaskCompletionSource $t20;
+            dev.yog.script.threading.tasks.Task $t22;
             @Override protected void $step() {
     $loop: while (true) {
         switch ($state) {
             case 0:
-            $t12 = _queue.Reader().ReadAllAsync().GetAsyncEnumerator();
+            $t15 = _queue.Reader().ReadAllAsync().GetAsyncEnumerator();
             case 2:
-            $t13 = $t12.MoveNextAsync();
+            $t16 = $t15.MoveNextAsync();
             $state = 4;
-            if ($suspend($t13)) return;
+            if ($suspend($t16)) return;
             case 4:
-            if (!$t13.Result()) if (true) { $state = 3; continue $loop; }
-            q$v1 = $t12.Current();
+            if (!$t16.Result()) if (true) { $state = 3; continue $loop; }
+            q$v1 = $t15.Current();
             if (!(!java.util.Objects.equals(q$v1.Entry(), null))) if (true) { $state = 5; continue $loop; }
             if (!((((int) (_batchSize)) == ((int) (1))))) if (true) { $state = 7; continue $loop; }
-            $t14 = WriteAsync(q$v1.Entry());
-            $state = 9;
-            if ($suspend($t14)) return;
+            if (!(!java.util.Objects.equals(q$v1.Structured(), null))) if (true) { $state = 9; continue $loop; }
+            $t17 = WriteStructuredAsync(q$v1.Structured());
+            $state = 11;
+            if ($suspend($t17)) return;
+            case 11:
+            $t17.check();
+            if (true) { $state = 10; continue $loop; }
             case 9:
-            $t14.check();
+            $t18 = WriteAsync(q$v1.Entry());
+            $state = 12;
+            if ($suspend($t18)) return;
+            case 12:
+            $t18.check();
+            case 10:
             ReleaseEntry();
             if (true) { $state = 8; continue $loop; }
             case 7:
-            $t15 = WriteAvailableBatch(q$v1.Entry());
-            $state = 10;
-            if ($suspend($t15)) return;
-            case 10:
-            $t15.check();
+            $t19 = WriteAvailableBatch(q$v1);
+            $state = 13;
+            if ($suspend($t19)) return;
+            case 13:
+            $t19.check();
             case 8:
             if (true) { $state = 6; continue $loop; }
             case 5:
             case 6:
-            $t16 = q$v1.Flushed();
-            var $t17 = ($t16 == null ? null : $t16.TrySetResult());
+            $t20 = q$v1.Flushed();
+            var $t21 = ($t20 == null ? null : $t20.TrySetResult());
             if (true) { $state = 2; continue $loop; }
             case 3:
-            $t18 = $t12.DisposeAsync();
-            $state = 11;
-            if ($suspend($t18)) return;
-            case 11:
-            $t18.check();
+            $t22 = $t15.DisposeAsync();
+            $state = 14;
+            if ($suspend($t22)) return;
+            case 14:
+            $t22.check();
             if (true) { $finish(null); return; }
             default:
             return;
@@ -354,47 +440,80 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     }
 }
             @Override
-            protected String $shape() { return "ea2514d2d45e0b50"; }
+            protected String $shape() { return "a73d623dbf703553"; }
         }
-        final var $m$t19 = new $Async$t19();
-        $m$t19.run();
-        return $m$t19.$task();
+        final var $m$t23 = new $Async$t23();
+        $m$t23.run();
+        return $m$t23.$task();
     }
-    private dev.yog.script.threading.tasks.Task WriteAvailableBatch(dev.yog.script.logging.QueuedEntry first) {
-        final class $Async$t23 extends dev.yog.script.threading.tasks.Async<Object> {
-            dev.yog.script.logging.QueuedEntry first$p;
+    private dev.yog.script.threading.tasks.Task WriteAvailableBatch(dev.yog.script.logging.QueuedLoggerProvider.Queued first) {
+        final class $Async$t32 extends dev.yog.script.threading.tasks.Async<Object> {
+            dev.yog.script.logging.QueuedLoggerProvider.Queued first$p;
             dev.yog.script.collections.generic.List<dev.yog.script.logging.QueuedEntry> entries$v1;
-            dev.yog.script.threading.tasks.TaskCompletionSource barrier$v2;
+            dev.yog.script.collections.generic.List<dev.yog.script.logging.StructuredLogEntry> snapshots$v2;
+            dev.yog.script.collections.generic.List<dev.yog.script.logging.QueuedEntry> $t24;
+            dev.yog.script.collections.generic.List<dev.yog.script.logging.StructuredLogEntry> $t25;
             int count$v3;
-            dev.yog.script.threading.tasks.Task $t20;
-            dev.yog.script.threading.tasks.TaskCompletionSource $t21;
+            dev.yog.script.threading.tasks.TaskCompletionSource barrier$v4;
+            dev.yog.script.collections.generic.List<dev.yog.script.logging.QueuedEntry> $t26;
+            dev.yog.script.collections.generic.List<dev.yog.script.logging.StructuredLogEntry> $t27;
+            dev.yog.script.threading.tasks.Task $t28;
+            dev.yog.script.threading.tasks.Task $t29;
+            dev.yog.script.threading.tasks.TaskCompletionSource $t30;
             @Override protected void $step() {
     $loop: while (true) {
         switch ($state) {
             case 0:
-            entries$v1 = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.logging.QueuedEntry>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.QueuedEntry.class) });
-            entries$v1.Add(first$p);
-            barrier$v2 = null;
-            while ((entries$v1.Count() < _batchSize)) {
+            entries$v1 = ((!_structured) ? dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.logging.QueuedEntry>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.QueuedEntry.class) }) : null);
+            snapshots$v2 = (_structured ? dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.logging.StructuredLogEntry>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.StructuredLogEntry.class) }) : null);
+            if (!java.util.Objects.equals(first$p.Entry(), null)) {
+                $t24 = entries$v1;
+                if ($t24 != null) $t24.Add(first$p.Entry());
+            }
+            if (!java.util.Objects.equals(first$p.Structured(), null)) {
+                $t25 = snapshots$v2;
+                if ($t25 != null) $t25.Add(first$p.Structured());
+            }
+            count$v3 = 1;
+            barrier$v4 = null;
+            while ((count$v3 < _batchSize)) {
                 final var next = _queue.Reader().TryRead();
                 if (java.util.Objects.equals(next, null)) {
                     break;
                 }
                 if (java.util.Objects.equals(next.Entry(), null)) {
-                    barrier$v2 = next.Flushed();
+                    barrier$v4 = next.Flushed();
                     break;
                 }
-                entries$v1.Add(next.Entry());
+                $t26 = entries$v1;
+                if ($t26 != null) $t26.Add(next.Entry());
+                if (!java.util.Objects.equals(next.Structured(), null)) {
+                    $t27 = snapshots$v2;
+                    if ($t27 != null) $t27.Add(next.Structured());
+                }
+                count$v3 += 1;
             }
-            count$v3 = entries$v1.Count();
-            $t20 = WriteBatchAsync(entries$v1);
-            $state = 4;
-            if ($suspend($t20)) return;
-            case 4:
-            $t20.check();
+            if (!(!java.util.Objects.equals(snapshots$v2, null))) if (true) { $state = 5; continue $loop; }
+            $t28 = WriteStructuredBatchAsync(snapshots$v2);
+            $state = 7;
+            if ($suspend($t28)) return;
+            case 7:
+            $t28.check();
+            if (true) { $state = 6; continue $loop; }
+            case 5:
+            case 6:
+            if (!(!java.util.Objects.equals(entries$v1, null))) if (true) { $state = 8; continue $loop; }
+            $t29 = WriteBatchAsync(entries$v1);
+            $state = 10;
+            if ($suspend($t29)) return;
+            case 10:
+            $t29.check();
+            if (true) { $state = 9; continue $loop; }
+            case 8:
+            case 9:
             ReleaseEntries(count$v3);
-            $t21 = barrier$v2;
-            var $t22 = ($t21 == null ? null : $t21.TrySetResult());
+            $t30 = barrier$v4;
+            var $t31 = ($t30 == null ? null : $t30.TrySetResult());
             if (true) { $finish(null); return; }
             default:
             return;
@@ -402,27 +521,27 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     }
 }
             @Override
-            protected String $shape() { return "6a630fe7eb5ca3fe"; }
+            protected String $shape() { return "757c66df66330202"; }
         }
-        final var $m$t23 = new $Async$t23();
-        $m$t23.first$p = first;
-        $m$t23.run();
-        return $m$t23.$task();
+        final var $m$t32 = new $Async$t32();
+        $m$t32.first$p = first;
+        $m$t32.run();
+        return $m$t32.$task();
     }
     public dev.yog.script.threading.tasks.Task DisposeAsync() {
-        final class $Async$t25 extends dev.yog.script.threading.tasks.Async<Object> {
-            dev.yog.script.threading.tasks.Task $t24;
+        final class $Async$t34 extends dev.yog.script.threading.tasks.Async<Object> {
+            dev.yog.script.threading.tasks.Task $t33;
             @Override protected void $step() {
     $loop: while (true) {
         switch ($state) {
             case 0:
             _closing.Store(true, dev.yog.script.threading.MemoryOrder.SeqCst);
             _queue.Writer().Complete();
-            $t24 = Started();
+            $t33 = Started();
             $state = 1;
-            if ($suspend($t24)) return;
+            if ($suspend($t33)) return;
             case 1:
-            $t24.check();
+            $t33.check();
             if (true) { $finish(null); return; }
             default:
             return;
@@ -432,9 +551,9 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
             @Override
             protected String $shape() { return "a6f6a1fec5f17906"; }
         }
-        final var $m$t25 = new $Async$t25();
-        $m$t25.run();
-        return $m$t25.$task();
+        final var $m$t34 = new $Async$t34();
+        $m$t34.run();
+        return $m$t34.$task();
     }
     public void Dispose() {
         DisposeAsync().Wait();

@@ -1,0 +1,30 @@
+using System.Collections.Generic;
+using System.Logging;
+using System.Threading;
+using System.Threading.Tasks;
+
+public readonly sealed class StructuredSink : StructuredQueuedLoggerProvider {
+    public readonly TaskCompletionSource Entered = new TaskCompletionSource();
+    public readonly TaskCompletionSource Gate = new TaskCompletionSource();
+    public readonly Atomic<i32> Written = new Atomic<i32>(0);
+    public readonly Atomic<i32> Calls = new Atomic<i32>(0);
+    public readonly Atomic<StructuredLogEntry?> First = new Atomic<StructuredLogEntry?>(null);
+
+    public StructuredSink(i32 capacity, i32 batchSize) : base(capacity, batchSize) {}
+
+    protected override async Task WriteEntryAsync(StructuredLogEntry entry) {
+        Entered.TrySetResult();
+        await Gate.Task;
+        First.CompareExchange(null, entry);
+        Calls.Increment();
+        Written.Increment();
+    }
+
+    protected override async Task WriteStructuredBatchAsync(IReadOnlyList<StructuredLogEntry> entries) {
+        Entered.TrySetResult();
+        await Gate.Task;
+        First.CompareExchange(null, entries[0]);
+        Calls.Increment();
+        Written.Add(entries.Count);
+    }
+}

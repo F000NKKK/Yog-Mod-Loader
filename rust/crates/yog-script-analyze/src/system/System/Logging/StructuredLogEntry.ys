@@ -1,0 +1,39 @@
+namespace System.Logging;
+
+using System.Collections.Generic;
+
+/// Producer-owned snapshot; neither a mutable state object nor its collection
+/// escapes to the target. Duplicate names remain in insertion order.
+public readonly sealed class StructuredLogEntry {
+    public readonly QueuedEntry Entry;
+    public readonly string? Template;
+    private readonly LogField[] _fields;
+
+    public StructuredLogEntry(QueuedEntry entry, object? state) {
+        Entry = entry;
+        let mut template: string? = null;
+        let mut fields = new List<LogField>();
+        if (typeof(IReadOnlyList<KeyValuePair<string, object?>>).IsInstanceOfType(in state) && state is IReadOnlyList<KeyValuePair<string, object?>> values) {
+            foreach (let pair in values) {
+                let value = pair.Value;
+                if (pair.Key == LogValuesFormatter.OriginalFormat) {
+                    if (value is string text) { template = text; continue; }
+                }
+                fields.Add(new LogField(pair.Key, move value));
+            }
+        }
+        Template = template;
+        _fields = fields.ToArray();
+    }
+
+    public i32 Count => _fields.Length;
+    public LogField this[i32 index] { get => _fields[index]; }
+
+    /// Missing and explicitly null values are distinct; last matching name wins.
+    public LogField? Field(string name) {
+        for (let mut i = _fields.Length - 1; i >= 0; i -= 1) {
+            if (_fields[i].Name == name) { return _fields[i]; }
+        }
+        return null;
+    }
+}

@@ -1,0 +1,15 @@
+namespace System.Logging;
+
+using System.Threading.Tasks;
+
+/// An opt-in structured target, using the same queue and admission policy
+/// as legacy providers. State is captured only when a record is admitted.
+public abstract readonly class StructuredQueuedLoggerProvider : QueuedLoggerProvider {
+    protected StructuredQueuedLoggerProvider() : base(true) {}
+    protected StructuredQueuedLoggerProvider(i32 capacity) : base(capacity, 1, true) {}
+    protected StructuredQueuedLoggerProvider(i32 capacity, i32 batchSize) : base(capacity, batchSize, true) {}
+
+    protected abstract Task WriteEntryAsync(StructuredLogEntry entry);
+    protected override Task WriteStructuredAsync(StructuredLogEntry entry) => WriteEntryAsync(entry);
+    protected override Task WriteAsync(QueuedEntry entry) => WriteEntryAsync(new StructuredLogEntry(entry, null));
+}

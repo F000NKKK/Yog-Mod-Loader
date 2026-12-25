@@ -1013,9 +1013,27 @@ an interpreter of the nodes.
    JVM queued providers now reserve before calling the user's formatter;
    a scope-owned reservation releases on a capture failure or rejected
    send, and closing prevents fresh capture. The unbounded form creates
-   no reservation object. General System.Logging native codegen, JVM
-   structured queued layout parity and full NLog configuration remain
-   future work. The native/JVM rule
+   no reservation object. JVM `StructuredQueuedLoggerProvider` now opts
+   into a detached `StructuredLogEntry` on that same queue. Legacy
+   `QueuedEntry`, target signatures and batch/barrier behavior remain
+   intact. The snapshot takes the ordered typed key/value state after
+   admission and formatting, retains primitive boxes and text, freezes
+   other objects as producer-rendered text, extracts `OriginalFormat`,
+   and provides last-wins lookup without losing duplicates. Exact typed
+   interface checks exclude unrelated generic lists. Both ordinary
+   formatted state and generated `[LoggerMessage]` fields are tested.
+   `LogLayout` compiles the corresponding known selector grammar once on
+   JVM, including escaped dollars, absent metadata, null values and
+   invalid-pattern rejection. Numeric text follows the JVM host's
+   formatting conventions; boxed unsigned-vs-signed provenance and
+   identical IEEE text formatting, a reusable JVM output buffer, general
+   System.Logging native codegen and full NLog configuration remain
+   separate work. Actual gated writer, mutable state, structured batches,
+   dropped entries and legacy regression: 16 JVM tests plus generated
+   library freshness. Local JDK 21 benchmark (4096 renders, nine medians,
+   pinned CPU 3/4) compiled layout 349–1298 ns versus deliberate reparse
+   1359–3802 ns, 384–424 versus 2328–2376 allocated bytes/render; timings
+   are noisy, no end-to-end throughput claim. The native/JVM rule
    fixtures exercise provider/alias precedence, case-insensitive patterns,
    non-overlapping wildcards, UTF-16 ties, default levels and predicates.
    On AMD EPYC 9V74/Rust 1.100, a pinned release benchmark of disabled warnings

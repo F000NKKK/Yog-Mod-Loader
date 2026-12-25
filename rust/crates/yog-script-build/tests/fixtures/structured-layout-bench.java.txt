@@ -1,0 +1,21 @@
+import dev.yog.script.logging.*;
+import java.lang.management.ManagementFactory;
+public class StructuredLayoutBench {
+    private static volatile String sink;
+    public static void main(String[] args) {
+        boolean reparse=args[0].equals("reparse");
+        var entry=new StructuredLogEntry(new QueuedEntry(LogLevel.Information,"scope",new EventId(42,"move"),"captured",null),new FormattedLogValues("{Value} {Name}",new Object[]{Long.MAX_VALUE,"target"}));
+        String pattern="${level}|${logger}|${message}|${event-id}|${event-properties:item=Value}|${event-properties:item=Name}";
+        var compiled=new LogLayout(pattern);
+        var allocation=(com.sun.management.ThreadMXBean)ManagementFactory.getThreadMXBean();
+        String expected="Information|scope|captured|42|9223372036854775807|target";
+        if(!compiled.Render(entry).equals(expected))throw new AssertionError(compiled.Render(entry));
+        for(int sample=0;sample<15;sample++){
+            long thread=Thread.currentThread().threadId(),bytes=allocation.getThreadAllocatedBytes(thread),start=System.nanoTime();
+            for(int i=0;i<4096;i++)sink=(reparse?new LogLayout(pattern):compiled).Render(entry);
+            long elapsed=System.nanoTime()-start,used=allocation.getThreadAllocatedBytes(thread)-bytes;
+            if(!sink.equals(expected))throw new AssertionError(sink);
+            if(sample>=6)System.out.printf(java.util.Locale.ROOT,"%.3f ns/render, %.3f B/render%n",elapsed/4096.0,used/4096.0);
+        }
+    }
+}

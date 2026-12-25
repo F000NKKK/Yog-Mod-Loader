@@ -1,0 +1,42 @@
+((java.util.function.Supplier<String>) () -> {
+    var timeout=dev.yog.script.TimeSpan.FromSeconds(4);
+    var sink=new t.StructuredSinkScript.StructuredSink(3,2);
+    var logger=sink.CreateLogger("scope.日志");
+    var event=new dev.yog.script.logging.EventId(42,"move");
+    var level=dev.yog.script.logging.LogLevel.Information;
+    var mutable=new java.lang.StringBuilder("before");
+    Object[] args={1,Long.MAX_VALUE,-0.0f,true,null,mutable,7};
+    String template="{Dup} {Long} {Float} {Flag} {Null} {Mutable} {Dup}";
+    var state=new dev.yog.script.logging.FormattedLogValues(template,args);
+    var type=dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class);
+    try {
+        logger.Log(type,level,event,state,new dev.yog.script.Error("failure"),(s,e)->"captured");
+        if(!sink.Entered.Task().Wait(timeout))return "writer not entered";
+        args[1]=0L;mutable.append(" changed");args[6]=100;
+        logger.Log(type,level,event,state,null,(s,e)->"second");
+        logger.Log(type,level,event,state,null,(s,e)->"third");
+        logger.Log(type,level,event,state,null,(s,e)->{throw new AssertionError("full formatter ran");});
+        var flushed=sink.FlushAsync();if(flushed.IsCompleted()||sink.DroppedCount()!=1)return "queue barrier";
+        sink.Gate.SetResult();if(!flushed.Wait(timeout)||!sink.DisposeAsync().Wait(timeout))return "drain";
+        if(sink.Written.Load()!=3||sink.Calls.Load()!=2)return "batch count";
+        var entry=sink.First.Load();if(entry==null||entry.Count()!=7||!template.equals(entry.Template))return "snapshot metadata";
+        if(!entry.get_Item(0).Name.equals("Dup")||!entry.get_Item(6).Name.equals("Dup"))return "ordered duplicates";
+        if(!Integer.valueOf(7).equals(entry.Field("Dup").Value)||!Long.valueOf(Long.MAX_VALUE).equals(entry.Field("Long").Value))return "numeric capture";
+        if(!(entry.Field("Float").Value instanceof Float f)||Float.floatToRawIntBits(f)!=0x80000000)return "float bits";
+        if(!Boolean.TRUE.equals(entry.Field("Flag").Value)||entry.Field("Null").Value!=null||entry.Field("missing")!=null)return "null and bool";
+        if(!entry.Field("Mutable").Value.equals("before"))return "mutable state escaped";
+        var layout=new dev.yog.script.logging.LogLayout("$$${level}|${logger}|${message}|${event-id}|${event-name}|${exception}|${message-template}|${event-properties:item=Dup}|${event-properties:item=Long}|${event-properties:item=Null}|${event-properties:item=missing}");
+        if(!layout.Render(entry).equals("$Information|scope.日志|captured|42|move|failure|"+template+"|7|9223372036854775807|null|"))return "layout: "+layout.Render(entry);
+        for(String invalid:new String[]{"${unknown}","${}","${event-properties:item=}","${level"}) {try{new dev.yog.script.logging.LogLayout(invalid);return "invalid layout";}catch(RuntimeException expected){}}
+        var compiled=new t.StructuredSinkScript.StructuredSink(1,1);
+        compiled.Gate.SetResult();
+        t.StructuredMessagesScript.StructuredMessages.Moved(compiled.CreateLogger("generated"),31,"target");
+        if(!compiled.DisposeAsync().Wait(timeout))return "generated drain";
+        var snapshot=compiled.First.Load();
+        if(snapshot==null||snapshot.Count()!=2||!Integer.valueOf(31).equals(snapshot.Field("Count").Value)||!"target".equals(snapshot.Field("Target").Value)||!"Moved {Count} to {Target}".equals(snapshot.Template))return "compiled template fields";
+        var unrelated=dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<Integer>(),new dev.yog.script.Type[]{dev.yog.script.Type.Of(dev.yog.script.host.Int32.class)});
+        unrelated.Add(1);
+        if(new dev.yog.script.logging.StructuredLogEntry(entry.Entry, unrelated).Count()!=0)return "unrelated list captured";
+        return "PASS";
+    }finally{sink.Gate.TrySetResult();}
+}).get()
