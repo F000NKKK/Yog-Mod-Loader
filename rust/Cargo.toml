@@ -91,7 +91,7 @@ authors = ["F000NK, Yog Team, Voluntas Progressus"]
 license = "AGPL-3.0-only"
 
 [workspace.dependencies]
-yog-script-toolchain = { version = "=0.63.3", path = "crates/yog-script-toolchain" }
+yog-script-toolchain = { version = "=0.64.0", path = "crates/yog-script-toolchain" }
 const_format = "0.2.37"
 # Names composed in macros (`actions!`'s functions: `GiveItem` → `give_item`).
 pastey = "0.2.3"
@@ -124,7 +124,7 @@ yog-font = { version = "0.12.0", path = "crates/yog-font" }
 yog-formats = { version = "0.20.1", path = "crates/yog-formats" }
 yog-gfx = { version = "0.39.0", path = "crates/yog-gfx" }
 yog-graphics = { version = "0.12.0", path = "crates/yog-graphics" }
-yog-home = { version = "0.12.2", path = "crates/yog-home" }
+yog-home = { version = "0.12.3", path = "crates/yog-home" }
 yog-hot-reload = { version = "0.11.0", path = "crates/yog-hot-reload" }
 yog-ids = { version = "0.11.1", path = "crates/yog-ids" }
 yog-mirror = { version = "0.8.0", path = "crates/yog-mirror" }
@@ -137,7 +137,7 @@ yog-network = { version = "0.10.0", path = "crates/yog-network" }
 yog-registry = { version = "0.46.0", path = "crates/yog-registry" }
 yog-mappings = { version = "0.6.0", path = "crates/yog-mappings" }
 yog-script-analyze = { version = "0.8.5", path = "crates/yog-script-analyze" }
-yog-script-analyzer = { version = "0.1.6", path = "crates/yog-script-analyzer", default-features = false }
+yog-script-analyzer = { version = "0.2.0", path = "crates/yog-script-analyzer", default-features = false }
 yog-script-ids = { version = "0.5.1", path = "crates/yog-script-ids" }
 yog-script-build = { version = "0.8.6", path = "crates/yog-script-build" }
 yog-script-run = { version = "0.7.1", path = "crates/yog-script-run" }

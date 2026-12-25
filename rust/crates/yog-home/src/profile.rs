@@ -13,8 +13,8 @@ pub const PRODUCT_ENV: &str = "YOG_PRODUCT_ID";
 /// Installer-owned selection receipt under the Yog home.
 pub const FILE: &str = "component-ownership.toml";
 
-#[derive(Deserialize)]
-struct Receipt {
+#[derive(Default, Deserialize)]
+pub(crate) struct Receipt {
     #[serde(default)]
     selections: BTreeMap<String, Selection>,
     #[serde(default)]
@@ -41,15 +41,63 @@ pub struct Profile {
     external: Vec<ExternalBinding>,
 }
 
-impl Profile {
-    pub fn read(path: &Path, product: &str) -> Result<Self, String> {
+impl Receipt {
+    pub(crate) fn read(path: &Path) -> Result<Self, String> {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(format!("reading {}: {e}", path.display())),
         };
-        let mut receipt: Receipt =
-            toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// The exact, live external binding shared by product profiles. This
+    /// does not grant an unpinned version or choose between distinct paths.
+    pub(crate) fn unique_external(
+        &self,
+        id: &str,
+        version: &str,
+    ) -> Result<Option<Installed>, String> {
+        let mut selected: Option<(&ExternalBinding, PathBuf)> = None;
+        for (product, bindings) in &self.external {
+            let pinned = self
+                .selections
+                .get(product)
+                .and_then(|selection| selection.versions.get(id))
+                .is_some_and(|pins| pins.contains(version));
+            if !pinned {
+                continue;
+            }
+            for binding in bindings.iter().filter(|binding| {
+                binding.id == id && binding.version == version && binding.path.is_absolute()
+            }) {
+                // Missing external tools are not installations. Compare real
+                // path identity but retain the receipt spelling for execution.
+                let Ok(identity) = binding.path.canonicalize() else {
+                    continue;
+                };
+                match &selected {
+                    None => selected = Some((binding, identity)),
+                    Some((_, previous)) if *previous == identity => {}
+                    Some(_) => {
+                        return Err(format!(
+                            "ambiguous external bindings for {id} {version}; select a product or repair the bindings in Yog Installer"
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(selected.map(|(binding, _)| Installed {
+            id: binding.id.clone(),
+            version: binding.version.clone(),
+            path: binding.path.clone(),
+        }))
+    }
+}
+
+impl Profile {
+    pub fn read(path: &Path, product: &str) -> Result<Self, String> {
+        let mut receipt = Receipt::read(path)?;
         let versions = receipt
             .selections
             .remove(product)

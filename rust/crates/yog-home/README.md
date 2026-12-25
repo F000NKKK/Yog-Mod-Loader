@@ -14,6 +14,8 @@ Hosts can scope component resolution with `Home::components_for_product` or `Res
 
 Selected external tools are recorded separately from managed installations. A pinned JDK must still match its declared version and contain both Java executables; a missing or changed JDK is reported instead of falling back to PATH. The CLI keeps the compiler required by the mod ABI, and refuses a product profile which excludes it.
 
+When a terminal project explicitly selects an SDK, a missing exact component may reuse a live external binding recorded by a product that pins that same version. An existing exact managed component takes precedence; conflicting live external paths are rejected. Named product resolution, explicit local overrides, and both Installer receipt files remain unchanged. The SDK launcher and worker startup still verify executable identity.
+
 ## Source and verification
 
 From the repository’s rust/ directory:

@@ -1,7 +1,8 @@
 //! Exact, side-by-side toolchain SDKs installed under the Yog home.
 use crate::{
     Home,
-    components::{Installed, id},
+    components::{Components, Installed, id},
+    profile::{self, Receipt},
 };
 use serde::Deserialize;
 use std::{
@@ -43,7 +44,8 @@ struct Manifest {
     components: BTreeMap<String, String>,
 }
 
-/// An installed SDK resolved against the active product's component receipts.
+/// An installed SDK resolved against exact component receipts. A terminal
+/// without an inherited product may reuse a unique selected external tool.
 #[derive(Clone, Debug)]
 pub struct SdkSelection {
     version: SdkVersion,
@@ -144,8 +146,26 @@ impl Home {
         if manifest.components.is_empty() {
             return Err(format!("SDK {version} has no components"));
         }
+        let components = self.resolve_sdk_components(&inventory, version, manifest.components)?;
+        Ok(SdkSelection {
+            version: version.clone(),
+            protocol: manifest.protocol,
+            components,
+        })
+    }
+
+    fn resolve_sdk_components(
+        &self,
+        inventory: &Components,
+        version: &SdkVersion,
+        required: BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, Installed>, String> {
         let mut components = BTreeMap::new();
-        for (id, expected) in manifest.components {
+        let terminal = std::env::var_os(profile::PRODUCT_ENV).is_none_or(|value| value.is_empty());
+        // Load the external receipts only if an exact managed member is
+        // missing. Read a single snapshot for the whole SDK selection.
+        let mut external = None;
+        for (id, expected) in required {
             // Component versions may be non-SemVer (e.g. JDK build numbers);
             // match the literal receipt, never interpret a version range.
             if id.is_empty() || expected.is_empty() {
@@ -157,22 +177,41 @@ impl Home {
                 .installed
                 .iter()
                 .filter(|item| item.id == id && item.version == expected);
-            let selected = matches.next().ok_or_else(|| {
+            let selected = matches.next();
+            let invalid = || {
+                format!(
+                    "SDK {version}: invalid or ambiguous receipt for {id} {expected}; repair the SDK"
+                )
+            };
+            if matches.next().is_some() || selected.is_some_and(|item| !item.path.is_absolute()) {
+                return Err(invalid());
+            }
+            if let Some(item) = selected.filter(|item| item.path.exists()) {
+                components.insert(id, item.clone());
+                continue;
+            }
+            if terminal {
+                let receipt = if let Some(receipt) = &external {
+                    receipt
+                } else {
+                    external.insert(Receipt::read(&self.root().join(profile::FILE))?)
+                };
+                if let Some(binding) = receipt
+                    .unique_external(&id, &expected)
+                    .map_err(|error| format!("SDK {version}: {error}"))?
+                {
+                    components.insert(id, binding);
+                    continue;
+                }
+            }
+            return Err(if selected.is_some() {
+                invalid()
+            } else {
                 format!(
                     "SDK {version}: missing {id} {expected}; install/select it in Yog Installer"
                 )
-            })?;
-            if matches.next().is_some() || !selected.path.is_absolute() || !selected.path.exists() {
-                return Err(format!(
-                    "SDK {version}: invalid or ambiguous receipt for {id} {expected}; repair the SDK"
-                ));
-            }
-            components.insert(id, selected.clone());
+            });
         }
-        Ok(SdkSelection {
-            version: version.clone(),
-            protocol: manifest.protocol,
-            components,
-        })
+        Ok(components)
     }
 }
