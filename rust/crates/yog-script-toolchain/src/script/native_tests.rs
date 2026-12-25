@@ -513,7 +513,7 @@ fn async_source_selects_the_runtime_dependency_without_a_user_switch() {
     f.generate(&config).unwrap();
     let unit = f.0.join(yog_ids::project::SCRIPT_NATIVE);
     let manifest = fs::read_to_string(unit.join(MANIFEST)).unwrap();
-    assert!(manifest.contains("yog-script-runtime = \"0.1.1\""));
+    assert!(manifest.contains("yog-script-runtime = \"0.1.2\""));
     assert!(!manifest.contains("yog-di"));
     let generated = fs::read_to_string(unit.join(SOURCE)).unwrap();
     assert_eq!(

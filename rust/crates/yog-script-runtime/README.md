@@ -214,9 +214,13 @@ the same queue for pending work, without a dedicated worker or timer.
 Release commits admission under a short lock, then wakes detached waiters
 outside it; one-permit release does not allocate a detached batch vector.
 
-Native blocking Wait/timeout and a cancellation-token overload are not
-implemented by this checked slice. The existing JVM blocking Wait API is
-retained. A local Release benchmark (AMD EPYC 9V45, Rust 1.100, pinned CPU
+The checked `WaitAsync(CancellationToken)` overload uses the same admission
+queue on both backends. Pre-cancellation never consumes a permit; a cancelled
+pending reservation is removed, and release/cancellation races choose one outcome
+under the admission lock. Direct await fuses the cancellable acquisition into
+the frame; ready and pre-cancelled native paths allocate nothing. Native
+blocking Wait and timeout overloads remain outside this slice. The existing JVM
+blocking Wait API is retained. A local Release benchmark (AMD EPYC 9V45, Rust 1.100, pinned CPU
 3/4, 18 alternating samples of 262144 ready acquisition/release operations)
 measured 56.231/56.052 ns for materialized Task observation and
 26.335/26.163 ns for direct fused await, with zero allocations per

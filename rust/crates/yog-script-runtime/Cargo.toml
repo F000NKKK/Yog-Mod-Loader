@@ -1,6 +1,6 @@
 [package]
 name = "yog-script-runtime"
-version = "0.1.1"
+version = "0.1.2"
 description = "Native execution primitives for compiled Yog Script state machines."
 readme = "README.md"
 repository = { workspace = true }

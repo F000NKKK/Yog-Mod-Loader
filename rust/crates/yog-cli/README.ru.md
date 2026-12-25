@@ -17,10 +17,10 @@
 Команды для следующего выпуска (версии ещё не опубликованы):
 
 ```sh
-cargo install --locked yog-cli --version 0.63.2
-cargo install --locked yog-script-generator --version 0.1.2
-cargo install --locked yog-script-compiler --version 0.1.2
-cargo install --locked yog-script-analyzer --version 0.1.5
+cargo install --locked yog-cli --version 0.63.3
+cargo install --locked yog-script-generator --version 0.1.3
+cargo install --locked yog-script-compiler --version 0.1.3
+cargo install --locked yog-script-analyzer --version 0.1.6
 yog --help
 ```
 

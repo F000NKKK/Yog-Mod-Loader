@@ -102,7 +102,7 @@ pub(crate) fn generate(
         manifest.push_str("\n[dependencies]\n");
     }
     if output.requires_runtime() {
-        manifest.push_str("yog-script-runtime = \"0.1.1\"\n");
+        manifest.push_str("yog-script-runtime = \"0.1.2\"\n");
     }
     if output.requires_di() {
         manifest.push_str("yog-di = \"0.1.1\"\n");
