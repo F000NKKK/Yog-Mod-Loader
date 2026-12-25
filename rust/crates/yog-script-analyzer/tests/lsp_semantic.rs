@@ -1391,6 +1391,16 @@ public sealed class Worker {
             return value;
         }
     }
+    public static async Task<i32> Run(ChannelReader<bool> flags, Task<i32> gate) {
+        let mut sum = 0;
+        while (await flags.ReadAsync()) {
+            let item = await gate;
+            if (item == 0) continue;
+            sum += item;
+        }
+        let item = 1;
+        return sum + item;
+    }
 }"#;
     let uri = file_uri(std::env::temp_dir().join("typed-channel-return.ys")).unwrap();
     let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
@@ -1439,6 +1449,16 @@ public sealed class Worker {
         (15, "await", "keyword"),
         (15, "value", "variable"),
         (16, "value", "variable"),
+        (19, "async", "keyword"),
+        (21, "await", "keyword"),
+        (21, "flags", "parameter"),
+        (21, "ReadAsync", "method"),
+        (22, "item", "variable"),
+        (22, "await", "keyword"),
+        (23, "item", "variable"),
+        (24, "item", "variable"),
+        (26, "item", "variable"),
+        (27, "item", "variable"),
     ] {
         assert!(
             marks.contains(&(row, name.into(), role.into())),
@@ -1469,12 +1489,21 @@ public sealed class Worker {
             {"range":{"start":{"line":16,"character":branch_usage},"end":{"line":16,"character":branch_usage+5}}}
         ])
     );
+    let spans = [22, 23, 24].map(|row| {
+        let column = source.lines().nth(row).unwrap().find("item").unwrap();
+        json!({"range":{"start":{"line":row,"character":column},"end":{"line":row,"character":column+4}}})
+    });
+    let loop_usage = source.lines().nth(24).unwrap().find("item").unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":5,"method":"textDocument/documentHighlight","params":{"textDocument":{"uri":uri},"position":{"line":24,"character":loop_usage}}})).unwrap();
+    let loop_highlights = reply(&mut output);
+    assert_eq!(loop_highlights["id"], 5);
+    assert_eq!(loop_highlights["result"], json!(spans));
     write_frame(
         &mut input,
-        &json!({"jsonrpc":"2.0","id":5,"method":"shutdown","params":null}),
+        &json!({"jsonrpc":"2.0","id":6,"method":"shutdown","params":null}),
     )
     .unwrap();
-    assert_eq!(reply(&mut output)["id"], 5);
+    assert_eq!(reply(&mut output)["id"], 6);
     write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"exit"})).unwrap();
     drop(input);
     assert!(process.wait().unwrap().success());

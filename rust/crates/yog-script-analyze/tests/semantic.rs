@@ -995,3 +995,43 @@ public sealed class Worker {
         3
     );
 }
+
+#[test]
+fn async_while_bindings_keep_scope_and_references() {
+    let source = r#"using System.Threading.Tasks;
+using System.Threading.Channels;
+public sealed class Worker {
+    public static async Task<i32> Run(ChannelReader<bool> flags, Task<i32> gate) {
+        let mut sum = 0;
+        while (await flags.ReadAsync()) {
+            let item = await gate;
+            if (item == 0) continue;
+            sum += item;
+        }
+        let item = 1;
+        return sum + item;
+    }
+}"#;
+    let (diagnostics, tokens) =
+        yog_script_analyze::check_with_semantics("Worker.ys", source, Env::default());
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let role = |name| {
+        tokens.iter().filter(move |token| {
+            &source[token.span.start as usize..token.span.end as usize] == name
+        })
+    };
+    let items = role("item").collect::<Vec<_>>();
+    assert_eq!(items.len(), 5);
+    assert!(items[0].is_declaration && items[3].is_declaration);
+    assert_eq!(items[1].definition, Some(items[0].span));
+    assert_eq!(items[2].definition, Some(items[0].span));
+    assert_eq!(items[4].definition, Some(items[3].span));
+    assert_eq!(
+        role("await")
+            .filter(|token| token.kind == SemanticKind::Keyword)
+            .count(),
+        2
+    );
+    let read = role("ReadAsync").next().unwrap();
+    assert_eq!(read.kind, SemanticKind::Method);
+}

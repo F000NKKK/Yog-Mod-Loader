@@ -1053,3 +1053,34 @@ fn async_branch_returns_match_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const WHILE_WORK: &str = include_str!("fixtures/native_async/WhileWork.ys");
+
+#[test]
+fn scalar_while_reuses_enclosing_native_frame() {
+    let code = lower_project_with_runtime(&[NativeSource {
+        name: "WhileWork.ys",
+        text: WHILE_WORK,
+    }])
+    .unwrap()
+    .code;
+    assert_eq!(code.matches("Task::start(async move").count(), 3);
+    assert!(code.contains("break 'ys_result"));
+    assert!(!code.contains(".read_task()"));
+    run_native(
+        "WhileWork.ys",
+        WHILE_WORK,
+        include_str!("fixtures/native_async/while-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn scalar_while_matches_real_jvm() {
+    let Some(result) = support::run(
+        &[("WhileWork.ys", WHILE_WORK)],
+        include_str!("fixtures/native_async/while-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

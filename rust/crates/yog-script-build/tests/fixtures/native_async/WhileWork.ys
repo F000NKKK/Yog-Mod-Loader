@@ -1,0 +1,63 @@
+using System.Threading;
+using System.Threading.Tasks;
+using System.Threading.Channels;
+
+public sealed class WhileWork {
+    public static async Task<i32> Eager(i32 count) {
+        let mut i = 0;
+        let mut result = 0;
+        while (i < count) {
+            i += 1;
+            if (i == 2) continue;
+            if (i == 5) break;
+            result += await Task.FromResult(i);
+        }
+        return result;
+    }
+
+    public static async Task<i32> Consume(ChannelReader<i32> reader, i32 limit) {
+        let mut result = 0;
+        let mut i = 0;
+        while (i < limit) {
+            let item = await reader.ReadAsync();
+            i += 1;
+            if (item == 0) continue;
+            if (item < 0) return result;
+            result += item;
+        }
+        return result;
+    }
+
+    public static async Task<i32> Conditions(ChannelReader<bool> flags, ChannelReader<i32> values) {
+        let mut result = 0;
+        while (await flags.ReadAsync()) {
+            let value = await values.ReadAsync();
+            if (value == 0) continue;
+            result += value;
+        }
+        return result;
+    }
+
+    public static async Task<i32> Nested(ChannelReader<i32> reader, Task<i32> gate) {
+        let mut count = 0;
+        await foreach (let value in reader.ReadAllAsync()) {
+            let mut i = 0;
+            while (i < value) {
+                i += 1;
+                if (i == 2) continue;
+                if (i == 4) return await gate + count;
+                count += i;
+            }
+        }
+        return count;
+    }
+
+    public static async Task<i32> Check(i32 count, CancellationToken token) {
+        let mut i = 0;
+        while (i < count) {
+            token.ThrowIfCancellationRequested();
+            i += 1;
+        }
+        return i;
+    }
+}

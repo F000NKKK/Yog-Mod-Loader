@@ -1011,13 +1011,27 @@ frame. A branch that is not selected never evaluates its await, receives
 from a channel, or performs its cancellation check. Shared channel-loop
 control flow uses the same scoped scalar machinery, but still settles the
 runtime frame directly. Arbitrary object/task locals inside branching
-scopes, general loops, implicit return conversions and checked integral
+scopes, general iterator/for/do-while loops, implicit return conversions and checked integral
 failure remain outside the checked subset. Real generated Rust debug and
 optimized code and JVM fixtures verify nested and exhaustive branches,
 mutable scalars, integer wrapping, an awaited condition, skipped faulted
 or cancelled work, chosen success/fault/cancellation, conditional receive,
 and synchronous cancellation bypass. This is control-flow coverage, not
 a benchmark or a claim of full async-language parity.
+Checked ordinary scalar `while` loops now use the same flow proof:
+the Boolean condition is evaluated on each iteration, including after
+continue and after a suspended body, in the enclosing frame. Scoped
+scalar locals, nested loops, break/continue, direct supported awaits
+(including the condition), cancellation checks and exact early return
+are preserved. A purely ready scalar loop still has a value-sized
+standalone Task and no runtime scheduler; runtime-linked synchronous
+checks still settle without a pinned future. Tests execute the same
+source on real Rust debug/optimized and JVM: zero iterations, nested
+loops, wrapped accumulation, awaited channel conditions, skipped and
+unread items, selected return success/fault/cancellation, and shutdown of
+a suspended receive. No implicit suspension is inserted into a synchronous
+compute loop; this does not implement preemptive scheduling.
+
 
 The bundled `ChannelReader<T>.ReadAllAsync(CancellationToken token)`
 overload is now available on both backends; the parameterless overload

@@ -1,0 +1,39 @@
+((java.util.function.Supplier<String>) () -> {
+    int[][] cases={{0,0},{1,1},{2,1},{3,4},{5,8},{100,8}};
+    for(int[] item:cases) {
+        var task=t.WhileWorkScript.WhileWork.Eager(item[0]);
+        if(!task.IsCompletedSuccessfully()||task.Result()!=item[1]||task.Result()!=item[1])return "eager";
+    }
+    var input=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    input.Writer().TryWrite(17);
+    if(t.WhileWorkScript.WhileWork.Consume(input.Reader(),0).Result()!=0||input.Reader().TryRead()!=17)return "zero";
+    var pending=t.WhileWorkScript.WhileWork.Consume(input.Reader(),10);
+    if(pending.IsCompleted())return "pending";
+    for(int v:new int[]{Integer.MAX_VALUE,0,2,-1,99})input.Writer().TryWrite(v);
+    if(pending.Result()!=Integer.MIN_VALUE+1||input.Reader().TryRead()!=99)return "early";
+    var flags=dev.yog.script.threading.channels.Channel.<Boolean>CreateUnbounded();
+    var values=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    var conditions=t.WhileWorkScript.WhileWork.Conditions(flags.Reader(),values.Reader());
+    if(conditions.IsCompleted())return "condition early";
+    for(boolean f:new boolean[]{true,true,true,false,true})flags.Writer().TryWrite(f);
+    for(int v:new int[]{7,0,9,42})values.Writer().TryWrite(v);
+    if(conditions.Result()!=16||!flags.Reader().TryRead()||values.Reader().TryRead()!=42)return "condition";
+    for(int outcome=0;outcome<3;outcome++) {
+        var channel=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+        channel.Writer().TryWrite(5);channel.Writer().TryWrite(88);
+        var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var task=t.WhileWorkScript.WhileWork.Nested(channel.Reader(),gate.Task());
+        if(task.IsCompleted())return "nested early";
+        switch(outcome) {
+            case 0 -> {gate.SetResult(11);if(task.Result()!=15)return "nested result";}
+            case 1 -> {gate.SetException(new dev.yog.script.Error("chosen"));try{task.Result();return "not faulted";}catch(RuntimeException expected){if(!task.IsFaulted())return "status";}}
+            default -> {gate.TrySetCanceled();try{task.Result();return "not cancelled";}catch(java.util.concurrent.CancellationException expected){}}
+        }
+        if(channel.Reader().TryRead()!=88)return "tail";
+    }
+    var source=new dev.yog.script.threading.CancellationTokenSource();
+    source.Cancel();
+    if(t.WhileWorkScript.WhileWork.Check(0,source.Token()).Result()!=0)return "zero cancel";
+    try{t.WhileWorkScript.WhileWork.Check(1,source.Token()).Result();return "not cancelled";}catch(java.util.concurrent.CancellationException expected){}
+    return "PASS";
+}).get()

@@ -50,4 +50,20 @@ public sealed class ReadyWork {
             return await Task.FromResult(3);
         }
     }
+    public static async Task<i32> Loops(i32 limit, bool early) {
+        let mut outer = 0;
+        let mut result = 0;
+        while (outer < limit) {
+            outer += 1;
+            let mut inner = 0;
+            while (inner < 4) {
+                inner += 1;
+                if (inner == 2) continue;
+                if (inner == 4) break;
+                result += await Task.FromResult(inner);
+                if (early && outer == 2) return result;
+            }
+        }
+        return result;
+    }
 }

@@ -5,7 +5,7 @@
 use std::fmt::Write;
 use yog_script_analyze::{
     Type,
-    ast::{Binding, Stmt},
+    ast::{Binding, Expr, Stmt},
 };
 
 use super::{ReadyBody, Result};
@@ -13,12 +13,16 @@ use super::{ReadyBody, Result};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Flow {
     Branch,
+    ScalarLoop,
     ChannelLoop,
 }
 
 impl ReadyBody<'_> {
     pub(super) fn scalar_control(&mut self, statement: &Stmt, code: &mut String) -> Result<bool> {
-        if !matches!(statement, Stmt::If { .. } | Stmt::Block(_)) {
+        if !matches!(
+            statement,
+            Stmt::If { .. } | Stmt::Block(_) | Stmt::While { .. }
+        ) {
             return Ok(false);
         }
         self.scoped_statement(statement, code, Flow::Branch)?;
@@ -80,11 +84,12 @@ impl ReadyBody<'_> {
                 code.push_str("}\n");
                 Ok(())
             }
-            Stmt::Break(_) if flow == Flow::ChannelLoop => {
+            Stmt::While { cond, body } => self.scalar_while(cond, body, code, flow),
+            Stmt::Break(_) if flow != Flow::Branch => {
                 code.push_str("break;\n");
                 Ok(())
             }
-            Stmt::Continue(_) if flow == Flow::ChannelLoop => {
+            Stmt::Continue(_) if flow != Flow::Branch => {
                 code.push_str("continue;\n");
                 Ok(())
             }
@@ -95,7 +100,7 @@ impl ReadyBody<'_> {
                     Flow::ChannelLoop => {
                         let _ = writeln!(code, "return Ok({value});");
                     }
-                    Flow::Branch => {
+                    Flow::Branch | Flow::ScalarLoop => {
                         self.early_return = true;
                         let _ = writeln!(code, "break 'ys_result {value};");
                     }
@@ -107,6 +112,29 @@ impl ReadyBody<'_> {
             }
             _ => Err("unsupported native statement in scoped async control flow".into()),
         }
+    }
+
+    /// Evaluate the checked condition on every iteration, including after
+    /// continue and after a suspended body. No scheduler is introduced for
+    /// purely eager scalar loops.
+    fn scalar_while(
+        &mut self,
+        cond: &Expr,
+        body: &Stmt,
+        code: &mut String,
+        outer: Flow,
+    ) -> Result<()> {
+        if self.checked(cond)? != &Type::Bool {
+            return Err("native async loop condition must be bool".into());
+        }
+        let flow = match outer {
+            Flow::ChannelLoop => Flow::ChannelLoop,
+            Flow::Branch | Flow::ScalarLoop => Flow::ScalarLoop,
+        };
+        let _ = writeln!(code, "while {} {{", self.scalar(cond)?);
+        self.scalar_scope(body, code, flow)?;
+        code.push_str("}\n");
+        Ok(())
     }
 }
 
