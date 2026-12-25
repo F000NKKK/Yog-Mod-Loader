@@ -13,6 +13,9 @@ impl Checker<'_, '_, '_> {
     pub(super) fn check_passing(&mut self, takes: &[Option<Pass>], args: &[&Arg], given: &[Type]) {
         for ((a, &param), t) in args.iter().zip(takes).zip(given) {
             if agrees(a.pass, param) {
+                if matches!(param, Some(Pass::Ref | Pass::Out)) {
+                    self.check_private_set_place(&a.value, true);
+                }
                 if param.is_none() && a.pass.is_none() {
                     self.handed(&a.value, t);
                 }

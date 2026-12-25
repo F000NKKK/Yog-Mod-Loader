@@ -34,11 +34,21 @@ pub(super) fn members(t: &mut OwnType, body: &[Decl], origin: Option<SymbolSourc
                 ty,
                 name,
                 explicit: None,
+                accessors,
                 ..
             } => {
+                if accessors.iter().any(|a| a.name.text == "set") {
+                    t.setters.insert(name.text.clone());
+                }
+                if accessors.iter().any(|a| a.private.is_some()) {
+                    t.private_setters.insert(name.text.clone());
+                }
                 marked(t, d, &name.text);
                 value(t, name, ty, origin, SemanticKind::Property);
-                if crate::ast::stores_value(d) {
+                if crate::ast::stores_value(d)
+                    || accessors.iter().any(|a| a.private.is_some())
+                        && crate::ast::keeps_value(accessors)
+                {
                     threads::field(t, d, &name.text);
                 }
             }

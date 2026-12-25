@@ -276,3 +276,20 @@ fn to_array_materializes_detached_contiguous_storage() {
     );
     assert_eq!(run(source, "Empty", vec![]), Ok(int(0)));
 }
+
+#[test]
+fn private_set_auto_property_preserves_internal_mutation() {
+    let src = r#"
+        public sealed class Account {
+            public i32 Balance { get; private set; } = 1;
+            public Account(i32 value) { Balance = value; }
+            public void Deposit(i32 value) { this.Balance += value; }
+        }
+        i32 Run() {
+            let mut account = new Account(5);
+            account.Deposit(3);
+            return account.Balance;
+        }
+    "#;
+    assert_eq!(run(src, "Run", vec![]), Ok(int(8)));
+}

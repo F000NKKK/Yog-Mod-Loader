@@ -596,7 +596,8 @@ pub(crate) fn computed(body: &[Decl]) -> HashSet<String> {
                 name, accessors, ..
             } if d.has(yog_script_analyze::ast::Modifier::Abstract)
                 || accessors.iter().any(|a| {
-                    matches!(a.body, Some(MethodBody::Block(_) | MethodBody::Expr(_)))
+                    a.private.is_some()
+                        || matches!(a.body, Some(MethodBody::Block(_) | MethodBody::Expr(_)))
                 }) =>
             {
                 Some(name.text.clone())

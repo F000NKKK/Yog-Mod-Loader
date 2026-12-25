@@ -323,6 +323,9 @@ fn mark_accessor_keywords(
             _ => continue,
         };
         for accessor in accessors {
+            if let Some(span) = accessor.private {
+                mark(span, crate::words::private::WORD.text);
+            }
             let span = accessor.name.span;
             if property {
                 backing_fields.insert((span.start, span.end));

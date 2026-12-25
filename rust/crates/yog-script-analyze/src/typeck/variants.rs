@@ -268,6 +268,7 @@ impl Checker<'_, '_, '_> {
             );
         }
         for (name, value) in inits {
+            self.check_private_set(t.non_null(), &name.text, name.span);
             let member = self.own_member_at(t.non_null(), &name.text, Some(name.span));
             if !member.known() && t.known() {
                 self.unknown_member(&t, &name.text, name.span);

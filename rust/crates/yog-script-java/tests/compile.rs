@@ -564,7 +564,8 @@ fn linq_is_enumerables_statics() {
     for want in [
         "dev.yog.script.linq.Enumerable.ToList(dev.yog.script.linq.Enumerable.Select(dev.yog.script.linq.Enumerable.OrderBy(dev.yog.script.linq.Enumerable.Where(ps,",
         "dev.yog.script.linq.Enumerable.Sum$3(ps,",
-        "dev.yog.script.linq.Enumerable.Average(dev.yog.script.host.Array.AsList(xs))",
+        "java.util.Arrays.stream(xs).average()",
+        "java.util.Arrays.stream(xs).asDoubleStream().average()",
     ] {
         assert!(out.contains(want), "missing `{want}` in:\n{out}");
     }

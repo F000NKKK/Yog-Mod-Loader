@@ -166,7 +166,9 @@ impl Gen<'_> {
         let n = Self::ident(name);
         let has = |word: &str| accessors.iter().any(|a| a.name.text == word);
         let readable = accessors.is_empty() || has(get::WORD.text);
-        let writable = has(set::WORD.text) || has(init::WORD.text);
+        let writable = accessors.iter().any(|a| {
+            a.private.is_none() && [set::WORD.text, init::WORD.text].contains(&a.name.text.as_str())
+        });
         let stat = d.has(Modifier::Static);
         let called = self
             .index

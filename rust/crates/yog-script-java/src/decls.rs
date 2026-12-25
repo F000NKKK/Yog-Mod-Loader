@@ -286,8 +286,13 @@ impl Gen<'_> {
                 }
                 (None, _) => {}
             }
+            let setter_lead = if accessors.iter().any(|a| a.private.is_some()) {
+                format!("{PRIVATE} {}", stat(place))
+            } else {
+                lead.clone()
+            };
             let setter = format!(
-                "{lead}{VOID} {}{ACCESSOR_SEP}{n}({t} {})",
+                "{setter_lead}{VOID} {}{ACCESSOR_SEP}{n}({t} {})",
                 set::WORD.text,
                 value::WORD.text
             );

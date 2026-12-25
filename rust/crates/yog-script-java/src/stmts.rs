@@ -2,7 +2,7 @@
 //! `switch`'s, a `try`'s) written on the lines before it.
 
 use yog_script_analyze::Type;
-use yog_script_analyze::ast::{BinOp, Binding, Block, Expr, ExprKind, Stmt};
+use yog_script_analyze::ast::{BinOp, Binding, Block, Expr, ExprKind, Stmt, UnOp};
 
 use yog_script_ids::clr::{ACCESSOR_SEP, INVOKE};
 use yog_script_ids::jvm::{BUS_PRIORITY, REF};
@@ -292,9 +292,13 @@ impl Gen<'_> {
     /// An expression standing as a statement: a call as it is; any other
     /// value kept in a temporary (Java takes only calls and assignments).
     pub(crate) fn expr_stmt(&mut self, e: &Expr) {
-        if let ExprKind::Unary { op, .. } = &e.kind
+        if let ExprKind::Unary { op, expr } = &e.kind
             && op.steps()
         {
+            let used = self.types.operator(e).cloned();
+            if self.property_step(*op, expr, used.as_ref()).is_some() {
+                return;
+            }
             let v = match self.types.operator(e).cloned() {
                 Some(used) => self.declared_step(e, &used, true),
                 None => self.expr(e),
@@ -369,25 +373,92 @@ impl Gen<'_> {
     /// `x.Name = v` of a property Java reads by its getter (a runtime
     /// type's): its setter, the CLR's `set_Name` (`x.set_Name(x.Name() op v)`).
     fn property_setter(&mut self, place: &Expr, op: Option<BinOp>, v: &str) -> Option<String> {
-        let ExprKind::Member { expr, name, .. } = &place.kind else {
-            return None;
-        };
-        let Some(Type::Own(of, args)) = self.types.of(expr).map(Type::non_null) else {
-            return None;
-        };
-        let of = (of.clone(), args.len());
-        if self.index.kind(&of) == Some(crate::index::Kind::Record)
-            || !self.index.called(&of, &name.text)
-        {
-            return None;
-        }
-        let target = self.expr(expr);
-        let n = Self::ident(&name.text);
+        let (target, n) = self.property_write_target(place)?;
         let value = match op {
             Some(op) => self.op_value(place, op, &format!("{target}.{n}()"), v),
             None => v.to_string(),
         };
         Some(format!("{target}.{}({value})", setter(&n)))
+    }
+
+    /// The getter/setter receiver, evaluated once. An unqualified property
+    /// inside its declaring type is not a local variable or a backing field.
+    fn property_write_target(&mut self, place: &Expr) -> Option<(String, String)> {
+        match &place.kind {
+            ExprKind::Ident(name)
+                if !self.types.is_local(place)
+                    && self.field_of(name).is_none()
+                    && self
+                        .owner
+                        .as_ref()
+                        .is_some_and(|o| self.index.member_called(o, name)) =>
+            {
+                Some((self.this_ref(), Self::ident(name)))
+            }
+            ExprKind::Member {
+                expr,
+                name,
+                safe: false,
+            } => {
+                let Some(Type::Own(of, args)) = self.types.of(expr).map(Type::non_null) else {
+                    return None;
+                };
+                let of = (of.clone(), args.len());
+                if self.index.kind(&of) == Some(crate::index::Kind::Record)
+                    || !self.index.called(&of, &name.text)
+                {
+                    return None;
+                }
+                let mut target = self.expr(expr);
+                if !matches!(
+                    expr.kind,
+                    ExprKind::Ident(_) | ExprKind::This | ExprKind::Base
+                ) {
+                    let once = self.temp();
+                    self.code.line(format!("{VAR} {once} = {target};"));
+                    target = once;
+                }
+                Some((target, Self::ident(&name.text)))
+            }
+            _ => None,
+        }
+    }
+
+    /// A step reads the property once, invokes its setter once and preserves
+    /// the pre/post result. No reference adapter exposes its backing storage.
+    pub(crate) fn property_step(
+        &mut self,
+        op: UnOp,
+        place: &Expr,
+        used: Option<&yog_script_analyze::OperatorUse>,
+    ) -> Option<String> {
+        let ty = self.types.of(place)?.clone();
+        if used.is_none() && crate::types::primitive(&ty).is_none() {
+            return None;
+        }
+        let (target, name) = self.property_write_target(place)?;
+        let old = self.temp();
+        let next = self.temp();
+        let t = self.java(&ty, false);
+        self.code.line(format!("{t} {old} = {target}.{name}();"));
+        let value = if let Some(used) = used {
+            self.applied(used, std::slice::from_ref(&old))
+        } else {
+            let binary = if matches!(op, UnOp::Increment | UnOp::PostIncrement) {
+                BinOp::Add
+            } else {
+                BinOp::Sub
+            };
+            format!("({t})({})", self.op_value(place, binary, &old, "1"))
+        };
+        self.code.line(format!("{t} {next} = {value};"));
+        self.code
+            .line(format!("{target}.{}({next});", setter(&name)));
+        Some(if matches!(op, UnOp::PostIncrement | UnOp::PostDecrement) {
+            old
+        } else {
+            next
+        })
     }
 
     /// `p op= v` (`p` the place written): Java's, or — when the place's type

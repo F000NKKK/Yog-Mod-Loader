@@ -45,7 +45,10 @@ fn named(text: &str, ty: &Type, at: &Name) -> Param {
 pub fn stores_value(d: &super::Decl) -> bool {
     match &d.kind {
         super::DeclKind::Property { accessors, .. } => {
-            accessors.iter().all(|a| a.body.is_none()) && !d.has(super::Modifier::Abstract)
+            accessors
+                .iter()
+                .all(|a| a.body.is_none() && a.private.is_none())
+                && !d.has(super::Modifier::Abstract)
         }
         _ => false,
     }
@@ -57,7 +60,7 @@ pub fn stores_value(d: &super::Decl) -> bool {
 pub fn keeps_value(accessors: &[Accessor]) -> bool {
     let bodies = accessors.iter().filter(|a| a.body.is_some()).count();
     if bodies == 0 {
-        return false;
+        return accessors.iter().any(|a| a.private.is_some());
     }
     bodies < accessors.len()
         || accessors

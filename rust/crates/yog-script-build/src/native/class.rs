@@ -93,8 +93,41 @@ impl<'a> ClassSource<'a> {
                 } else {
                     self.scope.instance_methods.insert(&method.name.text);
                 }
-            } else if let DeclKind::Property { name, .. } = &member.kind {
+            } else if let DeclKind::Property {
+                name,
+                ty,
+                accessors,
+                value,
+                ..
+            } = &member.kind
+            {
                 self.scope.properties.insert(&name.text);
+                if accessors.iter().any(|a| a.private.is_some()) {
+                    if accessors.iter().any(|a| a.body.is_some()) {
+                        return Err(
+                            "native private set currently requires an automatic scalar property"
+                                .into(),
+                        );
+                    }
+                    let declared = emit::decl_type(ty)?;
+                    if !matches!(
+                        declared.as_str(),
+                        "i32" | "i64" | "u8" | "f32" | "f64" | "bool"
+                    ) || !self.scope.fields.insert(&name.text)
+                    {
+                        return Err(
+                            "native private set currently requires an automatic scalar property"
+                                .into(),
+                        );
+                    }
+                    self.fields.add_value(
+                        &name.text,
+                        declared,
+                        value.as_ref(),
+                        &self.checked.types,
+                        &self.scope,
+                    )?;
+                }
             }
         }
         Ok(())
@@ -329,6 +362,20 @@ impl<'a> ClassSource<'a> {
         else {
             return Err("expected native property".into());
         };
+        if accessors.iter().any(|a| a.private.is_some()) {
+            if !self.scope.fields.contains(name.text.as_str())
+                || accessors.iter().any(|a| a.body.is_some())
+            {
+                return Err("native private set requires checked private scalar storage".into());
+            }
+            return Ok(format!(
+                "{}fn {}(&self) -> {} {{ self.{} }}\n",
+                visibility(declaration),
+                emit::ident("ys", &name.text)?,
+                emit::decl_type(ty)?,
+                emit::ident("f", &name.text)?
+            ));
+        }
         if value.is_some() || explicit.is_some() || !computed_member(declaration) {
             return Err("native class requires a computed read-only property".into());
         }

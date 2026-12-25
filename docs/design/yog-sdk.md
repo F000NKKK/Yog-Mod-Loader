@@ -180,3 +180,23 @@ mode). On AMD EPYC 9V45 / Rust 1.100, pinned CPU 3/4, 18 ABBA samples of
 The successful generated call and direct call use the same Rust resolution
 routine in disassembly. These are isolated cached-lookups, not whole-mod
 throughput or a cross-language roundtrip benchmark.
+
+### Restricted property setters
+
+```csharp
+public sealed class Account {
+    public i32 Balance { get; private set; } = 0;
+    public void Deposit(i32 amount) { Balance += amount; }
+}
+```
+
+The checker resolves the property declaration before assignment, including
+inherited and generic receivers, and enforces the lexical declaring class.
+JVM code emits a private backing field and setter, a public getter, and
+read-only external reflection metadata. The native scalar auto-property
+subset emits private field storage and a typed getter; internal mutation
+uses the existing checked field lowering, with no public Rust setter or
+wrapper allocation. Custom setter bodies are supported by the JVM but
+not yet by native lowering; unsupported shapes fail explicitly. The
+interpreter executes checked internal property access, and the analyzer
+marks the authored accessor modifier using its AST span.

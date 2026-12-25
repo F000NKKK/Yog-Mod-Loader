@@ -605,8 +605,14 @@ impl Gen<'_> {
         self.code.line(format!("{VAR} {tmp} = {made};"));
         for (field, v) in init {
             let v = self.handed_expr(v);
-            self.code
-                .line(format!("{tmp}.{} = {v};", Self::ident(&field.text)));
+            let name = Self::ident(&field.text);
+            if let Some(Type::Own(owner, args)) = self.types.of(e)
+                && self.index.called(&(owner.clone(), args.len()), &field.text)
+            {
+                self.code.line(format!("{tmp}.set_{name}({v});"));
+            } else {
+                self.code.line(format!("{tmp}.{name} = {v};"));
+            }
         }
         // A collection's items: statements on it, `$made` naming it.
         self.renamed.push((MADE.to_string(), tmp.clone()));

@@ -239,6 +239,8 @@ pub struct Field {
 /// `get;`, `set { … }`, `init;`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Accessor {
+    /// A restricted setter is callable only in the declaring type.
+    pub private: Option<Span>,
     pub name: Name,
     pub body: Option<MethodBody>,
 }

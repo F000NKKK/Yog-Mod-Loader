@@ -25,11 +25,27 @@ impl<'a> Fields<'a> {
         types: &Types,
         scope: &emit::Scope<'_>,
     ) -> Result<()> {
-        let name = field.name.text.as_str();
+        self.add_value(
+            &field.name.text,
+            declared,
+            field.value.as_ref(),
+            types,
+            scope,
+        )
+    }
+
+    pub(super) fn add_value(
+        &mut self,
+        name: &'a str,
+        declared: String,
+        value: Option<&Expr>,
+        types: &Types,
+        scope: &emit::Scope<'_>,
+    ) -> Result<()> {
         let symbol = emit::ident("f", name)?;
         self.layout.push_str(&format!("{symbol}: {declared},\n"));
         self.kinds.insert(name, declared);
-        if let Some(value) = &field.value {
+        if let Some(value) = value {
             if !literal(value) && !fresh_class(value, literal) {
                 return Err(
                     "native field initializer requires a scalar, fixed numeric array or fresh class with scalar literals"

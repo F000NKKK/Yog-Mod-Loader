@@ -50,6 +50,11 @@ impl OwnTypes {
         out.current.clear();
         out.current_usings = super::super::names::Directives::collect(file).usings;
         out.file(file);
+        out.private_setter_names = out
+            .types
+            .values()
+            .flat_map(|ty| ty.private_setters.iter().cloned())
+            .collect();
         out
     }
 

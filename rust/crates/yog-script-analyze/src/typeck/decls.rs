@@ -60,6 +60,7 @@ impl Checker<'_, '_, '_> {
                 value,
                 ..
             } => {
+                self.validate_accessor_visibility(d, accessors);
                 let t = self.accessors(ty, accessors, side);
                 self.mark_nominal_type(name.span, &name.text, &t);
                 if let Some(v) = value {
@@ -96,11 +97,15 @@ impl Checker<'_, '_, '_> {
             | DeclKind::Screen { .. } => self.type_body(d, side),
             DeclKind::Extend { ty, body, .. } => {
                 let t = self.type_of(ty);
+                let outer = self.access_owner.take();
                 self.owning(true, |c| c.within(Some(t), side, None, |c| c.decls(body)));
+                self.access_owner = outer;
             }
             DeclKind::Mod { name, body } => {
                 let this = Some(Type::own(name.text.clone()));
+                let outer = self.access_owner.take();
                 self.owning(true, |c| c.within(this, side, None, |c| c.decls(body)));
+                self.access_owner = outer;
             }
             DeclKind::Event { ty, .. } => {
                 self.type_of(ty);
@@ -172,6 +177,13 @@ impl Checker<'_, '_, '_> {
                     .collect();
                 let own = (self.own.get(&name.text, args.len()).is_some())
                     .then(|| Type::Own(name.text.clone(), args));
+                let lexical = matches!(&d.kind, DeclKind::Type { .. }).then(|| {
+                    super::own::TypeKey::new(
+                        &name.text,
+                        header.generics.iter().filter(|g| !g.lifetime).count(),
+                    )
+                });
+                let previous = std::mem::replace(&mut self.access_owner, lexical);
                 let bound = generics::params_of(&header.generics);
                 self.with_types(bound, |c| {
                     c.with_constraints(&header.constraints, |c| {
@@ -194,6 +206,7 @@ impl Checker<'_, '_, '_> {
                         });
                     })
                 });
+                self.access_owner = previous;
             }
             _ => {}
         }
@@ -340,6 +353,51 @@ fn side_of(d: &Decl) -> Option<Side> {
 }
 
 impl Checker<'_, '_, '_> {
+    fn validate_accessor_visibility(&mut self, d: &Decl, accessors: &[Accessor]) {
+        if !accessors.iter().any(|a| a.private.is_some()) {
+            return;
+        }
+        let ordinary = self
+            .access_owner
+            .as_ref()
+            .and_then(|owner| self.own.of_key(owner))
+            .is_some_and(|ty| ty.heap && !ty.interface && !ty.record);
+        let valid = ordinary
+            && accessors.len() == 2
+            && accessors
+                .iter()
+                .any(|a| a.private.is_none() && a.name.text == "get")
+            && accessors
+                .iter()
+                .any(|a| a.private.is_some() && a.name.text == "set")
+            && !d.modifiers.iter().any(|m| {
+                matches!(
+                    m,
+                    Modifier::Static
+                        | Modifier::Abstract
+                        | Modifier::Override
+                        | Modifier::Virtual
+                        | Modifier::Required
+                        | Modifier::Saved
+                        | Modifier::Synced
+                )
+            })
+            && matches!(&d.kind, DeclKind::Property { explicit: None, .. });
+        let inherited_write = match (&self.access_owner, &d.kind) {
+            (Some(owner), DeclKind::Property { name, .. }) => {
+                self.own.lineage(owner).iter().skip(1).any(|key| {
+                    self.own
+                        .of_key(key)
+                        .is_some_and(|base| base.setters.contains(&name.text))
+                })
+            }
+            _ => false,
+        };
+        if !valid || inherited_write {
+            self.report.error(yog_ids::script_problem::BORROW, d.span, "private set requires an ordinary class instance property with a getter and a single private setter, without an inherited writable contract");
+        }
+    }
+
     /// A property's accessors checked, each with what it has in scope; the
     /// property's type.
     fn accessors(&mut self, ty: &crate::ast::Type, accessors: &[Accessor], side: Side) -> Type {

@@ -8,6 +8,7 @@ use yog_ids::script_problem;
 
 use super::Checker;
 use super::model::Type;
+use super::own::TypeKey;
 use crate::ast::{Expr, ExprKind, Method};
 use crate::source::token::Span;
 
@@ -16,6 +17,7 @@ impl Checker<'_, '_, '_> {
     /// may change.
     pub(super) fn written(&mut self, place: &Expr) {
         self.synced_written(place);
+        self.check_private_set_place(place, false);
         if let ExprKind::Index { expr, .. } = &place.kind {
             self.index_written(expr, place.span);
         }
@@ -37,6 +39,87 @@ impl Checker<'_, '_, '_> {
                 format!("{why} is read-only here: this changes it"),
             );
         }
+    }
+
+    /// Resolve the actual declaring property, including inherited/generic
+    /// receivers. A shadowing member ends the search.
+    fn private_set_owner(&mut self, receiver: &Type, name: &str) -> Option<TypeKey> {
+        if !self.own.private_setter_names.contains(name) {
+            return None;
+        }
+        let receiver = match receiver.non_null() {
+            Type::Param(parameter) => self.param_member(parameter, name)?.0,
+            other => other.clone(),
+        };
+        let (Type::Own(owner, args) | Type::Static(owner, args)) = receiver else {
+            return None;
+        };
+        self.own
+            .lineage(&TypeKey::new(owner, args.len()))
+            .into_iter()
+            .find_map(|key| {
+                // find_map alone would incorrectly continue past a public shadow.
+                self.own
+                    .of_key(&key)?
+                    .values
+                    .contains_key(name)
+                    .then_some(key)
+            })
+            .filter(|key| {
+                self.own
+                    .of_key(key)
+                    .is_some_and(|ty| ty.private_setters.contains(name))
+            })
+    }
+
+    pub(super) fn check_private_set(&mut self, receiver: &Type, name: &str, at: Span) {
+        if let Some(owner) = self.private_set_owner(receiver, name)
+            && self.access_owner.as_ref() != Some(&owner)
+        {
+            self.privately_set(name, at);
+        }
+    }
+
+    pub(super) fn check_private_set_place(&mut self, place: &Expr, by_reference: bool) {
+        let name = match &place.kind {
+            ExprKind::Member {
+                name, safe: false, ..
+            } => name.text.as_str(),
+            ExprKind::Ident(name) if self.local(name).is_none() => name.as_str(),
+            _ => return,
+        };
+        if !self.own.private_setter_names.contains(name) {
+            return;
+        }
+        let receiver = match &place.kind {
+            ExprKind::Member { expr, .. } => self.types.of(expr).cloned(),
+            _ => self.this.clone(),
+        };
+        if let Some(receiver) = receiver {
+            if by_reference {
+                if self.private_set_owner(&receiver, name).is_some() {
+                    self.report.error(
+                        script_problem::BORROW,
+                        place.span,
+                        format!(
+                            "property `{name}` with private set cannot be passed by ref or out"
+                        ),
+                    );
+                }
+            } else {
+                self.check_private_set(&receiver, name, place.span);
+            }
+        }
+    }
+
+    fn privately_set(&mut self, name: &str, at: Span) {
+        self.report.error(
+            script_problem::BORROW,
+            at,
+            format!(
+                "property `{name}` has a private setter, accessible only in its declaring type"
+            ),
+        );
     }
 
     /// Distinguish a declared event from a same-spelled, ordinary delegate

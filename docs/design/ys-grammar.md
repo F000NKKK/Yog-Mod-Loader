@@ -193,15 +193,24 @@ constraints = ('where' IDENT ':' type (',' type)*)+ ;
 field_decl  = type IDENT bound? ('=' expr)? migration? ';'          (* a field; with `const`, a constant *)
 bound       = 'in' range_expr ;                      (* i32 Level in 0..100: kept in range *)
             | type IDENT '=>' expr ';'                               (* a computed property *)
-            | type IDENT '{' accessor+ '}' ('=' expr ';')?            (* a property with accessors *)
+            | type IDENT '{' property_accessor+ '}' ('=' expr ';')?            (* a property with accessors *)
             | type 'this' '[' params ']' '{' accessor+ '}'            (* an indexer: what `x[i]` reads and writes *)
             | type 'operator' op_sign '(' params ')' method_body      (* `public static` and of its own type, as C#'s *)
             | ('implicit' | 'explicit') 'operator' type '(' param ')' method_body ;  (* a conversion *)
 op_sign     = '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '<<' | '>>'
             | '==' | '!=' | '<' | '>' | '<=' | '>=' | '!' | '~' | '++' | '--' ;  (* `-` of one parameter is negation *)
 accessor    = ('get' | 'set' | 'init') (';' | method_body) ;
+property_accessor = accessor | 'private' 'set' (';' | method_body) ;
 migration   = 'was' IDENT (':' type)? ;              (* an old save's name and type *)
 ```
+
+A class instance property may expose an unrestricted getter and a single
+`private set` accessor. Only code lexically declared in the owning class
+can invoke that setter (not an extension or a derived class). External
+assignment, object initialization, compound modification and ref/out
+access are rejected. A private setter cannot satisfy an inherited writable
+contract. The initial subset excludes static, abstract/virtual/override,
+required/saved/synced and indexer accessors.
 
 ```ys
 i32 Area(i32 w, i32 h) => w * h;

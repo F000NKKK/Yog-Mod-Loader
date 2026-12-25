@@ -33,6 +33,9 @@ impl Gen<'_> {
         let ExprKind::Unary { op, expr } = &e.kind else {
             return String::new();
         };
+        if let Some(result) = self.property_step(*op, expr, Some(used)) {
+            return result;
+        }
         let place = self.expr(expr);
         let set = format!(
             "{place} = {}",

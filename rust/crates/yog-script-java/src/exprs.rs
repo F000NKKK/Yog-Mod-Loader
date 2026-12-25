@@ -83,10 +83,11 @@ impl Gen<'_> {
             }
             // A property of `this` by its name: its getter.
             ExprKind::Ident(name)
-                if self
-                    .owner
-                    .as_ref()
-                    .is_some_and(|o| self.index.member_called(o, name)) =>
+                if !self.types.is_local(e)
+                    && self
+                        .owner
+                        .as_ref()
+                        .is_some_and(|o| self.index.member_called(o, name)) =>
             {
                 format!("{}()", Self::ident(name))
             }
@@ -274,6 +275,11 @@ impl Gen<'_> {
 
     fn unary(&mut self, op: UnOp, expr: &Expr) -> String {
         if let Some(v) = self.enum_unary(op, expr) {
+            return v;
+        }
+        if op.steps()
+            && let Some(v) = self.property_step(op, expr, None)
+        {
             return v;
         }
         match op {

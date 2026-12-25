@@ -15,6 +15,7 @@ impl Checker<'_, '_, '_> {
     /// `required` members left out said.
     pub(super) fn initialized(&mut self, e: &Expr, t: &Type, init: &[(Name, Expr)]) {
         for (name, v) in init {
+            self.check_private_set(t, &name.text, name.span);
             let wanted = self.own_member_at(t, &name.text, Some(name.span));
             if wanted.known() {
                 self.fits(v, &wanted);

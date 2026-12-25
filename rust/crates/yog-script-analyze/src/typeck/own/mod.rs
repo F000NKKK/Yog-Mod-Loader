@@ -67,6 +67,8 @@ pub(crate) struct OwnType {
 
     pub values: HashMap<String, ast::Type>,
     pub events: std::collections::HashSet<String>,
+    pub private_setters: std::collections::HashSet<String>,
+    pub setters: std::collections::HashSet<String>,
     pub methods: HashMap<String, Vec<Method>>,
     method_origins: HashMap<String, Vec<Option<SymbolSource>>>,
     /// The components an object of it has (`has Charge(…)`), by name.
@@ -163,6 +165,7 @@ pub(super) struct ExtensionMethod {
 #[derive(Default)]
 pub(crate) struct OwnTypes {
     types: HashMap<TypeKey, OwnType>,
+    pub private_setter_names: std::collections::HashSet<String>,
     pub units: Vec<String>,
     /// The file's own methods (outside types), by name.
     pub methods: HashMap<String, Vec<Method>>,

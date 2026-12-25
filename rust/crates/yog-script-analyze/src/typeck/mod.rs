@@ -100,6 +100,8 @@ pub(crate) struct Checker<'r, 's, 'i> {
     readonly_this: bool,
     /// The type whose members the code is in (`this`).
     this: Option<Type>,
+    /// Lexical declaring type, not an extension receiver.
+    access_owner: Option<own::TypeKey>,
     /// The side the code runs on.
     side: Side,
     /// What a `return` in the code must give (`None`: not in a method).
@@ -389,6 +391,7 @@ fn check_with_editor<'d>(
         own,
         scopes: vec![HashMap::new()],
         this: None,
+        access_owner: None,
         side: Side::Shared,
         returns: None,
         yields: None,

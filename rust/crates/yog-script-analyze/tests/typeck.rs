@@ -857,3 +857,46 @@ fn event_subscription_does_not_make_readonly_delegate_fields_writable() {
         .collect();
     assert!(errors.is_empty(), "{errors:#?}");
 }
+
+#[test]
+fn private_set_is_lexical_and_cannot_be_bypassed() {
+    let valid = r#"
+        public class Account {
+            public i32 Balance { get; private set; } = 1;
+            public Account(i32 value) { Balance = value; }
+            public void Deposit(i32 value) { this.Balance += value; }
+            public readonly i32 Read() => Balance;
+        }
+        i32 Read(in Account account) => account.Balance;
+    "#;
+    assert!(codes(valid).is_empty(), "{:?}", codes(valid));
+    let owner = "public class Account { public i32 Balance { get; private set; } = 1; }";
+    for outside in [
+        "void Write(Account account) { account.Balance = 3; }",
+        "void Write(Account account) { account.Balance += 3; }",
+        "void Write(Account account) { account.Balance++; }",
+        "Account Create() => new Account() { Balance = 3 };",
+        "public class Derived : Account { public void Write() { Balance = 3; } }",
+        "void Write(ref i32 value) { value = 3; } void Mutate(Account account) { Write(ref account.Balance); }",
+        "void Write<T>(T account) where T : Account { account.Balance = 3; }",
+        "extend Account { public void Write() { Balance = 3; } }",
+    ] {
+        let checked = check("A.ys", &format!("{owner}\n{outside}"));
+        assert!(
+            checked
+                .problems
+                .iter()
+                .any(|d| d.is_error() && d.message.contains("private set")),
+            "{outside}: {:#?}",
+            checked.problems
+        );
+    }
+    for invalid in [
+        "public interface I { i32 Balance { get; private set; } }",
+        "public class Account { public static i32 Balance { get; private set; } }",
+        "public class Account { public i32 Balance { private set; } }",
+        "public interface I { i32 Balance { get; set; } } public class Account : I { public i32 Balance { get; private set; } }",
+    ] {
+        assert!(!codes(invalid).is_empty(), "{invalid}");
+    }
+}

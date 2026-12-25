@@ -9,7 +9,7 @@ use crate::ast::{
 };
 use crate::source::token::{Punct, Tok};
 use crate::words::{
-    explicit, get, has, implicit, r#in, init, operator, requires, set, this, void, was,
+    explicit, get, has, implicit, r#in, init, operator, private, requires, set, this, void, was,
 };
 
 /// The fewest tokens of `IFace.Name`: a name, a dot, a name.
@@ -196,6 +196,7 @@ impl Parser<'_, '_, '_> {
         [&get::WORD, &set::WORD, &init::WORD]
             .iter()
             .any(|w| self.nth_word(n, w))
+            || self.nth_word(n, &private::WORD) && self.nth_word(n + 1, &set::WORD)
     }
 
     /// After a method's result and name: generics, parameters, constraints,
@@ -282,9 +283,20 @@ impl Parser<'_, '_, '_> {
             if !self.accessor_ahead(0) {
                 return Err(self.expected("`get`, `set` or `init`"));
             }
+            let private = if self.at_word(&private::WORD) {
+                let span = self.span();
+                self.bump();
+                Some(span)
+            } else {
+                None
+            };
             let name = self.any_name("an accessor")?;
             let body = self.method_body()?;
-            accessors.push(Accessor { name, body });
+            accessors.push(Accessor {
+                private,
+                name,
+                body,
+            });
         }
         Ok(accessors)
     }
@@ -296,6 +308,9 @@ impl Parser<'_, '_, '_> {
         let start = ty.span;
         let params = self.index_params()?;
         let accessors = self.accessors()?;
+        if accessors.iter().any(|a| a.private.is_some()) {
+            return Err(self.expected("an unrestricted indexer accessor"));
+        }
         let span = start.to(self.prev());
         Ok(DeclKind::Indexer(Indexer::new(
             ty, params, accessors, span, name_span,
@@ -327,6 +342,7 @@ impl Parser<'_, '_, '_> {
         let value = self.expr()?;
         self.end()?;
         let get = Accessor {
+            private: None,
             name: Name {
                 text: get::WORD.text.to_string(),
                 span: value.span,
