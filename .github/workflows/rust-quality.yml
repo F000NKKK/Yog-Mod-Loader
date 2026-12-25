@@ -209,3 +209,9 @@ jobs:
         env:
           YOG_REQUIRE_JVM_TESTS: "1"
         run: cargo test --locked -p yog-script-build -p yog-script-java -p yog-script-runtime -p yog-di -p yog-logging -p yog-script-toolchain --all-features -- --test-threads=4
+      - name: Host startup and API regressions
+        working-directory: rust
+        run: cargo test --locked -p yog-api -p yog-runtime --all-features -- --test-threads=4
+      - name: Verify the default network send restriction
+        working-directory: rust
+        run: cargo test --locked -p yog-api --doc

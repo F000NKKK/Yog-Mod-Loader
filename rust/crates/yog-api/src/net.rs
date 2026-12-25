@@ -9,11 +9,24 @@
 //! Then it needs Yog on the server, and `yog build` builds it with this
 //! crate's `to-server` feature. A mod that sends without saying so doesn't
 //! compile: the channel it names isn't a [`ServerChannel`].
-//!
-//! ```compile_fail
-//! // Without `to-server`: "this mod sends to the server without saying so".
-//! yog_api::net::send_to_server("mymod:hello", vec![1u8]);
-//! ```
+#![cfg_attr(
+    not(feature = "to-server"),
+    doc = r#"
+```compile_fail
+// Without `to-server`: "this mod sends to the server without saying so".
+yog_api::net::send_to_server("mymod:hello", vec![1u8]);
+```
+"#
+)]
+#![cfg_attr(
+    feature = "to-server",
+    doc = r#"
+```no_run
+// With `to-server`: the same channel is valid.
+yog_api::net::send_to_server("mymod:hello", vec![1u8]);
+```
+"#
+)]
 
 pub use yog_event::net::{SendToPlayer, send_to_player};
 
