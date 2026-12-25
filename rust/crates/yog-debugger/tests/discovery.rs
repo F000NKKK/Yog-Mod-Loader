@@ -36,32 +36,53 @@ fn finds_module_through_an_intermediate_wrapper() {
     // wrapper turned out to be the target after all."
     let mut wrapper = Command::new("sh")
         .arg("-c")
-        .arg(format!("LD_PRELOAD={} sleep 30 & wait", fixture.display()))
+        .arg("LD_PRELOAD=\"$YOG_DISCOVERY_FIXTURE\" sleep 30 & wait")
+        .env("YOG_DISCOVERY_FIXTURE", &fixture)
         .spawn()
         .expect("spawning wrapper shell");
 
-    // Give the shell a moment to actually fork+exec its child before we
-    // start walking /proc for it.
+    // A child PID can appear before exec and before the dynamic loader maps
+    // LD_PRELOAD. Check the actual mapping independently of discovery.
     let deadline = Instant::now() + Duration::from_secs(5);
-    let sleep_pid: i32 = loop {
+    let mut sleep_pid = None;
+    let ready = loop {
         let out = Command::new("pgrep")
             .args(["-P", &wrapper.id().to_string()])
             .output()
             .expect("pgrep");
         let text = String::from_utf8_lossy(&out.stdout);
-        if let Some(pid) = text.lines().next().and_then(|l| l.trim().parse().ok()) {
-            break pid;
+        if let Some(pid) = text
+            .lines()
+            .next()
+            .and_then(|line| line.trim().parse::<i32>().ok())
+        {
+            sleep_pid = Some(pid);
+            if std::fs::read_to_string(format!("/proc/{pid}/maps")).is_ok_and(|maps| {
+                maps.lines()
+                    .any(|line| line.ends_with(fixture.to_str().unwrap()))
+            }) {
+                break true;
+            }
         }
-        assert!(Instant::now() < deadline, "wrapper's child never appeared");
+        if Instant::now() >= deadline {
+            break false;
+        }
         std::thread::sleep(Duration::from_millis(20));
     };
 
-    let found = find_descendant_with_module(Pid::from_raw(wrapper.id() as i32), "fixture");
+    let found = ready
+        .then(|| find_descendant_with_module(Pid::from_raw(wrapper.id() as i32), "fixture"))
+        .flatten();
 
+    // Always clean up before asserting, including readiness timeouts.
+    if let Some(pid) = sleep_pid {
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
     let _ = wrapper.kill();
-    let _ = Command::new("kill").arg(sleep_pid.to_string()).status();
     let _ = wrapper.wait();
 
+    assert!(ready, "wrapper's child never loaded the fixture");
+    let sleep_pid = sleep_pid.expect("ready child PID");
     assert_eq!(
         found,
         Some(Pid::from_raw(sleep_pid)),
