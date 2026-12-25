@@ -11,6 +11,8 @@ public readonly sealed class Container : IDisposable, IAsyncDisposable {
     private readonly Lock<Dictionary<Type, bool>> _asyncRequired;
     private readonly Lock<Dictionary<Type, ActivationSlot>?> _singletons;
     private readonly Registration[] _disposalOrder;
+    private readonly Type[] _scopedServices;
+    private readonly bool[] _scopedAsync;
 
     internal Container(Dictionary<Type, Registration> registrations) {
         let plan = GraphValidation.Validate(registrations);
@@ -23,11 +25,18 @@ public readonly sealed class Container : IDisposable, IAsyncDisposable {
         }
         _disposalOrder = disposalOrder.ToArray();
         let mut singletons = new Dictionary<Type, ActivationSlot>();
+        let mut scopedServices = new List<Type>();
+        let mut scopedAsync = new List<bool>();
         foreach (let entry in registrations) {
             if (entry.Value.Lifetime == Lifetime.Singleton) {
                 singletons.Add(entry.Key, new ActivationSlot(asyncRequirements[entry.Key]));
+            } else if (entry.Value.Lifetime == Lifetime.Scoped) {
+                scopedServices.Add(entry.Key);
+                scopedAsync.Add(asyncRequirements[entry.Key]);
             }
         }
+        _scopedServices = scopedServices.ToArray();
+        _scopedAsync = scopedAsync.ToArray();
         _singletons = new Lock<Dictionary<Type, ActivationSlot>?>(move singletons);
         _asyncRequired = new Lock<Dictionary<Type, bool>>(move asyncRequirements);
         _registrations = new Lock<Dictionary<Type, Registration>>(move registrations);
@@ -60,12 +69,8 @@ public readonly sealed class Container : IDisposable, IAsyncDisposable {
 
     internal readonly Dictionary<Type, ActivationSlot> CreateScopedSlots() {
         let mut scoped = new Dictionary<Type, ActivationSlot>();
-        lock (_registrations, ref let entries) {
-            foreach (let entry in entries) {
-                if (entry.Value.Lifetime == Lifetime.Scoped) {
-                    scoped.Add(entry.Key, new ActivationSlot(RequiresAsync(entry.Key)));
-                }
-            }
+        for (let mut index = 0; index < _scopedServices.Length; index += 1) {
+            scoped.Add(_scopedServices[index], new ActivationSlot(_scopedAsync[index]));
         }
         return scoped;
     }

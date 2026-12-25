@@ -303,3 +303,57 @@ fn sync_activation_also_holds_the_scope_open_and_rejections_do_not_poison_it() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn scoped_plan_preserves_mixed_lifetimes_and_async_flags_under_concurrent_scope_creation() {
+    let Some(result) = support::run(
+        SOURCE,
+        r#"((java.util.function.Supplier<String>) () -> {
+            try {
+                var builder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+                var singletonType = dev.yog.script.Type.Of(t.DependencyInjectionScript.FixedClock.class);
+                var syncType = dev.yog.script.Type.Of(t.DependencyInjectionScript.TransientProbe.class);
+                var asyncType = dev.yog.script.Type.Of(t.DependencyInjectionScript.CycleProbe.class);
+                var transientType = dev.yog.script.Type.Of(t.DependencyInjectionScript.MissingProbe.class);
+                var counts = new java.util.concurrent.atomic.AtomicIntegerArray(3);
+                var life = dev.yog.script.dependencyinjection.Lifetime.Singleton;
+                builder.Register(singletonType, life, () -> new dev.yog.script.Shared<>(new t.DependencyInjectionScript.FixedClock()));
+                builder.Register(syncType, dev.yog.script.dependencyinjection.Lifetime.Scoped, () -> {
+                    counts.incrementAndGet(0); return new dev.yog.script.Shared<>(new t.DependencyInjectionScript.TransientProbe());
+                });
+                builder.Register(transientType, dev.yog.script.dependencyinjection.Lifetime.Transient, () -> {
+                    counts.incrementAndGet(2); return new dev.yog.script.Shared<>(new t.DependencyInjectionScript.MissingProbe());
+                });
+                builder.RegisterAsync(asyncType, dev.yog.script.dependencyinjection.Lifetime.Scoped, () -> {
+                    counts.incrementAndGet(1);
+                    return dev.yog.script.threading.tasks.Task.FromResult(new dev.yog.script.Shared<>(new t.DependencyInjectionScript.CycleProbe()));
+                });
+                var root = builder.Build();
+                var pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+                try {
+                    var jobs = new java.util.ArrayList<java.util.concurrent.Future<Boolean>>();
+                    for (int i = 0; i < 64; i++) jobs.add(pool.submit(() -> {
+                        var scope = root.CreateScope();
+                        try {
+                            var first = scope.Resolve(syncType);
+                            if (first != scope.Resolve(syncType)) return false;
+                            try { scope.Resolve(asyncType); return false; }
+                            catch (dev.yog.script.YsPanic expected) {
+                                if (!expected.getMessage().contains("async activation required")) return false;
+                            }
+                            var second = scope.ResolveAsync(asyncType).Result();
+                            return second == scope.ResolveAsync(asyncType).Result()
+                                && scope.Resolve(transientType) != scope.Resolve(transientType)
+                                && scope.Resolve(singletonType) == scope.Resolve(singletonType);
+                        } finally { scope.Dispose(); }
+                    }));
+                    for (var job : jobs) if (!job.get(10, java.util.concurrent.TimeUnit.SECONDS)) return "identity/async mismatch";
+                } finally { pool.shutdownNow(); root.Dispose(); }
+                return counts.get(0)==64 && counts.get(1)==64 && counts.get(2)==128 ? "PASS" : counts.toString();
+            } catch (Throwable t) { return t.toString(); }
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
