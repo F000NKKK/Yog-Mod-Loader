@@ -1,0 +1,42 @@
+import dev.yog.script.collections.generic.List;
+import dev.yog.script.host.Array;
+import t.ListCopyScript.ListCopy;
+import java.lang.management.ManagementFactory;
+import java.util.Arrays;
+
+public final class ListCopyBench {
+    private static volatile Object[] escaped;
+    private static final com.sun.management.ThreadMXBean ALLOC =
+        (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+    private static double[] sample(List<Integer> ints, List<String> names, int count, boolean primitive, boolean generated) {
+        Object[] ring = new Object[64];
+        long thread = Thread.currentThread().threadId();
+        long beforeBytes = ALLOC.getThreadAllocatedBytes(thread);
+        long start = System.nanoTime();
+        for (int i = 0; i < count; i++) {
+            Object made = primitive
+                ? (generated ? ListCopy.Integers(ints) : Array.Of(ints.ToArray(), int[].class))
+                : (generated ? ListCopy.Names(names) : Array.Of(names.ToArray(), String[].class));
+            ring[i & 63] = made;
+        }
+        long ns = System.nanoTime() - start;
+        long bytes = ALLOC.getThreadAllocatedBytes(thread) - beforeBytes;
+        escaped = ring;
+        return new double[]{(double) ns / count, (double) bytes / count};
+    }
+    public static void main(String[] args) {
+        ALLOC.setThreadAllocatedMemoryEnabled(true);
+        for (boolean primitive : new boolean[]{true,false}) for (int size : new int[]{16,1024,16384}) {
+            List<Integer> ints = new List<>(); List<String> names = new List<>();
+            for(int i=0;i<size;i++){ints.Add(i*31);names.Add("name"+i);}
+            int count=Math.max(128,1_048_576/size);
+            for(int i=0;i<5;i++){sample(ints,names,count,primitive,false);sample(ints,names,count,primitive,true);}
+            double[][] ns=new double[2][7],bytes=new double[2][7];
+            for(int r=0;r<7;r++)for(int j=0;j<2;j++){
+                int m=(r+j)&1;double[] result=sample(ints,names,count,primitive,m==1);ns[m][r]=result[0];bytes[m][r]=result[1];
+            }
+            for(int m=0;m<2;m++){Arrays.sort(ns[m]);Arrays.sort(bytes[m]);}
+            System.out.printf("%s %d: %.2f -> %.2f ns, %.2f -> %.2f bytes%n",primitive?"i32":"string",size,ns[0][3],ns[1][3],bytes[0][3],bytes[1][3]);
+        }
+    }
+}

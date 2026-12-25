@@ -237,7 +237,7 @@ fn arrays_are_javas() {
         "dev.yog.script.host.Array.Of($t",
         "ys = dev.yog.script.host.Array.<Integer>Sort(ys);",
         "Count(dev.yog.script.host.Array.AsList(xs))",
-        "dev.yog.script.host.Array.Of(xs.ToArray(), int[].class)",
+        "dev.yog.script.collections.generic.List.copyArray(xs, int[].class)",
     ] {
         assert!(out.contains(want), "missing `{want}` in:\n{out}");
     }
@@ -717,4 +717,28 @@ fn ordered_named_arguments_lower_to_verified_positional_java() {
     assert!(output.contains("Pair(3, 5)"), "{output}");
     assert!(!output.contains("left:"));
     assert!(!output.contains("right:"));
+}
+
+#[test]
+fn direct_list_materialization_preserves_open_generic_and_shadowed_types() {
+    let source = r#"
+        using System.Collections.Generic;
+        i32[] Copy(List<i32> values) => values.ToArray();
+        List<i32>[] Nested(List<List<i32>> values) => values.ToArray();
+        T[] Open<T>(List<T> values) => values.ToArray();
+    "#;
+    let out = java(source).unwrap();
+    assert!(
+        out.contains("dev.yog.script.collections.generic.List.copyArray(values, int[].class)"),
+        "{out}"
+    );
+    assert!(out.contains("List<Integer>[]) dev.yog.script.collections.generic.List.copyArray(values, dev.yog.script.collections.generic.List[].class)"), "{out}");
+    assert!(out.contains("values.ToArray()"), "{out}");
+    let shadowed = r#"
+        public class List<T> { public i32[] ToArray() => new i32[2]; }
+        i32[] Copy(List<i32> values) => values.ToArray();
+    "#;
+    let out = java(shadowed).unwrap();
+    assert!(!out.contains("copyArray"), "{out}");
+    assert!(out.contains("values.ToArray()"), "{out}");
 }

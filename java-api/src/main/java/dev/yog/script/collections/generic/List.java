@@ -213,6 +213,71 @@ public class List<T> extends AbstractList<T> implements IList<T>, IReadOnlyList<
         return items.toArray();
     }
 
+    /** Internal typed materialization for checked generated List.ToArray calls.
+     * Only the exact built-in List and its ordinary ArrayList backing have no
+     * observable override/view reads. Other implementations retain the old
+     * virtual ToArray then Array.Of conversion verbatim. */
+    public static <A> A copyArray(List<?> source, Class<A> type) {
+        if (source == null || source.getClass() != List.class || source.items.getClass() != ArrayList.class) {
+            return dev.yog.script.host.Array.Of(source.ToArray(), type);
+        }
+        if (type == Object[].class) {
+            return type.cast(source.ToArray());
+        }
+        int size = source.items.size();
+        Object result = java.lang.reflect.Array.newInstance(type.getComponentType(), size);
+        if (result instanceof Object[] references) {
+            try {
+                return type.cast(source.items.toArray(references));
+            } catch (ArrayStoreException wrongType) {
+                // A raw Java caller can defeat the checked generic surface.
+                // Array.Of's conversion reports IllegalArgumentException,
+                // not ArrayStoreException. Preserve that existing behavior.
+                return dev.yog.script.host.Array.Of(source.ToArray(), type);
+            }
+        }
+        copyPrimitive(source.items, result, size);
+        return type.cast(result);
+    }
+
+    /** Exact wrappers take ordinary stores; uncommon raw Java numeric
+     * conversions and null/type errors use the original reflection rules. */
+    private static void copyPrimitive(java.util.List<?> items, Object result, int size) {
+        if (result instanceof int[] values) {
+            for (int i = 0; i < size; i++) {
+                Object value = items.get(i);
+                if (value instanceof Integer number) values[i] = number;
+                else java.lang.reflect.Array.set(values, i, value);
+            }
+        } else if (result instanceof long[] values) {
+            for (int i = 0; i < size; i++) {
+                Object value = items.get(i);
+                if (value instanceof Long number) values[i] = number;
+                else java.lang.reflect.Array.set(values, i, value);
+            }
+        } else if (result instanceof float[] values) {
+            for (int i = 0; i < size; i++) {
+                Object value = items.get(i);
+                if (value instanceof Float number) values[i] = number;
+                else java.lang.reflect.Array.set(values, i, value);
+            }
+        } else if (result instanceof double[] values) {
+            for (int i = 0; i < size; i++) {
+                Object value = items.get(i);
+                if (value instanceof Double number) values[i] = number;
+                else java.lang.reflect.Array.set(values, i, value);
+            }
+        } else if (result instanceof boolean[] values) {
+            for (int i = 0; i < size; i++) {
+                Object value = items.get(i);
+                if (value instanceof Boolean flag) values[i] = flag;
+                else java.lang.reflect.Array.set(values, i, value);
+            }
+        } else {
+            for (int i = 0; i < size; i++) java.lang.reflect.Array.set(result, i, items.get(i));
+        }
+    }
+
     public void Reverse() {
         java.util.Collections.reverse(items);
     }

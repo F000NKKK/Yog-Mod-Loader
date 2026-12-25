@@ -1,0 +1,58 @@
+((java.util.function.Supplier<String>) () -> {
+    var values=new dev.yog.script.collections.generic.List<Integer>();
+    if(t.ListCopyScript.ListCopy.Integers(values).length!=0)return "empty";
+    values.Add(Integer.MIN_VALUE);values.Add(Integer.MAX_VALUE);
+    var ints=t.ListCopyScript.ListCopy.Integers(values);
+    if(!java.util.Arrays.equals(ints,new int[]{Integer.MIN_VALUE,Integer.MAX_VALUE}))return "int";
+    ints[0]=17;values.set_Item(1,19);
+    if(values.get_Item(0)!=Integer.MIN_VALUE||ints[1]!=Integer.MAX_VALUE)return "detachment";
+    var longs=new dev.yog.script.collections.generic.List<Long>();longs.Add(Long.MIN_VALUE);longs.Add(Long.MAX_VALUE);
+    if(!java.util.Arrays.equals(t.ListCopyScript.ListCopy.Longs(longs),new long[]{Long.MIN_VALUE,Long.MAX_VALUE}))return "long";
+    int[] FloatBits={0x80000000,0,0x7f800001,0x7fc00003,1,0x7f800000};
+    var floats=new dev.yog.script.collections.generic.List<Float>();for(int bits:FloatBits)floats.Add(Float.intBitsToFloat(bits));
+    var copiedFloats=t.ListCopyScript.ListCopy.Floats(floats);
+    for(int i=0;i<FloatBits.length;i++)if(Float.floatToRawIntBits(copiedFloats[i])!=FloatBits[i])return "float bits";
+    long[] DoubleBits={0x8000000000000000L,0,0x7ff0000000000001L,0x7ff8000000000003L,1,0x7ff0000000000000L};
+    var doubles=new dev.yog.script.collections.generic.List<Double>();for(long bits:DoubleBits)doubles.Add(Double.longBitsToDouble(bits));
+    var copiedDoubles=t.ListCopyScript.ListCopy.Doubles(doubles);
+    for(int i=0;i<DoubleBits.length;i++)if(Double.doubleToRawLongBits(copiedDoubles[i])!=DoubleBits[i])return "double bits";
+    var bools=new dev.yog.script.collections.generic.List<Boolean>();bools.Add(true);bools.Add(false);
+    if(!java.util.Arrays.equals(t.ListCopyScript.ListCopy.Booleans(bools),new boolean[]{true,false}))return "bool";
+    var names=new dev.yog.script.collections.generic.List<String>();names.Add("a");names.Add(null);
+    var strings=t.ListCopyScript.ListCopy.Names(names);
+    if(strings.getClass()!=String[].class||!java.util.Arrays.equals(strings,new String[]{"a",null}))return "string";
+    var nodes=new dev.yog.script.collections.generic.List<t.ListCopyNodeScript.ListCopyNode>();
+    var node=new t.ListCopyNodeScript.ListCopyNode(3);nodes.Add(node);nodes.Add(null);
+    var copyNodes=t.ListCopyScript.ListCopy.Nodes(nodes);
+    if(copyNodes[0]!=node||copyNodes[1]!=null||copyNodes.getClass()!=t.ListCopyNodeScript.ListCopyNode[].class)return "node identity";
+    var nested=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>();nested.Add(values);
+    var copyNested=t.ListCopyScript.ListCopy.Nested(nested);
+    if(copyNested[0]!=values||copyNested[0].get_Item(1)!=19||copyNested.getClass()!=dev.yog.script.collections.generic.List[].class)return "nested identity";
+    var jagged=new dev.yog.script.collections.generic.List<int[]>();jagged.Add(ints);jagged.Add(null);
+    var copyJagged=t.ListCopyScript.ListCopy.Jagged(jagged);
+    if(copyJagged[0]!=ints||copyJagged[1]!=null||copyJagged.getClass()!=int[][].class)return "jagged identity";
+    class Derived extends dev.yog.script.collections.generic.List<Integer> {
+        int calls;
+        @Override public Object[] ToArray(){calls++;return new Object[]{41};}
+        @Override public Integer get(int index){throw new AssertionError("override get");}
+    }
+    var derived=new Derived();
+    if(!java.util.Arrays.equals(t.ListCopyScript.ListCopy.Integers(derived),new int[]{41})||derived.calls!=1)return "override";
+    class Backing extends java.util.ArrayList<Integer> {
+        int calls;
+        @Override public Object[] toArray(){calls++;return new Object[]{37};}
+        @Override public Integer get(int index){throw new AssertionError("view getter");}
+    }
+    var backing=new Backing();var view=dev.yog.script.collections.generic.List.view(backing);
+    if(!java.util.Arrays.equals(t.ListCopyScript.ListCopy.Integers(view),new int[]{37})||backing.calls!=1)return "view";
+    var raw=new dev.yog.script.collections.generic.List();raw.Add((byte)2);raw.Add((short)3);raw.Add('A');
+    if(!java.util.Arrays.equals(t.ListCopyScript.ListCopy.Integers(raw),new int[]{2,3,65}))return "widen";
+    raw.Add(null);
+    try{t.ListCopyScript.ListCopy.Integers(raw);return "null primitive accepted";}catch(IllegalArgumentException expected){}
+    raw.Clear();raw.Add(7L);
+    try{t.ListCopyScript.ListCopy.Integers(raw);return "narrow accepted";}catch(IllegalArgumentException expected){}
+    try{t.ListCopyScript.ListCopy.Names(raw);return "wrong reference accepted";}catch(IllegalArgumentException expected){}
+    try{t.ListCopyScript.ListCopy.Integers(null);return "null accepted";}catch(NullPointerException expected){}
+    if(!java.util.Arrays.equals(t.ListCopyScript.ListCopy.Generic(dev.yog.script.Type.Of(String.class),names),new Object[]{"a",null}))return "generic fallback";
+    return "PASS";
+}).get()

@@ -1,0 +1,4 @@
+public sealed class ListCopyNode {
+    public i32 Value { get; set; }
+    public ListCopyNode(i32 value) { Value = value; }
+}

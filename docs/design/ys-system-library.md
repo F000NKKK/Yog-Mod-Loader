@@ -1805,3 +1805,54 @@ runs as generated Rust in debug and release and on the actual JVM; the
 JVM keyed fixture also verifies detached builder snapshots and nested
 qualifier identity. This is registration discovery, not a nullable
 `TryResolve` ABI or a new performance benchmark.
+
+### Direct typed `List<T>.ToArray()` on the JVM
+
+An exact checked call to the bundled `List<T>.ToArray` with a closed
+array element type now materializes directly into its destination array.
+The runtime checks both the exact Yog List class and ordinary ArrayList
+backing; subclasses overriding `ToArray`, custom views and other backing
+implementations keep the previous virtual `ToArray()` plus `Array.Of`
+conversion. The receiver is evaluated once. List's existing synchronization
+contract is unchanged (ordinary ArrayList is not thread-safe). Fast-path
+copies are shallow, freshly detached arrays in encounter order. Primitive exact wrappers
+use direct stores; unusual raw Java widening conversions or incompatible/null
+primitive items retain reflection conversion and its original exceptions.
+Reference arrays use the destination array directly, falling back to the
+original error path if a raw Java caller introduces an incompatible value.
+Open generic returns and safe calls retain the existing lowering. Closed
+nested generic array components use their erased JVM array class with the
+exact authored array type cast, e.g. `List<i32>[]` and `i32[][]`.
+
+The native Vec/slice backend is unchanged. Current JVM authored DI graph
+plans and LogLayout benefit automatically from the same generator, not a
+separate per-library optimization. Generated calls use the corresponding
+updated Java API runtime; no release or old-runtime compatibility is implied. Tests on the real JVM cover all five
+common primitive types, exact raw NaN/signed-zero bits, empty/detached
+arrays, user class and nested collection/array identity, generic fallback,
+virtual override called once, a custom Java backing view's `toArray`, raw
+widening/failure and null. Codegen also rejects a user-shadowed List.
+This does not claim arbitrary native generic collection parity.
+
+Local public-API benchmark, actual generated `ListCopy.ys` and the previous
+`Array.Of(list.ToArray(), type)` expression using the same unchanged Array.Of
+implementation, AMD EPYC 9V45, JDK 21, `-Xbatch`, prebuilt lists. Five warmup
+pairs, seven alternating batches (max of 128 and 1048576/length), 64-element
+escape ring, median per call on CPU 3/4. JVM destination arrays escape;
+thread-allocated bytes include the intermediate snapshot in the old path.
+
+| Elements | Old ns CPU3/4 | Direct ns CPU3/4 | Bytes/call old→new |
+|---:|---:|---:|---:|
+| i32 16 | 671 / 666 | 11.32 / 9.47 | 160→80 |
+| i32 1024 | 42549 / 43982 | 449 / 430 | 8224→4112 |
+| i32 16384 | 669538 / 681976 | 7337 / 6846 | 131104→65552 |
+| string 16 | 627 / 626 | 10.56 / 10.53 | 160→80 |
+| string 1024 | 39326 / 54386 | 537 / 866 | 8224→4112 |
+| string 16384 | 640219 / 643805 | 7772 / 7750 | 131104→65552 |
+
+Measurements are isolated list materialization, not a claim about game
+performance or every backing type. Reproduce using `YOG_KEEP_JVM=1 cargo
+test --locked -p yog-script-build --test jvm_list_copy` to keep generated
+classes, then compile `ListCopyBench.java.txt` as `ListCopyBench.java`
+against those classes and the actual API jar, run with `java -Xbatch
+-Xms256m -Xmx512m ... ListCopyBench` pinned to a single CPU.

@@ -1,0 +1,14 @@
+using System.Collections.Generic;
+
+public sealed class ListCopy {
+    public static i32[] Integers(in List<i32> values) => values.ToArray();
+    public static i64[] Longs(in List<i64> values) => values.ToArray();
+    public static f32[] Floats(in List<f32> values) => values.ToArray();
+    public static f64[] Doubles(in List<f64> values) => values.ToArray();
+    public static bool[] Booleans(in List<bool> values) => values.ToArray();
+    public static string[] Names(in List<string> values) => values.ToArray();
+    public static ListCopyNode[] Nodes(in List<ListCopyNode> values) => values.ToArray();
+    public static List<i32>[] Nested(in List<List<i32>> values) => values.ToArray();
+    public static i32[][] Jagged(in List<i32[]> values) => values.ToArray();
+    public static T[] Generic<T>(in List<T> values) => values.ToArray();
+}

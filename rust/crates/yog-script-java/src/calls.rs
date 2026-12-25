@@ -224,6 +224,9 @@ impl Gen<'_> {
         if let Some(optimized) = self.array_linq(e, callee, args) {
             return optimized;
         }
+        if let Some(optimized) = self.list_array_copy(e, callee, args) {
+            return optimized;
+        }
         let called = self.called(e, callee, args);
         let called = self.typed_array(e, called);
         let called = self.reified_result(e, called);

@@ -34,7 +34,7 @@ public class GraphValidation {
             order = $t5.value;
         }
         CaptiveDependencies(entries, order);
-        return new dev.yog.script.dependencyinjection.GraphPlan(CompileRegistrations(entries, order), dev.yog.script.host.Array.Of(order.ToArray(), dev.yog.script.Type[].class));
+        return new dev.yog.script.dependencyinjection.GraphPlan(CompileRegistrations(entries, order), dev.yog.script.collections.generic.List.copyArray(order, dev.yog.script.Type[].class));
     }
     private static void Visit(dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.Registration> entries, dev.yog.script.Type service, dev.yog.script.Ref<dev.yog.script.collections.generic.HashSet<dev.yog.script.Type>> active, dev.yog.script.Ref<dev.yog.script.collections.generic.HashSet<dev.yog.script.Type>> done, dev.yog.script.Ref<dev.yog.script.collections.generic.List<dev.yog.script.Type>> order) {
         if (done.value.Contains(service)) {

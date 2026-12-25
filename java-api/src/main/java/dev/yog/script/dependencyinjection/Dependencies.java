@@ -30,7 +30,7 @@ public class Dependencies {
         var keys = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.Type>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class) });
         keys.AddRange(dev.yog.script.host.Array.AsList(first.Keys()));
         keys.AddRange(dev.yog.script.host.Array.AsList(second.Keys()));
-        return new dev.yog.script.dependencyinjection.Dependency<dev.yog.script.ValueTuple2<TFirst, TSecond>>(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.ValueTuple2.class).MakeGenericType(new dev.yog.script.Type[] { $typeTFirst, $typeTSecond }) }, dev.yog.script.host.Array.Of(keys.ToArray(), dev.yog.script.Type[].class), (scope) -> {
+        return new dev.yog.script.dependencyinjection.Dependency<dev.yog.script.ValueTuple2<TFirst, TSecond>>(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.ValueTuple2.class).MakeGenericType(new dev.yog.script.Type[] { $typeTFirst, $typeTSecond }) }, dev.yog.script.collections.generic.List.copyArray(keys, dev.yog.script.Type[].class), (scope) -> {
     return new dev.yog.script.ValueTuple2<>(first.Activate(scope), second.Activate(scope));
 }, (scope) -> {
     final class $Async$t3 extends dev.yog.script.threading.tasks.Async<dev.yog.script.ValueTuple2<TFirst, TSecond>> {

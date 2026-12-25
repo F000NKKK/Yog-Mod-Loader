@@ -61,8 +61,8 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
                 }
             }
         }
-        _singletonDisposalOrder = dev.yog.script.host.Array.Of(singletonDisposalOrder.ToArray(), dev.yog.script.dependencyinjection.Registration[].class);
-        _scopedDisposalOrder = dev.yog.script.host.Array.Of(scopedDisposalOrder.ToArray(), dev.yog.script.dependencyinjection.Registration[].class);
+        _singletonDisposalOrder = dev.yog.script.collections.generic.List.copyArray(singletonDisposalOrder, dev.yog.script.dependencyinjection.Registration[].class);
+        _scopedDisposalOrder = dev.yog.script.collections.generic.List.copyArray(scopedDisposalOrder, dev.yog.script.dependencyinjection.Registration[].class);
         var singletons = dev.yog.script.Type.made(new dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) });
         var scopedServices = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.Type>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class) });
         var scopedAsync = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<Boolean>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
@@ -77,8 +77,8 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
                 }
             }
         }
-        _scopedServices = dev.yog.script.host.Array.Of(scopedServices.ToArray(), dev.yog.script.Type[].class);
-        _scopedAsync = dev.yog.script.host.Array.Of(scopedAsync.ToArray(), boolean[].class);
+        _scopedServices = dev.yog.script.collections.generic.List.copyArray(scopedServices, dev.yog.script.Type[].class);
+        _scopedAsync = dev.yog.script.collections.generic.List.copyArray(scopedAsync, boolean[].class);
         _singletons = dev.yog.script.Type.made(new dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.ActivationSlot>>(singletons), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.ActivationSlot.class) }) });
         _registrations = dev.yog.script.Type.made(new dev.yog.script.threading.Lock<dev.yog.script.collections.generic.Dictionary<dev.yog.script.Type, dev.yog.script.dependencyinjection.RegistrationPlan>>(compiled), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.collections.generic.Dictionary.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Type.class), dev.yog.script.Type.Of(dev.yog.script.dependencyinjection.RegistrationPlan.class) }) });
     }

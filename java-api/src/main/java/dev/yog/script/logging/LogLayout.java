@@ -56,7 +56,7 @@ public final class LogLayout {
         if ((literal.Length() > 0)) {
             parts.Add(new dev.yog.script.logging.LogLayoutPart(dev.yog.script.logging.LogLayoutKind.Literal, literal.ToString()));
         }
-        _parts = dev.yog.script.host.Array.Of(parts.ToArray(), dev.yog.script.logging.LogLayoutPart[].class);
+        _parts = dev.yog.script.collections.generic.List.copyArray(parts, dev.yog.script.logging.LogLayoutPart[].class);
         _size = new dev.yog.script.logging.LogLayoutSize(_parts);
     }
     private dev.yog.script.logging.LogLayoutPart Part(String name) {
