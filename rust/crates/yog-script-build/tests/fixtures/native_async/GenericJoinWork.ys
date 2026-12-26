@@ -51,6 +51,15 @@ public sealed class GenericJoinWork {
         return await selected;
     }
 
+    public static async Task<i32> AnyAlias(Task<i32> first, Task<i32> other) {
+        let joined = Task.WhenAny(first, other);
+        let alias = joined;
+        let same = alias;
+        let left = await joined;
+        let right = await same;
+        return await left + await right;
+    }
+
     public static async Task<bool> AnyStatus(Task<i32> first, Task<i32> other) {
         let selected = await Task.WhenAny(first, other);
         return selected.IsFaulted || selected.IsCanceled;
@@ -61,12 +70,16 @@ public sealed class GenericJoinWork {
         let other = new TaskCompletionSource();
         let joined = Task.WhenAny(first.Task, other.Task);
         other.SetCanceled();
-        let winner = await joined;
-        return joined.IsCompletedSuccessfully && winner.IsCanceled && !first.Task.IsCompleted;
+        let alias = joined;
+        let winner = await alias;
+        let original = await joined;
+        return alias.IsCompletedSuccessfully && winner.IsCanceled && original.IsCanceled && !first.Task.IsCompleted;
     }
 
     public static async Task<i32> AnyReady() {
-        let selected = await Task.WhenAny(Task.FromResult(9), Task.FromResult(12));
+        let joined = Task.WhenAny(Task.FromResult(9), Task.FromResult(12));
+        let alias = joined;
+        let selected = await alias;
         return await selected;
     }
 

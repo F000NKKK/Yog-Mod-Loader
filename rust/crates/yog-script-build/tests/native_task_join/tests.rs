@@ -47,6 +47,8 @@ fn authored_scalar_combinations_use_dense_results_and_original_winners() {
     assert!(code.contains("Task::<i32>::when_any"));
     assert!(code.contains("Task::from_result(::std::vec::Vec::<i32>::from"));
     assert!(code.contains(".get("));
+    assert!(code.contains("let v_alias = v_joined.clone();"));
+    assert!(code.contains("let v_same = v_alias.clone();"));
     run_native(
         "GenericJoinWork.ys",
         GENERIC,
@@ -71,7 +73,8 @@ fn joined_array_cannot_escape_or_be_mutated_in_native_subset() {
         "let values = await Task.WhenAll(Task.FromResult(1)); values[0] = 2; return values[0];",
         "let values = await Task.WhenAll(Task.FromResult(1)); let alias = values; return alias[0];",
         "let task = Task.WhenAll(Task.FromResult(1)); let alias = task; let values = await alias; return values[0];",
-        "let task = Task.WhenAny(Task.FromResult(1)); let alias = task; let winner = await alias; return await winner;",
+        "let task = Task.WhenAny(Task.FromResult(1)); let mut alias = task; let winner = await alias; return await winner;",
+        "let task = Task.WhenAny(Task.FromResult(1)); let alias = task; alias = Task.WhenAny(Task.FromResult(2)); let winner = await alias; return await winner;",
     ] {
         let source = format!(
             "using System.Threading.Tasks; public sealed class Unsupported {{ public static async Task<i32> Run() {{ {body} }} }}"

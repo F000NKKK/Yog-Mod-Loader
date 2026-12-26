@@ -16,9 +16,11 @@
             var right=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
             var all=t.GenericJoinWorkScript.GenericJoinWork.AcrossGates(left.Task(),right.Task());
             var any=t.GenericJoinWorkScript.GenericJoinWork.Any(left.Task(),right.Task());
-            if(all.IsCompleted()||any.IsCompleted())return "early";
+            var alias=t.GenericJoinWorkScript.GenericJoinWork.AnyAlias(left.Task(),right.Task());
+            if(all.IsCompleted()||any.IsCompleted()||alias.IsCompleted())return "early";
             right.SetResult(n+1);
             if(any.Result()!=n+1||all.IsCompleted())return "winner";
+            if(alias.Result()!=2*(n+1)||alias.Result()!=2*(n+1))return "alias winner";
             left.SetResult(n);
             if(all.Result()!=111*n+10)return "ordered result";
         }
@@ -27,8 +29,10 @@
             var right=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
             var status=t.GenericJoinWorkScript.GenericJoinWork.AnyStatus(left.Task(),right.Task());
             var any=t.GenericJoinWorkScript.GenericJoinWork.Any(left.Task(),right.Task());
+            var alias=t.GenericJoinWorkScript.GenericJoinWork.AnyAlias(left.Task(),right.Task());
             if(cancel) right.SetCanceled(); else right.SetException(new dev.yog.script.Error("broken"));
             if(!status.Result()||left.Task().IsCompleted()|| (cancel?!any.IsCanceled():!any.IsFaulted()))return "terminal winner";
+            if(cancel?!alias.IsCanceled():!alias.IsFaulted())return "alias terminal";
             left.SetResult(3);
         }
         return "PASS";

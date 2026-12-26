@@ -604,9 +604,10 @@ impl ReadyBody<'_> {
         Ok(())
     }
 
-    /// Only immutable aliases of proven scalar/void task locals are
-    /// accepted. A runtime handle shares its completion, while an inline
-    /// ready scalar copies only the already-computed value.
+    /// Immutable aliases of proven scalar/void task locals or an exact
+    /// nested task handle from WhenAny share the same completion. An inline
+    /// ready scalar copies only the already-computed value. Array results
+    /// remain excluded until their aliasing and escape rules are proven.
     fn task_alias_local(&mut self, name: &str, value: &Expr) -> Result<Option<String>> {
         let ExprKind::Ident(source) = &value.kind else {
             return Ok(None);
@@ -630,8 +631,13 @@ impl ReadyBody<'_> {
             return Ok(Some(format!("{}.clone()", emit::ident("v", source)?)));
         }
         if let Some((task, kind)) = self.materialized_task(value)? {
-            if !matches!(kind, Materialized::Scalar | Materialized::Void) {
-                return Err("native task alias requires an exact scalar or void Task".into());
+            if !matches!(
+                kind,
+                Materialized::Scalar | Materialized::Void | Materialized::Nested
+            ) {
+                return Err(
+                    "native task alias requires an exact scalar, void or nested Task handle".into(),
+                );
             }
             self.materialized_tasks.insert(name.to_owned());
             return Ok(Some(format!("{task}.clone()")));

@@ -20,12 +20,15 @@ fn main() {
         let b=TaskCompletionSource::new();
         let all=scheduler.with_context(|| YsGenericJoinWork::ys_AcrossGates(a.task(),b.task()));
         let any=scheduler.with_context(|| YsGenericJoinWork::ys_Any(a.task(),b.task()));
-        assert!(!all.is_completed()&&!any.is_completed());
-        tasks.push((n,a,b,all,any));
+        let alias=scheduler.with_context(|| YsGenericJoinWork::ys_AnyAlias(a.task(),b.task()));
+        assert!(!all.is_completed()&&!any.is_completed()&&!alias.is_completed());
+        tasks.push((n,a,b,all,any,alias));
     }
-    for (n,a,b,all,any) in tasks.into_iter().rev() {
+    for (n,a,b,all,any,alias) in tasks.into_iter().rev() {
         b.try_set_result(n+1);
         assert_eq!(*wait(any.observe()).unwrap(),n+1);
+        assert_eq!(*wait(alias.observe()).unwrap(),2*(n+1));
+        assert_eq!(*wait(alias.observe()).unwrap(),2*(n+1));
         assert!(!all.is_completed());
         a.try_set_result(n);
         assert_eq!(*wait(all.observe()).unwrap(),111*n+10);
@@ -35,9 +38,11 @@ fn main() {
         let b=TaskCompletionSource::new();
         let status=scheduler.with_context(|| YsGenericJoinWork::ys_AnyStatus(a.task(),b.task()));
         let any=scheduler.with_context(|| YsGenericJoinWork::ys_Any(a.task(),b.task()));
+        let alias=scheduler.with_context(|| YsGenericJoinWork::ys_AnyAlias(a.task(),b.task()));
         b.try_set_error(error.clone());
         assert!(*wait(status.observe()).unwrap());
         assert_eq!(wait(any.observe()).unwrap_err(),error);
+        assert_eq!(wait(alias.observe()).unwrap_err(),error);
         assert!(!a.task().is_completed());
         a.try_set_result(3);
     }
