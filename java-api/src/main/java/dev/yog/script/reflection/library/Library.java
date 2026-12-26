@@ -123,6 +123,7 @@ public final class Library {
             java.util.Map.entry(dev.yog.script.threading.Semaphore.class, () -> SemaphoreCompanion.TYPE),
             java.util.Map.entry(dev.yog.script.threading.Signal.class, () -> SignalCompanion.TYPE),
             java.util.Map.entry(dev.yog.script.threading.SynchronizationContext.class, () -> SynchronizationContextCompanion.TYPE),
+            java.util.Map.entry(dev.yog.script.threading.tasks.AsyncDisposal.class, () -> AsyncDisposalCompanion.TYPE),
             java.util.Map.entry(dev.yog.script.threading.tasks.Parallel.class, () -> ParallelCompanion.TYPE),
             java.util.Map.entry(dev.yog.script.threading.tasks.Task.class, () -> TaskCompanion.TYPE),
             java.util.Map.entry(dev.yog.script.threading.tasks.Task1.class, () -> Task1Companion.TYPE),

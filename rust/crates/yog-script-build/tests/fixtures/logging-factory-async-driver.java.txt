@@ -1,0 +1,105 @@
+((java.util.function.Supplier<String>) () -> {
+    var timeout = dev.yog.script.TimeSpan.FromSeconds(4);
+    var level = dev.yog.script.logging.LogLevel.Information;
+    var type = dev.yog.script.Type.Of(dev.yog.script.host.String.class);
+    var event = new dev.yog.script.logging.EventId(9, "factory");
+    for (int outcome = 0; outcome < 3; outcome++) {
+        final int terminal = outcome;
+        var factory = new dev.yog.script.logging.LoggerFactory();
+        var sink = new t.LoggingAdmissionSinkScript.LoggingAdmissionSink(2);
+        var order = new java.util.concurrent.CopyOnWriteArrayList<Integer>();
+        var context = new dev.yog.script.threading.SynchronizationContext() {
+            @Override public void Post(dev.yog.script.Action action) {
+                throw new AssertionError("factory captured producer context");
+            }
+        };
+        class AsyncProvider implements dev.yog.script.logging.ILoggerProvider, dev.yog.script.IAsyncDisposable {
+            final dev.yog.script.threading.tasks.TaskCompletionSource entered = new dev.yog.script.threading.tasks.TaskCompletionSource();
+            final dev.yog.script.threading.tasks.TaskCompletionSource gate = new dev.yog.script.threading.tasks.TaskCompletionSource();
+            public dev.yog.script.logging.ILogger CreateLogger(String category) {
+                return dev.yog.script.logging.NullLogger.Instance;
+            }
+            public dev.yog.script.threading.tasks.Task DisposeAsync() {
+                if (sink.Written.Load() != 1) throw new AssertionError("previous sink not drained");
+                order.add(1);
+                entered.SetResult();
+                return gate.Task();
+            }
+            public void Dispose() { throw new AssertionError("used blocking dispose"); }
+        }
+        var asynchronous = new AsyncProvider();
+        factory.AddProvider(sink);
+        factory.AddProvider(asynchronous);
+        factory.AddProvider(new dev.yog.script.logging.ILoggerProvider() {
+            public dev.yog.script.logging.ILogger CreateLogger(String category) {
+                return dev.yog.script.logging.NullLogger.Instance;
+            }
+            public void Dispose() {
+                order.add(2);
+                if (terminal == 1) throw new IllegalStateException("second failure");
+            }
+        });
+        factory.AddProvider(new dev.yog.script.logging.ILoggerProvider() {
+            public dev.yog.script.logging.ILogger CreateLogger(String category) {
+                return dev.yog.script.logging.NullLogger.Instance;
+            }
+            public void Dispose() { order.add(3); }
+        });
+        var logger = factory.CreateLogger("factory");
+        logger.Log(type, level, event, "first", null, (s,e) -> s);
+        if (!sink.Entered.Task().Wait(timeout)) return "target did not start";
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+        try {
+            dev.yog.script.threading.SynchronizationContext.SetSynchronizationContext(context);
+            try {
+                var closing = t.LoggingFactoryConsumerScript.LoggingFactoryConsumer.Close(factory);
+                if (closing.IsCompleted()) return "completed before target";
+                var observers = new java.util.ArrayList<java.util.concurrent.Future<dev.yog.script.threading.tasks.Task>>();
+                for (int n=0; n<16; n++) observers.add(pool.submit(factory::DisposeAsync));
+                for (var f : observers)
+                    if (f.get(2, java.util.concurrent.TimeUnit.SECONDS) != closing) return "different disposal task";
+                try { factory.CreateLogger("late"); return "late create admitted"; } catch (RuntimeException expected) {}
+                try { factory.AddProvider(dev.yog.script.logging.NullLoggerProvider.Instance); return "late add admitted"; } catch(RuntimeException expected) {}
+                sink.Gate.SetResult();
+                if (!asynchronous.entered.Task().Wait(timeout)) return "async provider not called";
+                if (closing.IsCompleted() || !order.equals(java.util.List.of(1))) return "early disposal";
+                if (terminal == 0) asynchronous.gate.SetResult();
+                else if (terminal == 1) asynchronous.gate.SetException(new dev.yog.script.Error("first failure"));
+                else asynchronous.gate.SetCanceled();
+                if (terminal == 0) {
+                    if (!closing.Wait(timeout) || !closing.IsCompletedSuccessfully()) return "successful shutdown lost";
+                } else {
+                    try { closing.Wait(timeout); return "failed disposal succeeded"; }
+                    catch (RuntimeException expected) {}
+                    if (!closing.IsFaulted()) return "failed group not faulted";
+                    var failures = closing.failureOf().getSuppressed();
+                    if (failures.length != (terminal == 1 ? 2 : 1)) return "missing failures";
+                    if (terminal == 1 && (!failures[0].toString().contains("first failure") ||
+                            !failures[1].toString().contains("second failure"))) return "wrong failure order";
+                    if (terminal == 2 && !(failures[0] instanceof java.util.concurrent.CancellationException)) return "wrong cancellation";
+                }
+                if (!order.equals(java.util.List.of(1,2,3)) || factory.DisposeAsync()!=closing)
+                    return "provider disposal order or identity";
+            } finally { dev.yog.script.threading.SynchronizationContext.SetSynchronizationContext(null); }
+        } catch (Exception failure) { return failure.toString(); }
+        finally { sink.Gate.TrySetResult(); asynchronous.gate.TrySetResult(); pool.shutdownNow(); }
+    }
+    var self = new dev.yog.script.logging.LoggerFactory();
+    var last = new java.util.concurrent.atomic.AtomicInteger();
+    class RecursiveProvider implements dev.yog.script.logging.ILoggerProvider, dev.yog.script.IAsyncDisposable {
+        public dev.yog.script.logging.ILogger CreateLogger(String category) { return dev.yog.script.logging.NullLogger.Instance; }
+        public void Dispose() { throw new AssertionError("blocking callback"); }
+        public dev.yog.script.threading.tasks.Task DisposeAsync() { return self.DisposeAsync(); }
+    }
+    self.AddProvider(new RecursiveProvider());
+    self.AddProvider(new dev.yog.script.logging.ILoggerProvider() {
+        public dev.yog.script.logging.ILogger CreateLogger(String category) { return dev.yog.script.logging.NullLogger.Instance; }
+        public void Dispose() { last.incrementAndGet(); }
+    });
+    var recursive = self.DisposeAsync();
+    try { recursive.Wait(timeout); return "recursive callback did not fail"; }
+    catch (RuntimeException expected) {}
+    if (!recursive.IsFaulted() || last.get() != 1 ||
+        !recursive.failureOf().getSuppressed()[0].getMessage().contains("own disposal")) return "recursive callback lost";
+    return "PASS";
+}).get()

@@ -2,11 +2,12 @@ namespace System.Logging;
 
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 
 /// Loggers of categories, written by the providers added to it, filtered by
 /// its rules (.NET's `LoggerFactory`): one logger per category, shared; a
 /// provider added later writes for the loggers made before it too.
-public readonly sealed class LoggerFactory : ILoggerFactory {
+public readonly sealed class LoggerFactory : ILoggerFactory, IAsyncDisposable {
     private readonly Lock<State> _state;
     private readonly LoggerExternalScopeProvider _scopes = new LoggerExternalScopeProvider();
 
@@ -15,7 +16,7 @@ public readonly sealed class LoggerFactory : ILoggerFactory {
         public readonly List<ILoggerProvider> Providers = new List<ILoggerProvider>();
         public readonly Dictionary<string, AggregateLogger> Loggers = new Dictionary<string, AggregateLogger>();
         public LoggerFilterOptions Options = new LoggerFilterOptions();
-        public bool Disposed;
+        public Task? Closing;
     }
 
     public LoggerFactory() {
@@ -46,7 +47,7 @@ public readonly sealed class LoggerFactory : ILoggerFactory {
 
     public readonly ILogger CreateLogger(string categoryName) {
         lock (_state, ref let s) {
-            if (s.Disposed) {
+            if (s.Closing != null) {
                 panic!("the logger factory is disposed");
             }
             let made = s.Loggers.TryGetValue(categoryName);
@@ -67,7 +68,7 @@ public readonly sealed class LoggerFactory : ILoggerFactory {
             supports.SetScopeProvider(_scopes);
         }
         lock (_state, ref let s) {
-            if (s.Disposed) {
+            if (s.Closing != null) {
                 panic!("the logger factory is disposed");
             }
             foreach (let entry in s.Loggers) {
@@ -77,15 +78,47 @@ public readonly sealed class LoggerFactory : ILoggerFactory {
         }
     }
 
-    public void Dispose() {
+    /// Closes admission once, then drains providers outside the state lock.
+    /// All callers observe the same completion, including failures.
+    public Task DisposeAsync() => Close(p => DisposeProvider(p), drain => drain.StartOnPool());
+
+    private Task Close(Func<ILoggerProvider, Task> closeProvider, Action<AsyncDisposal> start) {
+        let mut callbacks = new List<Func<Task>>();
+        let mut completion: Task? = null;
         lock (_state, ref let s) {
-            if (s.Disposed) {
-                return;
+            if (s.Closing != null) { return s.Closing; }
+            if (s.Providers.Count == 0) {
+                s.Closing = Task.CompletedTask;
+                return Task.CompletedTask;
             }
-            s.Disposed = true;
-            foreach (let mut p in s.Providers) {
-                p.Dispose();
+            foreach (let p in s.Providers) {
+                callbacks.Add(() => closeProvider(p));
             }
+            completion = new TaskCompletionSource().Task;
+            s.Closing = completion;
         }
+        if (completion == null) { panic!("missing factory disposal task"); }
+        let mut disposal = new AsyncDisposal(move callbacks, completion);
+        start(move disposal);
+        return completion;
+    }
+
+    private Task DisposeProvider(ILoggerProvider provider) {
+        if (provider is IAsyncDisposable asynchronous) {
+            let mut disposable = move asynchronous;
+            return disposable.DisposeAsync();
+        }
+        return DisposeProviderSynchronously(provider);
+    }
+
+    private Task DisposeProviderSynchronously(ILoggerProvider provider) {
+        provider.Dispose();
+        return Task.CompletedTask;
+    }
+
+    public void Dispose() {
+        // The synchronous compatibility API retains synchronous callbacks;
+        // it must not queue work behind its own blocked pool worker.
+        AsyncDisposal.WaitFor(Close(p => DisposeProviderSynchronously(p), drain => drain.StartOnCaller()));
     }
 }

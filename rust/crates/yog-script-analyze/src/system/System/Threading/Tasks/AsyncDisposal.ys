@@ -1,0 +1,13 @@
+namespace System.Threading.Tasks;
+
+using System.Collections.Generic;
+
+/// Drains an owned, ordered set of callbacks and settles one published task.
+/// Individual failures do not skip the remaining callbacks.
+[Intrinsic]
+internal readonly sealed class AsyncDisposal {
+    public AsyncDisposal(List<Func<Task>> callbacks, Task completion) {}
+    public readonly void StartOnCaller();
+    public readonly void StartOnPool();
+    public static void WaitFor(Task completion);
+}

@@ -3,6 +3,7 @@ package dev.yog.script.dependencyinjection;
 import dev.yog.script.Func1;
 import dev.yog.script.collections.generic.List;
 import dev.yog.script.YsPanic;
+import dev.yog.script.threading.tasks.AsyncDisposal;
 import dev.yog.script.threading.tasks.Task;
 import dev.yog.script.threading.tasks.Task1;
 import java.util.Objects;
@@ -135,7 +136,7 @@ public final class ScopeLifetime {
             completion.onDoneUncaptured(() -> parent.forget(this));
         }
         try {
-            new ScopeDisposal(callbacks.Invoke(), completion).resume();
+            new AsyncDisposal(callbacks.Invoke(), completion).Start();
         } catch (RuntimeException | java.lang.Error failure) {
             completion.tryFail(failure);
         }

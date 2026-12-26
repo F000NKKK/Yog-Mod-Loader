@@ -1,0 +1,34 @@
+((java.util.function.Supplier<String>) () -> {
+    var factory = new dev.yog.script.logging.LoggerFactory();
+    var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+    try {
+        factory.AddProvider(new dev.yog.script.logging.ILoggerProvider() {
+            public dev.yog.script.logging.ILogger CreateLogger(String category) {
+                return dev.yog.script.logging.NullLogger.Instance;
+            }
+            public void Dispose() {
+                // A reentrant close on the same callback stack was a no-op
+                // before asynchronous factory shutdown and must remain so.
+                factory.Dispose();
+                try {
+                    var rejected = pool.submit(() -> {
+                        try { factory.CreateLogger("closed"); return false; }
+                        catch (RuntimeException expected) { return true; }
+                    });
+                    if (!rejected.get(2, java.util.concurrent.TimeUnit.SECONDS))
+                        throw new IllegalStateException("closing factory accepted a logger");
+                } catch (Exception failure) {
+                    throw new IllegalStateException("factory held admission lock during callback", failure);
+                }
+            }
+        });
+        factory.Dispose();
+        var onWorker = dev.yog.script.threading.tasks.Task.Run((dev.yog.script.Action) () -> {
+            var local = new dev.yog.script.logging.LoggerFactory();
+            local.AddProvider(dev.yog.script.logging.NullLoggerProvider.Instance);
+            local.Dispose();
+        });
+        if (!onWorker.Wait(dev.yog.script.TimeSpan.FromSeconds(4))) return "sync worker blocked";
+        return "PASS";
+    } finally { pool.shutdownNow(); }
+}).get()

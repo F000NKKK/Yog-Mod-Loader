@@ -1,0 +1,6 @@
+using System.Logging;
+using System.Threading.Tasks;
+
+public readonly sealed class LoggingFactoryConsumer {
+    public static Task Close(LoggerFactory factory) => factory.DisposeAsync();
+}
