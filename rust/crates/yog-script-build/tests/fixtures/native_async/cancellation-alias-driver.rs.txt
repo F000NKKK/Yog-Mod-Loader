@@ -1,0 +1,27 @@
+fn main() {
+    use yog_script_runtime::{TaskStatus, TimeSpan};
+    let plan:SchedulerPlan=yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+    assert_eq!(plan.drivers,DriverPlan::Timers);
+    let scheduler=Scheduler::from_plan(plan).unwrap();
+    assert!(*YsCancellationAliasWork::ys_Manual().result().unwrap().unwrap());
+    assert!(*YsCancellationAliasWork::ys_DetachLink().result().unwrap().unwrap());
+    assert!(*YsCancellationAliasWork::ys_CancelThenDispose().result().unwrap().unwrap());
+    let disposed=YsCancellationAliasWork::ys_DisposeThenCancel();
+    assert_eq!(disposed.status(),TaskStatus::Faulted);
+    assert_eq!(disposed.result().unwrap(),Err(TaskError::fault("cancellation source is disposed")));
+    let tasks=(0..128).map(|_| {
+        let gate=TaskCompletionSource::new();
+        let task=scheduler.with_context(||YsCancellationAliasWork::ys_AcrossGate(gate.task()));
+        assert!(!task.is_completed());
+        (gate,task)
+    }).collect::<Vec<_>>();
+    for (gate,task) in tasks {
+        gate.try_set_result(27);
+        assert_eq!(wait(task.observe()),Err(TaskError::Cancelled));
+        assert_eq!(wait(task.observe()),Err(TaskError::Cancelled));
+    }
+    let long=TimeSpan::from_ticks(600_000_000);
+    let disarm=TimeSpan::from_ticks(-10_000);
+    assert!(*wait(scheduler.with_context(||YsCancellationAliasWork::ys_Disarm(long,disarm,0.005)).observe()).unwrap());
+    scheduler.shutdown(Duration::from_secs(1));
+}

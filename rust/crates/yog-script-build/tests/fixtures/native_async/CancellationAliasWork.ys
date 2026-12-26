@@ -1,0 +1,66 @@
+using System.Threading;
+using System.Threading.Tasks;
+
+public sealed class CancellationAliasWork {
+    public static async Task<bool> Manual() {
+        let source = new CancellationTokenSource();
+        let alias = source;
+        let same = alias;
+        let token = same.Token;
+        let initial = !source.IsCancellationRequested && !alias.IsCancellationRequested;
+        same.Cancel();
+        return initial && source.IsCancellationRequested && alias.IsCancellationRequested
+            && token.IsCancellationRequested;
+    }
+
+    public static async Task<bool> AcrossGate(Task<i32> gate) {
+        let source = new CancellationTokenSource();
+        let alias = source;
+        let token = alias.Token;
+        let timer = Task.Delay(60s, token);
+        let value = await gate;
+        alias.Cancel();
+        if (value != 27 || !source.IsCancellationRequested || !token.IsCancellationRequested) {
+            return false;
+        }
+        await timer;
+        return true;
+    }
+
+    public static async Task<bool> Disarm(TimeSpan deadline, TimeSpan disarm, Seconds wait) {
+        let source = new CancellationTokenSource();
+        let alias = source;
+        source.CancelAfter(deadline);
+        alias.CancelAfter(disarm);
+        await Task.Delay(wait, alias.Token);
+        return !source.IsCancellationRequested && !alias.IsCancellationRequested;
+    }
+
+    public static async Task<bool> DetachLink() {
+        let parent = new CancellationTokenSource();
+        let linked = CancellationTokenSource.Linked(parent.Token, parent.Token);
+        let alias = linked;
+        let token = linked.Token;
+        alias.Dispose();
+        parent.Cancel();
+        return !linked.IsCancellationRequested && !alias.IsCancellationRequested
+            && token.CanBeCanceled && !token.IsCancellationRequested;
+    }
+
+    public static async Task<bool> DisposeThenCancel() {
+        let source = new CancellationTokenSource();
+        let alias = source;
+        alias.Dispose();
+        source.Cancel();
+        return true;
+    }
+
+    public static async Task<bool> CancelThenDispose() {
+        let source = new CancellationTokenSource();
+        let alias = source;
+        let token = source.Token;
+        source.Cancel();
+        alias.Dispose();
+        return token.IsCancellationRequested && alias.IsCancellationRequested;
+    }
+}

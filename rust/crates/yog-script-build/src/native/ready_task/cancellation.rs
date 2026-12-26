@@ -20,11 +20,21 @@ pub(super) fn is_token_type(ty: &ast::Type) -> bool {
 }
 
 impl ReadyBody<'_> {
-    /// Only a new, unaliased source local has the authored IDisposable
-    /// ownership contract. The bundled Linked factory also creates a fresh lease.
+    /// Constructor and Linked locals own the authored disposal lease.
+    /// Exact immutable aliases borrow that same frame-owned authority.
     pub(super) fn cancellation_source_local(&self, value: &Expr) -> Result<Option<String>> {
         if self.checked(value)? != &Type::own(CANCELLATION_TOKEN_SOURCE) {
             return Ok(None);
+        }
+        if matches!(value.kind, ExprKind::Ident(_))
+            && self.types.conversion(value).is_none()
+            && self.types.recast(value).is_none()
+            && self.types.operator(value).is_none()
+        {
+            let source = self
+                .source_expression(value)?
+                .ok_or("native cancellation source alias requires a checked local")?;
+            return Ok(Some(format!("&{source}")));
         }
         if self.types.is_linked_cancellation_source(value) {
             let ExprKind::Call { callee, args } = &value.kind else {

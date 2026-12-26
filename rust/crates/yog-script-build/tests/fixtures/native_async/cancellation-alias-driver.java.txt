@@ -1,0 +1,25 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        if(!t.CancellationAliasWorkScript.CancellationAliasWork.Manual().Result())return "manual alias";
+        if(!t.CancellationAliasWorkScript.CancellationAliasWork.DetachLink().Result())return "linked alias";
+        if(!t.CancellationAliasWorkScript.CancellationAliasWork.CancelThenDispose().Result())return "disposed after cancellation";
+        if(!t.CancellationAliasWorkScript.CancellationAliasWork.DisposeThenCancel().IsFaulted())return "disposal lost";
+        var gates=new java.util.ArrayList<dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>>();
+        var tasks=new java.util.ArrayList<dev.yog.script.threading.tasks.Task1<Boolean>>();
+        for(int i=0;i<128;i++) {
+            var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+            var task=t.CancellationAliasWorkScript.CancellationAliasWork.AcrossGate(gate.Task());
+            if(task.IsCompleted())return "did not suspend";
+            gates.add(gate);tasks.add(task);
+        }
+        for(int i=0;i<128;i++) {
+            gates.get(i).SetResult(27);
+            for(int observation=0;observation<2;observation++) {
+                try { tasks.get(i).Result(); return "alias lost across await"; }
+                catch(java.util.concurrent.CancellationException expected) {}
+            }
+        }
+        if(!t.CancellationAliasWorkScript.CancellationAliasWork.Disarm(dev.yog.script.TimeSpan.FromTicks(600_000_000),dev.yog.script.TimeSpan.FromTicks(-10_000),0.005).Result())return "disarm lost";
+        return "PASS";
+    }catch(Throwable failure){return failure.toString();}
+}).get()

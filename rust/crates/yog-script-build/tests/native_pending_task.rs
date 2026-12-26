@@ -327,7 +327,7 @@ fn cancellable_delay_fuses_into_the_timer_frame_and_uses_the_existing_token() {
     assert!(!code.contains("CancellationSource::new"));
     for method in [
         "public static async Task<i32> Run(Seconds delay, CancellationToken token) { await Task.Delay(delay + 1s, token); return 1; }",
-        "public static async Task<i32> Run(CancellationToken token) { let source = CancellationTokenSource.Linked(token, token); let alias = source; alias.Cancel(); return 1; }",
+        "public static async Task<i32> Run(CancellationToken token) { let source = CancellationTokenSource.Linked(token, token); let mut alias = source; alias.Cancel(); return 1; }",
     ] {
         let source = format!(
             "using System.Threading; using System.Threading.Tasks; public sealed class Unsupported {{ {method} }}"
@@ -1626,4 +1626,52 @@ fn cross_class_semaphore_handles_reject_unproven_arguments() {
             "{source}"
         );
     }
+}
+
+const ALIAS_WORK: &str = include_str!("fixtures/native_async/CancellationAliasWork.ys");
+
+#[test]
+fn immutable_source_aliases_borrow_the_same_cancellation_authority() {
+    let source = NativeSource {
+        name: "CancellationAliasWork.ys",
+        text: ALIAS_WORK,
+    };
+    let code = lower_project_with_runtime(&[source]).unwrap().code;
+    assert!(code.contains("let v_alias = &v_source;"));
+    assert!(code.contains("let v_same = &v_alias;"));
+    assert!(code.contains("let v_alias = &v_linked;"));
+    assert!(!code.contains("v_source.clone()"));
+    for body in [
+        "let source = new CancellationTokenSource(); let mut alias = source; alias.Cancel(); return true;",
+        "let source = new CancellationTokenSource(); let alias = move source; alias.Cancel(); return true;",
+        "let a = new CancellationTokenSource(); let b = new CancellationTokenSource(); let alias = choose ? a : b; alias.Cancel(); return true;",
+    ] {
+        let rejected = format!(
+            "using System.Threading; using System.Threading.Tasks; public sealed class Unsupported {{ public static async Task<bool> Run(bool choose) {{ {body} }} }}"
+        );
+        assert!(
+            lower_project_with_runtime(&[NativeSource {
+                name: "Unsupported.ys",
+                text: &rejected
+            }])
+            .is_err(),
+            "{rejected}"
+        );
+    }
+    run_native(
+        "CancellationAliasWork.ys",
+        ALIAS_WORK,
+        include_str!("fixtures/native_async/cancellation-alias-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn immutable_cancellation_source_aliases_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("CancellationAliasWork.ys", ALIAS_WORK)],
+        include_str!("fixtures/native_async/cancellation-alias-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
 }
