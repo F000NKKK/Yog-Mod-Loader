@@ -1,0 +1,14 @@
+public sealed class JaggedRead {
+    public static i32 Read(in i32[][] values, i32 row, i32 column) => values[row][column];
+    public static i32 ReadRow(in i32[] values, i32 column) => values[column];
+    public static i32 ReadVia(in i32[][] values, i32 row, i32 column) => ReadRow(in values[row], column);
+    public static i32 ReadWhole(in i32[][] values, i32 row, i32 column) => Read(in values, row, column);
+    public static i32 Count(in i32[][] values, i32 row) => values[row].Length;
+    public static i32 ReadDeep(in i32[][][][] values, i32 a, i32 b, i32 c, i32 d) => values[a][b][c][d];
+    public static i32 Read16(in i32[][][][][][][][][][][][][][][][] values) => values[0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0];
+    public static f32 ReadFloat(in f32[][] values, i32 row, i32 column) => values[row][column];
+    public static i64 ReadLong(in i64[][] values, i32 row, i32 column) => values[row][column];
+    public static f64 ReadDouble(in f64[][] values, i32 row, i32 column) => values[row][column];
+    public static bool ReadFlag(in bool[][] values, i32 row, i32 column) => values[row][column];
+    public static Sample ReadRecord(in Sample[][] values, i32 row, i32 column) => values[row][column];
+}

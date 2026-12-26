@@ -2309,3 +2309,25 @@ races on each runtime, reentrant payload destruction outside the gate,
 token observer cleanup on success/cancel/close/drop, eager send before
 an unrelated gate and repeated task observation in generated Rust
 (debug/release) and actual Java.
+
+### Borrowed jagged native array reads
+
+A checked ordinary `in T[][]` parameter (and deeper rank-one array nesting)
+can borrow caller-owned, non-null jagged storage with scalar or generated
+Copy value-record leaves. Native uses `&[Vec<T>]` and recursively nested
+vectors, retaining uneven row lengths. Indexing and `Length` use the
+existing checked Rust slice/index path; a scalar or record leaf is copied,
+and an explicit `in` call can borrow a row without an intermediate array.
+No fixed depth is introduced by this layout rule. An empty row or invalid
+index fails normally; the host ABI requires non-null rows and leaves rather
+than inventing a representation for nullable arrays or object identity.
+
+This does not extend owned or mutable jagged storage, escaping row aliases,
+nullable rows, arbitrary reference-class elements, nested collection
+implementations, or the `[Provide]` wire ABI. The JVM retains its normal
+jagged arrays. Tests run authored two-, four- and sixteen-level reads in
+actual generated Rust debug/release and Java, with empty/uneven rows,
+invalid indices, forwarded borrows, signed extrema, raw float NaN/signed-zero
+bits and nested value-record leaves. Counting the system allocator across
+10,000 repeated read groups on already allocated native storage observes
+zero allocations or reallocations.

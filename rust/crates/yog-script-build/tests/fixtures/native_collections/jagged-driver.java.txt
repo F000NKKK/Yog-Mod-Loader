@@ -1,0 +1,15 @@
+((java.util.function.Supplier<String>) () -> {
+        int[][] rows = {{}, {Integer.MIN_VALUE, 7}, {Integer.MAX_VALUE}};
+        if(t.JaggedReadScript.JaggedRead.Count(rows,0)!=0 || t.JaggedReadScript.JaggedRead.Count(rows,1)!=2 || t.JaggedReadScript.JaggedRead.Read(rows,1,0)!=Integer.MIN_VALUE || t.JaggedReadScript.JaggedRead.Read(rows,2,0)!=Integer.MAX_VALUE) return "read";
+        if(t.JaggedReadScript.JaggedRead.ReadVia(rows,1,0)!=Integer.MIN_VALUE || t.JaggedReadScript.JaggedRead.ReadWhole(rows,2,0)!=Integer.MAX_VALUE)return "borrow";
+        if(t.JaggedReadScript.JaggedRead.ReadLong(new long[][]{{Long.MIN_VALUE}},0,0)!=Long.MIN_VALUE||!t.JaggedReadScript.JaggedRead.ReadFlag(new boolean[][]{{false,true}},0,1))return "scalar";
+        for(long bits:new long[]{0x8000000000000000L,0,0x7ff0000000000001L,0x7ff8000000000042L}) if(Double.doubleToRawLongBits(t.JaggedReadScript.JaggedRead.ReadDouble(new double[][]{{Double.longBitsToDouble(bits)}},0,0))!=bits)return "double";
+        try { t.JaggedReadScript.JaggedRead.Read(rows,0,0); return "empty"; } catch(IndexOutOfBoundsException expected) {}
+        try { t.JaggedReadScript.JaggedRead.Read(rows,-1,0); return "negative"; } catch(IndexOutOfBoundsException expected) {}
+        if(t.JaggedReadScript.JaggedRead.ReadDeep(new int[][][][]{{{{7,-9}}}},0,0,0,1)!=-9) return "deep";
+        if(t.JaggedReadScript.JaggedRead.Read16(new int[][][][][][][][][][][][][][][][]{{{{{{{{{{{{{{{{43}}}}}}}}}}}}}}}})!=43)return "depth 16";
+        for(int bits:new int[]{0x80000000,0,0x7f800001,0x7fc00042}) if(Float.floatToRawIntBits(t.JaggedReadScript.JaggedRead.ReadFloat(new float[][]{{Float.intBitsToFloat(bits)}},0,0))!=bits)return "float";
+        var sample=new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(1,2),3);
+        if(t.JaggedReadScript.JaggedRead.ReadRecord(new t.SampleScript.Sample[][]{{sample}},0,0)!=sample)return "record";
+        return "PASS";
+    }).get()

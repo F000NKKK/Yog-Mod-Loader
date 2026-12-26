@@ -146,6 +146,28 @@ impl Scope<'_> {
         }
     }
 
+    /// Jagged arrays enter native code through an immutable host borrow only.
+    /// Recursively describe real array layers, without widening the owned
+    /// container, nullable, or service-wire ABI. Vec layers are already owned
+    /// by the caller; a read neither moves a row nor observes row identity.
+    pub(super) fn borrowed_type(&self, ty: &ast::Type) -> Result<String> {
+        let TypeKind::Array { item, rank: 1 } = &ty.kind else {
+            return self.decl_type(ty);
+        };
+        let item = if matches!(item.kind, TypeKind::Array { rank: 1, .. }) {
+            self.borrowed_type(item)?
+        } else {
+            let item = self.decl_type(item)?;
+            if item.starts_with("Vec<") {
+                return Err(
+                    "native jagged arrays require scalar or generated value-record leaves".into(),
+                );
+            }
+            item
+        };
+        Ok(format!("Vec<{item}>"))
+    }
+
     /// Owned lists and borrowed slices can hold the exact generated Copy
     /// record, but not arbitrary classes, aliases, recursive containers or
     /// unproven equality implementations.
@@ -800,7 +822,10 @@ fn call(
                     return Err("native in arguments require a flat array".into());
                 }
                 Ok(format!("&{value}"))
-            } else if scope.borrowed_parameter(&arg.value, types) {
+            } else if scope.borrowed_parameter(&arg.value, types)
+                || scope.borrowed_place(&arg.value, types)
+                    && matches!(ty(types, &arg.value)?, Type::Array(_, 1))
+            {
                 Err("native borrowed arrays cannot be passed by value".into())
             } else {
                 Ok(value)

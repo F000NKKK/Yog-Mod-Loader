@@ -618,11 +618,11 @@ fn method_parameter(
             emit::ident("v", &param.name.text)?
         ));
     }
-    let array = scope.decl_type(&param.ty)?;
+    let array = scope.borrowed_type(&param.ty)?;
     let element = array
         .strip_prefix("Vec<")
         .and_then(|v| v.strip_suffix('>'))
-        .ok_or("native in parameters require a flat array")?;
+        .ok_or("native in parameters require an array or checked collection")?;
     Ok(format!(
         "{}: &[{element}]",
         emit::ident("v", &param.name.text)?
