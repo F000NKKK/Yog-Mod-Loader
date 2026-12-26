@@ -213,7 +213,7 @@ impl ListCall<'_, '_> {
         let needle = self.argument(item, self.element)?;
         let place = &self.place;
         let exact_equality = matches!(self.element, Type::I32 | Type::I64 | Type::Bool)
-            || self.scope.record_name(self.element).is_some();
+            || self.scope.proven_record(self.element);
         if self.name == "Contains" && exact_equality {
             return Ok(format!("({place}).contains(&{needle})"));
         }

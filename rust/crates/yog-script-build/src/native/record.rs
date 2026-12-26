@@ -67,7 +67,7 @@ impl<'a> Records<'a> {
     pub(super) fn bind(&self, scope: &mut emit::Scope<'a>) {
         scope.record_types.extend(self.shapes.keys().copied());
         scope.record_shapes.clone_from(&self.shapes);
-        scope.record_hash_keys.clone_from(&self.hashable);
+        scope.record_hashable.clone_from(&self.hashable);
         scope
             .record_fields
             .extend(self.shapes.iter().map(|(&name, params)| {

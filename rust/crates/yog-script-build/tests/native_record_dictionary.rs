@@ -167,7 +167,6 @@ fn record_dictionary_rejects_unproven_key_and_order_observation() {
         "public sealed class Bad { public i32 Run(in Dictionary<FloatSample,i32> map) => map.Count; }",
         "public sealed class Bad { public i32 Run(FloatSample key) { let d = new Dictionary<FloatSample,i32>(); foreach (let k in d.Keys) { return 1; } return 0; } }",
         "public sealed class Bad { public Dictionary<FloatSample,i32> Run() => new Dictionary<FloatSample,i32>(); }",
-        "public sealed class Bad { public i32 Run() { let mut d = new Dictionary<FloatSample,FloatSample>(); return d.Count; } }",
     ] {
         assert!(
             lower_project(&[

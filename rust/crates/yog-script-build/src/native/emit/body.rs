@@ -54,12 +54,12 @@ impl<'a> Body<'a> {
     }
 
     pub fn block(&mut self, block: &Block) -> Result<()> {
-        let bindings = self.scope.nullable_scalars.clone();
+        let bindings = self.scope.nullable_values.clone();
         let result = block
             .stmts
             .iter()
             .try_for_each(|statement| self.statement(statement));
-        self.scope.nullable_scalars = bindings;
+        self.scope.nullable_values = bindings;
         result
     }
 
@@ -68,9 +68,9 @@ impl<'a> Body<'a> {
         if let Stmt::Block(block) = statement {
             self.block(block)?;
         } else {
-            let bindings = self.scope.nullable_scalars.clone();
+            let bindings = self.scope.nullable_values.clone();
             let result = self.statement(statement);
-            self.scope.nullable_scalars = bindings;
+            self.scope.nullable_values = bindings;
             result?;
         }
         self.code.push_str("}\n");
@@ -127,12 +127,12 @@ impl<'a> Body<'a> {
             self.emit(iter)?
         ));
         self.loops.push(false);
-        // The loop item may shadow an outer nullable scalar, but the
+        // The loop item may shadow an outer nullable value, but the
         // iterator expression above still sees the outer binding.
-        let bindings = self.scope.nullable_scalars.clone();
-        self.scope.nullable_scalars.remove(&name.text);
+        let bindings = self.scope.nullable_values.clone();
+        self.scope.nullable_values.remove(&name.text);
         let result = self.enclosed(body);
-        self.scope.nullable_scalars = bindings;
+        self.scope.nullable_values = bindings;
         self.loops.pop();
         result
     }
@@ -199,7 +199,7 @@ impl<'a> Body<'a> {
             } => {
                 if let Some(code) = crate::native::di::local(statement, self.types, &self.scope)? {
                     self.code.push_str(&code);
-                    self.scope.nullable_scalars.remove(&name.text);
+                    self.scope.nullable_values.remove(&name.text);
                     return Ok(());
                 }
                 if let Some((item, code)) =
@@ -207,7 +207,7 @@ impl<'a> Body<'a> {
                 {
                     self.code
                         .push_str(&format!("let {} = {code};\n", ident("v", &name.text)?));
-                    self.scope.nullable_scalars.insert(name.text.clone(), item);
+                    self.scope.nullable_values.insert(name.text.clone(), item);
                     return Ok(());
                 }
                 let t = ty(self.types, value)?;
@@ -232,7 +232,7 @@ impl<'a> Body<'a> {
                         &self.scope,
                     )?;
                     self.code.push_str(&code);
-                    self.scope.nullable_scalars.remove(&name.text);
+                    self.scope.nullable_values.remove(&name.text);
                     return Ok(());
                 }
                 let collection = self.scope.collections.checked(t);
@@ -269,11 +269,11 @@ impl<'a> Body<'a> {
                     ident("v", &name.text)?,
                     self.emit(value)?
                 ));
-                self.scope.nullable_scalars.remove(&name.text);
+                self.scope.nullable_values.remove(&name.text);
             }
             Stmt::Assign { place, op, value } => {
                 if nullable::binding(place, self.types, &self.scope).is_some() {
-                    return Err("native nullable scalar locals are immutable".into());
+                    return Err("native nullable value locals are immutable".into());
                 }
                 if crate::native::di::shared_place(place, self.types, &self.scope) {
                     return Err("native Shared service is readonly".into());
@@ -424,7 +424,7 @@ impl<'a> Body<'a> {
                 body,
             } => {
                 self.code.push_str("{\n");
-                let bindings = self.scope.nullable_scalars.clone();
+                let bindings = self.scope.nullable_values.clone();
                 self.statement(init)?;
                 let depth = self.loops.len();
                 crate::native::source_map::mark(&mut self.code, cond.span);
@@ -439,7 +439,7 @@ impl<'a> Body<'a> {
                 self.enclosed(body)?;
                 self.loops.pop();
                 self.statement(step)?;
-                self.scope.nullable_scalars = bindings;
+                self.scope.nullable_values = bindings;
                 self.code.push_str("}\n}\n");
             }
             Stmt::Break(_) | Stmt::Continue(_) => {

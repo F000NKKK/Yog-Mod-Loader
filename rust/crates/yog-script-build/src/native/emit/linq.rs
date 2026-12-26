@@ -151,6 +151,9 @@ pub(super) fn emit_value_sequence_equal(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
+    if !scope.proven_record(&plan.element) {
+        return Err("native record SequenceEqual requires generated structural equality".into());
+    }
     let (left, left_reversed) = value_sequence_slice(plan.left, types, scope)?;
     let (right, right_reversed) = value_sequence_slice(plan.right, types, scope)?;
     let result = if left_reversed == right_reversed {
@@ -191,6 +194,11 @@ pub(super) fn emit_value_window(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
+    if matches!(plan.terminal, PipelineTerminal::Contains { .. })
+        && !scope.proven_record(&plan.element)
+    {
+        return Err("native record Contains requires generated structural equality".into());
+    }
     if matches!(
         plan.terminal,
         PipelineTerminal::ElementAt(_) | PipelineTerminal::Contains { .. }
@@ -396,9 +404,9 @@ fn callback_expression(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
-    if scope.nullable_scalars.contains_key(parameter) {
+    if scope.nullable_values.contains_key(parameter) {
         let mut inner = scope.clone();
-        inner.nullable_scalars.remove(parameter);
+        inner.nullable_values.remove(parameter);
         expression(body, types, &inner)
     } else {
         expression(body, types, scope)

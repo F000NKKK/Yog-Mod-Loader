@@ -1,4 +1,4 @@
-//! An owned local or private-field dictionary with a proven scalar or value-record key. Only
+//! An owned local or private-field dictionary with proven scalar or value-record contents. Only
 //! operations that do not observe insertion order are lowered to HashMap.
 //! Views, enumerators, arbitrary aliases and escaping values are rejected.
 
@@ -13,18 +13,11 @@ pub(in crate::native) fn layout(key: &Type, value: &Type, scope: &Scope<'_>) -> 
     let key = match key {
         Type::F32 => "u32".to_owned(),
         Type::F64 => "u64".to_owned(),
-        Type::I32 | Type::I64 | Type::Bool => collection_scalar::scalar(key)?.to_owned(),
-        _ if scope
-            .record_name(key)
-            .is_some_and(|name| scope.record_hash_keys.contains(name)) =>
-        {
-            scope.collection_item(key)?
-        }
-        _ => return Err("unsupported native dictionary key".into()),
+        _ => scope.copy_value_layout(key)?,
     };
     Ok(format!(
         "::std::collections::HashMap<{key}, {}>",
-        collection_scalar::scalar(value)?
+        scope.copy_value_layout(value)?
     ))
 }
 
@@ -33,32 +26,13 @@ pub(in crate::native) fn declared_layout(ty: &ast::Type, scope: &Scope<'_>) -> R
         .collections
         .written_dictionary(ty)
         .ok_or("native dictionary declaration requires the bundled type")?;
-    let key = match &key.kind {
-        ast::TypeKind::Path { path, args }
-            if path.len() == 1
-                && args.is_empty()
-                && scope.record_hash_keys.contains(path[0].text.as_str()) =>
-        {
-            scope.decl_type(key)?
-        }
-        _ => super::decl_type(key)?,
-    };
-    let value = super::decl_type(value)?;
+    let key = scope.copy_value_declaration(key)?;
     let key = match key.as_str() {
         "f32" => "u32",
         "f64" => "u64",
-        "i32" | "i64" | "bool" => key.as_str(),
-        _ if key
-            .strip_prefix("Ys")
-            .is_some_and(|name| scope.record_hash_keys.contains(name)) =>
-        {
-            key.as_str()
-        }
-        _ => return Err("unsupported native dictionary key declaration".into()),
+        _ => key.as_str(),
     };
-    if !matches!(value.as_str(), "i32" | "i64" | "bool" | "f32" | "f64") {
-        return Err("unsupported native dictionary scalar declaration".into());
-    }
+    let value = scope.copy_value_declaration(value)?;
     Ok(format!("::std::collections::HashMap<{key}, {value}>"))
 }
 
@@ -77,7 +51,7 @@ pub(super) fn local(
     if let Some(declared) = declared
         && declared_layout(declared, scope)? != layout
     {
-        return Err("native dictionary local requires the exact key or scalar value type".into());
+        return Err("native dictionary local requires the exact key or value type".into());
     }
     let body = construct(value, types, scope)?;
     Ok(format!(
@@ -141,7 +115,7 @@ fn mutable_place(receiver: &Expr, types: &Types, scope: &Scope<'_>) -> Result<St
 
 fn exact(value: &Expr, expected: &Type, types: &Types, scope: &Scope<'_>) -> Result<String> {
     if ty(types, value)? != expected || types.recast(value).is_some() {
-        return Err("native dictionary argument requires exact key or scalar value type".into());
+        return Err("native dictionary argument requires exact key or value type".into());
     }
     expression(value, types, scope)
 }
@@ -230,19 +204,19 @@ pub(super) fn is_call(value: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
         .is_some()
 }
 
-/// A scalar lookup is lowered only inside a checked null test or coalescing
-/// expression. Nullable values cannot escape as native service or local ABI.
+/// A checked value lookup is lowered only inside null operations or an immutable
+/// lexical Option. Nullable values cannot escape through a native ABI.
 pub(super) fn nullable_lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
     let ExprKind::Call { callee, args } = &value.kind else {
-        return Err("native nullable expression must be a scalar dictionary lookup".into());
+        return Err("native nullable expression must be a value dictionary lookup".into());
     };
     if !matches!(&callee.kind, ExprKind::Member { name, safe: false, .. } if name.text == "TryGetValue")
-        || !matches!(ty(types, value)?, Type::Nullable(item) if collection_scalar::scalar(item).is_ok())
+        || !matches!(ty(types, value)?, Type::Nullable(item) if scope.copy_value_layout(item).is_ok())
         || types.operator(value).is_some()
         || types.conversion(value).is_some()
         || types.recast(value).is_some()
     {
-        return Err("native nullable expression must be an exact scalar dictionary lookup".into());
+        return Err("native nullable expression must be an exact value dictionary lookup".into());
     }
     call(value, callee, args, types, scope, true).ok_or_else(|| {
         "native nullable lookup must resolve to the bundled dictionary".to_string()
@@ -373,6 +347,7 @@ impl DictionaryCall<'_, '_> {
             // Boxed JVM equality treats signed zeros distinctly and NaNs equally.
             Type::F32 | Type::F64 => collection_scalar::float_equality("item", "needle"),
             Type::I32 | Type::I64 | Type::Bool => "*item == needle".to_owned(),
+            _ if self.scope.proven_record(self.item) => "*item == needle".to_owned(),
             _ => return Err("unsupported native dictionary value equality".into()),
         };
         Ok(format!(

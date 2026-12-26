@@ -1,0 +1,51 @@
+public sealed class RecordValues {
+    private Dictionary<FloatSample, FloatSample> _records;
+    private Dictionary<i32, FloatSample> _numbers;
+    private i32 _effects = 0;
+
+    public RecordValues() {
+        _records = new Dictionary<FloatSample, FloatSample>();
+        _numbers = new Dictionary<i32, FloatSample>();
+    }
+
+    public i32 Effects => _effects;
+    public i32 Count => _records.Count;
+    private FloatSample Evaluate(FloatSample value) {
+        _effects += 1;
+        return value;
+    }
+    public bool TryPut(FloatSample key, FloatSample value) => _records.TryAdd(Evaluate(key), Evaluate(value));
+    public void Add(FloatSample key, FloatSample value) { _records.Add(Evaluate(key), Evaluate(value)); }
+    public void Replace(FloatSample key, FloatSample value) { _records[Evaluate(key)] = Evaluate(value); }
+    public readonly FloatSample Read(FloatSample key) => _records[key];
+    public readonly bool HasValue(FloatSample value) => _records.ContainsValue(value);
+    public bool HasEvaluatedValue(FloatSample value) => _records.ContainsValue(Evaluate(value));
+    public FloatSample Eager(FloatSample key, FloatSample fallback) => _records.GetValueOrDefault(Evaluate(key), Evaluate(fallback));
+    public FloatSample Lazy(FloatSample key, FloatSample fallback) => _records.TryGetValue(Evaluate(key)) ?? Evaluate(fallback);
+    public bool Missing(FloatSample key) => _records.TryGetValue(Evaluate(key)) == null;
+    public i32 Narrow(FloatSample key, i32 missing) {
+        let found: FloatSample? = _records.TryGetValue(Evaluate(key));
+        if (found == null) { return missing; }
+        return found.SampleValue.Power;
+    }
+    public FloatSample Saved(FloatSample key, FloatSample fallback) {
+        let found = _records.TryGetValue(Evaluate(key));
+        _records.Clear();
+        return found ?? Evaluate(fallback);
+    }
+    public void PutNumber(i32 key, FloatSample item) { _numbers[key] = item; }
+    public readonly FloatSample ReadNumber(i32 key) => _numbers[key];
+    public bool Remove(FloatSample key) => _records.Remove(key);
+    public void Clear() { _records.Clear(); _numbers.Clear(); }
+
+    public static bool Local(FloatSample key, FloatSample value, FloatSample equal, FloatSample difference) {
+        Dictionary<i32, FloatSample> byNumber = new Dictionary<i32, FloatSample>();
+        let mut byRecord = new Dictionary<FloatSample, FloatSample>();
+        byNumber.Add(1, value);
+        byRecord.Add(key, difference);
+        if (!byNumber.ContainsValue(equal) || byNumber.ContainsValue(difference)) { return false; }
+        if (byRecord.TryAdd(key, value) || byRecord.Count != 1) { return false; }
+        byRecord[key] = value;
+        return byRecord.ContainsValue(equal) && byNumber.Remove(1) && byNumber.Count == 0;
+    }
+}

@@ -1,11 +1,11 @@
-//! Checked native nullable scalar storage. Keep an Option in a lexical
-//! local; only checked null operations and narrowed scalar reads consume it.
+//! Checked native nullable scalar or value-record storage. Keep an Option in a lexical
+//! local; only checked null operations and narrowed value reads consume it.
 use yog_script_analyze::{
     PipelineTerminal, Type, Types,
     ast::{self, Expr, ExprKind, TypeKind},
 };
 
-use super::{Result, Scope, collection_scalar, decl_type, dictionary, ident, linq};
+use super::{Result, Scope, dictionary, ident, linq};
 
 pub(super) fn binding<'e, 's>(
     value: &'e Expr,
@@ -19,13 +19,13 @@ pub(super) fn binding<'e, 's>(
         return None;
     }
     scope
-        .nullable_scalars
+        .nullable_values
         .get(name)
         .map(|item| (name.as_str(), item))
 }
 
 /// A local remembers one checked Option. Explicit type annotations must
-/// agree with the exact scalar, and mutable nullable storage remains outside
+/// agree with the exact value, and mutable nullable storage remains outside
 /// this subset.
 pub(super) fn local(
     declared: Option<&ast::Type>,
@@ -37,32 +37,37 @@ pub(super) fn local(
     let Some(Type::Nullable(item)) = types.of(value) else {
         return Ok(None);
     };
-    let scalar = collection_scalar::scalar(item)?;
+    let layout = scope.copy_value_layout(item)?;
     if mutable {
-        return Err("native nullable scalar locals are immutable".into());
+        return Err("native nullable value locals are immutable".into());
     }
     if let Some(declared) = declared {
         let TypeKind::Nullable(written) = &declared.kind else {
-            return Err("native nullable scalar local requires the exact nullable type".into());
+            return Err("native nullable value local requires the exact nullable type".into());
         };
-        if decl_type(written)? != scalar {
-            return Err("native nullable scalar local requires the exact nullable type".into());
+        if scope.copy_value_declaration(written)? != layout {
+            return Err("native nullable value local requires the exact nullable type".into());
         }
     }
     Ok(Some((item.as_ref().clone(), lookup(value, types, scope)?)))
 }
 
 /// Values outside a null test/coalesce can be read only after the analyzer
-/// has narrowed the exact immutable binding to its scalar. No unchecked
+/// has narrowed the exact immutable binding to its value. No unchecked
 /// unwrapping or additional lookup is introduced.
 pub(super) fn read(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<String>> {
     let (name, item) = binding(value, types, scope)?;
     Some((|| {
         if types.of(value) != Some(item) || types.recast(value).is_some() {
-            return Err("native nullable scalar read requires checked non-null narrowing".into());
+            return Err("native nullable value read requires checked non-null narrowing".into());
         }
+        let kind = if scope.proven_record(item) {
+            "record"
+        } else {
+            "scalar"
+        };
         Ok(format!(
-            "({}).expect(\"checked non-null scalar\")",
+            "({}).expect(\"checked non-null {kind}\")",
             ident("v", name)?
         ))
     })())
@@ -76,11 +81,11 @@ pub(super) fn lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         || types.recast(value).is_some()
         || types.operator(value).is_some()
     {
-        return Err("native nullable scalar lookup cannot erase a conversion".into());
+        return Err("native nullable value lookup cannot erase a conversion".into());
     }
     if let Some((name, item)) = binding(value, types, scope) {
         if !matches!(types.of(value), Some(Type::Nullable(inner)) if inner.as_ref() == item) {
-            return Err("native nullable scalar lookup requires the exact nullable binding".into());
+            return Err("native nullable value lookup requires the exact nullable binding".into());
         }
         return ident("v", name);
     }

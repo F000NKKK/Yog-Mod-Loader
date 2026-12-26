@@ -170,11 +170,31 @@ Private instance fields and fresh locals use `HashMap<Record, scalar>`
 directly, including lookup, assignment, TryAdd/Add, Remove, Clear, and
 immediate nullable lookups. The internal bucket hash is deliberately
 not a cross-backend numerical GetHashCode result; no public hash ABI or
-iteration order is promised. Scalar values only; dictionary record values
-and general custom comparers are separate work. Actual Rust debug/-O
-and JVM tests cover distinct-but-equal nested records, 8,191 differently
-encoded NaNs, signed zero, duplicate rejection and once-only key
-evaluation, private-field ownership and negative custom-hook cases.
+iteration order is promised. The same checked immutable Copy-record proof
+now covers dictionary values, so both `Dictionary<i32, Record>` and
+`Dictionary<Record, Record>` store their payload directly in native
+`HashMap`. Indexer assignment and read, Add/TryAdd, ContainsValue,
+GetValueOrDefault and TryGetValue retain exact value types and source
+argument order. ContainsValue checks the structural equivalence relation;
+record equality/hash hooks are conservatively excluded from all native
+collection comparisons (including list search/removal and LINQ Contains
+and SequenceEqual), while non-comparing list storage remains permitted.
+
+A checked record lookup can be retained as an immutable lexical
+`Option<Record>`, tested for null, consumed with a lazy exact `??`
+fallback, or read after checked non-null narrowing; the copied record
+remains unchanged after the map is cleared or replaced. Nullable fields,
+parameters/returns, arbitrary reference objects, recursive collections,
+mutable nullable locals, iteration order and general custom comparers
+remain separate work. Actual Rust debug/-O and JVM tests cover
+8,191 differently encoded NaN keys **and values**, raw value bit
+preservation, distinct signed zero, missing vs present, duplicate rejection,
+ordered key/value/fallback effects, private-field ownership and negative
+custom-hook/escape cases. A counting system allocator in the native probe
+observed zero allocation/reallocation calls across 10,000 repetitions of
+read, ContainsValue, narrowed/lazy lookup and existing-key replacement
+in a preallocated map, on both debug and optimized Rust. This is measured
+storage/lookup behavior, not a whole-application performance claim.
 
 The local release fixture `native_record_sequence_equal` compares the
 borrowed query with an explicit two-`ToArray` workaround using the same

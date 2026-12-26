@@ -87,7 +87,7 @@ pub(super) struct Scope<'a> {
     pub host_di_owned_parameters: BTreeSet<&'a str>,
     pub host_di_owned_locals: BTreeSet<&'a str>,
     pub host_di_optional_locals: BTreeSet<String>,
-    pub(super) nullable_scalars: BTreeMap<String, Type>,
+    pub(super) nullable_values: BTreeMap<String, Type>,
     pub constants: BTreeSet<&'a str>,
     pub fields: BTreeSet<&'a str>,
     pub readonly_fields: BTreeSet<&'a str>,
@@ -101,7 +101,7 @@ pub(super) struct Scope<'a> {
     pub classes: Option<&'a PublicClassMembers<'a>>,
     pub record_parameters: Option<BTreeSet<&'a str>>,
     pub record_types: BTreeSet<&'a str>,
-    pub record_hash_keys: BTreeSet<&'a str>,
+    pub record_hashable: BTreeSet<&'a str>,
     pub record_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
     pub record_fields: BTreeMap<&'a str, BTreeSet<&'a str>>,
     pub record_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
@@ -155,6 +155,36 @@ impl Scope<'_> {
         } else {
             Ok(collection_scalar::scalar(item)?.into())
         }
+    }
+
+    /// Closed record equality and hashing are both generated from immutable
+    /// members, not overridden by an authored hook (including nested members).
+    fn proven_record(&self, item: &Type) -> bool {
+        self.record_name(item)
+            .is_some_and(|name| self.record_hashable.contains(name))
+    }
+
+    /// Stored values whose copies and collection equality match the JVM contract.
+    fn copy_value_layout(&self, item: &Type) -> Result<String> {
+        if self.proven_record(item) {
+            self.collection_item(item)
+        } else {
+            Ok(collection_scalar::scalar(item)?.into())
+        }
+    }
+
+    fn copy_value_declaration(&self, item: &ast::Type) -> Result<String> {
+        if let ast::TypeKind::Path { path, args } = &item.kind
+            && path.len() == 1
+            && args.is_empty()
+            && (matches!(
+                path[0].text.as_str(),
+                "i32" | "i64" | "bool" | "f32" | "f64"
+            ) || self.record_hashable.contains(path[0].text.as_str()))
+        {
+            return self.decl_type(item);
+        }
+        Err("native copy value requires an exact scalar or proven record declaration".into())
     }
 
     pub(super) fn checked_type(&self, ty: &Type) -> Result<String> {
@@ -613,7 +643,7 @@ fn float32_literal(value: &str) -> Result<String> {
     Ok(format!("f32::from_bits(0x{:08x}u32)", rounded.to_bits()))
 }
 
-/// Fuse checked scalar lookups with nullable operations; the owned
+/// Fuse checked scalar/value-record lookups with nullable operations; the owned
 /// Option is evaluated exactly once, and the fallback only on a miss.
 fn nullable_binary(
     op: BinOp,
@@ -627,8 +657,8 @@ fn nullable_binary(
         && let Type::Nullable(item) = a
     {
         return Some((|| {
-            if item.as_ref() != b || collection_scalar::scalar(item).is_err() {
-                return Err("native coalescing requires an exact scalar fallback".into());
+            if item.as_ref() != b || scope.copy_value_layout(item).is_err() {
+                return Err("native coalescing requires an exact value fallback".into());
             }
             let lookup = nullable::lookup(left, types, scope)?;
             let fallback = expression(right, types, scope)?;
