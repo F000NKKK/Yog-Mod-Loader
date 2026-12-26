@@ -60,9 +60,7 @@ fn run_native(code: &str, driver: &str, label: &str, optimized_only: bool) {
 }
 
 #[test]
-fn nullable_native_binding_restores_outer_value_after_nested_shadowing() {
-    // The existing ordinary JVM generator does not yet rename shadowed
-    // locals; exercise the native lexical binding independently.
+fn nullable_binding_restores_outer_value_after_nested_shadowing_on_both_backends() {
     let source = r#"using System.Linq; public sealed class Shadow {
         public readonly i32 Run(in i32[] array) {
             let item = array.FirstOrDefault();
@@ -74,6 +72,13 @@ fn nullable_native_binding_restores_outer_value_after_nested_shadowing() {
             return result + (item ?? 9);
         }
     }"#;
+    let checked = yog_script_analyze::check("Shadow.ys", source);
+    assert!(checked.problems.is_empty(), "{:?}", checked.problems);
+    let java = yog_script_java::compile("Shadow.ys", source, &checked, "t")
+        .unwrap()
+        .source;
+    assert!(!java.contains("dev.yog.script.Ref<"), "{java}");
+    assert!(java.contains("$ysLocal"), "{java}");
     let code = lower("Shadow.ys", source)
         .unwrap_or_else(|e| panic!("{e:#?}"))
         .code;
@@ -83,6 +88,13 @@ fn nullable_native_binding_restores_outer_value_after_nested_shadowing() {
         "shadow",
         false,
     );
+    let Some(result) = support::run(
+        &[("Shadow.ys", source)],
+        "new t.ShadowScript.Shadow().Run(new int[0]) + \",\" + new t.ShadowScript.Shadow().Run(new int[]{2,3})",
+    ) else {
+        return;
+    };
+    assert_eq!(result, "17,12");
 }
 
 #[test]

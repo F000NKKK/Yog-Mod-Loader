@@ -97,7 +97,7 @@ impl Gen<'_> {
                 let v = value.as_ref().map(|v| self.handed_expr(v));
                 let field = format!("{}{LOCAL_FIELD}{}", Self::ident(&n.text), self.new_state());
                 self.declare_field(&t, &field);
-                self.renamed.push((n.text.clone(), field.clone()));
+                self.renamed.push((self.local_key(n), field.clone()));
                 if let Some(v) = v {
                     self.code.line(format!("{field} = {v};"));
                 }
@@ -178,7 +178,7 @@ impl Gen<'_> {
                 .map_or_else(|| OBJECT.to_string(), |t| self.java(t, false));
             let field = format!("{}{LOCAL_FIELD}{}", Self::ident(&n.text), self.new_state());
             self.declare_field(&t, &field);
-            self.renamed.push((n.text.clone(), field.clone()));
+            self.renamed.push((self.local_key(n), field.clone()));
             self.code.line(format!("{field} = {part};"));
         }
     }
@@ -309,7 +309,7 @@ impl Gen<'_> {
             return;
         };
         let depth = self.renamed.len();
-        self.renamed.push((n.text.clone(), item.clone()));
+        self.renamed.push((self.local_key(n), item.clone()));
         let l = Loop {
             again: self.new_state(),
             past: self.new_state(),
@@ -346,7 +346,7 @@ impl Gen<'_> {
         self.code.line(format!("{at} = {a};"));
         self.code.line(format!("{end} = {b};"));
         let depth = self.renamed.len();
-        self.renamed.push((n.text.clone(), at.clone()));
+        self.renamed.push((self.local_key(n), at.clone()));
         let (top, l) = (
             self.new_state(),
             Loop {

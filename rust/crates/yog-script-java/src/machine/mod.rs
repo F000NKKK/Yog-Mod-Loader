@@ -176,7 +176,7 @@ impl Gen<'_> {
         let source_names: Vec<String> = if params.is_empty() {
             taken.iter().map(|_| IT.to_string()).collect()
         } else {
-            params.iter().map(|p| p.name.text.clone()).collect()
+            params.iter().map(|p| self.local_key(&p.name)).collect()
         };
         let task_arg = match &*ret {
             Type::Own(_, args) => args.first().cloned(),

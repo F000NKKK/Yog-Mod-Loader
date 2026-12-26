@@ -120,7 +120,7 @@ impl Checker<'_, '_, '_> {
                 } = &arg.value.kind
                 {
                     // `out let x`: of the type its parameter gives.
-                    self.bind_as(&name.text, p.clone(), !mutable);
+                    self.bind_lexical(name, p.clone(), !mutable);
                     self.types.set(&arg.value, p.clone());
                 } else if is_lambda(&arg.value)
                     || is_collection(&arg.value)

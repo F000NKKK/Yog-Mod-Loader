@@ -44,7 +44,7 @@ impl Gen<'_> {
             if Binding::is_discard(n) {
                 continue;
             }
-            let name = Self::ident(&n.text);
+            let name = self.local_name(n);
             let Some(part) = self.part_of(of.as_ref(), &t, i) else {
                 return self.not_yet("this taken apart", n.span);
             };

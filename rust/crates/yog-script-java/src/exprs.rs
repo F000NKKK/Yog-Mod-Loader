@@ -73,11 +73,20 @@ impl Gen<'_> {
             {
                 qualified.clone()
             }
-            ExprKind::Ident(name) if let Some(field) = self.field_of(name) => field.to_string(),
-            ExprKind::Ident(name) if self.cells.contains(name) => {
-                format!("{}.{REF_VALUE}", Self::ident(name))
+            ExprKind::Ident(name) if let Some(field) = self.field_of(&self.read_key(e, name)) => {
+                field.to_string()
             }
-            ExprKind::Ident(name) if let Some(read) = self.raw_read(e, name) => read,
+            ExprKind::Ident(name)
+                if self
+                    .types
+                    .local_binding(e)
+                    .is_some_and(|id| self.cells.contains(&id)) =>
+            {
+                format!("{}.{REF_VALUE}", Self::ident(&self.read_key(e, name)))
+            }
+            ExprKind::Ident(name) if let Some(read) = self.raw_read(e, &self.read_key(e, name)) => {
+                read
+            }
             // A generic type's static field: its arguments' set's.
             ExprKind::Ident(name)
                 if !self.types.is_local(e)
@@ -98,7 +107,7 @@ impl Gen<'_> {
             {
                 format!("{}()", Self::ident(name))
             }
-            ExprKind::Ident(name) => Self::ident(name),
+            ExprKind::Ident(name) => Self::ident(&self.read_key(e, name)),
             ExprKind::This => self.this_ref(),
             ExprKind::Base => self.base_ref(),
             ExprKind::Member { expr, name, safe } => self.member(e, expr, &name.text, *safe),
@@ -470,7 +479,7 @@ impl Gen<'_> {
         } else if params.is_empty() {
             vec![yog_script_analyze::ast::IT.to_string()]
         } else {
-            params.iter().map(|p| Self::ident(&p.name.text)).collect()
+            params.iter().map(|p| self.local_name(&p.name)).collect()
         }
     }
 
@@ -491,17 +500,19 @@ impl Gen<'_> {
                 self.code.line(format!("{RETURN} {v};"));
             }
             LambdaBody::Block(stmts) => {
-                for s in stmts {
-                    match s {
-                        // Its last expression, without `;`: its value.
-                        Stmt::Value(v) if !void => {
-                            let v = self.handed_expr(v);
-                            self.code.line(format!("{RETURN} {v};"));
+                self.with_boxed(stmts, |g| {
+                    for s in stmts {
+                        match s {
+                            // Its last expression, without `;`: its value.
+                            Stmt::Value(v) if !void => {
+                                let v = g.handed_expr(v);
+                                g.code.line(format!("{RETURN} {v};"));
+                            }
+                            Stmt::Value(v) => g.expr_stmt(v),
+                            s => g.stmt(s),
                         }
-                        Stmt::Value(v) => self.expr_stmt(v),
-                        s => self.stmt(s),
                     }
-                }
+                });
             }
         }
         self.code.close("");

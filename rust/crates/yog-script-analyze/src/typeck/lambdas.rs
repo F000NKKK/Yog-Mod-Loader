@@ -116,7 +116,7 @@ impl Checker<'_, '_, '_> {
                         }
                         None => given.clone(),
                     };
-                    self.bind(&w.name.text, t);
+                    self.bind_lexical(&w.name, t, false);
                 }
             }
         }
@@ -200,7 +200,7 @@ impl Checker<'_, '_, '_> {
         }
         let ret = self.scoped(|c| {
             for (p, t) in params.iter().zip(&typed) {
-                c.bind(&p.name.text, t.clone().unwrap_or(Type::Unknown));
+                c.bind_lexical(&p.name, t.clone().unwrap_or(Type::Unknown), false);
             }
             match body {
                 LambdaBody::Expr(e) => c.expr(e),

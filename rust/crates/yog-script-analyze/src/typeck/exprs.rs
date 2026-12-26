@@ -38,9 +38,7 @@ impl Checker<'_, '_, '_> {
             ExprKind::Ident(name) => self.ident(e, name),
             ExprKind::This => self.this_expr(e),
             ExprKind::Base => self.base(),
-            ExprKind::Declare { ty, name, mutable } => {
-                self.declare(ty.as_ref(), &name.text, *mutable)
-            }
+            ExprKind::Declare { ty, name, mutable } => self.declare(ty.as_ref(), name, *mutable),
             ExprKind::NameOf(expr) => self.name_of(expr),
             ExprKind::TypeOf(ty) => {
                 self.type_of(ty);
@@ -153,7 +151,7 @@ impl Checker<'_, '_, '_> {
             return Type::Unknown;
         }
         if let Some(depth) = self.scopes.iter().rposition(|s| s.contains_key(name)) {
-            self.types.set_local(e);
+            self.types.set_local(e, self.scopes[depth][name].binding);
             let mut t = self.scopes[depth][name].ty.clone();
             self.local_read(name, &t, depth, e.span);
             if self.is_narrowed(name, depth) {
@@ -488,9 +486,14 @@ impl Checker<'_, '_, '_> {
 /// The unit a suffix names: the game's, or a mod's own by its name.
 impl Checker<'_, '_, '_> {
     /// `out let x`: `x` bound, of its written type (else unknown).
-    fn declare(&mut self, ty: Option<&crate::ast::Type>, name: &str, mutable: bool) -> Type {
+    fn declare(
+        &mut self,
+        ty: Option<&crate::ast::Type>,
+        name: &crate::ast::Name,
+        mutable: bool,
+    ) -> Type {
         let t = ty.map_or(Type::Unknown, |t| self.type_of(t));
-        self.bind_as(name, t.clone(), !mutable);
+        self.bind_lexical(name, t.clone(), !mutable);
         t
     }
 

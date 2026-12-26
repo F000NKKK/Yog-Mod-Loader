@@ -174,7 +174,7 @@ impl Checker<'_, '_, '_> {
         };
         self.scoped(|c| {
             if let Some(n) = value {
-                c.bind_as(&n.text, held, false);
+                c.bind_lexical(n, held, false);
             }
             c.branch(body);
         });
@@ -298,7 +298,7 @@ impl Checker<'_, '_, '_> {
         match (b, t) {
             (Binding::One(n), _) => {
                 self.mark_nominal_type(n.span, &n.text, t);
-                self.bind_as(&n.text, t.clone(), fixed);
+                self.bind_lexical(n, t.clone(), fixed);
             }
             (Binding::Tuple(names), Type::Tuple(items, _)) if names.len() == items.len() => {
                 for (n, item) in names.iter().zip(items) {
@@ -307,7 +307,7 @@ impl Checker<'_, '_, '_> {
                     }
                     self.mark_nominal_type(n.span, &n.text, item);
                     self.types.set_binding(n, item.clone());
-                    self.bind_as(&n.text, item.clone(), fixed);
+                    self.bind_lexical(n, item.clone(), fixed);
                 }
             }
             // A record taken apart by its constructor's parameters, as C#'s
@@ -321,13 +321,13 @@ impl Checker<'_, '_, '_> {
                     }
                     self.mark_nominal_type(n.span, &n.text, &item);
                     self.types.set_binding(n, item.clone());
-                    self.bind_as(&n.text, item, fixed);
+                    self.bind_lexical(n, item, fixed);
                 }
             }
             (Binding::Tuple(names), _) => names
                 .iter()
                 .filter(|n| !Binding::is_discard(n))
-                .for_each(|n| self.bind_as(&n.text, Type::Unknown, fixed)),
+                .for_each(|n| self.bind_lexical(n, Type::Unknown, fixed)),
         }
     }
 
@@ -355,9 +355,9 @@ impl Checker<'_, '_, '_> {
             Pattern::Type { ty, bind: Some(n) } => {
                 let t = self.type_of(ty);
                 self.types.set_binding(n, t.clone());
-                self.bind_as(&n.text, t, true);
+                self.bind_named(n, t, true);
             }
-            Pattern::Let(n) => self.bind_as(&n.text, Type::Unknown, true),
+            Pattern::Let(n) => self.bind_named(n, Type::Unknown, true),
             Pattern::And(a, b) | Pattern::Or(a, b) => {
                 self.bind_pattern(a);
                 self.bind_pattern(b);

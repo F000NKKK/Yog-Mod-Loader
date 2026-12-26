@@ -37,6 +37,7 @@ mod list_arrays;
 mod list_patterns;
 mod load;
 mod local_fns;
+mod local_names;
 mod locks;
 mod machine;
 mod macros;
@@ -209,7 +210,7 @@ pub(crate) struct Gen<'c> {
     /// Constant references in field initializers shadowed by a generated constructor parameter.
     initializer_constants: Vec<(String, String)>,
     /// The method's `ref` and `out` parameters: cells (`x.value`).
-    cells: std::collections::HashSet<String>,
+    cells: std::collections::HashSet<usize>,
     /// What the call being written gives back to its `ref` and `out`
     /// arguments' places after it (`a = $t1.value`).
     given_back: Vec<String>,
@@ -229,7 +230,7 @@ pub(crate) struct Gen<'c> {
     /// catch does not rename existing async machine fields/classes.
     drop_ids: usize,
     /// Conditional ownership flags for synchronous disposable locals.
-    drop_flags: Vec<(String, String)>,
+    drop_flags: Vec<(usize, String)>,
     /// The method's names a pattern binds to a generic type (`x is
     /// List<T> xs`): Java binds them raw, so each is read cast back.
     raw_bound: std::collections::HashSet<String>,
@@ -265,7 +266,7 @@ pub(crate) struct Gen<'c> {
     class_name: String,
     /// The body being written's locals a lambda captures and something
     /// changes: each a cell (`captures.rs`).
-    boxed: std::collections::HashSet<String>,
+    boxed: std::collections::HashSet<usize>,
     /// What the file does when the mods load, for its `$Load`: content
     /// registered, `[Provide]` methods answering.
     on_load: Vec<String>,

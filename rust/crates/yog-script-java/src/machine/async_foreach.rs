@@ -24,7 +24,7 @@ impl Gen<'_> {
         let seq = self.expr(iter);
         let walk = self.field_of_type(Some(&walk_t), &format!("{seq}.{GET_ASYNC_ENUMERATOR}()"));
         let depth = self.renamed.len();
-        self.renamed.push((n.text.clone(), item.clone()));
+        self.renamed.push((self.local_key(n), item.clone()));
         let l = Loop {
             again: self.new_state(),
             past: self.new_state(),

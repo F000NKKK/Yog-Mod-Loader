@@ -173,17 +173,16 @@ impl Gen<'_> {
                     continue;
                 }
             };
-            if self.boxed.contains(&n.text) {
+            if self
+                .boxed
+                .contains(&yog_script_analyze::Types::binding_id(n))
+            {
                 self.not_yet("a local a lambda changes, after a label", n.span);
                 continue;
             }
-            self.code.line(format!(
-                "{} {} = {};",
-                typed.0,
-                Self::ident(&n.text),
-                typed.1
-            ));
-            names.insert(n.text.clone());
+            self.code
+                .line(format!("{} {} = {};", typed.0, self.local_name(n), typed.1));
+            names.insert(self.local_key(n));
         }
         self.hoisted.extend(names.iter().cloned());
         names

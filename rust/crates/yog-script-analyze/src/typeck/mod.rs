@@ -85,6 +85,7 @@ use yog_analysis::Report;
 struct Slot {
     ty: Type,
     fixed: bool,
+    binding: Option<usize>,
 }
 
 pub(crate) struct Checker<'r, 's, 'i> {
@@ -532,10 +533,30 @@ impl Checker<'_, '_, '_> {
     /// `name` bound to a `t`; `fixed`: what it holds is read-only here (a
     /// `let`, an `in` parameter, a `foreach` item, a pattern's name).
     fn bind_as(&mut self, name: &str, ty: Type, fixed: bool) {
+        self.bind_slot(name, ty, fixed, None);
+    }
+
+    fn bind_named(&mut self, name: &crate::ast::Name, ty: Type, fixed: bool) {
+        self.bind_slot(&name.text, ty, fixed, Some(Types::binding_id(name)));
+    }
+
+    /// Ordinary source locals and explicit lambda parameters may shadow
+    /// another binding, even though Java's lexical rules disallow it.
+    fn bind_lexical(&mut self, name: &crate::ast::Name, ty: Type, fixed: bool) {
+        if self
+            .slot(&name.text)
+            .is_some_and(|slot| slot.binding != Some(Types::binding_id(name)))
+        {
+            self.types.mark_shadowed_local(name);
+        }
+        self.bind_named(name, ty, fixed);
+    }
+
+    fn bind_slot(&mut self, name: &str, ty: Type, fixed: bool, binding: Option<usize>) {
         // A new local of the name: nothing proven of an older one holds.
         self.non_null.retain(|(_, n)| n != name);
         if let Some(s) = self.scopes.last_mut() {
-            s.insert(name.to_string(), Slot { ty, fixed });
+            s.insert(name.to_string(), Slot { ty, fixed, binding });
         }
     }
 

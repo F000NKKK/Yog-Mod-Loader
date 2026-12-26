@@ -23,7 +23,7 @@ impl Gen<'_> {
         if let Some(n) = value {
             let t = self.java(&held, false);
             self.code
-                .line(format!("{t} {} = {guard}.{VALUE}();", Self::ident(&n.text)));
+                .line(format!("{t} {} = {guard}.{VALUE}();", self.local_name(n)));
         }
         self.code.open(TRY);
         match body {
@@ -36,7 +36,7 @@ impl Gen<'_> {
             self.code.line(format!(
                 "{guard}.{}({});",
                 crate::stmts::setter(VALUE),
-                Self::ident(&n.text)
+                self.local_name(n)
             ));
         }
         self.code.line(format!("{guard}.{DISPOSE}();"));

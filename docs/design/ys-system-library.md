@@ -2085,3 +2085,30 @@ concurrent writer/cancellation races per runtime with no lost or duplicated
 items. Native internal tests count linked-token observer registrations
 before and after all terminal paths and drop; the JVM fixture checks the
 actual channel and token observer collections after concurrent settlement.
+
+### Lexical local identity in the JVM generator
+
+Ordinary locals, tuple bindings, explicit lambda parameters, foreach and
+for locals can reuse an enclosing spelling. The checker retains the
+exact declaration node of each reference, including writes; the Java
+generator assigns an internal alias only when a declaration shadows
+another active local. Initializers still read the preceding declaration
+before binding the new one. Public signatures and quoted expression
+tree parameter labels keep their original names. Async machine fields
+keep their existing representation; the lookup key follows the same
+checked lexical binding.
+
+Mutable capture analysis and disposable transfer flags use declaration
+identity, not the spelling. A changed captured local gets its own
+Ref cell; an unrelated nullable local or another lambda parameter with
+the same spelling does not. A nested lambda can capture a local in its
+enclosing lambda; disjoint sibling scopes do not share cells. A move of
+a shadowed disposable does not suppress disposal of the outer object.
+Ref/out writeback follows the exact local. The native nullable query
+fixture now runs identical source on both backends (block, foreach,
+for, and named LINQ lambda shadowing), with no spurious JVM Ref cell.
+The JVM regression also covers nested/sibling captures, tuple bindings,
+ref/out, quoted parameter labels and compiled delegates, an async
+lambda, locals across await, and disposal/transfer. Synthetic implicit
+lambda parameters and pattern bindings have not been generalized to
+all forms of lexical shadowing in this step.

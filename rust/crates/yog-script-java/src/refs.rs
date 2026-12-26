@@ -18,11 +18,11 @@ use super::Gen;
 use crate::types::RUNTIME;
 
 /// The `ref` and `out` ones of `params`, by name.
-pub(crate) fn cells(params: &[Param]) -> HashSet<String> {
+pub(crate) fn cells(params: &[Param]) -> HashSet<usize> {
     params
         .iter()
         .filter(|p| matches!(p.pass, Some(Pass::Ref | Pass::Out)))
-        .map(|p| p.name.text.clone())
+        .map(|p| yog_script_analyze::Types::binding_id(&p.name))
         .collect()
 }
 
@@ -84,7 +84,7 @@ impl Gen<'_> {
         match &place.kind {
             ExprKind::Declare { name, .. } => {
                 let t = self.types.of(place).cloned()?;
-                let n = Self::ident(&name.text);
+                let n = self.local_name(name);
                 let declared = self.java(&t, false);
                 self.code.line(format!("{declared} {n};"));
                 // Read by none: an `out`'s place is only written.

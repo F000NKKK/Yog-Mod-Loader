@@ -32,7 +32,7 @@ impl Gen<'_> {
         (params, body): (&[LambdaParam], &LambdaBody),
         quoted: &Quoted,
     ) -> String {
-        let names = self.lambda_names(params, quoted.params.is_empty());
+        let names = tree_names(params, quoted.params.is_empty());
         let LambdaBody::Expr(value) = body else {
             self.not_yet("an expression tree of a block", e.span);
             return String::new();
@@ -41,7 +41,11 @@ impl Gen<'_> {
         let Some(tree) = self.tree(value, &scopes) else {
             return String::new();
         };
-        let compiled = self.lambda_of(&names, body, quoted.ret == Type::Void);
+        let compiled = self.lambda_of(
+            &self.lambda_names(params, quoted.params.is_empty()),
+            body,
+            quoted.ret == Type::Void,
+        );
         format!(
             "{}.{QUOTE}({}, {}, {}0 -> {tree}, ({}) {compiled})",
             self.expressions(),
@@ -68,7 +72,7 @@ impl Gen<'_> {
         let LambdaBody::Expr(value) = body else {
             return self.not_tree(e);
         };
-        let names = self.lambda_names(params, types.is_empty());
+        let names = tree_names(params, types.is_empty());
         let mut inner = scopes.clone();
         inner.push(names.clone());
         let tree = self.tree(value, &inner)?;
@@ -137,4 +141,12 @@ fn binary_factory(op: BinOp) -> Option<&'static str> {
         BinOp::Coalesce => COALESCE,
         BinOp::In => return None,
     })
+}
+
+fn tree_names(params: &[LambdaParam], takes_none: bool) -> Vec<String> {
+    if params.is_empty() && !takes_none {
+        vec![yog_script_analyze::ast::IT.to_string()]
+    } else {
+        params.iter().map(|p| Gen::ident(&p.name.text)).collect()
+    }
 }

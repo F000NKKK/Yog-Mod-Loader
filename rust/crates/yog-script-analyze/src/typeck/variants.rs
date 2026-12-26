@@ -79,7 +79,7 @@ impl Checker<'_, '_, '_> {
         match p {
             Pattern::Let(n) => {
                 self.types.set_binding(n, on.clone());
-                self.bind_as(&n.text, on.clone(), true);
+                self.bind_named(n, on.clone(), true);
             }
             Pattern::Variant { path, args } => {
                 self.mark_pattern_case(path, on);

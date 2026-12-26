@@ -1,0 +1,116 @@
+using System.Linq;
+using System.Linq.Expressions;
+using System.Threading.Tasks;
+
+public sealed class LexicalBindings {
+    private static void Bump(ref i32 number) { number += 1; }
+    private static bool Get(out i32 number) { number = 6; return true; }
+
+    public static i32 Captures(in i32[] values) {
+        let mut item = 10;
+        Action outer = () => { item += 1; };
+        let mut result = 0;
+        {
+            let mut item = 20;
+            Action inner = () => { item += 2; };
+            inner();
+            result += item;
+        }
+        outer();
+        result += values.Count(item => item > 0);
+        {
+            let item = 7;
+            Func<i32> read = () => item;
+            result += read();
+        }
+        return result + item;
+    }
+
+    public static i32 RefShadow(ref i32 value) {
+        {
+            let mut value = 4;
+            Bump(ref value);
+            if (value != 5) { return -1; }
+        }
+        {
+            if (Get(out let value)) {
+                if (value != 6) { return -2; }
+            }
+        }
+        Bump(ref value);
+        return value;
+    }
+
+    public static i32 NestedCapture() {
+        let value = 11;
+        Func<i32> make = () => {
+            let mut value = 20;
+            Action step = () => { value += 3; };
+            step();
+            return value;
+        };
+        return value + make();
+    }
+
+    public static string Siblings() {
+        let mut result = "";
+        {
+            let mut item = 3;
+            Action step = () => { item += 4; };
+            step();
+            result = result + item;
+        }
+        {
+            let item = "text";
+            Func<string> read = () => item;
+            result = result + read();
+        }
+        return result;
+    }
+
+    public static i32 Tuples() {
+        let first = 12;
+        let mut sum = 0;
+        {
+            let (first, second) = (2, 4);
+            sum += first + second;
+        }
+        return first + sum;
+    }
+
+    public static bool Quoted() {
+        let item = 11;
+        Expression<Func<i32, bool>> tree = item => item > 0;
+        let predicate = tree.Compile();
+        return tree.Parameters[0].Name == "item" && predicate(1) && !predicate(0) && item == 11;
+    }
+
+    public static i32 AsyncLambda() {
+        let value = 10;
+        Func<i32, Task<i32>> add = async value => {
+            await Task.Yield();
+            return value + 1;
+        };
+        return value + add(4).Result;
+    }
+
+    public static async Task<i32> AcrossAwait(in i32[] values) {
+        let item = 10;
+        let mut result = 0;
+        {
+            let item = 20;
+            await Task.Yield();
+            result += item;
+        }
+        result += values.Count(item => item > 0);
+        return result + item;
+    }
+
+    public static void DisposeShadow(bool transfer, Action outerDrop, Action innerDrop, Action<IDisposable> receive) {
+        let scope = new ScopeOwnershipProbe(outerDrop);
+        {
+            let scope = new ScopeOwnershipProbe(innerDrop);
+            if (transfer) { receive(move scope); }
+        }
+    }
+}

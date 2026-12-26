@@ -150,16 +150,19 @@ impl Gen<'_> {
         } else {
             modifier(FINAL)
         };
-        let name = Self::ident(&n.text);
+        let name = self.local_name(n);
         // Declared before its block's dispatch loop: set here.
-        if self.hoisted.contains(&n.text) {
+        if self.hoisted.contains(&self.local_key(n)) {
             if let Some(v) = value {
                 let v = self.handed_expr(v);
                 self.code.line(format!("{name} = {v};"));
             }
             return;
         }
-        if self.boxed.contains(&n.text) {
+        if self
+            .boxed
+            .contains(&yog_script_analyze::Types::binding_id(n))
+        {
             return self.boxed_local(n, (written, value));
         }
         let Some(v) = value else {
@@ -206,10 +209,10 @@ impl Gen<'_> {
             (None, None) => yog_script_ids::jvm::OBJECT.to_string(),
         };
         let v = value.map(|v| self.handed_expr(v)).unwrap_or_default();
-        let name = Self::ident(&n.text);
+        let name = self.local_name(n);
         self.code
             .line(format!("{FINAL} {REF}<{ty}> {name} = {NEW} {REF}<>({v});"));
-        self.cells.insert(n.text.clone());
+        self.cells.insert(yog_script_analyze::Types::binding_id(n));
     }
 
     /// `f` writing a body of `stmts`: its locals a lambda captures and
@@ -217,7 +220,7 @@ impl Gen<'_> {
     pub(crate) fn with_boxed<R>(&mut self, stmts: &[Stmt], f: impl FnOnce(&mut Self) -> R) -> R {
         // A local function's code keeps the cells of the method around it.
         let mut boxed = self.boxed.clone();
-        boxed.extend(crate::captures::boxed_locals(stmts));
+        boxed.extend(crate::captures::boxed_locals(stmts, self.types));
         let outer = std::mem::replace(&mut self.boxed, boxed);
         let cells = self.cells.clone();
         let out = f(self);
@@ -621,7 +624,7 @@ impl Gen<'_> {
             }
             return;
         };
-        let name = Self::ident(&n.text);
+        let name = self.local_name(n);
         if let ExprKind::Range {
             from,
             to,
@@ -673,11 +676,8 @@ impl Gen<'_> {
             let Some(part) = self.part_of(item.as_ref(), &each, i) else {
                 return self.not_yet("this taken apart", n.span);
             };
-            self.code.line(format!(
-                "{} {VAR} {} = {part};",
-                FINAL,
-                Self::ident(&n.text)
-            ));
+            self.code
+                .line(format!("{} {VAR} {} = {part};", FINAL, self.local_name(n)));
         }
         self.loop_body(|g| match body {
             Stmt::Block(b) | Stmt::Unsafe(b, _) | Stmt::Checked(b, _) => g.block_stmts(b),
@@ -719,7 +719,7 @@ impl Gen<'_> {
         };
         let name = params.first().map_or_else(
             || yog_script_analyze::ast::IT.to_string(),
-            |p| Self::ident(&p.name.text),
+            |p| self.local_name(&p.name),
         );
         self.code
             .open(format!("{event}.on({BUS_PRIORITY}, ({name}) ->"));

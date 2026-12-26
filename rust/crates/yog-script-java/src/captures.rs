@@ -6,55 +6,54 @@ use std::collections::HashSet;
 
 use yog_script_analyze::ast::{Expr, ExprKind, LambdaBody, Pass, Stmt};
 
-/// The locals of `stmts` (a method's body) a lambda captures and that are
-/// changed: by name, anywhere in it.
-pub(crate) fn boxed_locals(stmts: &[Stmt]) -> HashSet<String> {
-    let mut seen = Seen::default();
+/// The exact local declarations captured and changed by the body's lambdas.
+pub(crate) fn boxed_locals(stmts: &[Stmt], types: &yog_script_analyze::Types) -> HashSet<usize> {
+    let mut seen = Seen {
+        types,
+        declared: HashSet::new(),
+        captured: HashSet::new(),
+        changed: HashSet::new(),
+    };
     stmts.iter().for_each(|s| seen.stmt(s, false));
     seen.declared
         .into_iter()
-        .filter(|n| seen.captured.contains(n) && seen.changed.contains(n))
+        .filter(|id| seen.captured.contains(id) && seen.changed.contains(id))
         .collect()
 }
-
-#[derive(Default)]
-struct Seen {
-    /// The method's own locals (not a lambda's).
-    declared: HashSet<String>,
-    captured: HashSet<String>,
-    changed: HashSet<String>,
-    /// The names each lambda being gone through declares (its parameters,
-    /// its locals), innermost last: one of those isn't a capture.
-    lambdas: Vec<HashSet<String>>,
+struct Seen<'a> {
+    types: &'a yog_script_analyze::Types,
+    declared: HashSet<usize>,
+    captured: HashSet<usize>,
+    changed: HashSet<usize>,
 }
-
-impl Seen {
-    /// `name` declared where the walk is: the method's, or the lambda's.
-    fn declare(&mut self, name: &str) {
-        match self.lambdas.last_mut() {
-            Some(own) => {
-                own.insert(name.to_string());
+impl Seen<'_> {
+    fn declare(&mut self, binding: &yog_script_analyze::ast::Binding, inside: bool) {
+        use yog_script_analyze::{Types, ast::Binding};
+        if inside {
+            return;
+        }
+        match binding {
+            Binding::One(n) => {
+                self.declared.insert(Types::binding_id(n));
             }
-            None => {
-                self.declared.insert(name.to_string());
+            Binding::Tuple(names) => {
+                self.declared.extend(
+                    names
+                        .iter()
+                        .filter(|n| !Binding::is_discard(n))
+                        .map(Types::binding_id),
+                );
             }
         }
     }
-
-    /// Whether `name` is a lambda's own, there.
-    fn lambdas_own(&self, name: &str) -> bool {
-        self.lambdas.iter().any(|own| own.contains(name))
-    }
 }
 
-impl Seen {
+impl Seen<'_> {
     /// A local function's code: reaching the block's locals as a lambda's does.
     fn local_function(&mut self, d: &yog_script_analyze::ast::Decl) {
         let yog_script_analyze::ast::DeclKind::Method(m) = &d.kind else {
             return;
         };
-        self.lambdas
-            .push(m.params.iter().map(|p| p.name.text.clone()).collect());
         match &m.body {
             Some(yog_script_analyze::ast::MethodBody::Expr(x)) => self.expr(x, true),
             Some(yog_script_analyze::ast::MethodBody::Block(b)) => {
@@ -62,7 +61,6 @@ impl Seen {
             }
             None => {}
         }
-        self.lambdas.pop();
     }
 
     /// A `switch` statement: its value, its guards, its sections.
@@ -85,7 +83,7 @@ impl Seen {
             Stmt::Goto(..) | Stmt::Label(_) => {}
             Stmt::Switch { expr, sections } => self.switch(expr, sections, inside),
             Stmt::Local { binding, value, .. } => {
-                binding.names().for_each(|name| self.declare(name));
+                self.declare(binding, inside);
                 if let Some(v) = value {
                     self.expr(v, inside);
                 }
@@ -112,7 +110,7 @@ impl Seen {
                 body,
                 ..
             } => {
-                binding.names().for_each(|name| self.declare(name));
+                self.declare(binding, inside);
                 self.expr(iter, inside);
                 self.stmt(body, inside);
             }
@@ -154,18 +152,15 @@ impl Seen {
     /// `e`, `inside` a lambda (what it names captured).
     fn expr(&mut self, e: &Expr, inside: bool) {
         match &e.kind {
-            ExprKind::Ident(n) if inside && !self.lambdas_own(n) => {
-                self.captured.insert(n.clone());
-            }
-            ExprKind::Lambda { params, body, .. } => {
-                self.lambdas
-                    .push(params.iter().map(|p| p.name.text.clone()).collect());
-                match body {
-                    LambdaBody::Expr(x) => self.expr(x, true),
-                    LambdaBody::Block(stmts) => stmts.iter().for_each(|s| self.stmt(s, true)),
+            ExprKind::Ident(_) if inside => {
+                if let Some(id) = self.types.local_binding(e) {
+                    self.captured.insert(id);
                 }
-                self.lambdas.pop();
             }
+            ExprKind::Lambda { body, .. } => match body {
+                LambdaBody::Expr(x) => self.expr(x, true),
+                LambdaBody::Block(stmts) => stmts.iter().for_each(|s| self.stmt(s, true)),
+            },
             ExprKind::Unary { op, expr } if op.steps() => {
                 self.changed_place(expr);
                 self.expr(expr, inside);
@@ -187,10 +182,8 @@ impl Seen {
 
     /// `place` written: a local's name changed.
     fn changed_place(&mut self, place: &Expr) {
-        if let ExprKind::Ident(n) = &place.kind
-            && !self.lambdas_own(n)
-        {
-            self.changed.insert(n.clone());
+        if let Some(id) = self.types.local_binding(place) {
+            self.changed.insert(id);
         }
     }
 }

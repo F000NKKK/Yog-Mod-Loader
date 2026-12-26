@@ -300,7 +300,7 @@ impl Checker<'_, '_, '_> {
             if let Some(d) = &p.default {
                 self.fits(d, &t);
             }
-            self.bind_as(&p.name.text, t, p.pass == Some(crate::ast::Pass::In));
+            self.bind_named(&p.name, t, p.pass == Some(crate::ast::Pass::In));
         }
     }
 

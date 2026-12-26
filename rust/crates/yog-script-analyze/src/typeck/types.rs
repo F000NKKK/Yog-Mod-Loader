@@ -2,7 +2,7 @@
 //! to write the code (a local's declaration, a value boxed, a switch's
 //! result) and an editor to show.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, num::NonZeroUsize};
 
 use super::model::Type;
 use crate::ast::Expr;
@@ -69,7 +69,9 @@ pub struct Types {
     assigned: HashMap<usize, OperatorUse>,
     /// The names that are a local's or a parameter's (not a member's), by
     /// the name's expression.
-    locals: std::collections::HashSet<usize>,
+    locals: HashMap<usize, Option<NonZeroUsize>>,
+    /// Only declarations that shadow an enclosing local need a Java alias.
+    shadowed_locals: HashMap<usize, usize>,
     /// The bound a type parameter's value is reached through, by the
     /// value (`t.Score()` of `where T : IScore`: `IScore`).
     bounded: HashMap<usize, Type>,
@@ -402,7 +404,7 @@ impl Types {
 
     /// Whether name `e` is a local's or a parameter's (not a member's).
     pub fn is_local(&self, e: &Expr) -> bool {
-        self.locals.contains(&key(e))
+        self.locals.contains_key(&key(e))
     }
 
     /// What lambda `e` captures: locals of the code around it, `this`,
@@ -452,8 +454,36 @@ impl Types {
         key(e)
     }
 
-    pub(super) fn set_local(&mut self, e: &Expr) {
-        self.locals.insert(key(e));
+    pub(super) fn set_local(&mut self, e: &Expr, binding: Option<usize>) {
+        self.locals
+            .insert(key(e), binding.and_then(NonZeroUsize::new));
+    }
+
+    /// The exact authored declaration a local read or write refers to.
+    /// Synthetic slots, such as an implicit lambda item, have no Name node.
+    pub fn local_binding(&self, e: &Expr) -> Option<usize> {
+        self.locals
+            .get(&key(e))
+            .copied()
+            .flatten()
+            .map(NonZeroUsize::get)
+    }
+
+    /// Identity of a Name node in the checked tree (not its spelling or span).
+    pub fn binding_id(n: &crate::ast::Name) -> usize {
+        std::ptr::from_ref(n) as usize
+    }
+
+    pub(super) fn mark_shadowed_local(&mut self, n: &crate::ast::Name) {
+        let next = self.shadowed_locals.len() + 1;
+        self.shadowed_locals
+            .entry(Self::binding_id(n))
+            .or_insert(next);
+    }
+
+    /// Stable compiler-local alias number for a declaration that shadows another.
+    pub fn local_alias(&self, binding: usize) -> Option<usize> {
+        self.shadowed_locals.get(&binding).copied()
     }
 
     pub(super) fn set_method(&mut self, e: &Expr, used: MethodUse) {
