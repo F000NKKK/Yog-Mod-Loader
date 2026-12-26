@@ -92,7 +92,7 @@ pub(super) enum AwaitKind {
 enum Operation {
     Read(String, Option<String>),
     Wait(String, Option<String>),
-    Write(String, String),
+    Write(String, String, Option<String>),
     Completion(String),
 }
 
@@ -281,7 +281,21 @@ impl ReadyBody<'_> {
                     && self.checked(&arg.value)? == call.item
                     && *call.result == task_type(Vec::new()) =>
             {
-                Operation::Write(call.receiver, self.scalar(&arg.value)?)
+                Operation::Write(call.receiver, self.scalar(&arg.value)?, None)
+            }
+            (CHANNEL_WRITER, "WriteAsync", [arg, token])
+                if call.taken == [call.item.clone(), Type::own(CANCELLATION_TOKEN)]
+                    && self.checked(&arg.value)? == call.item
+                    && *call.result == task_type(Vec::new()) =>
+            {
+                Operation::Write(
+                    call.receiver,
+                    self.scalar(&arg.value)?,
+                    Some(
+                        self.token_expression(&token.value)?
+                            .ok_or("native send requires a checked cancellation token")?,
+                    ),
+                )
             }
             (_, "ReadAsync" | "WaitToReadAsync" | "WriteAsync", _) => {
                 return Err("unsupported native asynchronous channel operation".into());
@@ -303,7 +317,10 @@ impl ReadyBody<'_> {
                 Operation::Wait(receiver, Some(token)) => {
                     format!("{receiver}.wait_to_read_task_cancellable(&{token})")
                 }
-                Operation::Write(receiver, item) => format!("{receiver}.write_task({item})"),
+                Operation::Write(receiver, item, None) => format!("{receiver}.write_task({item})"),
+                Operation::Write(receiver, item, Some(token)) => {
+                    format!("{receiver}.write_task_cancellable({item}, &{token})")
+                }
                 Operation::Completion(receiver) => format!("{receiver}.completion()"),
             }))
     }
@@ -325,8 +342,11 @@ impl ReadyBody<'_> {
             (Operation::Wait(receiver, Some(token)), AwaitKind::Expression) => {
                 format!("({receiver}.wait_to_read_cancellable(&{token}).await?)")
             }
-            (Operation::Write(receiver, item), AwaitKind::Statement) => {
+            (Operation::Write(receiver, item, None), AwaitKind::Statement) => {
                 format!("{receiver}.write({item}).await?")
+            }
+            (Operation::Write(receiver, item, Some(token)), AwaitKind::Statement) => {
+                format!("{receiver}.write_cancellable({item}, &{token}).await?")
             }
             (Operation::Completion(receiver), AwaitKind::Statement) => {
                 format!("let _ = {receiver}.completion().observe().await?")

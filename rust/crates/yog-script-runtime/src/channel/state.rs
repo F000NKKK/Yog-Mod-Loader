@@ -26,7 +26,8 @@ enum Write<T> {
     Accepted,
     Full(T),
     Closed(T),
-    Pending(Task<()>),
+    Pending(Task<()>, Option<Arc<Registration<T>>>),
+    Cancelled(T),
 }
 
 pub(super) enum Read<T> {
@@ -68,28 +69,64 @@ impl<T> ChannelState<T> {
     }
 
     pub(super) fn try_write(&self, item: T) -> Result<(), TryWriteError<T>> {
-        match self.write::<false>(item) {
+        match self.write::<false>(item, None) {
             Write::Accepted => Ok(()),
             Write::Full(item) => Err(TryWriteError::Full(item)),
             Write::Closed(item) => Err(TryWriteError::Closed(item)),
-            Write::Pending(_) => unreachable!("immediate write cannot register"),
+            Write::Pending(..) | Write::Cancelled(_) => {
+                unreachable!("immediate write cannot register")
+            }
         }
     }
 
     pub(super) fn write_task(&self, item: T) -> Task<()> {
-        match self.write::<true>(item) {
+        match self.write::<true>(item, None) {
             Write::Accepted => Task::from_result(()),
             Write::Closed(_) => Task::from_error(TaskError::fault("the channel is completed")),
-            Write::Pending(task) => task,
-            Write::Full(_) => unreachable!("deferred write registers when full"),
+            Write::Pending(task, None) => task,
+            Write::Full(_) | Write::Pending(_, Some(_)) | Write::Cancelled(_) => {
+                unreachable!("plain deferred write registers when full")
+            }
+        }
+    }
+
+    pub(super) fn write_task_cancellable(
+        self: &Arc<Self>,
+        item: T,
+        token: &CancellationToken,
+    ) -> Task<()>
+    where
+        T: Send + Sync + 'static,
+    {
+        if !token.can_be_cancelled() {
+            return self.write_task(item);
+        }
+        match self.write::<true>(item, Some((self, token))) {
+            Write::Accepted => Task::from_result(()),
+            Write::Closed(_) => Task::from_error(TaskError::fault("the channel is completed")),
+            Write::Cancelled(_) => Task::from_error(TaskError::Cancelled),
+            Write::Pending(task, Some(registration)) => {
+                registration.register();
+                task
+            }
+            Write::Pending(_, None) | Write::Full(_) => {
+                unreachable!("cancellable write registers when full")
+            }
         }
     }
 
     /// All forms use the same admission decision. Only an independently
     /// observable blocked write records an item and completion authority.
-    fn write<const REGISTER: bool>(&self, item: T) -> Write<T> {
+    fn write<const REGISTER: bool>(
+        &self,
+        item: T,
+        cancellation: Option<(&Arc<Self>, &CancellationToken)>,
+    ) -> Write<T> {
         let (wake, discarded, direct, readers) = {
             let mut queue = self.queue.lock();
+            if cancellation.is_some_and(|(_, token)| token.is_cancelled()) {
+                return Write::Cancelled(item);
+            }
             if queue.closed {
                 return Write::Closed(item);
             }
@@ -97,7 +134,12 @@ impl<T> ChannelState<T> {
                 match self.mode {
                     BoundedChannelFullMode::Wait => {
                         return if REGISTER {
-                            Write::Pending(queue.pending().write(item))
+                            let registration = cancellation
+                                .map(|(state, token)| Registration::new(state, Kind::Write, token));
+                            Write::Pending(
+                                queue.pending().write(item, registration.clone()),
+                                registration,
+                            )
                         } else {
                             Write::Full(item)
                         };
@@ -291,6 +333,22 @@ impl<T> ChannelState<T> {
     /// Once detached into a writer's batch, cancellation cannot revoke it.
     pub(super) fn cancel_pending(&self, registration: &Arc<Registration<T>>) {
         match registration.kind {
+            Kind::Write => {
+                let removed = {
+                    let mut queue = self.queue.lock();
+                    queue.pending.as_mut().and_then(|pending| {
+                        let position = pending
+                            .writers
+                            .iter()
+                            .position(|op| op.done.matches(registration))?;
+                        pending.writers.remove(position)
+                    })
+                };
+                if let Some(PendingWrite { item, done }) = removed {
+                    drop(item);
+                    done.finish(Err(TaskError::Cancelled));
+                }
+            }
             Kind::Read => {
                 let removed = {
                     let mut queue = self.queue.lock();
@@ -422,6 +480,50 @@ mod tests {
         let _read = other.reader().read_task_cancellable(&token);
         let _ready = other.reader().wait_to_read_task_cancellable(&token);
         assert_eq!(token.signals()[0].observer_count(), 2);
+        drop(other);
+        assert_eq!(token.signals()[0].observer_count(), 0);
+    }
+
+    #[test]
+    fn cancellable_writer_releases_observers_on_each_terminal_path() {
+        let channel =
+            super::super::Channel::<i32>::bounded(NonZeroUsize::MIN, BoundedChannelFullMode::Wait);
+        let writer = channel.writer();
+        let reader = channel.reader();
+        let first = crate::CancellationSource::new();
+        let second = crate::CancellationSource::new();
+        let linked = crate::CancellationSource::linked(&[first.token(), second.token()]);
+        let token = linked.token();
+        writer.try_write(1).unwrap();
+        let task = writer.write_task_cancellable(2, &token);
+        for signal in token.signals() {
+            assert_eq!(signal.observer_count(), 1);
+        }
+        assert_eq!(reader.try_read(), Some(1));
+        assert!(task.is_completed_successfully());
+        for signal in token.signals() {
+            assert_eq!(signal.observer_count(), 0);
+        }
+        let task = writer.write_task_cancellable(3, &token);
+        second.cancel();
+        assert!(task.is_cancelled());
+        for signal in token.signals() {
+            assert_eq!(signal.observer_count(), 0);
+        }
+        assert_eq!(reader.try_read(), Some(2));
+
+        let source = crate::CancellationSource::new();
+        let token = source.token();
+        writer.try_write(4).unwrap();
+        let task = writer.write_task_cancellable(5, &token);
+        writer.complete();
+        assert!(task.is_faulted());
+        assert_eq!(token.signals()[0].observer_count(), 0);
+        let other =
+            super::super::Channel::<i32>::bounded(NonZeroUsize::MIN, BoundedChannelFullMode::Wait);
+        other.writer().try_write(6).unwrap();
+        let _task = other.writer().write_task_cancellable(7, &token);
+        assert_eq!(token.signals()[0].observer_count(), 1);
         drop(other);
         assert_eq!(token.signals()[0].observer_count(), 0);
     }

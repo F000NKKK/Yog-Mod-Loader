@@ -36,6 +36,9 @@ public readonly class ChannelWriter<T> {
     /// Writes `item`, waiting for room (a full bounded channel); faults if closed before admission.
     [Crosses(nameof(item), Crossing.Moved)]
     public Task WriteAsync(T item);
+    /// Cancel a pending write without admitting its item.
+    [Crosses(nameof(item), Crossing.Moved)]
+    public Task WriteAsync(T item, CancellationToken token);
     /// Writes `item`, blocking for room.
     [Crosses(nameof(item), Crossing.Moved)]
     public void Write(T item);

@@ -9,7 +9,7 @@ use yog_sync::Arc;
 
 pub(super) struct PendingWrite<T> {
     pub item: T,
-    pub done: TaskCompletionSource<()>,
+    pub done: PendingOperation<T, ()>,
 }
 
 pub(super) struct Pending<T> {
@@ -33,9 +33,8 @@ impl<T> Pending<T> {
         task
     }
 
-    pub fn write(&mut self, item: T) -> Task<()> {
-        let done = TaskCompletionSource::new();
-        let task = done.task();
+    pub fn write(&mut self, item: T, registration: Option<Arc<Registration<T>>>) -> Task<()> {
+        let (done, task) = PendingOperation::new(registration);
         self.writers.push_back(PendingWrite { item, done });
         task
     }

@@ -1,0 +1,70 @@
+((java.util.function.Supplier<String>) () -> {
+    var channel=dev.yog.script.threading.channels.Channel.<Integer>CreateBounded(1);
+    var reader=channel.Reader();var writer=channel.Writer();
+    var cancelled=new dev.yog.script.threading.CancellationTokenSource();cancelled.Cancel();
+    if(!t.CancellableWriteWorkScript.CancellableWriteWork.Send(writer,1,cancelled.Token()).IsCanceled()||reader.TryRead()!=null)return "pre-cancel";
+    t.CancellableWriteWorkScript.CancellableWriteWork.None(writer,2).Wait();
+    var source=new dev.yog.script.threading.CancellationTokenSource();
+    var pending=t.CancellableWriteWorkScript.CancellableWriteWork.Send(writer,3,source.Token());
+    if(pending.IsCompleted())return "not pending";
+    source.Cancel();
+    if(!pending.IsCanceled()||reader.TryRead()!=2||reader.TryRead()!=null)return "cancel pending";
+    writer.TryWrite(4);
+    var eagerSource=new dev.yog.script.threading.CancellationTokenSource();
+    var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var saved=t.CancellableWriteWorkScript.CancellableWriteWork.Saved(writer,5,eagerSource.Token(),gate.Task());
+    if(reader.TryRead()!=4||reader.TryRead()!=5||saved.IsCompleted())return "eager admission";
+    eagerSource.Cancel();gate.SetResult(9);
+    if(saved.Result()!=9||saved.Result()!=9)return "repeat";
+    writer.TryWrite(6);
+    var cancelSource=new dev.yog.script.threading.CancellationTokenSource();
+    var cancelGate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var blocked=t.CancellableWriteWorkScript.CancellableWriteWork.Saved(writer,7,cancelSource.Token(),cancelGate.Task());
+    cancelSource.Cancel();if(blocked.IsCompleted()||reader.TryRead()!=6||reader.TryRead()!=null)return "unrelated gate";
+    cancelGate.SetResult(1);if(!blocked.IsCanceled())return "saved cancelled";
+    writer.Complete();if(!t.CancellableWriteWorkScript.CancellableWriteWork.None(writer,8).IsFaulted())return "closed";
+    for(var mode:java.util.List.of(dev.yog.script.threading.channels.BoundedChannelFullMode.Wait,dev.yog.script.threading.channels.BoundedChannelFullMode.DropWrite,dev.yog.script.threading.channels.BoundedChannelFullMode.DropNewest,dev.yog.script.threading.channels.BoundedChannelFullMode.DropOldest)){
+        var full=dev.yog.script.threading.channels.Channel.<Integer>CreateBounded(2,mode);
+        full.Writer().TryWrite(1);full.Writer().TryWrite(2);
+        if(!full.Writer().WriteAsync(3,cancelled.Token()).IsCanceled()||full.Reader().TryRead()!=1||full.Reader().TryRead()!=2)return "full mode cancellation";
+    }
+    var closeChannel=dev.yog.script.threading.channels.Channel.<Integer>CreateBounded(1);
+    var closeSource=new dev.yog.script.threading.CancellationTokenSource();
+    closeChannel.Writer().TryWrite(10);
+    var closed=closeChannel.Writer().WriteAsync(11,closeSource.Token());
+    closeChannel.Writer().Complete();closeSource.Cancel();
+    if(!closed.IsFaulted()||closeChannel.Reader().TryRead()!=10||closeChannel.Reader().TryRead()!=null)return "close winner";
+    var modes=java.util.List.of(dev.yog.script.threading.channels.BoundedChannelFullMode.DropWrite,
+        dev.yog.script.threading.channels.BoundedChannelFullMode.DropNewest,
+        dev.yog.script.threading.channels.BoundedChannelFullMode.DropOldest);
+    var expectedItems=new int[][]{{1,2},{1,3},{2,3}};
+    for(int i=0;i<modes.size();i++){
+        var full=dev.yog.script.threading.channels.Channel.<Integer>CreateBounded(2,modes.get(i));
+        var live=new dev.yog.script.threading.CancellationTokenSource();
+        full.Writer().TryWrite(1);full.Writer().TryWrite(2);
+        var accepted=full.Writer().WriteAsync(3,live.Token());live.Cancel();
+        if(!accepted.IsCompletedSuccessfully()||full.Reader().TryRead()!=expectedItems[i][0]||full.Reader().TryRead()!=expectedItems[i][1]||full.Reader().TryRead()!=null)return "committed full mode";
+    }
+    for(int n=0;n<128;n++){
+        final int value=n;
+        var full=dev.yog.script.threading.channels.Channel.<Integer>CreateBounded(1);
+        full.Writer().TryWrite(-1);
+        var token=new dev.yog.script.threading.CancellationTokenSource();
+        var write=full.Writer().WriteAsync(value,token.Token());
+        var admit=new Thread(()->full.Reader().TryRead());
+        var cancel=new Thread(token::Cancel);
+        admit.start();cancel.start();
+        try{admit.join();cancel.join();}catch(InterruptedException interrupted){throw new AssertionError(interrupted);}
+        try{
+            write.Wait();if(full.Reader().TryRead()!=value)return "race admission";
+        }catch(java.util.concurrent.CancellationException expected){if(full.Reader().TryRead()!=null)return "race cancelled item";}
+        if(full.Reader().TryRead()!=null)return "race duplicate";
+        try{
+            var writers=full.getClass().getDeclaredField("writers");writers.setAccessible(true);
+            var callbacks=token.getClass().getDeclaredField("callbacks");callbacks.setAccessible(true);
+            synchronized(full){if(!((java.util.ArrayDeque<?>)writers.get(full)).isEmpty())return "retained writer";}
+            synchronized(token){if(callbacks.get(token)!=null&&!((java.util.Set<?>)callbacks.get(token)).isEmpty())return "retained callback";}
+        }catch(ReflectiveOperationException problem){throw new AssertionError(problem);}
+    }
+    return "PASS";
+}).get()

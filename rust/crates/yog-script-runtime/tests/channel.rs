@@ -703,3 +703,151 @@ fn eager_receive_delivery_and_cancellation_have_one_winner() {
         assert!(outcome.is_ok_and(|ready| *ready) || ready.is_cancelled());
     }
 }
+
+#[test]
+fn eager_cancellable_writes_preserve_fifo_and_commit_only_once() {
+    let channel = bounded(1, Mode::Wait);
+    let reader = channel.reader();
+    let writer = channel.writer();
+    let cancelled = CancellationSource::new();
+    cancelled.cancel();
+    assert!(
+        writer
+            .write_task_cancellable(0, &cancelled.token())
+            .is_cancelled()
+    );
+    assert_eq!(reader.try_read(), None);
+    writer.try_write(1).unwrap();
+    let first = writer.write_task(2);
+    let source = CancellationSource::new();
+    let middle = writer.write_task_cancellable(3, &source.token());
+    let last = writer.write_task_cancellable(4, &CancellationToken::none());
+    assert!(!middle.is_completed());
+    source.cancel();
+    assert!(middle.is_cancelled());
+    assert_eq!(reader.try_read(), Some(1));
+    assert!(first.is_completed_successfully());
+    assert_eq!(reader.try_read(), Some(2));
+    assert!(last.is_completed_successfully());
+    assert_eq!(reader.try_read(), Some(4));
+    assert_eq!(reader.try_read(), None);
+
+    let source = CancellationSource::new();
+    writer.try_write(5).unwrap();
+    let committed = writer.write_task_cancellable(6, &source.token());
+    assert_eq!(reader.try_read(), Some(5));
+    source.cancel();
+    assert!(committed.is_completed_successfully());
+    assert!(wait(committed.observe()).is_ok());
+    assert!(wait(committed.observe()).is_ok());
+    assert_eq!(reader.try_read(), Some(6));
+
+    writer.try_write(7).unwrap();
+    let source = CancellationSource::new();
+    let closed = writer.write_task_cancellable(8, &source.token());
+    writer.complete();
+    assert!(closed.is_faulted());
+    source.cancel();
+    assert!(closed.is_faulted());
+    assert_eq!(reader.try_read(), Some(7));
+    assert_eq!(reader.try_read(), None);
+}
+
+#[test]
+fn cancelled_writes_do_not_trigger_full_mode_eviction() {
+    for mode in [
+        Mode::Wait,
+        Mode::DropWrite,
+        Mode::DropNewest,
+        Mode::DropOldest,
+    ] {
+        let channel = bounded(2, mode);
+        let source = CancellationSource::new();
+        channel.writer().try_write(1).unwrap();
+        channel.writer().try_write(2).unwrap();
+        source.cancel();
+        assert!(
+            channel
+                .writer()
+                .write_task_cancellable(3, &source.token())
+                .is_cancelled()
+        );
+        assert_eq!(channel.reader().try_read(), Some(1));
+        assert_eq!(channel.reader().try_read(), Some(2));
+    }
+}
+
+#[test]
+fn committed_full_mode_writes_survive_later_cancellation() {
+    for (mode, expected) in [
+        (Mode::DropWrite, [1, 2]),
+        (Mode::DropNewest, [1, 3]),
+        (Mode::DropOldest, [2, 3]),
+    ] {
+        let channel = bounded(2, mode);
+        let source = CancellationSource::new();
+        channel.writer().try_write(1).unwrap();
+        channel.writer().try_write(2).unwrap();
+        let task = channel.writer().write_task_cancellable(3, &source.token());
+        source.cancel();
+        assert!(task.is_completed_successfully());
+        assert_eq!(channel.reader().try_read(), Some(expected[0]));
+        assert_eq!(channel.reader().try_read(), Some(expected[1]));
+        assert_eq!(channel.reader().try_read(), None);
+    }
+}
+
+#[test]
+fn eager_write_admission_and_cancellation_have_one_winner() {
+    for value in 0..128 {
+        let channel = bounded(1, Mode::Wait);
+        channel.writer().try_write(-1).unwrap();
+        let source = CancellationSource::new();
+        let task = channel
+            .writer()
+            .write_task_cancellable(value, &source.token());
+        thread::scope(|s| {
+            let reader = channel.reader();
+            s.spawn(move || assert_eq!(reader.try_read(), Some(-1)));
+            s.spawn(|| source.cancel());
+        });
+        match wait(task.observe()) {
+            Ok(_) => assert_eq!(channel.reader().try_read(), Some(value)),
+            Err(TaskError::Cancelled) => assert_eq!(channel.reader().try_read(), None),
+            Err(other) => panic!("{other:?}"),
+        }
+        assert_eq!(channel.reader().try_read(), None);
+    }
+}
+
+#[test]
+fn cancelled_queued_payload_drops_once_outside_the_admission_gate() {
+    struct Payload(Option<Box<dyn FnOnce() + Send + Sync>>);
+    impl Drop for Payload {
+        fn drop(&mut self) {
+            if let Some(action) = self.0.take() {
+                action();
+            }
+        }
+    }
+    let channel = bounded(1, Mode::Wait);
+    let writer = channel.writer();
+    let reader = channel.reader();
+    assert!(writer.try_write(Payload(None)).is_ok());
+    let drops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let source = CancellationSource::new();
+    let payload = {
+        let reader = reader.clone();
+        let drops = drops.clone();
+        Payload(Some(Box::new(move || {
+            assert_eq!(reader.count(), 1);
+            drops.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        })))
+    };
+    let task = writer.write_task_cancellable(payload, &source.token());
+    source.cancel();
+    assert!(task.is_cancelled());
+    assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(reader.try_read().is_some());
+    assert!(reader.try_read().is_none());
+}

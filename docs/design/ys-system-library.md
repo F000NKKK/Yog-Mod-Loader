@@ -2112,3 +2112,34 @@ ref/out, quoted parameter labels and compiled delegates, an async
 lambda, locals across await, and disposal/transfer. Synthetic implicit
 lambda parameters and pattern bindings have not been generalized to
 all forms of lexical shadowing in this step.
+
+### Cancellable channel admission for writers
+
+The bundled `ChannelWriter<T>.WriteAsync(T item, CancellationToken token)`
+overload preserves the same capacity and full-mode contract as the
+existing operation. A pre-cancelled call does not mutate or evict an
+accepted item. A blocked eager write stores its owned item and its
+original completion authority in the shared channel queue; its token
+observation removes that exact queue entry under the admission gate.
+Dropping the item and settling its task take place outside the gate.
+Admission to the buffer and channel closure compete with cancellation
+under the same gate: once a writer has been detached by admission or
+closure, its outcome cannot be revoked. Cancellation leaves other
+queued writers in order. All completion paths detach token observers.
+
+The native lowering recognizes the exact bundled overload. Direct
+`await writer.WriteAsync(item, token)` uses the existing fused,
+cancellation-biased send future in the enclosing frame; a saved task
+uses the channel-owned eager authority, not a race against an independently
+running send or a forwarded task. None keeps the original unobserved
+path. JVM uses the same monitored admission queue, exact pending entry
+identity and disposable token registration; no external worker is
+created. Native support is still the checked scalar channel subset,
+not an arbitrary generic or void-returning async ABI.
+
+Tests exercise pre-cancelled calls, pending FIFO cancellation, committed
+full-mode outcomes, cancellation/closure, actual 128 reader/cancel
+races on each runtime, reentrant payload destruction outside the gate,
+token observer cleanup on success/cancel/close/drop, eager send before
+an unrelated gate and repeated task observation in generated Rust
+(debug/release) and actual Java.

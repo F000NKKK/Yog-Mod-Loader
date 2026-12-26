@@ -1,0 +1,23 @@
+using System.Threading;
+using System.Threading.Tasks;
+using System.Threading.Channels;
+
+public sealed class CancellableWriteWork {
+    public static async Task<i32> Send(ChannelWriter<i32> writer, i32 item, CancellationToken token) {
+        await writer.WriteAsync(item, token);
+        return item;
+    }
+
+    public static async Task<i32> Saved(ChannelWriter<i32> writer, i32 item, CancellationToken token, Task<i32> gate) {
+        let sent = writer.WriteAsync(item, token);
+        let result = await gate;
+        await sent;
+        await sent;
+        return result;
+    }
+
+    public static async Task<i32> None(ChannelWriter<i32> writer, i32 item) {
+        await writer.WriteAsync(item, CancellationToken.None);
+        return item;
+    }
+}

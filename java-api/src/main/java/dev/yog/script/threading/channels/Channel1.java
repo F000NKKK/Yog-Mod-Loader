@@ -79,16 +79,29 @@ public final class Channel1<T> extends TypedObject {
 
     /** {@code item} written once there's room. */
     Task writeAsync(T item) {
+        return writeAsync(item, CancellationToken.None());
+    }
+
+    Task writeAsync(T item, CancellationToken token) {
         Admission admission;
         List<Task1<Boolean>> woken;
+        Pending<T> pending = null;
         synchronized (this) {
-            admission = admit(item);
-            if (admission == Admission.Full) {
+            if (token.IsCancellationRequested()) {
                 Task done = new Task();
-                writers.addLast(new Pending<>(item, done));
+                done.tryCancel();
                 return done;
             }
+            admission = admit(item);
+            if (admission == Admission.Full) {
+                pending = new Pending<>(item, new Task());
+                writers.addLast(pending);
+            }
             woken = admission == Admission.Accepted ? takeReaders() : List.of();
+        }
+        if (pending != null) {
+            observeWriteCancellation(pending, token);
+            return pending.done();
         }
         if (admission == Admission.Closed) {
             Task done = new Task();
@@ -97,6 +110,24 @@ public final class Channel1<T> extends TypedObject {
         }
         Task.publishObservers(woken, t -> t.finish(true));
         return Task.CompletedTask();
+    }
+
+    /** Cancel only the exact queued item. Admission/closure removes it under
+     * the same monitor; once detached, that outcome wins. */
+    private void observeWriteCancellation(Pending<T> pending, CancellationToken token) {
+        if (!token.CanBeCanceled() || pending.done().IsCompleted()) {
+            return;
+        }
+        IDisposable registration = token.Register(() -> {
+            boolean removed;
+            synchronized (this) {
+                removed = writers.removeIf(entry -> entry == pending);
+            }
+            if (removed) {
+                pending.done().tryCancel();
+            }
+        });
+        pending.done().onDoneUncaptured(registration::Dispose);
     }
 
     private dev.yog.script.YsPanic closedWrite() {

@@ -1,5 +1,5 @@
 //! A cancelled pending operation is removed under the channel's admission
-//! gate. A writer that has already selected it wins; no task race can
+//! gate. An admission that has already selected it wins; no task race can
 //! consume a value on behalf of an independently cancelled observer.
 use std::task::{Context, Wake, Waker};
 use yog_sync::{Arc, Mutex, Weak};
@@ -11,6 +11,7 @@ use crate::{CancellationToken, cancellation::observers::CancellationObservers};
 pub(super) enum Kind {
     Read,
     Ready,
+    Write,
 }
 
 pub(super) struct Registration<T> {

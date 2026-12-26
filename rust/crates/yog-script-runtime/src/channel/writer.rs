@@ -43,6 +43,16 @@ impl<T> ChannelWriter<T> {
         self.state.write_task(item)
     }
 
+    /// Eager cancellation-aware send. Once admitted, the value cannot be
+    /// revoked by cancellation; a still-queued value is removed and dropped.
+    #[must_use]
+    pub fn write_task_cancellable(&self, item: T, token: &CancellationToken) -> Task<()>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.state.write_task_cancellable(item, token)
+    }
+
     /// Close admission, waking readers and blocked writers. Accepted items
     /// remain readable; closure does not admit previously blocked writes.
     pub fn complete(&self) -> bool {

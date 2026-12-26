@@ -1158,3 +1158,33 @@ fn cancellable_receive_matches_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const CANCELLABLE_WRITE: &str = include_str!("fixtures/native_async/CancellableWriteWork.ys");
+
+#[test]
+fn cancellable_writer_has_direct_and_eager_native_paths() {
+    let code = lower_project_with_runtime(&[NativeSource {
+        name: "CancellableWriteWork.ys",
+        text: CANCELLABLE_WRITE,
+    }])
+    .unwrap()
+    .code;
+    assert!(code.contains(".write_cancellable(v_item, &v_token).await?"));
+    assert!(code.contains(".write_task_cancellable(v_item, &v_token)"));
+    run_native(
+        "CancellableWriteWork.ys",
+        CANCELLABLE_WRITE,
+        include_str!("fixtures/native_async/cancellable-write-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn cancellable_writer_matches_real_jvm() {
+    let Some(result) = support::run(
+        &[("CancellableWriteWork.ys", CANCELLABLE_WRITE)],
+        include_str!("fixtures/native_async/cancellable-write-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
