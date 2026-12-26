@@ -2,6 +2,7 @@
 
 use std::any::Any;
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 use yog_sync::Mutex;
 
@@ -139,17 +140,29 @@ pub(crate) fn slots(requires_async: &[bool], order: &[usize]) -> Vec<Slot> {
         .collect()
 }
 
-pub(crate) fn release(slots: &mut [Slot]) {
-    // Drop consumers first; escaped Arc handles still obey Rust ownership.
+pub(crate) fn release(disposal: Option<Box<Disposal>>, slots: &mut [Slot]) {
+    // Abandon an unfinished disposer before releasing the corresponding
+    // dependency slots. A panicking user destructor must not skip the
+    // remaining reverse-order releases, including during an outer unwind.
+    let mut first_panic = catch_unwind(AssertUnwindSafe(|| drop(disposal))).err();
     for slot in slots.iter_mut().rev() {
-        drop(slot.take());
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| drop(slot.take())))
+            && first_panic.is_none()
+        {
+            first_panic = Some(payload);
+        }
+    }
+    // Never replace an already-unwinding factory/user panic.
+    if let Some(payload) = first_panic
+        && !std::thread::panicking()
+    {
+        resume_unwind(payload);
     }
 }
 
 impl Drop for Graph {
     fn drop(&mut self) {
-        drop(self.disposal.get_mut().take());
-        release(&mut self.singletons);
+        release(self.disposal.get_mut().take(), &mut self.singletons);
     }
 }
 

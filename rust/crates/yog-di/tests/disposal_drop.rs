@@ -160,3 +160,168 @@ fn explicit_scope_disposal_drains_dependencies_after_plain_drop_panic() {
         assert_disposal(scope.dispose_async(), &expected, &calls);
     }
 }
+
+type DropOrder = Arc<std::sync::Mutex<Vec<&'static str>>>;
+
+struct LeafOrder(DropOrder);
+struct MiddleOrder(DropOrder);
+struct TopOrder(DropOrder);
+
+impl Drop for LeafOrder {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().push("leaf");
+    }
+}
+impl Drop for MiddleOrder {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().push("middle");
+    }
+}
+impl Drop for TopOrder {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().push("top");
+        panic!("top drop");
+    }
+}
+
+fn verify_implicit_drop_order(lifetime: Lifetime, outer_panic: bool) {
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut builder = ContainerBuilder::new();
+    let trace = Arc::clone(&order);
+    builder
+        .register::<LeafOrder, _, _>(lifetime, (), move |()| {
+            Arc::new(LeafOrder(Arc::clone(&trace)))
+        })
+        .unwrap();
+    let trace = Arc::clone(&order);
+    builder
+        .register::<MiddleOrder, _, _>(lifetime, dependency::<LeafOrder>(), move |_| {
+            Arc::new(MiddleOrder(Arc::clone(&trace)))
+        })
+        .unwrap();
+    let trace = Arc::clone(&order);
+    builder
+        .register::<TopOrder, _, _>(lifetime, dependency::<MiddleOrder>(), move |_| {
+            Arc::new(TopOrder(Arc::clone(&trace)))
+        })
+        .unwrap();
+    let root = builder.build().unwrap();
+    let scope = root.scope();
+    scope.resolve::<TopOrder>().unwrap();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if outer_panic {
+            panic!("outer panic");
+        }
+        drop(scope);
+        if lifetime == Lifetime::Singleton {
+            drop(root);
+        }
+    }));
+    let payload = result.expect_err("the original drop panic must remain observable");
+    let expected = if outer_panic {
+        "outer panic"
+    } else {
+        "top drop"
+    };
+    assert_eq!(payload.downcast_ref::<&str>(), Some(&expected));
+    assert_eq!(*order.lock().unwrap(), ["top", "middle", "leaf"]);
+}
+
+#[test]
+fn implicit_scoped_drop_panic_keeps_reverse_dependency_order() {
+    verify_implicit_drop_order(Lifetime::Scoped, false);
+}
+
+#[test]
+fn implicit_singleton_drop_panic_keeps_reverse_dependency_order() {
+    verify_implicit_drop_order(Lifetime::Singleton, false);
+}
+
+#[test]
+fn implicit_drop_during_unwind_preserves_outer_panic_and_order() {
+    verify_implicit_drop_order(Lifetime::Scoped, true);
+    verify_implicit_drop_order(Lifetime::Singleton, true);
+}
+
+struct PendingTop(DropOrder);
+struct AbandonedDisposer(Arc<PendingTop>);
+
+impl Future for AbandonedDisposer {
+    type Output = Result<(), Error>;
+
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
+        Poll::Pending
+    }
+}
+
+impl Drop for AbandonedDisposer {
+    fn drop(&mut self) {
+        self.0.0.lock().unwrap().push("pending disposer");
+        panic!("abandoned disposer");
+    }
+}
+
+fn verify_abandoned_disposer(lifetime: Lifetime) {
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut builder = ContainerBuilder::new();
+    let trace = Arc::clone(&order);
+    builder
+        .register::<LeafOrder, _, _>(lifetime, (), move |()| {
+            Arc::new(LeafOrder(Arc::clone(&trace)))
+        })
+        .unwrap();
+    let trace = Arc::clone(&order);
+    builder
+        .register::<MiddleOrder, _, _>(lifetime, dependency::<LeafOrder>(), move |_| {
+            Arc::new(MiddleOrder(Arc::clone(&trace)))
+        })
+        .unwrap();
+    let trace = Arc::clone(&order);
+    builder
+        .register::<PendingTop, _, _>(lifetime, dependency::<MiddleOrder>(), move |_| {
+            Arc::new(PendingTop(Arc::clone(&trace)))
+        })
+        .unwrap();
+    builder
+        .on_dispose_async::<PendingTop, _, _>(AbandonedDisposer)
+        .unwrap();
+    let mut root = builder.build().unwrap();
+    let mut scope = root.scope();
+    scope.resolve::<PendingTop>().unwrap();
+    let result = if lifetime == Lifetime::Singleton {
+        drop(scope);
+        {
+            let mut pending = pin!(root.dispose_async());
+            assert!(
+                pending
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending()
+            );
+        }
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(root)))
+    } else {
+        {
+            let mut pending = pin!(scope.dispose_async());
+            assert!(
+                pending
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending()
+            );
+        }
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(scope)))
+    };
+    let panic = result.expect_err("the abandoned disposer panic remains observable");
+    assert_eq!(panic.downcast_ref::<&str>(), Some(&"abandoned disposer"));
+    assert_eq!(
+        *order.lock().unwrap(),
+        ["pending disposer", "middle", "leaf"]
+    );
+}
+
+#[test]
+fn abandoned_disposer_panic_drains_scoped_and_singleton_dependencies() {
+    verify_abandoned_disposer(Lifetime::Scoped);
+    verify_abandoned_disposer(Lifetime::Singleton);
+}

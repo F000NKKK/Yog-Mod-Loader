@@ -183,7 +183,7 @@ call resumes it exactly once; reported failures are aggregated, including
 callback creation, polling and destruction panics in unwinding builds,
 including destruction of a cached value without a callback. The remaining
 services still drain, and a failure before destruction is retained.
-Synchronous `Drop` still only releases handles: it never secretly blocks,
+In unwinding builds, implicit lifetime release drains the remaining cached handles in reverse dependency order even when a user destructor or an abandoned disposer panics. The first panic resumes after release unless an outer unwind is already active. Synchronous `Drop` still only releases handles: it never secretly blocks,
 starts an executor or runs async callbacks. Explicitly await disposal before
 dropping the owner to guarantee teardown. DI reuses the caller's executor;
 the existing `yog-script-runtime` scheduler is covered by an

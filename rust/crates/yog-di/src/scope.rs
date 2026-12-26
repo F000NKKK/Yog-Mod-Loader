@@ -266,7 +266,6 @@ impl Scope {
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        drop(self.disposal.get_mut().take());
-        release(&mut self.scoped);
+        release(self.disposal.get_mut().take(), &mut self.scoped);
     }
 }
