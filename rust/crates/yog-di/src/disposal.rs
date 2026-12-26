@@ -49,7 +49,10 @@ impl Disposal {
                 if let Err(failure) = result {
                     self.failures.push((key, failure));
                 }
-                self.current = None;
+                // Take the completed future before releasing it: a user
+                // destructor may panic even after poll returned normally.
+                let completed = self.current.take();
+                self.drop_value(key, completed);
             }
             if self.remaining == 0 {
                 return if self.failures.is_empty() {
@@ -63,13 +66,21 @@ impl Disposal {
             let Some(service) = slots[self.remaining].take() else {
                 continue;
             };
+            let key = entries[index].key;
             if let Some(dispose) = entries[index].dispose.as_ref() {
-                let key = entries[index].key;
                 match catch_unwind(AssertUnwindSafe(|| dispose(service))) {
                     Ok(future) => self.current = Some((key, future)),
                     Err(payload) => self.failures.push((key, disposer_panic(key, &*payload))),
                 }
+            } else {
+                self.drop_value(key, service);
             }
+        }
+    }
+
+    fn drop_value<T>(&mut self, key: ServiceKey, value: T) {
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| drop(value))) {
+            self.failures.push((key, disposer_panic(key, &*payload)));
         }
     }
 }

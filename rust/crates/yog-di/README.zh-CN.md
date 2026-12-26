@@ -48,7 +48,9 @@
 `scope.dispose_async().await` 关闭作用域，并以依赖顺序的逆序释放已激活的对象。
 释放所有作用域与根容器克隆之后，`container.dispose_async().await` 释放单例。
 取消等待会保留已暂停的 Future，后续调用继续执行，不重复回调。
-所有失败均会汇总，剩余回调仍会执行；在 unwind 构建中也捕获回调或轮询的 panic。
+所有失败均会汇总，剩余回调仍会执行；在 unwind 构建中也捕获回调创建、
+轮询和销毁时的 panic，以及没有回调的缓存对象销毁时的 panic。
+销毁之前的错误仍然保留。
 普通 Drop 不会阻塞或隐式运行异步回调，必须显式等待完成才能保证释放。
 外部 Arc 仍遵循 Rust 所有权；transient 由调用者管理。集成测试使用现有
 `yog-script-runtime`，但不引入生产依赖。

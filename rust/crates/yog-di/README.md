@@ -176,7 +176,9 @@ escaped handles. Transient services remain caller-owned.
 
 A cancelled wait retains the pinned callback in the scope or root. A later
 call resumes it exactly once; reported failures are aggregated, including
-callback/poll panics in unwinding builds, while the remaining services drain.
+callback creation, polling and destruction panics in unwinding builds,
+including destruction of a cached value without a callback. The remaining
+services still drain, and a failure before destruction is retained.
 Synchronous `Drop` still only releases handles: it never secretly blocks,
 starts an executor or runs async callbacks. Explicitly await disposal before
 dropping the owner to guarantee teardown. DI reuses the caller's executor;
