@@ -5,6 +5,7 @@
 
 use std::{
     future::Future,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     pin::Pin,
     task::{Context, Poll, Waker},
 };
@@ -73,8 +74,23 @@ impl AsyncSlot {
                 .collect::<Vec<_>>()
         };
         // Wake outside the lock: a custom executor may poll immediately.
+        // One panicking executor must not strand unrelated waiters whose
+        // notifications were already removed from the state.
+        let mut first_panic = None;
         for waker in wakers {
-            waker.wake();
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| waker.wake()))
+                && first_panic.is_none()
+            {
+                first_panic = Some(payload);
+            }
+        }
+        // Keep the original panic behavior after notifying every waiter.
+        // During activation Drop while unwinding, the original factory panic
+        // takes precedence over a second panic from an executor callback.
+        if let Some(payload) = first_panic
+            && !std::thread::panicking()
+        {
+            resume_unwind(payload);
         }
     }
 }

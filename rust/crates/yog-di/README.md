@@ -133,7 +133,11 @@ reservation and wakes waiters to retry. Waiters that have themselves cancelled
 are removed. Executor-specific waker cloning, replacement, cancellation and
 notification never invoke callbacks while holding the cache lock. If the
 activation changes while cloning a waker, the waiter rechecks the slot before
-registering. Sync-only services keep their existing synchronous resolution path;
+registering. In unwinding builds, a panic from one executor wake callback
+does not skip the remaining notifications. The first wake panic is resumed
+after notifying the waiters, unless activation was already unwinding: in
+that case the original activation panic is preserved and the panic hook
+still observes the executor panic. Sync-only services keep their existing synchronous resolution path;
 their factories execute on the caller, even when requested through `resolve_async`.
 This API does not require a particular executor.
 

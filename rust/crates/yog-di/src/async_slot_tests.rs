@@ -283,3 +283,125 @@ fn uncontended_activation_and_cached_claim_never_clone_executor_waker() {
     assert_eq!(probe.drops.load(Ordering::SeqCst), 0);
     assert_eq!(probe.wakes.load(Ordering::SeqCst), 0);
 }
+
+struct PanickingWake;
+
+impl std::task::Wake for PanickingWake {
+    fn wake(self: std::sync::Arc<Self>) {
+        panic!("executor wake failed");
+    }
+}
+
+#[test]
+fn failed_executor_wake_does_not_strand_later_waiters_on_publish() {
+    let slot = Arc::new(AsyncSlot::default());
+    let owner = activate(&slot);
+    let broken = Waker::from(std::sync::Arc::new(PanickingWake));
+    let healthy = Probe::new(&slot);
+    let waker = healthy.waker();
+    let mut first = Box::pin(slot.claim());
+    let mut second = Box::pin(slot.claim());
+    assert!(
+        first
+            .as_mut()
+            .poll(&mut Context::from_waker(&broken))
+            .is_pending()
+    );
+    assert!(
+        second
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    let value: Erased = Arc::new(17_u32);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        owner.publish(Ok(Arc::clone(&value))).unwrap();
+    }));
+    assert!(
+        result.is_err(),
+        "the original executor panic should propagate"
+    );
+    assert_eq!(healthy.wakes.load(Ordering::SeqCst), 1);
+    assert!(healthy.unlocked.load(Ordering::SeqCst));
+    match second.as_mut().poll(&mut Context::from_waker(&waker)) {
+        Poll::Ready(Claim::Cached(cached)) => assert!(Arc::ptr_eq(&cached, &value)),
+        _ => panic!("a healthy waiter must see the published value"),
+    }
+}
+
+#[test]
+fn failed_executor_wake_does_not_strand_retry_on_cancel() {
+    let slot = Arc::new(AsyncSlot::default());
+    let owner = activate(&slot);
+    let broken = Waker::from(std::sync::Arc::new(PanickingWake));
+    let healthy = Probe::new(&slot);
+    let waker = healthy.waker();
+    let mut first = Box::pin(slot.claim());
+    let mut second = Box::pin(slot.claim());
+    assert!(
+        first
+            .as_mut()
+            .poll(&mut Context::from_waker(&broken))
+            .is_pending()
+    );
+    assert!(
+        second
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(owner)));
+    assert!(
+        result.is_err(),
+        "the original executor panic should propagate"
+    );
+    assert_eq!(healthy.wakes.load(Ordering::SeqCst), 1);
+    assert!(healthy.unlocked.load(Ordering::SeqCst));
+    match second.as_mut().poll(&mut Context::from_waker(&waker)) {
+        Poll::Ready(Claim::Activate(next)) => {
+            let value: Erased = Arc::new(23_u32);
+            next.publish(Ok(value)).unwrap();
+        }
+        _ => panic!("the released activation must be retryable"),
+    }
+}
+
+#[test]
+fn executor_wake_panic_during_activation_unwind_preserves_factory_panic() {
+    let slot = Arc::new(AsyncSlot::default());
+    let owner = activate(&slot);
+    let broken = Waker::from(std::sync::Arc::new(PanickingWake));
+    let healthy = Probe::new(&slot);
+    let waker = healthy.waker();
+    let mut first = Box::pin(slot.claim());
+    let mut second = Box::pin(slot.claim());
+    assert!(
+        first
+            .as_mut()
+            .poll(&mut Context::from_waker(&broken))
+            .is_pending()
+    );
+    assert!(
+        second
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _owner = owner;
+        panic!("activation failed");
+    }));
+    assert_eq!(
+        result.unwrap_err().downcast_ref::<&str>(),
+        Some(&"activation failed")
+    );
+    assert_eq!(healthy.wakes.load(Ordering::SeqCst), 1);
+    assert!(healthy.unlocked.load(Ordering::SeqCst));
+    match second.as_mut().poll(&mut Context::from_waker(&waker)) {
+        Poll::Ready(Claim::Activate(next)) => {
+            let value: Erased = Arc::new(29_u32);
+            next.publish(Ok(value)).unwrap();
+        }
+        _ => panic!("a factory panic must release activation for retry"),
+    }
+}
