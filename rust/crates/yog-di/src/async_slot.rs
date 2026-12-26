@@ -1,6 +1,7 @@
 //! A cancellation-safe asynchronous lifetime slot. A reservation owns the
 //! activation, never the state lock; waiting callers are woken on completion,
-//! failure, panic or cancellation of the activating future.
+//! failure, panic or cancellation of the activating future. Executor waker
+//! clone, drop and wake callbacks always run outside the slot lock.
 
 use std::{
     future::Future,
@@ -84,8 +85,8 @@ struct Waiting<'a> {
 }
 
 impl State {
-    fn insert_waiter(&mut self, waker: &Waker) -> usize {
-        let registered = WaiterSlot::Registered(Some(waker.clone()));
+    fn insert_waiter(&mut self, waker: Waker) -> usize {
+        let registered = WaiterSlot::Registered(Some(waker));
         let index = if let Some(index) = self.vacant {
             let WaiterSlot::Vacant(next) = self.waiters[index] else {
                 unreachable!("vacant waiter list must contain vacant slots");
@@ -102,33 +103,44 @@ impl State {
         index
     }
 
-    fn remove_waiter(&mut self, index: usize) {
-        self.waiters[index] = WaiterSlot::Vacant(self.vacant);
+    fn remove_waiter(&mut self, index: usize) -> Option<Waker> {
+        let mut removed =
+            std::mem::replace(&mut self.waiters[index], WaiterSlot::Vacant(self.vacant));
         self.vacant = Some(index);
         self.registered -= 1;
         if self.registered == 0 {
             self.waiters.clear();
             self.vacant = None;
         }
+        removed.take_waker()
     }
 }
 
 impl Waiting<'_> {
-    fn unregister(&mut self, state: &mut State) {
-        if let Some(index) = self.index.take() {
-            state.remove_waiter(index);
-        }
+    fn unregister(&mut self, state: &mut State) -> Option<Waker> {
+        self.index
+            .take()
+            .and_then(|index| state.remove_waiter(index))
     }
 
-    fn register(&mut self, state: &mut State, waker: &Waker) {
-        if let Some(index) = self.index {
-            if let WaiterSlot::Registered(previous) = &mut state.waiters[index]
-                && previous.as_ref().is_none_or(|old| !old.will_wake(waker))
-            {
-                *previous = Some(waker.clone());
+    fn needs_registration(&self, state: &State, waker: &Waker) -> bool {
+        self.index.is_none_or(|index| match &state.waiters[index] {
+            WaiterSlot::Registered(previous) => {
+                previous.as_ref().is_none_or(|old| !old.will_wake(waker))
             }
+            WaiterSlot::Vacant(_) => unreachable!("a waiting future owns its registered slot"),
+        })
+    }
+
+    fn register(&mut self, state: &mut State, waker: Waker) -> Option<Waker> {
+        if let Some(index) = self.index {
+            let WaiterSlot::Registered(previous) = &mut state.waiters[index] else {
+                unreachable!("a waiting future owns its registered slot");
+            };
+            previous.replace(waker)
         } else {
             self.index = Some(state.insert_waiter(waker));
+            None
         }
     }
 }
@@ -138,18 +150,36 @@ impl<'a> Future for Waiting<'a> {
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let slot = self.slot;
-        let mut state = slot.state.lock();
-        if let Some(value) = state.value.as_ref().map(Arc::clone) {
-            self.unregister(&mut state);
-            return Poll::Ready(Claim::Cached(value));
+        let mut prepared = None;
+        loop {
+            let mut state = slot.state.lock();
+            let (result, retired) = if let Some(value) = state.value.as_ref().map(Arc::clone) {
+                (
+                    Poll::Ready(Claim::Cached(value)),
+                    self.unregister(&mut state),
+                )
+            } else if !state.activating {
+                state.activating = true;
+                (
+                    Poll::Ready(Claim::Activate(Activation { slot: Some(slot) })),
+                    self.unregister(&mut state),
+                )
+            } else if !self.needs_registration(&state, cx.waker()) {
+                (Poll::Pending, None)
+            } else if let Some(waker) = prepared.take() {
+                (Poll::Pending, self.register(&mut state, waker))
+            } else {
+                // A custom clone can run arbitrary executor code. Recheck
+                // the activation after cloning, so publication or cancellation
+                // during this unlocked interval cannot lose a notification.
+                drop(state);
+                prepared = Some(cx.waker().clone());
+                continue;
+            };
+            drop(state);
+            drop(retired);
+            return result;
         }
-        if !state.activating {
-            state.activating = true;
-            self.unregister(&mut state);
-            return Poll::Ready(Claim::Activate(Activation { slot: Some(slot) }));
-        }
-        self.register(&mut state, cx.waker());
-        Poll::Pending
     }
 }
 
@@ -157,7 +187,8 @@ impl Drop for Waiting<'_> {
     fn drop(&mut self) {
         if self.index.is_some() {
             let slot = self.slot;
-            self.unregister(&mut slot.state.lock());
+            let retired = self.unregister(&mut slot.state.lock());
+            drop(retired);
         }
     }
 }
@@ -184,3 +215,7 @@ impl Drop for Activation<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "async_slot_tests.rs"]
+mod tests;

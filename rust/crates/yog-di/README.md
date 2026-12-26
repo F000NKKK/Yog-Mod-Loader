@@ -130,7 +130,10 @@ graph, including synchronous consumers of async dependencies. Synchronous
 resolvers share one activation for a singleton or scope. The cache lock
 is released before awaiting; cancelling or failing an activation releases its
 reservation and wakes waiters to retry. Waiters that have themselves cancelled
-are removed. Sync-only services keep their existing synchronous resolution path;
+are removed. Executor-specific waker cloning, replacement, cancellation and
+notification never invoke callbacks while holding the cache lock. If the
+activation changes while cloning a waker, the waiter rechecks the slot before
+registering. Sync-only services keep their existing synchronous resolution path;
 their factories execute on the caller, even when requested through `resolve_async`.
 This API does not require a particular executor.
 
