@@ -50,6 +50,10 @@ The install reservation is exclusive without holding the buffer mutex during
 startup replay. A competing or reentrant installer cannot replace that route;
 new startup records are discarded during replay without formatting. If a
 forwarder panics, the unattempted FIFO suffix remains available for a retry.
+Startup formatting reserves admission without holding the buffer mutex, so a
+formatter can install the route without deadlocking. The already formatted
+record can join the replay suffix or use the newly published route without
+formatting twice; other startup contenders remain best-effort and nonblocking.
 
 The typed `queued::QueuedLogger` API uses the same queue mechanics on an
 existing `yog_script_runtime::Scheduler` (published 0.1.0).
