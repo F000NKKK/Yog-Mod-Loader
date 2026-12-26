@@ -71,8 +71,15 @@ public readonly sealed class LoggerFactory : ILoggerFactory, IAsyncDisposable {
             if (s.Closing != null) {
                 panic!("the logger factory is disposed");
             }
+            // Prepare every category before publishing any attachment. A
+            // provider that fails while creating one logger must not leak
+            // into earlier categories or be owned by this factory.
+            let mut pending = new List<(AggregateLogger, ProviderLogger)>();
             foreach (let entry in s.Loggers) {
-                entry.Value.Add(new ProviderLogger(in provider, entry.Key, in s.Options));
+                pending.Add((entry.Value, new ProviderLogger(in provider, entry.Key, in s.Options)));
+            }
+            foreach (let attachment in pending) {
+                attachment.Item1.Add(attachment.Item2);
             }
             s.Providers.Add(move provider);
         }

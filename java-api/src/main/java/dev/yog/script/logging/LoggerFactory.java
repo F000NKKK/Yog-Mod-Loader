@@ -105,8 +105,12 @@ public final class LoggerFactory implements dev.yog.script.logging.ILoggerFactor
             if (!java.util.Objects.equals(s.Closing, null)) {
                 dev.yog.script.Ys.panic(String.valueOf("the logger factory is disposed"), "LoggerFactory.ys:72");
             }
+            var pending = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.ValueTuple2<dev.yog.script.logging.AggregateLogger, dev.yog.script.logging.ProviderLogger>>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.ValueTuple2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.AggregateLogger.class), dev.yog.script.Type.Of(dev.yog.script.logging.ProviderLogger.class) }) });
             for (var entry : s.Loggers) {
-                entry.Value().Add(new dev.yog.script.logging.ProviderLogger(provider, entry.Key(), s.Options));
+                pending.Add(new dev.yog.script.ValueTuple2<>(entry.Value(), new dev.yog.script.logging.ProviderLogger(provider, entry.Key(), s.Options)));
+            }
+            for (var attachment : pending) {
+                attachment.Item1.Add(attachment.Item2);
             }
             s.Providers.Add(provider);
         }
@@ -148,7 +152,7 @@ public final class LoggerFactory implements dev.yog.script.logging.ILoggerFactor
             $t5.Dispose();
         }
         if (java.util.Objects.equals(completion, null)) {
-            dev.yog.script.Ys.panic(String.valueOf("missing factory disposal task"), "LoggerFactory.ys:100");
+            dev.yog.script.Ys.panic(String.valueOf("missing factory disposal task"), "LoggerFactory.ys:107");
         }
         var disposal = new dev.yog.script.threading.tasks.AsyncDisposal(callbacks, completion);
         start.Invoke(disposal);

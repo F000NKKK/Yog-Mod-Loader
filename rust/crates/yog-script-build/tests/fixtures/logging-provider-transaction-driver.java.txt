@@ -1,0 +1,36 @@
+((java.util.function.Supplier<String>) () -> {
+    var factory=new dev.yog.script.logging.LoggerFactory();
+    factory.AddProvider(dev.yog.script.logging.NullLoggerProvider.Instance);
+    var first=(dev.yog.script.logging.AggregateLogger)factory.CreateLogger("A");
+    var second=(dev.yog.script.logging.AggregateLogger)factory.CreateLogger("B");
+    class FailureProvider implements dev.yog.script.logging.ILoggerProvider {
+        int calls, disposals;
+        boolean fail=true;
+        public dev.yog.script.logging.ILogger CreateLogger(String category) {
+            if (++calls==2 && fail) throw new IllegalStateException("second category");
+            return dev.yog.script.logging.NullLogger.Instance;
+        }
+        public void Dispose() { disposals++; }
+    }
+    var provider=new FailureProvider();
+    try { factory.AddProvider(provider); return "failure was swallowed"; }
+    catch (IllegalStateException expected) {
+        if (!"second category".equals(expected.getMessage())) return "wrong failure";
+    }
+    if (provider.calls!=2 || provider.disposals!=0) return "unexpected provider lifetime";
+    if (first.Loggers().length!=1 || second.Loggers().length!=1)
+        return "partial registration: "+first.Loggers().length+"/"+second.Loggers().length;
+    var third=(dev.yog.script.logging.AggregateLogger)factory.CreateLogger("C");
+    if (third.Loggers().length!=1) return "failed provider cached";
+    provider.fail=false;
+    factory.AddProvider(provider);
+    if (first.Loggers().length!=2 || second.Loggers().length!=2 || third.Loggers().length!=2)
+        return "retry duplicated or omitted first provider";
+    if (first!=factory.CreateLogger("A") || second!=factory.CreateLogger("B") || third!=factory.CreateLogger("C"))
+        return "category identity changed";
+    var fourth=(dev.yog.script.logging.AggregateLogger)factory.CreateLogger("D");
+    if (fourth.Loggers().length!=2) return "successful provider missing for new category";
+    factory.Dispose();
+    if (provider.disposals!=1) return "wrong disposal count";
+    return "PASS";
+}).get()

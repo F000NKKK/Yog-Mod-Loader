@@ -21,3 +21,14 @@ fn aggregate_logger_publishes_all_providers_without_exposing_its_snapshot() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn failed_late_provider_initialization_does_not_partially_publish() {
+    let Some(result) = support::run(
+        &[],
+        include_str!("fixtures/logging-provider-transaction-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
