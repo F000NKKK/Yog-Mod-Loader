@@ -583,10 +583,15 @@ rejects mutable-iterator and constructor/ref cases rather than silently
 changing ownership semantics.
 
 Native `u8` values and flat arrays support exact byte reads, writes, literals,
-allocation and comparisons as local code. The provider wire ABI and wider
-numeric conversions, byte arithmetic and arbitrary collection views are
-unchanged. JVM byte arrays use their established representation; the
-cross-backend fixture exercises all 256 byte values, forwarding, index/RHS
+allocation and comparisons as local code. Explicit casts from `u8` to
+`i32` or `i64` zero-extend; the reverse unchecked casts retain exactly the
+low eight bits. Native code uses primitive casts without allocation, while
+the JVM masks the result of signed-to-byte conversion because its byte
+storage is an int. Checked narrowing still panics on overflow on the JVM
+and remains unsupported by native lowering. The provider wire ABI, byte
+arithmetic and arbitrary collection views are unchanged. JVM byte arrays
+use their established representation; the cross-backend fixture exercises
+all 256 byte values, forwarding, index/RHS
 order and allocation identity. This enables direct RGBA buffer borrowing
 without intermediate packed words or an array conversion.
 

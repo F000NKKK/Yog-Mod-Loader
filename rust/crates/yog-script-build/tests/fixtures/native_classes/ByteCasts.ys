@@ -1,0 +1,16 @@
+public sealed class ByteCasts {
+    private i32 _effects = 0;
+    public readonly i32 Effects => _effects;
+    private i64 Touch(i64 value) { _effects += 1; return value; }
+
+    public static i32 Widen(u8 value) => (i32)value;
+    public static i64 WidenLong(u8 value) => (i64)value;
+    public static u8 Narrow(i32 value) => (u8)value;
+    public static u8 NarrowLong(i64 value) => (u8)value;
+    public static i32 RoundTrip(i64 value) {
+        let byte = (u8)value;
+        return (i32)byte;
+    }
+    public i32 Once(i64 value) => (i32)(u8)Touch(value);
+    public static i32 Read(in u8[] values, i32 index) => (i32)values[index];
+}

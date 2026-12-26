@@ -1,0 +1,27 @@
+((java.util.function.Supplier<String>) () -> {
+    var model = new t.ByteCastsScript.ByteCasts();
+    int[] values = java.util.stream.IntStream.range(0, 256).toArray();
+    for (int value : values) {
+        if (t.ByteCastsScript.ByteCasts.Widen(value) != value ||
+            t.ByteCastsScript.ByteCasts.WidenLong(value) != value ||
+            t.ByteCastsScript.ByteCasts.Read(values, value) != value) return "widen";
+    }
+    for (long value : new long[]{Long.MIN_VALUE, Long.MAX_VALUE, Integer.MIN_VALUE, Integer.MAX_VALUE, -257, -256, -255, -1, 0, 1, 127, 128, 255, 256, 257, 4294967296L}) {
+        int expected = ((int)value) & 255;
+        if (t.ByteCastsScript.ByteCasts.NarrowLong(value) != expected ||
+            t.ByteCastsScript.ByteCasts.RoundTrip(value) != expected ||
+            model.Once(value) != expected) return "narrow long " + value;
+        if (value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE &&
+            t.ByteCastsScript.ByteCasts.Narrow((int)value) != expected) return "narrow int " + value;
+    }
+    if (model.Effects() != 16) return "effects";
+    long bits = 0x2545f4914f6cdd1dL;
+    for (int i = 0; i < 65536; i++) {
+        bits = bits * 6364136223846793005L + 1;
+        int expected = ((int)bits) & 255;
+        if (t.ByteCastsScript.ByteCasts.Narrow((int)bits) != expected ||
+            t.ByteCastsScript.ByteCasts.NarrowLong(bits) != expected ||
+            t.ByteCastsScript.ByteCasts.RoundTrip(bits) != expected) return "random";
+    }
+    return "PASS";
+}).get()

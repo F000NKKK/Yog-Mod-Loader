@@ -551,12 +551,15 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                 (ty(types, expr)?, ty(types, e)?),
                 (Type::I32, Type::I64)
                     | (Type::I64, Type::I32)
+                    | (Type::U8, Type::I32 | Type::I64)
+                    | (Type::I32 | Type::I64, Type::U8)
                     | (Type::I32 | Type::I64 | Type::F64, Type::F32)
                     | (Type::F32, Type::I32 | Type::I64 | Type::F64)
             ) =>
         {
-            // Signed widening sign-extends and unchecked narrowing truncates
-            // low bits. Floating conversions share Java's rounding/saturation
+            // Signed widening sign-extends, byte widening zero-extends,
+            // and unchecked integer narrowing truncates low bits.
+            // Floating conversions share Java's rounding/saturation
             // rules. Checked contexts and user conversion operators are
             // refused elsewhere, rather than silently changing semantics.
             if ty(types, e)? == &Type::F32

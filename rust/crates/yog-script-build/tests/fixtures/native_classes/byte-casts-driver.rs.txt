@@ -1,0 +1,29 @@
+fn main() {
+    let mut model = YsByteCasts::new();
+    let mut values = [0u8; 256];
+    for (index, value) in values.iter_mut().enumerate() {
+        *value = u8::try_from(index).unwrap();
+        assert_eq!(YsByteCasts::ys_Widen(*value), i32::from(*value));
+        assert_eq!(YsByteCasts::ys_WidenLong(*value), i64::from(*value));
+    }
+    for value in 0..256 {
+        assert_eq!(YsByteCasts::ys_Read(&values, value), value);
+    }
+    for value in [i64::MIN, i64::MAX, i64::from(i32::MIN), i64::from(i32::MAX), -257, -256, -255, -1, 0, 1, 127, 128, 255, 256, 257, 4294967296] {
+        assert_eq!(YsByteCasts::ys_NarrowLong(value), value as u8);
+        assert_eq!(YsByteCasts::ys_RoundTrip(value), i32::from(value as u8));
+        assert_eq!(model.ys_Once(value), i32::from(value as u8));
+        if let Ok(value) = i32::try_from(value) {
+            assert_eq!(YsByteCasts::ys_Narrow(value), value as u8);
+        }
+    }
+    assert_eq!(model.ys_Effects(), 16);
+    let mut bits = 0x2545_f491_4f6c_dd1du64;
+    for _ in 0..65536 {
+        bits = bits.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let value = bits as i64;
+        assert_eq!(YsByteCasts::ys_Narrow(value as i32), value as u8);
+        assert_eq!(YsByteCasts::ys_NarrowLong(value), value as u8);
+        assert_eq!(YsByteCasts::ys_RoundTrip(value), i32::from(value as u8));
+    }
+}
