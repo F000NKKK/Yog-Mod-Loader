@@ -1,0 +1,46 @@
+using System.Linq;
+
+public sealed class NullableRecordWindow {
+    private i32 _defaults = 0;
+    public readonly i32 Defaults => _defaults;
+
+    private FloatSample Fallback(FloatSample value) {
+        _defaults += 1;
+        return value;
+    }
+
+    public FloatSample First(in FloatSample[] values, i32 take, i32 skip, FloatSample fallback) =>
+        values.TakeLast(take).Reverse().Skip(skip).FirstOrDefault() ?? Fallback(fallback);
+
+    public FloatSample Last(in IReadOnlyList<FloatSample> values, i32 take, FloatSample fallback) {
+        let item: FloatSample? = values.Reverse().Take(take).LastOrDefault();
+        if (null != item) { return item; }
+        return item ?? Fallback(fallback);
+    }
+
+    public FloatSample At(in FloatSample[] values, i32 skip, i32 index, FloatSample fallback) {
+        let item = values.Skip(skip).Reverse().ElementAtOrDefault(index);
+        let alias = item;
+        if (item == null) { return alias ?? Fallback(fallback); }
+        return item;
+    }
+
+    public FloatSample Single(in FloatSample[] values, i32 skip, FloatSample fallback) =>
+        values.Skip(skip).SingleOrDefault() ?? Fallback(fallback);
+
+    public readonly bool Missing(in FloatSample[] values, i32 index) =>
+        null == values.ElementAtOrDefault(index);
+
+    public readonly i32 Power(in FloatSample[] values, i32 index) {
+        let item = values.ElementAtOrDefault(index);
+        if (item == null) { return -1; }
+        return item.SampleValue.Power;
+    }
+
+    public FloatSample Saved(in FloatSample[] values, FloatSample fallback) {
+        let mut list = new List<FloatSample>(in values);
+        let item = list.LastOrDefault();
+        list.Clear();
+        return item ?? Fallback(fallback);
+    }
+}

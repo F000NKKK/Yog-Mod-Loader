@@ -1,0 +1,86 @@
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering};
+struct CountAlloc;
+static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+// Delegate unchanged to the system allocator; count allocation/reallocation.
+unsafe impl GlobalAlloc for CountAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, old: Layout, size: usize) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.realloc(ptr, old, size) }
+    }
+}
+#[global_allocator]
+static ALLOCATOR: CountAlloc = CountAlloc;
+fn record(power: i32, bits: u32) -> YsFloatSample {
+    YsFloatSample::new(YsSample::new(YsCoordinate::new(power,-power),power),f32::from_bits(bits))
+}
+fn assert_value(actual: YsFloatSample, expected: YsFloatSample) {
+    assert!(actual.ys_SampleValue() == expected.ys_SampleValue());
+    assert_eq!(actual.ys_Value().to_bits(), expected.ys_Value().to_bits());
+}
+fn main() {
+    let values = [record(1,0),record(2,0x80000000),record(3,0x7fa00123),record(4,0xffc00042)];
+    let fallback=record(-77,0x3f800000);
+    let mut model=YsNullableRecordWindow::new();
+    let bounds=[i32::MIN,-1,0,1,2,3,4,5,i32::MAX];
+    let mut missed=0;
+    for take in bounds {
+        for skip in bounds {
+            let count=(take.max(0) as usize).min(values.len());
+            let k=(skip.max(0) as usize).min(count);
+            let want=if k<count {Some(values[values.len()-1-k])} else {None};
+            assert_value(model.ys_First(&values,take,skip,fallback),want.unwrap_or(fallback));
+            missed+=i32::from(want.is_none());
+            let want=if count>0 {Some(values[values.len()-count])} else {None};
+            assert_value(model.ys_Last(&values,take,fallback),want.unwrap_or(fallback));
+            missed+=i32::from(want.is_none());
+            for index in bounds {
+                let start=(skip.max(0) as usize).min(values.len());
+                let want=usize::try_from(index).ok()
+                    .and_then(|i| (values.len()-start).checked_sub(i+1))
+                    .map(|i|values[start+i]);
+                assert_value(model.ys_At(&values,skip,index,fallback),want.unwrap_or(fallback));
+                missed+=i32::from(want.is_none());
+            }
+        }
+    }
+    for i in bounds {
+        let expected=usize::try_from(i).ok().and_then(|i|values.get(i));
+        assert_eq!(model.ys_Missing(&values,i),expected.is_none());
+        assert_eq!(model.ys_Power(&values,i),expected.map_or(-1,|r|r.ys_SampleValue().ys_Power()));
+    }
+    assert_value(model.ys_Single(&values,3,fallback),values[3]);
+    assert_value(model.ys_Single(&values,4,fallback),fallback);
+    missed+=1;
+    let Err(err)=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||model.ys_Single(&values,2,fallback))) else { panic!("multiple elements accepted") };
+    assert_eq!(err.downcast_ref::<&str>().copied(),Some("the sequence has more than one item"));
+    assert_eq!(model.ys_Defaults(),missed);
+    assert_value(model.ys_Saved(&values,fallback),values[3]);
+    assert_value(model.ys_Saved(&[],fallback),fallback);
+    assert_eq!(model.ys_Defaults(),missed+1);
+    for bits in 1..8192u32 {
+        let payload = record(5, 0x7f800000 | bits);
+        assert_value(model.ys_First(&[payload],1,0,fallback),payload);
+        assert_value(model.ys_At(&[payload],0,0,fallback),payload);
+    }
+    // Only borrowed windows and copies of existing records; no local List in this measurement.
+    let before=ALLOCATIONS.load(Ordering::Relaxed);
+    for _ in 0..10000 {
+        let view=std::hint::black_box(&values);
+        std::hint::black_box(model.ys_First(view,3,1,fallback));
+        std::hint::black_box(model.ys_Last(view,2,fallback));
+        std::hint::black_box(model.ys_At(view,1,1,fallback));
+        std::hint::black_box(model.ys_Single(view,3,fallback));
+        assert!(model.ys_Missing(view,-1));
+        assert_eq!(model.ys_Power(view,2),3);
+    }
+    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed),before);
+    assert_eq!(model.ys_Defaults(),missed+1);
+}

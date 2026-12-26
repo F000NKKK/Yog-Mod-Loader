@@ -186,6 +186,17 @@ fn value_sequence_slice(
     Ok((slice, window.reversed))
 }
 
+/// The bundled nullable terminals retain the exact selected value or None.
+pub(super) fn nullable_terminal(terminal: &PipelineTerminal<'_>) -> bool {
+    matches!(
+        terminal,
+        PipelineTerminal::FirstOrDefault
+            | PipelineTerminal::LastOrDefault
+            | PipelineTerminal::SingleOrDefault
+            | PipelineTerminal::ElementAtOrDefault(_)
+    )
+}
+
 /// A proven generated Copy record only needs the same borrowed window and
 /// terminal rendering as primitives. Exact record equality consumes the
 /// same borrowed window without a callback or intermediate storage.
@@ -199,9 +210,14 @@ pub(super) fn emit_value_window(
     {
         return Err("native record Contains requires generated structural equality".into());
     }
+    if nullable_terminal(&plan.terminal) && !scope.proven_record(&plan.element) {
+        return Err("native nullable record window requires a proven Copy record".into());
+    }
     if matches!(
         plan.terminal,
-        PipelineTerminal::ElementAt(_) | PipelineTerminal::Contains { .. }
+        PipelineTerminal::ElementAt(_)
+            | PipelineTerminal::ElementAtOrDefault(_)
+            | PipelineTerminal::Contains { .. }
     ) {
         return emit_pipeline(
             PrimitivePipeline {

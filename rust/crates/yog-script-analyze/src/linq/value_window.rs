@@ -67,9 +67,18 @@ impl Types {
         if !matches!(
             (name, args.len()),
             (
-                "Count" | "LongCount" | "Any" | "First" | "Last" | "Single" | "ToArray",
+                "Count"
+                    | "LongCount"
+                    | "Any"
+                    | "First"
+                    | "Last"
+                    | "Single"
+                    | "ToArray"
+                    | "FirstOrDefault"
+                    | "LastOrDefault"
+                    | "SingleOrDefault",
                 0
-            ) | ("ElementAt" | "Contains", 1)
+            ) | ("ElementAt" | "ElementAtOrDefault" | "Contains", 1)
         ) {
             return None;
         }

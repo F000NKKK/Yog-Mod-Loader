@@ -1,7 +1,7 @@
 //! Checked native nullable scalar or value-record storage. Keep an Option in a lexical
 //! local; only checked null operations and narrowed value reads consume it.
 use yog_script_analyze::{
-    PipelineTerminal, Type, Types,
+    Type, Types,
     ast::{self, Expr, ExprKind, TypeKind},
 };
 
@@ -89,14 +89,13 @@ pub(super) fn lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         }
         return ident("v", name);
     }
+    if let Some(plan) = types.value_window(value)
+        && linq::nullable_terminal(&plan.terminal)
+    {
+        return linq::emit_value_window(plan, types, scope);
+    }
     if let Some(plan) = types.primitive_pipeline(value)
-        && matches!(
-            plan.terminal,
-            PipelineTerminal::ElementAtOrDefault(_)
-                | PipelineTerminal::FirstOrDefault
-                | PipelineTerminal::LastOrDefault
-                | PipelineTerminal::SingleOrDefault
-        )
+        && linq::nullable_terminal(&plan.terminal)
     {
         return linq::emit_pipeline(plan, types, scope);
     }

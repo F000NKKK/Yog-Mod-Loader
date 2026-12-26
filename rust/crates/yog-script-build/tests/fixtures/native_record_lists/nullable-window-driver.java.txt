@@ -1,0 +1,43 @@
+((java.util.function.Supplier<String>)() -> {
+    var values=new t.FloatSampleScript.FloatSample[4];
+    var list=new dev.yog.script.collections.generic.List<t.FloatSampleScript.FloatSample>();
+    int[] bits={0,0x80000000,0x7fa00123,0xffc00042};
+    for(int i=0;i<4;i++){
+        values[i]=new t.FloatSampleScript.FloatSample(new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(i+1,-i-1),i+1),Float.intBitsToFloat(bits[i]));
+        list.Add(values[i]);
+    }
+    var fallback=new t.FloatSampleScript.FloatSample(new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(-77,77),-77),1.0f);
+    var model=new t.NullableRecordWindowScript.NullableRecordWindow();
+    java.util.function.BiPredicate<t.FloatSampleScript.FloatSample,t.FloatSampleScript.FloatSample> same=(left,right)->left.SampleValue().equals(right.SampleValue())&&Float.floatToRawIntBits(left.Value())==Float.floatToRawIntBits(right.Value());
+    int[] bounds={Integer.MIN_VALUE,-1,0,1,2,3,4,5,Integer.MAX_VALUE};
+    int missed=0;
+    for(int take:bounds)for(int skip:bounds){
+        int count=Math.min(Math.max(take,0),values.length),k=Math.min(Math.max(skip,0),count);
+        if(!same.test(model.First(values,take,skip,fallback),k<count?values[values.length-1-k]:fallback))return "first";
+        if(k>=count)missed++;
+        if(!same.test(model.Last(list,take,fallback),count>0?values[values.length-count]:fallback))return "last";
+        if(count==0)missed++;
+        for(int index:bounds){
+            int start=Math.min(Math.max(skip,0),values.length);
+            boolean valid=index>=0&&index<values.length-start;
+            if(!same.test(model.At(values,skip,index,fallback),valid?values[values.length-1-index]:fallback))return "at";
+            if(!valid)missed++;
+        }
+    }
+    for(int i:bounds){
+        boolean valid=i>=0&&i<values.length;
+        if(model.Missing(values,i)==valid||model.Power(values,i)!=(valid?i+1:-1))return "null guard";
+    }
+    if(!same.test(model.Single(values,3,fallback),values[3])||!same.test(model.Single(values,4,fallback),fallback))return "single";
+    missed++;
+    try{model.Single(values,2,fallback);return "multiple";}catch(RuntimeException expected){if(!String.valueOf(expected).contains("more than one item"))return "wrong failure";}
+    if(model.Defaults()!=missed)return "fallback effects";
+    if(!same.test(model.Saved(values,fallback),values[3])||!same.test(model.Saved(new t.FloatSampleScript.FloatSample[0],fallback),fallback)||model.Defaults()!=missed+1)return "copy snapshot";
+    for(int payload=1;payload<8192;payload++){
+        var value=new t.FloatSampleScript.FloatSample(values[0].SampleValue(),Float.intBitsToFloat(0x7f800000|payload));
+        var one=new t.FloatSampleScript.FloatSample[]{value};
+        if(!same.test(model.First(one,1,0,fallback),value)||!same.test(model.At(one,0,0,fallback),value))return "NaN payload";
+    }
+    if(model.Defaults()!=missed+1)return "unexpected fallback";
+    return "PASS";
+}).get()

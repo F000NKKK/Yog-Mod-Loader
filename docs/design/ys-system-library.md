@@ -159,6 +159,22 @@ window counts are accepted; custom extensions, callbacks, dynamic sources
 and arbitrary reference-class elements are not silently specialized.
 The JVM retains its generic implementation for these record queries.
 
+The four bundled nullable endpoints (`FirstOrDefault`, `LastOrDefault`,
+`SingleOrDefault`, `ElementAtOrDefault`) now accept the same closed,
+proven Copy-record windows. The native backend selects directly from the
+borrowed slice in logical order and retains the exact value in a lexical
+`Option<Record>`; there is no intermediate container or boxed record.
+Null tests and non-null narrowing reuse the existing checked nullable
+binding; `??` evaluates its exact fallback only on a miss. A saved value
+survives subsequent list mutation. SingleOrDefault still fails on two
+or more items, and negative/oversized indices miss without arithmetic
+overflow. No callbacks, unproven custom record hooks, reference-class
+elements or new nullable ABI are introduced. Actual Rust debug/-O and
+JVM cover nested fields, 8,191 differently encoded NaNs, signed zero,
+729 offset/window combinations, saved values and fallback side effects.
+Counting the system allocator during 10,000 repeated borrowed-window
+queries shows zero allocation/reallocation calls on both native builds.
+
 Owned native `Dictionary<Record, scalar>` now accepts exact positional
 value-record keys, including nested records. The record's generated
 `Hash` uses each immutable component, canonicalizes every `f32` NaN
