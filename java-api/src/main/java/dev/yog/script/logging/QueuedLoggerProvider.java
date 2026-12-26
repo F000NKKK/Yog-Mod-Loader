@@ -302,7 +302,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
             writing$v1 = Started();
             flushed$v2 = new dev.yog.script.threading.tasks.TaskCompletionSource();
             if (!((writing$v1.IsCompleted() || (!_queue.Writer().TryWrite(new dev.yog.script.logging.QueuedLoggerProvider.Queued(null, flushed$v2, null)))))) if (true) { $state = 3; continue $loop; }
-            $t8 = writing$v1;
+            $t8 = writing$v1.ConfigureAwait(false);
             $state = 5;
             if ($suspend($t8)) return;
             case 5:
@@ -311,7 +311,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
             if (true) { $state = 4; continue $loop; }
             case 3:
             case 4:
-            $t9 = dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[] { flushed$v2.Task(), writing$v1 });
+            $t9 = dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[] { flushed$v2.Task(), writing$v1 }).Task$ConfigureAwait(false);
             $state = 6;
             if ($suspend($t9)) return;
             case 6:
@@ -319,7 +319,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
             if (flushed$v2.Task().IsCompletedSuccessfully()) {
                 if (true) { $finish(null); return; }
             }
-            $t10 = completed$v7;
+            $t10 = completed$v7.ConfigureAwait(false);
             $state = 8;
             if ($suspend($t10)) return;
             case 8:
@@ -331,7 +331,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     }
 }
             @Override
-            protected String $shape() { return "dccf287af76533ac"; }
+            protected String $shape() { return "9f42dd58270cb3f1"; }
         }
         final var $m$t11 = new $Async$t11();
         $m$t11.run();
@@ -672,7 +672,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
             case 0:
             _closing.Store(true, dev.yog.script.threading.MemoryOrder.SeqCst);
             _queue.Writer().Complete();
-            $t36 = Started();
+            $t36 = Started().ConfigureAwait(false);
             $state = 1;
             if ($suspend($t36)) return;
             case 1:
@@ -684,7 +684,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     }
 }
             @Override
-            protected String $shape() { return "a6f6a1fec5f17906"; }
+            protected String $shape() { return "042c977875695d20"; }
         }
         final var $m$t37 = new $Async$t37();
         $m$t37.run();

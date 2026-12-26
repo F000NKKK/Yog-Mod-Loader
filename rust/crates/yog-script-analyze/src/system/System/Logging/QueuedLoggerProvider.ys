@@ -134,12 +134,12 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
         let writing = Started();
         let flushed = new TaskCompletionSource();
         if (writing.IsCompleted || !_queue.Writer.TryWrite(new Queued(null, flushed, null))) {
-            await writing;
+            await writing.ConfigureAwait(false);
             return;
         }
-        let completed = await Task.WhenAny(flushed.Task, writing);
+        let completed = await Task.WhenAny(flushed.Task, writing).ConfigureAwait(false);
         if (flushed.Task.IsCompletedSuccessfully) { return; }
-        await completed;
+        await completed.ConfigureAwait(false);
     }
 
     /// Its writer, started once.
@@ -258,7 +258,9 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     public async Task DisposeAsync() {
         _closing.Store(true);
         _queue.Writer.Complete();
-        await Started();
+        // Disposal may be waited on by a game/UI thread that cannot pump
+        // its synchronization context while blocked.
+        await Started().ConfigureAwait(false);
     }
 
     public void Dispose() {

@@ -1,0 +1,74 @@
+((java.util.function.Supplier<String>) () -> {
+    var timeout = dev.yog.script.TimeSpan.FromSeconds(4);
+    var posted = new java.util.concurrent.ConcurrentLinkedQueue<dev.yog.script.Action>();
+    var context = new dev.yog.script.threading.SynchronizationContext() {
+        @Override public void Post(dev.yog.script.Action action) { posted.add(action); }
+    };
+    for (int outcome = 0; outcome < 3; outcome++) {
+        var sink = new t.LoggingAdmissionSinkScript.LoggingAdmissionSink(2);
+        var log = sink.CreateLogger("context");
+        var type = dev.yog.script.Type.Of(dev.yog.script.host.String.class);
+        log.Log(type, dev.yog.script.logging.LogLevel.Information,
+            new dev.yog.script.logging.EventId(1, null), "message", null, (m,e) -> m);
+        if (!sink.Entered.Task().Wait(timeout)) return "writer not entered";
+        try {
+            dev.yog.script.threading.SynchronizationContext.SetSynchronizationContext(context);
+            var flush = sink.FlushAsync();
+            var close = sink.DisposeAsync();
+            if (flush.IsCompleted() || close.IsCompleted()) return "premature completion";
+            int terminal = outcome;
+            java.util.concurrent.CompletableFuture.runAsync(() -> {
+                if (terminal == 0) sink.Gate.SetResult();
+                else if (terminal == 1) sink.Gate.SetException(new dev.yog.script.Error("target fault"));
+                else sink.Gate.SetCanceled();
+            }).join();
+            for (var pending : new dev.yog.script.threading.tasks.Task[]{flush,close}) {
+                try {
+                    if (!pending.Wait(timeout)) return "completion captured caller context: outcome=" + outcome;
+                    if (outcome != 0) return "target outcome lost";
+                } catch (java.util.concurrent.CancellationException expected) {
+                    if (outcome != 2 || !pending.IsCanceled()) return "wrong cancellation";
+                } catch (RuntimeException expected) {
+                    if (outcome != 1 || !pending.IsFaulted() ||
+                        !String.valueOf(pending.failureOf()).contains("target fault")) return "wrong fault";
+                }
+            }
+            if (!posted.isEmpty()) return "posted internal continuation";
+            if (outcome == 0 && sink.Written.Load() != 1) return "lost message";
+        } finally {
+            dev.yog.script.threading.SynchronizationContext.SetSynchronizationContext(null);
+            sink.Gate.TrySetResult();
+            for (dev.yog.script.Action action; (action = posted.poll()) != null;) action.Invoke();
+        }
+    }
+    // Synchronous IDisposable may be called on a game/UI thread whose
+    // context cannot pump while blocked. Complete the target elsewhere.
+    var sink = new t.LoggingAdmissionSinkScript.LoggingAdmissionSink(1);
+    var log = sink.CreateLogger("sync dispose");
+    log.Log(dev.yog.script.Type.Of(dev.yog.script.host.String.class),
+        dev.yog.script.logging.LogLevel.Information, new dev.yog.script.logging.EventId(1,null),
+        "message", null, (m,e) -> m);
+    if (!sink.Entered.Task().Wait(timeout)) return "sync writer not entered";
+    var result = new java.util.concurrent.CompletableFuture<Void>();
+    var disposer = new Thread(() -> {
+        dev.yog.script.threading.SynchronizationContext.SetSynchronizationContext(context);
+        try { sink.Dispose(); result.complete(null); }
+        catch (Throwable failure) { result.completeExceptionally(failure); }
+        finally { dev.yog.script.threading.SynchronizationContext.SetSynchronizationContext(null); }
+    });
+    disposer.setDaemon(true);
+    disposer.start();
+    try {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(4);
+        while ((!sink._closing.Load() || (disposer.getState() != Thread.State.WAITING && disposer.getState() != Thread.State.TIMED_WAITING)) && System.nanoTime() < deadline) Thread.onSpinWait();
+        if (!sink._closing.Load() || (disposer.getState() != Thread.State.WAITING && disposer.getState() != Thread.State.TIMED_WAITING)) return "disposer not waiting";
+        sink.Gate.SetResult();
+        result.get(4, java.util.concurrent.TimeUnit.SECONDS);
+        if (!posted.isEmpty() || sink.Written.Load() != 1) return "sync disposal lost progress";
+    } catch (Exception failure) { return "sync dispose stalled: " + failure; }
+    finally {
+        sink.Gate.TrySetResult();
+        for (dev.yog.script.Action action; (action = posted.poll()) != null;) action.Invoke();
+    }
+    return "PASS";
+}).get()
