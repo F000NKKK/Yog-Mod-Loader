@@ -1,0 +1,6 @@
+using System.Threading.Tasks;
+
+public sealed class AsyncMath {
+    public static async Task<i32> Next(i32 value) => await Task.FromResult(value + 1);
+    public static async Task Ignore(i32 value) { await Task.FromResult(value); }
+}

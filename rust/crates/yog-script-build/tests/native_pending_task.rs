@@ -63,8 +63,12 @@ fn pending_frames_are_eager_and_resume_on_the_native_scheduler() {
 }
 
 fn run_native(name: &str, source: &str, driver: &str) {
-    let code = lower_project(&[NativeSource { name, text: source }])
-        .unwrap()
+    run_native_project(name, &[NativeSource { name, text: source }], driver);
+}
+
+fn run_native_project(name: &str, sources: &[NativeSource<'_>], driver: &str) {
+    let code = lower_project(sources)
+        .unwrap_or_else(|e| panic!("{e:#?}"))
         .code;
     let work =
         std::env::temp_dir().join(format!("yog-pending-frame-{}-{name}", std::process::id()));
@@ -1370,6 +1374,72 @@ fn same_class_async_calls_reject_unproven_signatures() {
                 name: "Bad.ys",
                 text: &source
             }])
+            .is_err(),
+            "{source}"
+        );
+    }
+}
+
+const ASYNC_MATH: &str = include_str!("fixtures/native_async/AsyncMath.ys");
+const WORKER: &str = include_str!("fixtures/native_async/AsyncWorker.ys");
+const COORDINATOR: &str = include_str!("fixtures/native_async/AsyncCoordinator.ys");
+
+#[test]
+fn cross_class_async_calls_preserve_shared_tasks_and_timer_plan() {
+    run_native_project(
+        "CrossAsync",
+        &[
+            NativeSource {
+                name: "AsyncMath.ys",
+                text: ASYNC_MATH,
+            },
+            NativeSource {
+                name: "AsyncWorker.ys",
+                text: WORKER,
+            },
+            NativeSource {
+                name: "AsyncCoordinator.ys",
+                text: COORDINATOR,
+            },
+        ],
+        include_str!("fixtures/native_async/cross-async-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn cross_class_async_calls_match_real_jvm() {
+    let Some(result) = support::run(
+        &[
+            ("AsyncMath.ys", ASYNC_MATH),
+            ("AsyncWorker.ys", WORKER),
+            ("AsyncCoordinator.ys", COORDINATOR),
+        ],
+        include_str!("fixtures/native_async/cross-async-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "ok");
+}
+
+#[test]
+fn cross_class_async_calls_reject_unproven_signatures() {
+    for body in [
+        "public static async Task<i32> Run(i32 value) => await AsyncMath.Next(value: value);",
+        "public static async Task<i32> Run(i32 value) => await Other.Next(value);",
+        "public static async Task<i32> Run(i32 value) => await AsyncMath.Next(value + 1L);",
+    ] {
+        let source = format!("using System.Threading.Tasks; public sealed class Bad {{ {body} }}");
+        assert!(
+            lower_project_with_runtime(&[
+                NativeSource {
+                    name: "Bad.ys",
+                    text: &source
+                },
+                NativeSource {
+                    name: "AsyncMath.ys",
+                    text: ASYNC_MATH
+                }
+            ])
             .is_err(),
             "{source}"
         );

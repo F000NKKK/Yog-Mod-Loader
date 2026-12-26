@@ -582,7 +582,7 @@ impl ReadyBody<'_> {
             self.materialized_tasks.insert(name.text.clone());
             rendered
         } else if self.runtime_linked
-            && let Some((rendered, _)) = self.own_async_task(value)?
+            && let Some((rendered, _)) = self.checked_async_task(value)?
         {
             self.materialized_tasks.insert(name.text.clone());
             rendered
@@ -805,7 +805,7 @@ impl ReadyBody<'_> {
     /// always-ready inline value representation used by Task.FromResult.
     fn materialized_task(&self, value: &Expr) -> Result<Option<(String, Materialized)>> {
         if self.runtime_linked
-            && let Some(task) = self.own_async_task(value)?
+            && let Some(task) = self.checked_async_task(value)?
         {
             return Ok(Some(task));
         }
@@ -889,7 +889,7 @@ impl ReadyBody<'_> {
 
     fn construct_ready(&self, value: &Expr) -> Result<String> {
         if !self.runtime_linked
-            && let Some((task, _)) = self.own_async_task(value)?
+            && let Some((task, _)) = self.checked_async_task(value)?
         {
             return Ok(task);
         }

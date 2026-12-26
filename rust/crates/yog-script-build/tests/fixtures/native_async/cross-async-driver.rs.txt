@@ -1,0 +1,37 @@
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+fn main() {
+    assert_eq!(PLAN.drivers, DriverPlan::Timers);
+    assert_eq!(*YsAsyncCoordinator::ys_PassReady(41).result().unwrap().unwrap(),42);
+    let scheduler=Scheduler::from_plan(PLAN).unwrap();
+    let gate=TaskCompletionSource::new();
+    let first=scheduler.with_context(|| YsAsyncCoordinator::ys_Chain(gate.task()));
+    let nested=scheduler.with_context(|| YsAsyncCoordinator::ys_Nested(gate.task()));
+    assert!(!first.is_completed() && !nested.is_completed());
+    gate.try_set_result(10);
+    assert_eq!(*wait(first.observe()).unwrap(),36);
+    assert_eq!(*wait(first.observe()).unwrap(),36);
+    assert_eq!(*wait(nested.observe()).unwrap(),15);
+    assert_eq!(*wait(gate.task().observe()).unwrap(),10);
+    let fault=TaskCompletionSource::new();
+    assert_eq!(*wait(scheduler.with_context(|| YsAsyncCoordinator::ys_Choose(fault.task(),false)).observe()).unwrap(),11);
+    let error=TaskError::fault("cross-class fault");
+    fault.try_set_error(error.clone());
+    let chosen=scheduler.with_context(|| YsAsyncCoordinator::ys_Choose(fault.task(),true));
+    assert_eq!(wait(chosen.observe()).unwrap_err(),error);
+    let canceled=TaskCompletionSource::new();
+    let result=scheduler.with_context(|| YsAsyncCoordinator::ys_Nested(canceled.task()));
+    canceled.try_cancel();
+    assert_eq!(wait(result.observe()).unwrap_err(),TaskError::Cancelled);
+    let void=TaskCompletionSource::new();
+    let result=scheduler.with_context(|| YsAsyncCoordinator::ys_ChainVoid(void.task()));
+    let timed=scheduler.with_context(|| YsAsyncCoordinator::ys_Timed(void.task(),41));
+    assert!(!result.is_completed() && !timed.is_completed());
+    void.try_set_result(());
+    assert_eq!(*wait(result.observe()).unwrap(),());
+    assert_eq!(*wait(result.observe()).unwrap(),());
+    assert_eq!(*wait(timed.observe()).unwrap(),42);
+    let pending=scheduler.with_context(YsAsyncCoordinator::ys_SlowChain);
+    assert!(!pending.is_completed());
+    scheduler.shutdown(Duration::from_secs(1));
+    assert_eq!(wait(pending.observe()).unwrap_err(),TaskError::Cancelled);
+}

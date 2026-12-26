@@ -1,0 +1,25 @@
+((java.util.function.Supplier<String>) () -> {
+    if(t.AsyncCoordinatorScript.AsyncCoordinator.PassReady(41).Result()!=42)return "ready";
+    var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var result=t.AsyncCoordinatorScript.AsyncCoordinator.Chain(gate.Task());
+    var nested=t.AsyncCoordinatorScript.AsyncCoordinator.Nested(gate.Task());
+    if(result.IsCompleted()||nested.IsCompleted())return "early";
+    gate.SetResult(10);
+    if(result.Result()!=36||result.Result()!=36||nested.Result()!=15||gate.Task().Result()!=10)return "shared result";
+    var fault=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    if(t.AsyncCoordinatorScript.AsyncCoordinator.Choose(fault.Task(),false).Result()!=11)return "skip";
+    fault.SetException(new dev.yog.script.Error("cross-class fault"));
+    var chosen=t.AsyncCoordinatorScript.AsyncCoordinator.Choose(fault.Task(),true);
+    try{chosen.Result();return "fault lost";}catch(RuntimeException expected){if(!chosen.IsFaulted())return "fault";}
+    var cancel=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var canceled=t.AsyncCoordinatorScript.AsyncCoordinator.Nested(cancel.Task());
+    cancel.SetCanceled();
+    try{canceled.Result();return "cancel lost";}catch(RuntimeException expected){if(!canceled.IsCanceled())return "cancel";}
+    var completion=new dev.yog.script.threading.tasks.TaskCompletionSource();
+    var output=t.AsyncCoordinatorScript.AsyncCoordinator.ChainVoid(completion.Task());
+    var timed=t.AsyncCoordinatorScript.AsyncCoordinator.Timed(completion.Task(),41);
+    if(output.IsCompleted()||timed.IsCompleted())return "void early";
+    completion.SetResult();output.Wait();output.Wait();
+    if(!output.IsCompletedSuccessfully()||timed.Result()!=42)return "void/timer";
+    return "ok";
+}).get()

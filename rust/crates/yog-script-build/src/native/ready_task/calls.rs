@@ -1,4 +1,4 @@
-//! Calls to checked, static async methods of the same selected class.
+//! Calls to checked static async methods within the selected native project.
 //! Keep the target's eager task representation and ordinary argument order;
 //! materialized runtime handles are shared rather than consumed.
 use yog_script_analyze::{
@@ -10,31 +10,47 @@ use yog_script_ids::{members::FROM_RESULT, system::TASK};
 use super::{Materialized, ReadyBody, Result, emit, task_scalar};
 
 impl ReadyBody<'_> {
-    pub(super) fn own_async_task(&self, value: &Expr) -> Result<Option<(String, Materialized)>> {
+    pub(super) fn checked_async_task(
+        &self,
+        value: &Expr,
+    ) -> Result<Option<(String, Materialized)>> {
         let Some(method) = self.types.method(value) else {
             return Ok(None);
         };
-        if method.owner.as_deref() != self.scope.owner
-            || !self
-                .scope
+        let Some(owner) = method.owner.as_deref() else {
+            return Ok(None);
+        };
+        let same_class = Some(owner) == self.scope.owner;
+        let selected = if same_class {
+            self.scope
                 .async_static_methods
                 .contains(method.name.as_str())
-        {
+        } else {
+            self.scope.classes.is_some_and(|classes| {
+                classes
+                    .async_static_methods
+                    .get(owner)
+                    .is_some_and(|members| members.contains(method.name.as_str()))
+            })
+        };
+        if !selected {
             return Ok(None);
         }
         let ExprKind::Call { callee, args } = &value.kind else {
             return Err("native async call requires a resolved static call".into());
         };
         let direct = match &callee.kind {
-            ExprKind::Ident(name) => name == &method.name && !self.types.is_local(callee),
+            ExprKind::Ident(name) => {
+                same_class && name == &method.name && !self.types.is_local(callee)
+            }
             ExprKind::Member {
                 expr,
                 name,
                 safe: false,
             } => {
                 name.text == method.name
-                    && matches!(&expr.kind, ExprKind::Ident(owner)
-                        if Some(owner.as_str()) == self.scope.owner && !self.types.is_local(expr))
+                    && matches!(&expr.kind, ExprKind::Ident(receiver)
+                        if receiver.as_str() == owner && !self.types.is_local(expr))
             }
             _ => false,
         };
@@ -47,17 +63,22 @@ impl ReadyBody<'_> {
             || method.taken.len() != args.len()
             || method.ret != *self.checked(value)?
         {
-            return Err("native async call requires the exact same-class static signature".into());
+            return Err("native async call requires the exact selected static signature".into());
         }
         let kind = task_kind(&method.ret)?;
         let rendered = args
             .iter()
             .zip(&method.taken)
-            .map(|(arg, expected)| self.own_async_argument(arg, expected))
+            .map(|(arg, expected)| self.async_argument(arg, expected))
             .collect::<Result<Vec<_>>>()?;
+        let receiver = if same_class {
+            "Self".to_owned()
+        } else {
+            format!("Ys{owner}")
+        };
         Ok(Some((
             format!(
-                "Self::{}({})",
+                "{receiver}::{}({})",
                 emit::ident("ys", &method.name)?,
                 rendered.join(", ")
             ),
@@ -65,7 +86,7 @@ impl ReadyBody<'_> {
         )))
     }
 
-    fn own_async_argument(&self, arg: &Arg, expected: &Type) -> Result<String> {
+    fn async_argument(&self, arg: &Arg, expected: &Type) -> Result<String> {
         if arg.name.is_some() || arg.pass.is_some() || self.checked(&arg.value)? != expected {
             return Err("native async call requires exact positional arguments".into());
         }
@@ -89,7 +110,7 @@ impl ReadyBody<'_> {
             return Ok(Some(emit::ident("v", name)?));
         }
         if !self.runtime_linked
-            && let Some((task, _)) = self.own_async_task(task)?
+            && let Some((task, _)) = self.checked_async_task(task)?
         {
             return Ok(Some(task));
         }

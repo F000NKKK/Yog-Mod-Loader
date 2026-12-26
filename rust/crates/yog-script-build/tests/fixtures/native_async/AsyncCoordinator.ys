@@ -1,0 +1,27 @@
+using System.Threading.Tasks;
+
+public sealed class AsyncCoordinator {
+    public static async Task<i32> Chain(Task<i32> gate) {
+        let child = AsyncWorker.Add(gate, 3);
+        let first = await child;
+        return first + await child + await gate;
+    }
+    public static async Task<i32> Nested(Task<i32> gate) => await AsyncWorker.Add(AsyncWorker.Add(gate, 2), 3);
+    public static async Task<i32> PassReady(i32 value) => await AsyncWorker.Add(Task.FromResult(value), 1);
+    public static async Task<i32> Choose(Task<i32> gate, bool take) {
+        if (take) { return await AsyncWorker.Add(gate, 3); }
+        return await AsyncMath.Next(10);
+    }
+    public static async Task ChainVoid(Task gate) {
+        let child = AsyncWorker.WaitVoid(gate);
+        await child;
+        await child;
+        await gate;
+    }
+    public static async Task<i32> Timed(Task gate, i32 value) {
+        await AsyncWorker.WaitVoid(gate);
+        await AsyncWorker.DelayOnce();
+        return await AsyncMath.Next(value);
+    }
+    public static async Task SlowChain() => await AsyncWorker.Slow();
+}

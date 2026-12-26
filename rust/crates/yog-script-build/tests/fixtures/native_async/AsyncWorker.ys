@@ -1,0 +1,8 @@
+using System.Threading.Tasks;
+
+public sealed class AsyncWorker {
+    public static async Task<i32> Add(Task<i32> gate, i32 offset) => await gate + offset;
+    public static async Task WaitVoid(Task gate) => await gate;
+    public static async Task DelayOnce() => await Task.Delay(5ms);
+    public static async Task Slow() => await Task.Delay(1m);
+}

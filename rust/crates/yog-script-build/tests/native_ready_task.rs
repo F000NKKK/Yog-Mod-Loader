@@ -381,3 +381,67 @@ fn same_class_ready_calls_match_real_jvm() {
     };
     assert_eq!(result, "ok");
 }
+
+const ASYNC_MATH: &str = include_str!("fixtures/native_async/AsyncMath.ys");
+const ASYNC_CALLER: &str = include_str!("fixtures/native_async/AsyncCaller.ys");
+
+#[test]
+fn cross_class_ready_calls_need_no_runtime() {
+    let source = [
+        NativeSource {
+            name: "AsyncMath.ys",
+            text: ASYNC_MATH,
+        },
+        NativeSource {
+            name: "AsyncCaller.ys",
+            text: ASYNC_CALLER,
+        },
+    ];
+    let code = lower_project(&source)
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(code.contains("YsAsyncMath::ys_Next"));
+    assert!(!code.contains("::yog_script_runtime"));
+    let dir = std::env::temp_dir().join(format!("yog-ready-cross-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("main.rs");
+    std::fs::write(&input, format!("{code}\nfn main() {{ let t=YsAsyncCaller::ys_Repeat(9); assert_eq!(t.result(),30); assert_eq!(t.result(),30); assert_eq!(YsAsyncCaller::ys_Repeat(i32::MAX).result(),i32::MIN); assert!(YsAsyncCaller::ys_Done(1).is_completed_successfully()); }}")).unwrap();
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for flags in [&[][..], &["-O"][..]] {
+        let exe = dir.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+        let built = Command::new(&rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&input)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}\n{code}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        assert!(Command::new(&exe).status().unwrap().success());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cross_class_ready_calls_match_real_jvm() {
+    let Some(result) = support::run(
+        &[
+            ("AsyncMath.ys", ASYNC_MATH),
+            ("AsyncCaller.ys", ASYNC_CALLER),
+        ],
+        r#"((java.util.function.Supplier<String>) () -> {
+        var result=t.AsyncCallerScript.AsyncCaller.Repeat(9);
+        if(!result.IsCompletedSuccessfully()||result.Result()!=30||result.Result()!=30)return "result";
+        if(t.AsyncCallerScript.AsyncCaller.Repeat(Integer.MAX_VALUE).Result()!=Integer.MIN_VALUE)return "wrap";
+        var done=t.AsyncCallerScript.AsyncCaller.Done(1);done.Wait();return done.IsCompletedSuccessfully()?"ok":"void";
+    }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "ok");
+}

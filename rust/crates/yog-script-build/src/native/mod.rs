@@ -32,6 +32,7 @@ struct PublicClassMembers<'a> {
     uses_di: std::cell::Cell<bool>,
     async_di: std::cell::Cell<bool>,
     static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    async_static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     readonly_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     mutating_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     constructors: BTreeMap<&'a str, Vec<Option<&'a [Param]>>>,

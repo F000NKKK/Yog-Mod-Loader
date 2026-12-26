@@ -287,6 +287,12 @@ impl<'a> PublicClassMembers<'a> {
                         .entry(class)
                         .or_default()
                         .insert(&method.name.text);
+                    if member.has(Modifier::Async) {
+                        self.async_static_methods
+                            .entry(class)
+                            .or_default()
+                            .insert(&method.name.text);
+                    }
                 }
                 DeclKind::Method(method) if member.has(Modifier::Readonly) => {
                     self.readonly_methods
