@@ -157,3 +157,36 @@ fn racing_expiry_and_cancellation_settle_once() {
         assert_eq!(task.result().unwrap(), first);
     }
 }
+
+#[test]
+fn materialized_delay_cancels_before_any_worker_can_poll_it() {
+    use std::sync::mpsc;
+
+    let runtime = scheduler(DriverPlan::Timers);
+    let (entered, ready) = mpsc::channel();
+    let mut releases = Vec::new();
+    for _ in 0..2 {
+        let entered = entered.clone();
+        let (release, wait) = mpsc::channel::<()>();
+        releases.push(release);
+        runtime.spawn(async move {
+            entered.send(()).unwrap();
+            let _ = wait.recv();
+        });
+    }
+    for _ in 0..2 {
+        ready.recv_timeout(Duration::from_secs(8)).unwrap();
+    }
+    let source = CancellationTokenSource::new();
+    let task = runtime
+        .with_context(|| Task::start_cancellable_delay(Duration::from_secs(60), &source.token()));
+    let was_pending = task.status();
+    source.cancel();
+    let cancelled_immediately = task.status();
+    let outcome_immediately = task.result();
+    drop(releases);
+    assert_eq!(was_pending, TaskStatus::Pending);
+    assert_eq!(cancelled_immediately, TaskStatus::Cancelled);
+    assert_eq!(outcome_immediately, Some(Err(TaskError::Cancelled)));
+    eventually(|| task.is_completed());
+}

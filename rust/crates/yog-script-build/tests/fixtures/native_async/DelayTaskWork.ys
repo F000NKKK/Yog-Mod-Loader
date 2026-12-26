@@ -50,4 +50,14 @@ public sealed class DelayTaskWork {
         await timer;
         return timer.IsCompletedSuccessfully;
     }
+    public static async Task<bool> CancelImmediately() {
+        let source = new CancellationTokenSource();
+        let token = source.Token;
+        let timer = Task.Delay(60s, token);
+        let pending = !timer.IsCompleted;
+        source.Cancel();
+        return pending && timer.IsCanceled && timer.IsCompleted && !timer.IsFaulted
+            && !timer.IsCompletedSuccessfully;
+    }
+
 }

@@ -57,7 +57,7 @@ a separate child Task. A zero delay still uses the shared timer driver.
 A locally materialized Task.Delay starts immediately, independently of
 observation, with one timer frame and repeatable status/results. Dropping
 its handle does not stop the timer. A pre-cancelled valid delay creates no
-timer; invalid cancellable durations fail at the call. General duration
+timer; invalid cancellable durations fail at the call. Materialized cancellable delays publish cancellation synchronously from the token, even before the timer frame is first polled. Expiry and shutdown detach the registration; no extra worker is created. Direct fused await remains cooperative. General duration
 expressions and escaping Task aliases remain future work. Exact immutable local scalar/void Task aliases retain the same runtime completion (clone only the handle); ready-only scalar aliases copy the already-computed inline value without allocating. Exact immutable aliases of the materialized scalar/void WhenAny outer task also clone only its shared handle, preserving the original winning task across repeated observations. Mutable/rebound, escaping, array-result and other unsupported nested-result aliases remain rejected.
 
 The compiler generates the typed state machine and execution route; I/O,

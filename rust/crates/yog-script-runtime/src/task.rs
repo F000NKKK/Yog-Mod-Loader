@@ -211,7 +211,7 @@ impl Task<()> {
         Ok(())
     }
 
-    /// Complete a private cancellation signal from its deadline authority.
+    /// Publish cancellation from an internal signal or timer authority.
     /// This is deliberately unavailable to ordinary task observers.
     pub(crate) fn cancel_signal(&self) {
         if let Storage::Pending(shared) = &self.storage {
@@ -228,6 +228,8 @@ impl Task<()> {
 
     /// The materialized cancellation-aware delay. An already-cancelled
     /// token settles the handle without creating or scheduling a timer.
+    /// A later token cancellation settles the handle before returning to
+    /// its source, even if the timer frame has not yet been polled.
     #[must_use]
     pub fn start_cancellable_delay(
         duration: std::time::Duration,

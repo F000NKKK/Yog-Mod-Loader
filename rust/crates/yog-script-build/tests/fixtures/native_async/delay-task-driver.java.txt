@@ -29,6 +29,8 @@
             if(!t.DelayTaskWorkScript.DelayTaskWork.ValidateWithoutAwait(dev.yog.script.TimeSpan.FromTicks(ticks),source.Token()).IsFaulted())return "invalid span";
         for(double invalid:new double[]{-1,Double.NaN,Double.POSITIVE_INFINITY,Double.NEGATIVE_INFINITY,1e15})
             if(!t.DelayTaskWorkScript.DelayTaskWork.Detached(invalid,source.Token()).IsFaulted())return "invalid seconds";
+        for(int i=0;i<256;i++)
+            if(!t.DelayTaskWorkScript.DelayTaskWork.CancelImmediately().Result())return "immediate status";
         var live=new dev.yog.script.threading.CancellationTokenSource();
         var poolField=dev.yog.script.threading.ThreadPool.class.getDeclaredField("POOL");poolField.setAccessible(true);
         var pool=(java.util.concurrent.ScheduledThreadPoolExecutor)poolField.get(null);

@@ -40,6 +40,10 @@ fn main() {
     for invalid in [-1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e15] {
         assert_eq!(YsDelayTaskWork::ys_Detached(invalid,source.token()).status(),TaskStatus::Faulted);
     }
+    for _ in 0..256 {
+        let task=scheduler.with_context(YsDelayTaskWork::ys_CancelImmediately);
+        assert!(*task.result().unwrap().unwrap());
+    }
     let live=CancellationTokenSource::new();
     let detached=scheduler.with_context(||YsDelayTaskWork::ys_Detached(60.0,live.token()));
     assert!(*detached.result().unwrap().unwrap());

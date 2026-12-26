@@ -28,3 +28,57 @@ fn linked_source_releases_every_parent_observer() {
     assert!(linked.is_cancelled());
     assert_eq!(second.observer_count(), 0);
 }
+
+#[test]
+fn materialized_timers_release_subscriptions_on_all_terminal_paths() {
+    use crate::{DriverPlan, SchedulerPlan, TaskStatus};
+    use std::{
+        num::NonZeroUsize,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    let scheduler = Scheduler::from_plan(SchedulerPlan::new(
+        NonZeroUsize::new(2).unwrap(),
+        DriverPlan::Timers,
+    ))
+    .unwrap();
+    let a = CancellationSource::new();
+    let b = CancellationSource::new();
+    let linked = CancellationSource::linked(&[a.token(), b.token()]);
+    let token = linked.token();
+    let observed = || {
+        token
+            .signals()
+            .iter()
+            .map(Task::observer_count)
+            .sum::<usize>()
+    };
+    let task =
+        scheduler.with_context(|| Task::start_cancellable_delay(Duration::from_secs(60), &token));
+    assert_eq!(observed(), 3);
+    b.cancel();
+    assert_eq!(task.status(), TaskStatus::Cancelled);
+    assert_eq!(observed(), 0);
+
+    let independent = ScriptCancellationSource::new();
+    let token = independent.token();
+    let signal = &token.signals()[0];
+    let expired =
+        scheduler.with_context(|| Task::start_cancellable_delay(Duration::from_millis(5), &token));
+    independent.dispose();
+    assert!(!token.is_cancelled());
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !expired.is_completed() || signal.observer_count() != 0 {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(expired.status(), TaskStatus::Succeeded);
+    let pending =
+        scheduler.with_context(|| Task::start_cancellable_delay(Duration::from_secs(60), &token));
+    assert_eq!(signal.observer_count(), 1);
+    scheduler.shutdown(Duration::from_secs(1));
+    assert_eq!(pending.status(), TaskStatus::Cancelled);
+    assert_eq!(signal.observer_count(), 0);
+    assert!(!token.is_cancelled());
+}

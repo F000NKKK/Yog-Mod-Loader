@@ -6,6 +6,7 @@ mod cancellation_links;
 mod channel;
 mod completion;
 mod deadline;
+mod delay_cancellation;
 mod error;
 mod join;
 mod parallel_batch;

@@ -243,16 +243,37 @@ pub(crate) fn start_timer(duration: Duration, token: &CancellationToken) -> Task
         })
         .task();
     }
-    let token = token.clone();
-    spawn_on(&handle, async move {
-        token
-            .race(async move {
-                timer.await;
-                Ok(())
-            })
-            .await
-    })
-    .task()
+    start_registered_timer(&handle, timer, token)
+}
+
+fn start_registered_timer(
+    handle: &Handle,
+    timer: tokio::time::Sleep,
+    token: &CancellationToken,
+) -> Task<()> {
+    let completion = TaskCompletionSource::new();
+    let task = completion.task();
+    let registration = crate::delay_cancellation::DelayCancellation::attach(task.clone(), token);
+    let guard = ScheduledCompletion {
+        completion: Some(completion),
+    };
+    if task.is_completed() {
+        return task;
+    }
+    let cancelled = task.observe();
+    let future = async move {
+        tokio::select! {
+            biased;
+            _ = cancelled => Err(TaskError::Cancelled),
+            _ = timer => Ok(()),
+        }
+    };
+    handle.spawn(async move {
+        run(future, guard, Arc::new).await;
+        // Expiry and shutdown release the weak token subscriptions too.
+        drop(registration);
+    });
+    task
 }
 
 fn spawn_on<T, F>(handle: &Handle, future: F) -> ScheduledTask<T>
