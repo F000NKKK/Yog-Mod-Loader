@@ -25,7 +25,7 @@ public final class LogReservation implements dev.yog.script.IDisposable {
     public void Dispose() {
         if ((!_committed)) {
             _committed = true;
-            _accepted.Decrement(dev.yog.script.threading.MemoryOrder.SeqCst);
+            _accepted.$decrementInt(dev.yog.script.threading.MemoryOrder.SeqCst);
         }
     }
 }

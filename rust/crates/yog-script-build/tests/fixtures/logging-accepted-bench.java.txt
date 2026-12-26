@@ -1,0 +1,47 @@
+// Copy to AcceptedLogBench.java and compile against the same public JVM API.
+// JDK 21, -Xbatch, taskset -c <cpu> java -cp <classes>:<jar> AcceptedLogBench 16384
+// Compare fresh ABBA processes pinned to CPUs 3 and 4. The first target call
+// gates the writer, exactly N further entries are admitted; release and
+// verify the full drain outside the measurement. No formatting allocation.
+// At N=16384 every measured sample allocated 199.466 vs 167.713 B/entry
+// (prior vs compiled primitive i32 calls). Timing depends on cloud contention.
+import java.lang.management.ManagementFactory;
+import dev.yog.script.logging.*;
+import dev.yog.script.threading.tasks.*;
+import dev.yog.script.collections.generic.IReadOnlyList;
+import dev.yog.script.Type;
+import dev.yog.script.TimeSpan;
+public class AcceptedLogBench {
+    static final class Sink extends QueuedLoggerProvider {
+        final TaskCompletionSource entered = new TaskCompletionSource();
+        final TaskCompletionSource gate = new TaskCompletionSource();
+        int written;
+        Sink(int capacity) { super(capacity, Math.min(capacity, 256)); }
+        @Override protected Task WriteAsync(QueuedEntry entry) { throw new AssertionError(); }
+        @Override protected Task WriteBatchAsync(IReadOnlyList<QueuedEntry> items) {
+            written += items.Count();
+            entered.TrySetResult();
+            return gate.Task();
+        }
+    }
+    public static void main(String[] args) {
+        var alloc = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+        var type = Type.Of(dev.yog.script.host.String.class);
+        var e = new EventId(1, "test");
+        dev.yog.script.Func3<String,dev.yog.script.Error,String> formatter = (s,err) -> s;
+        int n = Integer.parseInt(args[0]);
+        var timeout=TimeSpan.FromSeconds(15);
+        for (int i=0;i<21;i++) {
+            var sink = new Sink(n+1); var logger=sink.CreateLogger("accepted");
+            logger.Log(type, LogLevel.Information,e,"first",null,formatter);
+            if(!sink.entered.Task().Wait(timeout)) throw new AssertionError("gate");
+            long id=Thread.currentThread().threadId(), b=alloc.getThreadAllocatedBytes(id), start=System.nanoTime();
+            for(int j=0;j<n;j++) logger.Log(type, LogLevel.Information,e,"packet",null,formatter);
+            long ns=System.nanoTime()-start, bytes=alloc.getThreadAllocatedBytes(id)-b;
+            if(sink.DroppedCount()!=0) throw new AssertionError("drop");
+            sink.gate.TrySetResult();
+            if(!sink.DisposeAsync().Wait(timeout) || sink.written!=n+1) throw new AssertionError("lost entries: "+sink.written);
+            if(i>=12) System.out.printf(java.util.Locale.ROOT,"%.3f %.3f%n",(double)ns/n,(double)bytes/n);
+        }
+    }
+}

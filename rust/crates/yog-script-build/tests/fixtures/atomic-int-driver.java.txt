@@ -1,0 +1,72 @@
+((java.util.function.Supplier<String>) () -> {
+    var probe = t.AtomicIntProbeScript.AtomicIntProbe.Counter(1000);
+    var type = dev.yog.script.Type.Of(dev.yog.script.host.Int32.class);
+    if (probe.$types().length != 1 || probe.$types()[0] != type) return "generic metadata lost";
+    for (int n = 0; n < 5; n++) { var order=dev.yog.script.threading.MemoryOrder.of(n);
+        probe.Store(1000, order);
+        if (probe.Load(order) != 1000 || probe.Exchange(2000, order) != 1000) return "load/store/exchange";
+        if (probe.CompareExchange(1000, 3000, order) != 2000 ||
+            probe.CompareExchange(2000, 3000, order) != 2000 || probe.Load(order) != 3000) return "compare exchange";
+        if (probe.Add(-1000, order) != 2000 || probe.Increment(order) != 2001 ||
+            probe.Decrement(order) != 2000) return "arithmetic";
+    }
+    probe.Store(Integer.MAX_VALUE);
+    if (probe.Increment() != Integer.MIN_VALUE || probe.Decrement() != Integer.MAX_VALUE) return "wrap";
+    probe.Store(999);
+    if (probe.Update(x -> x * 2) != 1998) return "update";
+    try { probe.Update(x -> { throw new IllegalStateException("change"); }); return "lost callback failure"; }
+    catch (IllegalStateException expected) { if (probe.Load() != 1998) return "failed update changed value"; }
+    var optional = t.AtomicIntProbeScript.AtomicIntProbe.Optional(1000);
+    optional.Store(null);
+    if (optional.Load() != null || optional.CompareExchange(null, 500) != null ||
+        optional.Load() != 500) return "nullable storage specialized incorrectly";
+    var object = t.AtomicIntProbeScript.AtomicIntProbe.ObjectCounter(1000);
+    object.Store("reference");
+    if (!"reference".equals(object.Exchange(null)) || object.Load() != null) return "object storage specialized incorrectly";
+    var unsigned = t.AtomicIntProbeScript.AtomicIntProbe.Unsigned(1000L);
+    if (unsigned.Increment() != 1001L || unsigned.Decrement() != 1000L) return "unsigned storage";
+    var generic = t.AtomicIntProbeScript.AtomicIntProbe.Generic(type, 1000);
+    if (generic.Increment() != 1001) return "generic arithmetic";
+    var host = new dev.yog.script.threading.Atomic<Object>(1000);
+    host.Store("reference");
+    if (!"reference".equals(host.Load())) return "host inferred primitive";
+    var hostInt = new dev.yog.script.threading.Atomic<Integer>(1000);
+    var boxedGeneric = t.AtomicIntProbeScript.AtomicIntProbe.Generic(type, 1000);
+    for (int n=0;n<5;n++) {
+        var order=dev.yog.script.threading.MemoryOrder.of(n);
+        if (!t.AtomicIntProbeScript.AtomicIntProbe.Exercise(probe, order) ||
+            !t.AtomicIntProbeScript.AtomicIntProbe.Exercise(hostInt, order) ||
+            !t.AtomicIntProbeScript.AtomicIntProbe.Exercise(boxedGeneric, order)) return "generated primitive call";
+    }
+    optional.Store(null);
+    if (t.AtomicIntProbeScript.AtomicIntProbe.ReadOptional(optional) != null ||
+        t.AtomicIntProbeScript.AtomicIntProbe.ReadGeneric(type, hostInt) != 2000 ||
+        t.AtomicIntProbeScript.AtomicIntProbe.ReadNullableReceiver(null) != null ||
+        t.AtomicIntProbeScript.AtomicIntProbe.ReadNullableReceiver(probe) != 2000) return "generic/nullable call";
+    // Cross both overflow boundaries. Compare must recognize the same
+    // low bits even when the internal word is not sign-extended.
+    probe.Store(Integer.MAX_VALUE);
+    if (t.AtomicIntProbeScript.AtomicIntProbe.Increment(probe) != Integer.MIN_VALUE ||
+        t.AtomicIntProbeScript.AtomicIntProbe.Compare(probe, 0, 9) != Integer.MIN_VALUE ||
+        t.AtomicIntProbeScript.AtomicIntProbe.Compare(probe, Integer.MIN_VALUE, 41) != Integer.MIN_VALUE || probe.Load() != 41) return "positive overflow compare";
+    probe.Store(Integer.MIN_VALUE);
+    if (probe.Decrement() != Integer.MAX_VALUE || probe.CompareExchange(Integer.MAX_VALUE, 17) != Integer.MAX_VALUE || probe.Load() != 17) return "negative overflow compare";
+    probe.Store(Integer.MAX_VALUE);
+    if (t.AtomicIntProbeScript.AtomicIntProbe.Add(probe, Integer.MAX_VALUE) != -2 ||
+        probe.Update(x -> x + 3) != 1 || probe.Load() != 1) return "overflow update";
+    int start = Integer.MAX_VALUE - 19999;
+    probe.Store(start);
+    var pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+    var observed = new java.util.concurrent.ConcurrentHashMap<Integer,Boolean>();
+    try {
+        var tasks = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+        for (int worker = 0; worker < 4; worker++) tasks.add(pool.submit(() -> {
+            for (int n = 0; n < 10000; n++) if (observed.putIfAbsent(t.AtomicIntProbeScript.AtomicIntProbe.Increment(probe), true) != null)
+                throw new AssertionError("duplicate atomic result");
+        }));
+        for (var f : tasks) f.get(5, java.util.concurrent.TimeUnit.SECONDS);
+    } catch (Exception e) { return e.toString(); }
+    finally { pool.shutdownNow(); }
+    if (probe.Load() != start + 40000 || observed.size() != 40000) return "lost increment";
+    return "PASS";
+}).get()

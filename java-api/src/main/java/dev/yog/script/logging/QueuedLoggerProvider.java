@@ -58,8 +58,8 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         this._writing = dev.yog.script.Type.made(new dev.yog.script.Once<dev.yog.script.threading.tasks.Task>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) });
         this._batchSize = 1;
         this._structured = false;
-        this._accepted = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
-        this._inFlight = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
+        this._accepted = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newInt(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
+        this._inFlight = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newInt(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
         this._dropped = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newLong(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
         this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         _capacity = 0;
@@ -70,8 +70,8 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         this._writing = dev.yog.script.Type.made(new dev.yog.script.Once<dev.yog.script.threading.tasks.Task>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) });
         this._batchSize = 1;
         this._structured = false;
-        this._accepted = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
-        this._inFlight = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
+        this._accepted = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newInt(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
+        this._inFlight = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newInt(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
         this._dropped = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newLong(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
         this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         if ((capacity <= 0)) {
@@ -85,8 +85,8 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         this._writing = dev.yog.script.Type.made(new dev.yog.script.Once<dev.yog.script.threading.tasks.Task>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) });
         this._batchSize = 1;
         this._structured = false;
-        this._accepted = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
-        this._inFlight = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
+        this._accepted = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newInt(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
+        this._inFlight = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newInt(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
         this._dropped = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newLong(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
         this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         if ((((capacity <= 0) || (batchSize <= 0)) || (batchSize > capacity))) {
@@ -101,8 +101,8 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         this._writing = dev.yog.script.Type.made(new dev.yog.script.Once<dev.yog.script.threading.tasks.Task>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) });
         this._batchSize = 1;
         this._structured = false;
-        this._accepted = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
-        this._inFlight = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
+        this._accepted = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newInt(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
+        this._inFlight = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newInt(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
         this._dropped = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newLong(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
         this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         _capacity = 0;
@@ -114,8 +114,8 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         this._writing = dev.yog.script.Type.made(new dev.yog.script.Once<dev.yog.script.threading.tasks.Task>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) });
         this._batchSize = 1;
         this._structured = false;
-        this._accepted = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
-        this._inFlight = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
+        this._accepted = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newInt(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
+        this._inFlight = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newInt(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
         this._dropped = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newLong(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
         this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         if ((((capacity <= 0) || (batchSize <= 0)) || (batchSize > capacity))) {
@@ -272,19 +272,19 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
             return true;
         }
         while (true) {
-            int current = _accepted.Load(dev.yog.script.threading.MemoryOrder.SeqCst);
+            int current = _accepted.$loadInt(dev.yog.script.threading.MemoryOrder.SeqCst);
             if ((current >= _capacity)) {
                 _dropped.Increment(dev.yog.script.threading.MemoryOrder.SeqCst);
                 return false;
             }
-            if ((((int) (_accepted.CompareExchange(current, (current + 1), dev.yog.script.threading.MemoryOrder.SeqCst))) == ((int) (current)))) {
+            if ((((int) (_accepted.$compareExchangeInt(current, (current + 1), dev.yog.script.threading.MemoryOrder.SeqCst))) == ((int) (current)))) {
                 return true;
             }
         }
     }
     private void ReleaseEntries(int count) {
         if ((((int) (_capacity)) != ((int) (0)))) {
-            _accepted.Add((-count), dev.yog.script.threading.MemoryOrder.SeqCst);
+            _accepted.$addInt((-count), dev.yog.script.threading.MemoryOrder.SeqCst);
         }
     }
     public dev.yog.script.threading.tasks.Task FlushAsync() {
@@ -415,8 +415,8 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     private void DiscardPending() {
         _closing.Store(true, dev.yog.script.threading.MemoryOrder.SeqCst);
         _queue.Writer().Complete();
-        int count = _inFlight.Load(dev.yog.script.threading.MemoryOrder.Relaxed);
-        _inFlight.Store(0, dev.yog.script.threading.MemoryOrder.Relaxed);
+        int count = _inFlight.$loadInt(dev.yog.script.threading.MemoryOrder.Relaxed);
+        _inFlight.$storeInt(0, dev.yog.script.threading.MemoryOrder.Relaxed);
         while (true) {
             final var discarded = _queue.Reader().TryRead();
             if (java.util.Objects.equals(discarded, null)) {
@@ -430,13 +430,13 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     }
     private void BeginWrite(int count) {
         if ((((int) (_capacity)) != ((int) (0)))) {
-            _inFlight.Store(count, dev.yog.script.threading.MemoryOrder.Relaxed);
+            _inFlight.$storeInt(count, dev.yog.script.threading.MemoryOrder.Relaxed);
         }
     }
     private void FinishWrite(int count) {
         ReleaseEntries(count);
         if ((((int) (_capacity)) != ((int) (0)))) {
-            _inFlight.Store(0, dev.yog.script.threading.MemoryOrder.Relaxed);
+            _inFlight.$storeInt(0, dev.yog.script.threading.MemoryOrder.Relaxed);
         }
     }
     private dev.yog.script.threading.tasks.Task Drain() {

@@ -463,6 +463,9 @@ impl Gen<'_> {
         if let Some(v) = self.nullable_call((owner.as_deref(), name), &target, a, gives.as_ref()) {
             return v;
         }
+        if let Some(method) = self.primitive_atomic_call(e, on_type.as_ref(), name) {
+            return format!("{target}.{method}({a})");
+        }
         let n = self.called_name(e, name);
         // A number's `GetType()`: its type as declared, read after the
         // value is — Java's box can't tell a `u8` from an `i32`.

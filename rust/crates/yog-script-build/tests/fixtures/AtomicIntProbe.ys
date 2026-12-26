@@ -1,0 +1,22 @@
+using System.Threading;
+
+public static class AtomicIntProbe {
+    public static Atomic<i32> Counter(i32 initial) => new Atomic<i32>(initial);
+    public static Atomic<i32?> Optional(i32? initial) => new Atomic<i32?>(initial);
+    public static Atomic<u32> Unsigned(u32 initial) => new Atomic<u32>(initial);
+    public static Atomic<object> ObjectCounter(object initial) => new Atomic<object>(move initial);
+    public static Atomic<T> Generic<T>(T initial) => new Atomic<T>(initial);
+    public static bool Exercise(Atomic<i32> counter, MemoryOrder order) {
+        counter.Store(1000, order);
+        if (counter.Load(order) != 1000 || counter.Exchange(2000, order) != 1000) { return false; }
+        if (counter.CompareExchange(1000, 3000, order) != 2000 || counter.CompareExchange(2000, 3000, order) != 2000) { return false; }
+        if (counter.Add(-1000, order) != 2000 || counter.Increment(order) != 2001 || counter.Decrement(order) != 2000) { return false; }
+        return counter.Load() == 2000;
+    }
+    public static i32? ReadOptional(Atomic<i32?> counter) => counter.Load();
+    public static i32? ReadNullableReceiver(Atomic<i32>? counter) => counter?.Load();
+    public static T ReadGeneric<T>(Atomic<T> counter) => counter.Load();
+    public static i32 Increment(Atomic<i32> counter) => counter.Increment();
+    public static i32 Compare(Atomic<i32> counter, i32 expected, i32 value) => counter.CompareExchange(expected, value);
+    public static i32 Add(Atomic<i32> counter, i32 delta) => counter.Add(delta);
+}

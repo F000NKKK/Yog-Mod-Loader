@@ -26,13 +26,18 @@ impl Gen<'_> {
         let Type::Own(name, targs) = t.non_null() else {
             return format!("{NEW} {java}({args})");
         };
-        // A checked, exact non-null i64 may use the JVM's primitive atomic
+        // A checked, exact non-null signed i32/i64 may use the JVM's primitive atomic
         // storage. Same public Atomic<T> and kept Type metadata; generic,
         // nullable, reference, unsigned and shadowing types keep their path.
-        if targs.as_slice() == [Type::I64] {
+        let primitive_atomic = match targs.as_slice() {
+            [Type::I32] => Some("$newInt"),
+            [Type::I64] => Some("$newLong"),
+            _ => None,
+        };
+        if let Some(constructor) = primitive_atomic {
             let atomic = self.index.place(name, targs.len());
             if atomic == format!("{}.threading.Atomic", crate::types::RUNTIME) {
-                return self.made_of_type(t, format!("{atomic}.$newLong({args})"));
+                return self.made_of_type(t, format!("{atomic}.{constructor}({args})"));
             }
         }
         if !self.index.takes_types(&(name.clone(), targs.len())) {

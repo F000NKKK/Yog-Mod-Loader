@@ -767,3 +767,43 @@ fn exact_long_atomic_uses_primitive_storage_without_specializing_nullable_or_gen
     let shadowed = java("public class Atomic<T> { public Atomic(T value) {} } public static class Test { public static Atomic<i64> Make() => new Atomic<i64>(12i64); }").unwrap_or_else(|p| panic!("{p:#?}"));
     assert!(!shadowed.contains("$newLong"), "{shadowed}");
 }
+
+#[test]
+fn exact_int_atomic_uses_primitive_storage_without_specializing_nullable_or_generic_types() {
+    let source = include_str!("../../yog-script-build/tests/fixtures/AtomicIntProbe.ys");
+    let out = java(source).unwrap_or_else(|p| panic!("{p:#?}"));
+    assert_eq!(
+        out.matches(".threading.Atomic.$newInt(").count(),
+        1,
+        "{out}"
+    );
+    assert!(
+        out.contains("new dev.yog.script.threading.Atomic<Integer>("),
+        "{out}"
+    );
+    assert!(
+        out.contains("new dev.yog.script.threading.Atomic<Object>("),
+        "{out}"
+    );
+    assert!(
+        out.contains("new dev.yog.script.threading.Atomic<T>("),
+        "{out}"
+    );
+    for method in [
+        "load",
+        "store",
+        "exchange",
+        "compareExchange",
+        "add",
+        "increment",
+        "decrement",
+    ] {
+        assert!(out.contains(&format!("counter.${method}Int(")), "{out}");
+    }
+    assert!(out.contains("counter.Load("), "{out}");
+    let shadowed = java("using System.Threading; public class Atomic<T> { public Atomic(T value) {} public i32 Load(MemoryOrder order = MemoryOrder.SeqCst) => 47; } public static class Test { public static Atomic<i32> Make() => new Atomic<i32>(12); public static i32 Load(Atomic<i32> counter) => counter.Load(MemoryOrder.Release); }").unwrap_or_else(|p| panic!("{p:#?}"));
+    assert!(
+        !shadowed.contains("$newInt") && !shadowed.contains("$loadInt"),
+        "{shadowed}"
+    );
+}

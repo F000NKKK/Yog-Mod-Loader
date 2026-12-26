@@ -1781,6 +1781,39 @@ an interpreter of the nodes.
    Repeat: 122.56 / 6.76 / 31.01 ns respectively.
    This compares admission/formatting only, not sink I/O or full mod latency.
 
+### JVM primitive signed atomic admission
+
+Checked exact non-null `Atomic<i32>` construction and the seven scalar
+operations (`Load`, `Store`, `Exchange`, `CompareExchange`, `Add`,
+`Increment`, `Decrement`) retain the same public `Atomic<T>` type and
+kept type arguments. Generated calls use primitive signatures; if a
+closed receiver originated in an open generic or a Java host constructor,
+the runtime delegates to its original boxed storage and comparison rules.
+Nullable, unsigned, object, open generic and authored shadow types are not
+specialized. Generic `Update` still invokes the user's callback and retries.
+Both signed widths use the existing single long word. The i32 value is
+its low 32 bits; long addition modulo 2^64 produces the same result
+modulo 2^32, and CAS retries on the actual word if the high bits differ
+while its low bits match. This preserves wrapping and linearization without
+adding another object field. On the measured JVM, instrumentation confirmed
+32 bytes for the host and primitive Atomic objects before and after.
+
+The actual bounded logger's compiled admission and release use that path;
+logging source and public API are unchanged. JDK 21, `-Xbatch`, CPUs 3/4,
+fresh ABBA JVMs, 12 warmup and 9 measured samples of 16384 accepted calls,
+gated target, all entries verified after drain. Each sample on either CPU
+allocated **199.466 → 167.713 B per accepted entry**, about 31.75 bytes less.
+CPU 3 process medians before 34.619/45.256 ns, after 31.880/30.328 ns;
+CPU 4 before 31.569/34.697 ns, after 27.457/29.783 ns. Cloud scheduling
+outliers are substantial; allocation is the stronger result. This is
+producer-side admission with a pre-existing constant formatter, not
+end-to-end logger I/O or gameplay throughput. The reproducible driver is
+`logging-accepted-bench.java.txt` in the build crate fixtures. Actual JVM
+fixtures exercise all five memory orders, both overflow boundaries,
+compare/update with noncanonical high bits, 40000 concurrent increments
+crossing the signed boundary, host/generic fallback and logging failure,
+cancellation, capacity and flush regressions.
+
 ### Tuple and positional-record discards
 
 Within a deconstruction, an underscore discards that position rather than

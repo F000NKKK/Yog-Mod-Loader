@@ -7,6 +7,7 @@
 //! written wrong.
 
 mod arrays;
+mod atomic_calls;
 mod backing;
 mod bounds;
 mod calls;
