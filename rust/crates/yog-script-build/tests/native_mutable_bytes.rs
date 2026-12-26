@@ -128,7 +128,7 @@ fn mutable_arrays_reject_rebinding_escape_and_wire_contract_changes() {
         "public sealed class Bad { public void Run(ref u8[] pixels) { foreach (let value in pixels) { } } }",
         "public sealed class Bad { public void Run(in u8[] pixels) { foreach (let mut value in pixels) { value = 0u8; } } }",
         "public sealed class Bad { public void Run(in u8[] pixels) { foreach (i32 value in pixels) { } } }",
-        "public sealed class Bad { public void Run(in List<u8> pixels) { foreach (let value in pixels) { } } }",
+        "public sealed class Bad { public void Run(in List<u8> pixels) { foreach (let mut value in pixels) { value = 0u8; } } }",
         "public sealed class Bad { public Bad(ref u8[] pixels) { pixels[0] = 1u8; } }",
         "using Yog.Native; mod Bad { [Provide(\"test:bytes\")] static u8[] Run(u8[] pixels) => pixels; }",
     ] {

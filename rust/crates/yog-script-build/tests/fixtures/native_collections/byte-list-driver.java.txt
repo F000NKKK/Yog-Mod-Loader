@@ -27,5 +27,31 @@
     if (!java.util.Arrays.equals(detached, new int[]{0,128,255})) return "array";
     detached[2] = 3;
     if (list.At(2) != 255) return "alias";
+    var every = new dev.yog.script.collections.generic.List<Integer>();
+    var empty = new dev.yog.script.collections.generic.List<Integer>();
+    for (int b = 0; b < 256; b++) every.Add(b);
+    if (t.ByteListScript.ByteList.ReadCount(every) != 256
+        || t.ByteListScript.ByteList.ReadVia(every) != 32640
+        || t.ByteListScript.ByteList.ReadVia(empty) != 0
+        || list.ReadField() != 383) return "borrowed sum";
+    for (int b = 0; b < 256; b++) {
+        var duplicate = new dev.yog.script.collections.generic.List<Integer>();
+        duplicate.Add(b); duplicate.Add(b);
+        if (t.ByteListScript.ByteList.ReadAt(every,b) != b
+            || !t.ByteListScript.ByteList.ReadContains(every,b)
+            || t.ByteListScript.ByteList.ReadIndex(every,b) != b
+            || t.ByteListScript.ByteList.ReadIndex(duplicate,b) != 0
+            || t.ByteListScript.ByteList.ReadContains(empty,b)) return "borrowed value " + b;
+    }
+    if (t.ByteListScript.ByteList.ReadIndex(empty,255) != -1) return "missing";
+    int[] copy = t.ByteListScript.ByteList.ReadDetach(every);
+    copy[255] = 0;
+    if (every.get(255) != 255 || copy[255] != 0) return "borrowed detach";
+    for (int index : new int[]{-1,256,Integer.MAX_VALUE}) {
+        boolean threw = false;
+        try { t.ByteListScript.ByteList.ReadAt(every,index); }
+        catch (RuntimeException error) { threw = true; }
+        if (!threw) return "borrowed bounds";
+    }
     return "PASS";
 }).get()

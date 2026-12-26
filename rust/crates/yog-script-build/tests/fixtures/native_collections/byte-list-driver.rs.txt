@@ -1,3 +1,21 @@
+struct CountingAllocator;
+static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
+        COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        unsafe { std::alloc::System.realloc(ptr, layout, size) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+        unsafe { std::alloc::System.dealloc(ptr, layout) }
+    }
+}
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
 fn main() {
     let mut list = YsByteList::new();
     for byte in 0..=u8::MAX {
@@ -37,4 +55,35 @@ fn main() {
     assert_eq!(list.ys_At(2), 255);
     assert_eq!(values[0], 77);
     assert_eq!(detached[2], 3);
+
+    let every: Vec<u8> = (0..=u8::MAX).collect();
+    assert_eq!(YsByteList::ys_ReadCount(&every), 256);
+    assert_eq!(YsByteList::ys_ReadVia(&every), 32640);
+    assert_eq!(YsByteList::ys_ReadVia(&[]), 0);
+    for value in 0..=u8::MAX {
+        assert_eq!(YsByteList::ys_ReadAt(&every, i32::from(value)), value);
+        assert!(YsByteList::ys_ReadContains(&every, value));
+        assert_eq!(YsByteList::ys_ReadIndex(&every, value), i32::from(value));
+        assert_eq!(YsByteList::ys_ReadIndex(&[value, value], value), 0);
+        assert!(!YsByteList::ys_ReadContains(&[], value));
+    }
+    assert_eq!(YsByteList::ys_ReadIndex(&[0, 128], 255), -1);
+    let before = COUNT.load(std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..10_000 {
+        let input = std::hint::black_box(&every[..]);
+        assert_eq!(YsByteList::ys_ReadVia(input), 32640);
+        assert!(YsByteList::ys_ReadContains(input, 255));
+        assert_eq!(YsByteList::ys_ReadIndex(input, 128), 128);
+        assert_eq!(YsByteList::ys_ReadAt(input, 0), 0);
+        assert_eq!(YsByteList::ys_ReadCount(input), 256);
+    }
+    assert_eq!(COUNT.load(std::sync::atomic::Ordering::Relaxed), before);
+    let mut copy = YsByteList::ys_ReadDetach(&every);
+    copy[255] = 0;
+    assert_eq!(every[255], 255);
+    assert_eq!(copy[255], 0);
+    assert_eq!(list.ys_ReadField(), 383);
+    for index in [-1, 256, i32::MAX] {
+        assert!(std::panic::catch_unwind(|| YsByteList::ys_ReadAt(&every, index)).is_err());
+    }
 }

@@ -157,14 +157,26 @@ impl Scope<'_> {
     /// move rows nor observe their identity. Dynamic nested interfaces and
     /// the owned/nullable/service-wire ABI retain their existing restrictions.
     pub(super) fn borrowed_type(&self, ty: &ast::Type) -> Result<String> {
+        self.borrowed_indexed_type(ty, true)
+    }
+
+    fn borrowed_indexed_type(&self, ty: &ast::Type, outer: bool) -> Result<String> {
         let Some((item, list)) = self.indexed_layer(ty) else {
             return self.decl_type(ty);
         };
         let item = if self.indexed_layer(item).is_some() {
-            self.borrowed_type(item)?
+            self.borrowed_indexed_type(item, false)?
         } else {
             let item = self.decl_type(item)?;
-            if item.starts_with("Vec<") || list && item == "u8" {
+            // Only a concrete top-level List<u8> has the same flat byte
+            // layout as an existing immutable array borrow. Recursion does
+            // not widen nested list or readonly-interface contracts.
+            let flat_byte_list = outer
+                && matches!(
+                    self.collections.written(ty),
+                    Some((yog_script_analyze::CollectionKind::List, _))
+                );
+            if item.starts_with("Vec<") || list && item == "u8" && !flat_byte_list {
                 return Err(
                     "native nested indexed storage requires scalar or generated value-record leaves"
                         .into(),

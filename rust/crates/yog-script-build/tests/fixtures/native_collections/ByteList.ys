@@ -28,4 +28,17 @@ public sealed class ByteList {
         bytes.Add(value);
         return bytes[0];
     }
+
+    public static i32 ReadCount(in List<u8> values) => values.Count;
+    public static u8 ReadAt(in List<u8> values, i32 index) => values[index];
+    public static i32 ReadSum(in List<u8> values) {
+        let mut sum = 0;
+        foreach (let value in values) { sum += (i32)value; }
+        return sum;
+    }
+    public static i32 ReadVia(in List<u8> values) => ReadSum(in values);
+    public static bool ReadContains(in List<u8> values, u8 value) => values.Contains(value);
+    public static i32 ReadIndex(in List<u8> values, u8 value) => values.IndexOf(value);
+    public static u8[] ReadDetach(in List<u8> values) => values.ToArray();
+    public readonly i32 ReadField() => ReadVia(in _bytes);
 }
