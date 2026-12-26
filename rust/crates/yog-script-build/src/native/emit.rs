@@ -706,6 +706,11 @@ fn call(
     if let Some(result) = collections::call(expression_node, callee, args, types, scope) {
         return result;
     }
+    if let Some(plan) = types.value_window(expression_node)
+        && scope.record_name(&plan.element).is_some()
+    {
+        return linq::emit_value_window(plan, types, scope);
+    }
     if let Some(plan) = types.primitive_pipeline(expression_node) {
         return linq::emit_pipeline(plan, types, scope);
     }

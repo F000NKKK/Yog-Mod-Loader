@@ -75,7 +75,12 @@ fn local(value: &Expr) -> Result<String> {
 }
 
 /// This terminal always creates a detached copy, even when the input is borrowed.
-pub(super) fn detached_array(value: &Expr, types: &yog_script_analyze::Types) -> bool {
+pub(super) fn detached_array(value: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
+    if types.value_window(value).is_some_and(|p| {
+        scope.record_name(&p.element).is_some() && matches!(p.terminal, PipelineTerminal::ToArray)
+    }) {
+        return true;
+    }
     if types
         .primitive_pipeline(value)
         .is_some_and(|p| matches!(p.terminal, PipelineTerminal::ToArray))
@@ -135,6 +140,36 @@ impl WindowSource {
             _ => return None,
         })
     }
+}
+
+/// A proven generated Copy record only needs the same borrowed window and
+/// terminal rendering as primitives. No record equality or callback lowering.
+pub(super) fn emit_value_window(
+    plan: yog_script_analyze::ValueWindow<'_>,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    if matches!(plan.terminal, PipelineTerminal::ElementAt(_)) {
+        return emit_pipeline(
+            PrimitivePipeline {
+                source: plan.source,
+                stages: plan.stages,
+                terminal: plan.terminal,
+            },
+            types,
+            scope,
+        );
+    }
+    let source = local(plan.source)?;
+    let (window, prefix) = window_prefix(source, plan.stages.into_iter(), types, scope)?;
+    let result = window
+        .cardinality_or_copy(&plan.terminal)
+        .ok_or("unsupported native value window terminal")?;
+    Ok(if prefix.is_empty() {
+        result
+    } else {
+        format!("{{ {prefix} {result} }}")
+    })
 }
 
 /// Initial contiguous stages slice the existing storage directly, including

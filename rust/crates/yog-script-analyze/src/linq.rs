@@ -1,5 +1,8 @@
 //! Backend-independent, checked plans for collection terminals. No renderer
 //! may recognize a method merely because an authored type shares its name.
+mod value_window;
+pub use value_window::ValueWindow;
+
 use crate::{
     CollectionKind, Type, Types,
     ast::{Arg, Expr, ExprKind, Pass},
@@ -88,6 +91,25 @@ impl Types {
     }
 
     fn primitive_storage(&self, value: &Expr) -> Option<(Type, SequenceStorage)> {
+        let (item, storage) = self.local_sequence_storage(value)?;
+        match item {
+            Type::I8
+            | Type::I16
+            | Type::I32
+            | Type::I64
+            | Type::U8
+            | Type::U16
+            | Type::U32
+            | Type::U64
+            | Type::Bool
+            | Type::Char
+            | Type::F32
+            | Type::F64 => Some((item, storage)),
+            _ => None,
+        }
+    }
+
+    fn local_sequence_storage(&self, value: &Expr) -> Option<(Type, SequenceStorage)> {
         if !matches!(value.kind, ExprKind::Ident(_))
             || !self.is_local(value)
             || self.operator(value).is_some()
@@ -109,21 +131,7 @@ impl Types {
                 (item, SequenceStorage::Collection(kind))
             }
         };
-        match item {
-            Type::I8
-            | Type::I16
-            | Type::I32
-            | Type::I64
-            | Type::U8
-            | Type::U16
-            | Type::U32
-            | Type::U64
-            | Type::Bool
-            | Type::Char
-            | Type::F32
-            | Type::F64 => Some((item.clone(), storage)),
-            _ => None,
-        }
+        Some((item.clone(), storage))
     }
 }
 
@@ -500,20 +508,9 @@ impl Types {
                 PrimitiveStage::Map(self.primitive_callback(callback, &input, output)?)
             }
             "Take" | "Skip" | "TakeLast" | "SkipLast"
-                if same_item
-                    && (matches!(name, "Take" | "Skip") || contiguous)
-                    && callback.name.is_none()
-                    && callback.pass.is_none()
-                    && self.of(&callback.value) == Some(&Type::I32)
-                    && self.total_scalar_expression(&callback.value) =>
+                if same_item && (matches!(name, "Take" | "Skip") || contiguous) =>
             {
-                match name {
-                    "Take" => PrimitiveStage::Take(&callback.value),
-                    "Skip" => PrimitiveStage::Skip(&callback.value),
-                    "TakeLast" => PrimitiveStage::TakeLast(&callback.value),
-                    "SkipLast" => PrimitiveStage::SkipLast(&callback.value),
-                    _ => unreachable!("only count windows were selected"),
-                }
+                self.window_stage(name, callback)?
             }
             "TakeWhile" if same_item => {
                 PrimitiveStage::TakeWhile(self.primitive_callback(callback, &input, &Type::Bool)?)
@@ -525,6 +522,24 @@ impl Types {
         };
         stages.push(stage);
         Some((root, output.clone()))
+    }
+
+    fn window_stage<'a>(&self, name: &str, count: &'a Arg) -> Option<PrimitiveStage<'a>> {
+        if count.name.is_some()
+            || count.pass.is_some()
+            || self.of(&count.value) != Some(&Type::I32)
+            || !self.total_scalar_expression(&count.value)
+        {
+            return None;
+        }
+        let count = &count.value;
+        Some(match name {
+            "Take" => PrimitiveStage::Take(count),
+            "Skip" => PrimitiveStage::Skip(count),
+            "TakeLast" => PrimitiveStage::TakeLast(count),
+            "SkipLast" => PrimitiveStage::SkipLast(count),
+            _ => return None,
+        })
     }
 
     fn primitive_callback<'a>(

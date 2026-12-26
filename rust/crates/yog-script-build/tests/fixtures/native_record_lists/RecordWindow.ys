@@ -1,0 +1,37 @@
+using System.Linq;
+
+public sealed class RecordWindow {
+    public static i32 Count(in Sample[] values, i32 take, i32 skip) =>
+        values.TakeLast(take).Reverse().Skip(skip).Count();
+
+    public static i64 WideCount(in IReadOnlyList<Sample> values) => values.LongCount();
+
+    public static bool Any(in Sample[] values, i32 skip) =>
+        values.SkipLast(skip).Any();
+
+    public static Sample First(in IReadOnlyList<Sample> values, i32 skip) =>
+        values.Reverse().Skip(skip).First();
+
+    public static Sample Last(in Sample[] values, i32 count) =>
+        values.Take(count).Last();
+
+    public static Sample Single(in Sample[] values, i32 skip) =>
+        values.Skip(skip).Single();
+
+    public static Sample At(in Sample[] values, i32 index) =>
+        values.Reverse().ElementAt(index);
+
+    public static Sample[] Snapshot(in Sample[] values, i32 skip, i32 take) =>
+        values.Skip(skip).Take(take).Reverse().ToArray();
+
+    public static i32 Run() {
+        let mut values = new List<Sample>();
+        values.Add(new Sample(new Coordinate(1,2),3));
+        values.Add(new Sample(new Coordinate(4,5),6));
+        values.Add(new Sample(new Coordinate(7,8),9));
+        let copy = values.Take(2).Reverse().ToArray();
+        let count = values.TakeLast(2).Count();
+        values.Clear();
+        return copy[0].Power + copy[1].Position.X + count + values.Count;
+    }
+}

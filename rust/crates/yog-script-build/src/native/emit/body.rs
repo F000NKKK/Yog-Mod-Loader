@@ -42,7 +42,7 @@ impl<'a> Body<'a> {
                     && !self.scope.borrowed_parameter(e, self.types)
                 || self.scope.detached_array_call(e, self.types)
                 || super::collections::detached_array(e, self.types, &self.scope)
-                || super::linq::detached_array(e, self.types))
+                || super::linq::detached_array(e, self.types, &self.scope))
         {
             return Err("native owned array result must be a fresh array, owned local or detached owned method result".into());
         }
@@ -215,7 +215,7 @@ impl<'a> Body<'a> {
                     && !matches!(value.kind, ExprKind::NewArray { .. })
                     && !self.scope.detached_array_call(value, self.types)
                     && !super::collections::detached_array(value, self.types, &self.scope)
-                    && !super::linq::detached_array(value, self.types)
+                    && !super::linq::detached_array(value, self.types, &self.scope)
                 {
                     return Err("aliased local arrays are not supported by native lowering".into());
                 }
