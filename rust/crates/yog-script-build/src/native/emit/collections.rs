@@ -27,7 +27,7 @@ pub(super) fn construct(value: &Expr, types: &Types, scope: &Scope<'_>) -> Resul
     {
         return Err("unsupported native list initializer".into());
     }
-    let scalar = collection_scalar::scalar(element)?;
+    let scalar = scope.collection_item(element)?;
     match args.as_deref().unwrap_or_default() {
         [] => Ok(format!("Vec::<{scalar}>::new()")),
         [source] => Ok(format!(

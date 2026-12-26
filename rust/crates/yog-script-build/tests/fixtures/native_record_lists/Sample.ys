@@ -1,0 +1,1 @@
+public record Sample(Coordinate Position, i32 Power);

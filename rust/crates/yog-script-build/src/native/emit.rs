@@ -115,10 +115,11 @@ impl Scope<'_> {
 
     pub(super) fn decl_type(&self, ty: &ast::Type) -> Result<String> {
         if let Some((_, item)) = self.collections.written(ty) {
-            let item = decl_type(item)?;
-            if item == "u8" {
+            let item = self.decl_type(item)?;
+            if item == "u8" || item.starts_with("Vec<") {
                 return Err(
-                    "native local-only scalar collection views require a flat array".into(),
+                    "native collection views require scalar or generated value-record elements"
+                        .into(),
                 );
             }
             return Ok(format!("Vec<{item}>"));
@@ -142,9 +143,20 @@ impl Scope<'_> {
         }
     }
 
+    /// Owned lists and borrowed slices can hold the exact generated Copy
+    /// record, but not arbitrary classes, aliases, recursive containers or
+    /// unproven equality implementations.
+    pub(super) fn collection_item(&self, item: &Type) -> Result<String> {
+        if let Some(record) = self.record_name(item) {
+            Ok(format!("Ys{record}"))
+        } else {
+            Ok(collection_scalar::scalar(item)?.into())
+        }
+    }
+
     pub(super) fn checked_type(&self, ty: &Type) -> Result<String> {
         if let Some((_, item)) = self.collections.checked(ty) {
-            return Ok(format!("Vec<{}>", collection_scalar::scalar(item)?));
+            return Ok(format!("Vec<{}>", self.collection_item(item)?));
         }
         match ty {
             Type::Own(name, args)

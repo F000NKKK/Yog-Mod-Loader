@@ -1,0 +1,43 @@
+public sealed class SampleBuffer {
+    private List<Sample> _samples = new List<Sample>();
+
+    public SampleBuffer() { }
+    public void Add(Sample sample) { _samples.Add(sample); }
+    public void Append(in Sample[] samples) { _samples.AddRange(in samples); }
+    public void Insert(i32 index, Sample sample) { _samples.Insert(index, sample); }
+    public void Replace(i32 index, Sample sample) { _samples[index] = sample; }
+    public void Reverse() { _samples.Reverse(); }
+    public void RemoveAt(i32 index) { _samples.RemoveAt(index); }
+    public void Clear() { _samples.Clear(); }
+    public readonly Sample[] Detach() => _samples.ToArray();
+    public readonly i32 Count => _samples.Count;
+    public readonly i32 Sum() => SumView(in _samples);
+
+    private static i32 SumView(in IReadOnlyList<Sample> samples) {
+        let mut total = 0;
+        foreach (let sample in samples) {
+            total += sample.Position.X + sample.Position.Y + sample.Power;
+        }
+        return total;
+    }
+
+    public static i32 CopySum(in Sample[] samples) {
+        let mut list = new List<Sample>(in samples);
+        list.Add(new Sample(new Coordinate(7, 8), 9));
+        return SumView(in list);
+    }
+
+    public static i32 Run() {
+        let mut buffer = new SampleBuffer();
+        let a = new Sample(new Coordinate(1, 2), 3);
+        let b = new Sample(new Coordinate(4, 5), 6);
+        buffer.Add(a);
+        buffer.Insert(0, b);
+        buffer.Reverse();
+        buffer.Replace(1, a);
+        buffer.RemoveAt(0);
+        let array = buffer.Detach();
+        buffer.Clear();
+        return CopySum(in array) + buffer.Count;
+    }
+}

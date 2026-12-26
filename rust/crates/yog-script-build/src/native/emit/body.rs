@@ -1,7 +1,5 @@
 //! Lower checked statements while preserving owned array moves and borrowed places.
-use super::{
-    Result, Scope, binary, collection_scalar, expression, ident, local_scalar, nullable, ty,
-};
+use super::{Result, Scope, binary, expression, ident, local_scalar, nullable, ty};
 use yog_script_analyze::{
     Type, Types,
     ast::{Binding, Block, Expr, ExprKind, Stmt},
@@ -87,7 +85,7 @@ impl<'a> Body<'a> {
         body: &Stmt,
     ) -> Result<()> {
         // A borrowed contiguous sequence cannot escape or be mutated;
-        // primitive elements are copied, not boxed or enumerator-owned.
+        // scalar and exact generated Copy-record elements are copied, not boxed.
         if !self.scope.borrowed_parameter(iter, self.types)
             || self.scope.mutable_borrowed_parameter(iter, self.types)
             || self.types.conversion(iter).is_some()
@@ -110,10 +108,12 @@ impl<'a> Body<'a> {
         if self.types.item(iter) != Some(item) {
             return Err("native foreach requires the exact checked element type".into());
         }
-        let item = if matches!(ty(self.types, iter)?, Type::Array(_, 1)) {
-            local_scalar(item)?
+        let item = if matches!(ty(self.types, iter)?, Type::Array(_, 1))
+            && self.scope.record_name(item).is_none()
+        {
+            local_scalar(item)?.to_owned()
         } else {
-            collection_scalar::scalar(item)?
+            self.scope.collection_item(item)?
         };
         if let Some(declared) = declared
             && self.scope.decl_type(declared)? != item
@@ -213,6 +213,7 @@ impl<'a> Body<'a> {
                 let t = ty(self.types, value)?;
                 if matches!(t, Type::Array(_, 1))
                     && !matches!(value.kind, ExprKind::NewArray { .. })
+                    && !self.scope.detached_array_call(value, self.types)
                     && !super::collections::detached_array(value, self.types, &self.scope)
                     && !super::linq::detached_array(value, self.types)
                 {
@@ -358,7 +359,12 @@ impl<'a> Body<'a> {
                     ));
                     return Ok(());
                 }
-                local_scalar(t)?;
+                if !(self.scope.record_name(t).is_some()
+                    && op.is_none()
+                    && matches!(place.kind, ExprKind::Index { .. }))
+                {
+                    local_scalar(t)?;
+                }
                 if let ExprKind::Index {
                     expr,
                     args,
