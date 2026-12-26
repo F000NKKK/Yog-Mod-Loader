@@ -18,6 +18,8 @@ Internal loader/tooling component. For an ordinary Rust mod, use [yog-api](https
 
 A resolved method group keeps its semantic method role while an incompatible delegate signature is being edited. Navigation remains absent until a compatible overload is selected; properties and delegate-valued locals retain their own roles.
 
+A known member method is also highlighted before its call parentheses are written, including hosted collection and Yog API methods. This does not infer a callable value or select an overload before a complete call.
+
 ## Source and verification
 
 From the repository’s rust/ directory:

@@ -88,6 +88,8 @@ impl Checker<'_, '_, '_> {
                     }
                 } else if found.known() {
                     self.types.mark(at, crate::SemanticKind::Property, name);
+                } else if self.own_has_method(&t, name) {
+                    self.types.mark(at, crate::SemanticKind::Method, name);
                 }
                 self.static_field_read(of, name, &found, at);
                 found
@@ -96,7 +98,9 @@ impl Checker<'_, '_, '_> {
                 let t = self.own_member_at(on.non_null(), name, Some(at));
                 if t.known() {
                     self.types.mark(at, crate::SemanticKind::Property, name);
-                } else if !self.own_has_method(on.non_null(), name) {
+                } else if self.own_has_method(on.non_null(), name) {
+                    self.types.mark(at, crate::SemanticKind::Method, name);
+                } else {
                     self.unknown_member(on.non_null(), name, at);
                 }
                 t
@@ -122,8 +126,12 @@ impl Checker<'_, '_, '_> {
             other => match self.hosted(other) {
                 Some(host) => {
                     let t = self.own_member(&host, name);
-                    if !t.known() && !self.own_has_method(&host, name) {
-                        self.unknown_member(other, name, at);
+                    if !t.known() {
+                        if self.own_has_method(&host, name) {
+                            self.types.mark(at, crate::SemanticKind::Method, name);
+                        } else {
+                            self.unknown_member(other, name, at);
+                        }
                     }
                     t
                 }
@@ -306,6 +314,7 @@ impl Checker<'_, '_, '_> {
                 .get(type_name)
                 .is_some_and(|g| g.methods.contains_key(name))
             {
+                self.types.mark(at, crate::SemanticKind::Method, name);
                 return Type::Unknown;
             }
         }

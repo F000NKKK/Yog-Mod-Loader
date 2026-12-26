@@ -1315,3 +1315,44 @@ fn delegate_method_groups_keep_method_color_even_with_an_incompatible_shape() {
     );
     assert!(at("reader.Missing", "Missing").is_none());
 }
+
+#[test]
+fn known_bare_method_members_keep_their_role_while_typing_a_call() {
+    let source = r#"using Yog;
+    using System.Collections;
+    public class Reader {
+        public static i32 Read(i32 value) => value;
+        public static string Read(string value) => value;
+        public i32 Times(i32 value) => value;
+        public i32 Value { get; set; }
+        public void Use(Reader reader, List<i32> values) {
+            let one = Reader.Read;
+            let two = reader.Times;
+            let api = Chat.Broadcast;
+            let collection = values.Add;
+            let property = reader.Value;
+            let missing = reader.Missing;
+        }
+    }"#;
+    let (_, tokens) = yog_script_analyze::check_with_semantics("Reader.ys", source, Env::default());
+    let member = |marker: &str| {
+        let start = source.find(marker).unwrap() + marker.find('.').unwrap() + 1;
+        tokens.iter().find(|t| t.span.start as usize == start)
+    };
+    for name in [
+        "Reader.Read;",
+        "reader.Times;",
+        "Chat.Broadcast;",
+        "values.Add;",
+    ] {
+        let token = member(name).expect("known method while typing the call");
+        assert_eq!(token.kind, SemanticKind::Method);
+        // No overload or call has been selected yet.
+        assert!(token.definition.is_none() && token.project_definition.is_none());
+    }
+    assert_eq!(
+        member("reader.Value;").unwrap().kind,
+        SemanticKind::Property
+    );
+    assert!(member("reader.Missing;").is_none());
+}
