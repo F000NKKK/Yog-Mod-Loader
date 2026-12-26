@@ -1148,3 +1148,112 @@ public sealed class Worker {
             .all(|token| token.definition == Some(references[0].span))
     );
 }
+
+#[test]
+fn resolved_method_groups_keep_their_role_without_a_selected_runtime_overload() {
+    // Shared.Same is the actual intrinsic call used by VLSI ResidentSessions.
+    // The omitted declaring-type arguments leave no applicable overload for
+    // navigation, but the library method group itself is resolved.
+    let source = r#"public sealed class Probe {
+        public bool One(Shared<i32> a, Shared<i32> b) => Shared.Same(a, b);
+        public bool Two(Shared<i32> a, Shared<i32> b) => Shared<i32>.Same(a, b);
+        public bool Three(Shared<i32>? a, Shared<i32>? b) => a != null && b != null && Shared.Same(a, b);
+        public bool Missing(Shared<i32> a, Shared<i32> b) => Shared.NotARealMethod(a, b);
+    }"#;
+    let (diagnostics, tokens) =
+        yog_script_analyze::check_with_semantics("Probe.ys", source, Env::default());
+    assert!(
+        !diagnostics.is_empty(),
+        "the deliberately missing method must be diagnosed"
+    );
+    for (at, _) in source.match_indices(".Same") {
+        let start = at + 1;
+        let token = tokens
+            .iter()
+            .find(|t| t.span.start as usize == start)
+            .unwrap_or_else(|| panic!("missing method role at {start}"));
+        assert_eq!(token.span.end as usize, start + "Same".len());
+        assert_eq!(token.kind, SemanticKind::Method);
+        assert!(
+            !token.is_declaration
+                && token.definition.is_none()
+                && token.project_definition.is_none()
+        );
+    }
+    let missing = source.find(".NotARealMethod").unwrap() + 1;
+    assert!(!tokens.iter().any(|t| t.span.start as usize == missing));
+}
+
+#[test]
+fn known_method_groups_stay_methods_without_guessing_an_overload() {
+    let source = r#"public class Reader {
+        public static i32 Read(i32 value) => value;
+        public static string Read(string value) => value;
+        public static i32 Bad() => Reader.Read();
+        public static i32 Good() => Reader.Read(3);
+        public static i32 Missing() => Reader.Unknown();
+    }"#;
+    let (diagnostics, tokens) =
+        yog_script_analyze::check_with_semantics("Reader.ys", source, Env::default());
+    assert!(!diagnostics.is_empty());
+    let at = |marker: &str| source.find(marker).unwrap() + "Reader.".len();
+    let bad = tokens
+        .iter()
+        .find(|t| t.span.start as usize == at("Reader.Read()"))
+        .unwrap();
+    assert_eq!(bad.kind, SemanticKind::Method);
+    assert!(bad.definition.is_none() && bad.project_definition.is_none());
+    let good = tokens
+        .iter()
+        .find(|t| t.span.start as usize == at("Reader.Read(3)"))
+        .unwrap();
+    assert_eq!(good.kind, SemanticKind::Method);
+    assert_eq!(
+        good.definition.unwrap().start as usize,
+        source.find("Read(i32").unwrap()
+    );
+    assert!(
+        !tokens
+            .iter()
+            .any(|t| t.span.start as usize == at("Reader.Unknown()"))
+    );
+}
+
+#[test]
+fn public_api_and_delegate_methods_have_resolved_semantic_roles() {
+    let source = r#"using Yog;
+public delegate i32 Reader(i32 value);
+public class Probe {
+    public void Read(Reader handler) {
+        Chat.Broadcast("test");
+        Player.Online();
+        handler.Invoke(3);
+        handler(4);
+        Chat.MissingMethod();
+    }
+}"#;
+    let (diagnostics, tokens) =
+        yog_script_analyze::check_with_semantics("Probe.ys", source, Env::default());
+    assert!(
+        !diagnostics.is_empty(),
+        "the deliberately missing method must fail"
+    );
+    for name in ["Broadcast", "Online", "Invoke"] {
+        let marker = format!(".{name}(");
+        let at = source.find(&marker).unwrap() + 1;
+        let token = tokens
+            .iter()
+            .find(|t| t.span.start as usize == at)
+            .unwrap_or_else(|| panic!("missing method role for {name}"));
+        assert_eq!(token.kind, SemanticKind::Method);
+        assert!(token.definition.is_none() && token.project_definition.is_none());
+    }
+    let missing = source.find(".MissingMethod").unwrap() + 1;
+    assert!(!tokens.iter().any(|t| t.span.start as usize == missing));
+    let local = source.find("handler(4)").unwrap();
+    let token = tokens
+        .iter()
+        .find(|t| t.span.start as usize == local)
+        .unwrap();
+    assert_eq!(token.kind, SemanticKind::Parameter);
+}

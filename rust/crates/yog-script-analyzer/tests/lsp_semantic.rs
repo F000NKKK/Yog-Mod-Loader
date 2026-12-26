@@ -1526,3 +1526,76 @@ public sealed class Worker {
     drop(input);
     assert!(process.wait().unwrap().success());
 }
+
+#[test]
+fn stdio_highlights_resolved_runtime_method_groups_at_the_written_utf16_ranges() {
+    let source = r#"using Yog;
+public delegate i32 Reader(i32 value);
+public class Probe {
+    public bool Same(Shared<i32> a, Shared<i32> b) {
+        string label = "🧪"; return Shared.Same(a, b);
+    }
+    public void Read(Reader handler) {
+        Chat.Broadcast("hello");
+        Player.Online();
+        handler.Invoke(3);
+        handler(4);
+        Chat.MissingMethod();
+    }
+}"#;
+    let uri = file_uri(std::env::temp_dir().join("not-written-method-roles.ys")).unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+    )
+    .unwrap();
+    let initialized = reply(&mut output);
+    let legend =
+        initialized["result"]["capabilities"]["semanticTokensProvider"]["legend"]["tokenTypes"]
+            .as_array()
+            .unwrap();
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+    )
+    .unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}})).unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":uri}}})).unwrap();
+    let response = reply(&mut output);
+    let tokens: SemanticTokens = serde_json::from_value(response["result"].clone()).unwrap();
+    let marks = decode_marks(source, &tokens, legend);
+    for (line, name) in [(4, "Same"), (7, "Broadcast"), (8, "Online"), (9, "Invoke")] {
+        assert!(
+            marks.contains(&(line, name.into(), "method".into())),
+            "{name}: {marks:?}"
+        );
+    }
+    assert!(marks.contains(&(10, "handler".into(), "parameter".into())));
+    assert!(!marks.iter().any(|(_, name, _)| name == "MissingMethod"));
+    // The inferred generic call has no editable source target; an exact role
+    // must not fabricate a definition in the bundled library.
+    let row = source.lines().nth(4).unwrap();
+    let column = row[..row.find(".Same").unwrap() + 1].encode_utf16().count();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","id":3,"method":"textDocument/definition","params":{"textDocument":{"uri":uri},"position":{"line":4,"character":column}}})).unwrap();
+    assert!(reply(&mut output)["result"].is_null());
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}),
+    )
+    .unwrap();
+    reply(&mut output);
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"exit","params":null}),
+    )
+    .unwrap();
+    drop(input);
+    assert!(process.wait().unwrap().success());
+}

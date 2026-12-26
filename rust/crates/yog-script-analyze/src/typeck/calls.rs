@@ -173,6 +173,15 @@ impl Checker<'_, '_, '_> {
         explicit: &[Type],
         (at, name_span): (Span, Option<Span>),
     ) -> (Type, Option<MethodUse>) {
+        // The resolver already identified an actual callable group. Its
+        // name is a method even when no overload can be selected (e.g. a
+        // generic static library call or an incomplete argument list).
+        // Extension lookup can start from an unknown receiver, so that
+        // case still requires proven applicability below.
+        if !extension && let (Some(span), Some((method, _))) = (name_span, methods.first()) {
+            self.types
+                .mark(span, crate::SemanticKind::Method, &method.name.text);
+        }
         let candidates: Vec<_> = methods
             .iter()
             .filter(|(method, _)| ordered_labels(&method.params, args))

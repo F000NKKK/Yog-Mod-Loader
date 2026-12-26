@@ -413,3 +413,99 @@ fn supervised_profile_reuses_three_daemons_and_stops_intentionally() {
             .success()
     );
 }
+
+#[test]
+fn script_first_stdio_session_generates_valid_yui_bindings_without_rust_preparation() {
+    let dir = std::env::temp_dir().join(format!("yog-script-first-ui-{}", std::process::id()));
+    fs::create_dir_all(dir.join("src")).unwrap();
+    let exe = env!("CARGO_BIN_EXE_yog");
+    struct Cleanup<'a> {
+        exe: &'a str,
+        root: &'a std::path::Path,
+    }
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            let _ = Command::new(self.exe)
+                .current_dir(self.root)
+                .env("YOG_HOME", self.root.join("home"))
+                .env_remove("YOG_PRODUCT_ID")
+                .args(["services", "stop"])
+                .output();
+            let _ = fs::remove_dir_all(self.root);
+        }
+    }
+    let _cleanup = Cleanup { exe, root: &dir };
+    fs::write(
+        dir.join("yog.toml"),
+        "[mod]\nid = \"script-first\"\nname = \"Script first\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    // An invalid screen must not prevent the next valid one from generating.
+    fs::write(dir.join("src/A-invalid.yui"), "<Screen").unwrap();
+    fs::write(dir.join("src/Panel.yui"),
+        r#"<Screen id="script-first:panel" x:Class="PanelView" x:ViewModel="PanelModel" width="160" height="90"><Label text="{x:Bind Text}"/></Screen>"#).unwrap();
+    fs::write(dir.join("src/PanelModel.ys"),
+        r#"public sealed class PanelModel { public string Text { get; set; } = ""; public bool Load(string text) { Text = text; return true; } }"#).unwrap();
+    let source = r#"public class PanelView {
+        private readonly PanelModel _model;
+        public PanelView(PanelModel model) { _model = move model; }
+        public static bool Load(string text) {
+            let mut model = PanelViewHost.Model;
+            return model.Load(text);
+        }
+    }"#;
+    let path = dir.join("src/PanelView.ys");
+    fs::write(&path, source).unwrap();
+    assert!(!dir.join("obj/generated").exists());
+    let mut bridge = Bridge::open(exe, &dir);
+    bridge.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":format!("file://{}",dir.display()),"capabilities":{}}}));
+    let initialized = bridge.reply(1);
+    let method_index =
+        initialized["result"]["capabilities"]["semanticTokensProvider"]["legend"]["tokenTypes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|t| t == "method")
+            .unwrap();
+    bridge.send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}));
+    // No Rust workspace preparation or build preceded the script LSP.
+    assert!(dir.join("obj/generated").is_dir());
+    assert!(!dir.join("obj/Cargo.toml").exists());
+    let mut generated = fs::read_dir(dir.join("obj/generated")).unwrap();
+    assert!(generated.any(|entry| {
+        entry
+            .unwrap()
+            .path()
+            .extension()
+            .is_some_and(|ext| ext == "ys")
+    }));
+    let uri = format!("file://{}", path.display());
+    bridge.send(json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}}));
+    bridge.send(json!({"jsonrpc":"2.0","id":2,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":uri}}}));
+    let tokens = bridge.reply(2)["result"]["data"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let mut line = 0;
+    let mut col = 0;
+    let expected = source.lines().nth(5).unwrap().find(".Load").unwrap() + 1;
+    let mut found = false;
+    for t in tokens.chunks_exact(5) {
+        let dl = t[0].as_u64().unwrap() as usize;
+        let dc = t[1].as_u64().unwrap() as usize;
+        line += dl;
+        col = if dl == 0 { col + dc } else { dc };
+        if line == 5 && col == expected && t[2] == 4 && t[3] == method_index {
+            found = true;
+        }
+    }
+    assert!(
+        found,
+        "model.Load must be marked by the actual generated host"
+    );
+    bridge.send(json!({"jsonrpc":"2.0","id":3,"method":"shutdown"}));
+    assert_eq!(bridge.reply(3)["id"], 3);
+    bridge.send(json!({"jsonrpc":"2.0","method":"exit"}));
+    bridge.exited();
+    assert_eq!(fs::read_to_string(path).unwrap(), source);
+}

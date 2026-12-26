@@ -54,6 +54,8 @@ yog-script-compiler native CellState.g.rs --out libcell.rlib --crate-name cell
 
 支持标准 LSP stdio 的编辑器可以启动 `yog services lsp`。该命令通过新的私有连接转发原始 LSP 帧，不在自身进程中执行分析；会话断开后退出，使编辑器可以重新初始化并打开文档。
 
+对于包含 YUI 的项目，桥接器在转发第一个 LSP 帧之前请求所选 Generator 准备编辑器绑定。单个屏幕存在错误时，仍会生成其他有效屏幕的绑定；诊断输出到 stderr，不准备或构建原生工作区。也可以单独运行 `yog generate ui --editor`。
+
 ## 检查和源代码
 
 在仓库 rust/ 目录：

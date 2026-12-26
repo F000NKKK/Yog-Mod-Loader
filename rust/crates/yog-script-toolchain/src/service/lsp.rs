@@ -5,9 +5,35 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 pub(crate) async fn run() -> Result<(), String> {
     let server = super::control::analyzer_connection().await?;
+    prepare_ui_bindings().await;
     relay(tokio::io::stdin(), tokio::io::stdout(), server)
         .await
         .map_err(|error| error.to_string())
+}
+
+/// Script-only editor sessions may start before Rust's workspace preparation.
+/// Ask the same supervised generator (with its project lease) to publish
+/// actual YUI bindings, not a second approximation inside the analyzer.
+/// Broken screens or an unavailable generator never block the LSP transport.
+async fn prepare_ui_bindings() {
+    let Ok(root) = crate::project::manifest::project_root() else {
+        return;
+    };
+    if crate::ui::yui::find_yui_files(&root.join(yog_ids::project::SRC)).is_empty() {
+        return;
+    }
+    let args = ["ui".to_string(), "--editor".to_string()];
+    match super::control::execute_with_output(
+        crate::frontend::Role::Generator,
+        &args,
+        tokio::io::stderr(),
+    )
+    .await
+    {
+        Ok(0) => {}
+        Ok(code) => eprintln!("yog lsp: UI binding preparation exited {code}"),
+        Err(error) => eprintln!("yog lsp: UI binding preparation unavailable: {error}"),
+    }
 }
 
 async fn relay<R, W, S>(mut input: R, mut output: W, server: S) -> io::Result<()>

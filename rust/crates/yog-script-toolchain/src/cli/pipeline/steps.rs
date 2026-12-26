@@ -44,6 +44,18 @@ pub(crate) fn ui_gen(files: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Best-effort UI bindings for a Script-first workspace. No Rust toolchain,
+/// native build, or authored source changes are needed before LSP analysis.
+pub(crate) fn ui_gen_editor() -> Result<(), String> {
+    let root = project_root()?;
+    load_resource_refs(&root);
+    for diagnostic in yui::generate_editor(&root) {
+        eprintln!("IDE screen binding: {diagnostic}");
+        diagnostics::report(&diagnostic);
+    }
+    Ok(())
+}
+
 /// Says (and reports) each of `warnings`.
 pub(crate) fn warn_all(warnings: &[Diagnostic]) {
     for w in warnings {

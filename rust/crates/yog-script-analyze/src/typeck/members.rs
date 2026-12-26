@@ -350,7 +350,11 @@ impl Checker<'_, '_, '_> {
             {
                 let t = self.expr(expr);
                 match self.delegate_sig(&t) {
-                    Some((params, ret)) => Callee::Typed(vec![signature_of(&params, &ret)]),
+                    Some((params, ret)) => {
+                        self.types
+                            .mark(name.span, crate::SemanticKind::Method, &name.text);
+                        Callee::Typed(vec![signature_of(&params, &ret)])
+                    }
                     None => Callee::Unknown,
                 }
             }
@@ -500,6 +504,7 @@ impl Checker<'_, '_, '_> {
             self.unknown_member(&Type::Yog(group.to_string()), name, at);
             return Callee::Unknown;
         };
+        self.types.mark(at, crate::SemanticKind::Method, name);
         if !self.to_server && super::surface::requires_to_server(methods) {
             self.report.error(
                 script_problem::UNDECLARED,
@@ -535,19 +540,22 @@ impl Checker<'_, '_, '_> {
             return Callee::Unknown;
         };
         match game::member(lookup, c, name, true) {
-            Found::Methods(sigs) => Callee::Typed(
-                sigs.into_iter()
-                    .map(|(params, ret)| Signature {
-                        passes: vec![None; params.len()],
-                        required: params.len(),
-                        params,
-                        ret,
-                        generics: Vec::new(),
-                        bound: Default::default(),
-                        rest: false,
-                    })
-                    .collect(),
-            ),
+            Found::Methods(sigs) => {
+                self.types.mark(at, crate::SemanticKind::Method, name);
+                Callee::Typed(
+                    sigs.into_iter()
+                        .map(|(params, ret)| Signature {
+                            passes: vec![None; params.len()],
+                            required: params.len(),
+                            params,
+                            ret,
+                            generics: Vec::new(),
+                            bound: Default::default(),
+                            rest: false,
+                        })
+                        .collect(),
+                )
+            }
             Found::Nothing => {
                 self.unknown_member(&Type::Game(class.to_string()), name, at);
                 Callee::Unknown

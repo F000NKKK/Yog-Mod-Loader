@@ -75,7 +75,7 @@ fn usage(group: &str, name: &str) -> &'static str {
             "<file.ys>...    Generate a standalone native Rust compilation unit"
         }
         ("generate", "workspace") => "[--json]    Generate the IDE workspace and bindings",
-        ("generate", "ui") => "[files]    Generate UI source from YUI",
+        ("generate", "ui") => "[files | --editor]    Generate UI source from YUI",
         ("generate", "resources") => "    Validate and generate resources",
         ("generate", "content") => "    Validate and generate content bindings",
         ("compile", "native") => {

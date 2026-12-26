@@ -54,6 +54,8 @@ The same stages are available as `yog generate script` and `yog compile native`.
 
 Editors using a stdio LSP host can launch `yog services lsp`. It relays raw LSP frames through a fresh private connection to the selected analyzer, does not run analysis itself, and exits on a broken session so the editor can initialize and reopen documents again.
 
+For projects containing YUI, the bridge asks the selected generator to prepare editor bindings before relaying the first LSP frame. It keeps valid screens available even if a different screen is malformed, writes diagnostics to stderr, and does not prepare or build the native workspace. To run that step explicitly, use `yog generate ui --editor`.
+
 ## Source and verification
 
 From the repository’s rust/ directory:

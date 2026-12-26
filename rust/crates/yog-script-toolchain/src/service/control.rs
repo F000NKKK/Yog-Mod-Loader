@@ -320,10 +320,18 @@ pub(crate) async fn analyzer_connection() -> Result<yog_worker_channel::Connecti
 }
 
 pub(crate) async fn execute(role: Role, args: &[String]) -> Result<i32, String> {
+    execute_with_output(role, args, tokio::io::stdout()).await
+}
+
+pub(super) async fn execute_with_output<W: tokio::io::AsyncWrite + Unpin>(
+    role: Role,
+    args: &[String],
+    output: W,
+) -> Result<i32, String> {
     let profile = RuntimeProfile::locate()?;
     ensure_supervisor(&profile).await?;
     wait_for(&profile, &[role]).await?;
-    super::client::execute(role, &profile.endpoint(role)?, args).await
+    super::client::execute_with_output(role, &profile.endpoint(role)?, args, output).await
 }
 
 #[cfg(test)]
