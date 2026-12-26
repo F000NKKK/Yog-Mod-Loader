@@ -50,18 +50,25 @@ impl Checker<'_, '_, '_> {
         let Some(methods) = self.quietly(|c| c.group(e)) else {
             return false;
         };
-        if let ExprKind::Member { expr, .. } = &e.kind {
-            self.expr(expr);
+        let name_span = match &e.kind {
+            ExprKind::Ident(_) => Some(e.span),
+            ExprKind::Member { expr, name, .. } => {
+                self.expr(expr);
+                Some(name.span)
+            }
+            _ => None,
+        };
+        // A proven method group keeps its semantic role while the user
+        // edits its delegate type. Do not select a definition unless the
+        // overload actually matches that type.
+        if let (Some(span), Some((method, _))) = (name_span, methods.first()) {
+            self.types
+                .mark(span, crate::SemanticKind::Method, &method.name.text);
         }
         let wanted = Type::Fn(params.to_vec(), Box::new(ret.clone()));
         match self.of_shape(&methods, params, Some(ret)) {
             Some((m, context)) => {
                 let used = self.method_use(&m, &context);
-                let name_span = match &e.kind {
-                    ExprKind::Ident(_) => Some(e.span),
-                    ExprKind::Member { name, .. } => Some(name.span),
-                    _ => None,
-                };
                 if let (Some(span), Some(origin)) = (name_span, context.method_origin) {
                     self.types.mark_call_definition(span, &m.name, origin);
                 }

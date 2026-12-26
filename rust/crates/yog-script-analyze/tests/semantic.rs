@@ -1257,3 +1257,61 @@ public class Probe {
         .unwrap();
     assert_eq!(token.kind, SemanticKind::Parameter);
 }
+
+#[test]
+fn delegate_method_groups_keep_method_color_even_with_an_incompatible_shape() {
+    let source = r#"public class Reader {
+        public static i32 Read(i32 value) => value;
+        public i32 Times(i32 value) => value;
+        public Func<i32, i32> Callback { get; set; }
+        public void Use(Reader reader, Func<i32, i32> local) {
+            Func<i32, i32> good = Reader.Read;
+            Func<string, i32> malformedStatic = Reader.Read;
+            Func<string, i32> malformedInstance = reader.Times;
+            Func<i32, i32> property = reader.Callback;
+            Func<i32, i32> copy = local;
+            Func<i32, i32> missing = reader.Missing;
+        }
+    }"#;
+    let (diagnostics, tokens) =
+        yog_script_analyze::check_with_semantics("Reader.ys", source, Env::default());
+    assert!(!diagnostics.is_empty());
+    let at = |marker: &str, name: &str| {
+        let start = source.find(marker).unwrap() + marker.find(name).unwrap();
+        tokens.iter().find(|t| t.span.start as usize == start)
+    };
+    // Name starts after the owner (which itself begins with Read).
+    let good = tokens
+        .iter()
+        .find(|t| {
+            t.span.start as usize
+                == source.find("good = Reader.Read").unwrap() + "good = Reader.".len()
+        })
+        .unwrap();
+    assert_eq!(good.kind, SemanticKind::Method);
+    assert!(good.definition.is_some());
+    for (marker, prefix) in [
+        ("malformedStatic = Reader.Read", "malformedStatic = Reader."),
+        (
+            "malformedInstance = reader.Times",
+            "malformedInstance = reader.",
+        ),
+    ] {
+        let start = source.find(marker).unwrap() + prefix.len();
+        let token = tokens
+            .iter()
+            .find(|t| t.span.start as usize == start)
+            .expect("known method group should keep its semantic category");
+        assert_eq!(token.kind, SemanticKind::Method);
+        assert!(token.definition.is_none() && token.project_definition.is_none());
+    }
+    assert_eq!(
+        at("reader.Callback", "Callback").unwrap().kind,
+        SemanticKind::Property
+    );
+    assert_eq!(
+        at("copy = local", "local").unwrap().kind,
+        SemanticKind::Parameter
+    );
+    assert!(at("reader.Missing", "Missing").is_none());
+}

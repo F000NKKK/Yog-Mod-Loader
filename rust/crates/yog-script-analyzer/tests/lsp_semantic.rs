@@ -1599,3 +1599,79 @@ public class Probe {
     drop(input);
     assert!(process.wait().unwrap().success());
 }
+
+#[test]
+fn stdio_keeps_delegate_method_group_color_when_its_shape_is_edited() {
+    let source = r#"public class Reader {
+    public static i32 Read(i32 value) => value;
+    public void Use() {
+        /* 🧪 */ Func<string, i32> callback = Reader.Read;
+    }
+}"#;
+    let edited = source.replace("Func<string, i32>", "Func<i32, i32>");
+    let uri = file_uri(std::env::temp_dir().join("delegate-shape-semantic.ys")).unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+    )
+    .unwrap();
+    let initialized = reply(&mut output);
+    let legend =
+        initialized["result"]["capabilities"]["semanticTokensProvider"]["legend"]["tokenTypes"]
+            .as_array()
+            .unwrap();
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+    )
+    .unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}})).unwrap();
+    for (index, text) in [source, edited.as_str()].into_iter().enumerate() {
+        if index == 1 {
+            write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":text}]}})).unwrap();
+        }
+        let id = 2 + index * 2;
+        write_frame(&mut input, &json!({"jsonrpc":"2.0","id":id,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":uri}}})).unwrap();
+        let response = reply(&mut output);
+        assert_eq!(response["id"], id);
+        let tokens: SemanticTokens = serde_json::from_value(response["result"].clone()).unwrap();
+        let marks = decode_marks(text, &tokens, legend);
+        assert!(
+            marks.contains(&(3, "Read".into(), "method".into())),
+            "{marks:?}"
+        );
+        let line = text.lines().nth(3).unwrap();
+        let column = line[..line.find("Reader.Read").unwrap() + "Reader.".len()]
+            .encode_utf16()
+            .count();
+        write_frame(&mut input, &json!({"jsonrpc":"2.0","id":id+1,"method":"textDocument/definition","params":{"textDocument":{"uri":uri},"position":{"line":3,"character":column}}})).unwrap();
+        let response = reply(&mut output);
+        assert_eq!(response["id"], id + 1);
+        if index == 0 {
+            assert!(response["result"].is_null(), "{response}");
+        } else {
+            assert_eq!(response["result"]["uri"], json!(uri));
+            assert_eq!(response["result"]["range"]["start"]["line"], 1);
+        }
+    }
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":10,"method":"shutdown","params":null}),
+    )
+    .unwrap();
+    assert_eq!(reply(&mut output)["id"], 10);
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"exit","params":null}),
+    )
+    .unwrap();
+    drop(input);
+    assert!(process.wait().unwrap().success());
+}
