@@ -1,0 +1,25 @@
+using System.Linq;
+
+public sealed class RecordSequenceEqual {
+    public static bool Equal(in FloatSample[] left, in FloatSample[] right) =>
+        left.SequenceEqual(in right);
+
+    public static bool ListEqual(in List<FloatSample> left, in IReadOnlyList<FloatSample> right) =>
+        left.SequenceEqual(in right);
+
+    public static bool ReverseLeft(in FloatSample[] left, in FloatSample[] right) =>
+        left.Reverse().SequenceEqual(in right);
+
+    public static bool ReverseRight(in FloatSample[] left, in FloatSample[] right) =>
+        left.SequenceEqual(right.Reverse());
+
+    public static bool BothReverse(in FloatSample[] left, in FloatSample[] right) =>
+        left.Reverse().SequenceEqual(right.Reverse());
+
+    public static bool Windows(in IReadOnlyList<FloatSample> left, in List<FloatSample> right,
+                               i32 skip, i32 take, i32 tail, i32 trim) =>
+        left.Skip(skip).Take(take).Reverse().SequenceEqual(right.TakeLast(tail).SkipLast(trim));
+
+    public static bool SelfWindow(in FloatSample[] values, i32 count) =>
+        values.Take(count).Reverse().Reverse().SequenceEqual(values.Take(count));
+}

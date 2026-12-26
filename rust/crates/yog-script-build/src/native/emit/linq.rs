@@ -3,7 +3,7 @@
 use super::{Result, Scope, collection_scalar, expression, ident};
 use yog_script_analyze::{
     EXACT_I32_AVERAGE_INPUT_LIMIT, PipelineTerminal, PrimitiveLinq, PrimitiveLinqOperation,
-    PrimitivePipeline, PrimitiveStage, Type, Types, WindowKind,
+    PrimitivePipeline, PrimitiveStage, Type, Types, ValueSequence, ValueSequenceEqual, WindowKind,
     ast::{Expr, ExprKind},
 };
 
@@ -140,6 +140,47 @@ impl WindowSource {
             _ => return None,
         })
     }
+}
+
+/// Two borrowed record windows can compare without materializing either.
+/// The physical order is sufficient when orientations agree. Otherwise
+/// compare the logical iterator order. Generated record Eq is total and
+/// effect-free (including boxed floating-point equality).
+pub(super) fn emit_value_sequence_equal(
+    plan: ValueSequenceEqual<'_>,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    let (left, left_reversed) = value_sequence_slice(plan.left, types, scope)?;
+    let (right, right_reversed) = value_sequence_slice(plan.right, types, scope)?;
+    let result = if left_reversed == right_reversed {
+        "ys_left == ys_right"
+    } else if left_reversed {
+        "ys_left.len() == ys_right.len() && ys_left.iter().rev().eq(ys_right.iter())"
+    } else {
+        "ys_left.len() == ys_right.len() && ys_left.iter().eq(ys_right.iter().rev())"
+    };
+    Ok(format!(
+        "{{ let ys_left = {left}; let ys_right = {right}; {result} }}"
+    ))
+}
+
+fn value_sequence_slice(
+    plan: ValueSequence<'_>,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<(String, bool)> {
+    let source = local(plan.source)?;
+    let (window, prefix) = window_prefix(source, plan.stages.into_iter(), types, scope)?;
+    // Locally scope the existing window names so left and right can both
+    // use them. The returned borrow refers to the original sequence.
+    let slice = format!("&({})[..]", window.name);
+    let slice = if prefix.is_empty() {
+        slice
+    } else {
+        format!("{{ {prefix} {slice} }}")
+    };
+    Ok((slice, window.reversed))
 }
 
 /// A proven generated Copy record only needs the same borrowed window and

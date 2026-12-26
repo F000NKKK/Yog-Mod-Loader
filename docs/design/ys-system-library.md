@@ -148,6 +148,27 @@ are introduced. Arbitrary classes, custom equality, effectful LINQ needles,
 escaped aliases and recursive reference containers remain outside the
 native proof; the JVM retains its general sequence path.
 
+Native record `SequenceEqual` checks both source roots and both independent
+chains of contiguous windows against the same closed, generated record
+type. It borrows the two original slices, uses structural slice equality
+when the orientations agree, and compares opposite-direction iterators
+when they differ. Length mismatch, empty sequences, negative/oversized
+bounds, nested fields, NaN and signed zero retain the bundled JVM relation.
+No intermediate record array or list is built. Only total, effect-free
+window counts are accepted; custom extensions, callbacks, dynamic sources
+and arbitrary reference-class elements are not silently specialized.
+The JVM retains its generic implementation for these record queries.
+
+The local release fixture `native_record_sequence_equal` compares the
+borrowed query with an explicit two-`ToArray` workaround using the same
+generated 16-byte nested records. Rust 1.100, nine alternating batches on
+pinned CPU 3/4: 16 records 27.28/28.30 to 12.69/12.93 ns; 1,024 records
+1,008.01/1,019.16 to 682.02/672.00 ns; 16,384 records 66.44/63.13 to
+10.90/10.71 µs. At 16,384 the workaround materializes 524,288 bytes of
+record payload, while the borrowed query emits neither allocation nor
+copy. These are isolated generated-code measurements, not universal
+application or Minecraft performance claims.
+
 #### Fixed-width floating sequence equality
 
 The generated native floating terminal compares 64-byte chunks (16 f32 or

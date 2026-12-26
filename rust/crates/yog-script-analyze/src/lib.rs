@@ -14,7 +14,8 @@ mod lexer;
 mod linq;
 pub use linq::{
     EXACT_I32_AVERAGE_INPUT_LIMIT, PipelineTerminal, PrimitiveLinq, PrimitiveLinqOperation,
-    PrimitivePipeline, PrimitiveStage, SequenceStorage, ValueWindow, WindowKind,
+    PrimitivePipeline, PrimitiveStage, SequenceStorage, ValueSequence, ValueSequenceEqual,
+    ValueWindow, WindowKind,
 };
 pub mod macros;
 pub mod parser;

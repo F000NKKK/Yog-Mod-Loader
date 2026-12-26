@@ -708,6 +708,11 @@ fn call(
     if let Some(result) = collections::call(expression_node, callee, args, types, scope) {
         return result;
     }
+    if let Some(plan) = types.value_sequence_equal(expression_node)
+        && scope.record_name(&plan.element).is_some()
+    {
+        return linq::emit_value_sequence_equal(plan, types, scope);
+    }
     if let Some(plan) = types.value_window(expression_node)
         && scope.record_name(&plan.element).is_some()
     {

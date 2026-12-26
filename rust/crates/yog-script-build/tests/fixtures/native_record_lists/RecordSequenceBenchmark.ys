@@ -1,0 +1,12 @@
+using System.Linq;
+
+public sealed class RecordSequenceBenchmark {
+    public static bool Materialized(in IReadOnlyList<FloatSample> left, in List<FloatSample> right, i32 count) {
+        let a = left.Take(count).Reverse().ToArray();
+        let b = right.TakeLast(count).ToArray();
+        return a.SequenceEqual(in b);
+    }
+
+    public static bool Borrowed(in IReadOnlyList<FloatSample> left, in List<FloatSample> right, i32 count) =>
+        left.Take(count).Reverse().SequenceEqual(right.TakeLast(count));
+}

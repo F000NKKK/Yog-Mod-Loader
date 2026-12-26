@@ -1,7 +1,7 @@
 //! Backend-independent, checked plans for collection terminals. No renderer
 //! may recognize a method merely because an authored type shares its name.
 mod value_window;
-pub use value_window::ValueWindow;
+pub use value_window::{ValueSequence, ValueSequenceEqual, ValueWindow};
 
 use crate::{
     CollectionKind, Type, Types,

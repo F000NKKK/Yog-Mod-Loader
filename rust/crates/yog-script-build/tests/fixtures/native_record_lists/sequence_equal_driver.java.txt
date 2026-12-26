@@ -1,0 +1,44 @@
+((java.util.function.Supplier<String>) () -> {
+    var sample=new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(1,2),3);
+    var different=new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(2,1),3);
+    var nan=new t.FloatSampleScript.FloatSample(sample,Float.intBitsToFloat(0x7fc00001));
+    var otherNaN=new t.FloatSampleScript.FloatSample(new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(1,2),3),Float.intBitsToFloat(0xffc00002));
+    var positive=new t.FloatSampleScript.FloatSample(sample,0.0f);
+    var negative=new t.FloatSampleScript.FloatSample(sample,-0.0f);
+    var other=new t.FloatSampleScript.FloatSample(different,Float.intBitsToFloat(0x7fc00001));
+    var values=new t.FloatSampleScript.FloatSample[]{nan,positive,negative,other};
+    var equal=new t.FloatSampleScript.FloatSample[]{otherNaN,positive,negative,other};
+    var reversed=new t.FloatSampleScript.FloatSample[]{other,negative,positive,otherNaN};
+    var mismatch=new t.FloatSampleScript.FloatSample[]{otherNaN,negative,negative,other};
+    var empty=new t.FloatSampleScript.FloatSample[0];
+    if(!t.RecordSequenceEqualScript.RecordSequenceEqual.Equal(values,equal)
+        ||!t.RecordSequenceEqualScript.RecordSequenceEqual.BothReverse(values,equal)
+        ||!t.RecordSequenceEqualScript.RecordSequenceEqual.ReverseLeft(values,reversed)
+        ||!t.RecordSequenceEqualScript.RecordSequenceEqual.ReverseRight(values,reversed)
+        ||t.RecordSequenceEqualScript.RecordSequenceEqual.Equal(values,mismatch)
+        ||t.RecordSequenceEqualScript.RecordSequenceEqual.Equal(values,java.util.Arrays.copyOf(equal,3))
+        ||t.RecordSequenceEqualScript.RecordSequenceEqual.Equal(new t.FloatSampleScript.FloatSample[]{nan},new t.FloatSampleScript.FloatSample[]{other})
+        ||!t.RecordSequenceEqualScript.RecordSequenceEqual.Equal(empty,empty)
+        ||t.RecordSequenceEqualScript.RecordSequenceEqual.ReverseRight(empty,values)) return "sequence comparison";
+    var left=new dev.yog.script.collections.generic.List<t.FloatSampleScript.FloatSample>();
+    var right=new dev.yog.script.collections.generic.List<t.FloatSampleScript.FloatSample>();
+    var exact=new dev.yog.script.collections.generic.List<t.FloatSampleScript.FloatSample>();
+    for(var item:values) left.Add(item);
+    for(var item:reversed) right.Add(item);
+    for(var item:equal) exact.Add(item);
+    if(!t.RecordSequenceEqualScript.RecordSequenceEqual.ListEqual(left,exact)) return "list comparison";
+    int[] bounds={Integer.MIN_VALUE,-1,0,1,2,4,5,Integer.MAX_VALUE};
+    for(int skip:bounds) {
+        for(int take:bounds) for(int tail:bounds) for(int trim:bounds) {
+            var expectedLeft=new java.util.ArrayList<>(java.util.Arrays.asList(values).subList(Math.min(Math.max(skip,0),values.length),values.length));
+            if(expectedLeft.size()>Math.max(take,0)) expectedLeft.subList(Math.max(take,0),expectedLeft.size()).clear();
+            java.util.Collections.reverse(expectedLeft);
+            int start=Math.max(0,reversed.length-Math.max(tail,0));
+            int end=Math.max(start,reversed.length-Math.max(trim,0));
+            var expectedRight=java.util.Arrays.asList(reversed).subList(start,end);
+            if(t.RecordSequenceEqualScript.RecordSequenceEqual.Windows(left,right,skip,take,tail,trim)!=expectedLeft.equals(expectedRight)) return "bounds "+skip+" "+take+" "+tail+" "+trim;
+        }
+        if(!t.RecordSequenceEqualScript.RecordSequenceEqual.SelfWindow(values,skip)) return "aliased read";
+    }
+    return Float.floatToRawIntBits(values[0].Value())==0x7fc00001 && Float.floatToRawIntBits(equal[0].Value())==0xffc00002 ? "ok" : "mutation";
+}).get()
