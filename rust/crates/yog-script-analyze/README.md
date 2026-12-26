@@ -20,6 +20,8 @@ A resolved method group keeps its semantic method role while an incompatible del
 
 A known member method is also highlighted before its call parentheses are written, including hosted collection and Yog API methods. This does not infer a callable value or select an overload before a complete call.
 
+The same rule applies to methods proved by generic constraints and, when a game class index is supplied, indexed public game methods. Private or unknown game members and getter-style values are not mistaken for methods.
+
 ## Source and verification
 
 From the repository’s rust/ directory:

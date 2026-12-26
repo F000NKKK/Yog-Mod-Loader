@@ -1356,3 +1356,86 @@ fn known_bare_method_members_keep_their_role_while_typing_a_call() {
     );
     assert!(member("reader.Missing;").is_none());
 }
+
+#[test]
+fn indexed_game_method_members_keep_their_role_before_call_parentheses() {
+    use yog_script_analyze::index::{Class, ClassIndex, Member, Side, access};
+    let method = |name: &str, desc: &str, access| Member {
+        name: name.into(),
+        desc: desc.into(),
+        access,
+    };
+    let game = ClassIndex {
+        mc: "1.21.1".into(),
+        classes: vec![Class {
+            name: "net/minecraft/world/entity/player/Player".into(),
+            side: Side::Shared,
+            access: access::PUBLIC,
+            extends: None,
+            implements: vec![],
+            fields: vec![],
+            methods: vec![
+                method("getHealth", "()F", access::PUBLIC),
+                method("setHealth", "(F)V", access::PUBLIC),
+                method("secretAction", "(I)V", access::PRIVATE),
+            ],
+        }],
+    };
+    let source = r#"targets mc 1.21.1..1.21.1;
+using Player = System.Game.World.Entity.Player.Player;
+void Probe(Player player) {
+    let pending = player.SetHealth;
+    player.SetHealth(2.0f32);
+    let health = player.Health;
+    let missing = player.Missing;
+    let secret = player.SecretAction;
+}"#;
+    let (_, tokens) = yog_script_analyze::check_with_semantics(
+        "Probe.yns",
+        source,
+        Env {
+            game: Some(&game),
+            ..Env::default()
+        },
+    );
+    let member = |needle: &str| {
+        let start = source.find(needle).unwrap() + needle.find('.').unwrap() + 1;
+        tokens.iter().find(|t| t.span.start as usize == start)
+    };
+    for name in ["player.SetHealth;", "player.SetHealth("] {
+        let token = member(name).expect("known indexed game method should be highlighted");
+        assert_eq!(token.kind, SemanticKind::Method);
+        // External game methods have no authored definition in this file.
+        assert!(token.definition.is_none() && token.project_definition.is_none());
+    }
+    assert!(member("player.Health;").is_none_or(|t| t.kind != SemanticKind::Method));
+    assert!(member("player.Missing;").is_none());
+    assert!(member("player.SecretAction;").is_none());
+}
+
+#[test]
+fn bound_generic_methods_keep_their_role_before_call_parentheses() {
+    let source = r#"public interface Reader {
+        public i32 Read(i32 value);
+        public i32 Count { get; }
+    }
+    public class Probe {
+        public void Use<T>(T reader) where T : Reader {
+            let pending = reader.Read;
+            let resolved = reader.Read(3);
+            let count = reader.Count;
+            let missing = reader.Missing;
+        }
+    }"#;
+    let (_, tokens) = yog_script_analyze::check_with_semantics("Probe.ys", source, Env::default());
+    let member = |needle: &str| {
+        let start = source.find(needle).unwrap() + needle.find('.').unwrap() + 1;
+        tokens.iter().find(|t| t.span.start as usize == start)
+    };
+    let pending = member("reader.Read;").expect("known method on a checked generic constraint");
+    assert_eq!(pending.kind, SemanticKind::Method);
+    assert!(pending.definition.is_none() && pending.project_definition.is_none());
+    assert_eq!(member("reader.Read(").unwrap().kind, SemanticKind::Method);
+    assert!(member("reader.Count;").is_none_or(|t| t.kind != SemanticKind::Method));
+    assert!(member("reader.Missing;").is_none());
+}

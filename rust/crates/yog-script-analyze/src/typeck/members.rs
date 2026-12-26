@@ -117,6 +117,10 @@ impl Checker<'_, '_, '_> {
             },
             Type::Param(p) => match self.param_member(p, name) {
                 Some((_, t)) => t,
+                None if self.param_methods(p, name).is_some() => {
+                    self.types.mark(at, crate::SemanticKind::Method, name);
+                    Type::Unknown
+                }
                 None => self.object_member(on.non_null(), name, at),
             },
             Type::Yog(type_name) => match self.extension_value(type_name, name) {
@@ -268,8 +272,15 @@ impl Checker<'_, '_, '_> {
         };
         match game::member(lookup, c, name, false) {
             Found::Value(t) => t,
-            Found::Nothing if matches!(game::member(lookup, c, name, true), Found::Nothing) => {
-                self.unknown_member(&Type::Game(class.to_string()), name, at);
+            Found::Nothing => {
+                // A public indexed method is recognizable even before the
+                // user types its arguments. Keep lookup-only properties and
+                // inaccessible members distinct, and do not invent a value.
+                match game::member(lookup, c, name, true) {
+                    Found::Methods(_) => self.types.mark(at, crate::SemanticKind::Method, name),
+                    Found::Nothing => self.unknown_member(&Type::Game(class.to_string()), name, at),
+                    _ => {}
+                }
                 Type::Unknown
             }
             _ => Type::Unknown,
