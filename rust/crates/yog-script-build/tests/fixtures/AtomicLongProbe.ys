@@ -1,0 +1,9 @@
+using System.Threading;
+
+public static class AtomicLongProbe {
+    public static Atomic<i64> Counter(i64 initial) => new Atomic<i64>(initial);
+    public static Atomic<i64?> Optional(i64? initial) => new Atomic<i64?>(initial);
+    public static Atomic<u64> Unsigned(u64 initial) => new Atomic<u64>(initial);
+    public static Atomic<object> ObjectCounter(object initial) => new Atomic<object>(move initial);
+    public static Atomic<T> Generic<T>(T initial) => new Atomic<T>(initial);
+}

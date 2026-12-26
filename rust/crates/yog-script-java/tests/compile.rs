@@ -742,3 +742,28 @@ fn direct_list_materialization_preserves_open_generic_and_shadowed_types() {
     assert!(!out.contains("copyArray"), "{out}");
     assert!(out.contains("values.ToArray()"), "{out}");
 }
+
+#[test]
+fn exact_long_atomic_uses_primitive_storage_without_specializing_nullable_or_generic_types() {
+    let source = include_str!("../../yog-script-build/tests/fixtures/AtomicLongProbe.ys");
+    let out = java(source).unwrap_or_else(|p| panic!("{p:#?}"));
+    assert_eq!(
+        out.matches(".threading.Atomic.$newLong(").count(),
+        1,
+        "{out}"
+    );
+    assert!(
+        out.contains("new dev.yog.script.threading.Atomic<Long>("),
+        "{out}"
+    );
+    assert!(
+        out.contains("new dev.yog.script.threading.Atomic<Object>("),
+        "{out}"
+    );
+    assert!(
+        out.contains("new dev.yog.script.threading.Atomic<T>("),
+        "{out}"
+    );
+    let shadowed = java("public class Atomic<T> { public Atomic(T value) {} } public static class Test { public static Atomic<i64> Make() => new Atomic<i64>(12i64); }").unwrap_or_else(|p| panic!("{p:#?}"));
+    assert!(!shadowed.contains("$newLong"), "{shadowed}");
+}

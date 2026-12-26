@@ -60,7 +60,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         this._structured = false;
         this._accepted = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
         this._inFlight = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
-        this._dropped = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Long>(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
+        this._dropped = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newLong(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
         this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         _capacity = 0;
     }
@@ -72,7 +72,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         this._structured = false;
         this._accepted = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
         this._inFlight = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
-        this._dropped = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Long>(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
+        this._dropped = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newLong(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
         this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         if ((capacity <= 0)) {
             dev.yog.script.Ys.panic(String.valueOf("queued logger capacity must be positive"), "QueuedLoggerProvider.ys:35");
@@ -87,7 +87,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         this._structured = false;
         this._accepted = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
         this._inFlight = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
-        this._dropped = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Long>(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
+        this._dropped = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newLong(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
         this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         if ((((capacity <= 0) || (batchSize <= 0)) || (batchSize > capacity))) {
             dev.yog.script.Ys.panic(String.valueOf("queued logger batch size must be positive and within capacity"), "QueuedLoggerProvider.ys:43");
@@ -103,7 +103,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         this._structured = false;
         this._accepted = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
         this._inFlight = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
-        this._dropped = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Long>(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
+        this._dropped = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newLong(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
         this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         _capacity = 0;
         _structured = structured;
@@ -116,7 +116,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         this._structured = false;
         this._accepted = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
         this._inFlight = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Integer>(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
-        this._dropped = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Long>(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
+        this._dropped = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newLong(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
         this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         if ((((capacity <= 0) || (batchSize <= 0)) || (batchSize > capacity))) {
             dev.yog.script.Ys.panic(String.valueOf("queued logger batch size must be positive and within capacity"), "QueuedLoggerProvider.ys:52");

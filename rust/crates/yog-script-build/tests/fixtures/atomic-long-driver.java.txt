@@ -1,0 +1,47 @@
+((java.util.function.Supplier<String>) () -> {
+    var probe = t.AtomicLongProbeScript.AtomicLongProbe.Counter(1000L);
+    var type = dev.yog.script.Type.Of(dev.yog.script.host.Int64.class);
+    if (probe.$types().length != 1 || probe.$types()[0] != type) return "generic metadata lost";
+    for (int n = 0; n < 5; n++) { var order=dev.yog.script.threading.MemoryOrder.of(n);
+        probe.Store(1000L, order);
+        if (probe.Load(order) != 1000L || probe.Exchange(2000L, order) != 1000L) return "load/store/exchange";
+        if (probe.CompareExchange(1000L, 3000L, order) != 2000L ||
+            probe.CompareExchange(2000L, 3000L, order) != 2000L || probe.Load(order) != 3000L) return "compare exchange";
+        if (probe.Add(-1000L, order) != 2000L || probe.Increment(order) != 2001L ||
+            probe.Decrement(order) != 2000L) return "arithmetic";
+    }
+    probe.Store(Long.MAX_VALUE);
+    if (probe.Increment() != Long.MIN_VALUE || probe.Decrement() != Long.MAX_VALUE) return "wrap";
+    probe.Store(999L);
+    if (probe.Update(x -> x * 2) != 1998L) return "update";
+    try { probe.Update(x -> { throw new IllegalStateException("change"); }); return "lost callback failure"; }
+    catch (IllegalStateException expected) { if (probe.Load() != 1998L) return "failed update changed value"; }
+    var optional = t.AtomicLongProbeScript.AtomicLongProbe.Optional(1000L);
+    optional.Store(null);
+    if (optional.Load() != null || optional.CompareExchange(null, 500L) != null ||
+        optional.Load() != 500L) return "nullable storage specialized incorrectly";
+    var object = t.AtomicLongProbeScript.AtomicLongProbe.ObjectCounter(1000L);
+    object.Store("reference");
+    if (!"reference".equals(object.Exchange(null)) || object.Load() != null) return "object storage specialized incorrectly";
+    var unsigned = t.AtomicLongProbeScript.AtomicLongProbe.Unsigned(-1L);
+    if (unsigned.Increment() != 0L || unsigned.Decrement() != -1L) return "unsigned storage";
+    var generic = t.AtomicLongProbeScript.AtomicLongProbe.Generic(type, 1000L);
+    if (generic.Increment() != 1001L) return "generic arithmetic";
+    var host = new dev.yog.script.threading.Atomic<Object>(1000L);
+    host.Store("reference");
+    if (!"reference".equals(host.Load())) return "host inferred primitive";
+    probe.Store(0L);
+    var pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+    var observed = new java.util.concurrent.ConcurrentHashMap<Long,Boolean>();
+    try {
+        var tasks = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+        for (int t = 0; t < 4; t++) tasks.add(pool.submit(() -> {
+            for (int n = 0; n < 10000; n++) if (observed.putIfAbsent(probe.Increment(), true) != null)
+                throw new AssertionError("duplicate atomic result");
+        }));
+        for (var f : tasks) f.get(5, java.util.concurrent.TimeUnit.SECONDS);
+    } catch (Exception e) { return e.toString(); }
+    finally { pool.shutdownNow(); }
+    if (probe.Load() != 40000L || observed.size() != 40000) return "lost increment";
+    return "PASS";
+}).get()

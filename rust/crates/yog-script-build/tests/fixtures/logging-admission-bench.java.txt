@@ -1,5 +1,10 @@
 // Compile with the actual authored LoggingAdmissionSink fixture classes.
 // Run against the prior and current yog-java-api jars in fresh pinned JVMs.
+// For the primitive i64 storage comparison, use "after" with BOTH jars:
+// they already reserve before formatting, so only storage/RMW differs.
+// On JDK 21 -Xbatch, all 18 measured batches per side on each of CPUs
+// 3 and 4 allocated 24 B/rejected entry before and 0 B after. Timing
+// varied with cloud contention; this is not a whole-application benchmark.
 import java.lang.management.ManagementFactory;
 
 public class LoggingAdmissionBench {
