@@ -4,7 +4,9 @@ public sealed class PendingWork {
     public static async Task<i32> Ready(i32 value) => await Task.FromResult(value);
 
     public static async Task<i32> Twice(Task<i32> input, i32 offset) {
-        let first = await input;
+        let alias = input;
+        let same = alias;
+        let first = await same;
         let second = await input;
         return first + second + offset;
     }
@@ -17,5 +19,17 @@ public sealed class PendingWork {
     public static async Task<i64> Promote(Task<i32> input, i64 offset, i32 count) {
         let combined = offset + await input;
         return (combined << count) ^ await input;
+    }
+
+    public static async Task<i32> ReadyAlias(i32 value) {
+        let task = Task.FromResult(value);
+        let alias = task;
+        return await task + await alias;
+    }
+
+    public static async Task<i32> ChildAlias(Task<i32> input, i32 offset) {
+        let task = Twice(input, offset);
+        let alias = task;
+        return await alias + await task;
     }
 }

@@ -70,6 +70,8 @@ fn joined_array_cannot_escape_or_be_mutated_in_native_subset() {
     for body in [
         "let values = await Task.WhenAll(Task.FromResult(1)); values[0] = 2; return values[0];",
         "let values = await Task.WhenAll(Task.FromResult(1)); let alias = values; return alias[0];",
+        "let task = Task.WhenAll(Task.FromResult(1)); let alias = task; let values = await alias; return values[0];",
+        "let task = Task.WhenAny(Task.FromResult(1)); let alias = task; let winner = await alias; return await winner;",
     ] {
         let source = format!(
             "using System.Threading.Tasks; public sealed class Unsupported {{ public static async Task<i32> Run() {{ {body} }} }}"

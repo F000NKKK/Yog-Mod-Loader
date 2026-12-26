@@ -16,6 +16,8 @@ fn pending_tasks_select_runtime_automatically() {
     let code = lower_project_with_runtime(&source).unwrap().code;
     assert!(code.contains("::yog_script_runtime::Task::start(async move"));
     assert!(code.contains("observe().await?"));
+    assert!(code.contains("let v_alias = v_input.clone();"));
+    assert!(code.contains("let v_same = v_alias.clone();"));
     assert_eq!(code.matches("pub const fn yog_scheduler_plan").count(), 1);
     assert_eq!(code.matches("pub struct YogTask<T>").count(), 1);
     let other = SOURCE.replace("PendingWork", "OtherPendingWork");
@@ -126,6 +128,12 @@ fn pending_source_matches_real_jvm() {
         if (output.Result() != 45 || output.Result() != 45) return "result";
         var ready = t.PendingWorkScript.PendingWork.Twice(t.PendingWorkScript.PendingWork.Ready(7), 2);
         if (!ready.IsCompletedSuccessfully() || ready.Result() != 16) return "eager";
+        if (t.PendingWorkScript.PendingWork.ReadyAlias(Integer.MAX_VALUE).Result() != -2) return "ready alias";
+        var aliased = new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var child = t.PendingWorkScript.PendingWork.ChildAlias(aliased.Task(),3);
+        if (child.IsCompleted()) return "alias early";
+        aliased.SetResult(21);
+        if (child.Result() != 90 || child.Result() != 90) return "alias child";
         var first = new dev.yog.script.threading.tasks.TaskCompletionSource1<Long>();
         var second = new dev.yog.script.threading.tasks.TaskCompletionSource1<Long>();
         var combined = t.PendingWorkScript.PendingWork.Combine(first.Task(), second.Task());
@@ -369,7 +377,7 @@ fn channel_awaits_share_the_compiled_frame_and_compute_driver() {
     assert!(!code.contains("Channel::bounded"));
     for method in [
         "public readonly async Task<i32> Run(ChannelReader<i32> reader) => await reader.ReadAsync();",
-        "public static async Task<i32> Run(ChannelReader<i32> reader) { let task = reader.ReadAsync(); let alias = task; return await alias; }",
+        "public static async Task<i32> Run(ChannelReader<i32> reader) { let task = reader.ReadAsync(); let mut alias = task; return await alias; }",
         "public static async Task<i32> Run(ChannelReader<i32> reader) => reader.Read();",
     ] {
         let source = format!(
@@ -442,7 +450,7 @@ fn native_channel_factories_create_shared_endpoints_inside_the_frame() {
     assert!(code.contains("i32::try_from(v_channel.reader().count())"));
     for method in [
         "public static async Task<i32> Run(BoundedChannelFullMode mode) { let c = Channel.CreateBounded<i32>(1, mode); return await c.Reader.ReadAsync(); }",
-        "public static async Task<i32> Run() { let c = Channel.CreateBounded<i32>(1); let pending = c.Reader.ReadAsync(); let alias = pending; return await alias; }",
+        "public static async Task<i32> Run() { let c = Channel.CreateBounded<i32>(1); let pending = c.Reader.ReadAsync(); let mut alias = pending; return await alias; }",
     ] {
         let source = format!(
             "using System.Threading.Channels; using System.Threading.Tasks; public sealed class Unsupported {{ {method} }}"
@@ -1202,7 +1210,11 @@ fn cancellable_writer_matches_real_jvm() {
 const VOID_SOURCE: &str = r#"
 using System.Threading.Tasks;
 public sealed class PendingVoid {
-    public static async Task Wait(Task input) => await input;
+    public static async Task Wait(Task input) {
+        let alias = input;
+        await alias;
+        await input;
+    }
     public static async Task Conditional(Task input, bool skip) {
         if (skip) { return; }
         await input;

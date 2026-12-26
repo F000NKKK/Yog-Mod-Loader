@@ -531,7 +531,9 @@ impl ReadyBody<'_> {
         if *mutable {
             return self.scalar_local(&name.text, value, true, code);
         }
-        let rendered = if let Some(rendered) = self.completion_source_local(value)? {
+        let rendered = if let Some(rendered) = self.task_alias_local(&name.text, value)? {
+            rendered
+        } else if let Some(rendered) = self.completion_source_local(value)? {
             self.completion_sources.insert(name.text.clone());
             rendered
         } else if let Some(rendered) = self.completion_error_local(value)? {
@@ -600,6 +602,41 @@ impl ReadyBody<'_> {
         };
         let _ = writeln!(code, "let {} = {rendered};", emit::ident("v", &name.text)?);
         Ok(())
+    }
+
+    /// Only immutable aliases of proven scalar/void task locals are
+    /// accepted. A runtime handle shares its completion, while an inline
+    /// ready scalar copies only the already-computed value.
+    fn task_alias_local(&mut self, name: &str, value: &Expr) -> Result<Option<String>> {
+        let ExprKind::Ident(source) = &value.kind else {
+            return Ok(None);
+        };
+        if !self.types.is_local(value)
+            || self.types.conversion(value).is_some()
+            || self.types.recast(value).is_some()
+            || self.types.operator(value).is_some()
+        {
+            return Ok(None);
+        }
+        if self.tasks.contains(source) {
+            let Type::Own(owner, args) = self.checked(value)? else {
+                return Err("native ready alias requires Task".into());
+            };
+            if owner != TASK || args.len() != 1 {
+                return Err("native ready alias requires an exact scalar Task".into());
+            }
+            task_scalar(&args[0])?;
+            self.tasks.insert(name.to_owned());
+            return Ok(Some(format!("{}.clone()", emit::ident("v", source)?)));
+        }
+        if let Some((task, kind)) = self.materialized_task(value)? {
+            if !matches!(kind, Materialized::Scalar | Materialized::Void) {
+                return Err("native task alias requires an exact scalar or void Task".into());
+            }
+            self.materialized_tasks.insert(name.to_owned());
+            return Ok(Some(format!("{task}.clone()")));
+        }
+        Ok(None)
     }
 
     fn check_new_local(&self, name: &str) -> Result<()> {

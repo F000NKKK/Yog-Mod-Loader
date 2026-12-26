@@ -28,6 +28,7 @@ fn ready_tasks_eagerly_complete_and_can_be_read_twice() {
     assert!(combined.contains("pub struct YsOtherWork"));
     assert!(!code.contains("async fn"));
     assert!(!code.contains("Task::start"));
+    assert!(code.contains("let v_alias = v_task.clone();"));
     assert!(code.contains("break 'ys_result"));
     for (index, output) in [code, combined].into_iter().enumerate() {
         let dir = std::env::temp_dir().join(format!("yog-ready-{}-{index}", std::process::id()));
@@ -173,7 +174,7 @@ fn ready_only_lowering_refuses_pending_and_faulting_work() {
         "return await Task.FromResult(1 / n);",
         "return await Task.FromResult(checked(n + 1));",
         "let mut value = n; value += checked(n + 1); return await Task.FromResult(value);",
-        "let task = Task.FromResult(n); let alias = task; return await alias;",
+        "let task = Task.FromResult(n); let mut alias = task; return await alias;",
     ] {
         let source = format!(
             "using System.Threading.Tasks; public sealed class UnsafeWork {{ public static async Task<i32> Run(i32 n) {{ {body} }} }}"

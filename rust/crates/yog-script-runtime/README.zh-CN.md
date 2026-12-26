@@ -67,6 +67,8 @@ WaitAsync(CancellationToken) 在两个后端使用同一许可队列。预先取
 本地 EPYC 9V45/Rust 1.100 基准（CPU 3/4）：物化 Task 约 56 ns，
 直接等待约 26 ns，两种已预热路径均无分配；不代表整个应用性能。
 
+精确的不可变标量 Task<T> 与 Task 局部别名共享同一完成状态；仅就绪的标量任务直接复制已计算值，不分配内存。不支持可变、逃逸、嵌套或数组结果别名。
+
 ### 共享任务结果
 
 Task::start_shared 复用已有的 Arc<T>，避免 Arc<Arc<T>> 包装，

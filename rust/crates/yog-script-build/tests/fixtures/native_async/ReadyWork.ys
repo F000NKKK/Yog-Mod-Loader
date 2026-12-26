@@ -9,7 +9,8 @@ public sealed class ReadyWork {
 
     public readonly async Task<i64> ReadTwice() {
         let task = Task.FromResult(_value);
-        return await task + await task;
+        let alias = task;
+        return await task + await alias;
     }
 
     public static async Task<i32> Mutable(i32 n) {

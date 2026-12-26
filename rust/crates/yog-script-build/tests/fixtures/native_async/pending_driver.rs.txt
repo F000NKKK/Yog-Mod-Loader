@@ -4,6 +4,7 @@ fn main() {
     assert!(ready.is_completed_successfully());
     assert_eq!(*ready.result().unwrap().unwrap(), 16);
     assert_eq!(PLAN.drivers, DriverPlan::Compute);
+    assert_eq!(*wait(YsPendingWork::ys_ReadyAlias(i32::MAX).observe()).unwrap(), -2);
     let scheduler = Scheduler::from_plan(PLAN).unwrap();
     let gate = TaskCompletionSource::new();
     let outputs = scheduler.with_context(|| (0..256).map(|offset| YsPendingWork::ys_Twice(gate.task(), offset)).collect::<Vec<_>>());
@@ -13,6 +14,12 @@ fn main() {
         assert_eq!(*wait(result.observe()).unwrap(), 42 + offset as i32);
         assert_eq!(*wait(result.observe()).unwrap(), 42 + offset as i32);
     }
+    let aliased = TaskCompletionSource::new();
+    let child = scheduler.with_context(|| YsPendingWork::ys_ChildAlias(aliased.task(),3));
+    assert!(!child.is_completed());
+    aliased.try_set_result(21);
+    assert_eq!(*wait(child.observe()).unwrap(),90);
+    assert_eq!(*wait(child.observe()).unwrap(),90);
     let first = TaskCompletionSource::new();
     let second = TaskCompletionSource::new();
     let combined = scheduler.with_context(|| YsPendingWork::ys_Combine(first.task(), second.task()));

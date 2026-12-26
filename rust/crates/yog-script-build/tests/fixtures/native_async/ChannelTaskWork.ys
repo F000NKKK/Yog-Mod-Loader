@@ -50,7 +50,8 @@ public sealed class ChannelTaskWork {
 
     public static async Task<i32> AwaitRead(ChannelReader<i32> reader) {
         let task = reader.ReadAsync();
-        let first = await task;
+        let alias = task;
+        let first = await alias;
         let second = await task;
         return first + second;
     }

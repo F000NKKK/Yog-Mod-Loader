@@ -58,7 +58,7 @@ A locally materialized Task.Delay starts immediately, independently of
 observation, with one timer frame and repeatable status/results. Dropping
 its handle does not stop the timer. A pre-cancelled valid delay creates no
 timer; invalid cancellable durations fail at the call. General duration
-expressions and escaping Task aliases remain future work.
+expressions and escaping Task aliases remain future work. Exact immutable local scalar/void Task aliases retain the same runtime completion (clone only the handle); ready-only scalar aliases copy the already-computed inline value without allocating. Mutable/rebound, array-result and nested-result aliases remain rejected.
 
 The compiler generates the typed state machine and execution route; I/O,
 wakeup order and thread assignment are decided dynamically, so scheduling cannot
