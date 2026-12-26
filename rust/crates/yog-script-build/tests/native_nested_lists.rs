@@ -1,0 +1,98 @@
+//! Read-only borrowing of checked nested indexed containers.
+mod support;
+use std::process::Command;
+use yog_script_build::native::{NativeSource, lower_project};
+
+const READ: &str = include_str!("fixtures/native_collections/NestedRead.ys");
+const COORDINATE: &str = include_str!("fixtures/native_record_lists/Coordinate.ys");
+const SAMPLE: &str = include_str!("fixtures/native_record_lists/Sample.ys");
+
+fn sources() -> [NativeSource<'static>; 3] {
+    [
+        NativeSource {
+            name: "Coordinate.ys",
+            text: COORDINATE,
+        },
+        NativeSource {
+            name: "Sample.ys",
+            text: SAMPLE,
+        },
+        NativeSource {
+            name: "NestedRead.ys",
+            text: READ,
+        },
+    ]
+}
+
+#[test]
+fn native_nested_lists_borrow_and_read_exact_elements() {
+    let code = lower_project(&sources())
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(code.contains("&[Vec<i32>]"));
+    assert!(code.contains("&[Vec<Vec<Vec<i32>>>]"));
+    assert!(!code.contains("Box<"));
+    let dir = std::env::temp_dir().join(format!("yog-nested-read-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("main.rs");
+    let driver = include_str!("fixtures/native_collections/nested-driver.rs.txt");
+    std::fs::write(&source, format!("{code}\n{driver}")).unwrap();
+    let exe = dir.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    for flags in [&[][..], &["-O"][..]] {
+        let built = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&source)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}\n{code}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        assert!(Command::new(&exe).status().unwrap().success());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn nested_lists_match_real_jvm() {
+    let driver = include_str!("fixtures/native_collections/nested-driver.java.txt");
+    let Some(result) = support::run(
+        &[
+            ("Coordinate.ys", COORDINATE),
+            ("Sample.ys", SAMPLE),
+            ("NestedRead.ys", READ),
+        ],
+        driver,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn nested_storage_and_aliases_remain_outside_the_native_subset() {
+    for body in [
+        "public static List<i32> Escape(in List<List<i32>> values) => values[0];",
+        "public static i32 Alias(in List<List<i32>> values) { let row = values[0]; return row[0]; }",
+        "public static void Write(in List<List<i32>> values) { values[0][0] = 4; }",
+        "public static void Write(in List<List<i32>> values) { values[0].Add(4); }",
+        "public static i32 Owned(List<List<i32>> values) => values.Count;",
+        "public static i32 Dynamic(in List<IEnumerable<i32>> values) => values.Count;",
+        "public static i32 DynamicOuter(in IReadOnlyCollection<List<i32>> values) => values.Count;",
+        "public static i32 AliasOuter(in List<List<i32>> values) { let other = values; return other.Count; }",
+        "public static i32 NullRow(in List<List<i32>?> values) => values.Count;",
+        "public static i32 Arbitrary(in List<List<Bad>> values) => values.Count;",
+        "public static i32 Locals() { let values = new List<List<i32>>(); return values.Count; }",
+        "public static i32 Shadow(in List<Bad> values) => values.Count;",
+    ] {
+        let text = format!("public sealed class Bad {{ {body} }}");
+        assert!(
+            yog_script_build::native::lower("Bad.ys", &text).is_err(),
+            "{text}"
+        );
+    }
+}

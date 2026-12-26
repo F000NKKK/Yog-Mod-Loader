@@ -2336,3 +2336,28 @@ invalid indices, forwarded borrows, signed extrema, raw float NaN/signed-zero
 bits and nested value-record leaves. Counting the system allocator across
 10,000 repeated read groups on already allocated native storage observes
 zero allocations or reallocations.
+
+### Borrowed nested indexed collection reads
+
+The immutable native host-borrow layout now also accepts exact bundled
+`List<List<T>>`, `IReadOnlyList<List<T>>`, `List<IReadOnlyList<T>>` and mixed
+rank-one arrays/list layers (`List<T[]>`, `List<T>[]`) for the same scalar
+or generated Copy-record leaves. Each non-null indexed row is already
+owned by the caller; native recursively describes the storage as nested
+vectors with an outer slice. No nested dynamic enumerable/interface object
+is allocated or implicitly converted. `Count` and `Length` follow the
+actual row lengths, indexing retains bounds checks, and an exact explicit
+`in` argument can borrow an indexed row directly. The ordinary flat-list
+and jagged array semantics are retained; this is a native host storage
+contract, not a conversion of arbitrary JVM interface implementations.
+
+This does not generalize owned nested `List` construction, mutable rows,
+escaping aliases, nullable or arbitrary reference leaves, dynamic nested
+`IEnumerable`/`IReadOnlyCollection`, general LINQ over nested sequences,
+or the wire ABI. The JVM retains its usual collection/reference behavior.
+The authored fixture covers two-, four- and sixteen-level lists, indexed
+interfaces, mixed array/list rows, exact forwarded borrows, signed extrema,
+raw NaN/signed-zero bits, boolean and nested immutable records, empty rows
+and invalid bounds, in generated Rust debug/release and real Java. A
+System allocator counter sees zero allocations/reallocations across
+10,000 repeated read groups on already allocated native storage.

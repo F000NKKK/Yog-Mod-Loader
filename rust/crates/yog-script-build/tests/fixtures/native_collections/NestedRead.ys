@@ -1,0 +1,18 @@
+public sealed class NestedRead {
+    public static i32 Read(in List<List<i32>> values, i32 row, i32 column) => values[row][column];
+    public static i32 Count(in IReadOnlyList<List<i32>> values, i32 row) => values[row].Count;
+    public static i32 ReadRow(in List<i32> values, i32 column) => values[column];
+    public static i32 ReadVia(in List<List<i32>> values, i32 row, i32 column) => ReadRow(in values[row], column);
+    public static i32 ReadWhole(in List<List<i32>> values, i32 row, i32 column) => Read(in values, row, column);
+    public static i32 Mixed(in List<i32[]> values, i32 row, i32 column) => values[row][column];
+    public static i32 MixedCount(in List<i32>[] values, i32 row) => values[row].Count;
+    public static i32 Deep(in List<List<List<List<i32>>>> values) => values[0][0][0][0];
+    public static i32 Deep16(in List<List<List<List<List<List<List<List<List<List<List<List<List<List<List<List<i32>>>>>>>>>>>>>>>> values) => values[0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0];
+    public static i32 ReadInterfaceRow(in IReadOnlyList<i32> values, i32 column) => values[column];
+    public static i32 ReadInterface(in List<IReadOnlyList<i32>> values, i32 row, i32 column) => ReadInterfaceRow(in values[row], column);
+    public static i64 ReadLong(in List<List<i64>> values, i32 row, i32 column) => values[row][column];
+    public static f64 ReadDouble(in List<List<f64>> values, i32 row, i32 column) => values[row][column];
+    public static bool ReadFlag(in List<List<bool>> values, i32 row, i32 column) => values[row][column];
+    public static f32 ReadFloat(in List<List<f32>> values, i32 row, i32 column) => values[row][column];
+    public static Sample ReadRecord(in List<List<Sample>> values, i32 row, i32 column) => values[row][column];
+}

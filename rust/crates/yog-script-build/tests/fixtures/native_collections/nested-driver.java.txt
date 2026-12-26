@@ -1,0 +1,56 @@
+((java.util.function.Supplier<String>) () -> {
+    var rows=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>();
+    var empty=new dev.yog.script.collections.generic.List<Integer>();rows.Add(empty);
+    var row=new dev.yog.script.collections.generic.List<Integer>();row.Add(Integer.MIN_VALUE);row.Add(7);rows.Add(row);
+    var max=new dev.yog.script.collections.generic.List<Integer>();max.Add(Integer.MAX_VALUE);rows.Add(max);
+    if(t.NestedReadScript.NestedRead.Count(rows,0)!=0||t.NestedReadScript.NestedRead.Count(rows,1)!=2)return "count";
+    if(t.NestedReadScript.NestedRead.Read(rows,1,0)!=Integer.MIN_VALUE||t.NestedReadScript.NestedRead.ReadVia(rows,1,1)!=7||t.NestedReadScript.NestedRead.ReadWhole(rows,2,0)!=Integer.MAX_VALUE)return "forward";
+    var mixed=new dev.yog.script.collections.generic.List<int[]>();mixed.Add(new int[]{Integer.MAX_VALUE});
+    if(t.NestedReadScript.NestedRead.Mixed(mixed,0,0)!=Integer.MAX_VALUE)return "mixed";
+    @SuppressWarnings("unchecked") dev.yog.script.collections.generic.List<Integer>[] array=new dev.yog.script.collections.generic.List[]{empty,row};
+    if(t.NestedReadScript.NestedRead.MixedCount(array,1)!=2)return "array";
+    try{t.NestedReadScript.NestedRead.Read(rows,0,0);return "empty";}catch(IndexOutOfBoundsException expected){}
+    try{t.NestedReadScript.NestedRead.Read(rows,-1,0);return "negative";}catch(IndexOutOfBoundsException expected){}
+    var leaf=new dev.yog.script.collections.generic.List<Integer>();leaf.Add(43);
+    var b=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>();b.Add(leaf);
+    var c=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>>();c.Add(b);
+    var d=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>>>();d.Add(c);
+    if(t.NestedReadScript.NestedRead.Deep(d)!=43)return "deep";
+    var depth5=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>>>>();depth5.Add(d);
+    var depth6=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>>>>>();depth6.Add(depth5);
+    var depth7=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>>>>>>();depth7.Add(depth6);
+    var depth8=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>>>>>>>();depth8.Add(depth7);
+    var depth9=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>>>>>>>>();depth9.Add(depth8);
+    var depth10=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>>>>>>>>>();depth10.Add(depth9);
+    var depth11=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>>>>>>>>>>();depth11.Add(depth10);
+    var depth12=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>>>>>>>>>>>();depth12.Add(depth11);
+    var depth13=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>>>>>>>>>>>>();depth13.Add(depth12);
+    var depth14=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>>>>>>>>>>>>>();depth14.Add(depth13);
+    var depth15=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>>>>>>>>>>>>>>();depth15.Add(depth14);
+    var depth16=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Integer>>>>>>>>>>>>>>>>();depth16.Add(depth15);
+    if(t.NestedReadScript.NestedRead.Deep16(depth16)!=43)return "depth 16";
+
+    var interfaces=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.IReadOnlyList<Integer>>();interfaces.Add(row);
+    if(t.NestedReadScript.NestedRead.ReadInterface(interfaces,0,1)!=7)return "interface";
+    var longs=new dev.yog.script.collections.generic.List<Long>();longs.Add(Long.MIN_VALUE);
+    var longRows=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Long>>();longRows.Add(longs);
+    if(t.NestedReadScript.NestedRead.ReadLong(longRows,0,0)!=Long.MIN_VALUE)return "long";
+    var flags=new dev.yog.script.collections.generic.List<Boolean>();flags.Add(false);flags.Add(true);
+    var flagRows=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Boolean>>();flagRows.Add(flags);
+    if(!t.NestedReadScript.NestedRead.ReadFlag(flagRows,0,1))return "flag";
+    for(long bits:new long[]{0x8000000000000000L,0,0x7ff0000000000001L,0x7ff8000000000042L}) {
+        var doubles=new dev.yog.script.collections.generic.List<Double>();doubles.Add(Double.longBitsToDouble(bits));
+        var doubleRows=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Double>>();doubleRows.Add(doubles);
+        if(Double.doubleToRawLongBits(t.NestedReadScript.NestedRead.ReadDouble(doubleRows,0,0))!=bits)return "double";
+    }
+    for(int bits:new int[]{0x80000000,0,0x7f800001,0x7fc00042}) {
+        var f=new dev.yog.script.collections.generic.List<Float>();f.Add(Float.intBitsToFloat(bits));
+        var fs=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<Float>>();fs.Add(f);
+        if(Float.floatToRawIntBits(t.NestedReadScript.NestedRead.ReadFloat(fs,0,0))!=bits)return "float";
+    }
+    var sample=new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(1,2),3);
+    var r=new dev.yog.script.collections.generic.List<t.SampleScript.Sample>();r.Add(sample);
+    var rs=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<t.SampleScript.Sample>>();rs.Add(r);
+    if(t.NestedReadScript.NestedRead.ReadRecord(rs,0,0)!=sample)return "record";
+    return "PASS";
+}).get()

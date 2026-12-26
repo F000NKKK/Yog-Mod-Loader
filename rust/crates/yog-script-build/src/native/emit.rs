@@ -146,26 +146,40 @@ impl Scope<'_> {
         }
     }
 
-    /// Jagged arrays enter native code through an immutable host borrow only.
-    /// Recursively describe real array layers, without widening the owned
-    /// container, nullable, or service-wire ABI. Vec layers are already owned
-    /// by the caller; a read neither moves a row nor observes row identity.
+    /// Nested indexed containers enter native code through an immutable host
+    /// borrow only. The caller owns every non-null Vec layer; reads neither
+    /// move rows nor observe their identity. Dynamic nested interfaces and
+    /// the owned/nullable/service-wire ABI retain their existing restrictions.
     pub(super) fn borrowed_type(&self, ty: &ast::Type) -> Result<String> {
-        let TypeKind::Array { item, rank: 1 } = &ty.kind else {
+        let Some((item, list)) = self.indexed_layer(ty) else {
             return self.decl_type(ty);
         };
-        let item = if matches!(item.kind, TypeKind::Array { rank: 1, .. }) {
+        let item = if self.indexed_layer(item).is_some() {
             self.borrowed_type(item)?
         } else {
             let item = self.decl_type(item)?;
-            if item.starts_with("Vec<") {
+            if item.starts_with("Vec<") || list && item == "u8" {
                 return Err(
-                    "native jagged arrays require scalar or generated value-record leaves".into(),
+                    "native nested indexed storage requires scalar or generated value-record leaves"
+                        .into(),
                 );
             }
             item
         };
         Ok(format!("Vec<{item}>"))
+    }
+
+    fn indexed_layer<'t>(&self, ty: &'t ast::Type) -> Option<(&'t ast::Type, bool)> {
+        if let TypeKind::Array { item, rank: 1 } = &ty.kind {
+            return Some((item, false));
+        }
+        let (kind, item) = self.collections.written(ty)?;
+        matches!(
+            kind,
+            yog_script_analyze::CollectionKind::List
+                | yog_script_analyze::CollectionKind::ReadOnlyList
+        )
+        .then_some((item, true))
     }
 
     /// Owned lists and borrowed slices can hold the exact generated Copy
@@ -263,6 +277,12 @@ impl Scope<'_> {
     fn borrowed_place(&self, expr: &Expr, types: &Types) -> bool {
         self.borrowed_parameter(expr, types)
             || matches!(&expr.kind, ExprKind::Index { expr, .. } if self.borrowed_place(expr, types))
+    }
+
+    /// An indexed row of an exact borrowed container can be read in place,
+    /// but is not an owned sequence place or an escaping local alias.
+    fn borrowed_indexed_place(&self, expr: &Expr, types: &Types) -> bool {
+        matches!(expr.kind, ExprKind::Index { safe: false, .. }) && self.borrowed_place(expr, types)
     }
 
     pub(super) fn mutable_borrowed_parameter(&self, expr: &Expr, types: &Types) -> bool {

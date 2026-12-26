@@ -49,8 +49,10 @@ pub(super) fn property(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option
     };
     let (kind, _) = scope.collections.checked(types.of(expr)?)?;
     Some((|| {
-        if !sequence_place(expr, types, scope) {
-            return Err("native list property requires a local or owned instance field".into());
+        if !sequence_place(expr, types, scope) && !scope.borrowed_indexed_place(expr, types) {
+            return Err(
+                "native list property requires a local, owned field or borrowed row".into(),
+            );
         }
         let place = expression(expr, types, scope)?;
         match (kind, name.text.as_str()) {
@@ -290,6 +292,16 @@ pub(super) fn borrowed_view(
     scope: &Scope<'_>,
 ) -> Option<Result<String>> {
     let (kind, item) = scope.collections.checked(wanted)?;
+    if arg.pass == Some(Pass::In)
+        && scope.borrowed_indexed_place(&arg.value, types)
+        && types.of(&arg.value) == Some(wanted)
+        && types.conversion(&arg.value).is_none()
+        && types.recast(&arg.value).is_none()
+        && types.operator(&arg.value).is_none()
+        && matches!(kind, CollectionKind::List | CollectionKind::ReadOnlyList)
+    {
+        return Some(expression(&arg.value, types, scope).map(|row| format!("&({row})[..]")));
+    }
     if kind == CollectionKind::List
         && !matches!(
             types

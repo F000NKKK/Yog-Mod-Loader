@@ -81,7 +81,7 @@ fn jagged_storage_and_aliases_remain_outside_the_native_subset() {
         "public static void Write(ref i32[][] values) { values[0][0] = 4; }",
         "public static i32 ByValue(i32[][] values) => values.Length;",
         "public static i32 Owned(i32[] values) => values[0]; public static i32 MoveRow(in i32[][] values) => Owned(values[0]);",
-        "public static i32 ListLeaf(in List<i32>[] values) => values.Length;",
+        "public static i32 DynamicLeaf(in IEnumerable<i32>[] values) => values.Length;",
         "public static i32 NullRow(in i32[]?[] values) => values[0].Length;",
         "public static i32 Arbitrary(in Bad[][] values) => values.Length;",
     ] {
