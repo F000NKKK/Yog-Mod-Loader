@@ -5,7 +5,10 @@ use yog_script_analyze::{
     Type,
     ast::{Arg, Expr, ExprKind},
 };
-use yog_script_ids::{members::FROM_RESULT, system::TASK};
+use yog_script_ids::{
+    members::FROM_RESULT,
+    system::{CANCELLATION_TOKEN, CHANNEL, CHANNEL_READER, CHANNEL_WRITER, TASK},
+};
 
 use super::{Materialized, ReadyBody, Result, emit, task_scalar};
 
@@ -95,6 +98,22 @@ impl ReadyBody<'_> {
                 return Err("native Task arguments require runtime-backed lowering".into());
             }
             return self.task_argument(&arg.value, task_kind(expected)?);
+        }
+        if matches!(expected, Type::Own(owner, _) if matches!(owner.as_str(), CHANNEL | CHANNEL_READER | CHANNEL_WRITER))
+        {
+            return self.channel_argument(&arg.value);
+        }
+        if expected == &Type::own(CANCELLATION_TOKEN) {
+            let token = self
+                .token_expression(&arg.value)?
+                .ok_or("native async call requires a checked cancellation token")?;
+            // A local handle is shared; property access already returns a new
+            // handle to the same token, or the standalone None token.
+            return Ok(if matches!(arg.value.kind, ExprKind::Ident(_)) {
+                format!("{token}.clone()")
+            } else {
+                token
+            });
         }
         task_scalar(expected)?;
         self.scalar(&arg.value)

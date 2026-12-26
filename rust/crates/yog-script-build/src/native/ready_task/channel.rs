@@ -153,6 +153,19 @@ impl ReadyBody<'_> {
         Ok(Some((binding, rendered)))
     }
 
+    /// Forward only checked bundled channel handles. Existing locals remain
+    /// available to the caller; Reader/Writer getters already share the state.
+    pub(super) fn channel_argument(&self, value: &Expr) -> Result<String> {
+        let (_, receiver) = self
+            .channel_receiver(value)?
+            .ok_or("native async call requires a checked channel handle")?;
+        Ok(if matches!(value.kind, ExprKind::Ident(_)) {
+            format!("{receiver}.clone()")
+        } else {
+            receiver
+        })
+    }
+
     pub(super) fn channel_local(&mut self, value: &Expr) -> Result<Option<(Binding, String)>> {
         // A checked local alias has reference semantics; move only the
         // new handle into the frame, never consume the original endpoint.

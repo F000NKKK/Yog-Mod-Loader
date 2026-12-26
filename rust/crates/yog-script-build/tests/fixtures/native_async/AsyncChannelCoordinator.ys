@@ -1,0 +1,34 @@
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+
+public sealed class AsyncChannelCoordinator {
+    public static async Task<i32> Exchange(Channel<i32> channel, CancellationToken token) {
+        let reader = channel.Reader;
+        let writer = channel.Writer;
+        await AsyncChannelWorker.Send(writer, token, 11);
+        let first = await AsyncChannelWorker.Receive(reader, token);
+        await AsyncChannelWorker.Send(writer, token, 12);
+        let second = await AsyncChannelWorker.Receive(reader, token);
+        return first + second;
+    }
+
+    public static async Task<i32> Pending(Channel<i32> channel, CancellationToken token) {
+        return await AsyncChannelWorker.ReceiveRoot(channel, token);
+    }
+
+    public static async Task<i32> Members(Channel<i32> channel) {
+        await AsyncChannelWorker.Send(channel.Writer, CancellationToken.None, 19);
+        return await AsyncChannelWorker.Receive(channel.Reader, CancellationToken.None);
+    }
+    public static async Task<i32> AfterGate(Channel<i32> channel, CancellationToken token, Task<i32> gate) {
+        let value = await gate;
+        return value + await AsyncChannelWorker.ReceiveRoot(channel, token);
+    }
+
+    public static async Task<i32> OwnToken(Channel<i32> channel) {
+        let source = new CancellationTokenSource();
+        source.Cancel();
+        return await AsyncChannelWorker.Receive(channel.Reader, source.Token);
+    }
+}

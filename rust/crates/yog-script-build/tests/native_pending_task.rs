@@ -1445,3 +1445,85 @@ fn cross_class_async_calls_reject_unproven_signatures() {
         );
     }
 }
+
+const CHANNEL_WORKER: &str = include_str!("fixtures/native_async/AsyncChannelWorker.ys");
+const CHANNEL_COORDINATOR: &str = include_str!("fixtures/native_async/AsyncChannelCoordinator.ys");
+
+#[test]
+fn cross_class_channel_handles_lower() {
+    let code = lower_project_with_runtime(&[
+        NativeSource {
+            name: "AsyncChannelWorker.ys",
+            text: CHANNEL_WORKER,
+        },
+        NativeSource {
+            name: "AsyncChannelCoordinator.ys",
+            text: CHANNEL_COORDINATOR,
+        },
+    ])
+    .unwrap_or_else(|e| panic!("{e:#?}"))
+    .code;
+    assert!(code.contains("YsAsyncChannelWorker::ys_Send(v_writer.clone(), v_token.clone(), 11"));
+    assert!(code.contains("YsAsyncChannelWorker::ys_Receive(v_reader.clone(), v_token.clone())"));
+    assert!(
+        code.contains("YsAsyncChannelWorker::ys_ReceiveRoot(v_channel.clone(), v_token.clone())")
+    );
+}
+
+#[test]
+fn cross_class_channel_handles_share_native_state() {
+    run_native_project(
+        "CrossChannel",
+        &[
+            NativeSource {
+                name: "AsyncChannelWorker.ys",
+                text: CHANNEL_WORKER,
+            },
+            NativeSource {
+                name: "AsyncChannelCoordinator.ys",
+                text: CHANNEL_COORDINATOR,
+            },
+        ],
+        include_str!("fixtures/native_async/cross-channel-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn cross_class_channel_handles_match_real_jvm() {
+    let Some(result) = support::run(
+        &[
+            ("AsyncChannelWorker.ys", CHANNEL_WORKER),
+            ("AsyncChannelCoordinator.ys", CHANNEL_COORDINATOR),
+        ],
+        include_str!("fixtures/native_async/cross-channel-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "ok");
+}
+
+#[test]
+fn cross_class_channel_handles_reject_unproven_arguments() {
+    for body in [
+        "public static async Task<i32> Run(Channel<i64> channel, CancellationToken token) => await AsyncChannelWorker.ReceiveRoot(channel, token);",
+        "public static async Task<i32> Run(Channel<i32> channel, CancellationToken token) => await AsyncChannelWorker.ReceiveRoot(channel: channel, token: token);",
+    ] {
+        let source = format!(
+            "using System.Threading; using System.Threading.Channels; using System.Threading.Tasks; public sealed class Bad {{ {body} }}"
+        );
+        assert!(
+            lower_project_with_runtime(&[
+                NativeSource {
+                    name: "Bad.ys",
+                    text: &source
+                },
+                NativeSource {
+                    name: "AsyncChannelWorker.ys",
+                    text: CHANNEL_WORKER
+                },
+            ])
+            .is_err(),
+            "{source}"
+        );
+    }
+}

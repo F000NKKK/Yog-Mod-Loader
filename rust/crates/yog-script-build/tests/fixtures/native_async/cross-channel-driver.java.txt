@@ -1,0 +1,33 @@
+((java.util.function.Supplier<String>) () -> {
+    var channel = dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    var result = t.AsyncChannelCoordinatorScript.AsyncChannelCoordinator.Exchange(channel, dev.yog.script.threading.CancellationToken.None());
+    if (result.Result() != 23 || result.Result() != 23 || channel.Reader().TryRead() != null) return "shared exchange";
+    if (t.AsyncChannelCoordinatorScript.AsyncChannelCoordinator.Members(channel).Result() != 19 || channel.Reader().TryRead() != null) return "member exchange";
+    var source = new dev.yog.script.threading.CancellationTokenSource();
+    var pending = t.AsyncChannelCoordinatorScript.AsyncChannelCoordinator.Pending(channel, source.Token());
+    if (pending.IsCompleted()) return "completed early";
+    source.Cancel();
+    for (int i = 0; i < 2; i++) {
+        try { pending.Result(); return "not cancelled"; } catch (java.util.concurrent.CancellationException expected) {}
+    }
+    channel.Writer().TryWrite(42);
+    if (channel.Reader().TryRead() != 42) return "lost queued item";
+    var live = new dev.yog.script.threading.CancellationTokenSource();
+    var success = t.AsyncChannelCoordinatorScript.AsyncChannelCoordinator.Pending(channel, live.Token());
+    if (success.IsCompleted()) return "completed early";
+    channel.Writer().TryWrite(43);
+    if (success.Result() != 43) return "wrong value";
+    live.Cancel();
+    if (success.Result() != 43 || channel.Reader().TryRead() != null) return "lost/shared result";
+    var source2 = new dev.yog.script.threading.CancellationTokenSource();
+    var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var after = t.AsyncChannelCoordinatorScript.AsyncChannelCoordinator.AfterGate(channel, source2.Token(), gate.Task());
+    source2.Cancel();
+    if (after.IsCompleted()) return "unrelated gate cancelled";
+    gate.SetResult(1);
+    try { after.Result(); return "after gate not cancelled"; } catch (java.util.concurrent.CancellationException expected) {}
+    channel.Writer().TryWrite(44);
+    var own = t.AsyncChannelCoordinatorScript.AsyncChannelCoordinator.OwnToken(channel);
+    try { own.Result(); return "own token not cancelled"; } catch (java.util.concurrent.CancellationException expected) {}
+    return channel.Reader().TryRead() == 44 ? "ok" : "own token lost item";
+}).get()
