@@ -72,3 +72,5 @@ JVM primitive streams box only the selected scalar. Empty sequences yield
 null; `SingleOrDefault` still fails on a second match, before evaluating
 a fallback. Potentially effectful/failing callbacks remain on the
 general JVM path. No new native nullable storage/ABI is implied.
+
+Concrete owned `List<u8>` locals and fields use native `Vec<u8>` storage. Indexed reads and writes, insertion, removal, search, unsigned sorting, reversal and clear preserve the full 0–255 domain. `AddRange(in u8[])` and `ToArray()` copy into independent storage. This does not extend borrowed byte-list interfaces, nested byte lists, general LINQ numeric specialization, or the provider wire ABI.

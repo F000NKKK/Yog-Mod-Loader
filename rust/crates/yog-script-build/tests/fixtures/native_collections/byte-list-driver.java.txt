@@ -1,0 +1,31 @@
+((java.util.function.Supplier<String>) () -> {
+    var list = new t.ByteListScript.ByteList();
+    for (int b = 0; b < 256; b++) {
+        list.Add(b);
+        if (t.ByteListScript.ByteList.Local(b) != b) return "local " + b;
+    }
+    if (list.Count() != 256 || list.Sum() != 32640) return "count/sum";
+    for (int b = 0; b < 256; b++) {
+        if (list.At(b) != b || !list.Contains(b) || list.IndexOf(b) != b) return "value " + b;
+    }
+    list.Reverse();
+    if (list.At(0) != 255) return "reverse";
+    list.Sort();
+    if (list.At(0) != 0 || list.At(255) != 255) return "sort";
+    list.Insert(0, 255);
+    if (list.IndexOf(255) != 0 || !list.Remove(255) || list.IndexOf(255) != 255) return "duplicate";
+    list.Set(0, 128);
+    if (list.Contains(0) || list.Remove(0)) return "missing";
+    list.RemoveAt(0);
+    if (list.Count() != 255) return "remove";
+    list.Clear();
+    if (list.Count() != 0 || list.Sum() != 0) return "clear";
+    int[] values = {0, 128, 255};
+    list.AddRange(values);
+    values[0] = 77;
+    int[] detached = list.Detach();
+    if (!java.util.Arrays.equals(detached, new int[]{0,128,255})) return "array";
+    detached[2] = 3;
+    if (list.At(2) != 255) return "alias";
+    return "PASS";
+}).get()

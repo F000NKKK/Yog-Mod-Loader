@@ -188,7 +188,9 @@ impl ListCall<'_, '_> {
                 self.argument(index, &Type::I32)?
             )),
             ("Reverse", []) => self.mutation(format!("({place}).reverse()")),
-            ("Sort", []) if matches!(self.element, Type::I32 | Type::I64 | Type::Bool) => {
+            ("Sort", [])
+                if matches!(self.element, Type::I32 | Type::I64 | Type::U8 | Type::Bool) =>
+            {
                 self.mutation(format!("({place}).sort_unstable()"))
             }
             ("Contains" | "IndexOf" | "Remove", [item]) => self.find(item),
@@ -214,7 +216,7 @@ impl ListCall<'_, '_> {
     fn find(&self, item: &Arg) -> Result<String> {
         let needle = self.argument(item, self.element)?;
         let place = &self.place;
-        let exact_equality = matches!(self.element, Type::I32 | Type::I64 | Type::Bool)
+        let exact_equality = matches!(self.element, Type::I32 | Type::I64 | Type::U8 | Type::Bool)
             || self.scope.proven_record(self.element);
         if self.name == "Contains" && exact_equality {
             return Ok(format!("({place}).contains(&{needle})"));

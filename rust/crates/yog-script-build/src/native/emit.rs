@@ -121,9 +121,11 @@ impl Scope<'_> {
     }
 
     pub(super) fn decl_type(&self, ty: &ast::Type) -> Result<String> {
-        if let Some((_, item)) = self.collections.written(ty) {
+        if let Some((kind, item)) = self.collections.written(ty) {
             let item = self.decl_type(item)?;
-            if item == "u8" || item.starts_with("Vec<") {
+            if (item == "u8" && kind != yog_script_analyze::CollectionKind::List)
+                || item.starts_with("Vec<")
+            {
                 return Err(
                     "native collection views require scalar or generated value-record elements"
                         .into(),
@@ -192,6 +194,8 @@ impl Scope<'_> {
     pub(super) fn collection_item(&self, item: &Type) -> Result<String> {
         if let Some(record) = self.record_name(item) {
             Ok(format!("Ys{record}"))
+        } else if item == &Type::U8 {
+            Ok("u8".into())
         } else {
             Ok(collection_scalar::scalar(item)?.into())
         }
@@ -228,7 +232,10 @@ impl Scope<'_> {
     }
 
     pub(super) fn checked_type(&self, ty: &Type) -> Result<String> {
-        if let Some((_, item)) = self.collections.checked(ty) {
+        if let Some((kind, item)) = self.collections.checked(ty) {
+            if item == &Type::U8 && kind != yog_script_analyze::CollectionKind::List {
+                return Err("native byte collection requires concrete List storage".into());
+            }
             return Ok(format!("Vec<{}>", self.collection_item(item)?));
         }
         match ty {

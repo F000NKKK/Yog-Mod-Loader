@@ -1,0 +1,40 @@
+fn main() {
+    let mut list = YsByteList::new();
+    for byte in 0..=u8::MAX {
+        list.ys_Add(byte);
+        assert_eq!(YsByteList::ys_Local(byte), byte);
+    }
+    assert_eq!(list.ys_Count(), 256);
+    assert_eq!(list.ys_Sum(), 32640);
+    for byte in 0..=u8::MAX {
+        assert_eq!(list.ys_At(i32::from(byte)), byte);
+        assert!(list.ys_Contains(byte));
+        assert_eq!(list.ys_IndexOf(byte), i32::from(byte));
+    }
+    list.ys_Reverse();
+    assert_eq!(list.ys_At(0), 255);
+    list.ys_Sort();
+    assert_eq!(list.ys_At(0), 0);
+    assert_eq!(list.ys_At(255), 255);
+    list.ys_Insert(0, 255);
+    assert_eq!(list.ys_IndexOf(255), 0);
+    assert!(list.ys_Remove(255));
+    assert_eq!(list.ys_IndexOf(255), 255);
+    list.ys_Set(0, 128);
+    assert!(!list.ys_Contains(0));
+    assert!(!list.ys_Remove(0));
+    list.ys_RemoveAt(0);
+    assert_eq!(list.ys_Count(), 255);
+    list.ys_Clear();
+    assert_eq!(list.ys_Count(), 0);
+    assert_eq!(list.ys_Sum(), 0);
+    let mut values = [0, 128, 255];
+    list.ys_AddRange(&values);
+    values[0] = 77;
+    let mut detached = list.ys_Detach();
+    assert_eq!(detached, [0, 128, 255]);
+    detached[2] = 3;
+    assert_eq!(list.ys_At(2), 255);
+    assert_eq!(values[0], 77);
+    assert_eq!(detached[2], 3);
+}

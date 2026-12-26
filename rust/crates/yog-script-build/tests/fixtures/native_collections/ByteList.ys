@@ -1,0 +1,31 @@
+public sealed class ByteList {
+    private List<u8> _bytes = new List<u8>();
+
+    public ByteList() { }
+    public i32 Count => _bytes.Count;
+    public void Add(u8 value) { _bytes.Add(value); }
+    public void Insert(i32 index, u8 value) { _bytes.Insert(index, value); }
+    public void Set(i32 index, u8 value) { _bytes[index] = value; }
+    public readonly u8 At(i32 index) => _bytes[index];
+    public readonly bool Contains(u8 value) => _bytes.Contains(value);
+    public readonly i32 IndexOf(u8 value) => _bytes.IndexOf(value);
+    public bool Remove(u8 value) => _bytes.Remove(value);
+    public void RemoveAt(i32 index) { _bytes.RemoveAt(index); }
+    public void Clear() { _bytes.Clear(); }
+    public void Reverse() { _bytes.Reverse(); }
+    public void Sort() { _bytes.Sort(); }
+    public void AddRange(in u8[] values) { _bytes.AddRange(in values); }
+    public readonly u8[] Detach() => _bytes.ToArray();
+
+    public readonly i32 Sum() {
+        let mut total = 0;
+        for (let mut i = 0; i < _bytes.Count; i += 1) { total += (i32)_bytes[i]; }
+        return total;
+    }
+
+    public static u8 Local(u8 value) {
+        let mut bytes = new List<u8>();
+        bytes.Add(value);
+        return bytes[0];
+    }
+}
