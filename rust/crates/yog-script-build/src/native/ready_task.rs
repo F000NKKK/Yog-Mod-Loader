@@ -189,12 +189,15 @@ fn result_scalar(method: &Method) -> Result<String> {
     let TypeKind::Path { path, args } = &ret.kind else {
         return Err("native ready task requires Task<T>".into());
     };
+    if path.len() != 1 || path[0].text != TASK {
+        return Err("native ready task requires Task or Task<T>".into());
+    }
+    if args.is_empty() {
+        return Ok("()".into());
+    }
     let [item] = args.as_slice() else {
         return Err("native ready task requires one scalar result".into());
     };
-    if path.len() != 1 || path[0].text != TASK {
-        return Err("native ready task requires Task<T>".into());
-    }
     let scalar = emit::decl_type(item)?;
     if !is_scalar(&scalar) {
         return Err("native ready task requires one scalar result".into());
@@ -276,47 +279,18 @@ impl ReadyBody<'_> {
     }
 
     fn statement(&mut self, statement: &Stmt, code: &mut String) -> Result<()> {
+        if matches!(statement, Stmt::Return(None, _)) {
+            return self.void_return(code, false);
+        }
         if self.scalar_control(statement, code)?
             || self.channel_foreach(statement, code)?
             || self.scalar_assignment(statement, code)?
         {
             return Ok(());
         }
-        if let Stmt::Expr(Expr {
-            kind:
-                ExprKind::Unary {
-                    op: UnOp::Await,
-                    expr,
-                },
-            ..
-        }) = statement
+        if let Stmt::Expr(value) = statement
+            && self.await_statement(value, code)?
         {
-            if let Some(operation) = self.channel_await(expr, channel::AwaitKind::Statement)? {
-                let _ = writeln!(code, "{operation};");
-                return Ok(());
-            }
-            if let Some(operation) = self.semaphore_await(expr)? {
-                self.suspends.set(true);
-                let _ = writeln!(code, "{operation};");
-                return Ok(());
-            }
-            if let Some((task, _)) = self.materialized_task(expr)? {
-                self.suspends.set(true);
-                let _ = writeln!(code, "let _ = {task}.observe().await?;");
-                return Ok(());
-            }
-            if self.yield_operation(expr)? {
-                self.suspends.set(true);
-                let _ = writeln!(
-                    code,
-                    "::yog_script_runtime::Task::<()>::await_yield().await?;"
-                );
-                return Ok(());
-            }
-            let plan = self.delay_plan(expr)?;
-            self.timers = true;
-            self.suspends.set(true);
-            let _ = writeln!(code, "{}", plan.render());
             return Ok(());
         }
         if self.channel_statement(statement, code)?
@@ -327,6 +301,47 @@ impl ReadyBody<'_> {
             return Ok(());
         }
         self.local(statement, code)
+    }
+
+    fn await_statement(&mut self, value: &Expr, code: &mut String) -> Result<bool> {
+        if let Expr {
+            kind:
+                ExprKind::Unary {
+                    op: UnOp::Await,
+                    expr,
+                },
+            ..
+        } = value
+        {
+            if let Some(operation) = self.channel_await(expr, channel::AwaitKind::Statement)? {
+                let _ = writeln!(code, "{operation};");
+                return Ok(true);
+            }
+            if let Some(operation) = self.semaphore_await(expr)? {
+                self.suspends.set(true);
+                let _ = writeln!(code, "{operation};");
+                return Ok(true);
+            }
+            if let Some((task, _)) = self.materialized_task(expr)? {
+                self.suspends.set(true);
+                let _ = writeln!(code, "let _ = {task}.observe().await?;");
+                return Ok(true);
+            }
+            if self.yield_operation(expr)? {
+                self.suspends.set(true);
+                let _ = writeln!(
+                    code,
+                    "::yog_script_runtime::Task::<()>::await_yield().await?;"
+                );
+                return Ok(true);
+            }
+            let plan = self.delay_plan(expr)?;
+            self.timers = true;
+            self.suspends.set(true);
+            let _ = writeln!(code, "{}", plan.render());
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     fn parameters(&mut self, method: &Method, allow_pending: bool) -> Result<String> {
@@ -405,30 +420,56 @@ impl ReadyBody<'_> {
 
     fn method_body(&mut self, body: &MethodBody) -> Result<String> {
         let mut code = String::new();
-        let value = match body {
-            MethodBody::Expr(value) => Some(value),
-            MethodBody::Block(block) => {
-                let (last, prefix) = block
-                    .stmts
-                    .split_last()
-                    .ok_or("native ready task needs a return")?;
-                for statement in prefix {
-                    self.statement(statement, &mut code)?;
-                }
-                match last {
-                    Stmt::Return(Some(value), _) => Some(value),
-                    terminal if control_flow::returns_on_all_paths(terminal) => {
-                        self.statement(terminal, &mut code)?;
-                        None
+        let mut value = if self.result_scalar == "()" {
+            let mut terminal_return = false;
+            match body {
+                MethodBody::Block(block) => {
+                    for (i, statement) in block.stmts.iter().enumerate() {
+                        let last = i + 1 == block.stmts.len();
+                        if last && matches!(statement, Stmt::Return(None, _)) {
+                            break;
+                        }
+                        self.statement(statement, &mut code)?;
+                        terminal_return = last && control_flow::returns_on_all_paths(statement);
                     }
-                    _ => return Err("native ready task must end with a scalar return".into()),
+                }
+                MethodBody::Expr(value) => {
+                    if !self.await_statement(value, &mut code)? {
+                        return Err("native void async expression body requires an await".into());
+                    }
                 }
             }
+            if terminal_return {
+                String::new()
+            } else {
+                "()".to_owned()
+            }
+        } else {
+            let value = match body {
+                MethodBody::Expr(value) => Some(value),
+                MethodBody::Block(block) => {
+                    let (last, prefix) = block
+                        .stmts
+                        .split_last()
+                        .ok_or("native ready task needs a return")?;
+                    for statement in prefix {
+                        self.statement(statement, &mut code)?;
+                    }
+                    match last {
+                        Stmt::Return(Some(value), _) => Some(value),
+                        terminal if control_flow::returns_on_all_paths(terminal) => {
+                            self.statement(terminal, &mut code)?;
+                            None
+                        }
+                        _ => return Err("native ready task must end with a scalar return".into()),
+                    }
+                }
+            };
+            value
+                .map(|value| self.return_scalar(value))
+                .transpose()?
+                .unwrap_or_default()
         };
-        let mut value = value
-            .map(|value| self.return_scalar(value))
-            .transpose()?
-            .unwrap_or_default();
         // All branch returns have the same checked scalar result. Emit the
         // result wrapper only after scanning every possible suspension and
         // failure path, not according to whichever branch was visited first.
@@ -447,6 +488,19 @@ impl ReadyBody<'_> {
             let _ = writeln!(code, "Ok({value})");
         }
         Ok(code)
+    }
+
+    fn void_return(&mut self, code: &mut String, channel: bool) -> Result<()> {
+        if self.result_scalar != "()" {
+            return Err("native scalar Task<T> requires an exact return value".into());
+        }
+        if channel {
+            code.push_str("return Ok(());\n");
+        } else {
+            self.early_return = true;
+            code.push_str("break 'ys_result ();\n");
+        }
+        Ok(())
     }
 
     /// Exact result type at every return site; awaiting the result can

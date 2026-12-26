@@ -1188,3 +1188,80 @@ fn cancellable_writer_matches_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const VOID_SOURCE: &str = r#"
+using System.Threading.Tasks;
+public sealed class PendingVoid {
+    public static async Task Wait(Task input) => await input;
+    public static async Task Conditional(Task input, bool skip) {
+        if (skip) { return; }
+        await input;
+    }
+}
+"#;
+
+#[test]
+fn pending_void_tasks_propagate_completion_fault_and_cancellation() {
+    run_native(
+        "PendingVoid.ys",
+        VOID_SOURCE,
+        r#"
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+fn main() {
+    assert_eq!(PLAN.drivers, DriverPlan::Compute);
+    let scheduler = Scheduler::from_plan(PLAN).unwrap();
+    let input = TaskCompletionSource::new();
+    let output = scheduler.with_context(|| YsPendingVoid::ys_Wait(input.task()));
+    assert!(!output.is_completed());
+    input.try_set_result(());
+    assert_eq!(*wait(output.observe()).unwrap(), ());
+    assert_eq!(*wait(output.observe()).unwrap(), ());
+    let input = TaskCompletionSource::new();
+    let skipped = scheduler.with_context(|| YsPendingVoid::ys_Conditional(input.task(), true));
+    assert_eq!(*wait(skipped.observe()).unwrap(), ());
+    assert!(!input.task().is_completed());
+    let observed = scheduler.with_context(|| YsPendingVoid::ys_Conditional(input.task(), false));
+    assert!(!observed.is_completed());
+    let error = TaskError::fault("upstream");
+    input.try_set_error(error.clone());
+    assert_eq!(wait(observed.observe()).unwrap_err(), error);
+    let input = TaskCompletionSource::new();
+    let canceled = scheduler.with_context(|| YsPendingVoid::ys_Wait(input.task()));
+    input.try_cancel();
+    assert_eq!(wait(canceled.observe()).unwrap_err(), TaskError::Cancelled);
+    scheduler.shutdown(Duration::from_secs(1));
+}
+"#,
+    );
+}
+
+#[test]
+fn pending_void_tasks_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("PendingVoid.ys", VOID_SOURCE)],
+        r#"((java.util.function.Supplier<String>) () -> {
+            var input = new dev.yog.script.threading.tasks.TaskCompletionSource();
+            var output = t.PendingVoidScript.PendingVoid.Wait(input.Task());
+            if (output.IsCompleted()) return "completed early";
+            input.SetResult(); output.Wait(); output.Wait();
+            if (!output.IsCompletedSuccessfully()) return "not successful";
+            var gate = new dev.yog.script.threading.tasks.TaskCompletionSource();
+            var skipped = t.PendingVoidScript.PendingVoid.Conditional(gate.Task(), true);
+            skipped.Wait();
+            if (!skipped.IsCompletedSuccessfully() || gate.Task().IsCompleted()) return "skip";
+            var fault = t.PendingVoidScript.PendingVoid.Conditional(gate.Task(), false);
+            gate.SetException(new dev.yog.script.Error("upstream"));
+            try { fault.Wait(); return "fault missing"; } catch (RuntimeException expected) {}
+            if (!fault.IsFaulted()) return "fault state";
+            var cancel = new dev.yog.script.threading.tasks.TaskCompletionSource();
+            var canceled = t.PendingVoidScript.PendingVoid.Wait(cancel.Task());
+            cancel.SetCanceled();
+            try { canceled.Wait(); return "cancel missing"; } catch (RuntimeException expected) {}
+            if (!canceled.IsCanceled()) return "cancel state";
+            return "PASS";
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

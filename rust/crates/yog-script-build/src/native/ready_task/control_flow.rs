@@ -139,6 +139,7 @@ impl ReadyBody<'_> {
                 code.push_str("continue;\n");
                 Ok(())
             }
+            Stmt::Return(None, _) => self.void_return(code, flow.in_channel()),
             Stmt::Return(Some(value), _) => {
                 let value = self.return_scalar(value)?;
                 // A channel loop always has a runtime frame.
@@ -262,7 +263,7 @@ impl ReadyBody<'_> {
 /// from arbitrary loops or exceptions; a missing else needs a final return.
 pub(super) fn returns_on_all_paths(statement: &Stmt) -> bool {
     match statement {
-        Stmt::Return(Some(_), _) => true,
+        Stmt::Return(_, _) => true,
         Stmt::If {
             then,
             otherwise: Some(otherwise),

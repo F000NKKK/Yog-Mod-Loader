@@ -289,3 +289,40 @@ fn async_payload_subset_does_not_inherit_other_local_or_provider_types() {
     let division = "using System.Threading.Tasks; public sealed class Work { public static async Task<i32> Run(i32 value, i32 divisor) => await Task.FromResult(value / divisor); }";
     assert!(lower("Work.ys", division).is_err());
 }
+
+#[test]
+fn ready_void_tasks_have_zero_sized_results_and_exhaustive_returns() {
+    let source = r#"
+using System.Threading.Tasks;
+public sealed class VoidWork {
+    public static async Task Done() {}
+    public static async Task Explicit() { return; }
+    public static async Task Both(bool flag) { if (flag) { return; } else { return; } }
+    public static async Task Early(bool flag) { if (flag) { return; } }
+}
+"#;
+    let code = lower("VoidWork.ys", source).unwrap().code;
+    let dir = std::env::temp_dir().join(format!("yog-void-ready-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("main.rs");
+    std::fs::write(&source, format!("{code}\nfn main() {{ assert_eq!(std::mem::size_of::<YogTask<()>>(),0); assert!(YsVoidWork::ys_Done().is_completed_successfully()); assert!(YsVoidWork::ys_Explicit().is_completed_successfully()); for flag in [true,false] {{ assert!(YsVoidWork::ys_Both(flag).is_completed_successfully()); assert!(YsVoidWork::ys_Early(flag).is_completed_successfully()); }} }}")).unwrap();
+    let binary = dir.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for flags in [&[][..], &["-O"][..]] {
+        let output = Command::new(&rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&source)
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{code}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(Command::new(&binary).status().unwrap().success());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
