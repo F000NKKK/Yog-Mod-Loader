@@ -482,15 +482,15 @@ fn script_first_stdio_session_generates_valid_yui_bindings_without_rust_preparat
     let uri = format!("file://{}", path.display());
     bridge.send(json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}}));
     bridge.send(json!({"jsonrpc":"2.0","id":2,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":uri}}}));
-    let tokens = bridge.reply(2)["result"]["data"]
-        .as_array()
-        .unwrap()
-        .clone();
+    let semantic = bridge.reply(2);
+    let tokens = semantic["result"]["data"].as_array().unwrap();
+    let (tokens, remainder) = tokens.as_chunks::<5>();
+    assert!(remainder.is_empty(), "incomplete semantic token record");
     let mut line = 0;
     let mut col = 0;
     let expected = source.lines().nth(5).unwrap().find(".Load").unwrap() + 1;
     let mut found = false;
-    for t in tokens.chunks_exact(5) {
+    for t in tokens {
         let dl = t[0].as_u64().unwrap() as usize;
         let dc = t[1].as_u64().unwrap() as usize;
         line += dl;
