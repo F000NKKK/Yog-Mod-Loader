@@ -66,29 +66,54 @@ impl Route {
 }
 
 static ROUTE: OnceLock<Route> = OnceLock::new();
-static STARTUP: Mutex<Vec<Record>> = Mutex::new(Vec::new());
+
+struct Startup {
+    entries: Vec<Record>,
+    installing: bool,
+}
+
+static STARTUP: Mutex<Startup> = Mutex::new(Startup {
+    entries: Vec::new(),
+    installing: false,
+});
 
 fn install(route: Route) -> Result<(), ProcessLogError> {
-    let mut startup = STARTUP
-        .lock()
-        .map_err(|_| ProcessLogError::AlreadyInstalled)?;
-    if ROUTE.get().is_some() {
-        return Err(ProcessLogError::AlreadyInstalled);
-    }
-    let mut pending = std::mem::take(&mut *startup).into_iter();
+    let mut pending = {
+        let mut startup = STARTUP
+            .lock()
+            .map_err(|_| ProcessLogError::AlreadyInstalled)?;
+        if startup.installing || ROUTE.get().is_some() {
+            return Err(ProcessLogError::AlreadyInstalled);
+        }
+        startup.installing = true;
+        std::mem::take(&mut startup.entries).into_iter()
+    };
+    // Reserve the installation, not the mutex, while the host callback
+    // runs. Concurrent/reentrant install attempts cannot replace the route;
+    // startup producers still discard while this reservation is held.
     while let Some(entry) = pending.next() {
         if let Err(payload) = catch_unwind(AssertUnwindSafe(|| route.replay(entry))) {
             // A callback may already have observed the failing record, so
             // never retry it. Keep the unattempted FIFO suffix for the next
             // installation and release the mutex before propagating failure.
-            *startup = pending.collect();
-            drop(startup);
+            {
+                let mut startup = STARTUP
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                startup.entries = pending.collect();
+                startup.installing = false;
+            }
             resume_unwind(payload);
         }
     }
-    ROUTE
+    let mut startup = STARTUP
+        .lock()
+        .map_err(|_| ProcessLogError::AlreadyInstalled)?;
+    let result = ROUTE
         .set(route)
-        .map_err(|_| ProcessLogError::AlreadyInstalled)
+        .map_err(|_| ProcessLogError::AlreadyInstalled);
+    startup.installing = false;
+    result
 }
 
 /// A mod's forwarding function must only submit to its host's asynchronous
@@ -153,12 +178,12 @@ pub(crate) fn submit(level: Level, args: Arguments<'_>) {
         if let Some(route) = ROUTE.get() {
             drop(startup);
             route.submit(level, args);
-        } else if startup.len() < STARTUP_CAPACITY {
+        } else if !startup.installing && startup.entries.len() < STARTUP_CAPACITY {
             // Formatting is caller code and may unwind. The buffer has not
             // changed yet, so release its guard before propagating a panic.
             // Otherwise a single bad startup message poisons installation.
             match catch_unwind(AssertUnwindSafe(|| args.to_string())) {
-                Ok(message) => startup.push(Record { level, message }),
+                Ok(message) => startup.entries.push(Record { level, message }),
                 Err(payload) => {
                     drop(startup);
                     resume_unwind(payload);

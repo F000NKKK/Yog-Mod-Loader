@@ -43,6 +43,9 @@ cargo test --locked -p yog-logging
 `install_current` 安装一次目标，退出时等待 `ProcessLog::shutdown`。
 游戏模组通过 Yog API 自动转发到宿主的队列，不为每个模组创建执行器，
 也不退回同步输出。初始化前使用有界非阻塞缓冲区。
+重放启动缓冲区时独占安装权，但不在调用宿主转发函数时持有缓冲区互斥锁。
+并发或重入安装不能替换已选定的路由；重放期间的新启动日志无需格式化即丢弃。
+转发函数发生 panic 时，尚未尝试的 FIFO 后缀保留供下次安装使用。
 类型化 `queued::QueuedLogger` 使用同一机制和已发布的
 `yog_script_runtime::Scheduler` 0.1.0。
 
