@@ -31,6 +31,7 @@ fn native_jagged_arrays_borrow_and_read_exact_elements() {
         .code;
     assert!(code.contains("&[Vec<i32>]"));
     assert!(code.contains("&[Vec<Vec<Vec<i32>>>]"));
+    assert!(code.contains("let v_selected = &(v_values[(v_row) as usize])[..];"));
     let dir = std::env::temp_dir().join(format!("yog-jagged-read-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let source = dir.join("main.rs");
@@ -73,10 +74,14 @@ fn jagged_reads_match_real_jvm() {
 }
 
 #[test]
-fn jagged_storage_and_aliases_remain_outside_the_native_subset() {
+fn owned_jagged_storage_and_escaping_rows_remain_outside_the_native_subset() {
     for body in [
         "public static i32[] Escape(in i32[][] values) => values[0];",
-        "public static i32 Alias(in i32[][] values) { let row = values[0]; return row[0]; }",
+        "public static i32[] EscapeAlias(in i32[][] values) { let row = values[0]; return row; }",
+        "public static void WriteAlias(in i32[][] values) { let row = values[0]; row[0] = 3; }",
+        "public static i32 MutableAlias(in i32[][] values) { let mut row = values[0]; return row[0]; }",
+        "public static i32 Owned(i32[] values) => values[0]; public static i32 MoveAlias(in i32[][] values) { let row = values[0]; return Owned(row); }",
+        "public static void Mutate(ref i32[] values) { values[0] = 3; } public static void RefAlias(in i32[][] values) { let row = values[0]; Mutate(ref row); }",
         "public static void Write(in i32[][] values) { values[0][0] = 4; }",
         "public static void Write(ref i32[][] values) { values[0][0] = 4; }",
         "public static i32 ByValue(i32[][] values) => values.Length;",

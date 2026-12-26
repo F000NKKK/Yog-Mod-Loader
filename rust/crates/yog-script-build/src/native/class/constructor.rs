@@ -199,7 +199,7 @@ impl<'a> Fields<'a> {
             ctor.params
                 .iter()
                 .filter(|param| param.pass == Some(Pass::In))
-                .map(|param| param.name.text.as_str()),
+                .map(|param| yog_script_analyze::Types::binding_id(&param.name)),
         );
         let mut params = Vec::new();
         for param in &ctor.params {

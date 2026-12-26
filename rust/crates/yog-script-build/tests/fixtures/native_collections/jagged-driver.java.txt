@@ -11,5 +11,9 @@
         for(int bits:new int[]{0x80000000,0,0x7f800001,0x7fc00042}) if(Float.floatToRawIntBits(t.JaggedReadScript.JaggedRead.ReadFloat(new float[][]{{Float.intBitsToFloat(bits)}},0,0))!=bits)return "float";
         var sample=new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(1,2),3);
         if(t.JaggedReadScript.JaggedRead.ReadRecord(new t.SampleScript.Sample[][]{{sample}},0,0)!=sample)return "record";
+        if(t.JaggedReadScript.JaggedRead.Alias(rows,1,1)!=7||t.JaggedReadScript.JaggedRead.AliasCount(rows,0)!=0)return "alias";
+        if(t.JaggedReadScript.JaggedRead.AliasDeep(new int[][][][]{{{{43}}}})!=43||t.JaggedReadScript.JaggedRead.AliasShadow(rows)!=7)return "alias deep/shadow";
+        for(int bits:new int[]{0x80000000,0,0x7f800001,0x7fc00042}) if(Float.floatToRawIntBits(t.JaggedReadScript.JaggedRead.AliasFloat(new float[][]{{Float.intBitsToFloat(bits)}}))!=bits)return "alias float";
+        try{t.JaggedReadScript.JaggedRead.Alias(rows,0,0);return "alias bounds";}catch(IndexOutOfBoundsException expected){}
         return "PASS";
     }).get()

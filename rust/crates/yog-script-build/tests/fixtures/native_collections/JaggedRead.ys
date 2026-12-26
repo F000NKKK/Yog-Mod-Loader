@@ -11,4 +11,31 @@ public sealed class JaggedRead {
     public static f64 ReadDouble(in f64[][] values, i32 row, i32 column) => values[row][column];
     public static bool ReadFlag(in bool[][] values, i32 row, i32 column) => values[row][column];
     public static Sample ReadRecord(in Sample[][] values, i32 row, i32 column) => values[row][column];
+    public static i32 Alias(in i32[][] values, i32 row, i32 column) {
+        let selected: i32[] = values[row];
+        return ReadRow(in selected, column);
+    }
+    public static i32 AliasCount(in i32[][] values, i32 row) {
+        let selected = values[row];
+        return selected.Length;
+    }
+    public static f32 AliasFloat(in f32[][] values) {
+        let row = values[0];
+        return row[0];
+    }
+    public static i32 AliasDeep(in i32[][][][] values) {
+        let section = values[0];
+        let plane = section[0];
+        let row = plane[0];
+        return row[0];
+    }
+    public static i32 AliasShadow(in i32[][] values) {
+        let row = values[1];
+        {
+            let row = new i32[2];
+            row[0] = 33;
+            if (row[0] != 33) { return -1; }
+        }
+        return row[1];
+    }
 }

@@ -37,14 +37,21 @@ fn main() {
     for bits in [0x80000000, 0, 0x7f800001, 0x7fc00042] {
         let values = [vec![f32::from_bits(bits)]];
         assert_eq!(YsJaggedRead::ys_ReadFloat(&values, 0, 0).to_bits(), bits);
+        assert_eq!(YsJaggedRead::ys_AliasFloat(&values).to_bits(),bits);
     }
     let deep = [vec![vec![vec![vec![vec![vec![vec![vec![vec![vec![vec![vec![vec![vec![vec![43]]]]]]]]]]]]]]]];
     assert_eq!(YsJaggedRead::ys_Read16(&deep),43);
     let sample = YsSample::new(YsCoordinate::new(1, 2), 3);
     let values = [vec![sample]];
     assert!(YsJaggedRead::ys_ReadRecord(&values, 0, 0) == sample);
+    assert_eq!(YsJaggedRead::ys_Alias(&rows,1,1),7);
+    assert_eq!(YsJaggedRead::ys_AliasCount(&rows,0),0);
+    assert_eq!(YsJaggedRead::ys_AliasDeep(&[vec![vec![vec![43]]]]),43);
+    assert_eq!(YsJaggedRead::ys_AliasShadow(&rows),7);
+    assert!(std::panic::catch_unwind(||YsJaggedRead::ys_Alias(&rows,0,0)).is_err());
     let before = ALLOCATIONS.load(Ordering::Relaxed);
     for i in 0..10000 {
+        assert_eq!(YsJaggedRead::ys_Alias(std::hint::black_box(&rows),1,i&1),if i&1==0{i32::MIN}else{7});
         assert_eq!(YsJaggedRead::ys_ReadVia(std::hint::black_box(&rows), 1, i & 1), if i & 1 == 0 { i32::MIN } else { 7 });
         assert_eq!(YsJaggedRead::ys_Read16(std::hint::black_box(&deep)),43);
         assert!(YsJaggedRead::ys_ReadRecord(std::hint::black_box(&values), 0, 0) == sample);

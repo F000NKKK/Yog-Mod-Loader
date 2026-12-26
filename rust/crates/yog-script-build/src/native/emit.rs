@@ -1,5 +1,6 @@
 mod binary_plan;
 mod body;
+mod borrowed;
 mod collection_scalar;
 mod collections;
 pub(super) mod dictionary;
@@ -95,8 +96,11 @@ pub(super) struct Scope<'a> {
     pub async_static_methods: BTreeSet<&'a str>,
     pub instance_methods: BTreeSet<&'a str>,
     pub properties: BTreeSet<&'a str>,
-    pub borrowed_parameters: BTreeSet<&'a str>,
-    pub mutable_borrowed_parameters: BTreeSet<&'a str>,
+    pub borrowed_parameters: BTreeSet<usize>,
+    pub mutable_borrowed_parameters: BTreeSet<usize>,
+    // Checker binding IDs are unique in a method, even after a nested
+    // scope ends; stale names cannot grant a borrow to a shadowing local.
+    pub(super) borrowed_rows: BTreeSet<usize>,
     pub public_constants: Option<&'a PublicConstants<'a>>,
     pub classes: Option<&'a PublicClassMembers<'a>>,
     pub record_parameters: Option<BTreeSet<&'a str>>,
@@ -271,7 +275,9 @@ impl Scope<'_> {
     }
 
     pub(in crate::native) fn borrowed_parameter(&self, expr: &Expr, types: &Types) -> bool {
-        matches!(&expr.kind, ExprKind::Ident(name) if self.borrowed_parameters.contains(name.as_str()) && types.is_local(expr))
+        types.local_binding(expr).is_some_and(|binding| {
+            self.borrowed_parameters.contains(&binding) || self.borrowed_rows.contains(&binding)
+        })
     }
 
     fn borrowed_place(&self, expr: &Expr, types: &Types) -> bool {
@@ -280,13 +286,15 @@ impl Scope<'_> {
     }
 
     /// An indexed row of an exact borrowed container can be read in place,
-    /// but is not an owned sequence place or an escaping local alias.
+    /// but is never an owned sequence place or an escaping alias.
     fn borrowed_indexed_place(&self, expr: &Expr, types: &Types) -> bool {
         matches!(expr.kind, ExprKind::Index { safe: false, .. }) && self.borrowed_place(expr, types)
     }
 
     pub(super) fn mutable_borrowed_parameter(&self, expr: &Expr, types: &Types) -> bool {
-        matches!(&expr.kind, ExprKind::Ident(name) if self.mutable_borrowed_parameters.contains(name.as_str()) && types.is_local(expr))
+        types
+            .local_binding(expr)
+            .is_some_and(|binding| self.mutable_borrowed_parameters.contains(&binding))
     }
 
     /// A fixed-length ref slice permits only element writes, not replacement,
@@ -844,9 +852,10 @@ fn call(
                 Ok(format!("&{value}"))
             } else if scope.borrowed_parameter(&arg.value, types)
                 || scope.borrowed_place(&arg.value, types)
-                    && matches!(ty(types, &arg.value)?, Type::Array(_, 1))
+                    && (matches!(ty(types, &arg.value)?, Type::Array(_, 1))
+                        || scope.collections.checked(ty(types, &arg.value)?).is_some())
             {
-                Err("native borrowed arrays cannot be passed by value".into())
+                Err("native borrowed sequences cannot be passed by value".into())
             } else {
                 Ok(value)
             }

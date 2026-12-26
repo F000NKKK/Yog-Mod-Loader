@@ -345,14 +345,14 @@ impl<'a> ClassSource<'a> {
                 .params
                 .iter()
                 .filter(|param| matches!(param.pass, Some(Pass::In | Pass::Ref)))
-                .map(|param| param.name.text.as_str()),
+                .map(|param| yog_script_analyze::Types::binding_id(&param.name)),
         );
         method_scope.mutable_borrowed_parameters.extend(
             method
                 .params
                 .iter()
                 .filter(|param| param.pass == Some(Pass::Ref))
-                .map(|param| param.name.text.as_str()),
+                .map(|param| yog_script_analyze::Types::binding_id(&param.name)),
         );
         let mut params = method_parameters(
             &method.params,
@@ -563,7 +563,7 @@ fn method_parameter(
     if param.pass == Some(Pass::Ref) {
         if !scope
             .mutable_borrowed_parameters
-            .contains(param.name.text.as_str())
+            .contains(&yog_script_analyze::Types::binding_id(&param.name))
             || param.extension
             || param.params
             || param.lifetime.is_some()

@@ -1,4 +1,18 @@
+using System.Linq;
+
 public sealed class NestedRead {
+    private i32 _reads = 0;
+    public readonly i32 Reads => _reads;
+    private i32 SelectIndex(i32 index) {
+        _reads += 1;
+        return index;
+    }
+
+    public i32 AliasEffect(in List<List<i32>> values, i32 index) {
+        let row = values[SelectIndex(index)];
+        return row[0] + row.Count;
+    }
+
     public static i32 Read(in List<List<i32>> values, i32 row, i32 column) => values[row][column];
     public static i32 Count(in IReadOnlyList<List<i32>> values, i32 row) => values[row].Count;
     public static i32 ReadRow(in List<i32> values, i32 column) => values[column];
@@ -15,4 +29,69 @@ public sealed class NestedRead {
     public static bool ReadFlag(in List<List<bool>> values, i32 row, i32 column) => values[row][column];
     public static f32 ReadFloat(in List<List<f32>> values, i32 row, i32 column) => values[row][column];
     public static Sample ReadRecord(in List<List<Sample>> values, i32 row, i32 column) => values[row][column];
+    public static i32 Alias(in List<List<i32>> values, i32 row, i32 column) {
+        let selected: List<i32> = values[row];
+        return ReadRow(in selected, column);
+    }
+    public static i32 AliasCount(in List<List<i32>> values, i32 row) {
+        let selected = values[row];
+        return selected.Count;
+    }
+    public static i32 AliasCapturedIndex(in List<List<i32>> values) {
+        let mut index = 1;
+        let row = values[index];
+        index = 2;
+        if (row[0] == values[index][0]) { return 0; }
+        return row[0];
+    }
+    public static i32 AliasDeep(in List<List<List<List<i32>>>> values) {
+        let plane = values[0];
+        let section = plane[0];
+        let row = section[0];
+        return row[0];
+    }
+    public static i32 AliasInterface(in List<IReadOnlyList<i32>> values, i32 column) {
+        let row: IReadOnlyList<i32> = values[0];
+        return ReadInterfaceRow(in row, column);
+    }
+    public static Sample AliasRecord(in List<List<Sample>> values) {
+        let row = values[0];
+        return row[0];
+    }
+    public static i32 AliasShadow(in List<List<i32>> values) {
+        let row = values[1];
+        {
+            let mut row = new List<i32>();
+            row.Add(33);
+            if (row[0] != 33) { return -1; }
+        }
+        return row[1];
+    }
+    public static i32 ShadowParameter(in List<List<i32>> values) {
+        let row = values[1];
+        {
+            let mut values = new List<i32>();
+            values.Add(12);
+            if (values[0] != 12) { return -1; }
+        }
+        return row[1];
+    }
+    public static i32 AliasForeach(in List<List<i32>> values, i32 index) {
+        let row = values[index];
+        let mut sum = 0;
+        foreach (let item in row) { sum += item; }
+        return sum;
+    }
+    public static i32 AliasLinq(in List<List<i32>> values, i32 index) {
+        let row = values[index];
+        return row.Where(x => x > 0).Count();
+    }
+    public static i32 AliasMixed(in List<i32[]> values, i32 row, i32 column) {
+        let selected = values[row];
+        return selected[column];
+    }
+    public static i32 AliasMixedList(in List<i32>[] values, i32 row) {
+        let selected = values[row];
+        return selected.Count;
+    }
 }

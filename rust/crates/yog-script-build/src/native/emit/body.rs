@@ -210,6 +210,17 @@ impl<'a> Body<'a> {
                     self.scope.nullable_values.insert(name.text.clone(), item);
                     return Ok(());
                 }
+                if let Some(code) = self.scope.borrowed_row_local(
+                    name,
+                    declared.as_ref(),
+                    value,
+                    *mutable,
+                    self.types,
+                )? {
+                    self.code.push_str(&code);
+                    self.scope.nullable_values.remove(&name.text);
+                    return Ok(());
+                }
                 let t = ty(self.types, value)?;
                 if matches!(t, Type::Array(_, 1))
                     && !matches!(value.kind, ExprKind::NewArray { .. })

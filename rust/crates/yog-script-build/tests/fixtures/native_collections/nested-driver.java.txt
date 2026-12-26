@@ -52,5 +52,16 @@
     var r=new dev.yog.script.collections.generic.List<t.SampleScript.Sample>();r.Add(sample);
     var rs=new dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.List<t.SampleScript.Sample>>();rs.Add(r);
     if(t.NestedReadScript.NestedRead.ReadRecord(rs,0,0)!=sample)return "record";
+    if(t.NestedReadScript.NestedRead.Alias(rows,1,1)!=7||t.NestedReadScript.NestedRead.AliasCount(rows,0)!=0)return "alias";
+    if(t.NestedReadScript.NestedRead.AliasMixed(mixed,0,0)!=Integer.MAX_VALUE||t.NestedReadScript.NestedRead.AliasMixedList(array,1)!=2)return "alias mixed";
+    var reader=new t.NestedReadScript.NestedRead();
+    if(reader.AliasEffect(rows,1)!=Integer.MIN_VALUE+2||reader.Reads()!=1)return "alias effect";
+    try{reader.AliasEffect(rows,-1);return "alias failure effect";}catch(IndexOutOfBoundsException expected){}
+    if(reader.Reads()!=2)return "alias failure repeats";
+    if(t.NestedReadScript.NestedRead.AliasForeach(rows,1)!=Integer.MIN_VALUE+7||t.NestedReadScript.NestedRead.AliasLinq(rows,1)!=1)return "alias foreach/linq";
+    if(t.NestedReadScript.NestedRead.AliasCapturedIndex(rows)!=Integer.MIN_VALUE||t.NestedReadScript.NestedRead.AliasDeep(d)!=43)return "alias captured/deep";
+    if(t.NestedReadScript.NestedRead.AliasInterface(interfaces,1)!=7||t.NestedReadScript.NestedRead.AliasRecord(rs)!=sample)return "alias typed";
+    if(t.NestedReadScript.NestedRead.AliasShadow(rows)!=7||t.NestedReadScript.NestedRead.ShadowParameter(rows)!=7)return "alias shadow";
+    try{t.NestedReadScript.NestedRead.Alias(rows,0,0);return "alias bounds";}catch(IndexOutOfBoundsException expected){}
     return "PASS";
 }).get()

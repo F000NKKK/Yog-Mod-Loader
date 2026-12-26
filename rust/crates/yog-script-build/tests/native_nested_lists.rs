@@ -32,6 +32,7 @@ fn native_nested_lists_borrow_and_read_exact_elements() {
     assert!(code.contains("&[Vec<i32>]"));
     assert!(code.contains("&[Vec<Vec<Vec<i32>>>]"));
     assert!(!code.contains("Box<"));
+    assert!(code.contains("let v_selected = &(v_values[(v_row) as usize])[..];"));
     let dir = std::env::temp_dir().join(format!("yog-nested-read-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let source = dir.join("main.rs");
@@ -74,10 +75,15 @@ fn nested_lists_match_real_jvm() {
 }
 
 #[test]
-fn nested_storage_and_aliases_remain_outside_the_native_subset() {
+fn owned_nested_storage_and_escaping_rows_remain_outside_the_native_subset() {
     for body in [
         "public static List<i32> Escape(in List<List<i32>> values) => values[0];",
-        "public static i32 Alias(in List<List<i32>> values) { let row = values[0]; return row[0]; }",
+        "public static List<i32> EscapeAlias(in List<List<i32>> values) { let row = values[0]; return row; }",
+        "public static void WriteAlias(in List<List<i32>> values) { let row = values[0]; row.Add(3); }",
+        "public static void ClearAlias(in List<List<i32>> values) { let row = values[0]; row.Clear(); }",
+        "public static void IndexAlias(in List<List<i32>> values) { let row = values[0]; row[0] = 3; }",
+        "public static i32 MutableAlias(in List<List<i32>> values) { let mut row = values[0]; return row[0]; }",
+        "public static i32 Rebind(in List<List<i32>> values) { let row = values[0]; row = values[1]; return row[0]; }",
         "public static void Write(in List<List<i32>> values) { values[0][0] = 4; }",
         "public static void Write(in List<List<i32>> values) { values[0].Add(4); }",
         "public static i32 Owned(List<List<i32>> values) => values.Count;",

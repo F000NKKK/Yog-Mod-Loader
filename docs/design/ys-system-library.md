@@ -2361,3 +2361,42 @@ raw NaN/signed-zero bits, boolean and nested immutable records, empty rows
 and invalid bounds, in generated Rust debug/release and real Java. A
 System allocator counter sees zero allocations/reallocations across
 10,000 repeated read groups on already allocated native storage.
+
+### Lexically borrowed rows
+
+An immutable local can retain an indexed row from a checked readonly
+nested host borrow, including a further row of that local:
+
+```ys
+public static i32 Read(in List<List<i32>> values, i32 row, i32 column) {
+    let selected: List<i32> = values[row];
+    return selected[column];
+}
+```
+
+The native emitter binds a slice of the existing row at the declaration,
+so the index is evaluated once. Subsequent indexing, Count/Length, scalar
+or Copy-record foreach, existing checked flat LINQ operations, and exact
+`in` forwarding use the borrowed row without reconstructing the container.
+Both inferred and exact written indexed types are accepted. Nested levels
+and mixed array/List/readonly-list layers preserve their original shape.
+The checked declaration identity (not a local's spelling) distinguishes a
+borrowed row and readonly parameter from a fresh owned local that shadows it.
+
+The row remains readonly even when its checked source type is List or array:
+no reassignment, element write, mutating collection call, ref/by-value
+argument, returning the row, or moving it into owned storage is added by
+this lowering. A plain assignment/copy of an array reference still follows
+the existing language ownership rules; this feature only binds rows by
+indexing a proved readonly host container. Nullable or dynamic/unknown row
+identity, arbitrary reference leaves and general nested mutable ownership
+remain outside the native subset. JVM code retains the language's native
+reference semantics; unproved aliases are not silently copied on Rust.
+
+The tests use explicit and inferred locals, mixed indexed interfaces,
+nested rows, shadowing both a row and an in-parameter, a changed index
+variable after capture, an effectful index called once even on a failed bounds
+check, foreach and a checked fused Where/Count query.
+Real generated Rust (debug/optimized) and Java agree on all tested values
+and failure boundaries; allocation counters observe zero new allocations
+or reallocations in repeated reads of preallocated borrowed storage.
