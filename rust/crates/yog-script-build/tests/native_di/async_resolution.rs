@@ -50,6 +50,11 @@ fn asynchronous_scope_lease_keeps_the_existing_graph_and_shared_identity() {
         "{code}"
     );
     assert!(code.contains("try_resolve_async::<YsClock>()"), "{code}");
+    assert!(
+        code.contains(".as_ref().expect(\"checked non-null Shared\")"),
+        "{code}"
+    );
+    assert!(code.contains("if (v_clock).is_none()"), "{code}");
     let probe = NativeProbe::new(
         &code,
         include_str!("../fixtures/native_di/async-driver.rs.txt"),
@@ -119,6 +124,18 @@ fn scalar_scope_rejects_mutable_aliases_and_unchecked_control_flow() {
         ADAPTER.replace(
             "return clock.Value.Ticks + count.Value + keyed.Value.Ticks;",
             "if (count.Value > 0) { return clock.Value.Ticks; } return keyed.Value.Ticks;",
+        ),
+        ADAPTER.replace(
+            "let clock = await scope.Value.TryResolveAsync<Clock>();",
+            "let mut clock = await scope.Value.TryResolveAsync<Clock>();",
+        ),
+        ADAPTER.replace(
+            "if (clock == null) { return -1; }",
+            "if (clock == null) { return -1; } else { return 1; }",
+        ),
+        ADAPTER.replace(
+            "let count: Shared<i32>? = await scope.Value.TryResolveAsync<i32>();",
+            "let count = clock;",
         ),
         ADAPTER.replace(
             "let keyed = await scope.Value.ResolveKeyedAsync<Clock, Primary>();",

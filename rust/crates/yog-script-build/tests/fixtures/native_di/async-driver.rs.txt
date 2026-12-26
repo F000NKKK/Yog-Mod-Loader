@@ -51,6 +51,8 @@ fn main() {
     assert!(!first.is_completed());
     let read = pool.with_context(|| YsAsyncHostServices::ys_Read(scope.clone()));
     let optional = pool.with_context(|| YsAsyncHostServices::ys_OptionalClock(scope.clone()));
+    let optional_read = pool.with_context(|| YsAsyncHostServices::ys_ReadOptional(scope.clone()));
+    assert!(!optional_read.is_completed());
     assert!(!optional.is_completed());
     assert!(!read.is_completed());
     assert_eq!(calls.load(Ordering::SeqCst),1);
@@ -89,6 +91,8 @@ fn main() {
     assert!(Arc::ptr_eq(&clock,&wait(first.observe()).unwrap()));
     for task in results { assert!(Arc::ptr_eq(&clock,&wait(task.observe()).unwrap())); }
     assert_eq!(*wait(read.observe()).unwrap(),132);
+    assert_eq!(*wait(optional_read.observe()).unwrap(),124);
+    assert_eq!(*wait(optional_read.observe()).unwrap(),124);
     assert_eq!(calls.load(Ordering::SeqCst),1);
     assert!(Arc::ptr_eq(&clock,&wait(scope.resolve_async::<YsClock>()).unwrap()));
     // A terminal task does not retain its scope lease; explicit Rust lifetime
@@ -98,6 +102,7 @@ fn main() {
     wait(Arc::get_mut(&mut scope).unwrap().dispose_async()).unwrap();
     assert!(YsAsyncHostServices::ys_Clock(scope.clone()).is_faulted());
     assert!(YsAsyncHostServices::ys_OptionalClock(scope.clone()).is_faulted());
+    assert!(YsAsyncHostServices::ys_ReadOptional(scope.clone()).is_faulted());
     assert_eq!(clock.ys_Ticks(),42);
     drop(scope);
     wait(root.dispose_async()).unwrap();
@@ -105,6 +110,7 @@ fn main() {
     assert!(YsAsyncHostServices::ys_Clock(missing.clone()).is_faulted());
     assert!(YsAsyncHostServices::ys_OptionalClock(missing.clone()).result().unwrap().unwrap().is_none());
     assert!(YsAsyncHostServices::ys_OptionalPrimary(missing.clone()).result().unwrap().unwrap().is_none());
+    assert_eq!(*wait(YsAsyncHostServices::ys_ReadOptional(missing.clone()).observe()).unwrap(),-1);
     assert_eq!(Arc::strong_count(&missing),1);
     // A real registered factory error is not absence; the cache permits retry.
     let mut builder = ContainerBuilder::new();
@@ -121,7 +127,7 @@ fn main() {
         }
     }).unwrap();
     let failing = Arc::new(builder.build().unwrap().scope());
-    assert!(YsAsyncHostServices::ys_OptionalClock(failing.clone()).is_faulted());
+    assert!(YsAsyncHostServices::ys_ReadOptional(failing.clone()).is_faulted());
     assert!(Arc::ptr_eq(&clock,YsAsyncHostServices::ys_OptionalClock(failing.clone()).result().unwrap().unwrap().as_ref().as_ref().unwrap()));
     assert_eq!(attempts.load(Ordering::SeqCst),2);
     assert_eq!(Arc::strong_count(&failing),1);
@@ -138,11 +144,24 @@ fn main() {
     let mut root = builder.build().unwrap();
     let mut partial = Arc::new(root.scope());
     assert!(YsAsyncHostServices::ys_Read(partial.clone()).is_faulted());
+    assert_eq!(*wait(YsAsyncHostServices::ys_ReadOptional(partial.clone()).observe()).unwrap(),-2);
     assert_eq!(keyed_calls.load(Ordering::SeqCst),0);
     assert_eq!(Arc::strong_count(&partial),1);
     wait(Arc::get_mut(&mut partial).unwrap().dispose_async()).unwrap();
     drop(partial);
     wait(root.dispose_async()).unwrap();
+
+    for has_key in [false,true] {
+        let mut builder = ContainerBuilder::new();
+        builder.instance::<YsClock>(clock.clone()).unwrap();
+        builder.instance::<i32>(count.clone()).unwrap();
+        if has_key {
+            builder.keyed_instance::<YsClock,YsPrimary>(Arc::new(YsClock::new(73))).unwrap();
+        }
+        let scope = Arc::new(builder.build().unwrap().scope());
+        assert_eq!(*wait(YsAsyncHostServices::ys_ReadOptional(scope.clone()).observe()).unwrap(),if has_key {-4} else {-3});
+        assert_eq!(Arc::strong_count(&scope),1);
+    }
 
     // Cancellation after a successful first resolution must drop the frame's
     // lease and the in-flight second activation, without starting the third.
@@ -204,10 +223,12 @@ fn main() {
     }).unwrap();
     let scope = Arc::new(builder.build().unwrap().scope());
     let pool = scheduler();
-    let cancelled = pool.with_context(|| YsAsyncHostServices::ys_OptionalClock(scope.clone()));
+    let cancelled = pool.with_context(|| YsAsyncHostServices::ys_ReadOptional(scope.clone()));
+    let follower = pool.with_context(|| YsAsyncHostServices::ys_OptionalClock(scope.clone()));
     assert_eq!(calls.load(Ordering::SeqCst),1);
     pool.shutdown(Duration::from_secs(1));
     assert!(matches!(wait(cancelled.observe()), Err(TaskError::Cancelled)));
+    assert!(matches!(wait(follower.observe()), Err(TaskError::Cancelled)));
     let deadline = Instant::now()+Duration::from_secs(2);
     while Arc::strong_count(&scope)!=1 { assert!(Instant::now()<deadline);thread::yield_now(); }
     let pool = scheduler();

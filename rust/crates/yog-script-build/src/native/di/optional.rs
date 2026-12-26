@@ -18,7 +18,7 @@ pub(super) fn written_item(
     shared_item(inner)
 }
 
-fn service(ty: &Type) -> Option<&Type> {
+pub(super) fn service(ty: &Type) -> Option<&Type> {
     let Type::Nullable(inner) = ty else {
         return None;
     };
@@ -129,15 +129,15 @@ pub(super) fn null_test(
         _ => return None,
     };
     Some((|| {
-        let parameter = scope
-            .host_di_scope
-            .ok_or("native optional Shared requires a host Scope")?;
         let handle = if let ExprKind::Ident(name) = &nullable.kind
             && types.is_local(nullable)
             && scope.host_di_optional_locals.contains(name)
         {
             emit::ident("v", name)?
         } else {
+            let parameter = scope
+                .host_di_scope
+                .ok_or("native optional Shared requires a host Scope")?;
             Resolution::checked_kind(nullable, types, parameter, ResolutionKind::Optional)?
                 .render_kind(parameter, scope, ResolutionKind::Optional)?
         };

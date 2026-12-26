@@ -120,13 +120,13 @@ fn scalar_task(method: &Method) -> Option<String> {
     super::scalar_decl(task_item(method)?).ok()
 }
 
-/// Lower a straight-line consumer of owned Shared<T> results over successive
-/// suspension points. All lookups await the same scope; the final expression
-/// uses the checked native scalar emitter.
-fn scalar_consumer(
-    method: &Method,
-    types: &Types,
-    scope: &emit::Scope<'_>,
+/// A scalar consumer keeps its checked Shared handles in one frame,
+/// including optional results and early null exits. The scope lease is
+/// released on every terminal path.
+fn scalar_consumer<'a>(
+    method: &'a Method,
+    types: &'a Types,
+    scope: &emit::Scope<'a>,
     visibility: &str,
     result: String,
 ) -> Result<String> {
@@ -136,33 +136,83 @@ fn scalar_consumer(
     let Some(MethodBody::Block(block)) = method.body.as_ref() else {
         return Err("native async DI scalar consumer requires checked local resolutions".into());
     };
-    let Some((Stmt::Return(Some(returned), _), locals)) = block.stmts.split_last() else {
+    let Some((Stmt::Return(Some(returned), _), prefix)) = block.stmts.split_last() else {
         return Err("native async DI scalar consumer needs one final scalar return".into());
     };
-    if locals.is_empty() {
+    let mut frame = ScalarFrame {
+        types,
+        scope: scope.clone(),
+        parameter,
+        lease,
+        result,
+        code: String::new(),
+    };
+    for stmt in prefix {
+        frame.statement(stmt)?;
+    }
+    if frame.scope.host_di_owned_locals.is_empty() && frame.scope.host_di_optional_locals.is_empty()
+    {
         return Err("native async DI scalar consumer needs at least one resolution".into());
     }
-    let mut scalar_scope = scope.clone();
-    let mut code = String::new();
-    for local in locals {
-        let Stmt::Local {
-            ty: declared,
-            binding: Binding::One(binding),
-            value: Some(value),
-            mutable: false,
-        } = local
-        else {
-            return Err(
-                "native async DI scalar consumer requires immutable awaited Shared locals".into(),
-            );
+    let value = frame.scalar(returned)?;
+    crate::native::source_map::mark(&mut frame.code, returned.span);
+    frame.code.push_str(&format!("Ok({value})\n"));
+    let ScalarFrame {
+        lease,
+        result,
+        code,
+        ..
+    } = frame;
+    Ok(format!(
+        "{visibility}fn {name}({lease}: ::yog_di::Arc<::yog_di::Scope>) -> ::yog_script_runtime::Task<{result}> {{\n::yog_script_runtime::Task::start(async move {{\nlet resolved = async {{\n{code}}}.await;\n::std::mem::drop({lease});\nresolved\n}})\n}}\n"
+    ))
+}
+
+struct ScalarFrame<'a> {
+    types: &'a Types,
+    scope: emit::Scope<'a>,
+    parameter: &'a str,
+    lease: String,
+    result: String,
+    code: String,
+}
+
+impl<'a> ScalarFrame<'a> {
+    fn statement(&mut self, stmt: &'a Stmt) -> Result<()> {
+        match stmt {
+            Stmt::Local {ty: declared, binding: Binding::One(binding), value: Some(value), mutable: false} =>
+                self.resolution(binding, declared.as_ref(), value),
+            Stmt::If {cond, then, otherwise: None} => self.null_exit(cond, then),
+            _ => Err("native async DI scalar consumer requires immutable awaited Shared locals or checked null exits".into()),
+        }
+    }
+
+    fn resolution(
+        &mut self,
+        binding: &'a yog_script_analyze::ast::Name,
+        declared: Option<&yog_script_analyze::ast::Type>,
+        value: &Expr,
+    ) -> Result<()> {
+        let optional = self.types.of(value).and_then(optional::service).is_some();
+        let kind = if optional {
+            ResolutionKind::OptionalAsync
+        } else {
+            ResolutionKind::Async
         };
-        let plan = checked_await(value, types, parameter, ResolutionKind::Async)?;
-        if binding.text == *parameter
-            || !scalar_scope
+        let plan = checked_await(value, self.types, self.parameter, kind)?;
+        if binding.text == self.parameter
+            || self
+                .scope
                 .host_di_owned_locals
-                .insert(binding.text.as_str())
-            || declared.as_ref().is_some_and(|ty| {
-                !shared_item(ty).is_some_and(|item| {
+                .contains(binding.text.as_str())
+            || self.scope.host_di_optional_locals.contains(&binding.text)
+            || declared.is_some_and(|ty| {
+                let item = if optional {
+                    optional::written_item(ty)
+                } else {
+                    shared_item(ty)
+                };
+                !item.is_some_and(|item| {
                     authored_name(plan.service).is_ok_and(|name| named_type(item, name))
                 })
             })
@@ -171,24 +221,51 @@ fn scalar_consumer(
                 "native async DI scalar consumer requires exact distinct Shared locals".into(),
             );
         }
-        let lookup = plan.lookup(scope, ResolutionKind::Async)?;
+        let lookup = plan.lookup(&self.scope, kind)?;
         let variable = emit::ident("v", &binding.text)?;
-        crate::native::source_map::mark(&mut code, binding.span);
-        code.push_str(&format!("let {variable} = {lease}.{lookup}.await.map_err(|error| ::yog_script_runtime::TaskError::fault(error.to_string()))?;\n"));
+        if optional {
+            self.scope
+                .host_di_optional_locals
+                .insert(binding.text.clone());
+        } else {
+            self.scope
+                .host_di_owned_locals
+                .insert(binding.text.as_str());
+        }
+        crate::native::source_map::mark(&mut self.code, binding.span);
+        self.code.push_str(&format!("let {variable} = {}.{lookup}.await.map_err(|error| ::yog_script_runtime::TaskError::fault(error.to_string()))?;\n", self.lease));
+        Ok(())
     }
-    if types
-        .of(returned)
-        .and_then(|ty| emit::local_scalar(ty).ok())
-        != Some(result.as_str())
-    {
-        return Err("native async DI scalar consumer requires the exact scalar result".into());
+
+    fn null_exit(&mut self, cond: &Expr, then: &Stmt) -> Result<()> {
+        let condition = optional::null_test(cond, self.types, &self.scope)
+            .ok_or("native async DI early exit requires a checked optional Shared null test")??;
+        let returned = match then {
+            Stmt::Return(Some(value), _) => value,
+            Stmt::Block(block) => match block.stmts.as_slice() {
+                [Stmt::Return(Some(value), _)] => value,
+                _ => return Err("native async DI null exit requires a single scalar return".into()),
+            },
+            _ => return Err("native async DI null exit requires a scalar return".into()),
+        };
+        let value = self.scalar(returned)?;
+        crate::native::source_map::mark(&mut self.code, cond.span);
+        self.code
+            .push_str(&format!("if {condition} {{ return Ok({value}); }}\n"));
+        Ok(())
     }
-    let value = emit::expression(returned, types, &scalar_scope)?;
-    crate::native::source_map::mark(&mut code, returned.span);
-    code.push_str(&format!("Ok({value})\n"));
-    Ok(format!(
-        "{visibility}fn {name}({lease}: ::yog_di::Arc<::yog_di::Scope>) -> ::yog_script_runtime::Task<{result}> {{\n::yog_script_runtime::Task::start(async move {{\nlet resolved = async {{\n{code}}}.await;\n::std::mem::drop({lease});\nresolved\n}})\n}}\n"
-    ))
+
+    fn scalar(&self, returned: &Expr) -> Result<String> {
+        if self
+            .types
+            .of(returned)
+            .and_then(|ty| emit::local_scalar(ty).ok())
+            != Some(self.result.as_str())
+        {
+            return Err("native async DI scalar consumer requires the exact scalar result".into());
+        }
+        emit::expression(returned, self.types, &self.scope)
+    }
 }
 
 fn validate_signature(

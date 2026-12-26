@@ -1926,9 +1926,17 @@ forwarding task, metadata probe or cache. The lease is dropped on
 settlement or cancellation, and observing success repeatedly preserves
 the service identity. Absence, activation failure and cancellation
 remain distinct. Required `Task<Shared<T>>` retains its existing
-`start_shared` fast path. Arbitrary optional async locals, nullable
-payloads in other native async methods and generic service ABIs remain
-outside this subset. The authored fixture is run on native debug/release
+`start_shared` fast path. The scalar async DI consumer also keeps exact immutable optional Shared
+locals in the same frame and supports checked null guards with a single
+scalar early return. A narrowed service is borrowed from the retained
+`Option<Arc<T>>` without cloning; a missing service can return immediately
+without activating later dependencies. Default/keyed class, scalar and
+record requests can suspend independently under the same owned Scope
+lease. The checked final scalar result and all early returns are
+settled through the existing frame, which releases the lease on success,
+fault or cancellation. Mutable or aliased optional handles, general
+branch bodies, other nullable async payloads and generic service ABIs
+remain outside this subset. The authored fixture is run on native debug/release
 and the actual JVM, including pending shared activation, keyed/scalar/
 record results, missing/closed scopes, factory failure/retry and
 cancellation/retry.

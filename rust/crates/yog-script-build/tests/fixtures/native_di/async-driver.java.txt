@@ -24,6 +24,8 @@
         var first=t.AsyncHostServicesScript.AsyncHostServices.Clock(lease);
         var read=t.AsyncHostServicesScript.AsyncHostServices.Read(lease);
         var optional=t.AsyncHostServicesScript.AsyncHostServices.OptionalClock(lease);
+        var optionalRead=t.AsyncHostServicesScript.AsyncHostServices.ReadOptional(lease);
+        if(optionalRead.IsCompleted())return "optional consumer early";
         if(optional.IsCompleted())return "optional early";
         if(first.IsCompleted()||read.IsCompleted()||calls.get()!=1)return "activation";
         if(!scope.DisposeAsync().IsFaulted())return "closed during activation";
@@ -50,16 +52,18 @@
         if(!dev.yog.script.Shared.Same(clock,first.Result()))return "identity";
         for(var task:tasks)if(!dev.yog.script.Shared.Same(clock,task.Result()))return "shared";
         if(read.Result()!=132)return "scalar async DI";
+        if(optionalRead.Result()!=124||optionalRead.Result()!=124)return "optional consumer";
         if(calls.get()!=1)return "duplicate activation";
         scope.Dispose();
         if(!t.AsyncHostServicesScript.AsyncHostServices.Clock(lease).IsFaulted()||clock.Value().Ticks()!=42)return "closed";
         root.Dispose();
-        if(!t.AsyncHostServicesScript.AsyncHostServices.OptionalClock(lease).IsFaulted())return "optional closed";
+        if(!t.AsyncHostServicesScript.AsyncHostServices.OptionalClock(lease).IsFaulted()||!t.AsyncHostServicesScript.AsyncHostServices.ReadOptional(lease).IsFaulted())return "optional closed";
         var missing=new dev.yog.script.dependencyinjection.ContainerBuilder().Build().CreateScope();
         if(!t.AsyncHostServicesScript.AsyncHostServices.Clock(new dev.yog.script.Shared<>(missing)).IsFaulted())return "missing";
         var missingLease=new dev.yog.script.Shared<>(missing);
         if(t.AsyncHostServicesScript.AsyncHostServices.OptionalClock(missingLease).Result()!=null||
             t.AsyncHostServicesScript.AsyncHostServices.OptionalPrimary(missingLease).Result()!=null)return "optional absence";
+        if(t.AsyncHostServicesScript.AsyncHostServices.ReadOptional(missingLease).Result()!=-1)return "optional missing first";
         var partialBuilder = new dev.yog.script.dependencyinjection.ContainerBuilder();
         var keyedCalls = new java.util.concurrent.atomic.AtomicInteger();
         partialBuilder.Register(clockType,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->clock);
@@ -70,10 +74,20 @@
         var partialRoot=partialBuilder.Build();
         var partial=partialRoot.CreateScope();
         if(!t.AsyncHostServicesScript.AsyncHostServices.Read(new dev.yog.script.Shared<>(partial)).IsFaulted())return "missing second";
-        if(keyedCalls.get()!=0)return "resolution continued after fault";
+        if(t.AsyncHostServicesScript.AsyncHostServices.ReadOptional(new dev.yog.script.Shared<>(partial)).Result()!=-2)return "optional missing second";
+        if(keyedCalls.get()!=0)return "resolution continued after fault or null exit";
         partial.Dispose();
         partialRoot.Dispose();
 
+        for(boolean hasKey:new boolean[]{false,true}){
+            var b=new dev.yog.script.dependencyinjection.ContainerBuilder();
+            b.Register(clockType,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->clock);
+            b.Register(countType,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->count);
+            if(hasKey)b.RegisterKeyed(clockType,primaryType,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->keyed);
+            var r=b.Build();var sc=r.CreateScope();
+            if(t.AsyncHostServicesScript.AsyncHostServices.ReadOptional(new dev.yog.script.Shared<>(sc)).Result()!=(hasKey?-4:-3))return "optional late absence";
+            sc.Dispose();r.Dispose();
+        }
         var failures=new java.util.concurrent.atomic.AtomicInteger();
         var failingBuilder=new dev.yog.script.dependencyinjection.ContainerBuilder();
         failingBuilder.<t.ClockScript.Clock>RegisterAsync(clockType,dev.yog.script.dependencyinjection.Lifetime.Scoped,()-> {
@@ -82,7 +96,7 @@
         });
         var failingRoot=failingBuilder.Build();var failingScope=failingRoot.CreateScope();
         var failingLease=new dev.yog.script.Shared<>(failingScope);
-        var failed=t.AsyncHostServicesScript.AsyncHostServices.OptionalClock(failingLease);
+        var failed=t.AsyncHostServicesScript.AsyncHostServices.ReadOptional(failingLease);
         if(!failed.IsFaulted()||!String.valueOf(failed.failureOf()).contains("missing service from factory"))return "optional swallowed factory error";
         if(t.AsyncHostServicesScript.AsyncHostServices.OptionalClock(failingLease).Result()!=clock||failures.get()!=2)return "optional retry";
         failingScope.Dispose();failingRoot.Dispose();
@@ -95,12 +109,12 @@
         });
         var cancellingRoot=cancellingBuilder.Build();var cancellingScope=cancellingRoot.CreateScope();
         var cancellingLease=new dev.yog.script.Shared<>(cancellingScope);
-        var cancelled=t.AsyncHostServicesScript.AsyncHostServices.OptionalClock(cancellingLease);
+        var cancelled=t.AsyncHostServicesScript.AsyncHostServices.ReadOptional(cancellingLease);
         var follower=t.AsyncHostServicesScript.AsyncHostServices.Clock(cancellingLease);
         if(cancelled.IsCompleted()||follower.IsCompleted()||starts.get()!=1)return "optional concurrent owner";
         cancellationGate.SetCanceled();
-        for(var task:java.util.List.of(cancelled,follower)){
-            try{task.Result();return "optional cancel lost";}catch(java.util.concurrent.CancellationException expected){}
+        for(dev.yog.script.threading.tasks.Task task:java.util.List.of(cancelled,follower)){
+            try{task.Wait();return "optional cancel lost";}catch(java.util.concurrent.CancellationException expected){}
             if(!task.IsCanceled()||task.IsFaulted())return "optional cancel status";
         }
         if(t.AsyncHostServicesScript.AsyncHostServices.OptionalClock(cancellingLease).Result()!=clock||starts.get()!=2)return "optional cancel retry";

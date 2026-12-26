@@ -33,4 +33,16 @@ public sealed class AsyncHostServices {
 
     public static async Task<Shared<Settings>?> OptionalSettings(Shared<Scope> scope)
         => await scope.Value.TryResolveAsync<Settings>();
+
+    public static async Task<i32> ReadOptional(Shared<Scope> scope) {
+        let clock = await scope.Value.TryResolveAsync<Clock>();
+        if (clock == null) { return -1; }
+        let count: Shared<i32>? = await scope.Value.TryResolveAsync<i32>();
+        if (null == count) { return -2; }
+        let keyed = await scope.Value.TryResolveKeyedAsync<Clock, Primary>();
+        if (keyed == null) { return -3; }
+        let settings = await scope.Value.TryResolveAsync<Settings>();
+        if (settings != null) { return clock.Value.Ticks + count.Value + keyed.Value.Ticks + settings.Value.Minimum; }
+        return -4;
+    }
 }
