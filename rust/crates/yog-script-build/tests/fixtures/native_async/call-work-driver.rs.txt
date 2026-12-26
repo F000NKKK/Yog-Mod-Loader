@@ -1,0 +1,45 @@
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+fn main() {
+    assert_eq!(PLAN.drivers, DriverPlan::Compute);
+    assert_eq!(*YsCallWork::ys_PassReady(41).result().unwrap().unwrap(), 42);
+    let scheduler = Scheduler::from_plan(PLAN).unwrap();
+    let gate = TaskCompletionSource::new();
+    let result = scheduler.with_context(|| YsCallWork::ys_Chain(gate.task()));
+    let nested = scheduler.with_context(|| YsCallWork::ys_Nested(gate.task()));
+    assert!(!result.is_completed() && !nested.is_completed());
+    gate.try_set_result(10);
+    assert_eq!(*wait(result.observe()).unwrap(), 36);
+    assert_eq!(*wait(result.observe()).unwrap(), 36);
+    assert_eq!(*wait(nested.observe()).unwrap(), 15);
+    assert_eq!(*wait(gate.task().observe()).unwrap(), 10);
+
+    let fault = TaskCompletionSource::new();
+    let choice = scheduler.with_context(|| YsCallWork::ys_Choose(fault.task(), false));
+    assert_eq!(*wait(choice.observe()).unwrap(), 11);
+    let error = TaskError::fault("same-class fault");
+    fault.try_set_error(error.clone());
+    let chosen = scheduler.with_context(|| YsCallWork::ys_Choose(fault.task(), true));
+    assert_eq!(wait(chosen.observe()).unwrap_err(), error);
+    let canceled = TaskCompletionSource::new();
+    let chosen = scheduler.with_context(|| YsCallWork::ys_Nested(canceled.task()));
+    canceled.try_cancel();
+    assert_eq!(wait(chosen.observe()).unwrap_err(), TaskError::Cancelled);
+
+    let void = TaskCompletionSource::new();
+    let result = scheduler.with_context(|| YsCallWork::ys_ChainVoid(void.task()));
+    let direct = scheduler.with_context(|| YsCallWork::ys_DirectVoid(void.task()));
+    assert!(!result.is_completed() && !direct.is_completed());
+    void.try_set_result(());
+    assert_eq!(*wait(result.observe()).unwrap(), ());
+    assert_eq!(*wait(result.observe()).unwrap(), ());
+    assert_eq!(*wait(direct.observe()).unwrap(), ());
+    let canceled = TaskCompletionSource::new();
+    let direct = scheduler.with_context(|| YsCallWork::ys_DirectVoid(canceled.task()));
+    canceled.try_cancel();
+    assert_eq!(wait(direct.observe()).unwrap_err(), TaskError::Cancelled);
+
+    let pending = TaskCompletionSource::new();
+    let result = scheduler.with_context(|| YsCallWork::ys_Chain(pending.task()));
+    scheduler.shutdown(Duration::from_secs(1));
+    assert_eq!(wait(result.observe()).unwrap_err(), TaskError::Cancelled);
+}

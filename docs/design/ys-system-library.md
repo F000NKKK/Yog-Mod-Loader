@@ -774,7 +774,8 @@ storage. The JVM retains its general insertion-ordered implementation.
 A checked static or readonly instance `async Task<T>` method with primitive input and result types
 (`i32`, `i64`, `f32`, `f64`, `bool`) can use the native backend when its body is
 provably non-throwing and every awaited value comes from the bundled
-`Task.FromResult` contract. Readonly instance methods can read scalar fields without borrowing them beyond the call. Immutable inferred locals may retain the same
+`Task.FromResult` contract or an exact static async method of the same
+selected class lowered by this ready-only pass. Readonly instance methods can read scalar fields without borrowing them beyond the call. Immutable inferred locals may retain the same
 completed task for repeated awaits. Its result is evaluated eagerly and
 stored by value in the generated `YogTask<T>`; reading it never reruns
 the method, allocates a future, starts a thread or blocks. Native project
@@ -786,6 +787,23 @@ identity, faulting arithmetic and callbacks are explicitly rejected by
 this pass. The JVM retains its general async state machine and scheduler.
 The same ready-task fixture is run on a real JVM and on native Rust to
 check completion, repeated reads and integer overflow semantics.
+
+A same-class static async call with the exact resolved signature, positional
+scalar arguments and scalar or void Task result now lowers directly to the
+generated Rust method. An entirely ready project keeps the value-sized
+`YogTask<T>` and no scheduler dependency; a discarded await of a proven
+ready task evaluates the call once and reads its result. In a runtime-linked
+project, the same call uses the actual callee's eager runtime Task. Passing
+a saved scalar or void Task clones the shared handle (not the result or
+work); passing a temporary transfers its handle. A proven ready scalar
+can be materialized as an already-completed runtime Task when required.
+Direct and repeated awaits observe that callee's outcome; fault,
+cancellation and shutdown propagate without blocking or a forwarding
+worker. Scheduler requirements are collected across all selected methods,
+including a called void method containing a timer. This is same-class
+static calls only; arbitrary instance/virtual calls, foreign methods,
+named arguments, implicit promotions and general generic payloads remain
+outside the checked native path.
 
 Native async binary32 shares the checked ordinary local scalar lowering:
 `Task<f32>` and `Channel<f32>` retain binary32 payloads through ready

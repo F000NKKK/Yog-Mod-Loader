@@ -1,0 +1,117 @@
+//! Calls to checked, static async methods of the same selected class.
+//! Keep the target's eager task representation and ordinary argument order;
+//! materialized runtime handles are shared rather than consumed.
+use yog_script_analyze::{
+    Type,
+    ast::{Arg, Expr, ExprKind},
+};
+use yog_script_ids::{members::FROM_RESULT, system::TASK};
+
+use super::{Materialized, ReadyBody, Result, emit, task_scalar};
+
+impl ReadyBody<'_> {
+    pub(super) fn own_async_task(&self, value: &Expr) -> Result<Option<(String, Materialized)>> {
+        let Some(method) = self.types.method(value) else {
+            return Ok(None);
+        };
+        if method.owner.as_deref() != self.scope.owner
+            || !self
+                .scope
+                .async_static_methods
+                .contains(method.name.as_str())
+        {
+            return Ok(None);
+        }
+        let ExprKind::Call { callee, args } = &value.kind else {
+            return Err("native async call requires a resolved static call".into());
+        };
+        let direct = match &callee.kind {
+            ExprKind::Ident(name) => name == &method.name && !self.types.is_local(callee),
+            ExprKind::Member {
+                expr,
+                name,
+                safe: false,
+            } => {
+                name.text == method.name
+                    && matches!(&expr.kind, ExprKind::Ident(owner)
+                        if Some(owner.as_str()) == self.scope.owner && !self.types.is_local(expr))
+            }
+            _ => false,
+        };
+        if !direct
+            || method.owner_arity != 0
+            || method.extension
+            || method.generics != 0
+            || method.overload != 0
+            || method.rest_from.is_some()
+            || method.taken.len() != args.len()
+            || method.ret != *self.checked(value)?
+        {
+            return Err("native async call requires the exact same-class static signature".into());
+        }
+        let kind = task_kind(&method.ret)?;
+        let rendered = args
+            .iter()
+            .zip(&method.taken)
+            .map(|(arg, expected)| self.own_async_argument(arg, expected))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Some((
+            format!(
+                "Self::{}({})",
+                emit::ident("ys", &method.name)?,
+                rendered.join(", ")
+            ),
+            kind,
+        )))
+    }
+
+    fn own_async_argument(&self, arg: &Arg, expected: &Type) -> Result<String> {
+        if arg.name.is_some() || arg.pass.is_some() || self.checked(&arg.value)? != expected {
+            return Err("native async call requires exact positional arguments".into());
+        }
+        if matches!(expected, Type::Own(owner, _) if owner == TASK) {
+            if !self.runtime_linked {
+                return Err("native Task arguments require runtime-backed lowering".into());
+            }
+            return self.task_argument(&arg.value, task_kind(expected)?);
+        }
+        task_scalar(expected)?;
+        self.scalar(&arg.value)
+    }
+
+    /// Discarding an already-ready task performs its checked eager call
+    /// exactly once. It must not manufacture a worker or discard an await.
+    pub(super) fn ready_discard(&self, task: &Expr) -> Result<Option<String>> {
+        if let ExprKind::Ident(name) = &task.kind
+            && self.tasks.contains(name)
+            && self.types.is_local(task)
+        {
+            return Ok(Some(emit::ident("v", name)?));
+        }
+        if !self.runtime_linked
+            && let Some((task, _)) = self.own_async_task(task)?
+        {
+            return Ok(Some(task));
+        }
+        if self.types.method(task).is_some_and(|method| {
+            method.owner.as_deref() == Some(TASK) && method.name == FROM_RESULT
+        }) {
+            return self.construct_ready(task).map(Some);
+        }
+        Ok(None)
+    }
+}
+
+fn task_kind(ty: &Type) -> Result<Materialized> {
+    let Type::Own(owner, args) = ty else {
+        return Err("native async call requires Task".into());
+    };
+    if owner != TASK {
+        return Err("native async call requires bundled Task".into());
+    }
+    match args.as_slice() {
+        [] => Ok(Materialized::Void),
+        [item] if task_scalar(item).is_ok() => Ok(Materialized::Scalar),
+        _ => Err("native async call requires scalar or void Task".into()),
+    }
+}

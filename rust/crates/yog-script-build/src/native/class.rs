@@ -101,6 +101,9 @@ impl<'a> ClassSource<'a> {
             } else if let DeclKind::Method(method) = &member.kind {
                 if member.has(Modifier::Static) {
                     self.scope.static_methods.insert(&method.name.text);
+                    if member.has(Modifier::Async) {
+                        self.scope.async_static_methods.insert(&method.name.text);
+                    }
                 } else {
                     self.scope.instance_methods.insert(&method.name.text);
                 }

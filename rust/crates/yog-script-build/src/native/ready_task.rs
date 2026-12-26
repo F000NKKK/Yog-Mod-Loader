@@ -16,6 +16,7 @@ use yog_script_analyze::{
 };
 use yog_script_ids::{members::FROM_RESULT, system::TASK};
 
+mod calls;
 mod cancellation;
 mod channel;
 mod completion;
@@ -335,6 +336,10 @@ impl ReadyBody<'_> {
                 );
                 return Ok(true);
             }
+            if let Some(ready) = self.ready_discard(expr)? {
+                let _ = writeln!(code, "let _ = ({ready}).result();");
+                return Ok(true);
+            }
             let plan = self.delay_plan(expr)?;
             self.timers = true;
             self.suspends.set(true);
@@ -576,6 +581,11 @@ impl ReadyBody<'_> {
         } else if let Some(rendered) = self.delay_task(value)? {
             self.materialized_tasks.insert(name.text.clone());
             rendered
+        } else if self.runtime_linked
+            && let Some((rendered, _)) = self.own_async_task(value)?
+        {
+            self.materialized_tasks.insert(name.text.clone());
+            rendered
         } else if let Type::Own(task, _) = self.checked(value)? {
             if task != TASK {
                 return Err("native ready task only supports scalar and Task locals".into());
@@ -794,6 +804,11 @@ impl ReadyBody<'_> {
     /// A materialized operation uses the runtime Task result, not the
     /// always-ready inline value representation used by Task.FromResult.
     fn materialized_task(&self, value: &Expr) -> Result<Option<(String, Materialized)>> {
+        if self.runtime_linked
+            && let Some(task) = self.own_async_task(value)?
+        {
+            return Ok(Some(task));
+        }
         if let Some(task) = self.semaphore_task(value)? {
             return Ok(Some((task, Materialized::Void)));
         }
@@ -873,6 +888,11 @@ impl ReadyBody<'_> {
     }
 
     fn construct_ready(&self, value: &Expr) -> Result<String> {
+        if !self.runtime_linked
+            && let Some((task, _)) = self.own_async_task(value)?
+        {
+            return Ok(task);
+        }
         let ExprKind::Call { callee, args } = &value.kind else {
             return Err("native await requires a proven ready Task.FromResult".into());
         };

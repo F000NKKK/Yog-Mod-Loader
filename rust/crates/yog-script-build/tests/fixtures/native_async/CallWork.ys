@@ -1,0 +1,36 @@
+using System.Threading.Tasks;
+
+public sealed class CallWork {
+    private static async Task<i32> Inner(Task<i32> input, i32 offset) => await input + offset;
+
+    private static async Task WaitVoid(Task input) => await input;
+
+    private static async Task<i32> Ready(i32 value) => await Task.FromResult(value + 1);
+
+    public static async Task<i32> Chain(Task<i32> gate) {
+        let child = Inner(gate, 3);
+        let first = await child;
+        let second = await child;
+        return first + second + await gate;
+    }
+
+    public static async Task<i32> PassReady(i32 value) => await CallWork.Inner(Task.FromResult(value), 1);
+
+    public static async Task<i32> Nested(Task<i32> gate) => await Inner(Inner(gate, 2), 3);
+
+    public static async Task<i32> Choose(Task<i32> gate, bool take) {
+        if (take) {
+            return await Inner(gate, 3);
+        }
+        return await CallWork.Ready(10);
+    }
+
+    public static async Task ChainVoid(Task gate) {
+        let child = WaitVoid(gate);
+        await child;
+        await child;
+        await gate;
+    }
+
+    public static async Task DirectVoid(Task gate) => await CallWork.WaitVoid(gate);
+}

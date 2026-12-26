@@ -1,0 +1,21 @@
+using System.Threading.Tasks;
+
+public sealed class TimedCalls {
+    private static async Task DelayOnce() => await Task.Delay(5ms);
+
+    private static async Task Slow() => await Task.Delay(1m);
+
+    public static async Task<i32> Run(i32 value) {
+        let child = DelayOnce();
+        await child;
+        await child;
+        return value + 1;
+    }
+
+    public static async Task<i32> RunAfter(Task gate, i32 value) {
+        await gate;
+        return await Run(value);
+    }
+
+    public static async Task SlowChain() => await Slow();
+}

@@ -1,0 +1,18 @@
+using System.Threading.Tasks;
+
+public sealed class ReadyCalls {
+    private static async Task<i32> Next(i32 value) => await Task.FromResult(value + 1);
+
+    private static async Task Ignore(i32 value) {
+        await Task.FromResult(value);
+    }
+
+    public static async Task<i32> Repeat(i32 value) {
+        let child = Next(value);
+        let first = await child;
+        await ReadyCalls.Ignore(first);
+        return first + await child + await ReadyCalls.Next(value);
+    }
+
+    public static async Task Done(i32 value) => await Ignore(value);
+}

@@ -103,9 +103,14 @@ impl<'a> Plan<'a> {
                 ));
             }
         }
+        let kind = if self.item.is_some() {
+            Materialized::Scalar
+        } else {
+            Materialized::Void
+        };
         let inputs = args
             .iter()
-            .map(|arg| body.join_argument(&arg.value, self.item.is_some()))
+            .map(|arg| body.task_argument(&arg.value, kind))
             .collect::<Result<Vec<_>>>()?;
         let function = match self.kind {
             Materialized::Void => "when_all_void",
@@ -167,18 +172,10 @@ impl ReadyBody<'_> {
         Ok(None)
     }
 
-    fn join_argument(&self, value: &Expr, scalar: bool) -> Result<String> {
+    pub(super) fn task_argument(&self, value: &Expr, expected: Materialized) -> Result<String> {
         if let Some((rendered, kind)) = self.materialized_task(value)? {
-            if kind
-                != if scalar {
-                    Materialized::Scalar
-                } else {
-                    Materialized::Void
-                }
-            {
-                return Err(
-                    "native task combination requires homogeneous scalar or void handles".into(),
-                );
+            if kind != expected {
+                return Err("native task argument requires the exact scalar or void handle".into());
             }
             return Ok(if matches!(value.kind, ExprKind::Ident(_)) {
                 format!("{rendered}.clone()")
@@ -186,9 +183,11 @@ impl ReadyBody<'_> {
                 rendered
             });
         }
-        if scalar && let Some(ready) = self.ready_join_value(value)? {
+        if expected == Materialized::Scalar
+            && let Some(ready) = self.ready_join_value(value)?
+        {
             return Ok(format!("::yog_script_runtime::Task::from_result({ready})"));
         }
-        Err("native task combination requires materialized or proven ready task handles".into())
+        Err("native task argument requires a materialized or proven ready handle".into())
     }
 }

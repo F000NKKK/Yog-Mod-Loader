@@ -92,6 +92,7 @@ pub(super) struct Scope<'a> {
     pub fields: BTreeSet<&'a str>,
     pub readonly_fields: BTreeSet<&'a str>,
     pub static_methods: BTreeSet<&'a str>,
+    pub async_static_methods: BTreeSet<&'a str>,
     pub instance_methods: BTreeSet<&'a str>,
     pub properties: BTreeSet<&'a str>,
     pub borrowed_parameters: BTreeSet<&'a str>,

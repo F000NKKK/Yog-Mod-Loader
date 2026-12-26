@@ -1265,3 +1265,113 @@ fn pending_void_tasks_match_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const CALL_WORK: &str = include_str!("fixtures/native_async/CallWork.ys");
+
+#[test]
+fn same_class_async_calls_preserve_shared_tasks_and_faults() {
+    run_native(
+        "CallWork.ys",
+        CALL_WORK,
+        include_str!("fixtures/native_async/call-work-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn same_class_async_calls_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("CallWork.ys", CALL_WORK)],
+        r#"((java.util.function.Supplier<String>) () -> {
+        if(t.CallWorkScript.CallWork.PassReady(41).Result()!=42) return "ready";
+        var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var result=t.CallWorkScript.CallWork.Chain(gate.Task());
+        var nested=t.CallWorkScript.CallWork.Nested(gate.Task());
+        if(result.IsCompleted()||nested.IsCompleted()) return "early";
+        gate.SetResult(10);
+        if(result.Result()!=36||result.Result()!=36||nested.Result()!=15||gate.Task().Result()!=10) return "shared result";
+        var fault=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        if(t.CallWorkScript.CallWork.Choose(fault.Task(),false).Result()!=11) return "skip";
+        fault.SetException(new dev.yog.script.Error("same-class fault"));
+        var chosen=t.CallWorkScript.CallWork.Choose(fault.Task(),true);
+        try{chosen.Result(); return "fault lost";}catch(RuntimeException expected){if(!chosen.IsFaulted())return "fault";}
+        var cancel=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var canceled=t.CallWorkScript.CallWork.Nested(cancel.Task());
+        cancel.SetCanceled();
+        try{canceled.Result();return "cancel lost";}catch(RuntimeException expected){if(!canceled.IsCanceled())return "cancel";}
+        var completion=new dev.yog.script.threading.tasks.TaskCompletionSource();
+        var output=t.CallWorkScript.CallWork.ChainVoid(completion.Task());
+        var direct=t.CallWorkScript.CallWork.DirectVoid(completion.Task());
+        if(output.IsCompleted()||direct.IsCompleted())return "void early";
+        completion.SetResult();
+        output.Wait(); output.Wait(); direct.Wait();
+        if(!output.IsCompletedSuccessfully()||!direct.IsCompletedSuccessfully())return "void";
+        return "ok";
+    }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "ok");
+}
+
+const TIMED_CALLS: &str = include_str!("fixtures/native_async/TimedCalls.ys");
+
+#[test]
+fn same_class_void_delay_calls_keep_static_timer_plan() {
+    run_native(
+        "TimedCalls.ys",
+        TIMED_CALLS,
+        r#"
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+fn main() {
+    assert_eq!(PLAN.drivers, DriverPlan::Timers);
+    let scheduler = Scheduler::from_plan(PLAN).unwrap();
+    let gate = TaskCompletionSource::new();
+    let result = scheduler.with_context(|| YsTimedCalls::ys_RunAfter(gate.task(), 41));
+    assert!(!result.is_completed());
+    gate.try_set_result(());
+    assert_eq!(*wait(result.observe()).unwrap(), 42);
+    assert_eq!(*wait(result.observe()).unwrap(), 42);
+    let pending = scheduler.with_context(YsTimedCalls::ys_SlowChain);
+    assert!(!pending.is_completed());
+    scheduler.shutdown(Duration::from_secs(1));
+    assert_eq!(wait(pending.observe()).unwrap_err(), TaskError::Cancelled);
+}
+"#,
+    );
+}
+
+#[test]
+fn same_class_void_delay_matches_real_jvm() {
+    let Some(result) = support::run(
+        &[("TimedCalls.ys", TIMED_CALLS)],
+        r#"((java.util.function.Supplier<String>) () -> {
+        var gate=new dev.yog.script.threading.tasks.TaskCompletionSource();
+        var result=t.TimedCallsScript.TimedCalls.RunAfter(gate.Task(),41);
+        if(result.IsCompleted())return "early";
+        gate.SetResult();
+        return result.Result()==42&&result.Result()==42?"ok":"result";
+    }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "ok");
+}
+
+#[test]
+fn same_class_async_calls_reject_unproven_signatures() {
+    for source in [
+        "public sealed class Bad { private static async Task<i32> Inner(i32 value) => await Task.FromResult(value); public static async Task<i32> Run() => await Inner(value: 1); }",
+        "public sealed class Bad { private readonly async Task<i32> Inner(i32 value) => await Task.FromResult(value); public readonly async Task<i32> Run() => await Inner(1); }",
+        "public sealed class Bad { private static async Task<i64> Inner(i64 value) => await Task.FromResult(value); public static async Task<i64> Run(i32 value) => await Inner(value); }",
+    ] {
+        let source = format!("using System.Threading.Tasks; {source}");
+        assert!(
+            lower_project_with_runtime(&[NativeSource {
+                name: "Bad.ys",
+                text: &source
+            }])
+            .is_err(),
+            "{source}"
+        );
+    }
+}

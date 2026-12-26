@@ -326,3 +326,58 @@ public sealed class VoidWork {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+const READY_CALLS: &str = include_str!("fixtures/native_async/ReadyCalls.ys");
+
+#[test]
+fn same_class_ready_calls_need_no_runtime() {
+    let code = lower_project(&[NativeSource {
+        name: "ReadyCalls.ys",
+        text: READY_CALLS,
+    }])
+    .unwrap()
+    .code;
+    assert!(!code.contains("::yog_script_runtime"));
+    assert!(!code.contains("Task::start"));
+    let dir = std::env::temp_dir().join(format!("yog-ready-calls-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("main.rs");
+    std::fs::write(&source, format!("{code}\nfn main() {{ let t=YsReadyCalls::ys_Repeat(9); assert_eq!(t.result(),30); assert_eq!(t.result(),30); assert_eq!(YsReadyCalls::ys_Repeat(i32::MAX).result(),i32::MIN); assert!(YsReadyCalls::ys_Done(1).is_completed_successfully()); }}")).unwrap();
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for flags in [&[][..], &["-O"][..]] {
+        let exe = dir.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+        let output = Command::new(&rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&source)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{code}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(Command::new(&exe).status().unwrap().success());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn same_class_ready_calls_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("ReadyCalls.ys", READY_CALLS)],
+        r#"((java.util.function.Supplier<String>) () -> {
+        var result=t.ReadyCallsScript.ReadyCalls.Repeat(9);
+        if(!result.IsCompletedSuccessfully()||result.Result()!=30||result.Result()!=30) return "result";
+        if(t.ReadyCallsScript.ReadyCalls.Repeat(Integer.MAX_VALUE).Result()!=Integer.MIN_VALUE)return "wrap";
+        var done=t.ReadyCallsScript.ReadyCalls.Done(1);
+        done.Wait();
+        return done.IsCompletedSuccessfully()?"ok":"void";
+    }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "ok");
+}
