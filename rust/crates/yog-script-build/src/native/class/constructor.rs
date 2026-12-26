@@ -87,7 +87,7 @@ impl<'a> Fields<'a> {
             .of(value)
             .ok_or("native constructor value has no checked type")?;
         let actual = if let Some((key, item)) = scope.collections.dictionary(expected) {
-            emit::dictionary::layout(key, item)?
+            emit::dictionary::layout(key, item, scope)?
         } else if let Some(class) = scope.class_name(expected) {
             format!("Ys{class}")
         } else {

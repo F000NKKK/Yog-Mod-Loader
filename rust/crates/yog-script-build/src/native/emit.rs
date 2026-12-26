@@ -8,7 +8,7 @@ mod nullable;
 mod owned;
 pub(super) use binary_plan::checked_binary;
 pub(super) use body::Body;
-pub(super) use collection_scalar::float_equality;
+pub(super) use collection_scalar::{float_equality, key_expression};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -101,6 +101,7 @@ pub(super) struct Scope<'a> {
     pub classes: Option<&'a PublicClassMembers<'a>>,
     pub record_parameters: Option<BTreeSet<&'a str>>,
     pub record_types: BTreeSet<&'a str>,
+    pub record_hash_keys: BTreeSet<&'a str>,
     pub record_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
     pub record_fields: BTreeMap<&'a str, BTreeSet<&'a str>>,
     pub record_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,

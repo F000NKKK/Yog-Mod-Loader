@@ -28,7 +28,7 @@ fn float_comparison(left: &str, right: &str, any: &str, both: &str) -> String {
 /// Hash the canonical representation, without retaining observable order
 /// or constructing a boxed float key. All input expressions are evaluated
 /// exactly once, including calls with side effects.
-pub(super) fn key_expression(ty: &Type, value: &str) -> String {
+pub(in crate::native) fn key_expression(ty: &Type, value: &str) -> String {
     let canonical = match ty {
         Type::F32 => "0x7fc00000u32",
         Type::F64 => "0x7ff8000000000000u64",

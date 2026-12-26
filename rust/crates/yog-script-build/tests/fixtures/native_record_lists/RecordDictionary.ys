@@ -1,0 +1,40 @@
+public sealed class RecordDictionary {
+    private Dictionary<FloatSample, i64> _values;
+    private i32 _calls = 0;
+
+    public RecordDictionary() {
+        _values = new Dictionary<FloatSample, i64>();
+    }
+
+    private FloatSample ReadKey(FloatSample key) {
+        _calls += 1;
+        return key;
+    }
+
+    public bool TryPut(FloatSample key, i64 value) => _values.TryAdd(ReadKey(key), value);
+    public void Put(FloatSample key, i64 value) { _values[ReadKey(key)] = value; }
+    public readonly bool Has(FloatSample key) => _values.ContainsKey(key);
+    public readonly i64 Get(FloatSample key, i64 fallback) => _values.GetValueOrDefault(key, fallback);
+    public readonly i64 Read(FloatSample key) => _values[key];
+    public i64 Lookup(FloatSample key, i64 fallback) => _values.TryGetValue(ReadKey(key)) ?? fallback;
+    public bool Missing(FloatSample key) => _values.TryGetValue(ReadKey(key)) == null;
+    public readonly i32 Count => _values.Count;
+    public readonly i32 Calls => _calls;
+    public bool Remove(FloatSample key) => _values.Remove(key);
+    public void Clear() { _values.Clear(); }
+
+    public static bool Local(FloatSample first, FloatSample equal, FloatSample distinct) {
+        Dictionary<FloatSample, i32> values = new Dictionary<FloatSample, i32>();
+        values.Add(first, 9);
+        if (values.TryAdd(equal, 5) || !values.ContainsKey(equal)) { return false; }
+        values[distinct] = 8;
+        if (values.Count != 2 || values[equal] != 9 || values[distinct] != 8) { return false; }
+        return values.Remove(equal) && !values.ContainsKey(first) && values.ContainsKey(distinct);
+    }
+
+    public static void Duplicate(FloatSample first, FloatSample equal) {
+        let mut values = new Dictionary<FloatSample, i32>();
+        values.Add(first, 1);
+        values.Add(equal, 2);
+    }
+}

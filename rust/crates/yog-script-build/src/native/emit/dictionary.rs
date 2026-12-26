@@ -1,4 +1,4 @@
-//! An owned local or private-field scalar dictionary whose ordering cannot escape. Only
+//! An owned local or private-field dictionary with a proven scalar or value-record key. Only
 //! operations that do not observe insertion order are lowered to HashMap.
 //! Views, enumerators, arbitrary aliases and escaping values are rejected.
 
@@ -9,11 +9,17 @@ use yog_script_analyze::{
 };
 use yog_script_ids::system::DICTIONARY;
 
-pub(in crate::native) fn layout(key: &Type, value: &Type) -> Result<String> {
+pub(in crate::native) fn layout(key: &Type, value: &Type, scope: &Scope<'_>) -> Result<String> {
     let key = match key {
-        Type::F32 => "u32",
-        Type::F64 => "u64",
-        Type::I32 | Type::I64 | Type::Bool => collection_scalar::scalar(key)?,
+        Type::F32 => "u32".to_owned(),
+        Type::F64 => "u64".to_owned(),
+        Type::I32 | Type::I64 | Type::Bool => collection_scalar::scalar(key)?.to_owned(),
+        _ if scope
+            .record_name(key)
+            .is_some_and(|name| scope.record_hash_keys.contains(name)) =>
+        {
+            scope.collection_item(key)?
+        }
         _ => return Err("unsupported native dictionary key".into()),
     };
     Ok(format!(
@@ -27,12 +33,27 @@ pub(in crate::native) fn declared_layout(ty: &ast::Type, scope: &Scope<'_>) -> R
         .collections
         .written_dictionary(ty)
         .ok_or("native dictionary declaration requires the bundled type")?;
-    let key = super::decl_type(key)?;
+    let key = match &key.kind {
+        ast::TypeKind::Path { path, args }
+            if path.len() == 1
+                && args.is_empty()
+                && scope.record_hash_keys.contains(path[0].text.as_str()) =>
+        {
+            scope.decl_type(key)?
+        }
+        _ => super::decl_type(key)?,
+    };
     let value = super::decl_type(value)?;
     let key = match key.as_str() {
         "f32" => "u32",
         "f64" => "u64",
         "i32" | "i64" | "bool" => key.as_str(),
+        _ if key
+            .strip_prefix("Ys")
+            .is_some_and(|name| scope.record_hash_keys.contains(name)) =>
+        {
+            key.as_str()
+        }
         _ => return Err("unsupported native dictionary key declaration".into()),
     };
     if !matches!(value.as_str(), "i32" | "i64" | "bool" | "f32" | "f64") {
@@ -52,11 +73,11 @@ pub(super) fn local(
         .collections
         .dictionary(ty(types, value)?)
         .ok_or("expected native dictionary")?;
-    let layout = layout(key, item)?;
+    let layout = layout(key, item, scope)?;
     if let Some(declared) = declared
         && declared_layout(declared, scope)? != layout
     {
-        return Err("native dictionary local requires the exact scalar type".into());
+        return Err("native dictionary local requires the exact key or scalar value type".into());
     }
     let body = construct(value, types, scope)?;
     Ok(format!(
@@ -85,7 +106,7 @@ pub(super) fn construct(value: &Expr, types: &Types, scope: &Scope<'_>) -> Resul
         .collections
         .dictionary(ty(types, value)?)
         .ok_or("expected native dictionary")?;
-    let layout = layout(key, item)?;
+    let layout = layout(key, item, scope)?;
     if declared_layout(declared, scope)? != layout
         || !args.as_deref().unwrap_or_default().is_empty()
         || !init.is_empty()
@@ -120,7 +141,7 @@ fn mutable_place(receiver: &Expr, types: &Types, scope: &Scope<'_>) -> Result<St
 
 fn exact(value: &Expr, expected: &Type, types: &Types, scope: &Scope<'_>) -> Result<String> {
     if ty(types, value)? != expected || types.recast(value).is_some() {
-        return Err("native dictionary argument requires exact scalar type".into());
+        return Err("native dictionary argument requires exact key or scalar value type".into());
     }
     expression(value, types, scope)
 }

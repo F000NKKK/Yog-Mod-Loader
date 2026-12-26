@@ -159,6 +159,23 @@ window counts are accepted; custom extensions, callbacks, dynamic sources
 and arbitrary reference-class elements are not silently specialized.
 The JVM retains its generic implementation for these record queries.
 
+Owned native `Dictionary<Record, scalar>` now accepts exact positional
+value-record keys, including nested records. The record's generated
+`Hash` uses each immutable component, canonicalizes every `f32` NaN
+encoding and preserves signed zero, consistent with the structural Eq
+relation. The compiler independently checks declaration and checked key
+type; authored equality/hash hooks (also in nested components), arbitrary
+reference classes, aliases and order-observing operations remain rejected.
+Private instance fields and fresh locals use `HashMap<Record, scalar>`
+directly, including lookup, assignment, TryAdd/Add, Remove, Clear, and
+immediate nullable lookups. The internal bucket hash is deliberately
+not a cross-backend numerical GetHashCode result; no public hash ABI or
+iteration order is promised. Scalar values only; dictionary record values
+and general custom comparers are separate work. Actual Rust debug/-O
+and JVM tests cover distinct-but-equal nested records, 8,191 differently
+encoded NaNs, signed zero, duplicate rejection and once-only key
+evaluation, private-field ownership and negative custom-hook cases.
+
 The local release fixture `native_record_sequence_equal` compares the
 borrowed query with an explicit two-`ToArray` workaround using the same
 generated 16-byte nested records. Rust 1.100, nine alternating batches on

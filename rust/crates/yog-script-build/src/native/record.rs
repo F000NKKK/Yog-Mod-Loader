@@ -15,6 +15,7 @@ use super::{Result, RustSource, emit};
 pub(super) struct Records<'a> {
     shapes: BTreeMap<&'a str, &'a [Param]>,
     methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    hashable: BTreeSet<&'a str>,
 }
 
 impl<'a> Records<'a> {
@@ -29,7 +30,7 @@ impl<'a> Records<'a> {
         }
         let mut records = Self::default();
         loop {
-            let previous = records.shapes.len();
+            let previous = (records.shapes.len(), records.hashable.len());
             for (&name, &(params, body)) in &pending {
                 if params.iter().all(|p| records.declared_type(&p.ty).is_ok()) {
                     records.shapes.insert(name, params);
@@ -47,9 +48,17 @@ impl<'a> Records<'a> {
                             })
                             .collect(),
                     );
+                    if records.hashable_components(params)
+                        && !body.iter().any(|member| {
+                            matches!(&member.kind, DeclKind::Method(method)
+                                if equality_hook(&method.name.text))
+                        })
+                    {
+                        records.hashable.insert(name);
+                    }
                 }
             }
-            if previous == records.shapes.len() {
+            if previous == (records.shapes.len(), records.hashable.len()) {
                 return records;
             }
         }
@@ -58,6 +67,7 @@ impl<'a> Records<'a> {
     pub(super) fn bind(&self, scope: &mut emit::Scope<'a>) {
         scope.record_types.extend(self.shapes.keys().copied());
         scope.record_shapes.clone_from(&self.shapes);
+        scope.record_hash_keys.clone_from(&self.hashable);
         scope
             .record_fields
             .extend(self.shapes.iter().map(|(&name, params)| {
@@ -70,6 +80,20 @@ impl<'a> Records<'a> {
                 )
             }));
         scope.record_methods.clone_from(&self.methods);
+    }
+
+    /// The generated JVM record contract must not be overridden by an
+    /// authored equality or hash hook, including inside nested payloads.
+    fn hashable_components(&self, params: &[Param]) -> bool {
+        params.iter().all(|part| {
+            if equality_hook(&part.name.text) {
+                return false;
+            }
+            matches!(&part.ty.kind, TypeKind::Path { path, args }
+                if path.len() == 1 && args.is_empty()
+                && (matches!(path[0].text.as_str(), "i32" | "i64" | "f32" | "bool")
+                    || self.hashable.contains(path[0].text.as_str())))
+        })
     }
 
     fn declared_type(&self, ty: &ast::Type) -> Result<String> {
@@ -200,7 +224,10 @@ impl<'a> Records<'a> {
             args.join(", "),
             fields.join(", "),
         );
-        let code = format!("{code}{}", self.equality(name, components)?);
+        let mut code = format!("{code}{}", self.equality(name, components)?);
+        if self.hashable.contains(name) {
+            code.push_str(&self.hashing(name, components)?);
+        }
         Ok(RustSource::new(code, BTreeMap::new()))
     }
 
@@ -227,6 +254,25 @@ impl<'a> Records<'a> {
         };
         Ok(format!(
             "impl PartialEq for Ys{name} {{ #[inline] fn eq(&self, {other}: &Self) -> bool {{ {body} }} }}\nimpl Eq for Ys{name} {{}}\n"
+        ))
+    }
+
+    /// Hash precisely the same value equivalence classes as Eq, retaining
+    /// signed zero and collapsing all NaNs. Bucket hashes are internal;
+    /// this is not an implementation of the public JVM GetHashCode result.
+    fn hashing(&self, name: &str, components: &[Param]) -> Result<String> {
+        let mut body = String::new();
+        for part in components {
+            let field = emit::ident("f", &part.name.text)?;
+            let mut value = format!("self.{field}");
+            if self.declared_type(&part.ty)? == "f32" {
+                value = emit::key_expression(&Type::F32, &value);
+            }
+            body.push_str(&format!("::std::hash::Hash::hash(&{value}, state);"));
+        }
+        let state = if components.is_empty() { "_" } else { "state" };
+        Ok(format!(
+            "impl ::std::hash::Hash for Ys{name} {{ #[inline] fn hash<H: ::std::hash::Hasher>(&self, {state}: &mut H) {{ {body} }} }}\n"
         ))
     }
 
@@ -279,6 +325,12 @@ impl<'a> Records<'a> {
             }
         }
     }
+}
+
+fn equality_hook(name: &str) -> bool {
+    name.eq_ignore_ascii_case("equals")
+        || name.eq_ignore_ascii_case("hashCode")
+        || name.eq_ignore_ascii_case("getHashCode")
 }
 
 fn check_param(p: &Param) -> Result<()> {
