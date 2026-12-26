@@ -11,7 +11,7 @@ pub(super) fn scalar(ty: &Type) -> Result<&'static str> {
 
 /// Boxed System collection equality: exact zero encodings, one NaN
 /// equivalence class. Scalar arithmetic comparisons are not affected.
-pub(super) fn float_equality(left: &str, right: &str) -> String {
+pub(in crate::native) fn float_equality(left: &str, right: &str) -> String {
     float_comparison(left, right, "||", "&&")
 }
 

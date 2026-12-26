@@ -1,6 +1,7 @@
 //! Native positional records with transitively immutable scalar payloads.
 //! No object identity, escaping references, mutable components or implicit
-//! cloning are introduced into this subset.
+//! cloning are introduced into this subset. Equality follows the JVM record
+//! contract, including canonical NaNs and distinct signed zero.
 use std::collections::{BTreeMap, BTreeSet};
 
 use yog_script_analyze::{
@@ -199,7 +200,34 @@ impl<'a> Records<'a> {
             args.join(", "),
             fields.join(", "),
         );
+        let code = format!("{code}{}", self.equality(name, components)?);
         Ok(RustSource::new(code, BTreeMap::new()))
+    }
+
+    /// The positional components are the complete immutable record state.
+    /// Java record equality compares floats by canonical NaN/zero encoding;
+    /// the identical relation is reflexive and transitive in the Rust ABI.
+    fn equality(&self, name: &str, components: &[Param]) -> Result<String> {
+        let mut comparisons = Vec::with_capacity(components.len());
+        for part in components {
+            let field = emit::ident("f", &part.name.text)?;
+            let left = format!("self.{field}");
+            let right = format!("other.{field}");
+            let equal = if self.declared_type(&part.ty)? == "f32" {
+                format!("({})", emit::float_equality(&left, &right))
+            } else {
+                format!("{left} == {right}")
+            };
+            comparisons.push(equal);
+        }
+        let (other, body) = if comparisons.is_empty() {
+            ("_", "true".to_owned())
+        } else {
+            ("other", comparisons.join(" && "))
+        };
+        Ok(format!(
+            "impl PartialEq for Ys{name} {{ #[inline] fn eq(&self, {other}: &Self) -> bool {{ {body} }} }}\nimpl Eq for Ys{name} {{}}\n"
+        ))
     }
 
     fn expression(

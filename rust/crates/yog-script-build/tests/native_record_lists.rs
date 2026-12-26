@@ -1,5 +1,5 @@
 //! Native exact nested value-record lists use contiguous storage, without
-//! inferring equality or arbitrary owned-class/recursive collection ABI.
+//! arbitrary owned-class or recursive collection ABI.
 mod support;
 use yog_script_build::native::{NativeSource, lower_project};
 
@@ -92,9 +92,8 @@ fn same_authored_record_collection_on_jvm() {
 }
 
 #[test]
-fn unsupported_record_list_equality_and_aliases_remain_rejected() {
+fn unsupported_record_list_aliases_remain_rejected() {
     for text in [
-        "public sealed class Bad { public bool Test() { let l = new List<Sample>(); return l.Contains(new Sample(new Coordinate(0,0),0)); } }",
         "public sealed class Bad { public i32 Test(in List<Sample> source) { let other = source; return other.Count; } }",
         "public sealed class Bad { private readonly List<Sample> values = new List<Sample>(); public void Mutate(Sample value) { values[0] = value; } }",
         "public sealed class Bad { public void Mutate(in List<Sample> values, Sample value) { values[0] = value; } }",
@@ -244,10 +243,10 @@ fn record_windows_match_actual_jvm() {
 }
 
 #[test]
-fn record_windows_reject_callbacks_equality_and_nonrecord_classes() {
+fn record_windows_reject_callbacks_and_nonrecord_classes() {
     for text in [
         "using System.Linq; public sealed class Bad { public static i32 Run(in Sample[] values) => values.Where(x => x.Power > 0).Count(); }",
-        "using System.Linq; public sealed class Bad { public static bool Run(in Sample[] values, Sample needle) => values.Contains(needle); }",
+        "using System.Linq; public sealed class Bad { public static bool Run(in Bad[] values, Bad needle) => values.Contains(needle); }",
         "using System.Linq; public sealed class Bad { public static bool Run(in Bad[] values) => values.Any(); }",
         "using System.Linq; public sealed class Bad { public static Sample[] Run(in Sample[] values, i32 count) => values.Take(1 / count).ToArray(); }",
     ] {

@@ -212,11 +212,13 @@ impl ListCall<'_, '_> {
     fn find(&self, item: &Arg) -> Result<String> {
         let needle = self.argument(item, self.element)?;
         let place = &self.place;
-        if self.name == "Contains" && matches!(self.element, Type::I32 | Type::I64 | Type::Bool) {
+        let exact_equality = matches!(self.element, Type::I32 | Type::I64 | Type::Bool)
+            || self.scope.record_name(self.element).is_some();
+        if self.name == "Contains" && exact_equality {
             return Ok(format!("({place}).contains(&{needle})"));
         }
         let test = match self.element {
-            Type::I32 | Type::I64 | Type::Bool => "*v == needle".to_owned(),
+            _ if exact_equality => "*v == needle".to_owned(),
             Type::F32 | Type::F64 => collection_scalar::float_equality("v", "needle"),
             _ => return Err("unsupported native list equality type".into()),
         };

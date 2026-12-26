@@ -1,0 +1,26 @@
+using System.Linq;
+
+public sealed class RecordEquality {
+    public static i32 Find(in FloatSample[] values, FloatSample needle) {
+        let mut list = new List<FloatSample>(in values);
+        let index = list.IndexOf(needle);
+        let contains = list.Contains(needle);
+        let removed = list.Remove(needle);
+        if (contains != removed) {
+            return -999;
+        }
+        let next = list.IndexOf(needle);
+        return (index + 1) * 10000 + (next + 1) * 100 + list.Count;
+    }
+
+    public static bool Literal() {
+        let mut list = new List<Sample>();
+        list.Add(new Sample(new Coordinate(1, 2), 3));
+        return list.Contains(new Sample(new Coordinate(1, 2), 3));
+    }
+
+    public static bool Contains(in FloatSample[] values, FloatSample needle) => values.Contains(needle);
+
+    public static bool Window(in IReadOnlyList<FloatSample> values, FloatSample needle, i32 skip, i32 take) =>
+        values.Skip(skip).Take(take).Reverse().Contains(needle);
+}

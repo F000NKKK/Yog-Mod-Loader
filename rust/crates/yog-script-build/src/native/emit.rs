@@ -8,6 +8,7 @@ mod nullable;
 mod owned;
 pub(super) use binary_plan::checked_binary;
 pub(super) use body::Body;
+pub(super) use collection_scalar::float_equality;
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -143,13 +143,17 @@ impl WindowSource {
 }
 
 /// A proven generated Copy record only needs the same borrowed window and
-/// terminal rendering as primitives. No record equality or callback lowering.
+/// terminal rendering as primitives. Exact record equality consumes the
+/// same borrowed window without a callback or intermediate storage.
 pub(super) fn emit_value_window(
     plan: yog_script_analyze::ValueWindow<'_>,
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
-    if matches!(plan.terminal, PipelineTerminal::ElementAt(_)) {
+    if matches!(
+        plan.terminal,
+        PipelineTerminal::ElementAt(_) | PipelineTerminal::Contains { .. }
+    ) {
         return emit_pipeline(
             PrimitivePipeline {
                 source: plan.source,

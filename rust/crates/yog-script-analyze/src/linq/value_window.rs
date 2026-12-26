@@ -2,7 +2,10 @@
 //! The native backend must independently prove that the declared element is
 //! a generated Copy record; reference classes never gain a native ABI here.
 use super::{PipelineTerminal, PrimitiveStage, Type, Types};
-use crate::{CollectionKind, ast::Expr};
+use crate::{
+    CollectionKind,
+    ast::{Arg, Expr, ExprKind},
+};
 
 pub struct ValueWindow<'a> {
     pub source: &'a Expr,
@@ -19,7 +22,7 @@ impl Types {
             (
                 "Count" | "LongCount" | "Any" | "First" | "Last" | "Single" | "ToArray",
                 0
-            ) | ("ElementAt", 1)
+            ) | ("ElementAt" | "Contains", 1)
         ) {
             return None;
         }
@@ -28,15 +31,48 @@ impl Types {
         if self.method(call)?.type_args.as_slice() != std::slice::from_ref(&element) {
             return None;
         }
-        let (terminal, extra) = self.pipeline_terminal(name, args, &element, self.of(call)?)?;
-        if extra.is_some() {
-            return None;
-        }
+        let terminal = if name == "Contains" {
+            self.value_contains(args, &element, self.of(call)?)?
+        } else {
+            let (terminal, extra) = self.pipeline_terminal(name, args, &element, self.of(call)?)?;
+            if extra.is_some() {
+                return None;
+            }
+            terminal
+        };
         Some(ValueWindow {
             source: root,
             element,
             stages,
             terminal,
+        })
+    }
+
+    /// The needle is an already evaluated exact local value, never an
+    /// effectful call, conversion, custom comparer or reference alias.
+    fn value_contains<'a>(
+        &self,
+        args: &'a [Arg],
+        item: &Type,
+        result: &Type,
+    ) -> Option<PipelineTerminal<'a>> {
+        let [arg] = args else { return None };
+        let value = &arg.value;
+        if result != &Type::Bool
+            || arg.name.is_some()
+            || arg.pass.is_some()
+            || !matches!(value.kind, ExprKind::Ident(_))
+            || !self.is_local(value)
+            || self.of(value) != Some(item)
+            || self.operator(value).is_some()
+            || self.conversion(value).is_some()
+            || self.recast(value).is_some()
+        {
+            return None;
+        }
+        Some(PipelineTerminal::Contains {
+            value,
+            element: item.clone(),
         })
     }
 

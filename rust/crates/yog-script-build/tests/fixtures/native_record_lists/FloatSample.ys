@@ -1,0 +1,1 @@
+public record FloatSample(Sample SampleValue, f32 Value);

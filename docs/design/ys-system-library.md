@@ -130,6 +130,24 @@ System.Linq.Expressions       Expression<Func<…>> (`ys.md` §3)
 The checked overload, library declaration provenance, element type and storage produce one query plan shared by the JVM and native Rust renderers; source code uses ordinary `System.Linq` calls. On the JVM, direct `Count()`, `LongCount()`, `Any()`, `ToArray()` and `SequenceEqual()` on local, one-dimensional primitive arrays avoid the `IEnumerable<T>` adapter and boxing. `SequenceEqual` uses `java.util.Arrays.equals`, preserving the library's equality semantics (including floating-point NaN and signed zero) and null rejection. The JVM can select its own vectorized mismatch intrinsic. User-defined extensions, interface-typed sources, predicates, uncertain conversions and non-local expressions use the general sequence path, without changing evaluation order. `ToArray()` creates a detached primitive array using JVM array cloning, including when the source is empty. Native Rust also lowers `Count`, `LongCount`, `Any`, `ToArray` and `SequenceEqual` for local `i32`, `i64`, `bool`, `f32` and `f64` arrays directly against existing storage; `ToArray` explicitly copies the borrowed slice into owned storage. Integer and Boolean comparisons use slice equality, while floating-point comparison retains the existing JVM library's NaN and signed-zero semantics. Native local and private owned instance `List<T>` storage (`T` = `i32`, `i64`, `bool`, `f32`, `f64`) lowers to `Vec<T>`, and `in List<T>`, `in IReadOnlyList<T>`, `in IReadOnlyCollection<T>` and `in IEnumerable<T>` parameters use borrowed slices for provably contiguous sources. Array-to-sequence-view and list-to-sequence-view calls preserve storage without allocating an interface object. Read-only `foreach` over a borrowed contiguous primitive sequence emits a slice iterator yielding copied scalars; early `break` and `continue` preserve loop behavior. Dynamic enumerable implementations, mutable iteration, escaping views and async iteration are outside this native subset. Empty and contiguous-source construction, indexing, `Count`, `IsReadOnly`, `Add`, `AddRange`, `Insert`, `Remove`, `RemoveAt`, `Clear`, `Reverse`, `Contains`, `IndexOf`, `ToArray` and integral/Boolean `Sort` are supported in this subset; the same primitive LINQ terminals can use the native view. Private instance fields require fresh owned list initialization; field access and supported calls use the vector directly, and `ToArray` returns a detached copy. Arbitrary implementations of the interface, escaping lists, interface fields, field aliasing/reassignment, general enumerable sources, other native types and terminals are rejected explicitly. The JVM still uses the general sequence implementation for interface sources and callbacks. Neither backend silently substitutes a user-authored extension.
 
 
+#### Native positional-record equality
+
+For plain, transitively immutable positional records with native scalar or
+nested record components, generated Rust implements the same structural
+equality as the JVM record. Integral and Boolean fields compare by value;
+`f32` fields compare their zero encodings distinctly and treat every NaN
+encoding as equal, recursively through nested records. This is record
+equality, not a change to IEEE scalar arithmetic.
+
+Owned native `List<Record>` supports `Contains`, `IndexOf` and first-match
+`Remove` using this exact relation. Immediate LINQ `Contains` over a
+checked contiguous record sequence and bounded `Take`/`Skip`/suffix/reverse
+windows borrows the original storage and evaluates an already-bound exact
+record needle once. No boxed records, intermediary list or custom comparer
+are introduced. Arbitrary classes, custom equality, effectful LINQ needles,
+escaped aliases and recursive reference containers remain outside the
+native proof; the JVM retains its general sequence path.
+
 #### Fixed-width floating sequence equality
 
 The generated native floating terminal compares 64-byte chunks (16 f32 or
