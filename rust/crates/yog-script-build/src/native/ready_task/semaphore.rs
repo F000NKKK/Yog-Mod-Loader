@@ -40,6 +40,16 @@ impl ReadyBody<'_> {
     }
 
     pub(super) fn semaphore_local(&self, value: &Expr) -> Result<Option<String>> {
+        // An exact immutable alias shares permit authority, just as a
+        // forwarded parameter does. No mutable or converted handle is inferred.
+        if matches!(value.kind, ExprKind::Ident(_))
+            && self.types.conversion(value).is_none()
+            && self.types.recast(value).is_none()
+            && self.types.operator(value).is_none()
+            && let Some(receiver) = self.semaphore_receiver(value)?
+        {
+            return Ok(Some(format!("{receiver}.clone()")));
+        }
         let ExprKind::New {
             ty: Some(ty),
             args,

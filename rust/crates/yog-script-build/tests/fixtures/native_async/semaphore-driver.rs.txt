@@ -55,5 +55,19 @@ fn main() {
     assert_eq!(pending_gate.current_count(),0);
     pending_gate.release(1).unwrap();
     assert_eq!(pending_gate.current_count(),1);
+    let alias_gate = Semaphore::new(0,1).unwrap();
+    let alias_source = CancellationSource::new();
+    let other_source = CancellationSource::new();
+    let alias = scheduler.with_context(|| YsSemaphoreWork::ys_AliasAcquire(alias_gate.clone(),alias_source.token(),10));
+    let live = scheduler.with_context(|| YsSemaphoreWork::ys_AliasAcquire(alias_gate.clone(),other_source.token(),20));
+    assert!(!alias.is_completed() && !live.is_completed());
+    alias_source.cancel();
+    assert!(matches!(wait(alias.observe()), Err(TaskError::Cancelled)));
+    assert!(!live.is_completed());
+    alias_gate.release(1).unwrap();
+    assert_eq!(*wait(live.observe()).unwrap(),20);
+    assert_eq!(*wait(live.observe()).unwrap(),20);
+    assert_eq!(alias_gate.current_count(),0);
+    assert!(*wait(YsSemaphoreWork::ys_AliasLocal().observe()).unwrap());
     scheduler.shutdown(Duration::from_secs(1));
 }

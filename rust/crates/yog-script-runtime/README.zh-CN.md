@@ -54,6 +54,7 @@ TryWrite、Complete 以及直接等待 ReadAsync、WriteAsync、WaitToReadAsync 
 
 实验性原生 `--runtime` 后端支持 System.Threading.Semaphore 的拥有型参数或
 不可变局部构造（一个或两个 i32 参数），以及 WaitAsync、CurrentCount、Release。
+Semaphore 与 CancellationToken 的精确不可变局部别名只克隆共享句柄，原句柄跨 await 仍可用；不支持可变句柄及取消源别名。
 JVM 和 Rust 均验证初始容量和释放数量，防止整数溢出及部分状态更新。
 WaitAsync 立即预留许可或按 FIFO 排队，重复等待不会重复获取许可，
 丢弃观察者也不会撤销预留。直接 await 降级为 acquire().await?，

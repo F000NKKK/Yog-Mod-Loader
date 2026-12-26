@@ -107,8 +107,18 @@ impl ReadyBody<'_> {
         if self.checked(value)? != &Type::own(CANCELLATION_TOKEN) {
             return Ok(None);
         }
-        // An inferred Token or None local is a fresh read-only handle;
-        // other token aliases are not yet lowered.
+        // An exact checked immutable local shares the existing signal.
+        // Clone the handle, never its source or cancellation state.
+        if matches!(value.kind, ExprKind::Ident(_))
+            && self.types.conversion(value).is_none()
+            && self.types.recast(value).is_none()
+            && self.types.operator(value).is_none()
+        {
+            let token = self
+                .token_expression(value)?
+                .ok_or("native cancellation token alias requires a checked local")?;
+            return Ok(Some(format!("{token}.clone()")));
+        }
         if !matches!(value.kind, ExprKind::Member { .. }) {
             return Err("native cancellation token local requires Token or None".into());
         }

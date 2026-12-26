@@ -51,5 +51,17 @@
             if(!permit.IsCompletedSuccessfully()||raceGate.CurrentCount()!=0) return "release race lost permit";
         }
     }
+    var aliasGate = new dev.yog.script.threading.Semaphore(0,1);
+    var aliasSource = new dev.yog.script.threading.CancellationTokenSource();
+    var otherSource = new dev.yog.script.threading.CancellationTokenSource();
+    var alias = t.SemaphoreWorkScript.SemaphoreWork.AliasAcquire(aliasGate,aliasSource.Token(),10);
+    var live = t.SemaphoreWorkScript.SemaphoreWork.AliasAcquire(aliasGate,otherSource.Token(),20);
+    if(alias.IsCompleted()||live.IsCompleted()) return "alias early";
+    aliasSource.Cancel();
+    try { alias.Result(); return "alias cancellation"; } catch(java.util.concurrent.CancellationException expected) {}
+    if(live.IsCompleted()) return "alias cancelled other";
+    aliasGate.Release();
+    if(live.Result()!=20||live.Result()!=20||aliasGate.CurrentCount()!=0) return "alias permit";
+    if(!t.SemaphoreWorkScript.SemaphoreWork.AliasLocal().Result()) return "local alias";
     return "PASS";
 }).get()

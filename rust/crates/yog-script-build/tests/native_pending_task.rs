@@ -804,8 +804,12 @@ fn semaphore_uses_the_same_eager_materialized_task_runtime() {
         name: "SemaphoreWork.ys",
         text: SEMAPHORE_WORK,
     }];
-    assert!(lower_project(&source).is_ok());
+    lower_project(&source).unwrap();
     let code = lower_project_with_runtime(&source).unwrap().code;
+    assert!(code.contains("let v_other = v_gate.clone();"), "{code}");
+    assert!(code.contains("let v_second = v_other.clone();"), "{code}");
+    assert!(code.contains("let v_signal = v_token.clone();"), "{code}");
+    assert!(code.contains("let v_same = v_signal.clone();"), "{code}");
     assert!(code.contains(".wait_async()"), "{code}");
     assert!(code.contains(".acquire().await?"), "{code}");
     assert!(code.contains(".wait_async_cancellable(&"), "{code}");
@@ -831,10 +835,12 @@ fn semaphore_source_matches_real_jvm() {
 }
 
 #[test]
-fn semaphore_lowering_refuses_shadowed_contract_and_unchecked_alias() {
+fn semaphore_lowering_refuses_shadowed_contract_and_mutable_alias() {
     for source in [
         "using System.Threading.Tasks; public sealed class Semaphore { public Task WaitAsync() => Task.CompletedTask; } public sealed class Use { public static async Task<i32> Read(Semaphore gate) { await gate.WaitAsync(); return 1; } }",
-        "using System.Threading; using System.Threading.Tasks; public sealed class Use { public static async Task<i32> Read(Semaphore gate) { let other = gate; await other.WaitAsync(); return 1; } }",
+        "using System.Threading; using System.Threading.Tasks; public sealed class Use { public static async Task<i32> Read(Semaphore gate) { let mut other = gate; await other.WaitAsync(); return 1; } }",
+        "using System.Threading; using System.Threading.Tasks; public sealed class Use { public static async Task<i32> Read(CancellationToken token) { let mut alias = token; return 1; } }",
+        "using System.Threading; using System.Threading.Tasks; public sealed class Use { public static async Task<i32> Read(Semaphore gate) { let alias = gate; alias = new Semaphore(1); await alias.WaitAsync(); return 1; } }",
         "using System.Threading; using System.Threading.Tasks; public sealed class Use { public static async Task<i32> Read(Semaphore gate) { gate.Wait(); return 1; } }",
         "using System.Threading; using System.Threading.Tasks; public sealed class CancellationToken {} public sealed class Use { public static async Task<i32> Read(Semaphore gate, CancellationToken token) { await gate.WaitAsync(token); return 1; } }",
     ] {

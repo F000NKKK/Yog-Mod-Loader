@@ -201,6 +201,7 @@ The bundled `System.Threading.Semaphore` supports checked native
 runtime-backed lowering of an owned semaphore parameter or an immutable local
 created with one/two i32 counts. `WaitAsync()`, `CurrentCount` and
 `Release([count])` use the same reference-counted native semaphore state.
+Exact immutable local aliases of the bundled Semaphore and CancellationToken clone only the shared handle, keeping the original valid through suspension. Mutable/rebound handles and aliases of cancellation sources remain outside this subset.
 The JVM and Rust implementations validate initial/maximum counts and
 positive releases without signed overflow or partial state mutation.
 

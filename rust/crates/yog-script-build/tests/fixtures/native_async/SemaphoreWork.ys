@@ -57,4 +57,31 @@ public sealed class SemaphoreWork {
         await gate.WaitAsync(CancellationToken.None);
         return pending.IsCanceled && gate.CurrentCount == 0;
     }
+
+    public static async Task<i32> AliasAcquire(Semaphore gate, CancellationToken token, i32 value) {
+        let other = gate;
+        let second = other;
+        let signal = token;
+        let same = signal;
+        let permit = second.WaitAsync(same);
+        await permit;
+        await permit;
+        return value + gate.CurrentCount + other.CurrentCount;
+    }
+
+    public static async Task<bool> AliasLocal() {
+        let gate = new Semaphore(0, 1);
+        let other = gate;
+        let source = new CancellationTokenSource();
+        let token = source.Token;
+        let signal = token;
+        let pending = other.WaitAsync(signal);
+        source.Cancel();
+        gate.Release();
+        let none = CancellationToken.None;
+        let noCancel = none;
+        await other.WaitAsync(noCancel);
+        return token.IsCancellationRequested && signal.IsCancellationRequested
+            && pending.IsCanceled && !noCancel.CanBeCanceled && gate.CurrentCount == 0;
+    }
 }
