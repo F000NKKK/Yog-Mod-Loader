@@ -20,8 +20,22 @@ public final class Once<T> extends TypedObject {
     @SuppressWarnings("unused") // Reached through VALUE.
     private volatile Object value = UNSET;
 
+    /** Guarded by this monitor, including recursive initialization. */
+    private boolean initializing;
+
     public boolean TrySet(T value) {
-        return VALUE.compareAndSet(this, UNSET, value);
+        if (VALUE.getAcquire(this) != UNSET) {
+            return false;
+        }
+        synchronized (this) {
+            // Share the cold-path reservation with GetOrInit. The only
+            // initializer visible under the monitor is a recursive caller.
+            if (initializing || VALUE.getAcquire(this) != UNSET) {
+                return false;
+            }
+            VALUE.setRelease(this, value);
+            return true;
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -33,8 +47,16 @@ public final class Once<T> extends TypedObject {
         synchronized (this) {
             v = VALUE.getAcquire(this);
             if (v == UNSET) {
-                v = make.Invoke();
-                VALUE.setRelease(this, v);
+                if (initializing) {
+                    throw new IllegalStateException("recursive Once initialization");
+                }
+                initializing = true;
+                try {
+                    v = make.Invoke();
+                    VALUE.setRelease(this, v);
+                } finally {
+                    initializing = false;
+                }
             }
         }
         return (T) v;

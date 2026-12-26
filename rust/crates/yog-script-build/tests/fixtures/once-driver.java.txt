@@ -1,0 +1,162 @@
+((java.util.function.Supplier<String>) () -> {
+    class Case {
+        void await(java.util.concurrent.CountDownLatch latch) {
+            try {
+                if (!latch.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                    throw new AssertionError("latch timeout");
+            } catch (InterruptedException error) { throw new AssertionError(error); }
+        }
+        void join(Thread thread) {
+            try {
+                thread.join(5000);
+                if (thread.isAlive()) throw new AssertionError("thread timeout");
+            } catch (InterruptedException error) { throw new AssertionError(error); }
+        }
+        String race(boolean fail) {
+            var slot = t.OnceProbeScript.OnceProbe.Text();
+            var entered = new java.util.concurrent.CountDownLatch(1);
+            var release = new java.util.concurrent.CountDownLatch(1);
+            var setStarted = new java.util.concurrent.CountDownLatch(1);
+            var made = new java.util.concurrent.atomic.AtomicReference<String>();
+            var error = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+            var accepted = new java.util.concurrent.atomic.AtomicBoolean();
+            var failure = new IllegalArgumentException("factory");
+            var initializer = Thread.ofPlatform().daemon().unstarted(() -> {
+                try {
+                    made.set(slot.GetOrInit(() -> {
+                        entered.countDown();
+                        await(release);
+                        if (fail) throw failure;
+                        return "factory";
+                    }));
+                } catch (Throwable caught) { error.set(caught); }
+            });
+            var setter = Thread.ofPlatform().daemon().unstarted(() -> {
+                setStarted.countDown();
+                accepted.set(slot.TrySet("setter"));
+            });
+            initializer.start();
+            try {
+                await(entered);
+                if (slot.IsSet() || slot.Get() != null) return "premature publication";
+                setter.start();
+                await(setStarted);
+                // The old implementation returns before the factory completes.
+                // The fixed implementation waits for the reserved initialization.
+                // Observe one of these states rather than sleep for a race.
+                long until = System.nanoTime() + 5_000_000_000L;
+                while (setter.isAlive() && setter.getState() != Thread.State.BLOCKED) {
+                    if (System.nanoTime() >= until) return "writer did not settle or wait";
+                    Thread.yield();
+                }
+            } finally { release.countDown(); }
+            join(initializer);
+            join(setter);
+            if (fail) {
+                if (error.get() != failure || !accepted.get() || !"setter".equals(slot.Get()))
+                    return "failed initializer did not release its reservation";
+            } else if (error.get() != null || accepted.get() ||
+                       !"factory".equals(made.get()) || !"factory".equals(slot.Get())) {
+                return "successful TrySet was overwritten or factory was displaced";
+            }
+            return slot.IsSet() ? "PASS" : "missing publication";
+        }
+        String nullableAndRetry() {
+            var optional = t.OnceProbeScript.OnceProbe.Optional();
+            var nested = new java.util.concurrent.atomic.AtomicInteger();
+            if (optional.GetOrInit(() -> {
+                if (optional.TrySet("nested")) throw new AssertionError("reentrant setter won");
+                try {
+                    optional.GetOrInit(() -> { nested.incrementAndGet(); return "nested"; });
+                    throw new AssertionError("recursive factory accepted");
+                } catch (IllegalStateException expected) {}
+                return null;
+            }) != null || !optional.IsSet() || optional.Get() != null ||
+                optional.TrySet("late") || nested.get() != 0 ||
+                optional.GetOrInit(() -> { throw new AssertionError("null was not published"); }) != null)
+                return "null or reentrancy semantics";
+            var setNull = t.OnceProbeScript.OnceProbe.Optional();
+            if (!setNull.TrySet(null) || !setNull.IsSet() || setNull.Get() != null ||
+                setNull.TrySet("replacement")) return "explicit null setter";
+            var retry = t.OnceProbeScript.OnceProbe.Text();
+            try {
+                retry.GetOrInit(() -> { throw new IllegalStateException("retry"); });
+                return "failure lost";
+            } catch (IllegalStateException expected) {}
+            if (retry.IsSet() || retry.Get() != null || !"retried".equals(retry.GetOrInit(() -> "retried")))
+                return "retry failed";
+            return "PASS";
+        }
+        String concurrentFactories() {
+            var shared = t.OnceProbeScript.OnceProbe.ObjectSlot();
+            class Published { int number; }
+            var calls = new java.util.concurrent.atomic.AtomicInteger();
+            var errors = new java.util.concurrent.ConcurrentLinkedQueue<Throwable>();
+            var start = new java.util.concurrent.CountDownLatch(1);
+            var threads = new Thread[8];
+            var results = new Object[threads.length];
+            for (int i = 0; i < threads.length; i++) {
+                final int index = i;
+                threads[i] = Thread.ofPlatform().daemon().start(() -> {
+                    try {
+                        await(start);
+                        Object result = shared.GetOrInit(() -> {
+                            calls.incrementAndGet();
+                            var published = new Published();
+                            published.number = 42;
+                            return published;
+                        });
+                        results[index] = result;
+                        if (((Published) result).number != 42 || shared.Get() != result)
+                            throw new AssertionError("unsafe publication");
+                    } catch (Throwable error) { errors.add(error); }
+                });
+            }
+            start.countDown();
+            for (var thread : threads) join(thread);
+            if (!errors.isEmpty() || calls.get() != 1) return "multiple factories or unsafe publication";
+            for (var result : results) if (result != shared.Get()) return "different identity";
+            // Already-published observations and failed setters must not acquire
+            // the cold initialization monitor (the logging and DI hot paths).
+            var fastResult = new java.util.concurrent.atomic.AtomicBoolean();
+            var fast = Thread.ofPlatform().daemon().unstarted(() -> {
+                fastResult.set(shared.GetOrInit(() -> { throw new AssertionError("late factory"); }) ==
+                    shared.Get() && shared.IsSet() && !shared.TrySet(new Object()));
+            });
+            synchronized (shared) {
+                fast.start();
+                join(fast);
+            }
+            if (!fastResult.get()) return "published fast path failed";
+            return "PASS";
+        }
+        String competingSetters() {
+            var threads = new Thread[8];
+            var setOnly = t.OnceProbeScript.OnceProbe.ObjectSlot();
+            var winners = new java.util.concurrent.atomic.AtomicInteger();
+            var setStart = new java.util.concurrent.CountDownLatch(1);
+            var winner = new java.util.concurrent.atomic.AtomicReference<Object>();
+            for (int i = 0; i < threads.length; i++) {
+                threads[i] = Thread.ofPlatform().daemon().start(() -> {
+                    await(setStart);
+                    var proposed = new Object();
+                    if (setOnly.TrySet(proposed)) { winners.incrementAndGet(); winner.set(proposed); }
+                });
+            }
+            setStart.countDown();
+            for (var thread : threads) join(thread);
+            if (winners.get() != 1 || setOnly.Get() != winner.get()) return "multiple setters";
+            return "PASS";
+        }
+    }
+    var check = new Case();
+    for (boolean fail : new boolean[]{false, true}) {
+        String result = check.race(fail);
+        if (!result.equals("PASS")) return result;
+    }
+    String result = check.nullableAndRetry();
+    if (!result.equals("PASS")) return result;
+    result = check.concurrentFactories();
+    if (!result.equals("PASS")) return result;
+    return check.competingSetters();
+}).get()

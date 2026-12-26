@@ -57,6 +57,17 @@ in user code, and the GC moves nothing a mod sees).
 | `Once<T>` | Rust `OnceCell`/`OnceLock`, C# `LazyInitializer` | Set once: `TrySet(v)`, `GetOrInit(f)`, `Get()` gives `T?`. Thread-safe; on one thread it's lowered to `OnceCell`. |
 | `Lazy<T>` | C# `Lazy<T>`, Rust `LazyLock` | `Once<T>` plus its factory, which is how it's written in the library. |
 
+On the JVM, `Once<T>` reserves one cold initialization under its monitor.
+`TrySet` and competing factories cannot replace a published value. A
+failed factory releases the reservation without publishing, and a waiting
+setter or factory may then succeed. Null is a valid published value.
+Same-thread recursive initialization of the same cell is rejected on this backend
+(a recursive `TrySet` returns false). Once published, Get, GetOrInit,
+IsSet and failed TrySet use only an acquire read, without taking the
+initialization monitor. This is the shared lazy activation/worker
+startup path used by DI and Logging.
+
+
 Dropped, expressed through the above: `SpinLock`/`SpinWait` (a loop over
 `Atomic.CompareExchange` with `Thread.SpinWait(n)`), C#'s `Monitor.Enter`
 on an arbitrary object (use a `Lock<T>`), `Interlocked` as a static class
@@ -184,7 +195,7 @@ As built (step 3):
 | `Lock<T>` | `ReentrantLock` + `Condition` | `yog_sync::Mutex` + `Condvar` |
 | `ReadWriteLock<T>` | `ReentrantReadWriteLock` | `yog_sync::RwLock` |
 | `Atomic<T>` | `VarHandle` (each ordering) / `Atomic*` | `std::sync::atomic` |
-| `Once<T>`, `Lazy<T>` | a `VarHandle` CAS on a field | `OnceCell`/`OnceLock`, `LazyLock` |
+| `Once<T>`, `Lazy<T>` | acquire/release field, cold initialization monitor | `OnceCell`/`OnceLock`, `LazyLock` |
 | `Semaphore`, `Signal`, `Countdown`, `Barrier` | `java.util.concurrent` | in `yog-sync`, over `Mutex`/`Condvar` |
 | `Channel<T>` | `java.util.concurrent` queues + `CompletableFuture` waiters | in `yog-sync` (crossbeam-like, no new dependency without approval) |
 | `Thread` | `java.lang.Thread` (`Thread.ofVirtual()` for the pool's) | `std::thread` (scoped: `thread::scope`) |

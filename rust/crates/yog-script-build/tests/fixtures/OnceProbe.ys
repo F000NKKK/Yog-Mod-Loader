@@ -1,0 +1,5 @@
+public static class OnceProbe {
+    public static Once<string> Text() => new Once<string>();
+    public static Once<string?> Optional() => new Once<string?>();
+    public static Once<object> ObjectSlot() => new Once<object>();
+}
