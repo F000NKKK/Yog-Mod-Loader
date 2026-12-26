@@ -30,6 +30,15 @@ impl ReadyBody<'_> {
         Ok(Some(emit::ident("v", name)?))
     }
 
+    /// Forward an exact bundled local while keeping the caller's permit
+    /// authority available after the child task suspends.
+    pub(super) fn semaphore_argument(&self, value: &Expr) -> Result<String> {
+        let receiver = self
+            .semaphore_receiver(value)?
+            .ok_or("native async call requires a checked Semaphore handle")?;
+        Ok(format!("{receiver}.clone()"))
+    }
+
     pub(super) fn semaphore_local(&self, value: &Expr) -> Result<Option<String>> {
         let ExprKind::New {
             ty: Some(ty),

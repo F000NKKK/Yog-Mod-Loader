@@ -1,0 +1,13 @@
+using System.Threading;
+using System.Threading.Tasks;
+
+public sealed class AsyncSemaphoreWorker {
+    public static async Task<i32> Acquire(Semaphore gate, CancellationToken token, i32 value) {
+        let permit = gate.WaitAsync(token);
+        await permit;
+        await permit;
+        return value + gate.CurrentCount;
+    }
+
+    public static async Task<i32> Release(Semaphore gate, i32 count) => gate.Release(count);
+}

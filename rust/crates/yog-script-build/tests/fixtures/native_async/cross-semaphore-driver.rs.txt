@@ -1,0 +1,39 @@
+use yog_script_runtime::{Semaphore, CancellationSource, CancellationToken};
+fn main() {
+    let workers = NonZeroUsize::new(2).unwrap();
+    let plan = yog_scheduler_plan(workers);
+    assert_eq!(plan, SchedulerPlan::new(workers, DriverPlan::Compute));
+    let scheduler = Scheduler::from_plan(plan).unwrap();
+    let gate = Semaphore::new(1,1).unwrap();
+    let cycle = scheduler.with_context(|| YsAsyncSemaphoreCoordinator::ys_Cycle(gate.clone(),CancellationToken::none()));
+    assert_eq!(*wait(cycle.observe()).unwrap(),30);
+    assert_eq!(*wait(cycle.observe()).unwrap(),30);
+    assert_eq!(gate.current_count(),0);
+    assert_eq!(*wait(scheduler.with_context(YsAsyncSemaphoreCoordinator::ys_Local).observe()).unwrap(),7);
+
+    let one = CancellationSource::new();
+    let two = CancellationSource::new();
+    let first = scheduler.with_context(|| YsAsyncSemaphoreCoordinator::ys_Pending(gate.clone(),one.token()));
+    let second = scheduler.with_context(|| YsAsyncSemaphoreCoordinator::ys_Pending(gate.clone(),two.token()));
+    assert!(!first.is_completed() && !second.is_completed());
+    one.cancel();
+    assert_eq!(wait(first.observe()).unwrap_err(),TaskError::Cancelled);
+    assert_eq!(wait(first.observe()).unwrap_err(),TaskError::Cancelled);
+    gate.release(1).unwrap();
+    assert_eq!(*wait(second.observe()).unwrap(),30);
+    two.cancel();
+    assert_eq!(*wait(second.observe()).unwrap(),30);
+    assert_eq!(gate.current_count(),0);
+    gate.release(1).unwrap();
+    assert_eq!(gate.current_count(),1);
+
+    let source = CancellationSource::new();
+    let signal = TaskCompletionSource::new();
+    let after = scheduler.with_context(|| YsAsyncSemaphoreCoordinator::ys_AfterGate(gate.clone(),source.token(),signal.task()));
+    source.cancel();
+    assert!(!after.is_completed());
+    signal.try_set_result(4);
+    assert_eq!(wait(after.observe()).unwrap_err(),TaskError::Cancelled);
+    assert_eq!(gate.current_count(),1);
+    scheduler.shutdown(Duration::from_secs(1));
+}

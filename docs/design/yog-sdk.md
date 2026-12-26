@@ -173,13 +173,16 @@ valid across suspension; no transient JVM/Rust string bridge is required.
 
 Resolved non-generic static async calls in the selected native project accept
 exact positional scalar/void Task signatures, checked bundled scalar channel
-roots and endpoints, and cancellation tokens. Passing a named local channel,
-reader, writer or token shares its existing runtime handle; accessing a
-bundled Reader, Writer or Token property already produces a shared handle.
+roots and endpoints, local semaphores, and cancellation tokens. Passing a
+named local channel, reader, writer, semaphore or token shares its existing
+runtime handle; accessing a bundled Reader, Writer or Token property
+already produces a shared handle.
 The caller can reuse its local after the callee suspends, and cancellation
-observed by the callee is the same cancellation as in the caller. A separate
-awaited task is not implicitly cancelled. The existing eager callee task and
-scheduler are reused rather than creating a forwarding worker. Unsupported
+observed by the callee is the same cancellation as in the caller. The
+semaphore's available permits are shared, including after a child completes
+or cancels. A separate awaited task is not implicitly cancelled. The existing
+eager callee task and scheduler are reused rather than creating a forwarding
+worker. Unsupported
 handle expressions, unrelated types, named arguments and implicit conversions
 are rejected rather than approximated. General object and generic task-value
 arguments are not implied by this subset.

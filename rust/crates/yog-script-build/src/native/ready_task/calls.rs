@@ -7,7 +7,7 @@ use yog_script_analyze::{
 };
 use yog_script_ids::{
     members::FROM_RESULT,
-    system::{CANCELLATION_TOKEN, CHANNEL, CHANNEL_READER, CHANNEL_WRITER, TASK},
+    system::{CANCELLATION_TOKEN, CHANNEL, CHANNEL_READER, CHANNEL_WRITER, SEMAPHORE, TASK},
 };
 
 use super::{Materialized, ReadyBody, Result, emit, task_scalar};
@@ -114,6 +114,9 @@ impl ReadyBody<'_> {
             } else {
                 token
             });
+        }
+        if expected == &Type::own(SEMAPHORE) {
+            return self.semaphore_argument(&arg.value);
         }
         task_scalar(expected)?;
         self.scalar(&arg.value)

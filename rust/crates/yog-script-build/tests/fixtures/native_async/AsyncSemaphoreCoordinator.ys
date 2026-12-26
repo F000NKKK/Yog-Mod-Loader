@@ -1,0 +1,26 @@
+using System.Threading;
+using System.Threading.Tasks;
+
+public sealed class AsyncSemaphoreCoordinator {
+    public static async Task<i32> Cycle(Semaphore gate, CancellationToken token) {
+        let first = await AsyncSemaphoreWorker.Acquire(gate, token, 10);
+        let prior = await AsyncSemaphoreWorker.Release(gate, 1);
+        let second = await AsyncSemaphoreWorker.Acquire(gate, token, 20);
+        return first + prior + second + gate.CurrentCount;
+    }
+
+    public static async Task<i32> Local() {
+        let gate = new Semaphore(1, 1);
+        let value = await AsyncSemaphoreWorker.Acquire(gate, CancellationToken.None, 6);
+        await AsyncSemaphoreWorker.Release(gate, 1);
+        return value + gate.CurrentCount;
+    }
+
+    public static async Task<i32> Pending(Semaphore gate, CancellationToken token) =>
+        await AsyncSemaphoreWorker.Acquire(gate, token, 30);
+
+    public static async Task<i32> AfterGate(Semaphore gate, CancellationToken token, Task<i32> signal) {
+        let value = await signal;
+        return value + await AsyncSemaphoreWorker.Acquire(gate, token, 1);
+    }
+}

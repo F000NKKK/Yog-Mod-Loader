@@ -1,0 +1,27 @@
+((java.util.function.Supplier<String>) () -> {
+    var gate = new dev.yog.script.threading.Semaphore(1,1);
+    var cycle = t.AsyncSemaphoreCoordinatorScript.AsyncSemaphoreCoordinator.Cycle(gate,dev.yog.script.threading.CancellationToken.None());
+    if(cycle.Result()!=30||cycle.Result()!=30||gate.CurrentCount()!=0)return "cycle";
+    if(t.AsyncSemaphoreCoordinatorScript.AsyncSemaphoreCoordinator.Local().Result()!=7)return "local";
+    var one = new dev.yog.script.threading.CancellationTokenSource();
+    var two = new dev.yog.script.threading.CancellationTokenSource();
+    var first = t.AsyncSemaphoreCoordinatorScript.AsyncSemaphoreCoordinator.Pending(gate,one.Token());
+    var second = t.AsyncSemaphoreCoordinatorScript.AsyncSemaphoreCoordinator.Pending(gate,two.Token());
+    if(first.IsCompleted()||second.IsCompleted())return "early";
+    one.Cancel();
+    for(int i=0;i<2;i++){try{first.Result();return "not cancelled";}catch(java.util.concurrent.CancellationException expected){}}
+    gate.Release();
+    if(second.Result()!=30)return "lost permit";
+    two.Cancel();
+    if(second.Result()!=30||gate.CurrentCount()!=0)return "changed shared result";
+    gate.Release();
+    if(gate.CurrentCount()!=1)return "wrong remaining count";
+    var source = new dev.yog.script.threading.CancellationTokenSource();
+    var signal = new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var after = t.AsyncSemaphoreCoordinatorScript.AsyncSemaphoreCoordinator.AfterGate(gate,source.Token(),signal.Task());
+    source.Cancel();
+    if(after.IsCompleted())return "unrelated task cancelled";
+    signal.SetResult(4);
+    try{after.Result();return "not cancelled after gate";}catch(java.util.concurrent.CancellationException expected){}
+    return gate.CurrentCount()==1?"ok":"cancel consumed permit";
+}).get()

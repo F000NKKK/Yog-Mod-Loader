@@ -1527,3 +1527,85 @@ fn cross_class_channel_handles_reject_unproven_arguments() {
         );
     }
 }
+
+const SEMAPHORE_WORKER: &str = include_str!("fixtures/native_async/AsyncSemaphoreWorker.ys");
+const SEMAPHORE_COORDINATOR: &str =
+    include_str!("fixtures/native_async/AsyncSemaphoreCoordinator.ys");
+
+#[test]
+fn cross_class_semaphore_handles_lower() {
+    let code = lower_project_with_runtime(&[
+        NativeSource {
+            name: "AsyncSemaphoreWorker.ys",
+            text: SEMAPHORE_WORKER,
+        },
+        NativeSource {
+            name: "AsyncSemaphoreCoordinator.ys",
+            text: SEMAPHORE_COORDINATOR,
+        },
+    ])
+    .unwrap_or_else(|e| panic!("{e:#?}"))
+    .code;
+    assert!(
+        code.contains("YsAsyncSemaphoreWorker::ys_Acquire(v_gate.clone(), v_token.clone(), 10")
+    );
+    assert!(code.contains("YsAsyncSemaphoreWorker::ys_Release(v_gate.clone(), 1"));
+}
+
+#[test]
+fn cross_class_semaphore_handles_share_native_state() {
+    run_native_project(
+        "CrossSemaphore",
+        &[
+            NativeSource {
+                name: "AsyncSemaphoreWorker.ys",
+                text: SEMAPHORE_WORKER,
+            },
+            NativeSource {
+                name: "AsyncSemaphoreCoordinator.ys",
+                text: SEMAPHORE_COORDINATOR,
+            },
+        ],
+        include_str!("fixtures/native_async/cross-semaphore-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn cross_class_semaphore_handles_match_real_jvm() {
+    let Some(result) = support::run(
+        &[
+            ("AsyncSemaphoreWorker.ys", SEMAPHORE_WORKER),
+            ("AsyncSemaphoreCoordinator.ys", SEMAPHORE_COORDINATOR),
+        ],
+        include_str!("fixtures/native_async/cross-semaphore-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "ok");
+}
+
+#[test]
+fn cross_class_semaphore_handles_reject_unproven_arguments() {
+    for body in [
+        "public static async Task<i32> Run(Semaphore gate, CancellationToken token) => await AsyncSemaphoreWorker.Acquire(gate: gate, token: token, value: 1);",
+        "public static async Task<i32> Run(CancellationToken token) => await AsyncSemaphoreWorker.Acquire(new Semaphore(1,1), token, 1);",
+    ] {
+        let source = format!(
+            "using System.Threading; using System.Threading.Tasks; public sealed class Bad {{ {body} }}"
+        );
+        assert!(
+            lower_project_with_runtime(&[
+                NativeSource {
+                    name: "Bad.ys",
+                    text: &source
+                },
+                NativeSource {
+                    name: "AsyncSemaphoreWorker.ys",
+                    text: SEMAPHORE_WORKER
+                },
+            ])
+            .is_err(),
+            "{source}"
+        );
+    }
+}
