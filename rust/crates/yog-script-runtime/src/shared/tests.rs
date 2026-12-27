@@ -364,3 +364,185 @@ fn task_status_observation_benchmark() {
         );
     }
 }
+
+#[test]
+fn pending_result_and_terminal_rejection_need_no_registration_lock() {
+    use std::{sync::mpsc, thread, time::Duration};
+
+    let shared = Arc::new(Shared::<i32>::pending());
+    let observe = |settled: bool, mut registration: Option<usize>| {
+        let lock = shared.state.lock();
+        let other = Arc::clone(&shared);
+        let (tx, rx) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            if settled {
+                assert!(!other.complete_with(|| panic!("losing outcome built")));
+                other.unregister(&mut registration);
+                assert_eq!(registration, None);
+            } else {
+                assert_eq!(other.result(), None);
+            }
+            tx.send(()).unwrap();
+        });
+        let result = rx.recv_timeout(Duration::from_secs(2));
+        drop(lock);
+        worker.join().unwrap();
+        result.unwrap();
+    };
+    observe(false, None);
+    let woken = Arc::new(CountWake::default());
+    let waker = Waker::from(Arc::clone(&woken));
+    let mut registration = None;
+    assert!(
+        shared
+            .poll(&mut registration, &Context::from_waker(&waker))
+            .is_pending()
+    );
+    assert!(shared.complete_value(42));
+    assert_eq!(woken.0.load(Ordering::SeqCst), 1);
+    observe(true, registration);
+    assert_eq!(shared.result(), Some(Ok(Arc::new(42))));
+}
+
+#[test]
+#[ignore = "local release-mode microbenchmark"]
+fn atomic_admission_and_pending_result_benchmark() {
+    const CALLS: usize = 1 << 20;
+    let pending = Shared::<i32>::pending();
+    let settled = Shared::<i32>::pending();
+    assert!(settled.complete_value(42));
+    for name in [
+        "pending result",
+        "duplicate terminal admission",
+        "retired observer",
+    ] {
+        let sample = |old: bool| {
+            let start = Instant::now();
+            for _ in 0..CALLS {
+                match name {
+                    "pending result" => {
+                        let shared = black_box(&pending);
+                        let result = if old {
+                            match &*shared.state.lock() {
+                                State::Pending(_) | State::Joined(_) => None,
+                                State::Complete(outcome) => Some(outcome.clone()),
+                            }
+                        } else {
+                            shared.result()
+                        };
+                        assert!(black_box(result).is_none());
+                    }
+                    "duplicate terminal admission" => {
+                        let shared = black_box(&settled);
+                        let accepted = if old {
+                            !matches!(&*shared.state.lock(), State::Complete(_))
+                        } else {
+                            shared.complete_value(black_box(17))
+                        };
+                        assert!(!black_box(accepted));
+                    }
+                    _ => {
+                        let shared = black_box(&settled);
+                        let mut registration = black_box(Some(0));
+                        if old {
+                            if let Some(index) = registration.take() {
+                                let mut state = shared.state.lock();
+                                let retired = state.waiters().and_then(|waiters| {
+                                    let retired = waiters[index].take();
+                                    while waiters.last().is_some_and(Option::is_none) {
+                                        waiters.pop();
+                                    }
+                                    retired
+                                });
+                                drop(state);
+                                drop(retired);
+                            }
+                        } else {
+                            shared.unregister(&mut registration);
+                        }
+                        assert_eq!(black_box(registration), None);
+                    }
+                }
+            }
+            start.elapsed().as_secs_f64() * 1e9 / CALLS as f64
+        };
+        let mut old = Vec::new();
+        let mut new = Vec::new();
+        for _ in 0..7 {
+            old.push(sample(true));
+            new.push(sample(false));
+            new.push(sample(false));
+            old.push(sample(true));
+        }
+        old.sort_by(f64::total_cmp);
+        new.sort_by(f64::total_cmp);
+        eprintln!(
+            "{name}: old p50 {:.3} ns; new p50 {:.3} ns; {old:?} {new:?}",
+            old[7], new[7]
+        );
+    }
+}
+
+#[test]
+fn racing_admission_and_observer_drop_keep_exactly_one_published_outcome() {
+    use std::{sync::Barrier, thread};
+
+    for run in 0..96 {
+        let shared = Shared::<i32>::pending();
+        let healthy = Arc::new(CountWake::default());
+        let leaving = Arc::new(CountWake::default());
+        let healthy_waker = Waker::from(Arc::clone(&healthy));
+        let leaving_waker = Waker::from(Arc::clone(&leaving));
+        let (mut retained, mut retiring) = (None, None);
+        assert!(
+            shared
+                .poll(&mut retained, &Context::from_waker(&healthy_waker))
+                .is_pending()
+        );
+        assert!(
+            shared
+                .poll(&mut retiring, &Context::from_waker(&leaving_waker))
+                .is_pending()
+        );
+        let start = Barrier::new(5);
+        let winners = AtomicUsize::new(0);
+        let built = AtomicUsize::new(0);
+        thread::scope(|scope| {
+            for index in 0..4 {
+                let shared = &shared;
+                let start = &start;
+                let winners = &winners;
+                let built = &built;
+                scope.spawn(move || {
+                    start.wait();
+                    if shared.complete_with(|| {
+                        built.fetch_add(1, Ordering::SeqCst);
+                        match index {
+                            0 => Ok(Arc::new(run)),
+                            1 => Err(TaskError::Cancelled),
+                            2 => Err(TaskError::Abandoned),
+                            _ => Err(TaskError::fault("race")),
+                        }
+                    }) {
+                        winners.fetch_add(1, Ordering::SeqCst);
+                    }
+                });
+            }
+            start.wait();
+            shared.unregister(&mut retiring);
+        });
+        assert_eq!(winners.load(Ordering::SeqCst), 1);
+        assert_eq!(built.load(Ordering::SeqCst), 1);
+        assert_eq!(healthy.0.load(Ordering::SeqCst), 1);
+        assert!(leaving.0.load(Ordering::SeqCst) <= 1);
+        assert_eq!(retiring, None);
+        let outcome = shared.result().expect("terminal");
+        assert_eq!(shared.status(), TaskStatus::outcome(&outcome));
+        assert_eq!(
+            shared.poll(&mut retained, &Context::from_waker(&healthy_waker)),
+            Poll::Ready(outcome)
+        );
+        assert_eq!(retained, None);
+        assert_eq!(shared.observer_count(), 0);
+    }
+}

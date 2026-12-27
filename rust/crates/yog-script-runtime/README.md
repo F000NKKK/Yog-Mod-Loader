@@ -11,7 +11,11 @@ observers. Awaiting is nonblocking, and dropping one observer removes its waker
 without cancelling the producer or other observers.
 Status-only observations of shared tasks use one atomic acquire load; the
 winning terminal outcome publishes its status before releasing the payload lock
-and waking observers. Results and waiter registrations keep their original
+and waking observers. A pending result query returns directly from that
+acquire load; settled duplicate completion attempts and removal of already
+retired observers also bypass the registration lock. A racing producer
+that still observes Pending must pass the original locked admission gate.
+Completed payload access and live waiter registrations retain their original
 locked ownership and cancellation semantics.
 
 Checked scalar await expressions borrow a task through a copy-valued observer. A ready success copies the scalar directly; a settled pending task uses the same terminal lock and waiter registry, without cloning either the task handle or the result Arc. Faults and cancellation preserve their original outcomes, and removing one observer never cancels the producer. The public owning TaskFuture/TaskOutcome path remains unchanged for host callers and reference payloads. Discarded materialized awaits borrow completion directly, even for non-Copy results. The same terminal state and waiter registry preserve faults, cancellation and repeated value observations without cloning the discarded payload or task handle.

@@ -81,6 +81,11 @@ impl<T> Shared<T> {
     }
 
     pub(crate) fn result(&self) -> Option<TaskOutcome<T>> {
+        // A pending observation may linearize at this acquire load. Do not
+        // contend with the producer or waiter registry just to return None.
+        if self.status() == TaskStatus::Pending {
+            return None;
+        }
         match &*self.state.lock() {
             State::Pending(_) | State::Joined(_) => None,
             State::Complete(outcome) => Some(outcome.clone()),
@@ -103,6 +108,12 @@ impl<T> Shared<T> {
     }
 
     fn complete_with(&self, outcome: impl FnOnce() -> TaskOutcome<T>) -> bool {
+        // A published terminal outcome is permanent. In particular, dropping
+        // an already completed source need not reacquire its registration lock.
+        // Racing producers that still observe Pending use the admission gate.
+        if self.status() != TaskStatus::Pending {
+            return false;
+        }
         let pending = {
             let mut state = self.state.lock();
             if matches!(&*state, State::Complete(_)) {
@@ -186,6 +197,11 @@ impl<T> Shared<T> {
         let Some(index) = registration.take() else {
             return;
         };
+        // The winner has already removed all registrations. No callback or
+        // individual waiter cleanup remains for this observer.
+        if self.status() != TaskStatus::Pending {
+            return;
+        }
         let retired = {
             let mut state = self.state.lock();
             state.waiters().and_then(|waiters| {
