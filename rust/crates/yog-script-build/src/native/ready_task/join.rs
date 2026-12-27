@@ -12,7 +12,7 @@ use yog_script_ids::{
     system::TASK,
 };
 
-use super::{ReadyBody, Result, emit, task_scalar};
+use super::{ReadyBody, Result, emit};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Materialized {
@@ -46,10 +46,10 @@ impl<'a> Plan<'a> {
         let item = match (method.generics, method.type_args.as_slice()) {
             (0, []) => None,
             (1, [item]) => {
-                task_scalar(item)?;
+                body.value_type(item)?;
                 Some(item)
             }
-            _ => return Err("native task combination requires a scalar or void task".into()),
+            _ => return Err("native task combination requires a copy-valued or void task".into()),
         };
         let input = Type::Own(TASK.to_owned(), item.into_iter().cloned().collect());
         if method.rest_item.as_ref() != Some(&input) {
@@ -76,8 +76,9 @@ impl<'a> Plan<'a> {
         Ok(Self { item, kind })
     }
 
-    fn task_type(&self) -> Result<&'static str> {
-        self.item.map_or(Ok("()"), task_scalar)
+    fn task_type(&self, body: &ReadyBody<'_>) -> Result<String> {
+        self.item
+            .map_or_else(|| Ok("()".into()), |item| body.value_type(item))
     }
 
     fn render(&self, body: &ReadyBody<'_>, args: &[Arg]) -> Result<String> {
@@ -90,7 +91,7 @@ impl<'a> Plan<'a> {
             }
         }
         if self.kind == Materialized::Array {
-            // Ready-only scalar inputs need no individual Arc or join state.
+            // Ready-only copy-valued inputs need no individual Arc or join state.
             let ready = args
                 .iter()
                 .map(|arg| body.ready_join_value(&arg.value))
@@ -99,7 +100,7 @@ impl<'a> Plan<'a> {
                 let ready = ready.into_iter().flatten().collect::<Vec<_>>().join(", ");
                 return Ok(format!(
                     "::yog_script_runtime::Task::from_result(::std::vec::Vec::<{}>::from([{ready}]))",
-                    self.task_type()?
+                    self.task_type(body)?
                 ));
             }
         }
@@ -121,7 +122,7 @@ impl<'a> Plan<'a> {
         let owner = if self.kind == Materialized::Void {
             "::yog_script_runtime::Task".to_owned()
         } else {
-            format!("::yog_script_runtime::Task::<{}>", self.task_type()?)
+            format!("::yog_script_runtime::Task::<{}>", self.task_type(body)?)
         };
         Ok(format!("{owner}::{function}(&[{}])", inputs.join(", ")))
     }
@@ -175,7 +176,9 @@ impl ReadyBody<'_> {
     pub(super) fn task_argument(&self, value: &Expr, expected: Materialized) -> Result<String> {
         if let Some((rendered, kind)) = self.materialized_task(value)? {
             if kind != expected {
-                return Err("native task argument requires the exact scalar or void handle".into());
+                return Err(
+                    "native task argument requires the exact copy-valued or void handle".into(),
+                );
             }
             return Ok(if matches!(value.kind, ExprKind::Ident(_)) {
                 format!("{rendered}.clone()")

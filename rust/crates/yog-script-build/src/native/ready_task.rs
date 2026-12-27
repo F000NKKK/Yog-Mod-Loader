@@ -594,9 +594,9 @@ impl ReadyBody<'_> {
         Ok(())
     }
 
-    /// Immutable aliases of proven scalar/void task locals or an exact
+    /// Immutable aliases of proven copy-valued/void task locals or an exact
     /// nested task handle from WhenAny share the same completion. An inline
-    /// ready scalar copies only the already-computed value. Array results
+    /// ready task copies only the already-computed value. Array results
     /// remain excluded until their aliasing and escape rules are proven.
     fn task_alias_local(&mut self, name: &str, value: &Expr) -> Result<Option<String>> {
         let ExprKind::Ident(source) = &value.kind else {
@@ -626,7 +626,8 @@ impl ReadyBody<'_> {
                 Materialized::Value | Materialized::Void | Materialized::Nested
             ) {
                 return Err(
-                    "native task alias requires an exact scalar, void or nested Task handle".into(),
+                    "native task alias requires an exact copy-valued, void or nested Task handle"
+                        .into(),
                 );
             }
             self.materialized_tasks.insert(name.to_owned());
@@ -733,7 +734,7 @@ impl ReadyBody<'_> {
         if let Some(record) = self.record_expression(value)? {
             return Ok(record);
         }
-        if let Some(array) = self.joined_array_scalar(value)? {
+        if let Some(array) = self.joined_array_value(value)? {
             return Ok(array);
         }
         if let Some(status) = self.materialized_status(value)? {
@@ -889,11 +890,11 @@ impl ReadyBody<'_> {
         }
         let kind = match args.as_slice() {
             [] => Materialized::Void,
-            [Type::Array(item, 1)] if task_scalar(item).is_ok() => Materialized::Array,
+            [Type::Array(item, 1)] if self.value_type(item).is_ok() => Materialized::Array,
             [Type::Own(owner, items)]
                 if owner == TASK
                     && items.len() <= 1
-                    && items.iter().all(|item| task_scalar(item).is_ok()) =>
+                    && items.iter().all(|item| self.value_type(item).is_ok()) =>
             {
                 Materialized::Nested
             }

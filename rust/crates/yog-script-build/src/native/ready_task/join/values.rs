@@ -1,7 +1,7 @@
-//! The native async subset borrows a completed scalar array. It never
+//! The native async subset borrows a completed copy-valued array. It never
 //! exposes a mutable/escaping array or copies the result for another await.
 
-use super::{Materialized, ReadyBody, Result, emit, task_scalar};
+use super::{Materialized, ReadyBody, Result, emit};
 use yog_script_analyze::{
     Type,
     ast::{Expr, ExprKind, UnOp},
@@ -15,18 +15,18 @@ impl ReadyBody<'_> {
         let Type::Array(item, 1) = self.checked(value)? else {
             return Ok(None);
         };
-        task_scalar(item)?;
+        self.value_type(item)?;
         let ExprKind::Unary {
             op: UnOp::Await,
             expr,
         } = &value.kind
         else {
             return Err(
-                "native async scalar arrays must be awaited from a checked combination".into(),
+                "native async copy-valued arrays must be awaited from a checked combination".into(),
             );
         };
         let Some((task, Materialized::Array)) = self.materialized_task(expr)? else {
-            return Err("native async scalar array requires a WhenAll handle".into());
+            return Err("native async copy-valued array requires a WhenAll handle".into());
         };
         self.suspends.set(true);
         Ok(Some(format!("{task}.observe().await?")))
@@ -50,7 +50,7 @@ impl ReadyBody<'_> {
             return Ok(None);
         }
         if let [item] = items.as_slice() {
-            task_scalar(item)?;
+            self.value_type(item)?;
         }
         let Some((task, Materialized::Nested)) = self.materialized_task(expr)? else {
             return Err("native nested Task local requires a WhenAny handle".into());
@@ -59,7 +59,7 @@ impl ReadyBody<'_> {
         Ok(Some(format!("(*{task}.observe().await?).clone()")))
     }
 
-    pub(in crate::native::ready_task) fn joined_array_scalar(
+    pub(in crate::native::ready_task) fn joined_array_value(
         &self,
         value: &Expr,
     ) -> Result<Option<String>> {
@@ -81,9 +81,9 @@ impl ReadyBody<'_> {
             return Ok(None);
         }
         let Type::Array(item, 1) = self.checked(array)? else {
-            return Err("native joined array has no checked scalar item".into());
+            return Err("native joined array has no checked copy-valued item".into());
         };
-        task_scalar(item)?;
+        self.value_type(item)?;
         let receiver = emit::ident("v", name)?;
         match &value.kind {
             ExprKind::Member { .. } if self.checked(value)? == &Type::I32 => {

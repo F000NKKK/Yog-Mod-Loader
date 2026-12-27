@@ -1750,6 +1750,9 @@ fn copy_record_tasks_lower_without_erasing_the_payload() {
             .contains("::yog_script_runtime::Task<YsSample>")
     );
     assert!(pending.code.contains("observe_value().await?"));
+    assert!(pending.code.contains("Task::<YsSample>::when_all_values"));
+    assert!(pending.code.contains("Task::<YsSample>::when_any"));
+    assert!(pending.code.contains("Vec::<YsSample>::from(["));
 }
 
 #[test]
@@ -1829,7 +1832,7 @@ fn copy_record_tasks_refuse_unproven_payloads_and_operations() {
     for method in [
         "public static async Task<Sample[]> Run(Sample[] values) => await Task.FromResult<Sample[]>(values);",
         "public static async Task<i32> Run(Sample value, i32 divisor) => value.Power / divisor;",
-        "public static async Task<Sample> Run(Sample value) { let values = await Task.WhenAll(Task.FromResult<Sample>(value)); return values[0]; }",
+        "public static async Task<Sample> Run(Sample value) { let values = await Task.WhenAll(Task.FromResult<Sample>(value)); values[0] = value; return values[0]; }",
         "public static async Task<Sample> Run(Sample value, i32 divisor) => new Sample(value.Position, value.Power / divisor);",
     ] {
         let text =

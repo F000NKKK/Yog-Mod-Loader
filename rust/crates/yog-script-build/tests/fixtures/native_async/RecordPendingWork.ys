@@ -20,4 +20,31 @@ public sealed class RecordPendingWork {
         let result = await task;
         return result;
     }
+    public static async Task<Sample> Join(Task<Sample> first, Task<Sample> second) {
+        let combined = Task.WhenAll(first, second, first);
+        let values = await combined;
+        let again = await combined;
+        return new Sample(new Coordinate(values[0].Position.X + values[1].Position.X, again[2].Position.Y), values[0].Power + values[1].Power + again[2].Power + values.Length);
+    }
+
+    public static async Task<Sample> ReadyJoin(Sample first, Sample second) {
+        let ready = Task.FromResult<Sample>(first);
+        let values = await Task.WhenAll(ready, Task.FromResult<Sample>(second), ready);
+        return new Sample(new Coordinate(values[0].Position.X, values[1].Position.Y), values[2].Power);
+    }
+
+    public static async Task<Sample> First(Task<Sample> first, Task<Sample> second) {
+        let chosen = await Task.WhenAny(first, second);
+        let alias = chosen;
+        return await alias;
+    }
+
+    public static async Task<Sample> At(Task<Sample> first, i32 index) {
+        let values = await Task.WhenAll(first);
+        return values[index];
+    }
+    public static async Task<i32> Empty() {
+        let values = await Task.WhenAll<Sample>();
+        return values.Length;
+    }
 }

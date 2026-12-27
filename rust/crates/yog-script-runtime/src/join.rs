@@ -30,7 +30,7 @@ impl<T: Send + Sync + 'static> Task<T> {
     }
 }
 
-impl<T: Copy + Default + Send + Sync + 'static> Task<T> {
+impl<T: Copy + Send + Sync + 'static> Task<T> {
     /// Collect copyable values in one contiguous array, sharing the
     /// coordinator and terminal semantics of WhenAll. No per-element
     /// reference counts or second result vector are retained.

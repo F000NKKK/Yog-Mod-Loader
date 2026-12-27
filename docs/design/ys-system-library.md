@@ -982,9 +982,19 @@ size as its generated Copy payload. Runtime-backed `Task<T>` and authored
 `TaskCompletionSource<T>` preserve the concrete record type and use the existing
 borrowed copy-value observation, including repeat awaits, aliases, static async
 calls, faults and cancellation. Positional construction, primary-component
-reads and whole-value local assignment are checked; arbitrary objects, arrays,
-computed getters, record operators and record-valued joins/channels are not
-implied by this slice. No provider wire format or native scheduler changes.
+reads and whole-value local assignment are checked. `WhenAll` and `WhenAny`
+now accept the same copy-valued positional records. The native runtime's
+ordered dense result vector needs no `Default` bound: it is initialized from
+the first successful value using ordinary Copy (never user-defined Clone;
+no unsafe uninitialized memory). All positions are replaced exactly once
+before publication, and a first fault needs no result allocation. The all-ready
+compiler path constructs the exact record vector directly. The completed
+array is read-only within the checked async frame (length and checked index,
+including primary-component reads); arbitrary arrays, escaping or mutating
+joined arrays, arbitrary objects, computed getters, record operators and
+record-valued channels remain unsupported. `WhenAny` returns the original
+materialized winner, including faults and cancellation. No provider wire
+format or native scheduler changes.
 
 ### Task cancellation and cancellable delays
 

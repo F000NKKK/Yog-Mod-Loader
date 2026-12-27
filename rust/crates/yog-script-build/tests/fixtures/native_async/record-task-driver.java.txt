@@ -31,5 +31,43 @@
     cancelled.SetCanceled();
     try { task.Result(); return "cancel lost"; }
     catch (RuntimeException error) { if (!task.IsCanceled()) return "cancel state"; }
+    var leftSample = new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(10,-5),7);
+    var rightSample = new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(20,-9),13);
+    var expected = new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(30,-5),30);
+    var first = new dev.yog.script.threading.tasks.TaskCompletionSource1<t.SampleScript.Sample>();
+    var second = new dev.yog.script.threading.tasks.TaskCompletionSource1<t.SampleScript.Sample>();
+    var joined = t.RecordPendingWorkScript.RecordPendingWork.Join(first.Task(),second.Task());
+    second.SetResult(rightSample);
+    if(joined.IsCompleted()) return "join completed early";
+    first.SetResult(leftSample);
+    if(!joined.Result().equals(expected) || !joined.Result().equals(expected)) return "join order";
+    var readyJoin = t.RecordPendingWorkScript.RecordPendingWork.ReadyJoin(leftSample,rightSample);
+    if(!readyJoin.Result().equals(new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(10,-9),7))) return "ready join";
+    first = new dev.yog.script.threading.tasks.TaskCompletionSource1<>();
+    second = new dev.yog.script.threading.tasks.TaskCompletionSource1<>();
+    var selected = t.RecordPendingWorkScript.RecordPendingWork.First(first.Task(),second.Task());
+    second.SetResult(rightSample);
+    if(!selected.Result().equals(rightSample)) return "wrong winner";
+    first.SetResult(leftSample);
+    for (boolean cancel : new boolean[]{false,true}) {
+        first = new dev.yog.script.threading.tasks.TaskCompletionSource1<>();
+        second = new dev.yog.script.threading.tasks.TaskCompletionSource1<>();
+        joined = t.RecordPendingWorkScript.RecordPendingWork.Join(first.Task(),second.Task());
+        second.SetResult(rightSample);
+        if(cancel) first.SetCanceled(); else first.SetException(new dev.yog.script.Error("join upstream"));
+        try { joined.Result(); return "join error lost"; } catch(RuntimeException error) { if(cancel ? !joined.IsCanceled() : !joined.IsFaulted()) return "join status"; }
+        first = new dev.yog.script.threading.tasks.TaskCompletionSource1<>();
+        second = new dev.yog.script.threading.tasks.TaskCompletionSource1<>();
+        selected = t.RecordPendingWorkScript.RecordPendingWork.First(first.Task(),second.Task());
+        if(cancel) second.SetCanceled(); else second.SetException(new dev.yog.script.Error("winner upstream"));
+        try { selected.Result(); return "winner error lost"; } catch(RuntimeException error) { if(cancel ? !selected.IsCanceled() : !selected.IsFaulted()) return "winner status"; }
+        first.SetResult(leftSample);
+    }
+    for(int index : new int[]{-1,1,Integer.MAX_VALUE}) {
+        var invalid = t.RecordPendingWorkScript.RecordPendingWork.At(dev.yog.script.threading.tasks.Task.FromResult(leftSample), index);
+        try { invalid.Result(); return "invalid index accepted"; } catch(RuntimeException error) { if(!invalid.IsFaulted()) return "invalid index status"; }
+    }
+    if(!t.RecordPendingWorkScript.RecordPendingWork.At(dev.yog.script.threading.tasks.Task.FromResult(leftSample),0).Result().equals(leftSample)) return "valid index";
+    if(t.RecordPendingWorkScript.RecordPendingWork.Empty().Result()!=0) return "empty join";
     return "PASS";
 }).get()

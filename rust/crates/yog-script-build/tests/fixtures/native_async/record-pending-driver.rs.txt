@@ -39,5 +39,53 @@ fn main() {
     gate.try_cancel();
     assert!(matches!(wait(task.observe()), Err(TaskError::Cancelled)));
     assert!(task.is_cancelled());
+    let a = YsSample::new(YsCoordinate::new(10, -5), 7);
+    let b = YsSample::new(YsCoordinate::new(20, -9), 13);
+    let expected = YsSample::new(YsCoordinate::new(30, -5), 30);
+    let first = TaskCompletionSource::new();
+    let second = TaskCompletionSource::new();
+    let joined = scheduler.with_context(|| YsRecordPendingWork::ys_Join(first.task(), second.task()));
+    assert!(second.try_set_result(b));
+    assert!(!joined.is_completed());
+    assert!(first.try_set_result(a));
+    for _ in 0..2 {
+        let result = wait(joined.observe()).unwrap();
+        assert_eq!(result.ys_Position().ys_X(), expected.ys_Position().ys_X());
+        assert_eq!(result.ys_Position().ys_Y(), expected.ys_Position().ys_Y());
+        assert_eq!(result.ys_Power(), expected.ys_Power());
+    }
+    let ready = scheduler.with_context(|| YsRecordPendingWork::ys_ReadyJoin(a,b));
+    let result = wait(ready.observe()).unwrap();
+    assert_eq!(result.ys_Position().ys_X(), 10);
+    assert_eq!(result.ys_Position().ys_Y(), -9);
+    assert_eq!(result.ys_Power(), 7);
+    let first = TaskCompletionSource::new();
+    let second = TaskCompletionSource::new();
+    let selected = scheduler.with_context(|| YsRecordPendingWork::ys_First(first.task(), second.task()));
+    assert!(second.try_set_result(b));
+    assert_eq!(wait(selected.observe()).unwrap().ys_Power(), 13);
+    assert!(first.try_set_result(a));
+    for cancel in [false, true] {
+        let first = TaskCompletionSource::new();
+        let second = TaskCompletionSource::new();
+        let joined = scheduler.with_context(|| YsRecordPendingWork::ys_Join(first.task(), second.task()));
+        second.try_set_result(b);
+        let error = if cancel { TaskError::Cancelled } else { TaskError::fault("join upstream") };
+        first.try_set_error(error.clone());
+        assert!(matches!(wait(joined.observe()), Err(got) if got == error));
+        let first = TaskCompletionSource::new();
+        let second = TaskCompletionSource::new();
+        let selected = scheduler.with_context(|| YsRecordPendingWork::ys_First(first.task(), second.task()));
+        second.try_set_error(error.clone());
+        assert!(matches!(wait(selected.observe()), Err(got) if got == error));
+        first.try_set_result(a);
+    }
+    for index in [-1, 1, i32::MAX] {
+        let invalid = scheduler.with_context(|| YsRecordPendingWork::ys_At(yog_script_runtime::Task::from_result(a), index));
+        assert!(matches!(wait(invalid.observe()), Err(TaskError::Fault(_))));
+    }
+    assert_eq!(wait(scheduler.with_context(|| YsRecordPendingWork::ys_At(yog_script_runtime::Task::from_result(a),0)).observe()).unwrap().ys_Power(),7);
+    assert_eq!(*wait(scheduler.with_context(YsRecordPendingWork::ys_Empty).observe()).unwrap(), 0);
+    println!("PASS native record WhenAll/WhenAny order, duplicates, repeat, empty, faults and cancellation");
     scheduler.shutdown(Duration::from_secs(2));
 }

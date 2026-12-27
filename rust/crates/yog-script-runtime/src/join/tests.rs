@@ -218,6 +218,126 @@ fn scalar_combination_has_a_dense_repeatable_result_without_retaining_element_ar
 }
 
 #[test]
+fn dense_copy_join_needs_no_default_payload_and_keeps_completion_order() {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct Record {
+        key: std::num::NonZeroU32,
+        sample: i64,
+    }
+    let a = Record {
+        key: 1.try_into().unwrap(),
+        sample: i64::MIN,
+    };
+    let b = Record {
+        key: 2.try_into().unwrap(),
+        sample: i64::MAX,
+    };
+    let first = TaskCompletionSource::new();
+    let second = TaskCompletionSource::new();
+    let joined = Task::when_all_values(&[first.task(), second.task(), first.task()]);
+    assert!(second.try_set_result(b));
+    assert_eq!(joined.status(), TaskStatus::Pending);
+    assert!(first.try_set_result(a));
+    let result = joined.result().unwrap().unwrap();
+    assert_eq!(result.as_slice(), [a, b, a]);
+    assert!(Arc::ptr_eq(&result, &joined.result().unwrap().unwrap()));
+    assert_eq!(
+        std::mem::size_of_val(result.as_slice()),
+        3 * std::mem::size_of::<Record>()
+    );
+    assert!(
+        Task::<Record>::when_all_values(&[])
+            .result()
+            .unwrap()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        Task::when_all_values(&[Task::from_result(b), Task::from_result(a)])
+            .result()
+            .unwrap()
+            .unwrap()
+            .as_slice(),
+        [b, a]
+    );
+}
+
+#[test]
+fn dense_copy_join_does_not_call_user_clone() {
+    #[derive(Debug, Copy, PartialEq, Eq)]
+    struct Record(i32);
+    #[allow(clippy::non_canonical_clone_impl)]
+    impl Clone for Record {
+        fn clone(&self) -> Self {
+            panic!("copy join must not invoke Clone")
+        }
+    }
+    let first = TaskCompletionSource::new();
+    let joined = Task::when_all_values(&[first.task(), Task::from_result(Record(2)), first.task()]);
+    assert!(first.try_set_result(Record(1)));
+    assert_eq!(
+        joined.result().unwrap().unwrap().as_slice(),
+        [Record(1), Record(2), Record(1)]
+    );
+}
+
+#[test]
+fn dense_copy_join_handles_concurrent_out_of_order_results() {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct Record(std::num::NonZeroU32, i32);
+    let sources = (0..32)
+        .map(|_| TaskCompletionSource::new())
+        .collect::<Vec<_>>();
+    let tasks = sources
+        .iter()
+        .rev()
+        .map(TaskCompletionSource::task)
+        .chain(sources.iter().map(TaskCompletionSource::task))
+        .collect::<Vec<_>>();
+    let joined = Task::when_all_values(&tasks);
+    let start = Barrier::new(8);
+    thread::scope(|scope| {
+        let start = &start;
+        for (worker, batch) in sources.chunks(4).enumerate() {
+            scope.spawn(move || {
+                start.wait();
+                for (offset, source) in batch.iter().enumerate() {
+                    let id = (worker * 4 + offset + 1) as u32;
+                    assert!(source.try_set_result(Record(id.try_into().unwrap(), -(id as i32))));
+                }
+            });
+        }
+    });
+    let result = joined.result().unwrap().unwrap();
+    assert_eq!(result.len(), 64);
+    for (record, expected) in result.iter().zip((1..=32).rev().chain(1..=32)) {
+        assert_eq!(record.0.get(), expected);
+        assert_eq!(record.1, -(expected as i32));
+    }
+}
+
+#[test]
+fn dense_copy_join_retires_partial_results_on_failure_and_cancel() {
+    let input = std::num::NonZeroU32::new(7).unwrap();
+    for cancel in [false, true] {
+        let first = TaskCompletionSource::new();
+        let other = TaskCompletionSource::new();
+        let pending = other.task();
+        let joined =
+            Task::when_all_values(&[Task::from_result(input), first.task(), pending.clone()]);
+        let error = if cancel {
+            TaskError::Cancelled
+        } else {
+            TaskError::fault("first failure")
+        };
+        assert!(first.try_set_error(error.clone()));
+        assert_eq!(joined.result().unwrap().unwrap_err(), error);
+        assert_eq!(pending.observer_count(), 0);
+        assert!(other.try_set_result(input));
+    }
+}
+
+#[test]
 fn scalar_combination_drops_loser_observers_on_first_fault() {
     let first = TaskCompletionSource::<i32>::new();
     let second = TaskCompletionSource::<i32>::new();
