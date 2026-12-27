@@ -103,6 +103,21 @@ names! {
         BIN = "bin",
     }
 
+    /// Authored Yog Script compilation destinations, as written in the manifest.
+    script_target {
+        JVM = "jvm",
+        RUST = "rust",
+        SHARED = "shared",
+    }
+
+    /// The script target settings of a mod's manifest.
+    script_manifest {
+        SECTION = "script",
+        TARGET = crate::word::TARGET,
+        FILES = "files",
+        DEFAULT_TARGET = crate::script_target::JVM,
+    }
+
     /// The game's versions Yog runs on, oldest first: each has its hosts'
     /// `<loader>/versions/<version>.properties` (the loaders that exist
     /// for it: NeoForge begins at 1.20.1). `.yns` targets a range of

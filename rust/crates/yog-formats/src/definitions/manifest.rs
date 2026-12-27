@@ -75,13 +75,22 @@ pub struct NetworkSection {
 #[derive(Schema, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum ScriptTarget {
     #[default]
-    #[data(rename = "jvm")]
     Jvm,
-    #[data(rename = "rust")]
     Rust,
     /// A model emitted independently in both compiled partitions.
-    #[data(rename = "shared")]
     Shared,
+}
+
+impl ScriptTarget {
+    /// Its manifest and generated symbol spelling.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Jvm => yog_ids::script_target::JVM,
+            Self::Rust => yog_ids::script_target::RUST,
+            Self::Shared => yog_ids::script_target::SHARED,
+        }
+    }
 }
 
 /// `[script]`, with project-relative file overrides under `[script.files]`.
@@ -144,4 +153,42 @@ pub struct Built {
     /// It sends to the server (`[network] to_server`): it needs Yog there.
     #[data(default)]
     pub to_server: bool,
+}
+
+#[cfg(test)]
+mod script_target_tests {
+    use super::*;
+
+    #[test]
+    fn manifest_targets_match_the_shared_symbol_catalog() {
+        use yog_data::Shape;
+        let targets = [ScriptTarget::Jvm, ScriptTarget::Rust, ScriptTarget::Shared];
+        assert_eq!(
+            ScriptTarget::default().id(),
+            yog_ids::script_manifest::DEFAULT_TARGET
+        );
+        assert!(
+            targets
+                .iter()
+                .map(|t| t.id())
+                .eq(yog_ids::script_target::ALL_VALUES.iter().copied())
+        );
+        for target in targets {
+            assert_eq!(target.write(), Value::from(target.id()));
+            assert_eq!(
+                yog_data::read_value::<ScriptTarget>(&Value::from(target.id())).unwrap(),
+                target
+            );
+        }
+        let Shape::Enum(shape) = ScriptTarget::shape() else {
+            panic!("enum expected")
+        };
+        assert!(
+            shape
+                .variants
+                .iter()
+                .map(|v| v.name)
+                .eq(yog_ids::script_target::ALL_VALUES.iter().copied())
+        );
+    }
 }

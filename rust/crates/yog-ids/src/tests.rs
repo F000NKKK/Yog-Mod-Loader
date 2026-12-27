@@ -112,3 +112,32 @@ fn the_game_versions_are_the_hosts() {
         assert!(hosted.contains(*v), "no host has {v}");
     }
 }
+
+#[test]
+fn script_targets_and_manifest_keys_are_generated() {
+    let ts = export::typescript();
+    assert!(ts.contains("export const scriptTarget = {"));
+    assert!(ts.contains("export const scriptManifest = {"));
+    for (name, value) in [
+        ("JVM", script_target::JVM),
+        ("RUST", script_target::RUST),
+        ("SHARED", script_target::SHARED),
+        ("SECTION", script_manifest::SECTION),
+        ("TARGET", script_manifest::TARGET),
+        ("FILES", script_manifest::FILES),
+        ("DEFAULT_TARGET", script_manifest::DEFAULT_TARGET),
+    ] {
+        assert!(ts.contains(&format!("  {name}: {value:?},")));
+    }
+    assert!(is_authored_script_path("src/Foo.ys"));
+    assert!(is_authored_script_path("src/models/Part.ys"));
+    for invalid in [
+        "src/../Foo.ys",
+        "src//Foo.ys",
+        "src/Foo.yns",
+        "obj/Foo.ys",
+        "src\\Foo.ys",
+    ] {
+        assert!(!is_authored_script_path(invalid), "{invalid}");
+    }
+}

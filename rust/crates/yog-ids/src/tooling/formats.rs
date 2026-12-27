@@ -286,3 +286,14 @@ pub fn game_font_of(font: &str) -> Option<String> {
 pub fn font_alias(name: &str) -> String {
     format!("{}{name}", yog::FONT_ALIAS)
 }
+
+/// An exact authored Yog Script project path, as accepted by `[script.files]`.
+#[must_use]
+pub fn is_authored_script_path(path: &str) -> bool {
+    path.starts_with(crate::concatcp!(crate::project::SRC, crate::sep::PATH))
+        && Format::of_path(std::path::Path::new(path)) == Some(Format::Script)
+        && !path.contains(['\\', ':'])
+        && path
+            .split(crate::sep::PATH)
+            .all(|part| !matches!(part, "" | "." | ".."))
+}

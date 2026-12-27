@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, path::Path};
 
 use yog_formats::manifest::{ScriptSection, ScriptTarget};
-use yog_ids::Format;
+use yog_ids::is_authored_script_path;
 
 use crate::project::manifest::YogToml;
 use yog_script_analyze::{
@@ -34,7 +34,7 @@ impl TargetPlan {
             .map(|(name, _)| (name.clone(), default))
             .collect();
         for (name, target) in settings.into_iter().flat_map(|settings| &settings.files.0) {
-            if !is_source_path(name) {
+            if !is_authored_script_path(name) {
                 return Err(format!(
                     "script.files: {name:?} must be a project-relative src/**/*.ys path using '/'"
                 ));
@@ -106,13 +106,6 @@ fn validate_shared_model(name: &str, text: &str) -> Result<(), String> {
             "script.files: {name:?}: shared requires one plain record or sealed model class, not a mod, provider or lifecycle declaration"
         ))
     }
-}
-
-fn is_source_path(path: &str) -> bool {
-    path.starts_with("src/")
-        && Format::of_path(Path::new(path)) == Some(Format::Script)
-        && !path.contains(['\\', ':'])
-        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
 #[cfg(test)]

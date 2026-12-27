@@ -1603,6 +1603,29 @@ public final class YogNames {
         public static final java.util.List<String> ALL_VALUES = java.util.List.of(RESOURCES, CONTENT, FONT_COPIES, SRC, OBJ, TARGET, GENERATED, SCRIPT_GENERATED, SCRIPT_NATIVE, BIN);
     }
 
+    public static final class ScriptTarget {
+        private ScriptTarget() {}
+
+        public static final String JVM = "jvm";
+        public static final String RUST = "rust";
+        public static final String SHARED = "shared";
+
+        /** Every name of the group, in order. */
+        public static final java.util.List<String> ALL_VALUES = java.util.List.of(JVM, RUST, SHARED);
+    }
+
+    public static final class ScriptManifest {
+        private ScriptManifest() {}
+
+        public static final String SECTION = "script";
+        public static final String TARGET = "target";
+        public static final String FILES = "files";
+        public static final String DEFAULT_TARGET = "jvm";
+
+        /** Every name of the group, in order. */
+        public static final java.util.List<String> ALL_VALUES = java.util.List.of(SECTION, TARGET, FILES, DEFAULT_TARGET);
+    }
+
     public static final class GameVersion {
         private GameVersion() {}
 

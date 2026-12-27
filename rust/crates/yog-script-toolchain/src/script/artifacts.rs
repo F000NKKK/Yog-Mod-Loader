@@ -17,8 +17,8 @@ pub(super) enum Backend {
 impl Backend {
     fn directory(self) -> &'static str {
         match self {
-            Self::Rust | Self::RustMap => "rust",
-            Self::Java => "jvm",
+            Self::Rust | Self::RustMap => yog_ids::script_target::RUST,
+            Self::Java => yog_ids::script_target::JVM,
         }
     }
 
