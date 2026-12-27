@@ -754,6 +754,23 @@ What this fixes:
 - **Hot.** A patch's body is reached through an indirection
   (`MutableCallSite`): a reload swaps the body without touching the class.
 
+### Stack tooltips
+
+An existing item declared by a content file can have a script-owned tooltip.
+Register it once in the mod's constructor with
+`ItemObject.RegisterText(id, Describe)`, where `Describe(string snbt)`
+returns `ItemText?`. A null result keeps the normal item text, a null name
+keeps only the normal name, and the supplied string array replaces the
+description. It uses the same keyed, optional `item::Text` service as
+Rust's `Registry::on_item_text`; no generic record frame replaces that
+service's optional reply. Registration returns false if the key already
+has a provider.
+
+`Text.Resolve()` obtains the game's current translation and fills
+Minecraft placeholders, including positional arguments and nested text.
+For component-based UIs keep the `Text` itself instead of flattening it.
+Plain text is returned unchanged and absent translations keep their key.
+
 ## 7. Rust code beside Yog Script (optional)
 
 A mod may have a Rust crate written as Rust mods are — `yog-api`, the

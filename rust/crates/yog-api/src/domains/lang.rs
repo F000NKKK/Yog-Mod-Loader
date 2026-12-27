@@ -132,6 +132,21 @@ mod tests {
     }
 
     #[test]
+    fn numbered_and_sequential_placeholders_remain_independent() {
+        let args: &[&dyn Display] = &[&"a", &"b"];
+        assert_eq!(format_translation("%2$s/%s/%d", args), "b/a/b");
+        assert_eq!(
+            format_translation("%0002$s %0$s %18446744073709551616$s", args),
+            "b %0$s %18446744073709551616$s"
+        );
+        assert_eq!(format_translation("%02$d%%%1$s", args), "b%a");
+        assert_eq!(
+            format_translation("missing %s %s and %s %3$s", args),
+            "missing a b and %s %3$s"
+        );
+    }
+
+    #[test]
     fn unknown_key_without_runtime_is_the_key() {
         assert_eq!(tr("mymod.nothing"), "mymod.nothing");
         assert_eq!(crate::tr!("count %s", 4), "count 4");

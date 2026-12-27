@@ -1,0 +1,5 @@
+namespace Yog;
+
+/// What an item stack displays in place of its default tooltip.
+/// A null Name keeps its normal name; Lines replace its description.
+public record ItemText(string? Name, string[] Lines);

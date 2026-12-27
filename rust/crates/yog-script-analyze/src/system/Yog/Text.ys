@@ -12,6 +12,9 @@ public sealed class Text {
     public static Text Plain(string words);
     /// This text with `args` in its placeholders.
     public Text With(params object[] args);
+    /// Resolve into the current game's language, including arguments.
+    /// Plain text is unchanged. For UI components, prefer the Text itself.
+    public string Resolve();
     /// Its translation key; a plain text's words.
     public string Key { get; }
     /// Whether it's plain words, not translated.

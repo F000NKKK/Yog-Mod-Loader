@@ -7,6 +7,7 @@ import dev.yog.bus.YogTypes;
 import dev.yog.bus.YogEvents;
 import dev.yog.script.Action1;
 import dev.yog.script.Event;
+import dev.yog.script.Func2;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -61,6 +62,19 @@ public abstract class ItemObject {
                 return null;
             }));
         }
+    }
+
+    /**
+     * A keyed, typed tooltip provider; the generated service packs the
+     * optional Shown reply exactly as the native Registry does.
+     */
+    public static boolean RegisterText(String item, Func2<String, ItemText> text) {
+        return YogServices.Item.Text.provide(item, request -> shown(text.Invoke(request.snbt())));
+    }
+
+    /** The optional model of a stack's tooltip, without changing its wire shape. */
+    static YogTypes.Shown shown(ItemText text) {
+        return text == null ? null : new YogTypes.Shown(text.Name(), List.of(text.Lines()));
     }
 
     /**

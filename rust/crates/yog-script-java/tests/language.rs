@@ -240,7 +240,7 @@ fn commands_are_ways_of_running() {
 /// `With`; a `string` becomes one by `Text`'s implicit conversion.
 #[test]
 fn texts_are_yogs_text() {
-    let src = "Text Full(i32 n) => Text.Of(\"m.full\").With(n);\nText Words() => \"plain\";\n";
+    let src = "Text Full(i32 n) => Text.Of(\"m.full\").With(n);\nText Words() => \"plain\";\nstring Resolved() => Text.Plain(\"plain\").Resolve();\n";
     let checked = yog_script_analyze::check("T.ys", src);
     assert!(checked.problems.is_empty(), "{:#?}", checked.problems);
     let java = yog_script_java::compile("T.ys", src, &checked, "p")
@@ -249,6 +249,7 @@ fn texts_are_yogs_text() {
     for want in [
         "dev.yog.script.yog.Text.Of(\"m.full\").With(new Object[] { n })",
         "dev.yog.script.yog.Text.op_Implicit(\"plain\")",
+        "dev.yog.script.yog.Text.Plain(\"plain\").Resolve()",
     ] {
         assert!(java.contains(want), "missing `{want}` in:\n{java}");
     }
@@ -272,4 +273,27 @@ fn params_are_packed() {
     ] {
         assert!(java.contains(want), "missing `{want}` in:\n{java}");
     }
+}
+
+#[test]
+fn item_text_provider_uses_the_typed_item_registration() {
+    let source = r#"
+mod TooltipRegistration {
+    TooltipRegistration() {
+        ItemObject.RegisterText("probe:item", Describe);
+    }
+    static ItemText? Describe(string snbt) => new ItemText(snbt, new string[] {"line"});
+}
+"#;
+    let checked = yog_script_analyze::check("T.ys", source);
+    assert!(checked.problems.is_empty(), "{:#?}", checked.problems);
+    let java = yog_script_java::compile("T.ys", source, &checked, "p")
+        .unwrap_or_else(|p| panic!("{p:#?}"))
+        .source;
+    assert!(
+        java.contains("dev.yog.script.yog.ItemObject.RegisterText("),
+        "{java}"
+    );
+    assert!(java.contains("new dev.yog.script.yog.ItemText("), "{java}");
+    assert!(java.contains("implements dev.yog.script.YsMod"), "{java}");
 }

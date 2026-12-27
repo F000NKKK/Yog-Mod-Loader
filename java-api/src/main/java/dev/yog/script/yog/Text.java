@@ -2,6 +2,8 @@ package dev.yog.script.yog;
 
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.function.Function;
+import dev.yog.bus.YogServices;
 
 /**
  * Yog Script's {@code Yog.Text}: words a player reads — a
@@ -39,6 +41,74 @@ public final class Text {
     /** This text with {@code args} in its placeholders. */
     public Text With(Object[] args) {
         return new Text(key, args.clone(), plain);
+    }
+
+    /**
+     * Resolve in the game's current language. As for the native SDK's
+     * tr_args, unknown keys and missing arguments stay visible.
+     */
+    public String Resolve() {
+        return resolve(key -> new YogServices.Game.Translate(key).call());
+    }
+
+    /** Resolve recursively, using one language source for nested texts. */
+    String resolve(Function<String, String> translate) {
+        if (plain) return key;
+        String pattern = translate.apply(key);
+        if (pattern == null) pattern = key;
+        StringBuilder out = new StringBuilder(pattern.length());
+        int next = 0;
+        for (int i = 0; i < pattern.length();) {
+            int percent = pattern.indexOf('%', i);
+            if (percent < 0) {
+                out.append(pattern, i, pattern.length());
+                break;
+            }
+            out.append(pattern, i, percent);
+            i = percent + 1;
+            if (i == pattern.length()) {
+                out.append('%');
+                break;
+            }
+            char spec = pattern.charAt(i);
+            if (spec == '%') {
+                out.append('%');
+                i++;
+            } else if (spec == 's' || spec == 'd') {
+                if (next < args.length) appendArgument(out, args[next++], translate);
+                else out.append(pattern, percent, i + 1);
+                i++;
+            } else {
+                // ASCII decimal, one-based. Clamp once outside the argument
+                // array: even a very large position must keep its spelling.
+                int end = i;
+                long position = 0;
+                while (end < pattern.length()) {
+                    char digit = pattern.charAt(end);
+                    if (digit < '0' || digit > '9') break;
+                    position = Math.min((long) args.length + 1, position * 10 + digit - '0');
+                    end++;
+                }
+                if (end > i && end + 1 < pattern.length()
+                        && pattern.charAt(end) == '$'
+                        && (pattern.charAt(end + 1) == 's' || pattern.charAt(end + 1) == 'd')) {
+                    if (position >= 1 && position <= args.length) {
+                        appendArgument(out, args[(int) position - 1], translate);
+                    } else {
+                        out.append(pattern, percent, end + 2);
+                    }
+                    i = end + 2;
+                } else {
+                    out.append('%');
+                }
+            }
+        }
+        return out.toString();
+    }
+
+    private static void appendArgument(StringBuilder out, Object arg, Function<String, String> translate) {
+        if (arg instanceof Text text) out.append(text.resolve(translate));
+        else out.append(String.valueOf(arg));
     }
 
     public String Key() {
