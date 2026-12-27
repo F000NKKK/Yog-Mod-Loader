@@ -77,7 +77,7 @@ impl<'p> Interp<'p> {
         Ok(match p {
             Pattern::Relational { op, value } => {
                 let r = self.eval(value)?;
-                self.binary_values(*op, v.clone(), r, value.span)?.truthy()
+                self.binary_values(*op, v.clone(), r, value)?.truthy()
             }
             Pattern::Range { from, to } => match (self.eval(from)?, self.eval(to)?, v) {
                 (Value::Int(a), Value::Int(b), Value::Int(n)) => (a..=b).contains(n),

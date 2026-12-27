@@ -2,6 +2,7 @@
 //! panic (a bug, with where it was), a `return`, a `break`, a `continue`.
 
 mod arrays;
+mod bits;
 mod calls;
 mod ctors;
 mod exprs;

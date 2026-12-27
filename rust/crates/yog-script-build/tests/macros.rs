@@ -65,3 +65,26 @@ fn an_attribute_macro_rewrites_its_declaration() {
         "[Logged(hello)]\nrecord Pos(i32 X);\nstring F() => PosLog();\ni32 G() => new Pos(1).X;\n";
     assert!(codes(src).is_empty(), "{:?}", codes(src));
 }
+
+#[test]
+fn separate_macro_sources_keep_their_checked_bit_width() {
+    use yog_script_analyze::macros::ProcMacros;
+    let narrow = r#"using System.Meta;
+[ProcMacro]
+string NarrowBits(string input) { let x = 1i32 << 32; return "" + x; }
+"#;
+    let wide = r#"using System.Meta;
+[ProcMacro]
+string WidenedBit(string input) { let x = 1i64 << 32; return "" + x; }
+"#;
+    let lib = MacroLibrary::load(&[
+        ("Narrow.ys".to_string(), narrow.to_string()),
+        ("Wide.ys".to_string(), wide.to_string()),
+    ])
+    .unwrap_or_else(|problems| panic!("{problems:#?}"));
+    assert_eq!(lib.call("NarrowBits", ""), Some(Ok("1".to_string())));
+    assert_eq!(
+        lib.call("WidenedBit", ""),
+        Some(Ok("4294967296".to_string()))
+    );
+}

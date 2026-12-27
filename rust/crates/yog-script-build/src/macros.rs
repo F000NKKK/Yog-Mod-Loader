@@ -8,17 +8,22 @@ use std::collections::HashSet;
 use yog_data::Diagnostic;
 use yog_script_analyze::ast::{Decl, DeclKind, File, TypeKind};
 use yog_script_analyze::macros::ProcMacros;
-use yog_script_analyze::system;
+use yog_script_analyze::{Types, system};
 use yog_script_ids::system::{DERIVE_MACRO, FIELD, ITEM, MACRO, PROC_MACRO};
 use yog_script_run::{Interp, Panic, Program, Value};
 
 /// A build's macros, loaded from their sources.
 pub struct MacroLibrary {
-    files: Vec<File>,
+    files: Vec<MacroSource>,
     calls: HashSet<String>,
     derives: HashSet<String>,
     /// Attribute classes marked `[Macro]`: their `Expand` runs.
     attributes: HashSet<String>,
+}
+
+struct MacroSource {
+    file: File,
+    types: Types,
 }
 
 impl MacroLibrary {
@@ -34,12 +39,15 @@ impl MacroLibrary {
         for (name, text) in sources {
             let checked = yog_script_analyze::check(name, text);
             problems.extend(checked.problems.into_iter().filter(Diagnostic::is_error));
-            lib.files.push(checked.file);
+            lib.files.push(MacroSource {
+                file: checked.file,
+                types: checked.types,
+            });
         }
         if !problems.is_empty() {
             return Err(problems);
         }
-        for d in lib.files.iter().flat_map(|f| &f.decls) {
+        for d in lib.files.iter().flat_map(|f| &f.file.decls) {
             match &d.kind {
                 DeclKind::Method(m) if marked(d, PROC_MACRO) => {
                     lib.calls.insert(m.name.text.clone());
@@ -59,8 +67,8 @@ impl MacroLibrary {
     /// `f` run with an interpreter over the library and the System's.
     fn run<R>(&self, f: impl FnOnce(&mut Interp<'_>) -> R) -> R {
         let mut sources: Vec<&[Decl]> = vec![&system::DECLS];
-        sources.extend(self.files.iter().map(|f| f.decls.as_slice()));
-        let program = Program::of(&sources);
+        sources.extend(self.files.iter().map(|f| f.file.decls.as_slice()));
+        let program = Program::of(&sources).with_types(self.files.iter().map(|f| &f.types));
         f(&mut Interp::new(&program))
     }
 }

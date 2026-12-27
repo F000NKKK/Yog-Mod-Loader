@@ -42,7 +42,7 @@ fn source(file: &str, text: &str, project: Project<'_>) -> usize {
         others: project.others,
     };
     let checked = yog_script_analyze::check_in(file, text, env);
-    let program = Program::of(&[&system::DECLS, &checked.file.decls]);
+    let program = Program::of(&[&system::DECLS, &checked.file.decls]).with_types([&checked.types]);
     let mut failed = 0;
     for t in run_tests(&program, &checked.file.decls) {
         match t.outcome {

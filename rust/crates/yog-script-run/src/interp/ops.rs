@@ -8,12 +8,14 @@ use super::{Interp, Run, Stop};
 use crate::value::Value;
 
 impl<'p> Interp<'p> {
-    pub(crate) fn unary(&mut self, op: UnOp, expr: &Expr, at: Span) -> Run<Value> {
+    pub(crate) fn unary(&mut self, op: UnOp, expr: &Expr, whole: &Expr) -> Run<Value> {
+        let at = whole.span;
         let v = self.eval(expr)?;
         match (op, v) {
             (UnOp::Neg, Value::Int(n)) => Ok(Value::Int(-n)),
             (UnOp::Neg, Value::Float(x)) => Ok(Value::Float(-x)),
             (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
+            (UnOp::BitNot, Value::Int(n)) => self.bit_not(n, whole),
             (UnOp::Try, v) => self.try_value(v, at),
             (UnOp::FromEnd, Value::Int(n)) => match self.counted {
                 Some(length) => Ok(Value::Int(length - n)),
@@ -49,7 +51,13 @@ impl<'p> Interp<'p> {
             .is_some_and(|v| v.name.text == c.name)
     }
 
-    pub(crate) fn binary(&mut self, op: BinOp, left: &Expr, right: &Expr, at: Span) -> Run<Value> {
+    pub(crate) fn binary(
+        &mut self,
+        op: BinOp,
+        left: &Expr,
+        right: &Expr,
+        whole: &Expr,
+    ) -> Run<Value> {
         let l = self.eval(left)?;
         // `&&`, `||`, `??` read their right side only when it decides.
         match (op, &l) {
@@ -59,10 +67,17 @@ impl<'p> Interp<'p> {
             _ => {}
         }
         let r = self.eval(right)?;
-        self.binary_values(op, l, r, at)
+        self.binary_values(op, l, r, whole)
     }
 
-    pub(crate) fn binary_values(&self, op: BinOp, l: Value, r: Value, at: Span) -> Run<Value> {
+    pub(crate) fn binary_values(&self, op: BinOp, l: Value, r: Value, whole: &Expr) -> Run<Value> {
+        let at = whole.span;
+        if matches!(
+            op,
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr
+        ) {
+            return self.bits(op, l, r, whole);
+        }
         let v = match (op, &l, &r) {
             (BinOp::And | BinOp::Or | BinOp::Coalesce, _, _) => r,
             (BinOp::Eq, _, _) => Value::Bool(l == r),

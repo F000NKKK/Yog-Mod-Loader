@@ -7,7 +7,7 @@ use yog_script_run::{Interp, Program, Value};
 fn run(src: &str, method: &str, args: Vec<Value>) -> Result<Value, String> {
     let checked = check("A.ys", src);
     assert!(checked.problems.is_empty(), "{:#?}", checked.problems);
-    let program = Program::of(&[&system::DECLS, &checked.file.decls]);
+    let program = Program::of(&[&system::DECLS, &checked.file.decls]).with_types([&checked.types]);
     let mut i = Interp::new(&program);
     i.call(method, args).map_err(|p| p.message)
 }
@@ -80,7 +80,7 @@ fn test_blocks_pass_or_fail() {
     let src = "i32 Twice(i32 x) => x * 2;\ntest \"twice\" { assert_eq!(Twice(2), 4); }\ntest \"wrong\" { assert_eq!(Twice(2), 5); }\n";
     let checked = check("A.ys", src);
     assert!(checked.problems.is_empty(), "{:#?}", checked.problems);
-    let program = Program::of(&[&system::DECLS, &checked.file.decls]);
+    let program = Program::of(&[&system::DECLS, &checked.file.decls]).with_types([&checked.types]);
     let runs = yog_script_run::run_tests(&program, &checked.file.decls);
     let ends: Vec<(&str, bool)> = runs
         .iter()

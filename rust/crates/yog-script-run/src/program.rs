@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use yog_script_analyze::ast::{
     Ctor, Decl, DeclKind, Expr, Method, MethodBody, Modifier, Param, Variant, keeps_value,
 };
-use yog_script_analyze::words;
+use yog_script_analyze::{Type, Types, words};
 
 /// A type: what making one sets, what calling on one finds.
 #[derive(Default)]
@@ -57,6 +57,7 @@ pub struct Program<'a> {
     /// Each type's methods' type, by where they are: whose statics their
     /// code reaches by name.
     owners: HashMap<usize, &'a str>,
+    checked_types: Vec<&'a Types>,
 }
 
 impl<'a> Program<'a> {
@@ -67,6 +68,18 @@ impl<'a> Program<'a> {
             p.add(decls);
         }
         p
+    }
+
+    /// Attach the checker metadata of the exact source trees in this program.
+    /// Primitive bit operations use the checked width rather than guessing it
+    /// from a value, which is intentionally stored as an i64.
+    pub fn with_types(mut self, checked: impl IntoIterator<Item = &'a Types>) -> Self {
+        self.checked_types.extend(checked);
+        self
+    }
+
+    pub(crate) fn expression_type(&self, expr: &Expr) -> Option<&Type> {
+        self.checked_types.iter().find_map(|types| types.of(expr))
     }
 
     /// A type's `async` methods noted.

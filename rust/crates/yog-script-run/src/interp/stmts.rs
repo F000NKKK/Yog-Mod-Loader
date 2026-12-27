@@ -33,7 +33,7 @@ impl<'p> Interp<'p> {
                 let mut v = self.eval(value)?.copied();
                 if let Some(op) = op {
                     let now = self.eval(place)?;
-                    v = self.binary_values(*op, now, v, place.span)?;
+                    v = self.binary_values(*op, now, v, place)?;
                 }
                 self.assign(place, v)?;
             }

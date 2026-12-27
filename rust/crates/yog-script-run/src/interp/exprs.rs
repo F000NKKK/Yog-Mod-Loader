@@ -44,8 +44,8 @@ impl<'p> Interp<'p> {
                 (init, items),
                 e.span,
             ),
-            ExprKind::Unary { op, expr } => self.unary(*op, expr, e.span),
-            ExprKind::Binary { op, left, right } => self.binary(*op, left, right, e.span),
+            ExprKind::Unary { op, expr } => self.unary(*op, expr, e),
+            ExprKind::Binary { op, left, right } => self.binary(*op, left, right, e),
             ExprKind::Range {
                 from,
                 to,
