@@ -1,6 +1,8 @@
 //! Compile unchanged VLSI class sources to Rust with no JNI or host runtime.
 //! Fixtures are authored sources from Yog-VLSI d4c7344.
 
+mod support;
+
 use std::{fs, process::Command};
 use yog_script_build::native::{NativeSource, lower, lower_project};
 
@@ -130,5 +132,102 @@ fn rejects_borrowed_object_escape_and_mutation() {
             text,
         };
         assert!(lower_project(&[source, reader]).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn block_getters_and_indexers_preserve_readonly_native_values() {
+    let source = r#"
+        public sealed class Range {
+            private readonly i32 _limit;
+            public Range(i32 limit) { _limit = limit; }
+            private readonly i32 Minimum() => 0;
+            private i32 Floor { get { if (_limit < 0) { return Minimum(); } return _limit; } }
+            public i32 Count { get { let n = Floor; return n + 1; } }
+            public i32 this[i32 index] {
+                get { if (index < 0 || index >= Count) { return -1; }
+                    let value = index * 2; return value; }
+            }
+        }"#;
+    let generated = lower("Range.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(generated.code.contains("pub fn ys_Count(&self) -> i32"));
+    assert!(
+        generated
+            .code
+            .contains("pub fn ys_get_Item(&self, mut v_index: i32) -> i32")
+    );
+    assert!(!generated.code.contains("f_Count:"));
+    let dir = std::env::temp_dir().join(format!("yog-native-block-getters-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("probe.rs");
+    fs::write(
+        &input,
+        format!(
+            "{}\n{}",
+            generated.code,
+            r#"
+fn main() {
+    for limit in -32..=255 {
+        let v = YsRange::new(limit);
+        let count = limit.max(0) + 1;
+        assert_eq!(v.ys_Count(), count);
+        assert_eq!(std::mem::size_of::<YsRange>(), 4);
+        for i in -2..=count+2 {
+            let expected = if i < 0 || i >= count { -1 } else { i * 2 };
+            assert_eq!(v.ys_get_Item(i), expected);
+        }
+    }
+}
+"#
+        ),
+    )
+    .unwrap();
+    let exe = dir.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    for args in [&[][..], &["-O"][..]] {
+        let build = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(args)
+            .arg(&input)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        assert!(Command::new(&exe).status().unwrap().success());
+    }
+    fs::remove_dir_all(dir).unwrap();
+    let result = support::run(
+        &[("Range.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> {
+        for (int limit = -32; limit <= 255; limit++) {
+            var v = new t.RangeScript.Range(limit);
+            int count = Math.max(0, limit) + 1;
+            if (v.Count() != count) return "count";
+            for (int i = -2; i <= count + 2; i++) {
+                int expected = i < 0 || i >= count ? -1 : i * 2;
+                if (v.get_Item(i) != expected) return "index";
+            }
+        }
+        return "PASS";
+    }).get()"#,
+    );
+    if let Some(result) = result {
+        assert_eq!(result, "PASS");
+    }
+}
+
+#[test]
+fn block_getters_reject_mutable_receiver_operations() {
+    for source in [
+        "public sealed class A { private i32 x = 1; public i32 X { get { x = 2; return x; } } }",
+        "public sealed class A { private i32 x = 1; private void Reset() { x = 0; } public i32 X { get { Reset(); return x; } } }",
+        "public sealed class A { private i32 x = 1; public i32 this[i32 i] { get { x = i; return x; } } }",
+        "public sealed class A { private i32 x = 1; private i32 Reset() { x = 0; return x; } public i32 X => this.Reset(); }",
+    ] {
+        assert!(lower("A.ys", source).is_err(), "{source}");
     }
 }

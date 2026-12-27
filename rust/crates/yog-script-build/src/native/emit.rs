@@ -95,6 +95,7 @@ pub(super) struct Scope<'a> {
     pub static_methods: BTreeSet<&'a str>,
     pub async_static_methods: BTreeSet<&'a str>,
     pub instance_methods: BTreeSet<&'a str>,
+    pub readonly_instance_methods: BTreeSet<&'a str>,
     pub properties: BTreeSet<&'a str>,
     pub borrowed_parameters: BTreeSet<usize>,
     pub mutable_borrowed_parameters: BTreeSet<usize>,
@@ -1031,6 +1032,12 @@ fn call(
             _ => return Err("unsupported native call receiver".into()),
         },
     };
+    if receiver == "self."
+        && scope.readonly_receiver
+        && !scope.readonly_instance_methods.contains(name)
+    {
+        return Err("native readonly receiver cannot call a mutating method".into());
+    }
     if method.overload != 0
         || method.rest_from.is_some()
         || method.generics != 0

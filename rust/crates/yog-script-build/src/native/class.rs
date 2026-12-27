@@ -106,6 +106,11 @@ impl<'a> ClassSource<'a> {
                     }
                 } else {
                     self.scope.instance_methods.insert(&method.name.text);
+                    if member.has(Modifier::Readonly) {
+                        self.scope
+                            .readonly_instance_methods
+                            .insert(&method.name.text);
+                    }
                 }
             } else if let DeclKind::Property {
                 name,
@@ -432,9 +437,10 @@ impl<'a> ClassSource<'a> {
         // The checker records expression types on the synthetic getter method.
         let _ = getter(&indexer.accessors)?;
         let method = indexer.getter().ok_or("native indexer requires a getter")?;
-        let Some(MethodBody::Expr(value)) = &method.body else {
-            return Err("native indexer requires a computed getter".into());
-        };
+        let value = method
+            .body
+            .as_ref()
+            .ok_or("native indexer requires a computed getter")?;
         self.read_accessor(
             declaration,
             &method.name.text,
@@ -449,7 +455,7 @@ impl<'a> ClassSource<'a> {
         declaration: &Decl,
         name: &str,
         result: &str,
-        value: &Expr,
+        value: &MethodBody,
         parameters_list: &[Param],
     ) -> Result<String> {
         if result.starts_with("Vec<") {
@@ -457,8 +463,13 @@ impl<'a> ClassSource<'a> {
         }
         let mut params = parameters(parameters_list, &self.scope)?;
         params.insert(0, "&self".into());
-        let mut emitter = emit::Body::new(&self.checked.types, &self.scope, result);
-        emitter.return_expr(value)?;
+        let mut scope = self.scope.clone();
+        scope.readonly_receiver = true;
+        let mut emitter = emit::Body::new(&self.checked.types, &scope, result);
+        match value {
+            MethodBody::Block(block) => emitter.block(block)?,
+            MethodBody::Expr(expr) => emitter.return_expr(expr)?,
+        }
         Ok(format!(
             "{}fn {}({}) -> {result} {{\n{}}}\n",
             visibility(declaration),
@@ -477,13 +488,14 @@ fn computed_member(declaration: &Decl) -> bool {
             .all(|m| matches!(m, Modifier::Public | Modifier::Private | Modifier::Readonly))
 }
 
-fn getter(accessors: &[yog_script_analyze::ast::Accessor]) -> Result<&Expr> {
+fn getter(accessors: &[yog_script_analyze::ast::Accessor]) -> Result<&MethodBody> {
     let [accessor] = accessors else {
         return Err("native property requires exactly one computed getter".into());
     };
-    let Some(MethodBody::Expr(value)) = &accessor.body else {
-        return Err("native getter requires an expression".into());
-    };
+    let value = accessor
+        .body
+        .as_ref()
+        .ok_or("native getter requires a body")?;
     if accessor.name.text != yog_script_analyze::words::get::WORD.text {
         return Err("native property requires a computed getter".into());
     }
