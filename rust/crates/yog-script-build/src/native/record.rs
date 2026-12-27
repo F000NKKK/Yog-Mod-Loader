@@ -15,6 +15,8 @@ use super::{Result, RustSource, emit};
 pub(super) struct Records<'a> {
     shapes: BTreeMap<&'a str, &'a [Param]>,
     methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    properties: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    public_properties: BTreeMap<&'a str, BTreeSet<&'a str>>,
     hashable: BTreeSet<&'a str>,
 }
 
@@ -48,10 +50,28 @@ impl<'a> Records<'a> {
                             })
                             .collect(),
                     );
+                    records.properties.insert(
+                        name,
+                        body.iter()
+                            .filter_map(|member| {
+                                computed_property(member).ok().map(|(name, _, _)| name)
+                            })
+                            .collect(),
+                    );
+                    records.public_properties.insert(
+                        name,
+                        body.iter()
+                            .filter(|member| member.has(Modifier::Public))
+                            .filter_map(|member| {
+                                computed_property(member).ok().map(|(name, _, _)| name)
+                            })
+                            .collect(),
+                    );
                     if records.hashable_components(params)
                         && !body.iter().any(|member| {
                             matches!(&member.kind, DeclKind::Method(method)
                                 if equality_hook(&method.name.text))
+                                || matches!(&member.kind, DeclKind::Property { name, .. } if equality_hook(&name.text))
                         })
                     {
                         records.hashable.insert(name);
@@ -69,13 +89,20 @@ impl<'a> Records<'a> {
         scope.record_shapes.clone_from(&self.shapes);
         scope.record_hashable.clone_from(&self.hashable);
         scope
-            .record_fields
+            .record_getters
             .extend(self.shapes.iter().map(|(&name, params)| {
                 (
                     name,
                     params
                         .iter()
                         .map(|param| param.name.text.as_str())
+                        .chain(
+                            self.public_properties
+                                .get(name)
+                                .into_iter()
+                                .flatten()
+                                .copied(),
+                        )
                         .collect(),
                 )
             }));
@@ -143,6 +170,9 @@ impl<'a> Records<'a> {
             ..Default::default()
         };
         self.bind(&mut scope);
+        scope
+            .properties
+            .extend(self.properties.get(name).into_iter().flatten().copied());
         for part in components {
             let member = part.name.text.as_str();
             let field = emit::ident("f", member)?;
@@ -161,8 +191,25 @@ impl<'a> Records<'a> {
             ));
         }
         for member in body {
+            if matches!(member.kind, DeclKind::Property { .. }) {
+                let (property, ty, value) = computed_property(member)?;
+                if !names.insert(property) {
+                    return Err("duplicate native record member".into());
+                }
+                scope.record_parameters = Some(BTreeSet::new());
+                methods.push_str(&self.property_source(
+                    member,
+                    (property, ty, value),
+                    checked,
+                    &scope,
+                )?);
+                continue;
+            }
             let DeclKind::Method(method) = &member.kind else {
-                return Err("native positional records support only readonly methods".into());
+                return Err(
+                    "native positional records support only readonly methods and computed getters"
+                        .into(),
+                );
             };
             if !member.has(Modifier::Readonly)
                 || !member.attributes.is_empty()
@@ -229,6 +276,36 @@ impl<'a> Records<'a> {
             code.push_str(&self.hashing(name, components)?);
         }
         Ok(RustSource::new(code, BTreeMap::new()))
+    }
+
+    fn property_source(
+        &self,
+        member: &Decl,
+        (name, ty, value): (&str, &ast::Type, &Expr),
+        checked: &Checked,
+        scope: &emit::Scope<'_>,
+    ) -> Result<String> {
+        let ret = self.declared_type(ty)?;
+        if self.checked_type(
+            checked
+                .types
+                .of(value)
+                .ok_or("unchecked native record property")?,
+        )? != ret
+        {
+            return Err("native record property requires an exact result type".into());
+        }
+        let inline = super::inline_policy::getter_hint(member, value, &checked.types, scope);
+        let expression = self.expression(value, checked, scope)?;
+        let visibility = if member.has(Modifier::Public) {
+            "pub "
+        } else {
+            ""
+        };
+        Ok(format!(
+            "{inline}{visibility}fn {}(&self) -> {ret} {{ {expression} }}\n",
+            emit::ident("ys", name)?
+        ))
     }
 
     /// The positional components are the complete immutable record state.
@@ -299,6 +376,9 @@ impl<'a> Records<'a> {
             ExprKind::Ident(name) if scope.fields.contains(name.as_str()) => {
                 Ok(format!("self.{}", emit::ident("f", name)?))
             }
+            ExprKind::Ident(name) if scope.properties.contains(name.as_str()) => {
+                emit::expression(expr, &checked.types, scope)
+            }
             ExprKind::New { .. }
                 if checked
                     .types
@@ -325,6 +405,40 @@ impl<'a> Records<'a> {
             }
         }
     }
+}
+
+// A computed accessor must not add hidden state to the positional layout.
+fn computed_property(decl: &Decl) -> Result<(&str, &ast::Type, &Expr)> {
+    let DeclKind::Property {
+        ty,
+        name,
+        accessors,
+        value,
+        explicit,
+    } = &decl.kind
+    else {
+        return Err("expected native record property".into());
+    };
+    let [accessor] = accessors.as_slice() else {
+        return Err("native record property requires one computed getter".into());
+    };
+    if value.is_some()
+        || explicit.is_some()
+        || !decl.attributes.is_empty()
+        || decl
+            .modifiers
+            .iter()
+            .any(|m| !matches!(m, Modifier::Public | Modifier::Private | Modifier::Readonly))
+        || accessor.private.is_some()
+        || accessor.name.text != yog_script_analyze::words::get::WORD.text
+        || ast::keeps_value(accessors)
+    {
+        return Err("native record property requires a computed getter without storage".into());
+    }
+    let Some(MethodBody::Expr(value)) = &accessor.body else {
+        return Err("native record getter requires an expression".into());
+    };
+    Ok((&name.text, ty, value))
 }
 
 fn equality_hook(name: &str) -> bool {

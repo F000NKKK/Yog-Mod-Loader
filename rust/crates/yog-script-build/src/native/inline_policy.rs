@@ -44,6 +44,19 @@ pub(super) fn hint(
     if eligible { "#[inline]\n" } else { "" }
 }
 
+pub(super) fn getter_hint(
+    declaration: &Decl,
+    expr: &Expr,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> &'static str {
+    if declaration.has(Modifier::Public) && value_expression(expr, types, scope) {
+        "#[inline]\n"
+    } else {
+        ""
+    }
+}
+
 fn written_value(ty: &yog_script_analyze::ast::Type, scope: &Scope<'_>) -> bool {
     let TypeKind::Path { path, args } = &ty.kind else {
         return false;

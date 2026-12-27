@@ -182,3 +182,105 @@ fn jvm_mesh_cursor_matches_native_and_wire_arithmetic() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn computed_record_properties_are_value_getters_without_storage() {
+    let source = [
+        NativeSource {
+            name: "Timer.ys",
+            text: "public record Timer(i32 Tick) {
+                private bool Active => Tick > 0;
+                public bool Pending => Active;
+                public i32 Next { get => this.Pending ? Tick - 1 : 0; }
+                public readonly bool Ready() => Next == 0;
+            }",
+        },
+        NativeSource {
+            name: "Envelope.ys",
+            text: "public record Envelope(Timer Clock) {
+                public Timer Value => Clock;
+                public i32 Remaining => Value.Next;
+            }",
+        },
+        NativeSource {
+            name: "Reader.ys",
+            text: "public sealed class Reader {
+                public readonly i32 Read(Envelope value) => value.Value.Next;
+            }",
+        },
+    ];
+    let generated = lower_project(&source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(!generated.code.contains("f_Pending:"));
+    assert!(!generated.code.contains("f_Next:"));
+    assert!(!generated.code.contains("f_Value:"));
+    assert!(generated.code.contains("pub fn ys_Next(&self) -> i32"));
+    let driver = r#"
+fn main() {
+    for tick in 0..=255 {
+        let timer = YsTimer::new(tick);
+        let envelope = YsEnvelope::new(timer);
+        let next = if tick > 0 { tick - 1 } else { 0 };
+        assert_eq!(timer.ys_Pending(), tick > 0);
+        assert_eq!(timer.ys_Next(), next);
+        assert_eq!(timer.ys_Ready(), next == 0);
+        assert_eq!(envelope.ys_Remaining(), next);
+        assert_eq!(YsReader::new().ys_Read(envelope), next);
+        assert_eq!(std::mem::size_of::<YsTimer>(), 4);
+        assert_eq!(std::mem::size_of::<YsEnvelope>(), 4);
+        assert!(timer == YsTimer::new(tick));
+        assert!(timer != YsTimer::new(tick + 1));
+    }
+}
+"#;
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "yog-record-property-{}-{unique}",
+        std::process::id()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let input = dir.join("probe.rs");
+    fs::write(&input, format!("{}\n{driver}", generated.code)).unwrap();
+    let exe = dir.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    for args in [&[][..], &["-O"][..]] {
+        let result = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(args)
+            .arg(&input)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(Command::new(&exe).status().unwrap().success());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn computed_record_properties_refuse_storage_and_mutating_accessors() {
+    for body in [
+        "public i32 Next { get; set; }",
+        "public i32 Next { get; }",
+        "public i32 Next => field;",
+        "public static i32 Next => 5;",
+        "public i32 Next { get => Value; init; }",
+    ] {
+        let source = format!("public record Timer(i32 Value) {{ {body} }}");
+        assert!(lower("Timer.ys", &source).is_err(), "{body}");
+    }
+}
+
+#[test]
+fn private_record_property_is_not_an_external_native_accessor() {
+    assert!(lower_project(&[
+        NativeSource { name: "Timer.ys", text: "public record Timer(i32 Tick) { private bool Active => Tick > 0; }" },
+        NativeSource { name: "Reader.ys", text: "public sealed class Reader { public readonly bool Read(Timer timer) => timer.Active; }" },
+    ]).is_err());
+}

@@ -107,7 +107,7 @@ pub(super) struct Scope<'a> {
     pub record_types: BTreeSet<&'a str>,
     pub record_hashable: BTreeSet<&'a str>,
     pub record_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
-    pub record_fields: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub record_getters: BTreeMap<&'a str, BTreeSet<&'a str>>,
     pub record_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
 }
 
@@ -519,9 +519,10 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             safe: false,
         } if scope.record_name(ty(types, expr)?).is_some_and(|owner| {
             scope
-                .record_fields
+                .record_getters
                 .get(owner)
                 .is_some_and(|fields| fields.contains(name.text.as_str()))
+                || (scope.owner == Some(owner) && scope.properties.contains(name.text.as_str()))
         }) =>
         {
             scope.checked_type(ty(types, e)?)?;
