@@ -100,8 +100,8 @@ REF_FILES=("$WS/Cargo.toml" "$WS/../../Yog-IDLE/src-tauri/Cargo.toml" "$WS/../..
 set_ref() {
     local dep="$1" file="$2" new="$3"
     sed -i -E \
-        -e "s|^(${dep}[[:space:]]*=[[:space:]]*\")[^\"]*(\")|\1${new}\2|" \
-        -e "s|^(${dep}[[:space:]]*=[[:space:]]*\{[^}]*version[[:space:]]*=[[:space:]]*\")[^\"]*(\")|\1${new}\2|" \
+        -e "s|^(${dep}[[:space:]]*=[[:space:]]*\"[=~^]?)[^\"]*(\")|\1${new}\2|" \
+        -e "s|^(${dep}[[:space:]]*=[[:space:]]*\{[^}]*version[[:space:]]*=[[:space:]]*\"[=~^]?)[^\"]*(\")|\1${new}\2|" \
         "$file"
 }
 

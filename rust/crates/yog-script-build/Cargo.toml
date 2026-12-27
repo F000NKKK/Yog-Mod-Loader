@@ -2,7 +2,7 @@
 readme = "README.md"
 repository = { workspace = true }
 name = "yog-script-build"
-version = "0.8.6"
+version = "0.8.7"
 edition = { workspace = true }
 rust-version = { workspace = true }
 license = { workspace = true }
@@ -25,7 +25,7 @@ zip = { workspace = true }
 
 [dev-dependencies]
 # Source-only generated-frame integration; no runtime in the compiler dependency graph.
-yog-script-runtime = { path = "../yog-script-runtime" }
+yog-script-runtime = { workspace = true }
 criterion = { workspace = true, features = ["cargo_bench_support"] }
 
 [[bench]]

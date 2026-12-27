@@ -1,6 +1,6 @@
 [package]
 name = "yog-di"
-version = "0.1.1"
+version = "0.1.2"
 description = "Typed, scope-owned dependency injection for Rust composition roots."
 readme = "README.md"
 repository = { workspace = true }
@@ -14,4 +14,4 @@ yog-sync = { workspace = true }
 
 [dev-dependencies]
 # The native scheduler is used only for the integration test.
-yog-script-runtime = { version = "0.1.1", path = "../yog-script-runtime" }
+yog-script-runtime = { workspace = true }

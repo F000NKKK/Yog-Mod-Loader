@@ -94,12 +94,17 @@ class ReleasePlanTests(unittest.TestCase):
         cargo = bin_dir / "cargo"
         cargo.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         cargo.chmod(0o755)
+        workspace = self.root / "Cargo.toml"
+        workspace.write_text('[workspace.dependencies]\nyog-base = { version = "=0.3.2", path = "crates/yog-base" }\nyog-left = "~0.3.2"\n')
         result = subprocess.run(
             ["bash", str(self.root / "release.sh"), "yog-base", "yog-left", "--minor", "--no-publish"],
             env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
             capture_output=True, text=True, encoding="utf-8", check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        requirements = tomllib.loads(workspace.read_text())["workspace"]["dependencies"]
+        self.assertEqual(requirements["yog-base"]["version"], "=0.4.0")
+        self.assertEqual(requirements["yog-left"], "~0.4.0")
         expected = {"yog-base", "yog-left", "yog-right", "yog-cli"}
         for path in (self.root / "crates").glob("*/Cargo.toml"):
             package = tomllib.loads(path.read_text(encoding="utf-8"))["package"]

@@ -13,6 +13,9 @@ use crate::project::manifest::YogToml;
 const CRATE: &str = "yog-script-native";
 const MANIFEST: &str = "Cargo.toml";
 const SOURCE: &str = "native.g.rs";
+// Release metadata, checked against workspace manifests by sync-release-docs.py.
+const RUNTIME_VERSION: &str = "0.1.3";
+const DI_VERSION: &str = "0.1.2";
 
 #[derive(Clone, Copy)]
 pub(crate) enum NativeUnit {
@@ -102,10 +105,10 @@ pub(crate) fn generate(
         manifest.push_str("\n[dependencies]\n");
     }
     if output.requires_runtime() {
-        manifest.push_str("yog-script-runtime = \"0.1.2\"\n");
+        manifest.push_str(&format!("yog-script-runtime = {RUNTIME_VERSION:?}\n"));
     }
     if output.requires_di() {
-        manifest.push_str("yog-di = \"0.1.1\"\n");
+        manifest.push_str(&format!("yog-di = {DI_VERSION:?}\n"));
     }
     let unit = match services {
         Some(services) => {

@@ -13,6 +13,7 @@ import tomllib
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CRATES = ROOT / "crates"
 API_MANIFEST = CRATES / "yog-script-toolchain/src/project/manifest.rs"
+NATIVE_MANIFEST = CRATES / "yog-script-toolchain/src/script/native.rs"
 
 
 def versions():
@@ -67,13 +68,25 @@ def main():
         raise RuntimeError("expected exactly one CLI API fallback")
     if before != after:
         changes.append((API_MANIFEST, after))
+    before = NATIVE_MANIFEST.read_text(encoding="utf-8")
+    after = before
+    for name, package in (("RUNTIME_VERSION", "yog-script-runtime"), ("DI_VERSION", "yog-di")):
+        after, count = re.subn(
+            rf'(const {name}: &str = ")\d+\.\d+\.\d+(";)',
+            lambda m: m[1] + version_map[package] + m[2],
+            after,
+        )
+        if count != 1:
+            raise RuntimeError(f"expected exactly one native dependency version: {name}")
+    if before != after:
+        changes.append((NATIVE_MANIFEST, after))
     for path, content in changes:
         print(f'{"stale" if args.check else "updated"}: {path.relative_to(ROOT.parent)}')
         if not args.check:
             path.write_text(content, encoding="utf-8")
     if args.check and changes:
         return 1
-    print(f"Checked {len(paths)} README files and the CLI fallback")
+    print(f"Checked {len(paths)} README files, CLI fallback and native dependency versions")
     return 0
 
 
