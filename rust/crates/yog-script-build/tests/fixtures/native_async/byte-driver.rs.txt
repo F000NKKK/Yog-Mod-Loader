@@ -1,0 +1,59 @@
+use yog_script_runtime::{BoundedChannelFullMode,Channel};
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+fn main() {
+    assert_eq!(PLAN.drivers, DriverPlan::Compute);
+    let scheduler = Scheduler::from_plan(PLAN).unwrap();
+    for value in 0u8..=255 {
+        let other = 255 - value;
+        let completed = YsByteWork::ys_Complete(value);
+        assert_eq!(*wait(completed.observe()).unwrap(), value);
+        assert_eq!(*wait(completed.observe()).unwrap(), value);
+        assert_eq!(*wait(YsByteWork::ys_ReadyJoin(value,other).observe()).unwrap(),other);
+        assert_eq!(*wait(YsByteWork::ys_Backpressure(value,other).observe()).unwrap(),other);
+
+        let gate = TaskCompletionSource::new();
+        let output = scheduler.with_context(|| YsByteWork::ys_Gate(gate.task()));
+        assert!(!output.is_completed());
+        gate.try_set_result(value);
+        assert_eq!(*wait(output.observe()).unwrap(),value);
+        assert_eq!(*wait(output.observe()).unwrap(),value);
+
+        let first = TaskCompletionSource::new();
+        let second = TaskCompletionSource::new();
+        let joined = scheduler.with_context(|| YsByteWork::ys_PendingJoin(first.task(),second.task()));
+        let raced = scheduler.with_context(|| YsByteWork::ys_Race(first.task(),second.task()));
+        second.try_set_result(other);
+        assert!(!joined.is_completed());
+        assert_eq!(*wait(raced.observe()).unwrap(),other);
+        first.try_set_result(value);
+        assert_eq!(*wait(joined.observe()).unwrap(),other);
+        assert_eq!(*wait(joined.observe()).unwrap(),other);
+
+        let channel=Channel::<u8>::unbounded();
+        let read=scheduler.with_context(||YsByteWork::ys_Receive(channel.reader()));
+        assert!(!read.is_completed());
+        channel.writer().try_write(value).unwrap();
+        assert_eq!(*wait(read.observe()).unwrap(),value);
+        assert_eq!(*wait(read.observe()).unwrap(),value);
+        assert_eq!(channel.reader().count(),0);
+    }
+    let source=Channel::<u8>::unbounded();
+    let dest=Channel::<u8>::bounded(NonZeroUsize::new(1).unwrap(),BoundedChannelFullMode::Wait);
+    dest.writer().try_write(128).unwrap();
+    let relay=scheduler.with_context(||YsByteWork::ys_Relay(source.reader(),dest.writer()));
+    source.writer().try_write(255).unwrap();
+    assert!(!relay.is_completed());
+    assert_eq!(dest.reader().try_read(),Some(128));
+    assert_eq!(*wait(relay.observe()).unwrap(),255);
+    assert_eq!(dest.reader().try_read(),Some(255));
+    let cancelled = TaskCompletionSource::new();
+    let out = scheduler.with_context(||YsByteWork::ys_Gate(cancelled.task()));
+    cancelled.try_cancel();
+    assert_eq!(wait(out.observe()).unwrap_err(), TaskError::Cancelled);
+    let faulted = TaskCompletionSource::new();
+    let out = scheduler.with_context(||YsByteWork::ys_Gate(faulted.task()));
+    let failure = TaskError::fault("byte failure");
+    faulted.try_set_error(failure.clone());
+    assert_eq!(wait(out.observe()).unwrap_err(), failure);
+    scheduler.shutdown(Duration::from_secs(1));
+}

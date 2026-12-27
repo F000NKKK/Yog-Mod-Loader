@@ -45,6 +45,15 @@ fn main() {{
     assert!(!task.is_faulted());
     assert_eq!(std::mem::size_of::<YogTask<i32>>(), std::mem::size_of::<i32>());
     assert_eq!(std::mem::size_of::<YogTask<i64>>(), std::mem::size_of::<i64>());
+    assert_eq!(std::mem::size_of::<YogTask<u8>>(),1);
+    for value in 0u8..=255 {{
+        let fallback = 255 - value;
+        let task = YsReadyWork::ys_ByteChoice(value, fallback, true);
+        assert!(task.is_completed_successfully());
+        assert_eq!(task.result(), value);
+        assert_eq!(task.result(), value);
+        assert_eq!(YsReadyWork::ys_ByteChoice(value,fallback,false).result(),fallback);
+    }}
     assert_eq!(task.result(), 42);
     assert_eq!(task.result(), 42);
     for (input, early, expected) in [(-10,true,-7),(-10,false,-14),(10,true,30),(10,false,30),(i32::MAX,true,8)] {{
@@ -126,6 +135,12 @@ fn ready_tasks_match_jvm_eager_and_repeated_observation() {
         boolean success = task.IsCompletedSuccessfully() && task.Result() == 42 && task.Result() == 42;
         success &= t.ReadyWorkScript.ReadyWork.Twice(Integer.MAX_VALUE).Result() == -2;
         success &= t.ReadyWorkScript.ReadyWork.Mutable(Integer.MAX_VALUE).Result() == Integer.MIN_VALUE;
+        for(int value=0;value<=255;value++){
+            int fallback=255-value;
+            var byteTask=t.ReadyWorkScript.ReadyWork.ByteChoice(value,fallback,true);
+            success &= byteTask.IsCompletedSuccessfully() && byteTask.Result()==value && byteTask.Result()==value;
+            success &= t.ReadyWorkScript.ReadyWork.ByteChoice(value,fallback,false).Result()==fallback;
+        }
         var longTask = t.ReadyWorkScript.ReadyWork.Repeat(5_000_000_000L);
         success &= longTask.IsCompletedSuccessfully() && longTask.Result() == 10_000_000_000L && longTask.Result() == 10_000_000_000L;
         success &= t.ReadyWorkScript.ReadyWork.Repeat(Long.MAX_VALUE).Result() == -2;
@@ -275,16 +290,10 @@ fn ready_binary32_tasks_match_jvm_ieee_semantics() {
 
 #[test]
 fn async_payload_subset_does_not_inherit_other_local_or_provider_types() {
-    let byte = "using System.Threading.Tasks; public sealed class Work { public static async Task<u8> Run(u8 value) => await Task.FromResult(value); }";
-    assert!(lower("Work.ys", byte).is_err());
-    let channel = "using System.Threading.Tasks; using System.Threading.Channels; public sealed class Work { public static async Task<u8> Run(ChannelReader<u8> reader) => await reader.ReadAsync(); }";
-    assert!(
-        yog_script_build::native::lower_project_with_runtime(&[NativeSource {
-            name: "Work.ys",
-            text: channel
-        }])
-        .is_err()
-    );
+    let unsupported = "using System.Threading.Tasks; public sealed class Work { public static async Task<string> Run(string value) => await Task.FromResult(value); }";
+    assert!(lower("Work.ys", unsupported).is_err());
+    let byte_provider = "mod Work { [Provide(\"test:byte\")] static u8 Run(u8 value) => value; }";
+    assert!(lower("Work.ys", byte_provider).is_err());
     let provider = "mod Work { [Provide(\"test:f32\")] static f32 Run(f32 value) => value; }";
     assert!(lower("Work.ys", provider).is_err());
     let division = "using System.Threading.Tasks; public sealed class Work { public static async Task<i32> Run(i32 value, i32 divisor) => await Task.FromResult(value / divisor); }";

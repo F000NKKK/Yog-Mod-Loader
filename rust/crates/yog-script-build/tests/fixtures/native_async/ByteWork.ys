@@ -1,0 +1,58 @@
+using System.Threading.Tasks;
+using System.Threading.Channels;
+
+public sealed class ByteWork {
+    public static async Task<u8> Gate(Task<u8> input) {
+        let alias = input;
+        let first = await input;
+        let second = await alias;
+        if (first == second) return first;
+        return 0u8;
+    }
+
+    public static async Task<u8> Complete(u8 value) {
+        let source = new TaskCompletionSource<u8>();
+        let task = source.Task;
+        source.SetResult(value);
+        return await task;
+    }
+
+    public static async Task<u8> ReadyJoin(u8 first, u8 second) {
+        let values = await Task.WhenAll(Task.FromResult<u8>(first), Task.FromResult<u8>(second), Task.FromResult<u8>(first));
+        if (values[0] == values[2]) return values[1];
+        return 0u8;
+    }
+
+    public static async Task<u8> PendingJoin(Task<u8> first, Task<u8> second) {
+        let joined = Task.WhenAll(first, second, first);
+        let values = await joined;
+        let repeated = await joined;
+        if (values[0] == repeated[2]) return values[1];
+        return 0u8;
+    }
+
+    public static async Task<u8> Race(Task<u8> first, Task<u8> second) {
+        let selected = await Task.WhenAny(first, second);
+        return await selected;
+    }
+
+    public static async Task<u8> Receive(ChannelReader<u8> reader) => await reader.ReadAsync();
+
+    public static async Task<u8> Relay(ChannelReader<u8> reader, ChannelWriter<u8> writer) {
+        let value = await reader.ReadAsync();
+        await writer.WriteAsync(value);
+        return value;
+    }
+
+    public static async Task<u8> Backpressure(u8 first, u8 second) {
+        let channel = Channel.CreateBounded<u8>(1);
+        channel.Writer.TryWrite(first);
+        let pending = channel.Writer.WriteAsync(second);
+        let consumed = await channel.Reader.ReadAsync();
+        await pending;
+        channel.Writer.Complete();
+        let received = await channel.Reader.ReadAsync();
+        if (consumed == first) return received;
+        return 0u8;
+    }
+}

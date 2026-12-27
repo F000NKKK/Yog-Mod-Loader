@@ -21,6 +21,13 @@ public sealed class ReadyWork {
 
     public static async Task<i32> Twice(i32 value) => await Task.FromResult(value * 2);
 
+    public static async Task<u8> ByteChoice(u8 value, u8 fallback, bool choose) {
+        let task = Task.FromResult<u8>(value);
+        let alias = task;
+        if (choose && await task == await alias) return await alias;
+        return await Task.FromResult<u8>(fallback);
+    }
+
     public static async Task<i64> Repeat(i64 value) {
         let task = Task.FromResult(value);
         let first = await task;

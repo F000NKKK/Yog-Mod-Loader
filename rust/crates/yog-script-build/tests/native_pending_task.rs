@@ -1675,3 +1675,37 @@ fn immutable_cancellation_source_aliases_match_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const BYTE_WORK: &str = include_str!("fixtures/native_async/ByteWork.ys");
+
+#[test]
+fn native_byte_tasks_channels_and_combinations_preserve_all_values() {
+    let source = NativeSource {
+        name: "ByteWork.ys",
+        text: BYTE_WORK,
+    };
+    let code = lower_project_with_runtime(&[source])
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(code.contains("Task<u8>"));
+    assert!(code.contains("ChannelReader<u8>"));
+    assert!(code.contains("ScriptCompletionSource::<u8>"));
+    assert!(code.contains("Task::<u8>::when_all_values"));
+    assert!(code.contains("Task::<u8>::when_any"));
+    run_native(
+        "ByteWork.ys",
+        BYTE_WORK,
+        include_str!("fixtures/native_async/byte-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn byte_tasks_channels_and_combinations_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("ByteWork.ys", BYTE_WORK)],
+        include_str!("fixtures/native_async/byte-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

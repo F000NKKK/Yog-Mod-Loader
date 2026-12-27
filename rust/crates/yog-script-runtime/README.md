@@ -50,7 +50,9 @@ At an unwind boundary, the original task fault is materialized before disposing 
 The `yog-script-generator script File.ys` native path automatically
 links this crate when a checked continuation needs a scheduler, including
 static scalar Task-input continuations
-(`i32`, `i64`, `f32`, `f64`, `bool`). Binary32 tasks and channel payloads
+(`u8`, `i32`, `i64`, `f32`, `f64`, `bool`). Byte Task and channel
+payloads retain the unsigned range; the ready-only generated `YogTask<u8>`
+is one byte. Binary32 tasks and channel payloads
 keep their original width and raw transport bits; the ready-only generated
 `YogTask<f32>` is four bytes without a runtime allocation. IEEE floating
 division/remainder are non-faulting, including zero divisors.

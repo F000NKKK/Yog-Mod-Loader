@@ -207,7 +207,7 @@ fn result_scalar(method: &Method) -> Result<String> {
 }
 
 fn is_scalar(ty: &str) -> bool {
-    matches!(ty, "i32" | "i64" | "f32" | "f64" | "bool")
+    matches!(ty, "u8" | "i32" | "i64" | "f32" | "f64" | "bool")
 }
 
 /// Async values never cross the numeric provider wire ABI. Use the same

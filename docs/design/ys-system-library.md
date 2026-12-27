@@ -901,7 +901,7 @@ storage. The JVM retains its general insertion-ordered implementation.
 ### Native ready tasks
 
 A checked static or readonly instance `async Task<T>` method with primitive input and result types
-(`i32`, `i64`, `f32`, `f64`, `bool`) can use the native backend when its body is
+(`u8`, `i32`, `i64`, `f32`, `f64`, `bool`) can use the native backend when its body is
 provably non-throwing and every awaited value comes from the bundled
 `Task.FromResult` contract or an exact static async method within the
 selected native project lowered by this ready-only pass. Readonly instance methods can read scalar fields without borrowing them beyond the call. Immutable inferred locals may retain the same
@@ -966,6 +966,15 @@ widening or task scheduling overhead remains in this ready case. This is
 parity for eager arithmetic, not a claim about pending throughput or JVM
 boxing. Benchmark driver `ready-float-bench.rs.txt` is next to the fixture.
 
+
+Byte payloads use the same local-only scalar path. The ready `YogTask<u8>`
+is one byte; pending `Task<u8>`, `TaskCompletionSource<u8>`, typed
+`WhenAll`/`WhenAny` and `Channel<u8>` preserve the unsigned range 0–255.
+The fixtures exercise every byte, repeated observation, duplicate and
+ordered join results, original winning tasks, channel backpressure and
+fault/cancellation. Unsupported byte arithmetic and conversions are
+still rejected by the ordinary checked operator rules. This does not
+extend the provider wire ABI.
 
 ### Task cancellation and cancellable delays
 

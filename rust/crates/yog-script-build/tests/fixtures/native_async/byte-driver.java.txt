@@ -1,0 +1,45 @@
+((java.util.function.Supplier<String>) () -> {
+    for(int value=0;value<=255;value++){
+        int other=255-value;
+        var completed=t.ByteWorkScript.ByteWork.Complete(value);
+        if(completed.Result()!=value||completed.Result()!=value)return "completion byte";
+        if(t.ByteWorkScript.ByteWork.ReadyJoin(value,other).Result()!=other)return "ready join";
+        if(t.ByteWorkScript.ByteWork.Backpressure(value,other).Result()!=other)return "backpressure";
+        var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var output=t.ByteWorkScript.ByteWork.Gate(gate.Task());
+        if(output.IsCompleted())return "gate early";
+        gate.SetResult(value);
+        if(output.Result()!=value||output.Result()!=value)return "gate byte";
+        var first=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var second=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var joined=t.ByteWorkScript.ByteWork.PendingJoin(first.Task(),second.Task());
+        var raced=t.ByteWorkScript.ByteWork.Race(first.Task(),second.Task());
+        second.SetResult(other);
+        if(joined.IsCompleted()||raced.Result()!=other)return "race or early join";
+        first.SetResult(value);
+        if(joined.Result()!=other||joined.Result()!=other)return "ordered join";
+        var channel=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+        var read=t.ByteWorkScript.ByteWork.Receive(channel.Reader());
+        if(read.IsCompleted())return "channel early";
+        channel.Writer().TryWrite(value);
+        if(read.Result()!=value||read.Result()!=value||channel.Reader().Count()!=0)return "channel byte";
+    }
+    var source=dev.yog.script.threading.channels.Channel.<Integer>CreateUnbounded();
+    var dest=dev.yog.script.threading.channels.Channel.<Integer>CreateBounded(1);
+    dest.Writer().TryWrite(128);
+    var relay=t.ByteWorkScript.ByteWork.Relay(source.Reader(),dest.Writer());
+    source.Writer().TryWrite(255);
+    if(relay.IsCompleted()||dest.Reader().TryRead()!=128)return "relay early";
+    if(relay.Result()!=255||dest.Reader().TryRead()!=255)return "relay byte";
+    var cancelled=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var stopped=t.ByteWorkScript.ByteWork.Gate(cancelled.Task());
+    cancelled.SetCanceled();
+    try { stopped.Result();return "cancel lost"; }
+    catch(RuntimeException expected){if(!stopped.IsCanceled())return "cancel status";}
+    var faulted=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var failed=t.ByteWorkScript.ByteWork.Gate(faulted.Task());
+    faulted.SetException(new dev.yog.script.Error("byte failure"));
+    try {failed.Result();return "fault lost";}
+    catch(RuntimeException expected){if(!failed.IsFaulted())return "fault status";}
+    return "PASS";
+}).get()
