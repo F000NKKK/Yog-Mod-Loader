@@ -74,7 +74,7 @@ impl ReadyBody<'_> {
                 } else {
                     "Wait"
                 };
-                let capacity = self.scalar(&capacity.value)?;
+                let capacity = self.copy_expression(&capacity.value)?;
                 self.checks_failure = true;
                 format!(
                     "{root}::create_bounded({capacity}, ::yog_script_runtime::BoundedChannelFullMode::{mode})?"

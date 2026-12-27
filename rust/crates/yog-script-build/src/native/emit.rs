@@ -11,6 +11,7 @@ mod owned;
 pub(super) use binary_plan::checked_binary;
 pub(super) use body::Body;
 pub(super) use collection_scalar::{float_equality, key_expression};
+pub(super) use owned::new_record_with;
 
 use std::collections::{BTreeMap, BTreeSet};
 

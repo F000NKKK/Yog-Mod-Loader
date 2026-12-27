@@ -89,7 +89,7 @@ impl ReadyBody<'_> {
         if arg.pass.is_some() || arg.name.is_some() || self.checked(&arg.value)? != &Type::I32 {
             return Err("native Semaphore requires an exact i32 argument".into());
         }
-        self.scalar(&arg.value)
+        self.copy_expression(&arg.value)
     }
 
     fn semaphore_call(&self, value: &Expr) -> Result<Option<(String, SemaphoreCall)>> {

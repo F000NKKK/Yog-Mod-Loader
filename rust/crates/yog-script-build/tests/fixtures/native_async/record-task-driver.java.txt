@@ -1,0 +1,35 @@
+((java.util.function.Supplier<String>) () -> {
+    for (int x : new int[]{Integer.MIN_VALUE,-17,0,42,Integer.MAX_VALUE}) {
+        var value = new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(x,-x),9);
+        var complete = t.RecordPendingWorkScript.RecordPendingWork.Complete(value);
+        if (!complete.IsCompletedSuccessfully() || !complete.Result().equals(value)) return "completion source";
+        var ready = t.RecordReadyWorkScript.RecordReadyWork.Ready(value);
+        if (!ready.IsCompletedSuccessfully() || !ready.Result().equals(value) || !ready.Result().equals(value)) return "ready";
+        var fallback = new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(7,8),10);
+        if (!t.RecordReadyWorkScript.RecordReadyWork.Choose(value,fallback,true).Result().equals(value)) return "branch";
+        if (!t.RecordReadyWorkScript.RecordReadyWork.Choose(value,fallback,false).Result().equals(fallback)) return "fallback";
+        if (!t.RecordReadyWorkScript.RecordReadyWork.CopyLocal(value,fallback).Result().equals(fallback)) return "copy local";
+        var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<t.SampleScript.Sample>();
+        var task = t.RecordPendingWorkScript.RecordPendingWork.Gate(gate.Task(),1);
+        if (task.IsCompleted()) return "completed early";
+        gate.SetResult(value);
+        var expected = new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(x+1,-x),9);
+        if (!task.Result().equals(expected) || !task.Result().equals(expected)) return "pending result";
+        var childGate = new dev.yog.script.threading.tasks.TaskCompletionSource1<t.SampleScript.Sample>();
+        var child = t.RecordPendingWorkScript.RecordPendingWork.Child(childGate.Task());
+        if (child.IsCompleted()) return "child early";
+        childGate.SetResult(value);
+        if (!child.Result().equals(expected)) return "child result";
+    }
+    var fault = new dev.yog.script.threading.tasks.TaskCompletionSource1<t.SampleScript.Sample>();
+    var failed = t.RecordPendingWorkScript.RecordPendingWork.Gate(fault.Task(),1);
+    fault.SetException(new dev.yog.script.Error("record upstream"));
+    try { failed.Result(); return "fault lost"; }
+    catch (RuntimeException error) { if (!failed.IsFaulted()) return "fault state"; }
+    var cancelled = new dev.yog.script.threading.tasks.TaskCompletionSource1<t.SampleScript.Sample>();
+    var task = t.RecordPendingWorkScript.RecordPendingWork.Child(cancelled.Task());
+    cancelled.SetCanceled();
+    try { task.Result(); return "cancel lost"; }
+    catch (RuntimeException error) { if (!task.IsCanceled()) return "cancel state"; }
+    return "PASS";
+}).get()

@@ -98,7 +98,7 @@ impl ReadyBody<'_> {
                 }
                 Ok(Some(format!(
                     "({receiver}.get(({}) as usize).copied().ok_or_else(|| ::yog_script_runtime::TaskError::fault(\"array index out of bounds\"))?)",
-                    self.scalar(index)?
+                    self.copy_expression(index)?
                 )))
             }
             _ => Err("unsupported native joined array member".into()),

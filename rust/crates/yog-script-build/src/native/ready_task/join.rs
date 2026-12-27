@@ -17,7 +17,7 @@ use super::{ReadyBody, Result, emit, task_scalar};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Materialized {
     Void,
-    Scalar,
+    Value,
     Array,
     Nested,
 }
@@ -104,7 +104,7 @@ impl<'a> Plan<'a> {
             }
         }
         let kind = if self.item.is_some() {
-            Materialized::Scalar
+            Materialized::Value
         } else {
             Materialized::Void
         };
@@ -116,7 +116,7 @@ impl<'a> Plan<'a> {
             Materialized::Void => "when_all_void",
             Materialized::Array => "when_all_values",
             Materialized::Nested => "when_any",
-            Materialized::Scalar => unreachable!("a combination never returns a scalar task"),
+            Materialized::Value => unreachable!("a combination never returns a scalar task"),
         };
         let owner = if self.kind == Materialized::Void {
             "::yog_script_runtime::Task".to_owned()
@@ -183,7 +183,7 @@ impl ReadyBody<'_> {
                 rendered
             });
         }
-        if expected == Materialized::Scalar
+        if expected == Materialized::Value
             && let Some(ready) = self.ready_join_value(value)?
         {
             return Ok(format!("::yog_script_runtime::Task::from_result({ready})"));

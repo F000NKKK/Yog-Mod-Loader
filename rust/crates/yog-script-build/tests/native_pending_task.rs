@@ -1709,3 +1709,138 @@ fn byte_tasks_channels_and_combinations_match_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const COORDINATE_RECORD: &str = include_str!("fixtures/native_record_lists/Coordinate.ys");
+const SAMPLE_RECORD: &str = include_str!("fixtures/native_record_lists/Sample.ys");
+const READY_RECORD_WORK: &str = include_str!("fixtures/native_async/RecordReadyWork.ys");
+const PENDING_RECORD_WORK: &str = include_str!("fixtures/native_async/RecordPendingWork.ys");
+
+fn record_task_sources() -> [NativeSource<'static>; 4] {
+    [
+        NativeSource {
+            name: "Coordinate.ys",
+            text: COORDINATE_RECORD,
+        },
+        NativeSource {
+            name: "Sample.ys",
+            text: SAMPLE_RECORD,
+        },
+        NativeSource {
+            name: "RecordReadyWork.ys",
+            text: READY_RECORD_WORK,
+        },
+        NativeSource {
+            name: "RecordPendingWork.ys",
+            text: PENDING_RECORD_WORK,
+        },
+    ]
+}
+
+#[test]
+fn copy_record_tasks_lower_without_erasing_the_payload() {
+    let sources = record_task_sources();
+    let ready = lower_project(&sources[..3]).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(!ready.requires_runtime());
+    assert!(ready.code.contains("YogTask<YsSample>"));
+    let pending = lower_project(&sources).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(pending.requires_runtime());
+    assert!(
+        pending
+            .code
+            .contains("::yog_script_runtime::Task<YsSample>")
+    );
+    assert!(pending.code.contains("observe_value().await?"));
+}
+
+#[test]
+fn copy_record_tasks_execute_in_native_debug_and_release() {
+    let sources = record_task_sources();
+    let code = lower_project(&sources[..3]).unwrap().code;
+    let work = std::env::temp_dir().join(format!("yog-ready-record-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let source = work.join("probe.rs");
+    std::fs::write(
+        &source,
+        format!(
+            r#"{code}
+fn main() {{
+    assert_eq!(std::mem::size_of::<YogTask<YsSample>>(),std::mem::size_of::<YsSample>());
+    for x in [i32::MIN, -17, 0, 42, i32::MAX] {{
+        let sample = YsSample::new(YsCoordinate::new(x,x.wrapping_neg()),9);
+        let fallback = YsSample::new(YsCoordinate::new(7,8),10);
+        let task = YsRecordReadyWork::ys_Ready(sample);
+        assert!(task.is_completed_successfully());
+        assert_eq!(task.result().ys_Position().ys_X(),x);
+        assert_eq!(task.result().ys_Position().ys_Y(),x.wrapping_neg());
+        assert_eq!(task.result().ys_Power(),9);
+        assert_eq!(YsRecordReadyWork::ys_Choose(sample,fallback,true).result().ys_Power(),9);
+        assert_eq!(YsRecordReadyWork::ys_Choose(sample,fallback,false).result().ys_Power(),10);
+        assert_eq!(YsRecordReadyWork::ys_CopyLocal(sample,fallback).result().ys_Power(),10);
+    }}
+}}"#
+        ),
+    )
+    .unwrap();
+    for flags in [&[][..], &["-O"][..]] {
+        let binary = work.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+        let output = Command::new("rustc")
+            .arg("--edition=2024")
+            .arg("-Dwarnings")
+            .arg(&source)
+            .arg("-o")
+            .arg(&binary)
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(Command::new(binary).status().unwrap().success());
+    }
+    std::fs::remove_dir_all(&work).unwrap();
+    run_native_project(
+        "RecordPendingWork.ys",
+        &sources,
+        include_str!("fixtures/native_async/record-pending-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn copy_record_tasks_match_real_jvm() {
+    let sources = record_task_sources();
+    let sources: Vec<_> = sources
+        .iter()
+        .map(|source| (source.name, source.text))
+        .collect();
+    let Some(result) = support::run(
+        &sources,
+        include_str!("fixtures/native_async/record-task-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn copy_record_tasks_refuse_unproven_payloads_and_operations() {
+    let source = record_task_sources();
+    for method in [
+        "public static async Task<Sample[]> Run(Sample[] values) => await Task.FromResult<Sample[]>(values);",
+        "public static async Task<i32> Run(Sample value, i32 divisor) => value.Power / divisor;",
+        "public static async Task<Sample> Run(Sample value) { let values = await Task.WhenAll(Task.FromResult<Sample>(value)); return values[0]; }",
+        "public static async Task<Sample> Run(Sample value, i32 divisor) => new Sample(value.Position, value.Power / divisor);",
+    ] {
+        let text =
+            format!("using System.Threading.Tasks; public sealed class Unsupported {{ {method} }}");
+        let bad = NativeSource {
+            name: "Unsupported.ys",
+            text: &text,
+        };
+        assert!(
+            lower_project(&[source[0], source[1], bad]).is_err(),
+            "{method}"
+        );
+    }
+}

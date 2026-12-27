@@ -65,7 +65,7 @@ impl ReadyBody<'_> {
         flow: Flow,
     ) -> Result<()> {
         let locals = self.locals.clone();
-        let mutable_scalars = self.mutable_scalars.clone();
+        let mutable_values = self.mutable_values.clone();
         let result = match body {
             Stmt::Block(block) => block
                 .stmts
@@ -74,7 +74,7 @@ impl ReadyBody<'_> {
             statement => self.scoped_statement(statement, code, flow),
         };
         self.locals = locals;
-        self.mutable_scalars = mutable_scalars;
+        self.mutable_values = mutable_values;
         result
     }
 
@@ -85,7 +85,7 @@ impl ReadyBody<'_> {
                 binding: Binding::One(name),
                 value: Some(value),
                 mutable,
-            } => self.scalar_local(&name.text, value, *mutable, code),
+            } => self.value_local(&name.text, value, *mutable, code),
             Stmt::If {
                 cond,
                 then,
@@ -94,7 +94,7 @@ impl ReadyBody<'_> {
                 if self.checked(cond)? != &Type::Bool {
                     return Err("native async branch condition must be bool".into());
                 }
-                let _ = writeln!(code, "if {} {{", self.scalar(cond)?);
+                let _ = writeln!(code, "if {} {{", self.copy_expression(cond)?);
                 self.scalar_scope(then, code, flow)?;
                 code.push_str("}\n");
                 if let Some(otherwise) = otherwise {
@@ -141,7 +141,7 @@ impl ReadyBody<'_> {
             }
             Stmt::Return(None, _) => self.void_return(code, flow.in_channel()),
             Stmt::Return(Some(value), _) => {
-                let value = self.return_scalar(value)?;
+                let value = self.return_value(value)?;
                 // A channel loop always has a runtime frame.
                 if flow.in_channel() {
                     let _ = writeln!(code, "return Ok({value});");
@@ -172,7 +172,7 @@ impl ReadyBody<'_> {
             return Err("native async loop condition must be bool".into());
         }
         let flow = outer.ordinary_loop();
-        let _ = writeln!(code, "while {} {{", self.scalar(cond)?);
+        let _ = writeln!(code, "while {} {{", self.copy_expression(cond)?);
         self.scalar_scope(body, code, flow)?;
         code.push_str("}\n");
         Ok(())
@@ -188,7 +188,7 @@ impl ReadyBody<'_> {
         outer: Flow,
     ) -> Result<()> {
         let locals = self.locals.clone();
-        let mutable = self.mutable_scalars.clone();
+        let mutable = self.mutable_values.clone();
         code.push_str("{\n");
         let (init, cond, step) = header;
         let result = (|| {
@@ -200,7 +200,11 @@ impl ReadyBody<'_> {
                 if self.checked(cond)? != &Type::Bool {
                     return Err("native async for condition must be bool".into());
                 }
-                let _ = writeln!(code, "'_ys_loop_{label}: while {} {{", self.scalar(cond)?);
+                let _ = writeln!(
+                    code,
+                    "'_ys_loop_{label}: while {} {{",
+                    self.copy_expression(cond)?
+                );
             } else {
                 let _ = writeln!(code, "'_ys_loop_{label}: loop {{");
             }
@@ -212,7 +216,7 @@ impl ReadyBody<'_> {
             Ok(())
         })();
         self.locals = locals;
-        self.mutable_scalars = mutable;
+        self.mutable_values = mutable;
         result
     }
 
@@ -231,7 +235,7 @@ impl ReadyBody<'_> {
         let label = code.len();
         let _ = writeln!(code, "'_ys_loop_{label}: loop {{");
         self.stepped_body(body, code, outer, label)?;
-        let _ = writeln!(code, "if !({}) {{ break; }}", self.scalar(cond)?);
+        let _ = writeln!(code, "if !({}) {{ break; }}", self.copy_expression(cond)?);
         code.push_str("}\n");
         Ok(())
     }

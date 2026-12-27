@@ -1,0 +1,78 @@
+//! Immutable, closed native task values. Positional records use their actual
+//! generated Copy layout; no arbitrary object, reference, or provider ABI is
+//! admitted by this lowering.
+
+use yog_script_analyze::{
+    Type,
+    ast::{self, Expr, ExprKind, TypeKind},
+};
+
+use super::{ReadyBody, Result, emit, is_scalar, task_scalar};
+
+pub(super) fn declaration(scope: &emit::Scope<'_>, ty: &ast::Type) -> Result<String> {
+    if let TypeKind::Path { path, args } = &ty.kind
+        && path.len() == 1
+        && args.is_empty()
+        && scope.record_types.contains(path[0].text.as_str())
+    {
+        return scope.decl_type(ty);
+    }
+    let scalar = emit::decl_type(ty)?;
+    if !is_scalar(&scalar) {
+        return Err("native task requires a scalar or generated immutable record".into());
+    }
+    Ok(scalar)
+}
+
+impl ReadyBody<'_> {
+    pub(super) fn value_type(&self, ty: &Type) -> Result<String> {
+        if self.scope.record_name(ty).is_some() {
+            return self.scope.checked_type(ty);
+        }
+        Ok(task_scalar(ty)?.into())
+    }
+
+    /// Only constructors and primary-component reads are known infallible.
+    /// Computed getters and record methods need independent effect analysis.
+    pub(super) fn record_expression(&self, value: &Expr) -> Result<Option<String>> {
+        match &value.kind {
+            ExprKind::New { .. } if self.scope.record_name(self.checked(value)?).is_some() => {
+                emit::new_record_with(value, self.types, self.scope, |argument| {
+                    self.copy_expression(argument)
+                })
+                .map(Some)
+            }
+            ExprKind::Member {
+                expr,
+                name,
+                safe: false,
+            } => {
+                let Some(record) = self
+                    .types
+                    .of(expr)
+                    .and_then(|ty| self.scope.record_name(ty))
+                else {
+                    return Ok(None);
+                };
+                self.checked(expr)?;
+                let part = self
+                    .scope
+                    .record_shapes
+                    .get(record)
+                    .ok_or("missing native task record shape")?
+                    .iter()
+                    .find(|part| part.name.text == name.text)
+                    .ok_or("native task supports only primary record components")?;
+                if self.value_type(self.checked(value)?)? != declaration(self.scope, &part.ty)? {
+                    return Err("native task record component type mismatch".into());
+                }
+                Ok(Some(format!(
+                    "({}).{}()",
+                    self.copy_expression(expr)?,
+                    emit::ident("ys", &name.text)?
+                )))
+            }
+            _ => Ok(None),
+        }
+    }
+}

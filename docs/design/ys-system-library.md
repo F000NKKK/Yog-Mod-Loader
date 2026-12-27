@@ -976,6 +976,16 @@ fault/cancellation. Unsupported byte arithmetic and conversions are
 still rejected by the ordinary checked operator rules. This does not
 extend the provider wire ABI.
 
+Native tasks also accept closed generated immutable positional records, including
+nested records. A ready-only `YogTask<T>` stores the record inline, with the same
+size as its generated Copy payload. Runtime-backed `Task<T>` and authored
+`TaskCompletionSource<T>` preserve the concrete record type and use the existing
+borrowed copy-value observation, including repeat awaits, aliases, static async
+calls, faults and cancellation. Positional construction, primary-component
+reads and whole-value local assignment are checked; arbitrary objects, arrays,
+computed getters, record operators and record-valued joins/channels are not
+implied by this slice. No provider wire format or native scheduler changes.
+
 ### Task cancellation and cancellable delays
 
 Cancellation is a terminal outcome distinct from fault and success on

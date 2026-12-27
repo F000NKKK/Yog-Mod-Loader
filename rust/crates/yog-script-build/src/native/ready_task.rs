@@ -21,6 +21,7 @@ mod cancellation;
 mod channel;
 mod completion;
 mod control_flow;
+mod copy_value;
 mod delay;
 mod join;
 mod semaphore;
@@ -77,13 +78,13 @@ pub(super) fn render(
     allow_pending: bool,
 ) -> Result<(String, Requirements)> {
     validate_signature(declaration, method, types)?;
-    let scalar = result_scalar(method)?;
+    let scalar = result_value(method, scope)?;
     let mut body = ReadyBody {
         types,
         scope,
-        result_scalar: &scalar,
+        result_value: &scalar,
         locals: BTreeSet::new(),
-        mutable_scalars: BTreeSet::new(),
+        mutable_values: BTreeSet::new(),
         nullable_channel_locals: BTreeMap::new(),
         tasks: BTreeSet::new(),
         pending_inputs: BTreeSet::new(),
@@ -182,7 +183,7 @@ fn validate_signature(declaration: &Decl, method: &Method, types: &Types) -> Res
     Ok(())
 }
 
-fn result_scalar(method: &Method) -> Result<String> {
+fn result_value(method: &Method, scope: &emit::Scope<'_>) -> Result<String> {
     let ret = method
         .ret
         .as_ref()
@@ -197,13 +198,9 @@ fn result_scalar(method: &Method) -> Result<String> {
         return Ok("()".into());
     }
     let [item] = args.as_slice() else {
-        return Err("native ready task requires one scalar result".into());
+        return Err("native ready task requires one copy value".into());
     };
-    let scalar = emit::decl_type(item)?;
-    if !is_scalar(&scalar) {
-        return Err("native ready task requires one scalar result".into());
-    }
-    Ok(scalar)
+    copy_value::declaration(scope, item)
 }
 
 fn is_scalar(ty: &str) -> bool {
@@ -221,9 +218,12 @@ fn task_scalar(ty: &Type) -> Result<&'static str> {
     }
 }
 
-/// Only ordinary, owned scalar Task parameters may enter the experimental
+/// Only ordinary, owned copy-valued Task parameters may enter the experimental
 /// shared runtime ABI; no references or arbitrary generic values escape.
-fn scalar_task_input(ty: &yog_script_analyze::ast::Type) -> Result<Option<String>> {
+fn copy_task_input(
+    scope: &emit::Scope<'_>,
+    ty: &yog_script_analyze::ast::Type,
+) -> Result<Option<String>> {
     let TypeKind::Path { path, args } = &ty.kind else {
         return Ok(None);
     };
@@ -236,19 +236,15 @@ fn scalar_task_input(ty: &yog_script_analyze::ast::Type) -> Result<Option<String
     let [item] = args.as_slice() else {
         return Err("native pending task requires Task<T> input".into());
     };
-    let scalar = emit::decl_type(item)?;
-    if !is_scalar(&scalar) {
-        return Err("native pending task input requires a scalar result".into());
-    }
-    Ok(Some(scalar))
+    copy_value::declaration(scope, item).map(Some)
 }
 
 struct ReadyBody<'a> {
     types: &'a Types,
     scope: &'a emit::Scope<'a>,
-    result_scalar: &'a str,
+    result_value: &'a str,
     locals: BTreeSet<String>,
-    mutable_scalars: BTreeSet<String>,
+    mutable_values: BTreeSet<String>,
     nullable_channel_locals: BTreeMap<String, Type>,
     tasks: BTreeSet<String>,
     pending_inputs: BTreeSet<String>,
@@ -285,7 +281,7 @@ impl ReadyBody<'_> {
         }
         if self.scalar_control(statement, code)?
             || self.channel_foreach(statement, code)?
-            || self.scalar_assignment(statement, code)?
+            || self.value_assignment(statement, code)?
         {
             return Ok(());
         }
@@ -360,9 +356,9 @@ impl ReadyBody<'_> {
                     || p.lifetime.is_some()
                     || p.default.is_some()
                 {
-                    return Err("native ready tasks only take ordinary scalar parameters".into());
+                    return Err("native ready tasks only take ordinary value parameters".into());
                 }
-                if let Some(scalar) = scalar_task_input(&p.ty)? {
+                if let Some(scalar) = copy_task_input(self.scope, &p.ty)? {
                     if !allow_pending {
                         return Err("native pending Task inputs require runtime-backed lowering".into());
                     }
@@ -412,10 +408,7 @@ impl ReadyBody<'_> {
                     self.message_inputs.insert(p.name.text.clone());
                     return Ok(format!("{}: ::std::string::String", emit::ident("v", &p.name.text)?));
                 }
-                let ty = emit::decl_type(&p.ty)?;
-                if !is_scalar(&ty) {
-                    return Err("native ready tasks only take ordinary scalar parameters".into());
-                }
+                let ty = copy_value::declaration(self.scope, &p.ty)?;
                 self.locals.insert(p.name.text.clone());
                 Ok(format!("{}: {ty}", emit::ident("v", &p.name.text)?))
             })
@@ -425,7 +418,7 @@ impl ReadyBody<'_> {
 
     fn method_body(&mut self, body: &MethodBody) -> Result<String> {
         let mut code = String::new();
-        let mut value = if self.result_scalar == "()" {
+        let mut value = if self.result_value == "()" {
             let mut terminal_return = false;
             match body {
                 MethodBody::Block(block) => {
@@ -466,16 +459,16 @@ impl ReadyBody<'_> {
                             self.statement(terminal, &mut code)?;
                             None
                         }
-                        _ => return Err("native ready task must end with a scalar return".into()),
+                        _ => return Err("native ready task must end with a value return".into()),
                     }
                 }
             };
             value
-                .map(|value| self.return_scalar(value))
+                .map(|value| self.return_value(value))
                 .transpose()?
                 .unwrap_or_default()
         };
-        // All branch returns have the same checked scalar result. Emit the
+        // All branch returns have the same checked value result. Emit the
         // result wrapper only after scanning every possible suspension and
         // failure path, not according to whichever branch was visited first.
         if self.early_return {
@@ -496,8 +489,8 @@ impl ReadyBody<'_> {
     }
 
     fn void_return(&mut self, code: &mut String, channel: bool) -> Result<()> {
-        if self.result_scalar != "()" {
-            return Err("native scalar Task<T> requires an exact return value".into());
+        if self.result_value != "()" {
+            return Err("native Task<T> requires an exact return value".into());
         }
         if channel {
             code.push_str("return Ok(());\n");
@@ -510,11 +503,11 @@ impl ReadyBody<'_> {
 
     /// Exact result type at every return site; awaiting the result can
     /// itself suspend or propagate a fault/cancellation in the same frame.
-    fn return_scalar(&self, value: &Expr) -> Result<String> {
-        if task_scalar(self.checked(value)?)? != self.result_scalar {
-            return Err("native ready task return must keep the exact checked scalar type".into());
+    fn return_value(&self, value: &Expr) -> Result<String> {
+        if self.value_type(self.checked(value)?)? != self.result_value {
+            return Err("native ready task return must keep the exact checked value type".into());
         }
-        self.scalar(value)
+        self.copy_expression(value)
     }
 
     fn local(&mut self, statement: &Stmt, code: &mut String) -> Result<()> {
@@ -529,7 +522,7 @@ impl ReadyBody<'_> {
         };
         self.check_new_local(&name.text)?;
         if *mutable {
-            return self.scalar_local(&name.text, value, true, code);
+            return self.value_local(&name.text, value, true, code);
         }
         let rendered = if let Some(rendered) = self.task_alias_local(&name.text, value)? {
             rendered
@@ -588,15 +581,12 @@ impl ReadyBody<'_> {
         {
             self.materialized_tasks.insert(name.text.clone());
             rendered
-        } else if let Type::Own(task, _) = self.checked(value)? {
-            if task != TASK {
-                return Err("native ready task only supports scalar and Task locals".into());
-            }
+        } else if matches!(self.checked(value)?, Type::Own(task, _) if task == TASK) {
             let rendered = self.construct_ready(value)?;
             self.tasks.insert(name.text.clone());
             rendered
         } else {
-            let rendered = self.scalar(value)?;
+            let rendered = self.copy_expression(value)?;
             self.locals.insert(name.text.clone());
             rendered
         };
@@ -624,16 +614,16 @@ impl ReadyBody<'_> {
                 return Err("native ready alias requires Task".into());
             };
             if owner != TASK || args.len() != 1 {
-                return Err("native ready alias requires an exact scalar Task".into());
+                return Err("native ready alias requires an exact copy-valued Task".into());
             }
-            task_scalar(&args[0])?;
+            self.value_type(&args[0])?;
             self.tasks.insert(name.to_owned());
             return Ok(Some(format!("{}.clone()", emit::ident("v", source)?)));
         }
         if let Some((task, kind)) = self.materialized_task(value)? {
             if !matches!(
                 kind,
-                Materialized::Scalar | Materialized::Void | Materialized::Nested
+                Materialized::Value | Materialized::Void | Materialized::Nested
             ) {
                 return Err(
                     "native task alias requires an exact scalar, void or nested Task handle".into(),
@@ -665,9 +655,9 @@ impl ReadyBody<'_> {
         Ok(())
     }
 
-    /// Scalar state is stored in the enclosing frame, not in a separate
+    /// Copy-valued state is stored in the enclosing frame, not in a separate
     /// task. Mutable references, nullable and object locals are excluded.
-    fn scalar_local(
+    fn value_local(
         &mut self,
         name: &str,
         value: &Expr,
@@ -675,11 +665,11 @@ impl ReadyBody<'_> {
         code: &mut String,
     ) -> Result<()> {
         self.check_new_local(name)?;
-        task_scalar(self.checked(value)?)?;
-        let rendered = self.scalar(value)?;
+        self.value_type(self.checked(value)?)?;
+        let rendered = self.copy_expression(value)?;
         self.locals.insert(name.to_owned());
         if mutable {
-            self.mutable_scalars.insert(name.to_owned());
+            self.mutable_values.insert(name.to_owned());
         }
         let mutability = if mutable { "mut " } else { "" };
         let _ = writeln!(
@@ -690,31 +680,34 @@ impl ReadyBody<'_> {
         Ok(())
     }
 
-    fn scalar_assignment(&self, statement: &Stmt, code: &mut String) -> Result<bool> {
+    fn value_assignment(&self, statement: &Stmt, code: &mut String) -> Result<bool> {
         let Stmt::Assign { place, op, value } = statement else {
             return Ok(false);
         };
         let ExprKind::Ident(name) = &place.kind else {
-            return Err("native async assignment requires a scalar local".into());
+            return Err("native async assignment requires a value local".into());
         };
-        if !self.mutable_scalars.contains(name)
+        if !self.mutable_values.contains(name)
             || !self.types.is_local(place)
             || self.types.assigned(place).is_some()
         {
-            return Err("native async assignment requires a checked mutable scalar local".into());
+            return Err("native async assignment requires a checked mutable value local".into());
         }
         let ty = self.checked(place)?;
-        task_scalar(ty)?;
+        self.value_type(ty)?;
         if self.checked(value)? != ty {
-            return Err("native async assignment requires an exact scalar type".into());
+            return Err("native async assignment requires an exact value type".into());
         }
         let dest = emit::ident("v", name)?;
-        let value = self.scalar(value)?;
+        let value = self.copy_expression(value)?;
         let rhs = match op {
             Some(BinOp::Div | BinOp::Rem) if !matches!(ty, Type::F32 | Type::F64) => {
                 return Err("native async assignment rejects possibly failing division".into());
             }
-            Some(op) => emit::binary(*op, ty, &dest, &value)?,
+            Some(op) => {
+                task_scalar(ty)?;
+                emit::binary(*op, ty, &dest, &value)?
+            }
             None => value,
         };
         let _ = writeln!(code, "{dest} = {rhs};");
@@ -735,8 +728,11 @@ impl ReadyBody<'_> {
             .ok_or("native ready task requires a checked expression".into())
     }
 
-    fn scalar(&self, value: &Expr) -> Result<String> {
-        task_scalar(self.checked(value)?)?;
+    fn copy_expression(&self, value: &Expr) -> Result<String> {
+        self.value_type(self.checked(value)?)?;
+        if let Some(record) = self.record_expression(value)? {
+            return Ok(record);
+        }
         if let Some(array) = self.joined_array_scalar(value)? {
             return Ok(array);
         }
@@ -786,14 +782,18 @@ impl ReadyBody<'_> {
                 op: UnOp::Neg,
                 expr,
             } => match self.checked(expr)? {
-                Type::I32 | Type::I64 => Ok(format!("({}).wrapping_neg()", self.scalar(expr)?)),
-                Type::F32 | Type::F64 => Ok(format!("(-({}))", self.scalar(expr)?)),
+                Type::I32 | Type::I64 => {
+                    Ok(format!("({}).wrapping_neg()", self.copy_expression(expr)?))
+                }
+                Type::F32 | Type::F64 => Ok(format!("(-({}))", self.copy_expression(expr)?)),
                 _ => Err("unsupported native ready task negation".into()),
             },
             ExprKind::Unary {
                 op: UnOp::Not,
                 expr,
-            } if self.checked(expr)? == &Type::Bool => Ok(format!("(!({}))", self.scalar(expr)?)),
+            } if self.checked(expr)? == &Type::Bool => {
+                Ok(format!("(!({}))", self.copy_expression(expr)?))
+            }
             _ => Err(
                 "native ready task cannot prove this expression completes without failure".into(),
             ),
@@ -806,6 +806,8 @@ impl ReadyBody<'_> {
         }
         let left_kind = self.checked(left)?;
         let right_kind = self.checked(right)?;
+        task_scalar(left_kind)?;
+        task_scalar(right_kind)?;
         // IEEE floating division and remainder never fault, including zero
         // divisors. Integral division remains outside this ready subset.
         if matches!(op, BinOp::Div | BinOp::Rem)
@@ -820,7 +822,7 @@ impl ReadyBody<'_> {
             op,
             (left_kind, right_kind),
             result,
-            (&self.scalar(left)?, &self.scalar(right)?),
+            (&self.copy_expression(left)?, &self.copy_expression(right)?),
         )
     }
 
@@ -829,8 +831,8 @@ impl ReadyBody<'_> {
             return Ok(operation);
         }
         if let Some((task, kind)) = self.materialized_task(task)? {
-            if kind != Materialized::Scalar {
-                return Err("native non-scalar Task cannot be used as a scalar await".into());
+            if kind != Materialized::Value {
+                return Err("native Task does not have a directly copyable result".into());
             }
             self.suspends.set(true);
             return Ok(format!("({task}.observe_value().await?)"));
@@ -867,7 +869,7 @@ impl ReadyBody<'_> {
                 if args.is_empty() {
                     Materialized::Void
                 } else {
-                    Materialized::Scalar
+                    Materialized::Value
                 },
             )));
         }
@@ -895,7 +897,7 @@ impl ReadyBody<'_> {
             {
                 Materialized::Nested
             }
-            [item] if task_scalar(item).is_ok() => Materialized::Scalar,
+            [item] if self.value_type(item).is_ok() => Materialized::Value,
             _ => {
                 return Err(
                     "native materialized binding requires an exact supported Task shape".into(),
@@ -952,7 +954,7 @@ impl ReadyBody<'_> {
             return Err("native await requires a proven ready Task.FromResult".into());
         };
         let [arg] = args.as_slice() else {
-            return Err("native ready task requires a single scalar argument".into());
+            return Err("native ready task requires a single copy-value argument".into());
         };
         let method = self
             .types
@@ -976,9 +978,12 @@ impl ReadyBody<'_> {
         if method.type_args.as_slice() != std::slice::from_ref(item)
             || self.checked(value)? != &Type::Own(TASK.to_owned(), vec![item.clone()])
         {
-            return Err("native ready task requires an exact scalar result".into());
+            return Err("native ready task requires an exact copy value".into());
         }
         self.uses_ready.set(true);
-        Ok(format!("YogTask::ready({})", self.scalar(&arg.value)?))
+        Ok(format!(
+            "YogTask::ready({})",
+            self.copy_expression(&arg.value)?
+        ))
     }
 }

@@ -10,7 +10,7 @@ use yog_script_ids::{
     system::{CANCELLATION_TOKEN, CHANNEL, CHANNEL_READER, CHANNEL_WRITER, SEMAPHORE, TASK},
 };
 
-use super::{Materialized, ReadyBody, Result, emit, task_scalar};
+use super::{Materialized, ReadyBody, Result, emit};
 
 impl ReadyBody<'_> {
     pub(super) fn checked_async_task(
@@ -68,7 +68,7 @@ impl ReadyBody<'_> {
         {
             return Err("native async call requires the exact selected static signature".into());
         }
-        let kind = task_kind(&method.ret)?;
+        let kind = self.task_kind(&method.ret)?;
         let rendered = args
             .iter()
             .zip(&method.taken)
@@ -97,7 +97,7 @@ impl ReadyBody<'_> {
             if !self.runtime_linked {
                 return Err("native Task arguments require runtime-backed lowering".into());
             }
-            return self.task_argument(&arg.value, task_kind(expected)?);
+            return self.task_argument(&arg.value, self.task_kind(expected)?);
         }
         if matches!(expected, Type::Own(owner, _) if matches!(owner.as_str(), CHANNEL | CHANNEL_READER | CHANNEL_WRITER))
         {
@@ -118,8 +118,8 @@ impl ReadyBody<'_> {
         if expected == &Type::own(SEMAPHORE) {
             return self.semaphore_argument(&arg.value);
         }
-        task_scalar(expected)?;
-        self.scalar(&arg.value)
+        self.value_type(expected)?;
+        self.copy_expression(&arg.value)
     }
 
     /// Discarding an already-ready task performs its checked eager call
@@ -143,18 +143,18 @@ impl ReadyBody<'_> {
         }
         Ok(None)
     }
-}
 
-fn task_kind(ty: &Type) -> Result<Materialized> {
-    let Type::Own(owner, args) = ty else {
-        return Err("native async call requires Task".into());
-    };
-    if owner != TASK {
-        return Err("native async call requires bundled Task".into());
-    }
-    match args.as_slice() {
-        [] => Ok(Materialized::Void),
-        [item] if task_scalar(item).is_ok() => Ok(Materialized::Scalar),
-        _ => Err("native async call requires scalar or void Task".into()),
+    fn task_kind(&self, ty: &Type) -> Result<Materialized> {
+        let Type::Own(owner, args) = ty else {
+            return Err("native async call requires Task".into());
+        };
+        if owner != TASK {
+            return Err("native async call requires bundled Task".into());
+        }
+        match args.as_slice() {
+            [] => Ok(Materialized::Void),
+            [item] if self.value_type(item).is_ok() => Ok(Materialized::Value),
+            _ => Err("native async call requires scalar or void Task".into()),
+        }
     }
 }

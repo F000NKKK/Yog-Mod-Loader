@@ -8,7 +8,7 @@ use yog_script_analyze::{
 };
 use yog_script_ids::system::{ERROR, TASK, TASK_COMPLETION_SOURCE};
 
-use super::{ReadyBody, Result, emit, task_scalar};
+use super::{ReadyBody, Result, emit};
 
 #[derive(Clone, Copy)]
 enum CompletionArgument {
@@ -108,9 +108,9 @@ impl ReadyBody<'_> {
             );
         }
         let item = match items.as_slice() {
-            [] => "()",
-            [item] => task_scalar(item)?,
-            _ => return Err("native completion source needs a scalar or void result".into()),
+            [] => "()".to_owned(),
+            [item] => self.value_type(item)?,
+            _ => return Err("native completion source needs a copy value or void result".into()),
         };
         Ok(Some(format!(
             "::yog_script_runtime::ScriptCompletionSource::<{item}>::new()"
@@ -132,7 +132,7 @@ impl ReadyBody<'_> {
             || !self.types.is_local(value)
             || owner != TASK_COMPLETION_SOURCE
             || items.len() > 1
-            || items.iter().any(|item| task_scalar(item).is_err())
+            || items.iter().any(|item| self.value_type(item).is_err())
         {
             return Err("native completion source must have the bundled type".into());
         }
@@ -187,7 +187,7 @@ impl ReadyBody<'_> {
         let argument = match (operation.argument, args.as_slice()) {
             (CompletionArgument::Error, [arg]) => self.completion_error(&arg.value)?,
             (CompletionArgument::Result, [arg]) if self.checked(&arg.value)? == &items[0] => {
-                self.scalar(&arg.value)?
+                self.copy_expression(&arg.value)?
             }
             (CompletionArgument::Result, []) => "()".into(),
             (CompletionArgument::Cancellation, []) => String::new(),

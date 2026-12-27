@@ -1,0 +1,23 @@
+using System.Threading.Tasks;
+
+public sealed class RecordPendingWork {
+    public static async Task<Sample> Gate(Task<Sample> input, i32 offset) {
+        let alias = input;
+        let first = await input;
+        let second = await alias;
+        return new Sample(new Coordinate(first.Position.X + offset, second.Position.Y), first.Power);
+    }
+
+    public static async Task<Sample> Complete(Sample value) {
+        let source = new TaskCompletionSource<Sample>();
+        let task = source.Task;
+        source.SetResult(value);
+        return await task;
+    }
+
+    public static async Task<Sample> Child(Task<Sample> input) {
+        let task = Gate(input, 1);
+        let result = await task;
+        return result;
+    }
+}

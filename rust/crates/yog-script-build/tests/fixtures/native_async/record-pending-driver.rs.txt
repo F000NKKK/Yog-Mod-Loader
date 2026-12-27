@@ -1,0 +1,43 @@
+fn main() {
+    let plan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+    assert_eq!(plan, SchedulerPlan::new(NonZeroUsize::new(2).unwrap(), DriverPlan::Compute));
+    let scheduler = Scheduler::from_plan(plan).unwrap();
+    for x in [i32::MIN, -17, 0, 42, i32::MAX] {
+        let value = YsSample::new(YsCoordinate::new(x, x.wrapping_neg()), 9);
+        let gate = TaskCompletionSource::new();
+        let task = scheduler.with_context(|| YsRecordPendingWork::ys_Gate(gate.task(), 1));
+        assert!(!task.is_completed());
+        assert!(gate.try_set_result(value));
+        for _ in 0..2 {
+            let got = wait(task.observe()).unwrap();
+            assert_eq!(got.ys_Position().ys_X(), x.wrapping_add(1));
+            assert_eq!(got.ys_Position().ys_Y(), x.wrapping_neg());
+            assert_eq!(got.ys_Power(), 9);
+        }
+        let gate = TaskCompletionSource::new();
+        let child = scheduler.with_context(|| YsRecordPendingWork::ys_Child(gate.task()));
+        assert!(!child.is_completed());
+        gate.try_set_result(value);
+        let got = wait(child.observe()).unwrap();
+        assert_eq!(got.ys_Position().ys_X(), x.wrapping_add(1));
+        assert_eq!(got.ys_Position().ys_Y(), x.wrapping_neg());
+        let completed = YsRecordPendingWork::ys_Complete(value);
+        assert!(completed.is_completed_successfully());
+        assert_eq!(completed.result().unwrap().unwrap().ys_Position().ys_X(), x);
+        let eager = YsRecordReadyWork::ys_Ready(value);
+        assert!(eager.is_completed_successfully());
+        assert_eq!(eager.result().unwrap().unwrap().ys_Power(),9);
+    }
+    let gate = TaskCompletionSource::new();
+    let task = scheduler.with_context(|| YsRecordPendingWork::ys_Gate(gate.task(), 1));
+    let failure = TaskError::fault("record upstream");
+    gate.try_set_error(failure.clone());
+    assert!(matches!(wait(task.observe()), Err(error) if error == failure));
+    assert!(task.is_faulted());
+    let gate = TaskCompletionSource::new();
+    let task = scheduler.with_context(|| YsRecordPendingWork::ys_Child(gate.task()));
+    gate.try_cancel();
+    assert!(matches!(wait(task.observe()), Err(TaskError::Cancelled)));
+    assert!(task.is_cancelled());
+    scheduler.shutdown(Duration::from_secs(2));
+}

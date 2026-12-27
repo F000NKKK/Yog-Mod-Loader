@@ -1,0 +1,22 @@
+using System.Threading.Tasks;
+
+public sealed class RecordReadyWork {
+    public static async Task<Sample> Ready(Sample value) {
+        let task = Task.FromResult<Sample>(value);
+        let alias = task;
+        let first = await task;
+        let second = await alias;
+        return new Sample(new Coordinate(first.Position.X, second.Position.Y), first.Power);
+    }
+
+    public static async Task<Sample> CopyLocal(Sample first, Sample second) {
+        let mut value = first;
+        if (value.Power != second.Power) value = await Task.FromResult<Sample>(second);
+        return value;
+    }
+
+    public static async Task<Sample> Choose(Sample first, Sample second, bool chooseFirst) {
+        if (chooseFirst) return first;
+        return await Task.FromResult<Sample>(second);
+    }
+}

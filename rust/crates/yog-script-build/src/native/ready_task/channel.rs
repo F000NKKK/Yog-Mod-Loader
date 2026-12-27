@@ -294,7 +294,7 @@ impl ReadyBody<'_> {
                     && self.checked(&arg.value)? == call.item
                     && *call.result == task_type(Vec::new()) =>
             {
-                Operation::Write(call.receiver, self.scalar(&arg.value)?, None)
+                Operation::Write(call.receiver, self.copy_expression(&arg.value)?, None)
             }
             (CHANNEL_WRITER, "WriteAsync", [arg, token])
                 if call.taken == [call.item.clone(), Type::own(CANCELLATION_TOKEN)]
@@ -303,7 +303,7 @@ impl ReadyBody<'_> {
             {
                 Operation::Write(
                     call.receiver,
-                    self.scalar(&arg.value)?,
+                    self.copy_expression(&arg.value)?,
                     Some(
                         self.token_expression(&token.value)?
                             .ok_or("native send requires a checked cancellation token")?,
@@ -413,7 +413,7 @@ impl ReadyBody<'_> {
             // A match, not a closure: the fallback may itself suspend.
             return Ok(Some(format!(
                 "(match {read} {{ Some(value) => value, None => {} }})",
-                self.scalar(right)?
+                self.copy_expression(right)?
             )));
         }
         if matches!(op, BinOp::Eq | BinOp::NotEq) {
@@ -462,7 +462,7 @@ impl ReadyBody<'_> {
                 Ok(Some(format!(
                     "{}.try_write({}).is_ok()",
                     call.receiver,
-                    self.scalar(&item.value)?
+                    self.copy_expression(&item.value)?
                 )))
             }
             _ => Err("unsupported native synchronous channel value".into()),
