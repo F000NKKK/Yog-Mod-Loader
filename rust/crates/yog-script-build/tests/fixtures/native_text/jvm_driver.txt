@@ -1,0 +1,16 @@
+((java.util.function.Supplier<String>) () -> {
+    String[] texts={"", "abc", "a😀b😀", "мир/🌍/test", "\uE000", "\uD800\uDC00", "é", "e\u0301", "\0\n"};
+    for (String x:texts) {
+        if (t.TextProbeScript.TextProbe.Units(x)!=x.length()) return "FAIL units";
+        if (t.TextProbeScript.TextProbe.Local(x,false)!=x.length() || t.TextProbeScript.TextProbe.Local(x,true)!=6) return "FAIL local";
+        for (String y:texts) {
+            if (t.TextProbeScript.TextProbe.Same(x,y)!=x.equals(y) || t.TextProbeScript.TextProbe.Different(x,y)==x.equals(y)) return "FAIL equality";
+            if (t.TextProbeScript.TextProbe.Prefix(x,y)!=x.startsWith(y) || t.TextProbeScript.TextProbe.Suffix(x,y)!=x.endsWith(y) || t.TextProbeScript.TextProbe.Contains(x,y)!=x.contains(y)) return "FAIL search";
+            if (t.TextProbeScript.TextProbe.First(x,y)!=x.indexOf(y) || t.TextProbeScript.TextProbe.Last(x,y)!=x.lastIndexOf(y) || t.TextProbeScript.TextProbe.CompareText(x,y)!=x.compareTo(y)) return "FAIL positions";
+        }
+        var observed=new java.util.concurrent.atomic.AtomicBoolean(false);
+        t.TextProbeScript.TextProbe.Observe(v -> { if(v!=x) throw new AssertionError(); observed.set(true); },x);
+        if (!observed.get() || t.TextProbeScript.TextProbe.Map(v -> v.length(),x)!=x.length()) return "FAIL callback";
+    }
+    return "PASS";
+}).get()

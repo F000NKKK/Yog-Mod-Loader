@@ -57,6 +57,8 @@ pub struct NativeEventField {
     pub ty: crate::Type,
     /// Whether a narrower or unsigned Rust integer needs widening/bit conversion.
     pub needs_cast: bool,
+    /// A concrete UTF-8 string in the decoded SDK record (not an atom ID).
+    pub borrow_text: bool,
 }
 
 /// Resolves the same group/member pair as the JVM backend. Keyed events
@@ -96,6 +98,7 @@ pub fn native_event(group: &str, name: &str) -> Option<NativeEvent> {
                     rust_name: f.name.to_owned(),
                     ty,
                     needs_cast,
+                    borrow_text: matches!(shape, yog_data::Shape::Str),
                 }
             })
             .collect(),

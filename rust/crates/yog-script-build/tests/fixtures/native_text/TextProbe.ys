@@ -1,0 +1,19 @@
+mod TextProbe {
+    public static i32 Units(string value) => value.Length;
+    public static bool Same(string left, string right) => left == right && left.Equals(right);
+    public static bool Different(string left, string right) => left != right;
+    public static bool Prefix(string value, string prefix) => value.StartsWith(prefix);
+    public static bool Suffix(string value, string suffix) => value.EndsWith(suffix);
+    public static bool Contains(string value, string part) => value.Contains(part);
+    public static i32 First(string value, string part) => value.IndexOf(part);
+    public static i32 Last(string value, string part) => value.LastIndexOf(part);
+    public static i32 CompareText(string left, string right) => left.CompareTo(right);
+    public static i32 Local(string value, bool replace) {
+        let mut folder = value;
+        if (replace) { folder = "🌍/мир"; }
+        string name = folder;
+        return name.Length;
+    }
+    public static void Observe(Action<string> handler, string value) { handler(value); }
+    public static i32 Map(Func<string,i32> handler, string value) => handler(value);
+}

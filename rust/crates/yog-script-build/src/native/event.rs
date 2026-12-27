@@ -1,5 +1,5 @@
 //! Bind the ordinary Yog event surface to checked native mod constructors.
-//! The handler sees scalar values from the decoded event, not an owned host
+//! The handler sees scalar and borrowed text values from the decoded event, not an owned host
 //! object. Registration remains in the project crate, just like providers.
 use std::collections::BTreeMap;
 
@@ -16,13 +16,13 @@ use super::{Result, emit};
 pub struct Subscription {
     pub rust_type: String,
     pub symbol: String,
-    /// Scalar projections, in the generated callback's parameter order.
+    /// Scalar and borrowed text projections in generated callback order.
     pub fields: Vec<NativeEventField>,
 }
 
 impl Subscription {
     fn new(event: &NativeEvent, method: &Method) -> Result<Self> {
-        let fields = scalar_fields(event).cloned().collect();
+        let fields = projected_fields(event).cloned().collect();
         Ok(Self {
             rust_type: event.rust_type.clone(),
             symbol: emit::ident("ys", &method.name.text)?,
@@ -32,7 +32,7 @@ impl Subscription {
 }
 
 /// Registration statements can be collected before emitting any methods;
-/// a handler's checked event parameter is projected to the scalar subset.
+/// a handler's event parameter is projected to scalars and borrowed text.
 pub(super) struct Events {
     subscriptions: Vec<Subscription>,
     handlers: BTreeMap<String, NativeEvent>,
@@ -149,18 +149,27 @@ pub(super) fn field_symbol(field: &NativeEventField) -> Result<String> {
     emit::ident("_event_field", &field.rust_name)
 }
 
-pub(super) fn scalar_parameters(event: &NativeEvent) -> Result<Vec<String>> {
-    scalar_fields(event)
+pub(super) fn projected_parameters(event: &NativeEvent) -> Result<Vec<String>> {
+    projected_fields(event)
         .map(|field| {
-            let ty = emit::local_scalar(&field.ty)?;
+            let ty = projection_type(field)?;
             Ok(format!("{}: {ty}", field_symbol(field)?))
         })
         .collect()
 }
 
-fn scalar_fields(event: &NativeEvent) -> impl Iterator<Item = &NativeEventField> {
+fn projected_fields(event: &NativeEvent) -> impl Iterator<Item = &NativeEventField> {
     event
         .fields
         .iter()
-        .filter(|field| emit::local_scalar(&field.ty).is_ok())
+        .filter(|field| projection_type(field).is_ok())
+}
+
+/// Text is borrowed from the decoded SDK payload, not copied or retained.
+pub(super) fn projection_type(field: &NativeEventField) -> Result<&'static str> {
+    if field.borrow_text && field.ty == Type::String {
+        Ok("&str")
+    } else {
+        emit::local_scalar(&field.ty)
+    }
 }

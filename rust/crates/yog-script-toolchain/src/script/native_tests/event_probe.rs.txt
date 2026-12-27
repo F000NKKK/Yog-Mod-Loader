@@ -136,6 +136,20 @@ fn main() {
         ),
         [status::OK, status::OK]
     );
+    // A real decoded supplementary-plane path has five UTF-16 units. The
+    // authored Started handler checks exact prefix and index before faulting.
+    assert_eq!(
+        dispatch(
+            started,
+            &Started {
+                world_dir: "🌍/ма".into()
+            }
+            .to_bytes()
+        ),
+        [status::OK, status::OK]
+    );
+    assert_eq!(PANICS.load(Ordering::Relaxed), 1);
+    PANICS.store(0, Ordering::Relaxed);
     assert_eq!(
         dispatch(saving, &Saving {}.to_bytes()),
         [status::OK, status::OK]

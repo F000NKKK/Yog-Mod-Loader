@@ -79,7 +79,7 @@ fn unsupported_subscriptions_and_payload_escapes_fail_before_emission() {
         ),
         LIFECYCLE.replace(
             "public static void OnStarted(Server.StartedArgs args) { }",
-            "public static void OnStarted(Server.StartedArgs args) { let folder = args.WorldDir; }",
+            "public static void OnStarted(Server.StartedArgs args) { let folder = args.WorldDir.Substring(1); }",
         ),
     ] {
         assert!(lower("Refusal.ys", &source).is_err(), "{source}");

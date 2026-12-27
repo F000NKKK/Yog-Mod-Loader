@@ -676,7 +676,12 @@ fn native_event_mod_registers_through_the_generated_root_and_real_api() {
     fs::write(f.0.join("src/Lifecycle.ys"), r#"mod Lifecycle {
         Lifecycle() { Server.Tick += OnTick; Server.Started += OnStarted; Server.Saving += OnSaving; Client.Key += OnKey; }
         public static void OnTick(Server.TickArgs args) { }
-        public static void OnStarted(Server.StartedArgs args) { }
+        public static void OnStarted(Server.StartedArgs args) {
+            let folder = args.WorldDir;
+            if (folder.StartsWith("🌍/") && folder.Length == 5 && folder.LastIndexOf("м") == 3) {
+                let n = 100 / (folder.IndexOf("🌍")); if (n == 999) { return; }
+            }
+        }
         public static void OnSaving(Server.SavingArgs args) { }
         public static void OnKey(Client.KeyArgs args) {
             if (args.Action == 1) { let n = 100 / (args.KeyCode + args.ScanCode + args.Modifiers); if (n == 999) { return; } }

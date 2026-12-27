@@ -910,13 +910,24 @@ these exact typed events through `Registry::after` (the same post-event phase as
 JVM `+=`), in constructor order. A script-only mod gets this registration in
 its generated crate root. A mixed mod with its own Rust root calls
 `yog_script_native::register(registry)` once, as for native providers.
-The checked handler receives scalar field projections from the real decoded
-payload; it cannot mutate, retain, or pass around the host event object.
-Constructor side effects, keyed subscriptions, pre-event cancellation, and
-non-scalar field reads remain unsupported in this native subset. In particular,
-`Server.Started` can be subscribed to, but `WorldDir` is not yet a native string
-projection. Standalone Rust generation emits the computation, not a loaded
-mod's registration; use the project build for live event registration.
+The checked handler receives scalar and borrowed string field projections from
+the real decoded payload. A `Server.StartedArgs.WorldDir` is a read-only `&str`
+borrow from the decoded SDK event (not a copy); the payload object itself
+cannot be mutated, retained, or passed around. Constructor side effects,
+keyed subscriptions, pre-event cancellation, and other non-scalar field reads
+remain unsupported. Standalone Rust generation emits the computation, not a
+loaded mod's registration; use the project build for live event registration.
+
+Native mod methods can take the built-in `string` as a borrowed `&str` and
+create local aliases or rebind local strings. `Action<string>` and
+`Func<string, TResult>` pass that same borrow to a direct, nonescaping native
+callback when the result type is in the existing scalar subset. Equality,
+`Length`, `StartsWith`, `EndsWith`, `Contains`, `IndexOf(string)`,
+`LastIndexOf(string)` and `CompareTo(string)` operate on valid Unicode with the
+JVM's UTF-16 lengths, indices and exact comparison difference. UTF-8 search
+positions are converted at scalar boundaries without allocating a UTF-16
+array. String-producing operations, owned fields, returned text, nullable
+text and string-valued service frames are not added by this read-only subset.
 
 ### Runtime placement and boundary
 

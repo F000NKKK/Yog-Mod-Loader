@@ -75,7 +75,9 @@ fn render_events(register: &mut String, subscriptions: &[Subscription]) {
             .iter()
             .map(|field| {
                 let name = &field.rust_name;
-                if field.needs_cast {
+                if field.borrow_text {
+                    format!("event.{name}.as_str()")
+                } else if field.needs_cast {
                     format!("event.{name} as {}", field.ty)
                 } else {
                     format!("event.{name}")

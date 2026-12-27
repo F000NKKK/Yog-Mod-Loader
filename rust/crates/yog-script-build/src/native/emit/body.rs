@@ -201,6 +201,25 @@ impl<'a> Body<'a> {
                 value: Some(value),
                 mutable,
             } => {
+                if self.types.of(value) == Some(&Type::String) {
+                    if declared
+                        .as_ref()
+                        .is_some_and(|ty| !super::text::written_string(ty))
+                    {
+                        return Err("native borrowed string local requires its exact type".into());
+                    }
+                    let value = self.emit(value)?;
+                    let keyword = if *mutable { "mut " } else { "" };
+                    self.code.push_str(&format!(
+                        "let {keyword}{}: &str = {value};\n",
+                        ident("v", &name.text)?
+                    ));
+                    self.scope
+                        .borrowed_text
+                        .insert(yog_script_analyze::Types::binding_id(name));
+                    self.scope.nullable_values.remove(&name.text);
+                    return Ok(());
+                }
                 if let Some(code) = crate::native::di::local(statement, self.types, &self.scope)? {
                     self.code.push_str(&code);
                     self.scope.nullable_values.remove(&name.text);
@@ -292,6 +311,21 @@ impl<'a> Body<'a> {
                         || matches!(&place.kind, ExprKind::Member { expr, .. } if self.types.local_binding(expr) == Some(binding)))
                 {
                     return Err("native event payload is readonly".into());
+                }
+                if self.types.of(place) == Some(&Type::String) {
+                    if op.is_some()
+                        || self.types.of(value) != Some(&Type::String)
+                        || !self
+                            .types
+                            .local_binding(place)
+                            .is_some_and(|binding| self.scope.borrowed_text.contains(&binding))
+                    {
+                        return Err("native string assignment requires a local borrowed value, not owned storage".into());
+                    }
+                    let dest = self.emit(place)?;
+                    let value = self.emit(value)?;
+                    self.code.push_str(&format!("{dest} = {value};\n"));
+                    return Ok(());
                 }
                 if nullable::binding(place, self.types, &self.scope).is_some() {
                     return Err("native nullable value locals are immutable".into());

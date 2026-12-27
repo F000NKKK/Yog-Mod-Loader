@@ -8,6 +8,7 @@ pub(super) mod dictionary;
 mod linq;
 mod nullable;
 mod owned;
+pub(in crate::native) mod text;
 pub(super) use binary_plan::checked_binary;
 pub(super) use body::Body;
 pub(super) use collection_scalar::{float_equality, key_expression};
@@ -79,6 +80,7 @@ pub(super) fn checked_type(ty: &Type) -> Result<String> {
 
 #[derive(Clone, Default)]
 pub(super) struct Scope<'a> {
+    pub(super) borrowed_text: BTreeSet<usize>,
     pub(super) native_event_parameter: Option<(usize, &'a yog_script_analyze::yog::NativeEvent)>,
     pub(super) callbacks: BTreeMap<usize, callbacks::Callback>,
     pub collections: yog_script_analyze::CollectionKinds,
@@ -435,11 +437,17 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                 .iter()
                 .find(|f| f.name == name.text)
                 .ok_or("unknown native event payload field")?;
-            if types.of(e) != Some(&field.ty) || local_scalar(&field.ty).is_err() {
-                return Err("native event supports only checked scalar field reads".into());
+            if types.of(e) != Some(&field.ty) || super::event::projection_type(field).is_err() {
+                return Err("native event supports only checked scalars and borrowed text".into());
             }
             return super::event::field_symbol(field);
         }
+    }
+    if let Some(result) = text::read(e, types, scope) {
+        return result;
+    }
+    if let Some(result) = text::property(e, types, scope) {
+        return result;
     }
     if let Some(code) = nullable::read(e, types, scope) {
         return code;
@@ -638,6 +646,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             Ok(format!("(!({}))", emit(expr)?))
         }
         ExprKind::Binary { op, left, right } => {
+            if let Some(result) = text::equality(*op, e, left, right, types, scope) {
+                return result;
+            }
             if let Some(result) = nullable_binary(*op, left, right, types, scope) {
                 return result;
             }
@@ -905,6 +916,9 @@ fn call(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
+    if let Some(result) = text::call(expression_node, callee, args, types, scope) {
+        return result;
+    }
     if let Some(result) = callbacks::call(expression_node, callee, args, types, scope) {
         return result;
     }

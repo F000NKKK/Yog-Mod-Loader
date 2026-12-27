@@ -274,7 +274,7 @@ fn source<'a>(
                 yog_script_analyze::Types::binding_id(&method.params[0].name),
                 event,
             ));
-            event::scalar_parameters(event)?.join(", ")
+            event::projected_parameters(event)?.join(", ")
         } else {
             method
                 .params
@@ -288,6 +288,12 @@ fn source<'a>(
                                 .callbacks
                                 .insert(yog_script_analyze::Types::binding_id(&p.name), callback);
                             ty
+                        }
+                        None if emit::text::written_string(&p.ty) => {
+                            method_scope
+                                .borrowed_text
+                                .insert(yog_script_analyze::Types::binding_id(&p.name));
+                            "&str".into()
                         }
                         None => emit::decl_type(&p.ty)?,
                     };

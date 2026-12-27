@@ -16,8 +16,8 @@ pub(in crate::native) struct Callback {
 }
 
 impl Callback {
-    /// Only the selected backend's scalar value ABI is supported. The number
-    /// of arguments follows the checked System delegate, not a local limit.
+    /// Scalar results and scalar/borrowed-string inputs use the selected
+    /// backend ABI. The arity follows the checked System delegate.
     pub(in crate::native) fn read(ty: &Written, types: &Types) -> Option<Result<Self>> {
         let TypeKind::Path { path, args } = &ty.kind else {
             return None;
@@ -43,7 +43,16 @@ impl Callback {
                 Ok(value)
             };
             Ok(Self {
-                inputs: inputs.iter().map(input).collect::<Result<Vec<_>>>()?,
+                inputs: inputs
+                    .iter()
+                    .map(|item| {
+                        if super::text::written_string(item) {
+                            Ok("&str".into())
+                        } else {
+                            input(item)
+                        }
+                    })
+                    .collect::<Result<Vec<_>>>()?,
                 output: output
                     .map(input)
                     .transpose()?
@@ -95,10 +104,20 @@ pub(super) fn call(
                     || arg.pass.is_some()
                     || types.conversion(&arg.value).is_some()
                     || types.recast(&arg.value).is_some()
-                    || types.of(&arg.value).map(checked_type).transpose()?.as_ref()
+                    || types
+                        .of(&arg.value)
+                        .map(|t| {
+                            if *t == Type::String {
+                                Ok("&str".into())
+                            } else {
+                                checked_type(t)
+                            }
+                        })
+                        .transpose()?
+                        .as_ref()
                         != Some(expected)
                 {
-                    return Err("native callback requires exact positional scalar arguments".into());
+                    return Err("native callback requires exact positional scalar or borrowed string arguments".into());
                 }
                 expression(&arg.value, types, scope)
             })
