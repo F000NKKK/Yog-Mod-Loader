@@ -1,0 +1,74 @@
+((java.util.function.Supplier<String>) () -> {
+    var factory=new dev.yog.script.logging.LoggerFactory();
+    factory.AddProvider(dev.yog.script.logging.NullLoggerProvider.Instance);
+    var first=(dev.yog.script.logging.AggregateLogger)factory.CreateLogger("A");
+    class ScopedProvider implements dev.yog.script.logging.ILoggerProvider, dev.yog.script.logging.ISupportExternalScope {
+        int scopes;
+        public void SetScopeProvider(dev.yog.script.logging.IExternalScopeProvider scope) { scopes++; }
+        public dev.yog.script.logging.ILogger CreateLogger(String category) { return dev.yog.script.logging.NullLogger.Instance; }
+        public void Dispose() {}
+    }
+    var scoped=new ScopedProvider();
+    class ReentrantProvider implements dev.yog.script.logging.ILoggerProvider {
+        int calls, disposals, rejected;
+        boolean reenter=true, fail=false;
+        public dev.yog.script.logging.ILogger CreateLogger(String category) {
+            calls++;
+            if(fail)throw new IllegalStateException("creation failure");
+            if(reenter) {
+                if(factory.CreateLogger("A")!=first)throw new AssertionError("cached identity");
+                try { factory.CreateLogger("nested"); }
+                catch(RuntimeException expected) { rejected++; }
+                try { factory.AddProvider(dev.yog.script.logging.NullLoggerProvider.Instance); }
+                catch(RuntimeException expected) { rejected++; }
+                try { factory.AddProvider(scoped); }
+                catch(RuntimeException expected) { rejected++; }
+                try { factory.Dispose(); }
+                catch(RuntimeException expected) { rejected++; }
+                try { factory.DisposeAsync(); }
+                catch(RuntimeException expected) { rejected++; }
+            }
+            return dev.yog.script.logging.NullLogger.Instance;
+        }
+        public void Dispose() { disposals++; }
+    }
+    var provider=new ReentrantProvider();
+    factory.AddProvider(provider);
+    if(provider.rejected!=5)return "unsafe reentry was admitted: "+provider.rejected;
+    if(provider.calls!=1 || provider.disposals!=0 || first.Loggers().length!=2)
+        return "incorrect publication";
+    provider.reenter=false;
+    var nested=(dev.yog.script.logging.AggregateLogger)factory.CreateLogger("nested");
+    if(nested.Loggers().length!=2)return "nested category missing provider";
+    // A provider creating a fresh category cannot publish after disposal
+    // or recurse into another missing category. Existing category reads work.
+    provider.reenter=true;
+    var third=(dev.yog.script.logging.AggregateLogger)factory.CreateLogger("third");
+    // "nested" is cached now, but AddProvider and Dispose still reject.
+    if(provider.rejected!=9 || third.Loggers().length!=2 || provider.disposals!=0)
+        return "new category reentry changed factory";
+    provider.reenter=false;
+    if(scoped.scopes!=0)return "reentry invoked unowned scope provider";
+    provider.fail=true;
+    try { factory.CreateLogger("failed"); return "failed logger was published"; }
+    catch(IllegalStateException expected) {
+        if(!"creation failure".equals(expected.getMessage()))return "wrong failure";
+    }
+    provider.fail=false;
+    var retry=(dev.yog.script.logging.AggregateLogger)factory.CreateLogger("failed");
+    if(retry.Loggers().length!=2)return "failed reservation remained active";
+    var workers=java.util.concurrent.Executors.newFixedThreadPool(4);
+    try {
+        var requests=new java.util.ArrayList<java.util.concurrent.Future<dev.yog.script.logging.ILogger>>();
+        for(int i=0;i<64;i++)requests.add(workers.submit(()->factory.CreateLogger("concurrent")));
+        var reference=requests.get(0).get(5,java.util.concurrent.TimeUnit.SECONDS);
+        for(var request:requests)if(request.get(5,java.util.concurrent.TimeUnit.SECONDS)!=reference)
+            return "concurrent category identity";
+        if(((dev.yog.script.logging.AggregateLogger)reference).Loggers().length!=2)
+            return "concurrent providers missing";
+    } catch(Exception failure) {return failure.toString();}
+    finally {workers.shutdownNow();}
+    factory.Dispose();
+    if(provider.disposals!=1)return "wrong ownership";
+    return "PASS";
+}).get()

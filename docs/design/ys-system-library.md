@@ -1588,8 +1588,15 @@ an interpreter of the nodes.
    Late provider registration prepares the provider logger for every cached
    category before publishing any attachment. If initialization fails, existing
    category snapshots and the factory's provider list stay unchanged; the
-   caller retains the unregistered provider and may retry. The ordinary logging
-   path still reads one immutable snapshot without locking.
+   caller retains the unregistered provider and may retry. During provider
+   logger initialization, same-stack reentry may retrieve an already-cached
+   category but cannot create a new category, register another provider or
+   close the factory. The preparation lease releases on failure, and ordinary
+   competing callers still serialize through the existing state lock. This
+   prevents nested mutations from silently omitting providers or publishing
+   loggers after closure; it does not make arbitrary provider callbacks safe
+   to block on another thread entering the factory. The ordinary logging path
+   still reads one immutable snapshot without locking.
    Closing publishes one task and stops factory admission under its state lock;
    provider callbacks run after releasing the lock. `DisposeAsync()` dispatches
    the sequential drain to the shared scheduler and awaits each asynchronous

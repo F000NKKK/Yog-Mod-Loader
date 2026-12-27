@@ -32,3 +32,14 @@ fn failed_late_provider_initialization_does_not_partially_publish() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn provider_initialization_cannot_reenter_factory_mutation() {
+    let Some(result) = support::run(
+        &[],
+        include_str!("fixtures/logging-provider-reentry-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

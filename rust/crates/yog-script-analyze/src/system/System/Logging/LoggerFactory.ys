@@ -17,6 +17,7 @@ public readonly sealed class LoggerFactory : ILoggerFactory, IAsyncDisposable {
         public readonly Dictionary<string, AggregateLogger> Loggers = new Dictionary<string, AggregateLogger>();
         public LoggerFilterOptions Options = new LoggerFilterOptions();
         public Task? Closing;
+        public readonly Atomic<bool> Preparing = new Atomic<bool>(false);
     }
 
     public LoggerFactory() {
@@ -54,34 +55,48 @@ public readonly sealed class LoggerFactory : ILoggerFactory, IAsyncDisposable {
             if (made != null) {
                 return made;
             }
-            let logger = new AggregateLogger(categoryName, s.Options.CaptureScopes ? _scopes : null);
-            foreach (let p in s.Providers) {
-                logger.Add(new ProviderLogger(in p, categoryName, in s.Options));
+            using (let mut preparation = new LoggerPreparation(s.Preparing)) {
+                let logger = new AggregateLogger(categoryName, s.Options.CaptureScopes ? _scopes : null);
+                foreach (let p in s.Providers) {
+                    logger.Add(new ProviderLogger(in p, categoryName, in s.Options));
+                }
+                s.Loggers[categoryName] = logger;
+                return logger;
             }
-            s.Loggers[categoryName] = logger;
-            return logger;
         }
     }
 
     public readonly void AddProvider(ILoggerProvider provider) {
         if (provider is ISupportExternalScope supports) {
+            // Reject reentrant mutation before giving a provider scopes,
+            // but invoke SetScopeProvider outside the factory state lock.
+            lock (_state, ref let admission) {
+                if (admission.Closing != null) {
+                    panic!("the logger factory is disposed");
+                }
+                if (admission.Preparing.Load()) {
+                    panic!("the logger factory is creating provider loggers");
+                }
+            }
             supports.SetScopeProvider(_scopes);
         }
         lock (_state, ref let s) {
             if (s.Closing != null) {
                 panic!("the logger factory is disposed");
             }
-            // Prepare every category before publishing any attachment. A
-            // provider that fails while creating one logger must not leak
-            // into earlier categories or be owned by this factory.
-            let mut pending = new List<(AggregateLogger, ProviderLogger)>();
-            foreach (let entry in s.Loggers) {
-                pending.Add((entry.Value, new ProviderLogger(in provider, entry.Key, in s.Options)));
+            using (let mut preparation = new LoggerPreparation(s.Preparing)) {
+                // Prepare every category before publishing any attachment. A
+                // provider that fails while creating one logger must not leak
+                // into earlier categories or be owned by this factory.
+                let mut pending = new List<(AggregateLogger, ProviderLogger)>();
+                foreach (let entry in s.Loggers) {
+                    pending.Add((entry.Value, new ProviderLogger(in provider, entry.Key, in s.Options)));
+                }
+                foreach (let attachment in pending) {
+                    attachment.Item1.Add(attachment.Item2);
+                }
+                s.Providers.Add(move provider);
             }
-            foreach (let attachment in pending) {
-                attachment.Item1.Add(attachment.Item2);
-            }
-            s.Providers.Add(move provider);
         }
     }
 
@@ -94,6 +109,9 @@ public readonly sealed class LoggerFactory : ILoggerFactory, IAsyncDisposable {
         let mut completion: Task? = null;
         lock (_state, ref let s) {
             if (s.Closing != null) { return s.Closing; }
+            if (s.Preparing.Load()) {
+                panic!("the logger factory is creating provider loggers");
+            }
             if (s.Providers.Count == 0) {
                 s.Closing = Task.CompletedTask;
                 return Task.CompletedTask;

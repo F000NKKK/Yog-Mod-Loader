@@ -1,0 +1,19 @@
+namespace System.Logging;
+
+using System.Threading;
+
+/// A factory's provider initialization transaction is not reentrant.
+/// The caller holds the state lock; this lease is released even on failure.
+/// Cached category reads do not enter a new transaction.
+internal sealed class LoggerPreparation : IDisposable {
+    private readonly Atomic<bool> _active;
+
+    public LoggerPreparation(Atomic<bool> active) {
+        _active = active;
+        if (_active.CompareExchange(false, true)) {
+            panic!("the logger factory is creating provider loggers");
+        }
+    }
+
+    public void Dispose() => _active.Store(false);
+}
