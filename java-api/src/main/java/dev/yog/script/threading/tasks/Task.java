@@ -115,21 +115,7 @@ public class Task {
 
     /** Done when every one of {@code tasks} is (they may finish on any thread); failed as the first that fails. */
     public static Task WhenAll(Task[] tasks) {
-        Task all = new Task();
-        java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(tasks.length);
-        if (tasks.length == 0) {
-            all.finish();
-        }
-        for (Task t : tasks) {
-            t.onDoneUncaptured(() -> {
-                if (!t.IsCompletedSuccessfully()) {
-                    all.fail(t.failureOf());
-                } else if (left.decrementAndGet() == 0) {
-                    all.finish();
-                }
-            });
-        }
-        return all;
+        return TaskJoin.start(tasks);
     }
 
     /** {@code WhenAll<TResult>}: their results in an array of {@code item}s, in order. */

@@ -1,0 +1,117 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        class Probe {
+            final java.lang.reflect.Field waiting = dev.yog.script.threading.tasks.Task.class.getDeclaredField("waiting");
+            Probe() throws Exception { waiting.setAccessible(true); }
+            int count(dev.yog.script.threading.tasks.Task task) {
+                synchronized (task) {
+                    try { return ((java.util.List<?>) waiting.get(task)).size(); }
+                    catch (Exception err) { throw new AssertionError(err); }
+                }
+            }
+            void check(boolean ok, String label) { if (!ok) throw new AssertionError(label); }
+            void await(java.util.concurrent.CountDownLatch latch) {
+                try { check(latch.await(5, java.util.concurrent.TimeUnit.SECONDS), "latch timeout"); }
+                catch (InterruptedException err) { throw new AssertionError(err); }
+            }
+            void join(Thread thread) throws Exception {
+                thread.join(5000);
+                check(!thread.isAlive(), "worker timeout");
+            }
+        }
+        var p=new Probe();
+        var pending=new dev.yog.script.threading.tasks.Task();
+        var faulted=new dev.yog.script.threading.tasks.Task();
+        var failure=new IllegalStateException("earliest failure");
+        faulted.fail(failure);
+        var unrelated=new java.util.concurrent.atomic.AtomicInteger();
+        pending.onDoneUncaptured(unrelated::incrementAndGet);
+        for(int i=0;i<4096;i++){
+            var join=dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[]{pending,faulted,pending});
+            p.check(join.IsFaulted()&&join.failureOf()==failure,"first failure identity");
+            var reversed=dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[]{faulted,pending});
+            p.check(reversed.IsFaulted()&&reversed.failureOf()==failure,"reverse failure identity");
+        }
+        p.check(p.count(pending)==1&&!pending.IsCompleted(),"failed joins retained observers");
+        pending.finish();p.check(unrelated.get()==1,"unrelated callback lost");
+        var one=new dev.yog.script.threading.tasks.Task1<Integer>();
+        var two=new dev.yog.script.threading.tasks.Task1<Integer>();
+        @SuppressWarnings("unchecked")
+        dev.yog.script.threading.tasks.Task1<Integer>[] tasks=new dev.yog.script.threading.tasks.Task1[]{one,two,one};
+        var typed=dev.yog.script.threading.tasks.Task.WhenAll(int.class,tasks);
+        p.check(!typed.IsCompleted()&&p.count(one)==2&&p.count(two)==1,"initial typed count");
+        two.finish(7);
+        p.check(!typed.IsCompleted(),"join completed early");
+        one.finish(3);
+        p.check(java.util.Arrays.equals((int[])typed.Result(),new int[]{3,7,3}),"duplicate ordered typed result");
+        p.check(dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[0]).IsCompletedSuccessfully(),"empty join");
+        var cancelled=new dev.yog.script.threading.tasks.Task();
+        var survivor=new dev.yog.script.threading.tasks.Task();
+        var local=new dev.yog.script.threading.AsyncLocal<String>();
+        local.set_Value("start");
+        var join=dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[]{survivor,cancelled,survivor});
+        var callbacks=new java.util.concurrent.atomic.AtomicInteger();
+        local.set_Value("observer");
+        join.onDoneUncaptured(()->{
+            p.check(p.count(survivor)==0,"losers still registered during notification");
+            p.check("observer".equals(local.Value()),"observer context");
+            callbacks.incrementAndGet();
+        });
+        local.set_Value("caller");cancelled.tryCancel();
+        p.check(join.IsCanceled()&&join.failureOf()==cancelled.failureOf()&&callbacks.get()==1&&"caller".equals(local.Value()),"cancellation or context");
+        survivor.finish();p.check(callbacks.get()==1,"second notification");
+
+        var slow=new dev.yog.script.threading.tasks.Task();
+        var quick=new dev.yog.script.threading.tasks.Task();
+        var entered=new java.util.concurrent.CountDownLatch(1);
+        var release=new java.util.concurrent.CountDownLatch(1);
+        slow.onDoneUncaptured(()->{entered.countDown();p.await(release);});
+        var stalled=dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[]{slow,quick});
+        var worker=new Thread(slow::finish);worker.setDaemon(true);worker.start();
+        try {p.await(entered);quick.fail(failure);p.check(stalled.IsFaulted()&&stalled.failureOf()==failure,"blocked callback delayed failure");}
+        finally {release.countDown();}
+        p.join(worker);p.check(stalled.failureOf()==failure,"retired callback changed outcome");
+
+        for(int i=0;i<128;i++){
+            var joinA=new dev.yog.script.threading.tasks.Task();
+            var joinB=new dev.yog.script.threading.tasks.Task();
+            var never=new dev.yog.script.threading.tasks.Task();
+            var gate=new java.util.concurrent.CountDownLatch(1);
+            var errors=new java.util.concurrent.atomic.AtomicReference<Throwable>();
+            var t1=new Thread(()->{try{p.await(gate);joinA.finish();}catch(Throwable e){errors.set(e);}});
+            var t2=new Thread(()->{try{p.await(gate);joinB.fail(failure);}catch(Throwable e){errors.set(e);}});
+            t1.setDaemon(true);t2.setDaemon(true);t1.start();t2.start();
+            var many=new dev.yog.script.threading.tasks.Task[48];java.util.Arrays.fill(many,never);many[12]=joinA;many[37]=joinB;
+            gate.countDown();
+            var joined=dev.yog.script.threading.tasks.Task.WhenAll(many);
+            p.join(t1);p.join(t2);
+            p.check(errors.get()==null&&joined.IsFaulted()&&joined.failureOf()==failure&&p.count(never)==0&&!never.IsCompleted(),"racing fail-fast registration");
+        }
+        for(int i=0;i<64;i++){
+            var doneA=new dev.yog.script.threading.tasks.Task();
+            var doneB=new dev.yog.script.threading.tasks.Task();
+            var result=dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[]{doneA,doneB,doneA});
+            var count=new java.util.concurrent.atomic.AtomicInteger();
+            result.onDoneUncaptured(count::incrementAndGet);
+            var workerA=new Thread(doneA::finish);var workerB=new Thread(doneB::finish);
+            workerA.setDaemon(true);workerB.setDaemon(true);workerA.start();workerB.start();
+            p.join(workerA);p.join(workerB);
+            p.check(result.IsCompletedSuccessfully()&&count.get()==1,"concurrent success published incorrectly");
+        }
+        var typedPending=new dev.yog.script.threading.tasks.Task1<Integer>();
+        var typedFault=new dev.yog.script.threading.tasks.Task1<Integer>();
+        @SuppressWarnings("unchecked")
+        dev.yog.script.threading.tasks.Task1<Integer>[] failing=new dev.yog.script.threading.tasks.Task1[]{typedPending,typedFault,typedPending};
+        var typedFailed=dev.yog.script.threading.tasks.Task.WhenAll(int.class,failing);
+        typedFault.tryCancel();
+        p.check(typedFailed.IsCanceled()&&typedFailed.failureOf()==typedFault.failureOf()&&p.count(typedPending)==0,"typed fail-fast cancellation");
+        var invalid=new dev.yog.script.threading.tasks.Task();
+        try {dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[]{invalid,null});return "null accepted";}
+        catch(NullPointerException expected){}
+        p.check(p.count(invalid)==0,"invalid input retained observer");
+        return "PASS";
+    } catch (Throwable err) {
+        err.printStackTrace();
+        return err.toString();
+    }
+}).get()
