@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 
 use super::cancellation::Registration;
-use crate::{Task, TaskCompletionSource, TaskError, TaskOutcome};
+use crate::{Task, TaskCompletionSource, TaskError, TaskOutcome, publication::Publication};
 use yog_sync::Arc;
 
 pub(super) struct PendingWrite<T> {
@@ -45,15 +45,18 @@ impl<T> Pending<T> {
         task
     }
 
-    pub fn close(self, readable: bool) {
+    pub fn close(self, readable: bool, publication: &mut Publication) {
         for PendingWrite { item, done } in self.writers {
-            drop(item);
-            done.finish(Err(TaskError::fault("the channel is completed")));
+            // Dropping a rejected user value and settling its producer are
+            // different steps. Both must occur even when the first panics.
+            publication.run(|| drop(item));
+            publication.run(|| done.finish(Err(TaskError::fault("the channel is completed"))));
         }
         for reader in self.readers {
-            reader.finish(Err(TaskError::fault("the channel is completed and read")));
+            publication
+                .run(|| reader.finish(Err(TaskError::fault("the channel is completed and read"))));
         }
-        publish_readiness(self.readiness, readable);
+        publish_readiness(self.readiness, readable, publication);
     }
 }
 
@@ -91,12 +94,16 @@ impl<T, R> PendingOperation<T, R> {
     }
 }
 
-pub(super) fn publish_readiness<T>(waiters: Vec<PendingOperation<T, bool>>, ready: bool) {
+pub(super) fn publish_readiness<T>(
+    waiters: Vec<PendingOperation<T, bool>>,
+    ready: bool,
+    publication: &mut Publication,
+) {
     if waiters.is_empty() {
         return;
     }
     let outcome = Arc::new(ready);
     for waiter in waiters {
-        waiter.finish(Ok(Arc::clone(&outcome)));
+        publication.run(|| waiter.finish(Ok(Arc::clone(&outcome))));
     }
 }

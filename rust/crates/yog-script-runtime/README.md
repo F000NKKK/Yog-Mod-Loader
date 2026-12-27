@@ -249,3 +249,9 @@ completion occurring during waker cloning is observed immediately. A
 panicking executor notification does not strand healthy observers; the
 first panic resumes after all notifications unless the producer is already
 unwinding, in which case its original panic takes precedence.
+
+Native detached semaphore and channel batches settle every committed authority
+before propagating the first callback panic. This includes channel readiness,
+closed producers/consumers and cancelled or rejected values whose destructor
+panics. Reentrant callbacks remain outside admission locks; one-permit release
+and the non-deferred channel fast path remain unchanged.

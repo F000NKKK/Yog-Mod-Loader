@@ -851,3 +851,112 @@ fn cancelled_queued_payload_drops_once_outside_the_admission_gate() {
     assert!(reader.try_read().is_some());
     assert!(reader.try_read().is_none());
 }
+
+struct PanickingChannelWake(&'static str);
+
+impl Wake for PanickingChannelWake {
+    fn wake(self: Arc<Self>) {
+        panic!("{}", self.0);
+    }
+}
+
+#[test]
+fn direct_delivery_keeps_all_readiness_observers_after_a_reader_wake_panics() {
+    let channel = Channel::unbounded();
+    let reader = channel.reader();
+    let writer = channel.writer();
+    let delivered = reader.read_task();
+    let ready1 = reader.wait_to_read_task();
+    let ready2 = reader.wait_to_read_task();
+    let mut observe = pin!(delivered.observe());
+    let waker = Waker::from(Arc::new(PanickingChannelWake("reader wake")));
+    assert!(
+        observe
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| writer.try_write(27)));
+    assert!(result.is_err());
+    assert_eq!(*delivered.result().unwrap().unwrap(), 27);
+    assert!(*ready1.result().unwrap().unwrap());
+    assert!(*ready2.result().unwrap().unwrap());
+    assert_eq!(reader.count(), 0);
+    writer.try_write(28).unwrap();
+    assert_eq!(reader.try_read(), Some(28));
+}
+
+#[test]
+fn closure_settles_all_readers_readiness_and_completion_after_wake_panic() {
+    let channel = Channel::<i32>::unbounded();
+    let reader = channel.reader();
+    let writer = channel.writer();
+    let first = reader.read_task();
+    let second = reader.read_task();
+    let ready = reader.wait_to_read_task();
+    let completion = reader.completion();
+    let mut observe = pin!(first.observe());
+    let waker = Waker::from(Arc::new(PanickingChannelWake("closed reader wake")));
+    assert!(
+        observe
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| writer.complete())).is_err());
+    let error = TaskError::fault("the channel is completed and read");
+    assert_eq!(first.result().unwrap(), Err(error.clone()));
+    assert_eq!(second.result().unwrap(), Err(error));
+    assert!(!*ready.result().unwrap().unwrap());
+    assert!(completion.is_completed_successfully());
+    assert!(!writer.complete());
+}
+
+#[test]
+fn closure_settles_every_blocked_write_even_when_its_rejected_value_panics_on_drop() {
+    #[derive(Debug)]
+    struct Item(bool);
+    impl Drop for Item {
+        fn drop(&mut self) {
+            assert!(!self.0, "discarded pending write");
+        }
+    }
+    let channel = bounded(1, Mode::Wait);
+    let reader = channel.reader();
+    let writer = channel.writer();
+    writer.try_write(Item(false)).unwrap();
+    let first = writer.write_task(Item(true));
+    let second = writer.write_task(Item(false));
+    let completion = reader.completion();
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| writer.complete())).is_err());
+    let error = TaskError::fault("the channel is completed");
+    assert_eq!(first.result().unwrap(), Err(error.clone()));
+    assert_eq!(second.result().unwrap(), Err(error));
+    assert!(!completion.is_completed());
+    assert!(reader.try_read().is_some());
+    assert!(completion.is_completed_successfully());
+}
+
+#[test]
+fn cancelling_a_pending_write_settles_it_even_if_its_value_panics_on_drop() {
+    #[derive(Debug)]
+    struct Item(bool);
+    impl Drop for Item {
+        fn drop(&mut self) {
+            assert!(!self.0, "cancelled pending value");
+        }
+    }
+    let channel = bounded(1, Mode::Wait);
+    let reader = channel.reader();
+    let writer = channel.writer();
+    let source = CancellationSource::new();
+    writer.try_write(Item(false)).unwrap();
+    let cancelled = writer.write_task_cancellable(Item(true), &source.token());
+    let next = writer.write_task(Item(false));
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| source.cancel())).is_err());
+    assert_eq!(cancelled.result().unwrap(), Err(TaskError::Cancelled));
+    assert!(!next.is_completed());
+    assert!(reader.try_read().is_some());
+    assert!(next.is_completed_successfully());
+    assert!(reader.try_read().is_some());
+}

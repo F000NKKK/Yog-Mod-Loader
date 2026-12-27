@@ -8,7 +8,7 @@ use super::{
     cancellation::{Kind, Registration},
     pending::{Pending, PendingWrite, publish_readiness},
 };
-use crate::{CancellationToken, Task, TaskCompletionSource, TaskError};
+use crate::{CancellationToken, Task, TaskCompletionSource, TaskError, publication::Publication};
 
 struct Queue<T> {
     items: VecDeque<T>,
@@ -190,14 +190,16 @@ impl<T> ChannelState<T> {
         };
         // Publish after unlocking. Readiness observes admission even if
         // another reader has already taken the value.
+        let mut publication = Publication::default();
         if wake {
-            self.readable.notify_waiters();
+            publication.run(|| self.readable.notify_waiters());
         }
         if let Some((reader, item)) = direct {
-            reader.finish(Ok(yog_sync::Arc::new(item)));
+            publication.run(|| reader.finish(Ok(yog_sync::Arc::new(item))));
         }
-        publish_readiness(readers, true);
-        drop(discarded);
+        publish_readiness(readers, true, &mut publication);
+        publication.run(|| drop(discarded));
+        publication.finish();
         Write::Accepted
     }
 
@@ -255,14 +257,23 @@ impl<T> ChannelState<T> {
             let wake = was_full && admitted.is_none();
             (item, wake, queue.closed && queue.items.is_empty(), admitted)
         };
-        if wake {
-            self.writable.notify_waiters();
-        }
-        if let Some(done) = admitted {
-            done.finish(Ok(yog_sync::Arc::new(())));
-        }
-        if drained {
-            self.complete_if_observed();
+        if drained && wake {
+            // Last buffered item on a closed channel: a readiness callback
+            // cannot prevent publication of the independently observed drain.
+            let mut publication = Publication::default();
+            publication.run(|| self.writable.notify_waiters());
+            publication.run(|| self.complete_if_observed());
+            publication.finish();
+        } else {
+            if wake {
+                self.writable.notify_waiters();
+            }
+            if let Some(done) = admitted {
+                done.finish(Ok(yog_sync::Arc::new(())));
+            }
+            if drained {
+                self.complete_if_observed();
+            }
         }
         Read::Item(value)
     }
@@ -345,8 +356,10 @@ impl<T> ChannelState<T> {
                     })
                 };
                 if let Some(PendingWrite { item, done }) = removed {
-                    drop(item);
-                    done.finish(Err(TaskError::Cancelled));
+                    let mut publication = Publication::default();
+                    publication.run(|| drop(item));
+                    publication.run(|| done.finish(Err(TaskError::Cancelled)));
+                    publication.finish();
                 }
             }
             Kind::Read => {
@@ -407,14 +420,16 @@ impl<T> ChannelState<T> {
             queue.closed = true;
             (queue.items.is_empty(), queue.pending.take())
         };
-        self.writable.notify_waiters();
-        self.readable.notify_waiters();
+        let mut publication = Publication::default();
+        publication.run(|| self.writable.notify_waiters());
+        publication.run(|| self.readable.notify_waiters());
         if let Some(pending) = pending {
-            pending.close(!drained);
+            pending.close(!drained, &mut publication);
         }
         if drained {
-            self.complete_if_observed();
+            publication.run(|| self.complete_if_observed());
         }
+        publication.finish();
         true
     }
 

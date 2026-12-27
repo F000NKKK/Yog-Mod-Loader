@@ -11,6 +11,7 @@ mod error;
 mod join;
 mod parallel_batch;
 mod plan;
+mod publication;
 mod scheduler;
 mod semaphore;
 mod shared;

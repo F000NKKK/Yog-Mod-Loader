@@ -246,3 +246,53 @@ fn direct_cancellation_and_dropped_observer_do_not_consume_a_permit() {
     never.cancel();
     assert!(!pending.is_completed());
 }
+
+struct PanickingReleaseWake(&'static str);
+
+impl Wake for PanickingReleaseWake {
+    fn wake(self: Arc<Self>) {
+        panic!("{}", self.0);
+    }
+}
+
+#[test]
+fn bulk_release_completes_every_selected_permit_before_resuming_first_wake_panic() {
+    let gate = Semaphore::new(0, 4).unwrap();
+    let token_source = yog_script_runtime::CancellationSource::new();
+    let first = gate.wait_async();
+    let second = gate.wait_async_cancellable(&token_source.token());
+    let third = gate.wait_async();
+    let fourth = gate.wait_async();
+
+    let mut a = pin!(first.observe());
+    let mut b = pin!(second.observe());
+    let first_waker = Waker::from(Arc::new(PanickingReleaseWake("first permit observer")));
+    let second_waker = Waker::from(Arc::new(PanickingReleaseWake("second permit observer")));
+    assert!(
+        a.as_mut()
+            .poll(&mut Context::from_waker(&first_waker))
+            .is_pending()
+    );
+    assert!(
+        b.as_mut()
+            .poll(&mut Context::from_waker(&second_waker))
+            .is_pending()
+    );
+    let panic =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gate.release(3))).unwrap_err();
+    assert_eq!(
+        panic.downcast_ref::<String>().map(String::as_str),
+        Some("first permit observer")
+    );
+    assert!(first.is_completed_successfully());
+    assert!(second.is_completed_successfully());
+    assert!(third.is_completed_successfully());
+    assert!(!fourth.is_completed());
+    token_source.cancel();
+    assert!(second.is_completed_successfully());
+    assert_eq!(gate.current_count(), 0);
+    gate.release(1).unwrap();
+    assert!(fourth.is_completed_successfully());
+    gate.release(4).unwrap();
+    assert_eq!(gate.current_count(), 4);
+}

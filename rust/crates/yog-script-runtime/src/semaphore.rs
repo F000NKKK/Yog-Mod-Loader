@@ -9,7 +9,7 @@ use yog_sync::{Arc, Mutex, Weak};
 
 use crate::{
     CancellationToken, ScriptCompletionSource, Task, TaskError,
-    cancellation::observers::CancellationObservers,
+    cancellation::observers::CancellationObservers, publication::Publication,
 };
 
 #[derive(Clone)]
@@ -181,9 +181,19 @@ struct WakeBatch {
 
 impl WakeBatch {
     fn complete(self) {
-        for waiter in self.first.into_iter().chain(self.rest) {
-            waiter.complete();
+        // Preserve the single-permit fast path. Multiple permits were
+        // already removed from the queue; none may be stranded by a wake.
+        if self.rest.is_empty() {
+            if let Some(first) = self.first {
+                first.complete();
+            }
+            return;
         }
+        let mut publication = Publication::default();
+        for waiter in self.first.into_iter().chain(self.rest) {
+            publication.run(|| waiter.complete());
+        }
+        publication.finish();
     }
 }
 

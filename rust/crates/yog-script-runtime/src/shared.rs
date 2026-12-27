@@ -3,11 +3,10 @@
 
 use std::{
     mem,
-    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     task::{Context, Poll, Waker},
 };
 
-use crate::{TaskError, TaskOutcome, TaskStatus};
+use crate::{TaskError, TaskOutcome, TaskStatus, publication::Publication};
 use yog_sync::{Arc, Mutex};
 
 enum State<T> {
@@ -109,22 +108,14 @@ impl<T> Shared<T> {
         };
         // A custom executor or joined coordinator must not strand observers
         // whose registrations have already been removed.
-        let mut first_panic =
-            owner.and_then(|owner| catch_unwind(AssertUnwindSafe(|| drop(owner))).err());
+        let mut publication = Publication::default();
+        if let Some(owner) = owner {
+            publication.run(|| drop(owner));
+        }
         for waker in waiters.into_iter().flatten() {
-            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| waker.wake()))
-                && first_panic.is_none()
-            {
-                first_panic = Some(payload);
-            }
+            publication.run(|| waker.wake());
         }
-        // Preserve the first failure, except when completion runs during
-        // unwinding of a producer: a second panic must not abort that unwind.
-        if let Some(payload) = first_panic
-            && !std::thread::panicking()
-        {
-            resume_unwind(payload);
-        }
+        publication.finish();
         true
     }
 
