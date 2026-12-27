@@ -85,6 +85,7 @@ cargo test --locked -p yog-logging --release
 缓冲目标可覆盖异步 `LogTarget::flush` 方法。工作线程在确认每个 flush
 标记之前（即使队列为空）以及最终排空后等待它。非缓冲目标的默认实现
 立即成功。flush 失败是终止错误，所有等待者收到原始错误。
+调用方的 flush 观察者唤醒回调发生 panic 时，不会使目标失败或丢弃随后已接受的日志；panic hook 仍报告该异常。
 
 ## 许可证
 

@@ -162,6 +162,7 @@ The worker awaits it before acknowledging any flush marker (even with an
 empty queue), and once after draining on shutdown. The default is a ready
 success for unbuffered targets. A target flush failure is terminal and all
 waiting observers receive that original failure.
+A panic in a caller-owned flush observer wake callback does not fault the target or discard later accepted entries; the panic hook still reports it.
 
 
 ## License

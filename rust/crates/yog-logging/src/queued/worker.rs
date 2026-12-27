@@ -1,4 +1,8 @@
-use std::{future::Future, num::NonZeroUsize};
+use std::{
+    future::Future,
+    num::NonZeroUsize,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 use tokio::sync::mpsc::{UnboundedReceiver, error::TryRecvError};
 use yog_script_runtime::{TaskCompletionSource, TaskError};
 
@@ -65,7 +69,16 @@ impl<T: LogTarget<E>, E: Send + 'static> Worker<T, E> {
 
     async fn flush_marker(&mut self, marker: TaskCompletionSource<()>) -> Result<(), TaskError> {
         self.target.flush().await?;
-        marker.try_set_result(());
+        // The target has successfully committed this barrier. A caller-owned
+        // executor may panic while waking its observer; that must not turn
+        // successful target I/O into a terminal writer failure.
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| marker.try_set_result(()))) {
+            // The panic hook has already reported the callback failure. Even
+            // an arbitrary panic payload's destructor must not fault the drain.
+            if let Err(drop_panic) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+                std::mem::forget(drop_panic);
+            }
+        }
         Ok(())
     }
 
