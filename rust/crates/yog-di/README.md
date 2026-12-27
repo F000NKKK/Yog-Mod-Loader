@@ -137,7 +137,7 @@ registering. In unwinding builds, a panic from one executor wake callback
 does not skip the remaining notifications. The first wake panic is resumed
 after notifying the waiters, unless activation was already unwinding: in
 that case the original activation panic is preserved and the panic hook
-still observes the executor panic. Sync-only services keep their existing synchronous resolution path;
+still observes the executor panic. Suppressed panic payloads are disposed independently; even a payload destructor that panics cannot interrupt notifications or replace the original activation panic. Sync-only services keep their existing synchronous resolution path;
 their factories execute on the caller, even when requested through `resolve_async`.
 This API does not require a particular executor.
 

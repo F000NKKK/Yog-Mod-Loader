@@ -443,3 +443,112 @@ fn cached_claim_returns_only_the_typed_owner_and_keeps_mismatch_cached() {
     drop(typed);
     assert_eq!(Arc::strong_count(&service), 2);
 }
+
+struct PanickingPayload(Arc<AtomicUsize>);
+
+impl Drop for PanickingPayload {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        panic!("executor payload destructor");
+    }
+}
+
+struct PayloadWake(Arc<AtomicUsize>);
+
+impl std::task::Wake for PayloadWake {
+    fn wake(self: std::sync::Arc<Self>) {
+        std::panic::panic_any(PanickingPayload(self.0.clone()));
+    }
+}
+
+#[test]
+fn panicking_discarded_executor_payload_does_not_strand_later_waiters() {
+    let slot = Arc::new(AsyncSlot::default());
+    let owner = activate(&slot);
+    let drops = Arc::new(AtomicUsize::new(0));
+    let first_waker = Waker::from(std::sync::Arc::new(PanickingWake));
+    let second_waker = Waker::from(std::sync::Arc::new(PayloadWake(drops.clone())));
+    let healthy = Probe::new(&slot);
+    let healthy_waker = healthy.waker();
+    let mut first = Box::pin(slot.claim::<u32>());
+    let mut second = Box::pin(slot.claim::<u32>());
+    let mut third = Box::pin(slot.claim::<u32>());
+    assert!(
+        first
+            .as_mut()
+            .poll(&mut Context::from_waker(&first_waker))
+            .is_pending()
+    );
+    assert!(
+        second
+            .as_mut()
+            .poll(&mut Context::from_waker(&second_waker))
+            .is_pending()
+    );
+    assert!(
+        third
+            .as_mut()
+            .poll(&mut Context::from_waker(&healthy_waker))
+            .is_pending()
+    );
+
+    let service = Arc::new(29_u32);
+    let value: Erased = Arc::new(service.clone());
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        owner.publish(Ok(value)).unwrap();
+    }))
+    .unwrap_err();
+    assert_eq!(panic.downcast_ref::<&str>(), Some(&"executor wake failed"));
+    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(healthy.wakes.load(Ordering::SeqCst), 1);
+    assert!(healthy.unlocked.load(Ordering::SeqCst));
+    match third
+        .as_mut()
+        .poll(&mut Context::from_waker(&healthy_waker))
+    {
+        Poll::Ready(Claim::Cached(cached)) => assert!(Arc::ptr_eq(&cached.unwrap(), &service)),
+        _ => panic!("a healthy waiter must see the published service"),
+    }
+}
+
+#[test]
+fn panicking_executor_payload_during_factory_unwind_preserves_factory_panic() {
+    let slot = Arc::new(AsyncSlot::default());
+    let owner = activate(&slot);
+    let drops = Arc::new(AtomicUsize::new(0));
+    let broken = Waker::from(std::sync::Arc::new(PayloadWake(drops.clone())));
+    let healthy = Probe::new(&slot);
+    let healthy_waker = healthy.waker();
+    let mut first = Box::pin(slot.claim::<u32>());
+    let mut second = Box::pin(slot.claim::<u32>());
+    assert!(
+        first
+            .as_mut()
+            .poll(&mut Context::from_waker(&broken))
+            .is_pending()
+    );
+    assert!(
+        second
+            .as_mut()
+            .poll(&mut Context::from_waker(&healthy_waker))
+            .is_pending()
+    );
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _owner = owner;
+        panic!("activation failed");
+    }))
+    .unwrap_err();
+    assert_eq!(panic.downcast_ref::<&str>(), Some(&"activation failed"));
+    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(healthy.wakes.load(Ordering::SeqCst), 1);
+    assert!(healthy.unlocked.load(Ordering::SeqCst));
+    match second
+        .as_mut()
+        .poll(&mut Context::from_waker(&healthy_waker))
+    {
+        Poll::Ready(Claim::Activate(next)) => {
+            next.publish(Ok(Arc::new(Arc::new(29_u32)))).unwrap();
+        }
+        _ => panic!("a failed factory must release the activation"),
+    }
+}

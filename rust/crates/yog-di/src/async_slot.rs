@@ -6,14 +6,14 @@
 use std::{
     future::Future,
     marker::PhantomData,
-    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+    panic::{AssertUnwindSafe, catch_unwind},
     pin::Pin,
     task::{Context, Poll, Waker},
 };
 
 use yog_sync::Mutex;
 
-use crate::{Arc, Error, graph::Erased};
+use crate::{Arc, Error, caught_panic::CaughtPanic, graph::Erased};
 
 #[derive(Default)]
 struct State {
@@ -82,10 +82,12 @@ impl AsyncSlot {
         // notifications were already removed from the state.
         let mut first_panic = None;
         for waker in wakers {
-            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| waker.wake()))
-                && first_panic.is_none()
-            {
-                first_panic = Some(payload);
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| waker.wake())) {
+                if first_panic.is_none() {
+                    first_panic = Some(CaughtPanic::new(payload));
+                } else {
+                    drop(CaughtPanic::new(payload));
+                }
             }
         }
         // Keep the original panic behavior after notifying every waiter.
@@ -94,7 +96,7 @@ impl AsyncSlot {
         if let Some(payload) = first_panic
             && !std::thread::panicking()
         {
-            resume_unwind(payload);
+            payload.resume();
         }
     }
 }

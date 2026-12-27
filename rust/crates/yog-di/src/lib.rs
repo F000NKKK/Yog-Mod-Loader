@@ -2,6 +2,7 @@
 
 mod async_slot;
 mod builder;
+mod caught_panic;
 mod container;
 mod dependency;
 mod disposal;
