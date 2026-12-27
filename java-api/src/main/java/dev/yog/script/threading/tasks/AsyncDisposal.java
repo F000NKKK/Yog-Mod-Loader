@@ -2,13 +2,14 @@ package dev.yog.script.threading.tasks;
 
 import dev.yog.script.Func1;
 import dev.yog.script.collections.generic.List;
-import java.util.ArrayDeque;
+import dev.yog.script.threading.AsyncLocal;
+import dev.yog.script.threading.ExecutionContext;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Sequential drain of the validated disposal order without blocking or recursion. */
 public final class AsyncDisposal {
-    private static final ThreadLocal<ArrayDeque<Task>> ACTIVE = new ThreadLocal<>();
+    private static final AsyncLocal<Invocation> ACTIVE = new AsyncLocal<>();
 
     private final List<Func1<Task>> callbacks;
     private final Task completion;
@@ -42,31 +43,55 @@ public final class AsyncDisposal {
         wake();
     }
 
-    /** A synchronous callback may close its own owner again without waiting on itself. */
+    /** A disposer may close its own owner again, even after an await. */
     public static void WaitFor(Task completion) {
-        ArrayDeque<Task> active = ACTIVE.get();
-        if (completion.IsCompleted() || active == null || !active.contains(completion)) {
+        if (completion.IsCompleted() || !isActive(completion)) {
             completion.Wait();
         }
+    }
+
+    private static boolean isActive(Task completion) {
+        for (Invocation active = ACTIVE.Value(); active != null; active = active.parent) {
+            if (active.owner == completion && active.isPending()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Task invoke(Func1<Task> callback) {
         if (!trackReentrancy) {
             return Objects.requireNonNull(callback.Invoke());
         }
-        ArrayDeque<Task> active = ACTIVE.get();
-        if (active == null) {
-            active = new ArrayDeque<>();
-            ACTIVE.set(active);
-        }
-        active.addLast(completion);
+        var outer = ExecutionContext.capture();
+        var invocation = new Invocation(completion, ACTIVE.Value());
+        ACTIVE.set_Value(invocation);
         try {
-            return Objects.requireNonNull(callback.Invoke());
+            Task task = Objects.requireNonNull(callback.Invoke());
+            invocation.returned = task == completion ? Task.CompletedTask() : task;
+            return task;
         } finally {
-            active.removeLast();
-            if (active.isEmpty()) {
-                ACTIVE.remove();
+            if (invocation.returned == null) {
+                invocation.returned = Task.CompletedTask();
             }
+            ExecutionContext.restore(outer);
+        }
+    }
+
+    private static final class Invocation {
+        private final Task owner;
+        private final Invocation parent;
+        // Pending until the callback returns its task or throws.
+        private volatile Task returned;
+
+        Invocation(Task owner, Invocation parent) {
+            this.owner = owner;
+            this.parent = parent;
+        }
+
+        boolean isPending() {
+            Task task = returned;
+            return task == null || !task.IsCompleted();
         }
     }
 

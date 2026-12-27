@@ -52,3 +52,14 @@ fn synchronous_self_disposal_reenters_without_waiting_on_its_own_callback() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn asynchronous_self_disposal_reenters_without_releasing_independent_waiters() {
+    let Some(result) = support::run(
+        &[],
+        include_str!("fixtures/disposal_async_reentrant.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

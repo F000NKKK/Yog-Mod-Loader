@@ -1,0 +1,154 @@
+((java.util.function.Supplier<String>) () -> {
+    var executor = java.util.concurrent.Executors.newCachedThreadPool(work -> {
+        var thread = new Thread(work);
+        thread.setDaemon(true);
+        return thread;
+    });
+    try {
+        class Probe {
+            void check(boolean condition, String reason) {
+                if (!condition) throw new AssertionError(reason);
+            }
+            void waitBlocked(java.util.concurrent.Future<?> future) throws Exception {
+                try {
+                    future.get(150, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    throw new AssertionError("independent disposal returned early");
+                } catch (java.util.concurrent.TimeoutException expected) {}
+            }
+            void release(dev.yog.script.threading.tasks.Task gate,
+                         dev.yog.script.threading.tasks.Task terminal,
+                         Runnable close, java.util.concurrent.atomic.AtomicInteger calls) throws Exception {
+                check(!terminal.IsCompleted(), "disposal completed before gate");
+                var started = new java.util.concurrent.CountDownLatch(1);
+                var other = executor.submit(() -> { started.countDown(); close.run(); });
+                check(started.await(2, java.util.concurrent.TimeUnit.SECONDS), "external closer did not start");
+                waitBlocked(other);
+                executor.submit(gate::finish).get(2, java.util.concurrent.TimeUnit.SECONDS);
+                other.get(2, java.util.concurrent.TimeUnit.SECONDS);
+                check(terminal.IsCompletedSuccessfully() && calls.get() == 1, "disposal did not finish once");
+            }
+        }
+        var p = new Probe();
+        var type = dev.yog.script.Type.Of(dev.yog.script.host.Int32.class);
+        // Actual singleton disposer resumes on the thread that releases its gate.
+        var rootRef = new java.util.concurrent.atomic.AtomicReference<dev.yog.script.dependencyinjection.Container>();
+        var rootGate = new dev.yog.script.threading.tasks.Task();
+        var rootCalls = new java.util.concurrent.atomic.AtomicInteger();
+        var builder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+        builder.<Integer>Register(type, dev.yog.script.dependencyinjection.Lifetime.Singleton,
+            () -> new dev.yog.script.Shared<>(42));
+        builder.OnDisposeAsync(type, value -> rootGate.ContinueWith(ignored -> {
+            rootCalls.incrementAndGet();
+            rootRef.get().Dispose();
+        }));
+        var root = builder.Build();
+        rootRef.set(root);
+        var scope = root.CreateScope();
+        scope.Resolve(type);
+        scope.Dispose();
+        var rootTerminal = root.DisposeAsync();
+        p.release(rootGate, rootTerminal, root::Dispose, rootCalls);
+        p.check(rootTerminal == root.DisposeAsync(), "root terminal identity");
+
+        // A scope's own asynchronous callback has the same contract.
+        var scopeRef = new java.util.concurrent.atomic.AtomicReference<dev.yog.script.dependencyinjection.Scope>();
+        var scopeGate = new dev.yog.script.threading.tasks.Task();
+        var scopeCalls = new java.util.concurrent.atomic.AtomicInteger();
+        var scopedBuilder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+        scopedBuilder.<Integer>Register(type, dev.yog.script.dependencyinjection.Lifetime.Scoped,
+            () -> new dev.yog.script.Shared<>(7));
+        scopedBuilder.OnDisposeAsync(type, value -> scopeGate.ContinueWith(ignored -> {
+            scopeCalls.incrementAndGet();
+            scopeRef.get().Dispose();
+        }));
+        var scopedRoot = scopedBuilder.Build();
+        var child = scopedRoot.CreateScope();
+        scopeRef.set(child);
+        child.Resolve(type);
+        var childTerminal = child.DisposeAsync();
+        p.release(scopeGate, childTerminal, child::Dispose, scopeCalls);
+        p.check(childTerminal == child.DisposeAsync(), "scope terminal identity");
+        scopedRoot.Dispose();
+
+        // LoggerFactory starts the asynchronous drain on the real worker pool.
+        var factory = new dev.yog.script.logging.LoggerFactory();
+        var logGate = new dev.yog.script.threading.tasks.Task();
+        var logCalls = new java.util.concurrent.atomic.AtomicInteger();
+        var admitted = new java.util.concurrent.CountDownLatch(1);
+        class Provider implements dev.yog.script.logging.ILoggerProvider, dev.yog.script.IAsyncDisposable {
+            public dev.yog.script.logging.ILogger CreateLogger(String category) {
+                return dev.yog.script.logging.NullLogger.Instance;
+            }
+            public void Dispose() { throw new AssertionError("unexpected synchronous provider close"); }
+            public dev.yog.script.threading.tasks.Task DisposeAsync() {
+                var done = logGate.ContinueWith(ignored -> {
+                    logCalls.incrementAndGet();
+                    factory.Dispose();
+                });
+                admitted.countDown();
+                return done;
+            }
+        }
+        factory.AddProvider(new Provider());
+        var logTerminal = factory.DisposeAsync();
+        p.check(admitted.await(2, java.util.concurrent.TimeUnit.SECONDS), "logger callback not admitted");
+        p.release(logGate, logTerminal, factory::Dispose, logCalls);
+        p.check(logTerminal == factory.DisposeAsync(), "factory terminal identity");
+
+        // A captured marker from a completed callback cannot suppress waits
+        // while the next callback is still processing the same lifetime.
+        var first = new dev.yog.script.threading.tasks.Task();
+        var second = new dev.yog.script.threading.tasks.Task();
+        var terminal = new dev.yog.script.threading.tasks.Task();
+        var saved = new java.util.concurrent.atomic.AtomicReference<java.util.Map<Object,Object>>();
+        var callbacks = new dev.yog.script.collections.generic.List<dev.yog.script.Func1<dev.yog.script.threading.tasks.Task>>();
+        callbacks.Add(() -> {
+            saved.set(dev.yog.script.threading.ExecutionContext.capture());
+            return first;
+        });
+        callbacks.Add(() -> second);
+        new dev.yog.script.threading.tasks.AsyncDisposal(callbacks,terminal).StartOnCaller();
+        first.finish();
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var stale = executor.submit(() -> {
+            var outer = dev.yog.script.threading.ExecutionContext.capture();
+            try {
+                dev.yog.script.threading.ExecutionContext.restore(saved.get());
+                entered.countDown();
+                dev.yog.script.threading.tasks.AsyncDisposal.WaitFor(terminal);
+            } finally { dev.yog.script.threading.ExecutionContext.restore(outer); }
+        });
+        p.check(entered.await(2, java.util.concurrent.TimeUnit.SECONDS), "stale context did not start");
+        p.waitBlocked(stale);
+        second.finish();
+        stale.get(2, java.util.concurrent.TimeUnit.SECONDS);
+        p.check(terminal.IsCompletedSuccessfully(), "second callback unfinished");
+        // Both in-flight owners are visible to a nested asynchronous disposer.
+        var outerDone = new dev.yog.script.threading.tasks.Task();
+        var innerDone = new dev.yog.script.threading.tasks.Task();
+        var innerGate = new dev.yog.script.threading.tasks.Task();
+        var outerCallbacks = new dev.yog.script.collections.generic.List<dev.yog.script.Func1<dev.yog.script.threading.tasks.Task>>();
+        outerCallbacks.Add(() -> {
+            var innerCallbacks = new dev.yog.script.collections.generic.List<dev.yog.script.Func1<dev.yog.script.threading.tasks.Task>>();
+            innerCallbacks.Add(() -> innerGate.ContinueWith(ignored -> {
+                dev.yog.script.threading.tasks.AsyncDisposal.WaitFor(outerDone);
+                dev.yog.script.threading.tasks.AsyncDisposal.WaitFor(innerDone);
+            }));
+            new dev.yog.script.threading.tasks.AsyncDisposal(innerCallbacks, innerDone).StartOnCaller();
+            return innerDone;
+        });
+        new dev.yog.script.threading.tasks.AsyncDisposal(outerCallbacks, outerDone).StartOnCaller();
+        executor.submit(innerGate::finish).get(2, java.util.concurrent.TimeUnit.SECONDS);
+        p.check(outerDone.IsCompletedSuccessfully() && innerDone.IsCompletedSuccessfully(), "nested disposal did not drain");
+
+        // Explicitly returning one's own terminal task remains a cycle error.
+        var cyclic = new dev.yog.script.threading.tasks.Task();
+        var cycleCallbacks = new dev.yog.script.collections.generic.List<dev.yog.script.Func1<dev.yog.script.threading.tasks.Task>>();
+        cycleCallbacks.Add(() -> cyclic);
+        new dev.yog.script.threading.tasks.AsyncDisposal(cycleCallbacks, cyclic).StartOnCaller();
+        p.check(cyclic.IsFaulted(), "direct self-await was accepted");
+        return "PASS";
+    } catch (Throwable failure) {
+        return failure.toString();
+    } finally { executor.shutdownNow(); }
+}).get()
