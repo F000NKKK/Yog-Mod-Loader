@@ -1,4 +1,4 @@
-use crate::{Task, TaskError, TaskOutcome};
+use crate::{Task, TaskError, TaskOutcome, publication::Publication};
 use yog_sync::Arc;
 
 use super::coordinator::Combination;
@@ -39,5 +39,17 @@ impl<T: Send + Sync + 'static> Combination<T> for All<T> {
                 })
             }
         }
+    }
+}
+
+// A failed combination can be the last owner of several completed results.
+// Release each independently so a second destructor cannot abort unwinding.
+impl<T> Drop for All<T> {
+    fn drop(&mut self) {
+        let mut publication = Publication::default();
+        for result in self.results.drain(..).flatten() {
+            publication.run(|| drop(result));
+        }
+        publication.finish();
     }
 }

@@ -4,7 +4,7 @@ use std::{
     task::{Context, Poll, Wake, Waker},
 };
 
-use crate::{Task, TaskError, TaskFuture, TaskOutcome, shared::Shared};
+use crate::{Task, TaskError, TaskFuture, TaskOutcome, publication::Publication, shared::Shared};
 use yog_sync::{Arc, Mutex, Weak};
 
 pub(super) trait Combination<T>: Send + 'static {
@@ -106,24 +106,33 @@ impl<T: Send + Sync + 'static, P: Combination<T>> Coordinator<T, P> {
         };
         // Input results may own user objects. Never drop those objects or
         // notify downstream observers while holding the coordinator lock.
-        drop(entry);
-        drop(outcome);
-        drop(remaining);
+        let mut publication = Publication::default();
+        publication.run(|| drop(entry));
+        publication.run(|| drop(outcome));
+        if let Some(remaining) = remaining {
+            // Retire each independent owner even if one user destructor panics.
+            for entry in remaining.entries {
+                publication.run(|| drop(entry));
+            }
+            publication.run(|| drop(remaining.policy));
+        }
+        let terminal = selected.is_some();
         if let Some(result) = selected {
-            if let Some(output) = self.output.upgrade() {
-                match result {
-                    Ok(value) => {
-                        output.complete_value(value);
-                    }
-                    Err(error) => {
-                        output.complete(Err(error));
+            publication.run(|| {
+                if let Some(output) = self.output.upgrade() {
+                    match result {
+                        Ok(value) => {
+                            output.complete_value(value);
+                        }
+                        Err(error) => {
+                            output.complete(Err(error));
+                        }
                     }
                 }
-            }
-            true
-        } else {
-            false
+            });
         }
+        publication.finish();
+        terminal
     }
 
     fn poll_entry(self: &Arc<Self>, index: usize, entry: &mut Entry<T>) -> Option<TaskOutcome<T>> {

@@ -270,3 +270,77 @@ fn scalar_join_avoids_retaining_reference_counted_elements() {
         before[9], after[9],
     );
 }
+
+#[test]
+fn all_publishes_selected_fault_even_if_a_retired_result_panics_on_drop() {
+    struct Payload;
+    impl Drop for Payload {
+        fn drop(&mut self) {
+            panic!("retired result");
+        }
+    }
+
+    let first = TaskCompletionSource::new();
+    let second = TaskCompletionSource::<Payload>::new();
+    let other = TaskCompletionSource::<Payload>::new();
+    let pending = other.task();
+    let combined = Task::when_all(&[first.task(), second.task(), pending.clone()]);
+    let wakes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    struct CountWake(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    impl std::task::Wake for CountWake {
+        fn wake(self: std::sync::Arc<Self>) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    let waker = std::task::Waker::from(std::sync::Arc::new(CountWake(wakes.clone())));
+    let mut observer = combined.observe();
+    assert!(
+        std::future::Future::poll(
+            std::pin::Pin::new(&mut observer),
+            &mut std::task::Context::from_waker(&waker),
+        )
+        .is_pending()
+    );
+    assert!(first.try_set_result(Payload));
+    drop(first);
+    let error = TaskError::fault("second task");
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        second.try_set_error(error.clone());
+    }))
+    .unwrap_err();
+    assert_eq!(panic.downcast_ref::<&str>(), Some(&"retired result"));
+    assert_eq!(pending.observer_count(), 0);
+    assert_eq!(pending.status(), TaskStatus::Pending);
+    assert_eq!(combined.status(), TaskStatus::Faulted);
+    assert_eq!(wakes.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(combined.result().unwrap().err(), Some(error));
+}
+
+#[test]
+fn all_retires_multiple_panicking_results_and_preserves_first_panic() {
+    struct Payload(&'static str, Arc<std::sync::atomic::AtomicUsize>);
+    impl Drop for Payload {
+        fn drop(&mut self) {
+            self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            std::panic::panic_any(self.0);
+        }
+    }
+
+    let drops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let first = TaskCompletionSource::new();
+    let second = TaskCompletionSource::new();
+    let third = TaskCompletionSource::<Payload>::new();
+    let combined = Task::when_all(&[first.task(), second.task(), third.task()]);
+    assert!(first.try_set_result(Payload("first retired", drops.clone())));
+    assert!(second.try_set_result(Payload("second retired", drops.clone())));
+    drop(first);
+    drop(second);
+    let error = TaskError::fault("third task");
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        third.try_set_error(error.clone());
+    }))
+    .unwrap_err();
+    assert_eq!(panic.downcast_ref::<&str>(), Some(&"first retired"));
+    assert_eq!(drops.load(std::sync::atomic::Ordering::Relaxed), 2);
+    assert_eq!(combined.result().unwrap().err(), Some(error));
+}

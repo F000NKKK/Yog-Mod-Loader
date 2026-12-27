@@ -257,3 +257,9 @@ before propagating the first callback panic. This includes channel readiness,
 closed producers/consumers and cancelled or rejected values whose destructor
 panics. Reentrant callbacks remain outside admission locks; one-permit release
 and the non-deferred channel fast path remain unchanged.
+
+Native task combinations also finish a selected terminal outcome when the
+destructor of a retired input result panics. Losing subscriptions are
+detached, retained input results are released independently, and downstream
+observers receive the selected outcome before the first cleanup panic is
+propagated; unrelated inputs are not cancelled.
