@@ -11,7 +11,7 @@ public final class TaskRaceBenchmark {
     public static void main(String[] args) throws Exception {
         var bean = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
         bean.setThreadAllocatedMemoryEnabled(true);
-        long thread = Thread.currentThread().threadId();
+        long thread = Thread.currentThread().getId();
         var waiting = Task.class.getDeclaredField("waiting");
         waiting.setAccessible(true);
 
