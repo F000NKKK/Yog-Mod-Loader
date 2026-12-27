@@ -82,6 +82,7 @@ pub(super) struct Scope<'a> {
     /// A class instance receiver is in scope (not a static method).
     pub instance_receiver: bool,
     pub readonly_receiver: bool,
+    pub own_indexer: bool,
     pub host_di_scope: Option<&'a str>,
     pub host_di_shared_parameters: BTreeSet<&'a str>,
     pub host_di_shared_fields: BTreeSet<&'a str>,
@@ -638,6 +639,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             if scope.collections.dictionary(ty(types, expr)?).is_some() {
                 return dictionary::index(expr, index, types, scope);
             }
+            if scope.class_name(ty(types, expr)?).is_some() {
+                return class_index(e, expr, index, types, scope);
+            }
             if !(matches!(ty(types, expr)?, Type::Array(_, 1))
                 || scope.collections.checked(ty(types, expr)?).is_some())
                 || ty(types, index)? != &Type::I32
@@ -700,6 +704,63 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             e.span.start
         )),
     }
+}
+
+/// A getter on an exact selected sealed instance. It cannot return aliases
+/// or rely on overload resolution being repeated by the Rust backend.
+fn class_index(
+    e: &Expr,
+    receiver: &Expr,
+    index: &Expr,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    let owner = scope
+        .class_name(ty(types, receiver)?)
+        .ok_or("native indexer receiver must be a selected class")?;
+    let getter = types
+        .indexer(e)
+        .ok_or("native indexer must resolve to a checked getter")?;
+    if getter.owner.as_deref() != Some(owner)
+        || getter.owner_arity != 0
+        || getter.name != yog_script_analyze::ast::accessor_name("get")
+        || getter.overload != 0
+        || getter.extension
+        || getter.generics != 0
+        || getter.rest_from.is_some()
+        || getter.params != [Type::I32]
+        || getter.taken != [Type::I32]
+        || ty(types, index)? != &Type::I32
+        || types.conversion(index).is_some()
+        || types.recast(index).is_some()
+        || ty(types, e)? != &getter.ret
+    {
+        return Err("unsupported native resolved indexer".into());
+    }
+    local_scalar(&getter.ret)?;
+    let target = if matches!(receiver.kind, ExprKind::This)
+        && scope.instance_receiver
+        && scope.owner == Some(owner)
+        && scope.own_indexer
+    {
+        "self".into()
+    } else if scope
+        .borrowed_class(receiver, types)
+        .or_else(|| scope.owned_class_place(receiver, types))
+        == Some(owner)
+        && scope
+            .classes
+            .is_some_and(|classes| classes.public_indexers.contains(owner))
+    {
+        expression(receiver, types, scope)?
+    } else {
+        return Err("unsupported native indexer receiver or visibility".into());
+    };
+    Ok(format!(
+        "{target}.{}({})",
+        ident("ys", &getter.name)?,
+        expression(index, types, scope)?
+    ))
 }
 
 /// Parse explicit binary32 decimal literals directly to their exact bits.

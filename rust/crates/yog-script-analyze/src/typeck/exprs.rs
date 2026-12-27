@@ -79,9 +79,9 @@ impl Checker<'_, '_, '_> {
                 let on = self.expr(expr);
                 // `a?[i]`: of `a`'s value, `null` when it's `null`.
                 if *safe {
-                    return self.indexed(on.non_null().clone(), args, e.span).nullable();
+                    return self.indexed(on.non_null().clone(), args, e).nullable();
                 }
-                self.indexed(on, args, e.span)
+                self.indexed(on, args, e)
             }
             ExprKind::NewArray {
                 elem,

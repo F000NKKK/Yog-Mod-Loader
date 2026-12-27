@@ -11,14 +11,15 @@ use crate::source::token::Span;
 
 impl Checker<'_, '_, '_> {
     /// `on[args]`: an array's item, or what the indexer gives.
-    pub(super) fn indexed(&mut self, on: Type, index: &[Expr], at: Span) -> Type {
+    pub(super) fn indexed(&mut self, on: Type, index: &[Expr], e: &Expr) -> Type {
         let outer = std::mem::replace(&mut self.indexing, true);
-        let t = self.indexed_in(on, index, at);
+        let t = self.indexed_in(on, index, e);
         self.indexing = outer;
         t
     }
 
-    fn indexed_in(&mut self, on: Type, index: &[Expr], at: Span) -> Type {
+    fn indexed_in(&mut self, on: Type, index: &[Expr], e: &Expr) -> Type {
+        let at = e.span;
         // `xs[a..b]`: a slice, of `xs`'s own kind.
         if let [
             range @ Expr {
@@ -49,7 +50,11 @@ impl Checker<'_, '_, '_> {
                 value: i.clone(),
             })
             .collect();
-        self.called(callee, &given, &args, at).0
+        let (result, getter) = self.called(callee, &given, &args, at);
+        if let Some(getter) = getter {
+            self.types.set_indexer(e, getter);
+        }
+        result
     }
 
     /// `on[range]`: an array's, a string's or a list's items in it, of its kind.

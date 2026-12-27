@@ -309,6 +309,9 @@ impl<'a> PublicClassMembers<'a> {
                 DeclKind::Property { name, .. } if !member.has(Modifier::Static) => {
                     self.properties.entry(class).or_default().insert(&name.text);
                 }
+                DeclKind::Indexer(_) if decl.has(Modifier::Sealed) => {
+                    self.public_indexers.insert(class);
+                }
                 _ => {}
             }
         }

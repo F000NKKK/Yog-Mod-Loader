@@ -112,6 +112,11 @@ impl<'a> ClassSource<'a> {
                             .insert(&method.name.text);
                     }
                 }
+            } else if matches!(member.kind, DeclKind::Indexer(_)) {
+                if self.scope.own_indexer {
+                    return Err("native class supports only one indexer".into());
+                }
+                self.scope.own_indexer = true;
             } else if let DeclKind::Property {
                 name,
                 ty,
@@ -429,6 +434,7 @@ impl<'a> ClassSource<'a> {
 
     fn indexer(&self, declaration: &Decl, indexer: &Indexer) -> Result<String> {
         if !computed_member(declaration)
+            || indexer.accessors.iter().any(|a| a.private.is_some())
             || indexer.params.len() != 1
             || emit::decl_type(&indexer.params[0].ty)? != "i32"
         {

@@ -38,6 +38,7 @@ struct PublicClassMembers<'a> {
     constructors: BTreeMap<&'a str, Vec<Option<&'a [Param]>>>,
     owned_fields: BTreeMap<&'a str, BTreeSet<&'a str>>,
     properties: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    public_indexers: BTreeSet<&'a str>,
     sealed: BTreeSet<&'a str>,
 }
 

@@ -144,12 +144,30 @@ fn block_getters_and_indexers_preserve_readonly_native_values() {
             private readonly i32 Minimum() => 0;
             private i32 Floor { get { if (_limit < 0) { return Minimum(); } return _limit; } }
             public i32 Count { get { let n = Floor; return n + 1; } }
+            public readonly i32 Read(i32 index) => this[index];
             public i32 this[i32 index] {
                 get { if (index < 0 || index >= Count) { return -1; }
                     let value = index * 2; return value; }
             }
         }"#;
-    let generated = lower("Range.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    let reader = r#"public sealed class Reader {
+        public readonly i32 Read(in Range value, i32 index) => value[index];
+        public readonly i32 Owned(i32 limit, i32 index) {
+            let value = new Range(limit);
+            return value[index];
+        }
+    }"#;
+    let generated = lower_project(&[
+        NativeSource {
+            name: "Range.ys",
+            text: source,
+        },
+        NativeSource {
+            name: "Reader.ys",
+            text: reader,
+        },
+    ])
+    .unwrap_or_else(|e| panic!("{e:#?}"));
     assert!(generated.code.contains("pub fn ys_Count(&self) -> i32"));
     assert!(
         generated
@@ -169,12 +187,16 @@ fn block_getters_and_indexers_preserve_readonly_native_values() {
 fn main() {
     for limit in -32..=255 {
         let v = YsRange::new(limit);
+        let reader = YsReader::new();
         let count = limit.max(0) + 1;
         assert_eq!(v.ys_Count(), count);
         assert_eq!(std::mem::size_of::<YsRange>(), 4);
         for i in -2..=count+2 {
             let expected = if i < 0 || i >= count { -1 } else { i * 2 };
             assert_eq!(v.ys_get_Item(i), expected);
+            assert_eq!(v.ys_Read(i), expected);
+            assert_eq!(reader.ys_Read(&v, i), expected);
+            assert_eq!(reader.ys_Owned(limit, i), expected);
         }
     }
 }
@@ -201,15 +223,16 @@ fn main() {
     }
     fs::remove_dir_all(dir).unwrap();
     let result = support::run(
-        &[("Range.ys", source)],
+        &[("Range.ys", source), ("Reader.ys", reader)],
         r#"((java.util.function.Supplier<String>) () -> {
         for (int limit = -32; limit <= 255; limit++) {
             var v = new t.RangeScript.Range(limit);
+            var reader = new t.ReaderScript.Reader();
             int count = Math.max(0, limit) + 1;
             if (v.Count() != count) return "count";
             for (int i = -2; i <= count + 2; i++) {
                 int expected = i < 0 || i >= count ? -1 : i * 2;
-                if (v.get_Item(i) != expected) return "index";
+                if (v.get_Item(i) != expected || v.Read(i) != expected || reader.Read(v, i) != expected || reader.Owned(limit, i) != expected) return "index";
             }
         }
         return "PASS";
@@ -229,5 +252,27 @@ fn block_getters_reject_mutable_receiver_operations() {
         "public sealed class A { private i32 x = 1; private i32 Reset() { x = 0; return x; } public i32 X => this.Reset(); }",
     ] {
         assert!(lower("A.ys", source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn native_indexer_reads_reject_unsupported_signatures_and_visibility() {
+    let source = NativeSource {
+        name: "Value.ys",
+        text: "public sealed class Value { private i32 this[i32 i] { get { return i; } } }",
+    };
+    let reader = NativeSource {
+        name: "Reader.ys",
+        text: "public sealed class Reader { public readonly i32 Bad(in Value value) => value[0]; }",
+    };
+    assert!(lower_project(&[source, reader]).is_err());
+    for text in [
+        "public sealed class A { public i32 this[i64 i] { get { return 0; } } }",
+        "public sealed class A { public i32 this[i32 i, i32 j] { get { return i; } } }",
+        "public sealed class A { public i32 this[i32 i] { get { return i; } set { } } }",
+        "public sealed class A { public i32 this[i32 i] { get { return i; } } public i32 this[i64 i] { get { return 0; } } }",
+        "public sealed class A { public i32 this[i32 i] { get { return i; } } public void Bad() { this[0] = 2; } }",
+    ] {
+        assert!(lower("A.ys", text).is_err(), "{text}");
     }
 }

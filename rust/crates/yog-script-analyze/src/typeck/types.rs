@@ -62,6 +62,8 @@ pub struct Types {
     constructor_rests: HashMap<usize, (usize, Type)>,
     /// The method each call chose, by the call.
     methods: HashMap<usize, MethodUse>,
+    /// The getter selected for an authored or bundled index expression.
+    indexers: HashMap<usize, MethodUse>,
     /// Calls across sides, by the call.
     messages: HashMap<usize, Message>,
     /// The operators `op=` applies (`v += w` on a `Vec`), by the place it
@@ -391,6 +393,15 @@ impl Types {
 
     pub fn method(&self, e: &Expr) -> Option<&MethodUse> {
         self.methods.get(&key(e))
+    }
+
+    /// The checked getter selected for an index expression (not an array).
+    pub fn indexer(&self, e: &Expr) -> Option<&MethodUse> {
+        self.indexers.get(&key(e))
+    }
+
+    pub(super) fn set_indexer(&mut self, e: &Expr, getter: MethodUse) {
+        self.indexers.insert(key(e), getter);
     }
 
     /// Call `e` across sides, when it's one.

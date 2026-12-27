@@ -14,7 +14,7 @@ Internal loader/tooling component. For an ordinary Rust mod, use [yog-api](https
 
 Plain positional records also accept computed getter-only properties with an expression body and an exact supported value result. They generate ordinary shared-receiver accessors without additional fields; positional layout, equality and hash remain unchanged. Backing storage, setters/init, static and explicit-interface properties remain unsupported.
 
-Sealed native classes also support getter-only properties and single-i32 indexers with checked block bodies, local values and early returns. The same shared receiver and public Rust accessor names are retained; receiver mutation and calls to mutating instance methods are rejected. No setter, new storage or general custom-indexer call lowering is implied.
+Sealed native classes also support getter-only properties and single-i32 indexers with checked block bodies, local values and early returns. The same shared receiver and public Rust accessor names are retained; receiver mutation and calls to mutating instance methods are rejected. An exact checked scalar getter can be called using `this[i]` or a selected sealed class’s owned or borrowed instance, without new storage or runtime dispatch. Other classes require a public getter; setters, overloaded or multi-parameter indexers, and general reference semantics remain unsupported.
 
 ## Source and verification
 
