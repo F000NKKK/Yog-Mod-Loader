@@ -66,7 +66,6 @@ fn unsupported_subscriptions_and_payload_escapes_fail_before_emission() {
             "Server.Tick += OnTick;",
             "if (true) { Server.Tick += OnTick; }",
         ),
-        LIFECYCLE.replace("public static void OnTick", "public void OnTick"),
         LIFECYCLE.replace("Server.Tick += OnTick;", "Server.Tick += OnSaving;"),
         "mod M { M() { Client.Binding += OnBinding; } public static void OnBinding(Client.BindingArgs args) { } }".into(),
         LIFECYCLE.replace(
@@ -83,5 +82,63 @@ fn unsupported_subscriptions_and_payload_escapes_fail_before_emission() {
         ),
     ] {
         assert!(lower("Refusal.ys", &source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn instance_event_state_uses_checked_owned_fields_and_helpers() {
+    let source = r#"
+using System.Collections.Generic;
+using Yog.Native;
+mod Lifecycle {
+    private i32 ticks = 0;
+    private List<i32> samples = new List<i32>();
+    Lifecycle() { Server.Started += OnStart; Server.Tick += OnTick; Client.Key += OnKey; Server.Saving += OnSave; }
+    private void OnStart(Server.StartedArgs args) { ticks = 0; samples.Clear(); }
+    private void OnTick(Server.TickArgs args) { this.ticks += 1; }
+    private void OnKey(Client.KeyArgs args) { Add(args.KeyCode); }
+    private void Add(i32 key) { samples.Add(key); }
+    private void OnSave(Server.SavingArgs args) { if (samples.Count != 0) { let total = ticks + samples[0]; } }
+    [Provide("lifecycle:double")] public static i32 Double(i32 v) => v * 2;
+}
+"#;
+    let output = lower("Lifecycle.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(output.code.contains("struct __YogModState_Lifecycle"));
+    assert!(output.code.contains("f_ticks: i32"));
+    assert!(output.code.contains("f_samples: Vec<i32>"));
+    assert!(output.code.contains("self.ys_Add("));
+    assert_eq!(output.subscriptions().len(), 4);
+    assert_eq!(
+        output.providers()["lifecycle:double"].symbol,
+        "__YogModState_Lifecycle::ys_Double"
+    );
+    assert!(
+        output
+            .subscriptions()
+            .iter()
+            .all(|e| e.state.as_deref() == Some("__YogModState_Lifecycle"))
+    );
+    let checked = yog_script_analyze::check("Lifecycle.ys", source);
+    let java = yog_script_java::compile("Lifecycle.ys", source, &checked, "yogscript.lifecycle")
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(
+        java.source.contains("-> OnTick(")
+            && java
+                .source
+                .contains("void OnTick(dev.yog.bus.YogEvents.Server.Game.Tick args)"),
+        "{}",
+        java.source
+    );
+}
+
+#[test]
+fn unsafe_or_unreachable_instance_state_is_rejected() {
+    for source in [
+        "mod M { private i32 value; M() { Server.Tick += Tick; } private void Tick(Server.TickArgs e) { value = 1; } }",
+        "mod M { private i32 value = 0; M() { Server.Tick += Tick; } private static void Tick(Server.TickArgs e) { } }",
+        "mod M { private i32 value = 0; M() { Server.Tick += Tick; } private void Tick(Server.TickArgs e) { value += 1; } private async Task Later() { } }",
+        "mod M { private i32 value = 0; M() { Server.Tick += Tick; } private void Tick(Server.TickArgs e) { let alias = this; } }",
+    ] {
+        assert!(lower("M.ys", source).is_err(), "{source}");
     }
 }

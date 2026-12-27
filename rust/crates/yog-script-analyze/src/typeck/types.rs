@@ -27,6 +27,8 @@ pub struct Types {
     pub(super) library_channel_factory: bool,
     pub(super) library_channel_iteration: bool,
     types: HashMap<usize, Type>,
+    /// Checked SDK payload names for qualified written types.
+    written_yog: HashMap<usize, String>,
     /// Only requested by an editor, never allocated during normal builds.
     semantic: Option<crate::semantic::Marks>,
     inferred_bindings: Option<Vec<(crate::token::Span, String, Type)>>,
@@ -507,6 +509,18 @@ impl Types {
 
     pub(super) fn set_method(&mut self, e: &Expr, used: MethodUse) {
         self.methods.insert(key(e), used);
+    }
+
+    /// The catalog name of a checked written SDK payload, not a homonymous user type.
+    pub fn written_yog(&self, t: &crate::ast::Type) -> Option<&str> {
+        self.written_yog
+            .get(&(std::ptr::from_ref(t) as usize))
+            .map(String::as_str)
+    }
+
+    pub(super) fn set_written_yog(&mut self, t: &crate::ast::Type, name: &str) {
+        self.written_yog
+            .insert(std::ptr::from_ref(t) as usize, name.to_owned());
     }
 
     /// `e`'s type, if it was checked.

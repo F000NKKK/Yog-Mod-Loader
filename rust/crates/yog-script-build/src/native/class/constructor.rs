@@ -170,7 +170,7 @@ impl<'a> Fields<'a> {
         Ok(code)
     }
 
-    fn struct_literal(&self) -> Result<String> {
+    pub(super) fn struct_literal(&self) -> Result<String> {
         if self.initialized.len() != self.kinds.len() {
             return Err("native constructor must initialize every owned field".into());
         }

@@ -74,11 +74,43 @@ fn a_method_handles_an_event() {
         .unwrap_or_else(|p| panic!("{p:#?}"));
     for want in [
         "= ($t3) -> OnBreak($t3);",
+        "void OnBreak(dev.yog.bus.YogEvents.Block.Break e)",
+        "dev.yog.script.Type.Of(dev.yog.bus.YogEvents.Block.Break.class)",
         "dev.yog.bus.YogEvents.Block.Break.on(0, ($t2) -> {",
         "$t1.Invoke($t2);",
     ] {
         assert!(out.contains(want), "missing `{want}` in:\n{out}");
     }
+}
+
+#[test]
+fn qualified_sdk_payloads_do_not_shadow_authored_types() {
+    let source = r#"
+public class TickArgs { }
+mod M {
+    M() { Server.Tick += OnTick; }
+    private void OnTick(Yog.Server.TickArgs e) { }
+    public TickArgs Echo(TickArgs e) => e;
+}
+"#;
+    let checked = yog_script_analyze::check("M.ys", source);
+    assert!(
+        !checked.problems.iter().any(yog_data::Diagnostic::is_error),
+        "{:#?}",
+        checked.problems
+    );
+    let output = compile("M.ys", source, &checked, "yogscript.test")
+        .unwrap()
+        .source;
+    assert!(
+        output.contains("OnTick(dev.yog.bus.YogEvents.Server.Game.Tick e)"),
+        "{output}"
+    );
+    assert!(output.contains("Echo(TickArgs e)"), "{output}");
+    assert!(
+        output.contains("Type.Of(dev.yog.bus.YogEvents.Server.Game.Tick.class)"),
+        "{output}"
+    );
 }
 
 #[test]

@@ -157,7 +157,8 @@ fn native_error(name: &str, detail: impl std::fmt::Display) -> Vec<Diagnostic> {
 /// A checked import changes resolution, never the generated storage layout.
 fn is_native_import(decl: &Decl) -> bool {
     matches!(&decl.kind, DeclKind::Using { path, global: false, statics: false }
-        if path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::LINQ)
+        if path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::COLLECTIONS_GENERIC)
+            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::LINQ)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING_TASKS)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING_CHANNELS)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING)
@@ -176,6 +177,16 @@ fn single_native_type(checked: &Checked) -> Option<&Decl> {
     } else {
         None
     }
+}
+
+/// State-bearing mods emit a scoped Rust instance rather than flat functions.
+fn stateful_mod(body: &[Decl]) -> bool {
+    body.iter().any(|decl| match &decl.kind {
+        DeclKind::Field(_) => !decl.has(Modifier::Const),
+        DeclKind::Method(_) => !decl.has(Modifier::Static),
+        DeclKind::Property { .. } => true,
+        _ => false,
+    })
 }
 
 fn source<'a>(
@@ -222,6 +233,16 @@ fn source<'a>(
     {
         return Err("native lowering currently requires one unmodified numeric mod".into());
     }
+    if stateful_mod(body) {
+        return class::mod_source(
+            checked,
+            &name.text,
+            body,
+            records,
+            public_constants,
+            classes,
+        );
+    }
     for decl in body {
         if let DeclKind::Field(field) = &decl.kind {
             let Some(value) = &field.value else {
@@ -244,7 +265,7 @@ fn source<'a>(
             ));
         }
     }
-    let events = event::Events::read(body, checked, &name.text)?;
+    let events = event::Events::read(body, checked, &name.text, None)?;
     let mut functions = BTreeSet::new();
     for decl in body {
         if matches!(decl.kind, DeclKind::Field(_) | DeclKind::Ctor(_)) {

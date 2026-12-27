@@ -1,0 +1,31 @@
+using Yog.Native;
+mod StatefulLifecycle {
+    private i32 _ticks = 10;
+    private List<i32> _samples = new List<i32>();
+    private Dictionary<i32, i32> _counts = new Dictionary<i32, i32>();
+    StatefulLifecycle() {
+        Server.Started += OnStart;
+        Server.Tick += OnTick;
+        Server.Saving += OnSave;
+        Client.Key += OnKey;
+    }
+    [Provide("stateful:double")] public static i32 Double(i32 value) => value * 2;
+    private void OnStart(Server.StartedArgs args) {
+        if (args.WorldDir.StartsWith("reset")) { _ticks = 0; _samples.Clear(); _counts.Clear(); }
+    }
+    private void OnTick(Server.TickArgs args) { this._ticks += 1; }
+    private void OnSave(Server.SavingArgs args) { _ticks += 10; }
+    private void Add(i32 key) { _samples.Add(key); if (_counts.ContainsKey(key)) { _counts[key] = _counts[key] + 1; } else { _counts.Add(key, 1); } }
+    private void OnKey(Client.KeyArgs args) {
+        if (args.Action == 0) { Add(args.KeyCode); }
+        if (args.Action == 1) {
+            if (_ticks != args.KeyCode || _samples.Count != args.ScanCode || (args.ScanCode == 0 && _counts.Count != 0)) {
+                let error = 1 / (args.Modifiers - args.Modifiers);
+            }
+            if (_samples.Count == 3 && (_samples[0] != 3 || _samples[1] != 7 || _samples[2] != 3 || _counts.Count != 2 || _counts[3] != 2 || _counts[7] != 1)) {
+                let error = 1 / (args.Modifiers - args.Modifiers);
+            }
+        }
+        if (args.Action == 2) { _ticks = 9999; let error = 1 / (args.Modifiers - args.Modifiers); }
+    }
+}

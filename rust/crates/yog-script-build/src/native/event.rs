@@ -16,16 +16,33 @@ use super::{Result, emit};
 pub struct Subscription {
     pub rust_type: String,
     pub symbol: String,
+    /// A registration-owned instance, shared only by this mod's handlers.
+    pub state: Option<String>,
     /// Scalar and borrowed text projections in generated callback order.
     pub fields: Vec<NativeEventField>,
 }
 
 impl Subscription {
-    fn new(event: &NativeEvent, method: &Method) -> Result<Self> {
+    fn new(
+        event: &NativeEvent,
+        method: &Method,
+        state_type: Option<&str>,
+        is_static: bool,
+    ) -> Result<Self> {
         let fields = projected_fields(event).cloned().collect();
+        let method = emit::ident("ys", &method.name.text)?;
+        let symbol = match (state_type, is_static) {
+            (Some(owner), true) => format!("{owner}::{method}"),
+            _ => method,
+        };
         Ok(Self {
             rust_type: event.rust_type.clone(),
-            symbol: emit::ident("ys", &method.name.text)?,
+            symbol,
+            state: if is_static {
+                None
+            } else {
+                state_type.map(str::to_owned)
+            },
             fields,
         })
     }
@@ -39,7 +56,12 @@ pub(super) struct Events {
 }
 
 impl Events {
-    pub(super) fn read(body: &[Decl], checked: &Checked, owner: &str) -> Result<Self> {
+    pub(super) fn read(
+        body: &[Decl],
+        checked: &Checked,
+        owner: &str,
+        state_type: Option<&str>,
+    ) -> Result<Self> {
         let mut out = Self {
             subscriptions: Vec::new(),
             handlers: BTreeMap::new(),
@@ -63,13 +85,20 @@ impl Events {
             }
             constructor = true;
             for stmt in &ctor.body.stmts {
-                out.subscribe(stmt, body, &checked.types, owner)?;
+                out.subscribe(stmt, body, &checked.types, owner, state_type)?;
             }
         }
         Ok(out)
     }
 
-    fn subscribe(&mut self, stmt: &Stmt, body: &[Decl], types: &Types, owner: &str) -> Result<()> {
+    fn subscribe(
+        &mut self,
+        stmt: &Stmt,
+        body: &[Decl],
+        types: &Types,
+        owner: &str,
+        state_type: Option<&str>,
+    ) -> Result<()> {
         let Stmt::Assign {
             place,
             op: Some(BinOp::Add),
@@ -94,7 +123,7 @@ impl Events {
             return Err("native keyed event subscriptions need explicit key support".into());
         }
         let ExprKind::Ident(handler) = &value.kind else {
-            return Err("native event requires a checked static mod method group".into());
+            return Err("native event requires a checked mod method group".into());
         };
         let selected = types
             .method(value)
@@ -111,25 +140,27 @@ impl Events {
                 "native event requires exactly void Handler(EventArgs) on the same mod".into(),
             );
         }
-        let method = body
+        let (method, is_static) = body
             .iter()
             .find_map(|decl| match &decl.kind {
                 DeclKind::Method(method)
-                    if method.name.text == *handler
-                        && decl.has(Modifier::Static)
-                        && method.params.len() == 1 =>
+                    if method.name.text == *handler && method.params.len() == 1 =>
                 {
-                    Some(method)
+                    Some((method, decl.has(Modifier::Static)))
                 }
                 _ => None,
             })
-            .ok_or("native event handler must be static")?;
+            .ok_or("native event handler declaration was not found")?;
+        if !is_static && state_type.is_none() {
+            return Err("native instance event requires registration-owned state".into());
+        }
         if let Some(previous) = self.handlers.get(handler)
             && previous.rust_type != event.rust_type
         {
             return Err("native handler cannot subscribe to different payload types".into());
         }
-        self.subscriptions.push(Subscription::new(&event, method)?);
+        self.subscriptions
+            .push(Subscription::new(&event, method, state_type, is_static)?);
         self.handlers.insert(handler.clone(), event);
         Ok(())
     }

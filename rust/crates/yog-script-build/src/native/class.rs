@@ -2,6 +2,8 @@
 //! computed properties. Unsupported reference semantics are rejected.
 
 mod constructor;
+mod stateful_mod;
+pub(super) use stateful_mod::source as mod_source;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -319,6 +321,10 @@ impl<'a> ClassSource<'a> {
             tasks.merge(requirements);
             return Ok(code);
         }
+        self.sync_method(declaration, method)
+    }
+
+    fn sync_method(&self, declaration: &Decl, method: &Method) -> Result<String> {
         if !declaration.attributes.is_empty()
             || declaration.modifiers.iter().any(|m| {
                 !matches!(

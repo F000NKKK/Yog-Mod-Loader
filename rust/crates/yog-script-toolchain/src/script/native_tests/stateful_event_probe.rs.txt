@@ -1,0 +1,59 @@
+fn main() {
+    std::panic::set_hook(Box::new(|p| {
+        eprintln!("{p}");
+        PANICS.fetch_add(1, Ordering::Relaxed);
+    }));
+    unsafe { yog_mod_register(&API, c"native-event-probe".as_ptr()); }
+    #[derive(yog_api::yog_data::Schema)]
+    #[data(crate = "yog_api::yog_data")]
+    struct Request { value: i32 }
+    let provider = address("stateful:double");
+    let (_, ctx, handler) = *PROVIDERS.lock().unwrap().iter().find(|(id, _, _)| *id == provider).unwrap();
+    let mut reply = Vec::new();
+    let frame = Request { value: 21 }.to_bytes();
+    assert_eq!(unsafe { handler(ctx as *mut c_void, YogBytes::new(&frame), &YogReply::to_vec(&mut reply)) }, status::OK);
+    assert_eq!(i32::from_bytes(&reply), Some(42));
+    let tick = address(Tick::ADDRESS);
+    let started = address(Started::ADDRESS);
+    let saving = address(Saving::ADDRESS);
+    let key = address(Key::ADDRESS);
+    let key_frame = |action, key_code, scan_code| Key { action, key_code, scan_code, modifiers: 0 }.to_bytes();
+    let verify = |action, expected, samples| {
+        assert_eq!(dispatch(key, &key_frame(action, expected, samples)), [status::OK; 2]);
+        assert_eq!(PANICS.load(Ordering::Relaxed), 0);
+    };
+    verify(1, 10, 0);
+    verify(3, 100, 0);
+    assert_eq!(dispatch(started, &Started { world_dir: "reset-one".into() }.to_bytes()), [status::OK; 2]);
+    verify(1, 0, 0);
+    // Two separate declarations use the same authored handler names but
+    // their state is independent. Concurrent callback delivery is serialized.
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                for _ in 0..128 {
+                    assert_eq!(dispatch(tick, &Tick {}.to_bytes()), [status::OK; 3]);
+                }
+            });
+        }
+    });
+    assert_eq!(dispatch(key, &key_frame(0, 3, 0)), [status::OK; 2]);
+    assert_eq!(dispatch(key, &key_frame(0, 7, 0)), [status::OK; 2]);
+    assert_eq!(dispatch(key, &key_frame(0, 3, 0)), [status::OK; 2]);
+    assert_eq!(dispatch(saving, &Saving {}.to_bytes()), [status::OK; 2]);
+    verify(1, 1034, 3);
+    verify(3, 1124, 0);
+    assert_eq!(dispatch(started, &Started { world_dir: "reset-two".into() }.to_bytes()), [status::OK; 2]);
+    verify(1, 0, 0);
+    verify(3, 1124, 0);
+    // A real handler fault poisons only its own instance, never the other.
+    assert_eq!(dispatch(key, &key_frame(2, 0, 0)), [status::OK; 2]);
+    assert_eq!(PANICS.load(Ordering::Relaxed), 1);
+    assert_eq!(dispatch(tick, &Tick {}.to_bytes()), [status::OK; 3]);
+    assert_eq!(PANICS.load(Ordering::Relaxed), 1);
+    // The unaffected instance's tick ran normally. The poisoned instance
+    // is disabled without flooding the log with the same fault.
+    assert_eq!(dispatch(key, &key_frame(3, 1125, 0)), [status::OK; 2]);
+    assert_eq!(PANICS.load(Ordering::Relaxed), 1);
+    println!("PASS actual native SDK registration: 1024 concurrent ticks, isolated owned state, list/dictionary, static provider 21->42, reset, fail-closed fault");
+}

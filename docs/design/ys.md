@@ -918,6 +918,34 @@ keyed subscriptions, pre-event cancellation, and other non-scalar field reads
 remain unsupported. Standalone Rust generation emits the computation, not a
 loaded mod's registration; use the project build for live event registration.
 
+A synchronous native event mod can also own private initialized fields and
+use instance handlers, including the owned arrays, lists, dictionaries and
+models supported by native class lowering:
+
+```csharp
+mod Counter {
+    private i32 _ticks = 0;
+    Counter() {
+        Server.Started += Reset;
+        Server.Tick += Count;
+    }
+    private void Reset(Server.StartedArgs args) { _ticks = 0; }
+    private void Count(Server.TickArgs args) { _ticks += 1; }
+}
+```
+
+The generator creates one instance at each registration, shared by that
+mod's callbacks through an `Arc<Mutex<_>>`, not process-global mutable state.
+Each synchronous callback operates on the same owned instance; concurrent
+native callbacks serialize. A panic poisons only that instance instead of
+silently reusing potentially inconsistent state; later callbacks to that instance
+are ignored without logging the same fault repeatedly. Independent mod declarations
+have separate instances and can use the same local handler names. Static
+subscriptions retain their direct path, and static numeric providers remain
+supported. This is in-memory registration lifetime state, not disk storage,
+hot-reload migration, or a full native object model. Async instance methods,
+stateful bus providers and arbitrary constructor effects remain unsupported.
+
 Native mod methods can take the built-in `string` as a borrowed `&str` and
 create local aliases or rebind local strings. `Action<string>` and
 `Func<string, TResult>` pass that same borrow to a direct, nonescaping native

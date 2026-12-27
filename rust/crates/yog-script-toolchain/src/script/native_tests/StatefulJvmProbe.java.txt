@@ -1,0 +1,48 @@
+import dev.yog.bus.YogEvents.Server.Game.Tick;
+import dev.yog.bus.YogEvents.Server.Life.Started;
+import dev.yog.bus.YogEvents.Server.Life.Saving;
+import dev.yog.bus.YogEvents.Client.Input.Key;
+import yogscript.mixed_probe.StatefulLifecycleScript.StatefulLifecycle;
+import yogscript.mixed_probe.IndependentLifecycleScript.IndependentLifecycle;
+
+public class StatefulJvmProbe {
+    private static void equal(int value, int expected) {
+        if (value != expected) throw new AssertionError(value + " != " + expected);
+    }
+    public static void main(String[] args) throws Exception {
+        // Always verify actual class signatures/reflection; no game is needed.
+        StatefulLifecycle.class.getDeclaredMethod("OnTick", Tick.class);
+        StatefulLifecycle.class.getDeclaredMethod("OnStart", Started.class);
+        StatefulLifecycle.class.getDeclaredMethod("OnKey", Key.class);
+        if (args.length == 0) return;
+        // Minimal test-host bootstrap; the bus and record codecs are the real SDK/runtime.
+        System.load(args[0]);
+        dev.yog.NativeBridge.nativeInit(args[1]);
+        var first = new StatefulLifecycle();
+        var second = new IndependentLifecycle();
+        equal(first._ticks, 10);
+        equal(second._ticks, 100);
+        new Started("reset-one").emit();
+        equal(first._ticks, 0);
+        for (int i = 0; i < 1024; i++) new Tick().emit();
+        new Key(3, 0, 0, 0).emit();
+        new Key(7, 0, 0, 0).emit();
+        new Key(3, 0, 0, 0).emit();
+        new Saving().emit();
+        equal(first._ticks, 1034);
+        equal(first._samples.Count(), 3);
+        equal(first._samples.get_Item(0), 3);
+        equal(first._samples.get_Item(1), 7);
+        equal(first._samples.get_Item(2), 3);
+        equal(first._counts.Count(), 2);
+        equal(first._counts.get_Item(3), 2);
+        equal(first._counts.get_Item(7), 1);
+        equal(second._ticks, 1124);
+        new Started("reset-two").emit();
+        equal(first._ticks, 0);
+        equal(first._samples.Count(), 0);
+        equal(first._counts.Count(), 0);
+        equal(second._ticks, 1124);
+        System.out.println("PASS real JVM SDK bus, 1024 ticks and independent state (list/dictionary, reset)");
+    }
+}

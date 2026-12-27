@@ -106,6 +106,9 @@ fn global_names(checked: &Checked) -> Vec<(u8, &str)> {
     let mut names = Vec::new();
     for decl in &checked.file.decls {
         match &decl.kind {
+            DeclKind::Mod { name, body } if super::stateful_mod(body) => {
+                names.push((3, name.text.as_str()));
+            }
             DeclKind::Mod { body, .. } => {
                 for member in body {
                     match &member.kind {

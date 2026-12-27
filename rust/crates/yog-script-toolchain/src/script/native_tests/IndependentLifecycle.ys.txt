@@ -1,0 +1,8 @@
+mod IndependentLifecycle {
+    private i32 _ticks = 100;
+    IndependentLifecycle() { Server.Tick += OnTick; Client.Key += OnKey; }
+    private void OnTick(Server.TickArgs args) { _ticks += 1; }
+    private void OnKey(Client.KeyArgs args) {
+        if (args.Action == 3 && _ticks != args.KeyCode) { let error = 1 / (args.Modifiers - args.Modifiers); }
+    }
+}

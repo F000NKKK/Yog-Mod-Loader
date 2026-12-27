@@ -67,6 +67,19 @@ pub(super) fn render(
 fn render_events(register: &mut String, subscriptions: &[Subscription]) {
     // The real SDK event type supplies the same decoder and address as a
     // handwritten Rust handler. No numeric event ID or duplicated schema.
+    // Each registration owns one instance per authored mod. Clone only the
+    // Arc at setup; the callback borrows the state under a synchronous lock.
+    let mut states = BTreeMap::new();
+    for state in subscriptions.iter().filter_map(|s| s.state.as_deref()) {
+        let index = states.len();
+        if let std::collections::btree_map::Entry::Vacant(slot) = states.entry(state) {
+            slot.insert(index);
+            let _ = writeln!(
+                register,
+                "    let state_{index} = ::std::sync::Arc::new(::std::sync::Mutex::new({state}::new()));"
+            );
+        }
+    }
     for subscription in subscriptions {
         let event = &subscription.rust_type;
         let symbol = &subscription.symbol;
@@ -90,9 +103,19 @@ fn render_events(register: &mut String, subscriptions: &[Subscription]) {
         } else {
             "event"
         };
-        let _ = writeln!(
-            register,
-            "    registry.after::<{event}, ()>(|{event_parameter}, _cx| {symbol}({arguments}));"
-        );
+        if let Some(state) = &subscription.state {
+            let index = states[state.as_str()];
+            // The SDK logs the original panic. Poisoned state stays disabled
+            // without repeating a panic and flooding the server log.
+            let _ = writeln!(
+                register,
+                "    {{ let state = ::std::sync::Arc::clone(&state_{index}); registry.after::<{event}, ()>(move |{event_parameter}, _cx| {{ #[allow(unused_mut)] if let Ok(mut instance) = state.lock() {{ instance.{symbol}({arguments}); }} }}); }}"
+            );
+        } else {
+            let _ = writeln!(
+                register,
+                "    registry.after::<{event}, ()>(|{event_parameter}, _cx| {symbol}({arguments}));"
+            );
+        }
     }
 }

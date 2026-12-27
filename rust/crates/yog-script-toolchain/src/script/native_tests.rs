@@ -700,8 +700,9 @@ fn native_event_mod_registers_through_the_generated_root_and_real_api() {
     fs::write(
         obj.join("probe.rs"),
         format!(
-            "{}\n{}",
+            "{}\n{}\n{}",
             source,
+            include_str!("native_tests/event_probe_host.rs.txt"),
             include_str!("native_tests/event_probe.rs.txt")
         ),
     )
@@ -742,6 +743,64 @@ fn native_event_mod_registers_through_the_generated_root_and_real_api() {
             String::from_utf8_lossy(&output.stdout).contains("PASS actual native SDK registration")
         );
     }
+
+    // Two script-owned mod instances, real callback ABI and a concurrent host.
+    fs::remove_file(f.0.join("src/Lifecycle.ys")).unwrap();
+    fs::write(
+        f.0.join("src/StatefulLifecycle.ys"),
+        include_str!("native_tests/StatefulLifecycle.ys.txt"),
+    )
+    .unwrap();
+    fs::write(
+        f.0.join("src/IndependentLifecycle.ys"),
+        include_str!("native_tests/IndependentLifecycle.ys.txt"),
+    )
+    .unwrap();
+    let plan = TargetPlan::read(&f.0, &meta).unwrap();
+    crate::script::check_project(&f.0, &[], &plan).unwrap();
+    let unit = generate(&f.0, &meta, &plan).unwrap();
+    crate::project::script_lib::write(&f.0, false, unit).unwrap();
+    let source = fs::read_to_string(&root).unwrap();
+    let host = include_str!("native_tests/event_probe_host.rs.txt");
+    fs::write(
+        obj.join("probe.rs"),
+        format!(
+            "{source}\n{host}\n{}",
+            include_str!("native_tests/stateful_event_probe.rs.txt")
+        ),
+    )
+    .unwrap();
+    for profile in [&[][..], &["--release"][..]] {
+        let output = Command::new(&cargo)
+            .current_dir(&obj)
+            .env("CARGO_TARGET_DIR", &target)
+            .args(["run", "--quiet"])
+            .args(profile)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(report.contains("1024 concurrent ticks, isolated owned state"));
+        println!("{profile:?}: {report}");
+    }
+    fs::remove_file(f.0.join("src/StatefulLifecycle.ys")).unwrap();
+    fs::remove_file(f.0.join("src/IndependentLifecycle.ys")).unwrap();
+    // Restore the original host driver for the catalog compile-only pass.
+    fs::write(
+        obj.join("probe.rs"),
+        format!(
+            "{}\n{}\n{}",
+            source,
+            include_str!("native_tests/event_probe_host.rs.txt"),
+            include_str!("native_tests/event_probe.rs.txt")
+        ),
+    )
+    .unwrap();
 
     // Every currently exposed unkeyed SDK event is type-checked and its
     // generated projection compiled against the actual API (including wider
@@ -788,4 +847,106 @@ fn native_event_mod_registers_through_the_generated_root_and_real_api() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn stateful_mod_event_signatures_compile_and_dispatch_on_jvm() {
+    let Some(jdk) = std::env::var_os("YOG_TEST_JDK").or_else(|| std::env::var_os("JAVA_HOME"))
+    else {
+        assert!(
+            std::env::var_os("YOG_REQUIRE_JVM_TESTS").is_none(),
+            "JDK required"
+        );
+        return;
+    };
+    let jdk = PathBuf::from(jdk);
+    let java_tool = |name| {
+        jdk.join("bin")
+            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+    };
+    let api =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../java-api/build/libs/yog-java-api.jar");
+    assert!(api.is_file(), "Java API jar required");
+    let f = Fixture::new();
+    fs::remove_file(f.0.join("src/CellState.ys")).unwrap();
+    fs::remove_file(f.0.join("src/Ui.ys")).unwrap();
+    fs::write(
+        f.0.join("src/StatefulLifecycle.ys"),
+        include_str!("native_tests/StatefulLifecycle.ys.txt"),
+    )
+    .unwrap();
+    fs::write(
+        f.0.join("src/IndependentLifecycle.ys"),
+        include_str!("native_tests/IndependentLifecycle.ys.txt"),
+    )
+    .unwrap();
+    let meta = parse_yog_toml("[mod]\nid='mixed-probe'\n[script]\ntarget='jvm'\n").unwrap();
+    let plan = TargetPlan::read(&f.0, &meta).unwrap();
+    crate::script::check_project(&f.0, &[], &plan).unwrap();
+    let java = crate::script::jvm::generate(&f.0, &meta, &[], &plan).unwrap();
+    let published: Vec<_> = ["IndependentLifecycle", "StatefulLifecycle"]
+        .iter()
+        .map(|name| {
+            f.0.join(yog_ids::project::SCRIPT_GENERATED)
+                .join(format!("jvm/src/{name}.g.java"))
+        })
+        .collect();
+    let jar = f.0.join("stateful.jar");
+    let work = f.0.join("jvm");
+    let build = yog_script_build::JvmCompile {
+        javac: &java_tool("javac"),
+        release: 17,
+        classpath: std::slice::from_ref(&api),
+        work: &work,
+    };
+    yog_script_build::compile_published_jar(&java, &published, &build, &jar).unwrap();
+    let probe = f.0.join("StatefulJvmProbe.java");
+    fs::write(
+        &probe,
+        include_str!("native_tests/StatefulJvmProbe.java.txt"),
+    )
+    .unwrap();
+    let bridge = f.0.join("NativeBridge.java");
+    fs::write(&bridge, "package dev.yog; public final class NativeBridge { public static native void nativeInit(String modsDir); }").unwrap();
+    let classes = f.0.join("classes");
+    let mut cp = vec![jar.clone(), api.clone()];
+    if let Some(slf4j) = std::env::var_os("YOG_TEST_SLF4J_JAR") {
+        cp.push(slf4j.into());
+    }
+    let result = Command::new(java_tool("javac"))
+        .args(["-cp"])
+        .arg(std::env::join_paths(&cp).unwrap())
+        .arg("-d")
+        .arg(&classes)
+        .args([&bridge, &probe])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    cp.push(classes);
+    let mut cmd = Command::new(java_tool("java"));
+    cmd.arg("-cp")
+        .arg(std::env::join_paths(&cp).unwrap())
+        .arg("StatefulJvmProbe");
+    let runtime = std::env::var_os("YOG_TEST_RUNTIME_LIB");
+    if let Some(runtime) = &runtime {
+        let empty = f.0.join("empty-mods");
+        fs::create_dir(&empty).unwrap();
+        cmd.arg(runtime).arg(empty);
+    }
+    let result = cmd.output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    if runtime.is_some() {
+        let report = String::from_utf8_lossy(&result.stdout);
+        assert!(report.contains("PASS real JVM SDK bus, 1024 ticks and independent state"));
+        println!("{report}");
+    }
 }

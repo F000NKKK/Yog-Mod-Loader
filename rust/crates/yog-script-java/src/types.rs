@@ -86,6 +86,9 @@ impl Gen<'_> {
 
     /// A type as written (a signature's, a field's) in Java.
     pub(crate) fn written(&self, t: &Written, boxed: bool) -> String {
+        if let Some(name) = self.types.written_yog(t) {
+            return self.java(&Type::Yog(name.to_owned()), boxed);
+        }
         match &t.kind {
             TypeKind::Nullable(inner) => self.written(inner, true),
             TypeKind::Array { item, rank } => self.written_array(item, *rank),

@@ -20,6 +20,9 @@ impl Gen<'_> {
         t: &Written,
         param: &dyn Fn(&str) -> Option<String>,
     ) -> Option<String> {
+        if let Some(name) = self.types.written_yog(t) {
+            return self.value_of(&Type::Yog(name.to_owned()));
+        }
         match &t.kind {
             TypeKind::Path { path, args } => {
                 let name = path.last().map_or("", |n| n.text.as_str());
