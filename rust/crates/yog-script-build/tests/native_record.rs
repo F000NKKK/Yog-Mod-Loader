@@ -209,6 +209,14 @@ fn computed_record_properties_are_value_getters_without_storage() {
             }",
         },
     ];
+    let jvm_sources: Vec<_> = source.iter().map(|s| (s.name, s.text)).collect();
+    let result = support::run(
+        &jvm_sources,
+        include_str!("fixtures/native_records/computed-property-driver.java.txt"),
+    );
+    if let Some(result) = result {
+        assert_eq!(result, "PASS");
+    }
     let generated = lower_project(&source).unwrap_or_else(|e| panic!("{e:#?}"));
     assert!(!generated.code.contains("f_Pending:"));
     assert!(!generated.code.contains("f_Next:"));

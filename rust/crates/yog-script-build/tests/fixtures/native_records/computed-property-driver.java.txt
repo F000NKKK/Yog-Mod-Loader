@@ -1,0 +1,12 @@
+((java.util.function.Supplier<String>) () -> {
+    for (int tick = 0; tick <= 255; tick++) {
+        var timer = new t.TimerScript.Timer(tick);
+        var envelope = new t.EnvelopeScript.Envelope(timer);
+        int next = tick > 0 ? tick - 1 : 0;
+        if (timer.Pending() != (tick > 0) || timer.Next() != next) return "timer";
+        if (timer.Ready() != (next == 0)) return "ready";
+        if (envelope.Remaining() != next || new t.ReaderScript.Reader().Read(envelope) != next) return "nested";
+        if (!timer.equals(new t.TimerScript.Timer(tick)) || timer.equals(new t.TimerScript.Timer(tick + 1))) return "equality";
+    }
+    return "PASS";
+}).get()
