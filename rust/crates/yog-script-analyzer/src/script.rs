@@ -347,7 +347,8 @@ pub(crate) fn complete_cached(
     opened: &OpenSources<'_>,
     cache: Option<&ProjectCache>,
 ) -> Option<yog_script_analyze::Completion> {
-    in_script_scope_cached(path, opened, cache, |env, siblings| {
+    let game_text = yog_script_analyze::is_nanites(path).then_some(text);
+    in_script_scope_cached(path, game_text, opened, cache, |env, siblings| {
         let result = yog_script_analyze::complete_members_in(path, text, offset, env)
             .or_else(|| yog_script_analyze::complete_expressions(path, text, offset, env));
         let mut result = result?;
@@ -373,7 +374,7 @@ pub(crate) fn signature_help(
     opened: &OpenSources<'_>,
     cache: Option<&ProjectCache>,
 ) -> Option<yog_script_analyze::SignatureHelp> {
-    in_script_scope_cached(path, opened, cache, |env, _| {
+    in_script_scope_cached(path, None, opened, cache, |env, _| {
         yog_script_analyze::signature_help(path, text, offset, env)
     })
 }
@@ -404,11 +405,12 @@ fn in_script_scope<T>(
     opened: &OpenSources<'_>,
     inspect: impl FnOnce(yog_script_analyze::Env<'_>, &[&str]) -> T,
 ) -> T {
-    in_script_scope_cached(path, opened, None, inspect)
+    in_script_scope_cached(path, None, opened, None, inspect)
 }
 
 fn in_script_scope_cached<T>(
     path: &str,
+    source_text: Option<&str>,
     opened: &OpenSources<'_>,
     cache: Option<&ProjectCache>,
     inspect: impl FnOnce(yog_script_analyze::Env<'_>, &[&str]) -> T,
@@ -417,10 +419,18 @@ fn in_script_scope_cached<T>(
     let Some(root) = mod_root(source) else {
         return inspect(Default::default(), &[]);
     };
-    let snapshot = cache::snapshot(root, opened, None, cache);
+    let relative = crate::shown_path(root, source);
+    let snapshot = cache::snapshot(
+        root,
+        opened,
+        source_text.map(|text| (relative.as_str(), text)),
+        cache,
+    );
     let sources = &snapshot.sources;
     let project = &snapshot.project;
-    let relative = crate::shown_path(root, source);
+    let game = source_text
+        .and_then(|text| project.game_target(path, &relative, text))
+        .and_then(|version| project.game_indexes.get(version));
     let others = project.other_declarations(&relative);
     let siblings: Vec<_> = sources
         .iter()
@@ -429,6 +439,7 @@ fn in_script_scope_cached<T>(
         .collect();
     inspect(
         yog_script_analyze::Env {
+            game: game.as_deref(),
             files: Some(&project.files),
             to_server: project.to_server,
             others: &others,
@@ -508,7 +519,7 @@ pub(crate) fn complete_imports(
     opened: &OpenSources<'_>,
     cache: Option<&ProjectCache>,
 ) -> Vec<yog_script_analyze::ImportCompletion> {
-    in_script_scope_cached(path, opened, cache, |env, siblings| {
+    in_script_scope_cached(path, None, opened, cache, |env, siblings| {
         yog_script_analyze::complete_imports(path, text, offset, env, siblings)
     })
 }

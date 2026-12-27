@@ -9,20 +9,22 @@ use crate::semantic::SymbolSource;
 use crate::{CompletionName, Env, SemanticKind, token::Span};
 
 pub(crate) fn complete_members(
+    path: &str,
     file: &File,
     env: Env<'_>,
     report: &mut yog_analysis::Report<'_>,
     span: Span,
     mode: ProbeMode,
 ) -> Option<Vec<CompletionName>> {
+    let nanites = crate::is_nanites(path);
     check_with_editor(
         file,
         Allowed {
-            nanites: false,
+            nanites,
             to_server: env.to_server,
             content: env.content.map(<[_]>::to_vec),
         },
-        (None, env.others),
+        (env.game.filter(|_| nanites), env.others),
         report,
         Editor::Completion(MemberProbe {
             span,
@@ -160,6 +162,11 @@ impl Checker<'_, '_, '_> {
             Type::Namespace(name) => {
                 Some(self.namespace_completion(&super::names::split(name), true))
             }
+            Type::Game(name) => self.lookup.as_ref().and_then(|lookup| {
+                lookup
+                    .class(name)
+                    .map(|class| super::game::complete_methods(lookup, class))
+            }),
             other => self.declared_members(other),
         };
         if let Some(probe) = &mut self.member_probe {

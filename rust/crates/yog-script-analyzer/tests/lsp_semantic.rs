@@ -1963,6 +1963,51 @@ void Probe(Player player) {
     let response = reply(&mut output);
     let tokens: SemanticTokens = serde_json::from_value(response["result"].clone()).unwrap();
     assert!(!decode_marks(&multi, &tokens, legend).contains(&method));
+
+    let column = source
+        .lines()
+        .nth(3)
+        .unwrap()
+        .split("SetHealth")
+        .next()
+        .unwrap()
+        .encode_utf16()
+        .count();
+    let mut complete = |id, replacement: Option<&str>| {
+        if let Some(text) = replacement {
+            write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":3},"contentChanges":[{"text":text}]}})).unwrap();
+        }
+        write_frame(&mut input, &json!({"jsonrpc":"2.0","id":id,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":3,"character":column+4}}})).unwrap();
+        let response = reply(&mut output);
+        assert_eq!(response["id"], id);
+        response["result"]
+            .as_array()
+            .and_then(|items| items.iter().find(|item| item["label"] == "SetHealth"))
+            .cloned()
+    };
+    assert!(
+        complete(10, None).is_none(),
+        "multi-target completion guessed a version"
+    );
+    write_index("26.2", true);
+    assert!(
+        complete(11, Some(source)).is_none(),
+        "wrong version completion"
+    );
+    write_index("1.21.1", true);
+    let candidate = complete(12, None).expect("exact indexed method completion");
+    assert_eq!(candidate["kind"], 2);
+    assert_eq!(candidate["textEdit"]["newText"], "SetHealth");
+    assert_eq!(
+        candidate["textEdit"]["range"],
+        json!({"start":{"line":3,"character":column},"end":{"line":3,"character":column+9}})
+    );
+    write_index("1.21.1", false);
+    assert!(complete(13, None).is_none(), "private method offered");
+    fs::remove_file(&index).unwrap();
+    assert!(complete(14, None).is_none(), "removed cache was retained");
+    write_index("1.21.1", true);
+    assert!(complete(15, None).is_some());
     write_frame(
         &mut input,
         &json!({"jsonrpc":"2.0","id":9,"method":"shutdown","params":null}),

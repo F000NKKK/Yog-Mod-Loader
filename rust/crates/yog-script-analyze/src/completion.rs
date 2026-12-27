@@ -287,12 +287,10 @@ pub fn complete_expressions(
     }
     let (scratch, span) = site.edit(source)?;
     let mut scratch_report = yog_analysis::Report::new(path, &scratch);
-    let file = crate::read(
-        path,
-        &scratch,
-        (crate::versions::newest(), env),
-        &mut scratch_report,
-    );
+    let mc = env
+        .game
+        .map_or(crate::versions::newest(), |index| index.mc.as_str());
+    let file = crate::read(path, &scratch, (mc, env), &mut scratch_report);
     let lexical = lexical_from(
         &file,
         &mut scratch_report,
@@ -308,6 +306,7 @@ pub fn complete_expressions(
         None => None,
     };
     if let Some(mut typed) = crate::typeck::complete_members(
+        path,
         &file,
         env,
         &mut scratch_report,
@@ -339,9 +338,6 @@ pub fn complete_expressions(
         );
     }
     let mut report = yog_analysis::Report::new(path, source);
-    let mc = env
-        .game
-        .map_or(crate::versions::newest(), |index| index.mc.as_str());
     let text = crate::preprocessed(source, mc, crate::is_nanites(path), &mut report);
     let mut tokens = crate::lexer::lex(&text, &mut report);
     let existing = crate::macros::macro_name_at(&tokens, site.range);
@@ -445,8 +441,11 @@ pub fn complete_members_in(
     let (mut text, span) = site.edit(source)?;
     let query = |text: &str| {
         let mut report = yog_analysis::Report::new(path, text);
-        let file = crate::read(path, text, (crate::versions::newest(), env), &mut report);
-        crate::typeck::complete_members(&file, env, &mut report, span, ProbeMode::Member)
+        let mc = env
+            .game
+            .map_or(crate::versions::newest(), |index| index.mc.as_str());
+        let file = crate::read(path, text, (mc, env), &mut report);
+        crate::typeck::complete_members(path, &file, env, &mut report, span, ProbeMode::Member)
     };
     let mut names = if let Some(names) = query(&text) {
         names

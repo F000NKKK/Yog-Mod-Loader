@@ -387,3 +387,76 @@ i32 Outer() {
         );
     }
 }
+
+#[test]
+fn nanites_member_completion_uses_only_public_indexed_instance_methods() {
+    use yog_script_analyze::{
+        Env, complete_members_in,
+        index::{Class, ClassIndex, Member, Side, access},
+    };
+    let member = |name: &str, desc: &str, access| Member {
+        name: name.into(),
+        desc: desc.into(),
+        access,
+    };
+    let game = ClassIndex {
+        mc: "1.21.1".into(),
+        classes: vec![
+            Class {
+                name: "net/minecraft/world/entity/player/Player".into(),
+                access: access::PUBLIC,
+                side: Side::Shared,
+                extends: Some("net/minecraft/world/entity/LivingEntity".into()),
+                methods: vec![
+                    member("setHealth", "(F)V", access::PUBLIC),
+                    member("setHealth", "(I)V", access::PUBLIC),
+                    member("setHidden", "()V", access::PRIVATE),
+                    member("setStatic", "()V", access::PUBLIC | access::STATIC),
+                    member("setSynthetic", "()V", access::PUBLIC | access::SYNTHETIC),
+                    member("setInvalid", "broken", access::PUBLIC),
+                ],
+                ..Default::default()
+            },
+            Class {
+                name: "net/minecraft/world/entity/LivingEntity".into(),
+                access: access::PUBLIC,
+                methods: vec![member("setAirSupply", "(I)V", access::PUBLIC)],
+                ..Default::default()
+            },
+        ],
+    };
+    let source = r#"targets mc 1.21.1..1.21.1;
+using Player = System.Game.World.Entity.Player.Player;
+void Probe(Player player) { /* 🧪 */ player.SetOops; }
+"#;
+    let offset = source.find("SetOops").unwrap() + 3;
+    let env = Env {
+        game: Some(&game),
+        ..Default::default()
+    };
+    let result = complete_members_in("Probe.yns", source, offset, env).unwrap();
+    assert_eq!(
+        names(&result),
+        [
+            ("SetAirSupply", SemanticKind::Method),
+            ("SetHealth", SemanticKind::Method)
+        ]
+    );
+    assert_eq!(
+        &source[result.range.start as usize..result.range.end as usize],
+        "SetOops"
+    );
+    assert!(
+        result
+            .names
+            .iter()
+            .all(|n| n.declaration.is_none() && n.call_parameters().is_none())
+    );
+    assert!(
+        complete_members_in("Probe.ys", source, offset, env).is_none_or(|x| x.names.is_empty())
+    );
+    assert!(
+        complete_members_in("Probe.yns", source, offset, Env::default())
+            .is_none_or(|x| x.names.is_empty())
+    );
+}

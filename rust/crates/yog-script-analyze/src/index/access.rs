@@ -7,4 +7,5 @@ pub const STATIC: u16 = 0x0008;
 pub const FINAL: u16 = 0x0010;
 pub const INTERFACE: u16 = 0x0200;
 pub const ABSTRACT: u16 = 0x0400;
+pub const SYNTHETIC: u16 = 0x1000;
 pub const ENUM: u16 = 0x4000;

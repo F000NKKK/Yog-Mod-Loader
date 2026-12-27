@@ -31,3 +31,5 @@ editor request. Replaced or removed indexes invalidate the relevant analysis;
 a damaged or wrongly versioned entry is treated as unavailable. Multi-version
 targets retain the conservative unindexed view. This does not yet add game
 member completion or change build-time multi-version checks.
+
+Explicit instance member completion uses the same exact cached index for Nanites: only public non-static, non-synthetic methods, including inherited methods, with one name per overload group. No guessed signatures, declarations, or argument snippets; no class-index download for completion.

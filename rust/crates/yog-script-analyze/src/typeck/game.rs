@@ -3,8 +3,11 @@
 //! `getHealth()`, `isDay()` is `IsDay`, `level()` is `Level`), a method
 //! PascalCase (`Hurt` is `hurt`), a field PascalCase (`FoodData` is `foodData`).
 
+use std::collections::{BTreeSet, HashSet};
+
 use super::model::Type;
 use crate::index::{Class, Lookup, Member, access};
+use crate::{CompletionName, SemanticKind};
 
 /// The JVM's string class: Yog Script's `string`.
 use yog_script_ids::jvm::STRING_INTERNAL as JAVA_STRING;
@@ -117,6 +120,52 @@ pub(crate) fn member<'i>(lookup: &Lookup<'i>, class: &'i Class, name: &str, call
         Some(_) => Found::Unsure,
         None => Found::Nothing,
     }
+}
+
+/// Complete only names that the indexed instance method resolver can reach.
+/// Metadata has no source declaration or parameter names, so keep one honest
+/// name per overload group rather than inventing signatures or snippets.
+pub(crate) fn complete_methods<'i>(lookup: &Lookup<'i>, class: &'i Class) -> Vec<CompletionName> {
+    let mut names = BTreeSet::new();
+    let mut seen = HashSet::new();
+    let mut pending = vec![class];
+    while let Some(current) = pending.pop() {
+        if !seen.insert(current.name.as_str()) {
+            continue;
+        }
+        names.extend(current.methods.iter().map(|member| member.name.as_str()));
+        pending.extend(
+            current
+                .extends
+                .iter()
+                .chain(&current.implements)
+                .filter_map(|name| lookup.class(name)),
+        );
+    }
+    names
+        .into_iter()
+        .filter_map(|java| {
+            let spelling = yog_codegen::pascal(java);
+            let mut chars = spelling.chars();
+            if camel(&spelling) != java
+                || !chars.next().is_some_and(crate::lexer::is_ident_start)
+                || !chars.all(crate::lexer::is_ident_char)
+                || !lookup
+                    .methods(class, java)
+                    .into_iter()
+                    .any(completable_instance_method)
+            {
+                return None;
+            }
+            Some(CompletionName::new(spelling, SemanticKind::Method))
+        })
+        .collect()
+}
+
+fn completable_instance_method(member: &Member) -> bool {
+    is_public(member)
+        && member.access & (access::STATIC | access::SYNTHETIC) == 0
+        && method_types(&member.desc).is_some()
 }
 
 #[cfg(test)]
