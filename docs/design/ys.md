@@ -821,7 +821,28 @@ static i64 Double(i64 x) => x * 2;
   These are explicit declarations, not inferred imports from offline
   export metadata yet. Numeric vectors, generic/recursive records, tuples
   and Result remain diagnosed rather than silently packed as another type.
-  The native Rust backend is unchanged.
+  The native Rust backend is unchanged for these bus imports.
+- Native-only static mod functions can instead receive Rust callables as
+  ordinary `Action` or `Func` parameters. Their checked scalar signatures
+  become `impl FnMut(...)` in the generated Rust-facing API, so a Rust
+  component can directly supply its function or a capturing closure:
+
+  ```ys
+  mod Lifecycle {
+      public static void Tick(Action read, Action step, Action write) {
+          read();
+          step();
+          write();
+      }
+  }
+  ```
+
+  Rust calls `yog_script_native::ys_Tick(read, step, write)` directly.
+  The delegate arities come from the bundled System library; native
+  scalar argument and result types must match exactly. These callbacks
+  can be invoked repeatedly (including via `Invoke`), but cannot be stored,
+  rebound, returned or sent through a wire provider. No JNI, bus frame,
+  boxed delegate or global callback registration is needed.
 - The attributes are `Yog.Native`'s (`Service`, `Import`, `Event`,
   `Provide`): `using Yog.Native;`.
 - Run by the interpreter (`yog test`), an `extern` call panics unless the

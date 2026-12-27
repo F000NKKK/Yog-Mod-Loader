@@ -253,15 +253,23 @@ fn source<'a>(
             ));
         }
         let (body, ret) = signature(decl, method)?;
+        let mut method_scope = scope.clone();
         let params = method
             .params
             .iter()
             .map(|p| {
-                Ok(format!(
-                    "mut {}: {}",
-                    emit::ident("v", &p.name.text)?,
-                    emit::decl_type(&p.ty)?
-                ))
+                let ty = match emit::callbacks::Callback::read(&p.ty, &checked.types) {
+                    Some(callback) => {
+                        let callback = callback?;
+                        let ty = callback.rust_type();
+                        method_scope
+                            .callbacks
+                            .insert(yog_script_analyze::Types::binding_id(&p.name), callback);
+                        ty
+                    }
+                    None => emit::decl_type(&p.ty)?,
+                };
+                Ok(format!("mut {}: {ty}", emit::ident("v", &p.name.text)?))
             })
             .collect::<Result<Vec<_>>>()?
             .join(", ");
@@ -272,7 +280,7 @@ fn source<'a>(
         {
             return Err("duplicate native export address".into());
         }
-        let mut emitter = emit::Body::new(&checked.types, &scope, &ret);
+        let mut emitter = emit::Body::new(&checked.types, &method_scope, &ret);
         match body {
             MethodBody::Block(block) => emitter.block(block)?,
             MethodBody::Expr(expr) => emitter.return_expr(expr)?,
@@ -315,8 +323,8 @@ fn signature<'a>(decl: &Decl, method: &'a Method) -> Result<(&'a MethodBody, Str
     let ret = method
         .ret
         .as_ref()
-        .ok_or("native function needs a numeric result")?;
-    Ok((body, emit::decl_type(ret)?))
+        .map_or_else(|| Ok("()".into()), emit::decl_type)?;
+    Ok((body, ret))
 }
 
 fn address(decl: &Decl) -> Result<Option<String>> {

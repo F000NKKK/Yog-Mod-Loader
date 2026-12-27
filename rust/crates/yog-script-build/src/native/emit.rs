@@ -1,6 +1,7 @@
 mod binary_plan;
 mod body;
 mod borrowed;
+pub(in crate::native) mod callbacks;
 mod collection_scalar;
 mod collections;
 pub(super) mod dictionary;
@@ -77,6 +78,7 @@ pub(super) fn checked_type(ty: &Type) -> Result<String> {
 
 #[derive(Clone, Default)]
 pub(super) struct Scope<'a> {
+    pub(super) callbacks: BTreeMap<usize, callbacks::Callback>,
     pub collections: yog_script_analyze::CollectionKinds,
     pub owner: Option<&'a str>,
     /// A class instance receiver is in scope (not a static method).
@@ -404,6 +406,12 @@ impl Scope<'_> {
 }
 
 pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
+    if types
+        .local_binding(e)
+        .is_some_and(|binding| scope.callbacks.contains_key(&binding))
+    {
+        return Err("native callback parameters cannot escape or be stored".into());
+    }
     if types.operator(e).is_some() || types.conversion(e).is_some() {
         return Err(
             "overloaded operators and conversions are not supported in native lowering".into(),
@@ -873,6 +881,9 @@ fn call(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
+    if let Some(result) = callbacks::call(expression_node, callee, args, types, scope) {
+        return result;
+    }
     if let Some(result) = dictionary::call(expression_node, callee, args, types, scope, false) {
         return result;
     }

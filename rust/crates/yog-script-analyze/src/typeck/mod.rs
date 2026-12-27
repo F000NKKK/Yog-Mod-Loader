@@ -419,6 +419,22 @@ fn check_with_editor<'d>(
             .namespaces
             .get(yog_script_ids::system::MATH)
             .is_some_and(|ns| ns == &[yog_script_ids::system::ROOT]);
+    let library_delegates = own
+        .all()
+        .filter(|(key, ty)| {
+            ty.library
+                && ty.delegate.is_some()
+                && matches!(
+                    key.name.as_str(),
+                    yog_script_ids::system::ACTION | yog_script_ids::system::FUNC
+                )
+                && own
+                    .namespaces
+                    .get(&key.name)
+                    .is_some_and(|ns| ns == &[yog_script_ids::system::ROOT])
+        })
+        .map(|(key, _)| (key.name.clone(), key.arity))
+        .collect();
     let mut c = Checker {
         report,
         lookup: index.map(ClassIndex::lookup),
@@ -452,6 +468,7 @@ fn check_with_editor<'d>(
             types.library_cancellation_token = library_cancellation_token;
             types.library_cancellation_source = library_cancellation_source;
             types.library_math = library_math;
+            types.library_delegates = library_delegates;
             types.library_channels = library_channels;
             types.library_channel_iteration = library_channel_iteration;
             types.library_channel_factory = library_channel_factory;

@@ -30,6 +30,10 @@ impl<'a> Body<'a> {
 
     pub fn return_expr(&mut self, e: &Expr) -> Result<()> {
         crate::native::source_map::mark(&mut self.code, e.span);
+        if self.result == "()" && self.types.of(e) == Some(&Type::Void) {
+            self.code.push_str(&format!("{};\n", self.emit(e)?));
+            return Ok(());
+        }
         self.return_value(e)
     }
 
@@ -476,6 +480,13 @@ impl<'a> Body<'a> {
             Stmt::Return(None, _) if self.result == "()" => self.code.push_str("return;\n"),
             Stmt::Expr(e) if super::dictionary::is_call(e, self.types, &self.scope) => {
                 self.code.push_str(&format!("{};\n", self.emit(e)?));
+            }
+            Stmt::Expr(e)
+                if let ExprKind::Call { callee, args } = &e.kind
+                    && let Some(result) =
+                        super::callbacks::call(e, callee, args, self.types, &self.scope) =>
+            {
+                self.code.push_str(&format!("{};\n", result?));
             }
             // A checked native instance call may execute as a void statement.
             Stmt::Expr(e)
