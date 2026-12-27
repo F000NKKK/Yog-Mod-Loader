@@ -1,0 +1,149 @@
+((java.util.function.Supplier<String>) () -> {
+    var executor = java.util.concurrent.Executors.newFixedThreadPool(4, work -> {
+        var thread = new Thread(work);
+        thread.setDaemon(true);
+        return thread;
+    });
+    try {
+        class Probe {
+            void check(boolean condition, String reason) {
+                if (!condition) throw new AssertionError(reason);
+            }
+            void cycle(dev.yog.script.threading.tasks.Task task) {
+                try {
+                    check(task.Wait(dev.yog.script.TimeSpan.FromSeconds(2)), "recursive activation hung");
+                    throw new AssertionError("recursive activation succeeded");
+                } catch (IllegalStateException expected) {
+                    check(task.IsFaulted() && expected.getMessage().contains("recursive AsyncOnce"),
+                          "wrong activation failure: " + task.failureOf());
+                }
+            }
+        }
+        var p = new Probe();
+        var direct = t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+        var failed = direct.GetOrInitAsync(() -> direct.GetOrInitAsync(() ->
+            dev.yog.script.threading.tasks.Task.FromResult(42)));
+        p.cycle(failed);
+        p.check(direct.Get() == null, "failed activation cached");
+        var retried = direct.GetOrInitAsync(() -> dev.yog.script.threading.tasks.Task.FromResult(99));
+        p.check(retried.Result() == 99 && retried == direct.GetOrInitAsync(() ->
+            dev.yog.script.threading.tasks.Task.FromResult(-1)), "retry or identity");
+
+        // A factory can also receive its own reservation from an otherwise
+        // independent caller. Reject that identity, even without recursion.
+        var returned = t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var released = new java.util.concurrent.CountDownLatch(1);
+        var outside = new java.util.concurrent.atomic.AtomicReference<dev.yog.script.threading.tasks.Task1<Integer>>();
+        var creator = executor.submit(() -> returned.GetOrInitAsync(() -> {
+            entered.countDown();
+            try {
+                p.check(released.await(2, java.util.concurrent.TimeUnit.SECONDS), "factory release");
+                return outside.get();
+            } catch (InterruptedException error) { throw new AssertionError(error); }
+        }));
+        try {
+            p.check(entered.await(2, java.util.concurrent.TimeUnit.SECONDS), "factory not entered");
+            var external = executor.submit(() -> returned.GetOrInitAsync(() -> {
+                throw new AssertionError("independent factory admitted");
+            }));
+            outside.set(external.get(2, java.util.concurrent.TimeUnit.SECONDS));
+        } finally { released.countDown(); }
+        p.check(creator.get(2, java.util.concurrent.TimeUnit.SECONDS) == outside.get(), "reservation identity");
+        p.cycle(outside.get());
+        p.check(returned.GetOrInitAsync(() -> dev.yog.script.threading.tasks.Task.FromResult(11)).Result() == 11,
+                "retry after directly returned reservation");
+
+        // The actual compiled Yog Script state machine resumes after a gate.
+        var cell = t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+        var gate = new dev.yog.script.threading.tasks.Task();
+        var pending = cell.GetOrInitAsync(() -> t.AsyncOnceProbeScript.AsyncOnceProbe.Reenter(cell, gate));
+        p.check(!pending.IsCompleted(), "activation completed before await");
+        p.check(pending == cell.GetOrInitAsync(() -> { throw new AssertionError("external factory admitted"); }),
+                "external caller did not join the pending task");
+        executor.submit(gate::finish).get(2, java.util.concurrent.TimeUnit.SECONDS);
+        p.cycle(pending);
+        p.check(cell.GetOrInitAsync(() -> dev.yog.script.threading.tasks.Task.FromResult(21)).Result() == 21,
+                "retry after suspended recursion");
+
+        // A -> B -> A through the same logical flow must also fail and reset.
+        var firstCell = t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+        var secondCell = t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+        var nestedGate = new dev.yog.script.threading.tasks.Task();
+        var nested = firstCell.GetOrInitAsync(() -> t.AsyncOnceProbeScript.AsyncOnceProbe.Nested(firstCell, secondCell, nestedGate));
+        executor.submit(nestedGate::finish).get(2, java.util.concurrent.TimeUnit.SECONDS);
+        p.cycle(nested);
+        p.check(firstCell.Get() == null && secondCell.Get() == null, "nested failed activation cached");
+        p.check(firstCell.GetOrInitAsync(() -> dev.yog.script.threading.tasks.Task.FromResult(31)).Result() == 31 &&
+                secondCell.GetOrInitAsync(() -> dev.yog.script.threading.tasks.Task.FromResult(32)).Result() == 32,
+                "nested activation not retryable");
+
+        // Independent producers/consumers still share a single pending task.
+        var shared = t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+        var producer = new dev.yog.script.threading.tasks.Task1<Integer>();
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var requests = new java.util.ArrayList<java.util.concurrent.Future<dev.yog.script.threading.tasks.Task1<Integer>>>();
+        for (int i = 0; i < 64; i++) {
+            requests.add(executor.submit(() -> shared.GetOrInitAsync(() -> {
+                calls.incrementAndGet();
+                return producer;
+            })));
+        }
+        var reservation = requests.get(0).get(2, java.util.concurrent.TimeUnit.SECONDS);
+        for (var request : requests) {
+            p.check(request.get(2, java.util.concurrent.TimeUnit.SECONDS) == reservation, "lost reservation identity");
+        }
+        p.check(calls.get() == 1 && shared.Get() == null && !reservation.IsCompleted(), "duplicate or premature factory");
+        producer.finish(42);
+        p.check(reservation.Result() == 42 && shared.Get() == 42 && calls.get() == 1, "wrong shared result");
+
+        // An old logical context may survive a failed factory. It is not the
+        // new reservation and must not be mistaken for a fresh cycle.
+        var stale = t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+        var captured = new java.util.concurrent.atomic.AtomicReference<java.util.Map<Object,Object>>();
+        var rejected = stale.GetOrInitAsync(() -> {
+            captured.set(dev.yog.script.threading.ExecutionContext.capture());
+            throw new IllegalArgumentException("old attempt");
+        });
+        p.check(rejected.IsFaulted() && stale.Get() == null, "old failure not retryable");
+        var next = new dev.yog.script.threading.tasks.Task1<Integer>();
+        var fresh = stale.GetOrInitAsync(() -> next);
+        var outer = dev.yog.script.threading.ExecutionContext.capture();
+        try {
+            dev.yog.script.threading.ExecutionContext.restore(captured.get());
+            p.check(stale.GetOrInitAsync(() -> { throw new AssertionError("stale factory admitted"); }) == fresh,
+                    "stale context rejected a new reservation");
+        } finally { dev.yog.script.threading.ExecutionContext.restore(outer); }
+        next.finish(7);
+        p.check(fresh.Result() == 7, "retry result");
+        var canceled = t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+        var stopped = new dev.yog.script.threading.tasks.Task1<Integer>();
+        var canceledTask = canceled.GetOrInitAsync(() -> stopped);
+        stopped.tryCancel();
+        p.check(canceledTask.IsCanceled() && canceled.Get() == null, "cancellation cached");
+        p.check(canceled.GetOrInitAsync(() -> dev.yog.script.threading.tasks.Task.FromResult(8)).Result() == 8,
+                "cancelled activation not retryable");
+
+        // Cached DI service using a dynamic self-resolving factory, not merely
+        // the static graph validator. The lifetime must release on failure.
+        var scopeRef = new java.util.concurrent.atomic.AtomicReference<dev.yog.script.dependencyinjection.Scope>();
+        var type = dev.yog.script.Type.Of(dev.yog.script.host.Int32.class);
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var builder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+        builder.<Integer>RegisterAsync(type, dev.yog.script.dependencyinjection.Lifetime.Singleton,
+            () -> attempts.incrementAndGet() == 1 ? scopeRef.get().<Integer>ResolveAsync(type)
+                : dev.yog.script.threading.tasks.Task.FromResult(new dev.yog.script.Shared<>(42)));
+        var root = builder.Build();
+        var scope = root.CreateScope();
+        scopeRef.set(scope);
+        p.cycle(scope.<Integer>ResolveAsync(type));
+        var good = scope.<Integer>ResolveAsync(type).Result();
+        p.check(good.Value() == 42 && attempts.get() == 2, "DI retry failed");
+        p.check(scope.<Integer>ResolveAsync(type).Result() == good && attempts.get() == 2, "DI cache identity");
+        scope.Dispose();
+        root.Dispose();
+        return "PASS";
+    } catch (Throwable failure) {
+        return failure.toString();
+    } finally { executor.shutdownNow(); }
+}).get()

@@ -1,5 +1,7 @@
 package dev.yog.script;
 
+import dev.yog.script.threading.AsyncLocal;
+import dev.yog.script.threading.ExecutionContext;
 import dev.yog.script.threading.tasks.Task1;
 import java.util.Objects;
 
@@ -9,7 +11,10 @@ import java.util.Objects;
  * notifying observers are both outside that lock.
  */
 public final class AsyncOnce<T> extends TypedObject {
+    private static final AsyncLocal<Activation> INITIALIZING = new AsyncLocal<>();
     private volatile Task1<T> slot;
+
+    private record Activation(Task1<?> reservation, Activation parent) {}
 
     public T Get() {
         Task1<T> current = slot;
@@ -19,12 +24,12 @@ public final class AsyncOnce<T> extends TypedObject {
     public Task1<T> GetOrInitAsync(Func1<Task1<T>> make) {
         Task1<T> current = slot;
         if (current != null) {
-            return current;
+            return observe(current);
         }
         synchronized (this) {
             current = slot;
             if (current != null) {
-                return current;
+                return observe(current);
             }
             current = new Task1<>();
             slot = current;
@@ -33,12 +38,43 @@ public final class AsyncOnce<T> extends TypedObject {
         return current;
     }
 
+    /** Ordinary callers share the reservation; a factory cannot await itself. */
+    private Task1<T> observe(Task1<T> current) {
+        if (current.IsCompleted() || !isInitializing(current)) {
+            return current;
+        }
+        Task1<T> rejected = new Task1<>();
+        rejected.tryFail(recursion());
+        return rejected;
+    }
+
+    private static boolean isInitializing(Task1<?> reservation) {
+        for (Activation activation = INITIALIZING.Value(); activation != null; activation = activation.parent()) {
+            if (activation.reservation() == reservation) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static IllegalStateException recursion() {
+        return new IllegalStateException("recursive AsyncOnce initialization");
+    }
+
     private void start(Task1<T> reservation, Func1<Task1<T>> make) {
         final Task1<T> activation;
+        var outer = ExecutionContext.capture();
+        INITIALIZING.set_Value(new Activation(reservation, INITIALIZING.Value()));
         try {
             activation = Objects.requireNonNull(make.Invoke(), "async factory returned null");
         } catch (RuntimeException | java.lang.Error failure) {
             fail(reservation, failure);
+            return;
+        } finally {
+            ExecutionContext.restore(outer);
+        }
+        if (activation == reservation) {
+            fail(reservation, recursion());
             return;
         }
         activation.onDoneUncaptured(() -> settle(reservation, activation));

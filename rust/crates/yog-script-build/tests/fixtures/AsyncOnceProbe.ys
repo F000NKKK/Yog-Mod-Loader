@@ -1,0 +1,15 @@
+using System.Threading.Tasks;
+
+public static class AsyncOnceProbe {
+    public static AsyncOnce<i32> Cell() => new AsyncOnce<i32>();
+
+    public static async Task<i32> Reenter(AsyncOnce<i32> cell, Task gate) {
+        await gate;
+        return await cell.GetOrInitAsync(() => Task.FromResult(13));
+    }
+
+    public static async Task<i32> Nested(AsyncOnce<i32> first, AsyncOnce<i32> second, Task gate) {
+        await gate;
+        return await second.GetOrInitAsync(() => first.GetOrInitAsync(() => Task.FromResult(17)));
+    }
+}

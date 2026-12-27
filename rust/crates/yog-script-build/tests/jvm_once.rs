@@ -11,3 +11,17 @@ fn once_serializes_all_writers_and_preserves_retry_and_nullable_values() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn asynchronous_once_detects_logical_cycles_without_rejecting_independent_callers() {
+    let Some(result) = support::run(
+        &[(
+            "AsyncOnceProbe.ys",
+            include_str!("fixtures/AsyncOnceProbe.ys"),
+        )],
+        include_str!("fixtures/async-once-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

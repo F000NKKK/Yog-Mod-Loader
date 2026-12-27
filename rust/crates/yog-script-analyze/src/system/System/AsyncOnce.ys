@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 
 /// One successful asynchronous activation, shared by every concurrent caller.
 /// A failed activation is not cached; the next caller is free to retry.
+/// A factory re-entering the same pending activation receives a faulted task,
+/// including after an await; unrelated callers still share the activation.
 [Intrinsic]
 [Threads(ThreadSafety.Guarded)]
 public readonly sealed class AsyncOnce<T> {
