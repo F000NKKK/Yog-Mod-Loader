@@ -234,9 +234,12 @@ public class Task {
 
     /** Waits for one of {@code tasks}, blocking: its index. */
     public static int WaitAny(Task[] tasks) {
-        Task done = WhenAny(tasks).Result();
-        for (int i = 0; i < tasks.length; i++) {
-            if (tasks[i] == done) {
+        // Waiting may outlive the caller's use of its input array. Resolve
+        // the winning identity against the same snapshot used for the race.
+        Task[] snapshot = tasks.clone();
+        Task done = WhenAny(snapshot).Result();
+        for (int i = 0; i < snapshot.length; i++) {
+            if (snapshot[i] == done) {
                 return i;
             }
         }

@@ -18,6 +18,11 @@
                 thread.join(5000);
                 check(!thread.isAlive(), "worker timeout");
             }
+            void awaitObservers(dev.yog.script.threading.tasks.Task task, int expected) throws Exception {
+                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+                while (count(task) != expected && System.nanoTime() < deadline) Thread.sleep(1);
+                check(count(task) == expected, "WaitAny observer registration timeout");
+            }
         }
         var p = new Probe();
         var pending = new dev.yog.script.threading.tasks.Task();
@@ -30,6 +35,36 @@
             p.check(dev.yog.script.threading.tasks.Task.WaitAny(new dev.yog.script.threading.tasks.Task[]{ready,pending})==0, "WaitAny index");
         }
         p.check(p.count(pending)==1 && !pending.IsCompleted(), "completed races retained losers");
+
+        // WaitAny returns the winning task's index in the inputs observed
+        // at the start of the wait, not in an array reused by its caller.
+        for (int mode = 0; mode < 3; mode++) {
+            var waitLoser = new dev.yog.script.threading.tasks.Task();
+            var waitWinner = new dev.yog.script.threading.tasks.Task();
+            var inputs = new dev.yog.script.threading.tasks.Task[]{waitLoser, waitWinner, waitWinner};
+            var index = new java.util.concurrent.atomic.AtomicInteger(-2);
+            var errors = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+            var waiter = new Thread(() -> {
+                try { index.set(dev.yog.script.threading.tasks.Task.WaitAny(inputs)); }
+                catch (Throwable failure) { errors.set(failure); }
+            });
+            waiter.setDaemon(true);
+            waiter.start();
+            p.awaitObservers(waitWinner, 2);
+            p.check(p.count(waitLoser) == 1, "initial WaitAny registrations");
+            // Move the winner to a different position or remove it completely.
+            inputs[0] = mode == 0 ? waitWinner : ready;
+            inputs[1] = ready;
+            inputs[2] = waitLoser;
+            if (mode == 0) waitWinner.finish();
+            else if (mode == 1) waitWinner.fail(new IllegalStateException("winning failure"));
+            else waitWinner.tryCancel();
+            p.join(waiter);
+            p.check(errors.get() == null && index.get() == 1,
+                "WaitAny index changed with reused inputs: " + index.get());
+            p.check(p.count(waitLoser) == 0 && !waitLoser.IsCompleted(),
+                "WaitAny retained a losing observer");
+        }
         pending.finish();
         p.check(unrelated.get()==1, "unrelated callback removed");
         var one=dev.yog.script.threading.tasks.Task.FromResult(1);
