@@ -27,6 +27,16 @@ pub struct Descriptor {
     pub interfaces: Vec<String>,
 }
 
+/// A declared import, inspected offline rather than discovered on the bus.
+#[derive(Debug, Clone, PartialEq, Schema)]
+pub struct ImportContract {
+    /// The exact wire request and reply.
+    pub descriptor: Descriptor,
+    /// Wire parameter names in declaration order, excluding an injected Registry.
+    /// One parameter crosses as itself; zero or several cross as a record.
+    pub parameters: Vec<String>,
+}
+
 /// Every address under `prefix` (`pipes:`, `yog:event/player/`; empty: all).
 #[derive(Debug, Clone, Schema)]
 pub struct List {

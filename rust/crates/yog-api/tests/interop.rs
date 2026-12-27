@@ -37,6 +37,8 @@ import! {
         pub fn explode(code: u32) -> u32;
         pub fn rename(pipe: Pipe, name: String) -> Pipe;
         pub fn stored() -> u64;
+        pub fn registry_size(registry: PipeRegistry) -> u32;
+        pub fn keyword(r#type: u8, value: u8) -> u8;
         pub fn configure(registry: &mut yog_api::Registry, spec: SignalSpec) -> Result<Option<SignalSpec>, String>;
     }
 }
@@ -64,11 +66,36 @@ pub fn configure(
     Ok(Some(spec))
 }
 
+#[yog_export]
+#[derive(Debug, Clone, PartialEq)]
+pub struct PipeRegistry {
+    pub entries: u32,
+}
+
+#[yog_export]
+pub fn registry_size(registry: PipeRegistry) -> u32 {
+    registry.entries
+}
+
+#[yog_export]
+pub fn keyword(r#type: u8, value: u8) -> u8 {
+    r#type + value
+}
+
+#[test]
+fn a_registry_named_payload_is_not_an_injected_registry() {
+    let input = PipeRegistry { entries: 17 };
+    let (status, reply) = serve("registry_size", &input.to_bytes());
+    assert_eq!(status, yog_abi::status::OK);
+    assert_eq!(read_frame::<u32>(&reply), Some(17));
+    assert_eq!(other::registry_size(input), None);
+}
+
 #[test]
 fn offline_import_descriptors_match_the_actual_provider_wire_shapes() {
     let declared = other::__yog_import_descriptors();
     let exports = yog_api::__yog_export_registry().lock();
-    assert_eq!(declared.len(), 5);
+    assert_eq!(declared.len(), 7);
     for contract in &declared {
         let name = contract
             .address
@@ -96,6 +123,60 @@ fn offline_import_descriptors_match_the_actual_provider_wire_shapes() {
     assert_eq!(
         Vec::<yog_api::event::bus::Descriptor>::from_bytes(&bytes),
         Some(declared)
+    );
+}
+
+#[test]
+fn offline_contracts_preserve_parameter_arity_and_names() {
+    let contracts = other::__yog_import_contracts();
+    let expected: &[(&str, &[&str])] = &[
+        ("scale", &["v", "by"]),
+        ("explode", &["code"]),
+        ("rename", &["pipe", "name"]),
+        ("stored", &[]),
+        ("registry_size", &["registry"]),
+        ("keyword", &["type", "value"]),
+        ("configure", &["spec"]),
+    ];
+    assert_eq!(contracts.len(), expected.len());
+    for (contract, (name, parameters)) in contracts.iter().zip(expected) {
+        assert_eq!(contract.descriptor.address, format!("other:{name}"));
+        assert_eq!(&contract.parameters, parameters);
+        if parameters.len() != 1 {
+            use yog_api::yog_data::schema::{DefinitionDoc, ShapeNode};
+            let shape = &contract.descriptor.shape;
+            let ShapeNode::Def { name } = &shape.root else {
+                panic!("expected a wrapped argument record");
+            };
+            let Some(DefinitionDoc::Struct { fields, .. }) = shape.definition(name) else {
+                panic!("missing argument record definition");
+            };
+            assert_eq!(
+                fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+                *parameters
+            );
+        }
+    }
+    let (status, reply) = serve(
+        "keyword",
+        &args(|p| {
+            1u8.pack(p);
+            2u8.pack(p);
+        }),
+    );
+    assert_eq!(status, yog_abi::status::OK);
+    assert_eq!(read_frame::<u8>(&reply), Some(3));
+    assert_eq!(
+        contracts
+            .iter()
+            .map(|c| c.descriptor.clone())
+            .collect::<Vec<_>>(),
+        other::__yog_import_descriptors()
+    );
+    let bytes = contracts.to_bytes();
+    assert_eq!(
+        Vec::<yog_api::event::bus::ImportContract>::from_bytes(&bytes),
+        Some(contracts)
     );
 }
 

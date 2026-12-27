@@ -156,7 +156,13 @@ nanites).
 
 An imported mod's wire contracts can also be inspected **offline**. Each
 `import!` module (including a generated exports crate) exposes a hidden
-`__yog_import_descriptors()` hook for binding tools. The descriptors use
+`__yog_import_contracts()` hook for binding tools, with the ordered names
+of the wire parameters and their exact request and reply descriptor.
+The preceding `__yog_import_descriptors()` hook remains available for
+consumers needing only descriptors. A single record parameter cannot be
+mistaken for several independent parameters. Only a leading mutable
+borrow of the loader's Registry is injected; an owned payload named
+`PipeRegistry`, for example, is an ordinary argument. The descriptors use
 the same `Schema::shape().describe()` calls as the provider: a single
 argument is its own shape, zero or several arguments are a record, and
 the reply is the exported return type, not the caller's outer

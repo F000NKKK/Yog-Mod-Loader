@@ -7,6 +7,7 @@
 
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
+use syn::ext::IdentExt;
 
 mod inject;
 mod mirror;
@@ -51,17 +52,30 @@ fn enum_tag(e: &syn::ItemEnum) -> proc_macro2::TokenStream {
     quote! { #[#data(#tag_key = #tag)] }
 }
 
-/// Whether `ty` is a `Registry` (a leading `&mut Registry` is the
-/// exporting mod's own, never part of a call).
+/// A leading mutable borrow of the loader's Registry is injected locally.
+/// A by-value payload such as `PipeRegistry` is an ordinary wire argument.
 fn is_registry_ty(ty: &syn::Type) -> bool {
-    let ty = match ty {
-        syn::Type::Reference(r) => &*r.elem,
-        other => other,
+    let syn::Type::Reference(reference) = ty else {
+        return false;
     };
-    quote! { #ty }
-        .to_string()
-        .replace(' ', "")
-        .ends_with("Registry")
+    if reference.mutability.is_none() {
+        return false;
+    }
+    let syn::Type::Path(path) = &*reference.elem else {
+        return false;
+    };
+    path.qself.is_none()
+        && path
+            .path
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "Registry" && segment.arguments.is_empty())
+        && (path.path.segments.len() == 1
+            || path
+                .path
+                .segments
+                .first()
+                .is_some_and(|segment| segment.ident == "yog_api"))
 }
 
 /// A function's call parameters (a leading `Registry` left out), each a
@@ -350,13 +364,13 @@ pub fn import(input: TokenStream) -> TokenStream {
     let mod_name = &import_block.mod_name;
     let mod_ident = format_ident!("{}", mod_name.replace('-', "_"));
     let mut items = proc_macro2::TokenStream::new();
-    let mut descriptors = Vec::new();
+    let mut contracts = Vec::new();
     for item in &import_block.items {
         match item {
             ImportItem::Func(func) => {
                 let generated = generate_import_fn(func, mod_name);
                 items.extend(generated.item);
-                descriptors.push(generated.descriptor);
+                contracts.push(generated.contract);
             }
             ImportItem::Type(t) => {
                 let derive = schema_derive();
@@ -374,7 +388,15 @@ pub fn import(input: TokenStream) -> TokenStream {
             #[doc(hidden)]
             #[must_use]
             pub fn __yog_import_descriptors() -> ::std::vec::Vec<::yog_api::event::bus::Descriptor> {
-                ::std::vec![#(#descriptors),*]
+                __yog_import_contracts().into_iter().map(|contract| contract.descriptor).collect()
+            }
+
+            /// The declared signatures with the ordered wire parameter names.
+            /// A lone record argument is distinct from a list of record fields.
+            #[doc(hidden)]
+            #[must_use]
+            pub fn __yog_import_contracts() -> ::std::vec::Vec<::yog_api::event::bus::ImportContract> {
+                ::std::vec![#(#contracts),*]
             }
         }
     })
@@ -386,10 +408,10 @@ struct ImportFn {
     sig: syn::Signature,
 }
 
-/// A caller and the offline descriptor derived from its exact request and reply.
+/// A caller and the offline contract derived from its exact signature.
 struct ImportedFunction {
     item: proc_macro2::TokenStream,
-    descriptor: proc_macro2::TokenStream,
+    contract: proc_macro2::TokenStream,
 }
 
 fn generate_import_fn(func: &ImportFn, mod_name: &str) -> ImportedFunction {
@@ -414,17 +436,21 @@ fn generate_import_fn(func: &ImportFn, mod_name: &str) -> ImportedFunction {
             ::yog_api::call_export::<#args, #output>(#mod_name, #name_str, #pack)
         }
     };
-    let descriptor = quote! {
-        ::yog_api::event::bus::Descriptor {
-            address: ::yog_api::export_address(#mod_name, #name_str),
-            kind: ::yog_api::event::bus::AddressKind::Service,
-            doc: ::std::string::String::new(),
-            shape: <#args as ::yog_api::yog_data::Schema>::shape().describe(),
-            reply: ::std::option::Option::Some(<#output as ::yog_api::yog_data::Schema>::shape().describe()),
-            interfaces: ::std::vec::Vec::new(),
+    let parameter_names = names.iter().map(|name| name.unraw().to_string());
+    let contract = quote! {
+        ::yog_api::event::bus::ImportContract {
+            parameters: ::std::vec![#(#parameter_names.to_owned()),*],
+            descriptor: ::yog_api::event::bus::Descriptor {
+                address: ::yog_api::export_address(#mod_name, #name_str),
+                kind: ::yog_api::event::bus::AddressKind::Service,
+                doc: ::std::string::String::new(),
+                shape: <#args as ::yog_api::yog_data::Schema>::shape().describe(),
+                reply: ::std::option::Option::Some(<#output as ::yog_api::yog_data::Schema>::shape().describe()),
+                interfaces: ::std::vec::Vec::new(),
+            },
         }
     };
-    ImportedFunction { item, descriptor }
+    ImportedFunction { item, contract }
 }
 
 // ── Parse helpers ────────────────────────────────────────────────────────
@@ -475,5 +501,33 @@ impl syn::parse::Parse for ImportBlock {
             }
         }
         Ok(ImportBlock { mod_name, items })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_registry_ty;
+
+    #[test]
+    fn only_a_mutably_borrowed_loader_registry_is_injected() {
+        for source in [
+            "&mut Registry",
+            "&mut yog_api::Registry",
+            "&'a mut ::yog_api::prelude::Registry",
+        ] {
+            let ty = syn::parse_str(source).expect("type");
+            assert!(is_registry_ty(&ty), "{source}");
+        }
+        for source in [
+            "Registry",
+            "PipeRegistry",
+            "&Registry",
+            "&mut PipeRegistry",
+            "&mut model::Registry",
+            "&mut Registry<u8>",
+        ] {
+            let ty = syn::parse_str(source).expect("type");
+            assert!(!is_registry_ty(&ty), "{source}");
+        }
     }
 }
