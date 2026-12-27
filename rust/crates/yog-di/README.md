@@ -41,6 +41,8 @@ fn main() -> Result<(), yog_di::Error> {
 }
 ```
 
+Native asynchronous activation keeps the concrete futures of typed dependency pairs inside the single erased outer activation, rather than allocating a future per pair or input. Dependencies still resolve in declared order; cancellation and errors retain the same retry semantics. The public boxed dependency-resolution method remains available.
+
 Nested dependency pairs support any number of dependencies, e.g.
 `(dependency::<A>(), (dependency::<B>(), dependency::<C>()))`.
 `try_register` supports fallible activation; failures are not cached.

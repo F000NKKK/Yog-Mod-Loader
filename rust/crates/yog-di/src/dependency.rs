@@ -27,6 +27,16 @@ pub trait Dependencies: sealed::Sealed + Send + Sync + 'static {
 
     #[doc(hidden)]
     fn resolve_async<'a>(&'a self, scope: &'a Scope) -> ResolveFuture<'a, Self::Values>;
+
+    /// Closed dependency sets can keep their concrete future in the factory
+    /// frame; only the outer erased activation needs a boxed future.
+    #[doc(hidden)]
+    fn resolve_inline<'a>(
+        &'a self,
+        scope: &'a Scope,
+    ) -> impl Future<Output = Result<Self::Values, Error>> + Send + 'a
+    where
+        Self: Sized;
 }
 
 /// A dependency on the service type `T`.
@@ -64,7 +74,14 @@ impl<T: ?Sized + Send + Sync + 'static, K: ?Sized + 'static> Dependencies
     }
 
     fn resolve_async<'a>(&'a self, scope: &'a Scope) -> ResolveFuture<'a, Self::Values> {
-        Box::pin(scope.resolve_keyed_async::<T, K>())
+        Box::pin(self.resolve_inline(scope))
+    }
+
+    fn resolve_inline<'a>(
+        &'a self,
+        scope: &'a Scope,
+    ) -> impl Future<Output = Result<Self::Values, Error>> + Send + 'a {
+        scope.resolve_keyed_async::<T, K>()
     }
 }
 
@@ -79,8 +96,15 @@ impl Dependencies for () {
         Ok(())
     }
 
-    fn resolve_async<'a>(&'a self, _: &'a Scope) -> ResolveFuture<'a, Self::Values> {
-        Box::pin(async { Ok(()) })
+    fn resolve_async<'a>(&'a self, scope: &'a Scope) -> ResolveFuture<'a, Self::Values> {
+        Box::pin(self.resolve_inline(scope))
+    }
+
+    fn resolve_inline<'a>(
+        &'a self,
+        _: &'a Scope,
+    ) -> impl Future<Output = Result<Self::Values, Error>> + Send + 'a {
+        std::future::ready(Ok(()))
     }
 }
 
@@ -98,7 +122,14 @@ impl<T: ?Sized + Send + Sync + 'static> Dependencies for Dependency<T> {
     }
 
     fn resolve_async<'a>(&'a self, scope: &'a Scope) -> ResolveFuture<'a, Self::Values> {
-        Box::pin(scope.resolve_async())
+        Box::pin(self.resolve_inline(scope))
+    }
+
+    fn resolve_inline<'a>(
+        &'a self,
+        scope: &'a Scope,
+    ) -> impl Future<Output = Result<Self::Values, Error>> + Send + 'a {
+        scope.resolve_async()
     }
 }
 
@@ -117,11 +148,13 @@ impl<A: Dependencies, B: Dependencies> Dependencies for (A, B) {
     }
 
     fn resolve_async<'a>(&'a self, scope: &'a Scope) -> ResolveFuture<'a, Self::Values> {
-        Box::pin(async move {
-            Ok((
-                self.0.resolve_async(scope).await?,
-                self.1.resolve_async(scope).await?,
-            ))
-        })
+        Box::pin(self.resolve_inline(scope))
+    }
+
+    async fn resolve_inline<'a>(&'a self, scope: &'a Scope) -> Result<Self::Values, Error> {
+        Ok((
+            self.0.resolve_inline(scope).await?,
+            self.1.resolve_inline(scope).await?,
+        ))
     }
 }

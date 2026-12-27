@@ -294,3 +294,95 @@ fn cancelled_waiter_slots_are_reused_without_waking_old_registrations() {
     }
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn nested_typed_async_inputs_preserve_order_and_retry_after_cancel() {
+    use std::sync::Mutex;
+    use yog_di::keyed_dependency;
+    struct First;
+    struct Second;
+    struct Key;
+    struct Last;
+    struct Combined;
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let gate = Arc::new(Gate::default());
+    let mut builder = ContainerBuilder::new();
+    builder
+        .register::<First, _, _>(Lifetime::Scoped, (), {
+            let trace = trace.clone();
+            move |()| {
+                trace.lock().unwrap().push("first");
+                Arc::new(First)
+            }
+        })
+        .unwrap();
+    builder
+        .register_keyed_async::<Second, Key, _, _, _>(Lifetime::Scoped, (), {
+            let trace = trace.clone();
+            let gate = gate.clone();
+            move |()| {
+                let trace = trace.clone();
+                let gate = gate.clone();
+                async move {
+                    trace.lock().unwrap().push("second start");
+                    gate.wait().await;
+                    trace.lock().unwrap().push("second done");
+                    Arc::new(Second)
+                }
+            }
+        })
+        .unwrap();
+    builder
+        .register::<Last, _, _>(Lifetime::Transient, (), {
+            let trace = trace.clone();
+            move |()| {
+                trace.lock().unwrap().push("last");
+                Arc::new(Last)
+            }
+        })
+        .unwrap();
+    builder
+        .register_async::<Combined, _, _, _>(
+            Lifetime::Transient,
+            (
+                (dependency::<First>(), keyed_dependency::<Second, Key>()),
+                ((), dependency::<Last>()),
+            ),
+            {
+                let trace = trace.clone();
+                move |((_first, _second), ((), _last))| {
+                    let trace = trace.clone();
+                    async move {
+                        trace.lock().unwrap().push("combined");
+                        Arc::new(Combined)
+                    }
+                }
+            },
+        )
+        .unwrap();
+    let scope = builder.build().unwrap().scope();
+    let wake = Arc::new(WakeCount::default());
+    let mut first = Box::pin(scope.resolve_async::<Combined>());
+    assert!(poll(first.as_mut(), &wake).is_pending());
+    assert_eq!(*trace.lock().unwrap(), ["first", "second start"]);
+    drop(first);
+    let mut second = Box::pin(scope.resolve_async::<Combined>());
+    assert!(poll(second.as_mut(), &wake).is_pending());
+    assert_eq!(
+        *trace.lock().unwrap(),
+        ["first", "second start", "second start"]
+    );
+    gate.open();
+    let _combined = ready(poll(second.as_mut(), &wake));
+    assert_eq!(
+        *trace.lock().unwrap(),
+        [
+            "first",
+            "second start",
+            "second start",
+            "second done",
+            "last",
+            "combined"
+        ]
+    );
+}

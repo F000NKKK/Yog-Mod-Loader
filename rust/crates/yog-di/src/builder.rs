@@ -127,7 +127,7 @@ impl ContainerBuilder {
                 let shared = Arc::clone(&shared);
                 Box::pin(async move {
                     let (dependencies, factory) = shared.as_ref();
-                    let service = factory(dependencies.resolve_async(scope).await?)?;
+                    let service = factory(dependencies.resolve_inline(scope).await?)?;
                     Ok(Arc::new(service) as crate::graph::Erased)
                 })
             }),
@@ -245,7 +245,7 @@ impl ContainerBuilder {
                 let shared = Arc::clone(&shared);
                 Box::pin(async move {
                     let (dependencies, factory) = shared.as_ref();
-                    let service = factory(dependencies.resolve_async(scope).await?).await?;
+                    let service = factory(dependencies.resolve_inline(scope).await?).await?;
                     Ok(Arc::new(service) as crate::graph::Erased)
                 })
             }),
