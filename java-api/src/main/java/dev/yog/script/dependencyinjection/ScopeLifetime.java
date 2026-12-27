@@ -136,7 +136,8 @@ public final class ScopeLifetime {
             completion.onDoneUncaptured(() -> parent.forget(this));
         }
         try {
-            new AsyncDisposal(callbacks.Invoke(), completion).Start();
+            // Synchronous reentrant Dispose waits only for a different lifetime.
+            new AsyncDisposal(callbacks.Invoke(), completion).StartOnCaller();
         } catch (RuntimeException | java.lang.Error failure) {
             completion.tryFail(failure);
         }

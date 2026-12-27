@@ -119,5 +119,5 @@ public readonly sealed class Container : IDisposable, IAsyncDisposable {
     /// Activated singleton callbacks run once in reverse graph order.
     public readonly Task DisposeAsync() => _lifetime.CloseAsync(() => SingletonDisposalCallbacks());
 
-    public void Dispose() { DisposeAsync().Wait(); }
+    public void Dispose() { AsyncDisposal.WaitFor(DisposeAsync()); }
 }

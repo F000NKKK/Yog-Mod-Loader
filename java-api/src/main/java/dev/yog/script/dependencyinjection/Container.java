@@ -189,6 +189,6 @@ public final class Container implements dev.yog.script.IDisposable, dev.yog.scri
 });
     }
     public void Dispose() {
-        DisposeAsync().Wait();
+        dev.yog.script.threading.tasks.AsyncDisposal.WaitFor(DisposeAsync());
     }
 }

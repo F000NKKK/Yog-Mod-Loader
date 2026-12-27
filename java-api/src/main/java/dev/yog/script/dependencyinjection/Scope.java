@@ -226,6 +226,6 @@ public final class Scope implements dev.yog.script.IDisposable, dev.yog.script.I
 });
     }
     public void Dispose() {
-        DisposeAsync().Wait();
+        dev.yog.script.threading.tasks.AsyncDisposal.WaitFor(DisposeAsync());
     }
 }

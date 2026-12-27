@@ -1,0 +1,55 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        var rootRef = new java.util.concurrent.atomic.AtomicReference<dev.yog.script.dependencyinjection.Container>();
+        var scopeRef = new java.util.concurrent.atomic.AtomicReference<dev.yog.script.dependencyinjection.Scope>();
+        var singletonType = dev.yog.script.Type.Of(dev.yog.script.host.Int32.class);
+        var scopedType = dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class);
+        var singletonCalls = new java.util.concurrent.atomic.AtomicInteger();
+        var scopedCalls = new java.util.concurrent.atomic.AtomicInteger();
+        var gate = new dev.yog.script.threading.tasks.Task();
+        var builder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+        builder.<Integer>Register(singletonType, dev.yog.script.dependencyinjection.Lifetime.Singleton, () -> new dev.yog.script.Shared<>(42));
+        builder.<Boolean>Register(scopedType, dev.yog.script.dependencyinjection.Lifetime.Scoped, () -> new dev.yog.script.Shared<>(true));
+        builder.OnDisposeAsync(scopedType, handle -> {
+            scopedCalls.incrementAndGet();
+            scopeRef.get().Dispose();
+            return dev.yog.script.threading.tasks.Task.CompletedTask();
+        });
+        builder.OnDisposeAsync(singletonType, handle -> {
+            singletonCalls.incrementAndGet();
+            rootRef.get().Dispose();
+            return gate;
+        });
+        var root = builder.Build();
+        var scope = root.CreateScope();
+        rootRef.set(root);
+        scopeRef.set(scope);
+        scope.Resolve(singletonType);
+        scope.Resolve(scopedType);
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(3, r -> {
+            var thread = new Thread(r);
+            thread.setDaemon(true);
+            return thread;
+        });
+        try {
+            var childClose = executor.submit(scope::Dispose);
+            childClose.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            if (scopedCalls.get() != 1 || !scope.DisposeAsync().IsCompletedSuccessfully()) return "scope not disposed once";
+            var rootAsync = executor.submit(root::DisposeAsync);
+            var terminal = rootAsync.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            if (terminal.IsCompleted() || singletonCalls.get() != 1 || terminal != root.DisposeAsync()) return "root terminal identity/lifetime";
+            var started = new java.util.concurrent.CountDownLatch(1);
+            var another = executor.submit(() -> { started.countDown(); root.Dispose(); });
+            // An unrelated external closer must still wait on the same pending completion.
+            if (!started.await(2, java.util.concurrent.TimeUnit.SECONDS)) return "external close not started";
+            try { another.get(150, java.util.concurrent.TimeUnit.MILLISECONDS); return "external close returned early"; }
+            catch (java.util.concurrent.TimeoutException expected) { }
+            gate.finish();
+            another.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            if (!terminal.IsCompletedSuccessfully() || singletonCalls.get() != 1 || terminal != root.DisposeAsync()) return "root completion";
+            root.Dispose();
+            if (singletonCalls.get() != 1 || scopedCalls.get() != 1) return "cleanup duplicated";
+            return "PASS";
+        } finally { gate.tryFinish(); executor.shutdownNow(); }
+    } catch (Throwable failure) { return failure.toString(); }
+}).get()

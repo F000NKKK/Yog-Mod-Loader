@@ -41,3 +41,14 @@ fn root_close_and_scope_admission_are_one_atomic_lifetime_transition() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn synchronous_self_disposal_reenters_without_waiting_on_its_own_callback() {
+    let Some(result) = support::run(
+        &[],
+        include_str!("fixtures/root_cleanup_reentrant.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

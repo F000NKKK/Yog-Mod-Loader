@@ -124,5 +124,5 @@ public readonly sealed class Scope : IDisposable, IAsyncDisposable {
     /// The scope must have no outstanding resolutions.
     public readonly Task DisposeAsync() => _lifetime.CloseAsync(() => DisposalCallbacks());
 
-    public void Dispose() { DisposeAsync().Wait(); }
+    public void Dispose() { AsyncDisposal.WaitFor(DisposeAsync()); }
 }
