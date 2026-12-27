@@ -42,6 +42,13 @@
                 if(length<=1&&t.ByteWindowsScript.ByteWindows.SingleDefault(values,skip,take,fallback)!=first)return "optional single";
             }
             if(length>0){
+                int min=java.util.Arrays.stream(expected).min().getAsInt(),max=java.util.Arrays.stream(expected).max().getAsInt();
+                if(t.ByteWindowsScript.ByteWindows.Min(values,skip,take)!=min
+                    ||t.ByteWindowsScript.ByteWindows.Max(values,skip,take)!=max
+                    ||t.ByteWindowsScript.ByteWindows.MinList(list,skip,take)!=min
+                    ||t.ByteWindowsScript.ByteWindows.MaxList(list,skip,take)!=max
+                    ||t.ByteWindowsScript.ByteWindows.DirectMin(values)!=java.util.Arrays.stream(values).min().getAsInt()
+                    ||t.ByteWindowsScript.ByteWindows.DirectMax(values)!=java.util.Arrays.stream(values).max().getAsInt())return "unsigned extrema";
                 if(t.ByteWindowsScript.ByteWindows.First(values,skip,take)!=expected[0]
                     ||t.ByteWindowsScript.ByteWindows.Last(values,skip,take)!=expected[length-1]
                     ||t.ByteWindowsScript.ByteWindows.At(values,skip,take,0)!=expected[0]
@@ -55,6 +62,8 @@
     try{t.ByteWindowsScript.ByteWindows.LazyDefault(new int[0],new int[0]);return "fallback fault";}catch(IndexOutOfBoundsException expected){}
     try{t.ByteWindowsScript.ByteWindows.SingleDefault(new int[]{0,255},0,2,127);return "optional multiple";}catch(IllegalStateException expected){}
     try{t.ByteWindowsScript.ByteWindows.First(new int[0],0,1);return "empty";}catch(IllegalStateException expected){}
+    try{t.ByteWindowsScript.ByteWindows.DirectMin(new int[0]);return "empty min";}catch(IllegalStateException expected){if(!"the sequence has no items".equals(expected.getMessage()))return "min error";}
+    try{t.ByteWindowsScript.ByteWindows.Max(new int[]{255},0,0);return "empty max";}catch(IllegalStateException expected){if(!"the sequence has no items".equals(expected.getMessage()))return "max error";}
     try{t.ByteWindowsScript.ByteWindows.Single(new int[]{0,255},0,2);return "multiple";}catch(IllegalStateException expected){}
     try{t.ByteWindowsScript.ByteWindows.At(new int[]{255},0,1,-1);return "negative";}catch(IllegalStateException expected){}
     return "PASS";

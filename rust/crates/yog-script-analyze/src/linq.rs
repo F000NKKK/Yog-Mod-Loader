@@ -257,7 +257,8 @@ impl Types {
         stages.extend(final_stage);
         // Flat bytes have proven storage but no general native scalar
         // callback contract. Only contiguous positional, cardinality,
-        // copy, membership and optional positional terminals may use it.
+        // copy, membership, optional positional terminals and exact extrema
+        // may use it.
         if item == Type::U8
             && (!stages.iter().all(PrimitiveStage::contiguous)
                 || !matches!(
@@ -275,6 +276,8 @@ impl Types {
                         | PipelineTerminal::LastOrDefault
                         | PipelineTerminal::SingleOrDefault
                         | PipelineTerminal::ElementAtOrDefault(_)
+                        | PipelineTerminal::Min(Type::U8)
+                        | PipelineTerminal::Max(Type::U8)
                 ))
         {
             return None;
@@ -330,7 +333,8 @@ impl Types {
             return Some((PipelineTerminal::Sum(result.clone()), selector));
         }
         if matches!(name, "Min" | "Max") {
-            if !pipeline_scalar(result) {
+            let exact_byte = args.is_empty() && item == &Type::U8 && result == item;
+            if !pipeline_scalar(result) && !exact_byte {
                 return None;
             }
             let selector = match args {

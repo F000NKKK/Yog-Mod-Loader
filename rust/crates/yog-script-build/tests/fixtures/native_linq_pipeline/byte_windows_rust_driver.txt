@@ -32,6 +32,14 @@ fn main() {
                 if expected.len()<=1 { assert_eq!(YsByteWindows::ys_SingleDefault(&values,skip,take,fallback),expected.first().copied().unwrap_or(fallback)); }
             }
             if !expected.is_empty() {
+                let min = *expected.iter().min().unwrap();
+                let max = *expected.iter().max().unwrap();
+                assert_eq!(YsByteWindows::ys_Min(&values,skip,take),min);
+                assert_eq!(YsByteWindows::ys_Max(&values,skip,take),max);
+                assert_eq!(YsByteWindows::ys_MinList(&values,skip,take),min);
+                assert_eq!(YsByteWindows::ys_MaxList(&values,skip,take),max);
+                assert_eq!(YsByteWindows::ys_DirectMin(&values),*values.iter().min().unwrap());
+                assert_eq!(YsByteWindows::ys_DirectMax(&values),*values.iter().max().unwrap());
                 assert_eq!(YsByteWindows::ys_First(&values,skip,take),expected[0]);
                 assert_eq!(YsByteWindows::ys_Last(&values,skip,take),*expected.last().unwrap());
                 assert_eq!(YsByteWindows::ys_At(&values,skip,take,0),expected[0]);
@@ -45,6 +53,11 @@ fn main() {
     assert!(std::panic::catch_unwind(||YsByteWindows::ys_LazyDefault(&[],&[])).is_err());
     assert!(std::panic::catch_unwind(||YsByteWindows::ys_SingleDefault(&[0,255],0,2,127)).is_err());
     assert!(std::panic::catch_unwind(||YsByteWindows::ys_First(&[],0,1)).is_err());
+    for call in [YsByteWindows::ys_DirectMin,YsByteWindows::ys_DirectMax] {
+        assert!(std::panic::catch_unwind(||call(&[])).is_err());
+    }
+    assert!(std::panic::catch_unwind(||YsByteWindows::ys_Min(&[255],0,0)).is_err());
+    assert!(std::panic::catch_unwind(||YsByteWindows::ys_MaxList(&[128],1,1)).is_err());
     assert!(std::panic::catch_unwind(||YsByteWindows::ys_Single(&[0,255],0,2)).is_err());
     assert!(std::panic::catch_unwind(||YsByteWindows::ys_At(&[255],0,1,-1)).is_err());
 }

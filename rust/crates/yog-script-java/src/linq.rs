@@ -145,6 +145,27 @@ impl Gen<'_> {
                 window.start, window.length, window.reversed
             ));
         }
+        // A byte array uses unsigned int storage on the JVM. Extrema need
+        // neither boxing nor logical reversal: equal byte values have no identity.
+        if prefix == plan.stages.len()
+            && matches!(
+                plan.terminal,
+                PipelineTerminal::Min(Type::U8) | PipelineTerminal::Max(Type::U8)
+            )
+        {
+            let window = self.array_window(&source, &plan.stages);
+            let name = if matches!(plan.terminal, PipelineTerminal::Min(_)) {
+                "min"
+            } else {
+                "max"
+            };
+            let stream = format!(
+                "java.util.Arrays.stream({source}, {}, {})",
+                window.start,
+                window.end()
+            );
+            return stream_extremum(&stream, &Type::U8, name);
+        }
         let special = plan.stages[..prefix].iter().any(|stage| {
             matches!(
                 stage,
@@ -412,7 +433,7 @@ fn primitive_stream(ty: &Type) -> Option<&'static str> {
 /// DoubleStream.min/max use Math.min/max, which propagates any NaN.
 fn stream_extremum(code: &str, ty: &Type, name: &str) -> Option<String> {
     let reduce = match (ty, name) {
-        (Type::I32 | Type::I64, _) => format!("{code}.{name}()"),
+        (Type::U8 | Type::I32 | Type::I64, _) => format!("{code}.{name}()"),
         (Type::F64, "min") => {
             format!(
                 "{code}.reduce(($ysLinqLeft,$ysLinqRight) -> java.lang.Double.compare($ysLinqLeft,$ysLinqRight) <= 0 ? $ysLinqLeft : $ysLinqRight)"

@@ -385,3 +385,27 @@ public sealed class Query {
     assert_eq!(java.matches("Array.streamContains(").count(), 1, "{java}");
     assert_eq!(java.matches("Enumerable.Contains(").count(), 3, "{java}");
 }
+
+#[test]
+fn byte_extrema_use_unsigned_primitive_ranges_without_copying_or_reversing() {
+    let source = r#"
+using System.Linq;
+public sealed class Query {
+    public readonly u8 Direct(in u8[] a) => a.Min();
+    public readonly u8 Window(in u8[] a, i32 skip, i32 take) =>
+        a.Skip(skip).Reverse().Take(take).Max();
+    public readonly u8 List(in List<u8> a) => a.Min();
+    public readonly u8 Filter(in u8[] a) => a.Where(x => true).Max();
+}
+"#;
+    let java = support::java(source).unwrap();
+    assert_eq!(
+        java.matches("java.util.Arrays.stream(").count(),
+        2,
+        "{java}"
+    );
+    assert!(!java.contains("Array.reverseStream("), "{java}");
+    assert!(!java.contains("copyOfRange("), "{java}");
+    assert_eq!(java.matches("Enumerable.Min(").count(), 1, "{java}");
+    assert_eq!(java.matches("Enumerable.Max(").count(), 1, "{java}");
+}

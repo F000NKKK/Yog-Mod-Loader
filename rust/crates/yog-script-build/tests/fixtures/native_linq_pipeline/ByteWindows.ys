@@ -42,4 +42,14 @@ public sealed class ByteWindows {
     }
     public static u8 LazyDefault(in u8[] values, in u8[] fallback) =>
         values.FirstOrDefault() ?? fallback[0];
+    public static u8 Min(in u8[] values, i32 skip, i32 take) =>
+        values.Skip(skip).Reverse().Take(take).Min();
+    public static u8 Max(in u8[] values, i32 skip, i32 take) =>
+        values.Skip(skip).Reverse().Take(take).Max();
+    public static u8 MinList(in List<u8> values, i32 skip, i32 take) =>
+        values.Skip(skip).Reverse().Take(take).Min();
+    public static u8 MaxList(in List<u8> values, i32 skip, i32 take) =>
+        values.Skip(skip).Reverse().Take(take).Max();
+    public static u8 DirectMin(in u8[] values) => values.Min();
+    public static u8 DirectMax(in u8[] values) => values.Max();
 }

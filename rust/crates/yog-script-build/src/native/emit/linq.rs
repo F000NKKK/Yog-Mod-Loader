@@ -137,6 +137,14 @@ impl WindowSource {
             PipelineTerminal::SingleOrDefault => format!(
                 "match &({source})[..] {{ [value] => Some(*value), [] => None, _ => panic!(\"the sequence has more than one item\") }}"
             ),
+            PipelineTerminal::Min(Type::U8) | PipelineTerminal::Max(Type::U8) => {
+                let method = if matches!(terminal, PipelineTerminal::Min(_)) {
+                    "min"
+                } else {
+                    "max"
+                };
+                format!("{source}.iter().copied().{method}().expect(\"the sequence has no items\")")
+            }
             _ => return None,
         })
     }
@@ -314,6 +322,8 @@ pub(super) fn emit_pipeline(
                     | PipelineTerminal::FirstOrDefault
                     | PipelineTerminal::LastOrDefault
                     | PipelineTerminal::SingleOrDefault
+                    | PipelineTerminal::Min(Type::U8)
+                    | PipelineTerminal::Max(Type::U8)
             ))
         && let Some(result) = source.cardinality_or_copy(&plan.terminal)
     {
