@@ -17,6 +17,7 @@ public readonly record QueuedEntry(LogLevel Level, string Category, EventId Even
 public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDisposable {
     private readonly Channel<Queued> _queue = Channel.CreateUnbounded<Queued>();
     private readonly Once<Task> _writing = new Once<Task>();
+    private readonly LogTargetGuard _target = new LogTargetGuard();
     private readonly i32 _capacity;
     private readonly i32 _batchSize = 1;
     private readonly bool _structured = false;
@@ -131,6 +132,7 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     /// Waits for every entry queued so far to be written, or propagates a
     /// failed writer. After completion the drain itself is authoritative.
     public async Task FlushAsync() {
+        _target.Check();
         let writing = Started();
         let flushed = new TaskCompletionSource();
         if (writing.IsCompleted || !_queue.Writer.TryWrite(new Queued(null, flushed, null))) {
@@ -214,7 +216,7 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     /// A channel wake can resume the drain on a producer. Dispatch actual
     /// target work onto the shared pool before invoking user code.
     private async Task Dispatch(Func<Task> write) {
-        let pending = await Task.Run(write).ConfigureAwait(false);
+        let pending = await Task.Run(() => _target.Invoke(write)).ConfigureAwait(false);
         await pending.ConfigureAwait(false);
     }
 
@@ -256,6 +258,7 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
 
     /// Writes what's queued, then stops.
     public async Task DisposeAsync() {
+        _target.Check();
         _closing.Store(true);
         _queue.Writer.Complete();
         // Disposal may be waited on by a game/UI thread that cannot pump

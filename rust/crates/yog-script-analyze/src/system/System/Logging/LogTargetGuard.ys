@@ -1,0 +1,12 @@
+namespace System.Logging;
+
+using System.Threading.Tasks;
+
+/// Prevents a target from waiting on the queued provider that is awaiting it.
+/// The marker follows asynchronous target continuations, not producer threads.
+[Intrinsic]
+internal readonly sealed class LogTargetGuard {
+    public LogTargetGuard() {}
+    public readonly void Check();
+    public readonly Task Invoke(Func<Task> callback);
+}

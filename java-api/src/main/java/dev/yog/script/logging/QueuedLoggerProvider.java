@@ -9,6 +9,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         d.Interface(dev.yog.script.Type.Of(dev.yog.script.IAsyncDisposable.class));
         d.Field("_queue", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.channels.Channel1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.QueuedLoggerProvider.Queued.class) }), o -> ((dev.yog.script.logging.QueuedLoggerProvider) o)._queue, null);
         d.Field("_writing", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.Once.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }), o -> ((dev.yog.script.logging.QueuedLoggerProvider) o)._writing, null);
+        d.Field("_target", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.logging.LogTargetGuard.class), o -> ((dev.yog.script.logging.QueuedLoggerProvider) o)._target, null);
         d.Field("_capacity", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.host.Int32.class), o -> ((dev.yog.script.logging.QueuedLoggerProvider) o)._capacity, null);
         d.Field("_batchSize", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.host.Int32.class), o -> ((dev.yog.script.logging.QueuedLoggerProvider) o)._batchSize, null);
         d.Field("_structured", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class), o -> ((dev.yog.script.logging.QueuedLoggerProvider) o)._structured, null);
@@ -45,6 +46,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     }
     public dev.yog.script.threading.channels.Channel1<dev.yog.script.logging.QueuedLoggerProvider.Queued> _queue;
     public dev.yog.script.Once<dev.yog.script.threading.tasks.Task> _writing;
+    public dev.yog.script.logging.LogTargetGuard _target;
     public int _capacity;
     public int _batchSize;
     public boolean _structured;
@@ -56,6 +58,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         super();
         this._queue = dev.yog.script.threading.channels.Channel.<dev.yog.script.logging.QueuedLoggerProvider.Queued>CreateUnbounded();
         this._writing = dev.yog.script.Type.made(new dev.yog.script.Once<dev.yog.script.threading.tasks.Task>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) });
+        this._target = new dev.yog.script.logging.LogTargetGuard();
         this._batchSize = 1;
         this._structured = false;
         this._accepted = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newInt(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
@@ -68,6 +71,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         super();
         this._queue = dev.yog.script.threading.channels.Channel.<dev.yog.script.logging.QueuedLoggerProvider.Queued>CreateUnbounded();
         this._writing = dev.yog.script.Type.made(new dev.yog.script.Once<dev.yog.script.threading.tasks.Task>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) });
+        this._target = new dev.yog.script.logging.LogTargetGuard();
         this._batchSize = 1;
         this._structured = false;
         this._accepted = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newInt(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
@@ -75,7 +79,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         this._dropped = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newLong(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
         this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         if ((capacity <= 0)) {
-            dev.yog.script.Ys.panic(String.valueOf("queued logger capacity must be positive"), "QueuedLoggerProvider.ys:35");
+            dev.yog.script.Ys.panic(String.valueOf("queued logger capacity must be positive"), "QueuedLoggerProvider.ys:36");
         }
         _capacity = capacity;
     }
@@ -83,6 +87,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         super();
         this._queue = dev.yog.script.threading.channels.Channel.<dev.yog.script.logging.QueuedLoggerProvider.Queued>CreateUnbounded();
         this._writing = dev.yog.script.Type.made(new dev.yog.script.Once<dev.yog.script.threading.tasks.Task>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) });
+        this._target = new dev.yog.script.logging.LogTargetGuard();
         this._batchSize = 1;
         this._structured = false;
         this._accepted = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newInt(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
@@ -90,7 +95,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         this._dropped = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newLong(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
         this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         if ((((capacity <= 0) || (batchSize <= 0)) || (batchSize > capacity))) {
-            dev.yog.script.Ys.panic(String.valueOf("queued logger batch size must be positive and within capacity"), "QueuedLoggerProvider.ys:43");
+            dev.yog.script.Ys.panic(String.valueOf("queued logger batch size must be positive and within capacity"), "QueuedLoggerProvider.ys:44");
         }
         _capacity = capacity;
         _batchSize = batchSize;
@@ -99,6 +104,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         super();
         this._queue = dev.yog.script.threading.channels.Channel.<dev.yog.script.logging.QueuedLoggerProvider.Queued>CreateUnbounded();
         this._writing = dev.yog.script.Type.made(new dev.yog.script.Once<dev.yog.script.threading.tasks.Task>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) });
+        this._target = new dev.yog.script.logging.LogTargetGuard();
         this._batchSize = 1;
         this._structured = false;
         this._accepted = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newInt(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
@@ -112,6 +118,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         super();
         this._queue = dev.yog.script.threading.channels.Channel.<dev.yog.script.logging.QueuedLoggerProvider.Queued>CreateUnbounded();
         this._writing = dev.yog.script.Type.made(new dev.yog.script.Once<dev.yog.script.threading.tasks.Task>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) });
+        this._target = new dev.yog.script.logging.LogTargetGuard();
         this._batchSize = 1;
         this._structured = false;
         this._accepted = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newInt(0), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int32.class) });
@@ -119,7 +126,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         this._dropped = dev.yog.script.Type.made(dev.yog.script.threading.Atomic.$newLong(0L), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Int64.class) });
         this._closing = dev.yog.script.Type.made(new dev.yog.script.threading.Atomic<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
         if ((((capacity <= 0) || (batchSize <= 0)) || (batchSize > capacity))) {
-            dev.yog.script.Ys.panic(String.valueOf("queued logger batch size must be positive and within capacity"), "QueuedLoggerProvider.ys:52");
+            dev.yog.script.Ys.panic(String.valueOf("queued logger batch size must be positive and within capacity"), "QueuedLoggerProvider.ys:53");
         }
         _capacity = capacity;
         _batchSize = batchSize;
@@ -299,6 +306,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     $loop: while (true) {
         switch ($state) {
             case 0:
+            _target.Check();
             writing$v1 = Started();
             flushed$v2 = new dev.yog.script.threading.tasks.TaskCompletionSource();
             if (!((writing$v1.IsCompleted() || (!_queue.Writer().TryWrite(new dev.yog.script.logging.QueuedLoggerProvider.Queued(null, flushed$v2, null)))))) if (true) { $state = 3; continue $loop; }
@@ -331,7 +339,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     }
 }
             @Override
-            protected String $shape() { return "9f42dd58270cb3f1"; }
+            protected String $shape() { return "a2c74fd874ea52bb"; }
         }
         final var $m$t11 = new $Async$t11();
         $m$t11.run();
@@ -533,7 +541,9 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     $loop: while (true) {
         switch ($state) {
             case 0:
-            $t25 = dev.yog.script.threading.tasks.Task.<dev.yog.script.threading.tasks.Task>Run(write$p).Task$ConfigureAwait(false);
+            $t25 = dev.yog.script.threading.tasks.Task.<dev.yog.script.threading.tasks.Task>Run(() -> {
+    return _target.Invoke(write$p);
+}).Task$ConfigureAwait(false);
             $state = 1;
             if ($suspend($t25)) return;
             case 1:
@@ -550,7 +560,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     }
 }
             @Override
-            protected String $shape() { return "dd4618da5ef47fde"; }
+            protected String $shape() { return "84c090c30f5c143e"; }
         }
         final var $m$t27 = new $Async$t27();
         $m$t27.write$p = write;
@@ -670,6 +680,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     $loop: while (true) {
         switch ($state) {
             case 0:
+            _target.Check();
             _closing.Store(true, dev.yog.script.threading.MemoryOrder.SeqCst);
             _queue.Writer().Complete();
             $t36 = Started().ConfigureAwait(false);
@@ -684,7 +695,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
     }
 }
             @Override
-            protected String $shape() { return "042c977875695d20"; }
+            protected String $shape() { return "62e6f889e5130e72"; }
         }
         final var $m$t37 = new $Async$t37();
         $m$t37.run();

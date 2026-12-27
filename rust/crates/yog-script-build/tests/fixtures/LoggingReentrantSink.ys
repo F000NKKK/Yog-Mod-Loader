@@ -1,0 +1,22 @@
+using System.Logging;
+using System.Threading;
+using System.Threading.Tasks;
+
+public readonly sealed class LoggingReentrantSink : QueuedLoggerProvider {
+    public readonly TaskCompletionSource Entered = new TaskCompletionSource();
+    public readonly TaskCompletionSource Gate = new TaskCompletionSource();
+    private readonly i32 _mode;
+    public LoggingReentrantSink(i32 mode) : base(2) { _mode = mode; }
+
+    protected override async Task WriteAsync(QueuedEntry entry) {
+        Entered.TrySetResult();
+        await Gate.Task.ConfigureAwait(false);
+        if (_mode == 0) { await FlushAsync().ConfigureAwait(false); }
+        if (_mode == 1) { await DisposeAsync().ConfigureAwait(false); }
+        if (_mode == 2) { Dispose(); }
+    }
+
+    protected override async Task FlushTargetAsync() {
+        if (_mode == 3) { await FlushAsync().ConfigureAwait(false); }
+    }
+}

@@ -1,0 +1,58 @@
+((java.util.function.Supplier<String>) () -> {
+    var timeout=dev.yog.script.TimeSpan.FromSeconds(2);
+    for(int mode=0;mode<4;mode++){
+        var sink=new t.LoggingReentrantSinkScript.LoggingReentrantSink(mode);
+        var log=sink.CreateLogger("reentry");
+        var type=dev.yog.script.Type.Of(dev.yog.script.host.String.class);
+        log.Log(type,dev.yog.script.logging.LogLevel.Information,new dev.yog.script.logging.EventId(1,null),"entry",null,(m,e)->m);
+        if(!sink.Entered.Task().Wait(timeout))return "missing target entry "+mode;
+        var flush=sink.FlushAsync();
+        if(flush.IsCompleted())return "external flush returned early "+mode;
+        sink.Gate.SetResult();
+        try{
+            if(!flush.Wait(timeout))return "self-wait deadlocked "+mode;
+            return "self-wait ignored "+mode;
+        }catch(RuntimeException failure){
+            if(!String.valueOf(failure.getMessage()).contains("own queued logger"))return "wrong failure "+mode+": "+failure;
+        }
+        try {
+            var close=sink.DisposeAsync();
+            if(!close.Wait(timeout))return "close stalled "+mode;
+            return "writer fault lost "+mode;
+        }catch(RuntimeException failure){
+            if(!String.valueOf(failure.getMessage()).contains("own queued logger"))return "wrong close fault "+mode;
+        }
+    }
+    // A logical target context may outlive its actual returned task. It may
+    // not block unrelated callers, another provider, or a later operation
+    // once the original target is complete.
+    var guard=new dev.yog.script.logging.LogTargetGuard();
+    var other=new dev.yog.script.logging.LogTargetGuard();
+    var gate=new dev.yog.script.threading.tasks.Task();
+    var captured=new java.util.concurrent.atomic.AtomicReference<java.util.Map<Object,Object>>();
+    var prior=dev.yog.script.threading.ExecutionContext.capture();
+    if(guard.Invoke(()->{
+        other.Check();
+        captured.set(dev.yog.script.threading.ExecutionContext.capture());
+        return gate;
+    })!=gate)return "target task changed";
+    if(dev.yog.script.threading.ExecutionContext.capture()!=prior)return "caller context changed";
+    guard.Check();
+    try {
+        dev.yog.script.threading.ExecutionContext.restore(captured.get());
+        try {guard.Check();return "pending captured target was allowed";}
+        catch(IllegalStateException expected){}
+        other.Check();
+        gate.finish();guard.Check();
+    } finally {dev.yog.script.threading.ExecutionContext.restore(prior);}
+    var fault=new IllegalStateException("target threw");
+    try {
+        guard.Invoke(()->{captured.set(dev.yog.script.threading.ExecutionContext.capture());throw fault;});
+        return "synchronous target error lost";
+    }catch(IllegalStateException expected){if(expected!=fault)return "target error replaced";}
+    try {
+        dev.yog.script.threading.ExecutionContext.restore(captured.get());
+        guard.Check();
+    }finally{dev.yog.script.threading.ExecutionContext.restore(prior);}
+    return "PASS";
+}).get()
