@@ -153,11 +153,7 @@ public class Task {
 
     /** {@code WhenAny<TResult>}: the first of {@code tasks} done. */
     public static <T> Task1<Task1<T>> WhenAny(Task1<T>[] tasks) {
-        Task1<Task1<T>> any = new Task1<>();
-        for (Task1<T> t : tasks) {
-            t.onDoneUncaptured(() -> any.finish(t));
-        }
-        return any;
+        return TaskRace.start(tasks);
     }
 
     /** Why it faulted or was cancelled ({@code null} otherwise). */
@@ -166,11 +162,7 @@ public class Task {
     }
 
     public static Task1<Task> WhenAny(Task[] tasks) {
-        Task1<Task> any = new Task1<>();
-        for (Task t : tasks) {
-            t.onDoneUncaptured(() -> any.finish(t));
-        }
-        return any;
+        return TaskRace.start(tasks);
     }
 
     public Task ContinueWith(Action1<Task> continuation) {
@@ -212,13 +204,25 @@ public class Task {
 
     /** {@code later} kept for when it's done, or {@code now} run when it is. */
     private void onDoneUncaptured(Runnable later, Runnable now) {
-        synchronized (this) {
-            if (!IsCompleted()) {
-                waiting.add(later);
-                return;
-            }
+        if (!tryAddObserver(later)) {
+            now.run();
         }
-        now.run();
+    }
+
+    /** Install a runtime observer only while this task is pending. */
+    final synchronized boolean tryAddObserver(Runnable observer) {
+        if (IsCompleted()) {
+            return false;
+        }
+        waiting.add(observer);
+        return true;
+    }
+
+    /** Remove a pending runtime observer without running it. */
+    final synchronized void removeObserver(Runnable observer) {
+        if (!IsCompleted()) {
+            waiting.remove(observer);
+        }
     }
 
     /** What {@code await} uses: {@code GetResult()} waits as {@link #Wait()} does. */

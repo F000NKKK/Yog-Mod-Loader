@@ -1,0 +1,117 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        class Probe {
+            final java.lang.reflect.Field waiting = dev.yog.script.threading.tasks.Task.class.getDeclaredField("waiting");
+            Probe() throws Exception { waiting.setAccessible(true); }
+            int count(dev.yog.script.threading.tasks.Task task) {
+                synchronized (task) {
+                    try { return ((java.util.List<?>) waiting.get(task)).size(); }
+                    catch (Exception err) { throw new AssertionError(err); }
+                }
+            }
+            void check(boolean ok, String label) { if (!ok) throw new AssertionError(label); }
+            void await(java.util.concurrent.CountDownLatch latch) {
+                try { check(latch.await(5, java.util.concurrent.TimeUnit.SECONDS), "latch timeout"); }
+                catch (InterruptedException err) { throw new AssertionError(err); }
+            }
+            void join(Thread thread) throws Exception {
+                thread.join(5000);
+                check(!thread.isAlive(), "worker timeout");
+            }
+        }
+        var p = new Probe();
+        var pending = new dev.yog.script.threading.tasks.Task();
+        var ready = dev.yog.script.threading.tasks.Task.CompletedTask();
+        var unrelated = new java.util.concurrent.atomic.AtomicInteger();
+        pending.onDoneUncaptured(unrelated::incrementAndGet);
+        for (int i=0;i<4096;i++) {
+            var race = dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[]{pending,ready,pending});
+            p.check(race.Result()==ready, "completed input winner");
+            p.check(dev.yog.script.threading.tasks.Task.WaitAny(new dev.yog.script.threading.tasks.Task[]{ready,pending})==0, "WaitAny index");
+        }
+        p.check(p.count(pending)==1 && !pending.IsCompleted(), "completed races retained losers");
+        pending.finish();
+        p.check(unrelated.get()==1, "unrelated callback removed");
+        var one=dev.yog.script.threading.tasks.Task.FromResult(1);
+        var two=dev.yog.script.threading.tasks.Task.FromResult(2);
+        var typedPending=new dev.yog.script.threading.tasks.Task1<Integer>();
+        @SuppressWarnings("unchecked")
+        dev.yog.script.threading.tasks.Task1<Integer>[] typed=new dev.yog.script.threading.tasks.Task1[]{typedPending,two,one};
+        p.check(dev.yog.script.threading.tasks.Task.WhenAny(typed).Result()==two && p.count(typedPending)==0,"typed ready input order");
+        p.check(!dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[0]).IsCompleted(),"empty race changed");
+        try {
+            dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[]{typedPending,null});
+            return "null input accepted";
+        } catch(NullPointerException expected) {}
+        p.check(p.count(typedPending)==0,"invalid input retained observers");
+
+        var loser=new dev.yog.script.threading.tasks.Task1<Integer>();
+        var winner=new dev.yog.script.threading.tasks.Task1<Integer>();
+        @SuppressWarnings("unchecked")
+        dev.yog.script.threading.tasks.Task1<Integer>[] all=new dev.yog.script.threading.tasks.Task1[]{loser,winner,loser};
+        var selected=dev.yog.script.threading.tasks.Task.WhenAny(all);
+        p.check(!selected.IsCompleted() && p.count(loser)==2 && p.count(winner)==1,"initial duplicate registration");
+        var callbackCount=new java.util.concurrent.atomic.AtomicInteger();
+        var local=new dev.yog.script.threading.AsyncLocal<String>();
+        local.set_Value("observer");
+        selected.onDoneUncaptured(()->{
+            p.check(p.count(loser)==0,"losers still retained during user callback");
+            p.check("observer".equals(local.Value()),"observer execution context lost");
+            callbackCount.incrementAndGet();
+        });
+        local.set_Value("caller");
+        var fault=new IllegalStateException("winning failure");
+        winner.fail(fault);
+        p.check(selected.IsCompletedSuccessfully() && selected.Result()==winner && winner.failureOf()==fault && !loser.IsCompleted(),"faulted winner identity");
+        p.check(callbackCount.get()==1 && "caller".equals(local.Value()),"notification count or context");
+        loser.finish(99);
+        p.check(callbackCount.get()==1,"loser completion notified again");
+        var cancelled=new dev.yog.script.threading.tasks.Task();
+        var other=new dev.yog.script.threading.tasks.Task();
+        var cancelledRace=dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[]{other,cancelled});
+        cancelled.tryCancel();
+        p.check(cancelledRace.IsCompletedSuccessfully() && cancelledRace.Result()==cancelled && cancelled.IsCanceled() && !other.IsCompleted() && p.count(other)==0,"cancelled winner");
+
+        // A task can detach its callback batch and then block in unrelated
+        // user code before reaching the race observer. Retirement must not
+        // wait on that code or notify the result a second time.
+        var slow=new dev.yog.script.threading.tasks.Task();
+        var quick=new dev.yog.script.threading.tasks.Task();
+        var entered=new java.util.concurrent.CountDownLatch(1);
+        var release=new java.util.concurrent.CountDownLatch(1);
+        slow.onDoneUncaptured(()->{ entered.countDown(); p.await(release); });
+        var slowRace=dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[]{slow,quick});
+        var slowThread=new Thread(slow::finish); slowThread.setDaemon(true); slowThread.start();
+        try {
+            p.await(entered);
+            quick.finish();
+            p.check(slowRace.Result()==quick,"blocked callback delayed race winner");
+        } finally { release.countDown(); }
+        p.join(slowThread);
+        p.check(slowRace.Result()==quick,"retired detached observer won");
+
+        for(int i=0;i<128;i++) {
+            var raceA=new dev.yog.script.threading.tasks.Task();
+            var raceB=new dev.yog.script.threading.tasks.Task();
+            var survivor=new dev.yog.script.threading.tasks.Task();
+            var start=new java.util.concurrent.CountDownLatch(1);
+            var errors=new java.util.concurrent.atomic.AtomicReference<Throwable>();
+            Runnable ca=()->{try{p.await(start);raceA.finish();}catch(Throwable e){errors.set(e);}};
+            Runnable cb=()->{try{p.await(start);raceB.finish();}catch(Throwable e){errors.set(e);}};
+            var threadA=new Thread(ca);var threadB=new Thread(cb);threadA.setDaemon(true);threadB.setDaemon(true);
+            threadA.start();threadB.start();
+            var tasks=new dev.yog.script.threading.tasks.Task[48];
+            java.util.Arrays.fill(tasks,survivor);tasks[12]=raceA;tasks[37]=raceB;
+            start.countDown();
+            var race=dev.yog.script.threading.tasks.Task.WhenAny(tasks);
+            p.check(race.Wait(new dev.yog.script.TimeSpan(50_000_000L)),"concurrent race timeout");
+            var done=race.Result();
+            p.join(threadA);p.join(threadB);
+            p.check(errors.get()==null && (done==raceA||done==raceB) && p.count(survivor)==0 && !survivor.IsCompleted(),"concurrent registration/retirement");
+        }
+        return "PASS";
+    } catch (Throwable err) {
+        err.printStackTrace();
+        return err.toString();
+    }
+}).get()
