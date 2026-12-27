@@ -739,9 +739,16 @@ fn arrow_accessors() {
 /// reads it with no object, and javac takes it.
 #[test]
 fn static_properties_of_nested_classes() {
-    let src = "public static class Res {\n    public static class Strings {\n        public static string Title => \"a.b\";\n    }\n}\npublic static class S {\n    public static string Run() => \"ok\";\n}\n";
-    let java = "t.RScript.S.Run() + \" \" + t.RScript.Res.Strings.Title()";
-    let Some(out) = support::run(&[("R.ys", src)], java) else {
+    let resources = r#"public static class Res {
+        public static class Strings { public static string Title => "a.b"; }
+    }"#;
+    let consumer = r#"public static class S {
+        public static string Run() => "ok " + Res.Strings.Title;
+    }"#;
+    let Some(out) = support::run(
+        &[("Resources.ys", resources), ("Consumer.ys", consumer)],
+        "t.ConsumerScript.S.Run()",
+    ) else {
         return;
     };
     assert_eq!(out, "ok a.b");

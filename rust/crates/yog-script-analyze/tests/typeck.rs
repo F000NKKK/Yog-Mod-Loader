@@ -908,3 +908,30 @@ fn explicit_generic_arity_is_preserved_when_params_are_expanded() {
     let wrong = source.replace("Pick<i32>()", "Pick<i32, i32>()");
     assert!(!codes(&wrong).is_empty());
 }
+
+#[test]
+fn public_nested_resource_types_are_resolved_without_guessing_other_types() {
+    let legal = r#"public static class Res {
+        public static class Strings { public static string Title => "a.b"; }
+    }
+    string Run() => Res.Strings.Title;"#;
+    let checked = yog_script_analyze::check("T.ys", legal);
+    assert!(checked.problems.is_empty(), "{:#?}", checked.problems);
+    for invalid in [
+        r#"public class Res {}
+        public class Strings { public static string Title => "a"; }
+        string Run() => Res.Strings.Title;"#,
+        r#"public class Res { private class Strings { public static string Title => "a"; } }
+        string Run() => Res.Strings.Title;"#,
+        r#"public class Res { public class Strings { public static string Title => "a"; } }
+        public class Other { public class Strings { public static string Title => "b"; } }
+        string Run() => Res.Strings.Title;"#,
+    ] {
+        let checked = yog_script_analyze::check("T.ys", invalid);
+        assert!(
+            checked.problems.iter().any(|p| p.is_error()),
+            "{:#?}",
+            checked.problems
+        );
+    }
+}

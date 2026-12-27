@@ -65,6 +65,11 @@ pub(crate) struct OwnType {
     pub(super) value_definitions:
         HashMap<String, Option<(ast::Name, SymbolSource, crate::SemanticKind)>>,
 
+    /// Public non-generic types declared directly in this type's body.
+    pub nested_public: Vec<String>,
+    /// The current flat type index cannot distinguish two same-name nested
+    /// types. Never resolve a qualified nested access to a merged declaration.
+    pub declaration_count: usize,
     pub values: HashMap<String, ast::Type>,
     pub events: std::collections::HashSet<String>,
     pub private_setters: std::collections::HashSet<String>,

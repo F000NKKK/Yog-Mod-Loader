@@ -1439,3 +1439,35 @@ fn bound_generic_methods_keep_their_role_before_call_parentheses() {
     assert!(member("reader.Count;").is_none_or(|t| t.kind != SemanticKind::Method));
     assert!(member("reader.Missing;").is_none());
 }
+
+#[test]
+fn generated_resource_nested_type_and_property_navigate_across_files() {
+    let source = "public static class Res { public static class Strings { public static string Title => \"a.b\"; } }";
+    let other = declarations("Resources.g.ys", source, Env::default());
+    let usage = "string Run() => Res.Strings.Title;";
+    let env = Env {
+        others: &[&other],
+        ..Env::default()
+    };
+    let tokens = semantic_tokens("Usage.ys", usage, env);
+    for (name, kind) in [
+        ("Strings", SemanticKind::Type),
+        ("Title", SemanticKind::Property),
+    ] {
+        let start = usage.find(name).unwrap();
+        let token = tokens
+            .iter()
+            .find(|t| t.span.start as usize == start)
+            .unwrap();
+        assert_eq!(token.kind, kind);
+        let definition = token
+            .project_definition
+            .as_ref()
+            .expect("project definition");
+        assert_eq!(definition.source, 0);
+        assert_eq!(
+            &source[definition.span.start as usize..definition.span.end as usize],
+            name
+        );
+    }
+}

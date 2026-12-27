@@ -69,6 +69,26 @@ impl Checker<'_, '_, '_> {
             },
             Type::Static(of, args) => {
                 let t = self.statics_type(of, args);
+                if let Type::Own(_, arguments) = &t
+                    && self.own.get(of, arguments.len()).is_some_and(|parent| {
+                        parent.declaration_count == 1
+                            && parent.nested_public.iter().any(|nested| nested == name)
+                    })
+                    && let Some(nested) = self.own.get(name, 0)
+                    && nested.declaration_count == 1
+                {
+                    let kind = if nested.is_enum {
+                        crate::SemanticKind::Enum
+                    } else {
+                        crate::SemanticKind::Type
+                    };
+                    self.types.mark(at, kind, name);
+                    if let Some((declaration, origin)) = self.own.declaration(name, 0) {
+                        self.types
+                            .mark_symbol_definition(at, declaration, origin, kind);
+                    }
+                    return Type::Static(name.to_owned(), Vec::new());
+                }
                 let found = self.own_member_at(&t, name, Some(at));
                 let case = self
                     .own

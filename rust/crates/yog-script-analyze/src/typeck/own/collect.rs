@@ -148,6 +148,7 @@ impl OwnTypes {
         let t = match self.types.entry(key) {
             std::collections::hash_map::Entry::Vacant(entry) => entry.insert(OwnType {
                 library: self.collecting_library,
+                declaration_count: 1,
                 declaration: self
                     .current_origin
                     .map(|origin| (name.clone(), origin, self.current.clone())),
@@ -156,6 +157,7 @@ impl OwnTypes {
             std::collections::hash_map::Entry::Occupied(entry) => {
                 let t = entry.into_mut();
                 t.declaration = None;
+                t.declaration_count += 1;
                 t.library &= self.collecting_library;
                 t
             }
@@ -278,6 +280,21 @@ impl OwnTypes {
             _ => return,
         };
         t.components.extend(has.iter().filter_map(component_name));
+        t.nested_public.extend(body.iter().filter_map(|inner| {
+            if !inner.has(ast::Modifier::Public) {
+                return None;
+            }
+            match &inner.kind {
+                DeclKind::Type { name, header, .. } if header.generics.is_empty() => {
+                    Some(name.text.clone())
+                }
+                DeclKind::Enum { name, generics, .. } if generics.is_empty() => {
+                    Some(name.text.clone())
+                }
+                DeclKind::Delegate(m) if m.generics.is_empty() => Some(m.name.text.clone()),
+                _ => None,
+            }
+        }));
         members(t, body, origin);
         self.nested(body);
     }
