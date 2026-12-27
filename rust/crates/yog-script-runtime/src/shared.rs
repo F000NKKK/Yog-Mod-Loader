@@ -3,6 +3,7 @@
 
 use std::{
     mem,
+    sync::atomic::{AtomicU8, Ordering},
     task::{Context, Poll, Waker},
 };
 
@@ -32,12 +33,16 @@ impl<T> State<T> {
 
 pub(crate) struct Shared<T> {
     state: Mutex<State<T>>,
+    // Status has no payload or registration access. The terminal state is
+    // published once, before the state lock is released and wakers are called.
+    status: AtomicU8,
 }
 
 impl<T> Shared<T> {
     pub(crate) fn pending() -> Self {
         Self {
             state: Mutex::new(State::Pending(Vec::new())),
+            status: AtomicU8::new(TaskStatus::Pending as u8),
         }
     }
 
@@ -62,9 +67,16 @@ impl<T> Shared<T> {
     }
 
     pub(crate) fn status(&self) -> TaskStatus {
-        match &*self.state.lock() {
-            State::Pending(_) | State::Joined(_) => TaskStatus::Pending,
-            State::Complete(outcome) => TaskStatus::outcome(outcome),
+        const PENDING: u8 = TaskStatus::Pending as u8;
+        const SUCCEEDED: u8 = TaskStatus::Succeeded as u8;
+        const FAULTED: u8 = TaskStatus::Faulted as u8;
+        const CANCELLED: u8 = TaskStatus::Cancelled as u8;
+        match self.status.load(Ordering::Acquire) {
+            PENDING => TaskStatus::Pending,
+            SUCCEEDED => TaskStatus::Succeeded,
+            FAULTED => TaskStatus::Faulted,
+            CANCELLED => TaskStatus::Cancelled,
+            _ => unreachable!("only a valid task status is published"),
         }
     }
 
@@ -96,7 +108,11 @@ impl<T> Shared<T> {
             if matches!(&*state, State::Complete(_)) {
                 return false;
             }
-            mem::replace(&mut *state, State::Complete(outcome()))
+            let outcome = outcome();
+            let status = TaskStatus::outcome(&outcome);
+            let pending = mem::replace(&mut *state, State::Complete(outcome));
+            self.status.store(status as u8, Ordering::Release);
+            pending
         };
         let (waiters, owner) = match pending {
             State::Pending(waiters) => (waiters, None),

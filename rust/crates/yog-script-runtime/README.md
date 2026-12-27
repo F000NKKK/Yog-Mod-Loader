@@ -9,6 +9,10 @@ reference rather than cloning user-owned values. `TaskCompletionSource<T>` settl
 one result, error or cancellation; dropping an unfinished source faults its
 observers. Awaiting is nonblocking, and dropping one observer removes its waker
 without cancelling the producer or other observers.
+Status-only observations of shared tasks use one atomic acquire load; the
+winning terminal outcome publishes its status before releasing the payload lock
+and waking observers. Results and waiter registrations keep their original
+locked ownership and cancellation semantics.
 
 Checked scalar await expressions borrow a task through a copy-valued observer. A ready success copies the scalar directly; a settled pending task uses the same terminal lock and waiter registry, without cloning either the task handle or the result Arc. Faults and cancellation preserve their original outcomes, and removing one observer never cancels the producer. The public owning TaskFuture/TaskOutcome path remains unchanged for host callers and reference payloads. Discarded materialized awaits borrow completion directly, even for non-Copy results. The same terminal state and waiter registry preserve faults, cancellation and repeated value observations without cloning the discarded payload or task handle.
 

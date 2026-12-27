@@ -247,3 +247,120 @@ fn abandoned_task_during_outer_unwind_preserves_producer_panic() {
         Poll::Ready(Err(TaskError::Abandoned))
     );
 }
+
+#[test]
+fn status_observation_does_not_wait_for_payload_lock() {
+    use std::{sync::mpsc, thread, time::Duration};
+
+    let shared = Arc::new(Shared::<i32>::pending());
+    for (outcome, expected) in [
+        (None, TaskStatus::Pending),
+        (Some(7), TaskStatus::Succeeded),
+    ] {
+        if let Some(value) = outcome {
+            assert!(shared.complete_value(value));
+        }
+        let lock = shared.state.lock();
+        let other = Arc::clone(&shared);
+        let (tx, rx) = mpsc::channel();
+        let worker = thread::spawn(move || tx.send(other.status()).unwrap());
+        let observed = rx.recv_timeout(Duration::from_secs(2));
+        drop(lock);
+        worker.join().unwrap();
+        assert_eq!(observed.unwrap(), expected);
+    }
+}
+
+#[test]
+fn atomic_status_tracks_the_first_terminal_outcome_on_all_threads() {
+    use std::{sync::Barrier, thread};
+
+    for run in 0..96 {
+        let shared = Arc::new(Shared::<i32>::pending());
+        let terminal = match run % 4 {
+            0 => Ok(Arc::new(run)),
+            1 => Err(TaskError::Cancelled),
+            2 => Err(TaskError::Abandoned),
+            _ => Err(TaskError::fault("terminal fault")),
+        };
+        let expected = TaskStatus::outcome(&terminal);
+        let barrier = Barrier::new(5);
+        let observed = AtomicUsize::new(0);
+        thread::scope(|scope| {
+            for _ in 0..4 {
+                let shared = &shared;
+                let barrier = &barrier;
+                let terminal = &terminal;
+                let observed = &observed;
+                scope.spawn(move || {
+                    assert_eq!(shared.status(), TaskStatus::Pending);
+                    barrier.wait();
+                    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+                    loop {
+                        let status = shared.status();
+                        if status != TaskStatus::Pending {
+                            assert_eq!(status, expected);
+                            assert_eq!(shared.result().as_ref(), Some(terminal));
+                            assert_eq!(shared.status(), expected);
+                            observed.fetch_add(1, Ordering::Relaxed);
+                            break;
+                        }
+                        assert!(Instant::now() < deadline, "status publication timed out");
+                        thread::yield_now();
+                    }
+                });
+            }
+            barrier.wait();
+            assert!(shared.complete(terminal.clone()));
+            assert!(!shared.complete_value(-1));
+            assert!(!shared.complete_fault("losing fault"));
+        });
+        assert_eq!(observed.load(Ordering::Relaxed), 4);
+        assert_eq!(shared.status(), expected);
+        assert_eq!(shared.result(), Some(terminal));
+    }
+}
+
+#[test]
+#[ignore = "local release-mode microbenchmark"]
+fn task_status_observation_benchmark() {
+    const CALLS: usize = 1 << 20;
+    for (name, terminal) in [("pending", None), ("settled", Some(42))] {
+        let shared = Shared::<i32>::pending();
+        if let Some(value) = terminal {
+            assert!(shared.complete_value(value));
+        }
+        let sample = |old: bool| {
+            let start = Instant::now();
+            let mut checksum = 0usize;
+            for _ in 0..CALLS {
+                let shared = black_box(&shared);
+                let status = if old {
+                    match &*shared.state.lock() {
+                        State::Pending(_) | State::Joined(_) => TaskStatus::Pending,
+                        State::Complete(outcome) => TaskStatus::outcome(outcome),
+                    }
+                } else {
+                    shared.status()
+                };
+                checksum += black_box(status) as usize;
+            }
+            assert_eq!(checksum, shared.status() as usize * CALLS);
+            start.elapsed().as_secs_f64() * 1e9 / CALLS as f64
+        };
+        let mut old = Vec::new();
+        let mut new = Vec::new();
+        for _ in 0..7 {
+            old.push(sample(true));
+            new.push(sample(false));
+            new.push(sample(false));
+            old.push(sample(true));
+        }
+        old.sort_by(f64::total_cmp);
+        new.sort_by(f64::total_cmp);
+        eprintln!(
+            "{name} status ns/op: old p50 {:.3}; new p50 {:.3}; samples {old:?} {new:?}",
+            old[7], new[7]
+        );
+    }
+}
