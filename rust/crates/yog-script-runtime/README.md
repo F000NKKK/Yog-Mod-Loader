@@ -242,3 +242,10 @@ Local Release microbenchmark of an already-owned ready result (AMD EPYC
 calls): nested result 45.444/45.834 ns; shared result 30.944/31.749 ns.
 Allocations per ready call decreased from two to one (the eagerly polled
 frame remains). This measures result publication, not DI lookup throughput.
+
+Task observer waker cloning, replacement, cancellation and notification do
+not invoke executor callbacks under the shared terminal-state lock. A
+completion occurring during waker cloning is observed immediately. A
+panicking executor notification does not strand healthy observers; the
+first panic resumes after all notifications unless the producer is already
+unwinding, in which case its original panic takes precedence.

@@ -1,8 +1,9 @@
 //! Terminal state publication and cancellation-safe observer registrations.
-//! Wakers are notified after releasing the lock.
+//! Executor waker clone, drop and wake callbacks run outside the state lock.
 
 use std::{
     mem,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     task::{Context, Poll, Waker},
 };
 
@@ -98,17 +99,31 @@ impl<T> Shared<T> {
             }
             mem::replace(&mut *state, State::Complete(outcome()))
         };
-        let waiters = match pending {
-            State::Pending(waiters) => waiters,
+        let (waiters, owner) = match pending {
+            State::Pending(waiters) => (waiters, None),
             State::Joined(joined) => {
                 let JoinedWaiters { waiters, owner } = *joined;
-                drop(owner);
-                waiters
+                (waiters, Some(owner))
             }
             State::Complete(_) => unreachable!("checked pending"),
         };
+        // A custom executor or joined coordinator must not strand observers
+        // whose registrations have already been removed.
+        let mut first_panic =
+            owner.and_then(|owner| catch_unwind(AssertUnwindSafe(|| drop(owner))).err());
         for waker in waiters.into_iter().flatten() {
-            waker.wake();
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| waker.wake()))
+                && first_panic.is_none()
+            {
+                first_panic = Some(payload);
+            }
+        }
+        // Preserve the first failure, except when completion runs during
+        // unwinding of a producer: a second panic must not abort that unwind.
+        if let Some(payload) = first_panic
+            && !std::thread::panicking()
+        {
+            resume_unwind(payload);
         }
         true
     }
@@ -118,18 +133,34 @@ impl<T> Shared<T> {
         registration: &mut Option<usize>,
         cx: &Context<'_>,
     ) -> Poll<TaskOutcome<T>> {
-        let mut state = self.state.lock();
-        match &mut *state {
-            State::Complete(outcome) => {
+        let mut prepared = None;
+        loop {
+            let mut state = self.state.lock();
+            if let State::Complete(outcome) = &*state {
                 *registration = None;
-                Poll::Ready(outcome.clone())
+                let result = outcome.clone();
+                drop(state);
+                return Poll::Ready(result);
             }
-            pending => {
-                if let Some(waiters) = pending.waiters() {
-                    register(waiters, registration, cx.waker());
-                }
-                Poll::Pending
+            let waiters = state.waiters().expect("checked pending");
+            if let Some(index) = *registration
+                && waiters[index]
+                    .as_ref()
+                    .is_some_and(|old| old.will_wake(cx.waker()))
+            {
+                drop(state);
+                return Poll::Pending;
             }
+            if let Some(waker) = prepared.take() {
+                let retired = register(waiters, registration, waker);
+                drop(state);
+                drop(retired);
+                return Poll::Pending;
+            }
+            drop(state);
+            // RawWaker::clone may call back into this same task or allow a
+            // concurrent completion. Recheck terminal state before admission.
+            prepared = Some(cx.waker().clone());
         }
     }
 
@@ -137,30 +168,35 @@ impl<T> Shared<T> {
         let Some(index) = registration.take() else {
             return;
         };
-        let mut state = self.state.lock();
-        if let Some(waiters) = state.waiters() {
-            waiters[index] = None;
-            while waiters.last().is_some_and(Option::is_none) {
-                waiters.pop();
-            }
-        }
+        let retired = {
+            let mut state = self.state.lock();
+            state.waiters().and_then(|waiters| {
+                let retired = waiters[index].take();
+                while waiters.last().is_some_and(Option::is_none) {
+                    waiters.pop();
+                }
+                retired
+            })
+        };
+        drop(retired);
     }
 }
 
-fn register(waiters: &mut Vec<Option<Waker>>, registration: &mut Option<usize>, waker: &Waker) {
+fn register(
+    waiters: &mut Vec<Option<Waker>>,
+    registration: &mut Option<usize>,
+    waker: Waker,
+) -> Option<Waker> {
     if let Some(index) = *registration {
-        if waiters[index]
-            .as_ref()
-            .is_none_or(|old| !old.will_wake(waker))
-        {
-            waiters[index] = Some(waker.clone());
-        }
+        waiters[index].replace(waker)
     } else if let Some(index) = waiters.iter().position(Option::is_none) {
-        waiters[index] = Some(waker.clone());
+        waiters[index] = Some(waker);
         *registration = Some(index);
+        None
     } else {
         *registration = Some(waiters.len());
-        waiters.push(Some(waker.clone()));
+        waiters.push(Some(waker));
+        None
     }
 }
 
