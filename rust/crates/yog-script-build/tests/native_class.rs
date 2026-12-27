@@ -291,6 +291,14 @@ fn unchanged_vlsi_record_column_indexer_is_a_checked_value_read() {
                 return values[0].Face;
             }
             public readonly i32 NestedRank(in NestedColumn values, i32 index) => values[index].First.Rank;
+            public readonly i32 Take(AnalogCableFace[] faces, i32 count) {
+                let column = new AnalogCableFaceColumn(move faces, count);
+                return column[count - 1].Rank;
+            }
+            public readonly i32 Empty() {
+                let column = new AnalogCableFaceColumn(new AnalogCableFace[0], 0);
+                return column.Count;
+            }
         }
     "#;
     let pair = r#"
@@ -326,6 +334,12 @@ fn unchanged_vlsi_record_column_indexer_is_a_checked_value_read() {
     let generated = lower_project(&input).unwrap_or_else(|e| panic!("{e:#?}"));
     assert!(generated.exports.is_empty());
     assert!(!generated.code.contains("JNI"));
+    assert!(
+        generated
+            .code
+            .contains("YsAnalogCableFaceColumn::new(v_faces, v_count)")
+    );
+    assert!(generated.code.contains("Vec::<YsAnalogCableFace>::new()"));
     let dir = std::env::temp_dir().join(format!("yog-native-face-column-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join("probe.rs");
@@ -337,10 +351,12 @@ fn unchanged_vlsi_record_column_indexer_is_a_checked_value_read() {
             r#"
 fn main() {
     let reader=YsFaceReader::new();
+    assert_eq!(reader.ys_Empty(),0);
     for count in 1..=96 {
         let faces: Vec<_>=(0..count).map(|i|YsAnalogCableFace::new(i*31-count,i%6)).collect();
         let column=YsAnalogCableFaceColumn::new(faces.clone(),count);
         assert_eq!(column.ys_Count(),count);
+        assert_eq!(reader.ys_Take(faces,count),(count-1)*31-count);
         for i in 0..count {
             let v=reader.ys_Read(&column,i);
             assert_eq!(v.ys_Rank(),i*31-count);
@@ -378,11 +394,12 @@ fn main() {
         &sources,
         r#"((java.util.function.Supplier<String>) () -> {
         var reader=new t.FaceReaderScript.FaceReader();
+        if(reader.Empty()!=0)return "empty";
         for(int count=1;count<=96;count++){
             var faces=new t.AnalogCableFaceScript.AnalogCableFace[count];
             for(int i=0;i<count;i++)faces[i]=new t.AnalogCableFaceScript.AnalogCableFace(i*31-count,i%6);
             var column=new t.AnalogCableFaceColumnScript.AnalogCableFaceColumn(faces,count);
-            if(column.Count()!=count)return "count";
+            if(column.Count()!=count||reader.Take(faces,count)!=(count-1)*31-count)return "count or move";
             for(int i=0;i<count;i++){
                 var v=reader.Read(column,i);
                 if(v.Rank()!=i*31-count || v.Face()!=i%6 || reader.Rank(column,i)!=v.Rank() || reader.Owned(v.Rank(),v.Face())!=v.Face() || new t.PairColumnScript.PairColumn(v.Rank(),v.Face()).ReadLocal()!=v.Rank() || reader.NestedRank(new t.NestedColumnScript.NestedColumn(v.Rank(),v.Face()),i)!=v.Rank()+i)return "face";
@@ -421,5 +438,28 @@ fn record_indexer_reads_do_not_expose_private_or_non_value_results() {
             text: reader,
         };
         assert!(lower_project(&[face, column, reader]).is_err());
+    }
+}
+
+#[test]
+fn owned_record_array_constructor_refuses_borrowed_or_uninitialized_storage() {
+    let face = NativeSource {
+        name: "AnalogCableFace.ys",
+        text: include_str!("fixtures/native_classes/AnalogCableFace.ys"),
+    };
+    let column = NativeSource {
+        name: "AnalogCableFaceColumn.ys",
+        text: include_str!("fixtures/native_classes/AnalogCableFaceColumn.ys"),
+    };
+    for text in [
+        "public sealed class Reader { public readonly i32 Bad(in AnalogCableFace[] values) { let c = new AnalogCableFaceColumn(move values, 1); return c.Count; } }",
+        "public sealed class Reader { public readonly i32 Bad(AnalogCableFace[] values) { let c = new AnalogCableFaceColumn(values, 1); return c.Count; } }",
+        "public sealed class Reader { public readonly i32 Bad() { let c = new AnalogCableFaceColumn(new AnalogCableFace[1], 1); return c.Count; } }",
+    ] {
+        let reader = NativeSource {
+            name: "Reader.ys",
+            text,
+        };
+        assert!(lower_project(&[face, column, reader]).is_err(), "{text}");
     }
 }

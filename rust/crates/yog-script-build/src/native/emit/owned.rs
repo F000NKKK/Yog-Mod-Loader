@@ -3,7 +3,7 @@
 use super::{Result, Scope, expression, ty};
 use yog_script_analyze::{
     Type, Types,
-    ast::{Arg, Expr, ExprKind, Pass},
+    ast::{Arg, Expr, ExprKind, Param, Pass},
 };
 
 impl Scope<'_> {
@@ -98,7 +98,8 @@ pub(super) fn is_owned_class_call(value: &Expr, types: &Types, scope: &Scope<'_>
 }
 
 /// A fresh object can only invoke one known public constructor with exact
-/// scalar arguments or explicit moves of resolved Shared locals. No object
+/// scalar arguments, fresh arrays or explicit moves of resolved owned
+/// array/Shared locals. No object
 /// initializers, conversions or dynamic allocation
 /// identity are introduced.
 pub(super) fn new_class(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
@@ -140,6 +141,10 @@ pub(super) fn new_class(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<St
             continue;
         }
         let actual = ty(types, &arg.value)?;
+        if let Some(array) = owned_array_argument(arg, param, types, scope) {
+            values.push(array?);
+            continue;
+        }
         if arg.name.is_some() || param.params || param.default.is_some() || arg.pass != param.pass {
             return Err("native class constructor needs exact arguments".into());
         }
@@ -154,7 +159,9 @@ pub(super) fn new_class(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<St
         {
             values.push(expression(&arg.value, types, scope)?);
         } else {
-            return Err("native class constructor needs exact scalars or borrowed arrays".into());
+            return Err(
+                "native class constructor needs exact scalars or checked array ownership".into(),
+            );
         }
     }
     Ok(format!(
@@ -162,6 +169,50 @@ pub(super) fn new_class(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<St
         crate::native::constructor_symbol(index),
         values.join(", ")
     ))
+}
+
+/// Owned flat arrays can be handed to the exact selected constructor
+/// without copying their storage. Field moves and borrowed places remain
+/// outside this path, as does allocation of uninitialized record elements.
+fn owned_array_argument(
+    arg: &Arg,
+    param: &Param,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    if param.pass.is_some() || !matches!(types.of(&arg.value), Some(Type::Array(_, 1))) {
+        return None;
+    }
+    Some((|| {
+        if arg.name.is_some()
+            || param.params
+            || param.default.is_some()
+            || types.conversion(&arg.value).is_some()
+            || types.recast(&arg.value).is_some()
+            || scope.decl_type(&param.ty)? != scope.checked_type(ty(types, &arg.value)?)?
+        {
+            return Err("native owned array constructor requires an exact argument".into());
+        }
+        let source = match (arg.pass, &arg.value.kind) {
+            (None, ExprKind::NewArray { .. }) => return expression(&arg.value, types, scope),
+            (Some(Pass::Move), ExprKind::Ident(_)) => &arg.value,
+            (None, ExprKind::Move(source)) => source.as_ref(),
+            _ => {
+                return Err(
+                    "native owned array constructor requires fresh allocation or explicit move"
+                        .into(),
+                );
+            }
+        };
+        if !matches!(source.kind, ExprKind::Ident(_))
+            || !types.is_local(source)
+            || scope.borrowed_parameter(source, types)
+            || scope.mutable_borrowed_parameter(source, types)
+        {
+            return Err("native array constructor move requires an owned local".into());
+        }
+        expression(source, types, scope)
+    })())
 }
 
 /// Construct the exact checked positional value shape. This is inline
