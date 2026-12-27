@@ -256,8 +256,8 @@ impl Types {
         let (terminal, final_stage) = self.pipeline_terminal(name, args, &item, result)?;
         stages.extend(final_stage);
         // Flat bytes have proven storage but no general native scalar
-        // callback/nullable contract. Only contiguous positional,
-        // cardinality, copy and membership terminals may use it.
+        // callback contract. Only contiguous positional, cardinality,
+        // copy, membership and optional positional terminals may use it.
         if item == Type::U8
             && (!stages.iter().all(PrimitiveStage::contiguous)
                 || !matches!(
@@ -271,6 +271,10 @@ impl Types {
                         | PipelineTerminal::Last
                         | PipelineTerminal::Single
                         | PipelineTerminal::ElementAt(_)
+                        | PipelineTerminal::FirstOrDefault
+                        | PipelineTerminal::LastOrDefault
+                        | PipelineTerminal::SingleOrDefault
+                        | PipelineTerminal::ElementAtOrDefault(_)
                 ))
         {
             return None;

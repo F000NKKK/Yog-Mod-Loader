@@ -20,6 +20,17 @@ fn main() {
                 assert_eq!(YsByteWindows::ys_ListContains(&values,skip,take,needle),expected.contains(&needle));
             }
             assert_eq!(YsByteWindows::ys_ContainsMax(&values,take),values[start..].contains(&255));
+            for fallback in [0u8,127,128,255] {
+                assert_eq!(YsByteWindows::ys_FirstDefault(&values,skip,take,fallback),expected.first().copied().unwrap_or(fallback));
+                assert_eq!(YsByteWindows::ys_LastDefault(&values,skip,take,fallback),expected.last().copied().unwrap_or(fallback));
+                assert_eq!(YsByteWindows::ys_LocalDefault(&values,skip,take,fallback),expected.first().copied().unwrap_or(fallback));
+                assert_eq!(YsByteWindows::ys_Missing(&values,skip,take),expected.is_empty());
+                for index in [i32::MIN,-1,0,1,expected.len() as i32-1,expected.len() as i32,i32::MAX] {
+                    let result=usize::try_from(index).ok().and_then(|i|expected.get(i)).copied().unwrap_or(fallback);
+                    assert_eq!(YsByteWindows::ys_AtDefault(&values,skip,take,index,fallback),result);
+                }
+                if expected.len()<=1 { assert_eq!(YsByteWindows::ys_SingleDefault(&values,skip,take,fallback),expected.first().copied().unwrap_or(fallback)); }
+            }
             if !expected.is_empty() {
                 assert_eq!(YsByteWindows::ys_First(&values,skip,take),expected[0]);
                 assert_eq!(YsByteWindows::ys_Last(&values,skip,take),*expected.last().unwrap());
@@ -29,6 +40,10 @@ fn main() {
             }
         }}
     }
+    assert_eq!(YsByteWindows::ys_LazyDefault(&[0],&[]),0);
+    assert_eq!(YsByteWindows::ys_LazyDefault(&[],&[255]),255);
+    assert!(std::panic::catch_unwind(||YsByteWindows::ys_LazyDefault(&[],&[])).is_err());
+    assert!(std::panic::catch_unwind(||YsByteWindows::ys_SingleDefault(&[0,255],0,2,127)).is_err());
     assert!(std::panic::catch_unwind(||YsByteWindows::ys_First(&[],0,1)).is_err());
     assert!(std::panic::catch_unwind(||YsByteWindows::ys_Single(&[0,255],0,2)).is_err());
     assert!(std::panic::catch_unwind(||YsByteWindows::ys_At(&[255],0,1,-1)).is_err());

@@ -25,4 +25,21 @@ public sealed class ByteWindows {
         values.Skip(skip).Reverse().Take(take).Contains(needle);
     public static bool ContainsMax(in u8[] values, i32 take) =>
         values.TakeLast(take).Contains(255u8);
+    public static u8 FirstDefault(in u8[] values, i32 skip, i32 take, u8 fallback) =>
+        values.Skip(skip).Reverse().Take(take).FirstOrDefault() ?? fallback;
+    public static u8 LastDefault(in u8[] values, i32 skip, i32 take, u8 fallback) =>
+        values.Skip(skip).Reverse().Take(take).LastOrDefault() ?? fallback;
+    public static u8 AtDefault(in u8[] values, i32 skip, i32 take, i32 index, u8 fallback) =>
+        values.Skip(skip).Reverse().Take(take).ElementAtOrDefault(index) ?? fallback;
+    public static u8 SingleDefault(in u8[] values, i32 skip, i32 take, u8 fallback) =>
+        values.Skip(skip).Reverse().Take(take).SingleOrDefault() ?? fallback;
+    public static bool Missing(in u8[] values, i32 skip, i32 take) =>
+        values.Skip(skip).Reverse().Take(take).FirstOrDefault() == null;
+    public static u8 LocalDefault(in List<u8> values, i32 skip, i32 take, u8 fallback) {
+        let found: u8? = values.Skip(skip).Reverse().Take(take).FirstOrDefault();
+        if (found != null) { return found; }
+        return fallback;
+    }
+    public static u8 LazyDefault(in u8[] values, in u8[] fallback) =>
+        values.FirstOrDefault() ?? fallback[0];
 }

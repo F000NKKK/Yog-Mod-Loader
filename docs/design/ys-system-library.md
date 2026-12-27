@@ -620,8 +620,8 @@ or `ElementAt`. Native flat arrays and concrete lists retain byte
 storage; positional results borrow a slice and only the final copy
 allocates. JVM arrays retain their established unsigned int storage and
 use direct range/cardinality, endpoint, or copy lowering. Dynamic
-byte views, byte callbacks, numeric reductions, and nullable byte
-terminals are not added to the native subset. The same fixture checks
+byte views, byte callbacks and numeric reductions are not added to
+the native subset. The same fixture checks
 1,859 input/count combinations on generated native debug/optimized Rust
 and the actual JVM, including full 0–255 payloads, extreme counts, reverse
 ordering, detached copies and invalid terminal cardinality/indexes.
@@ -637,6 +637,19 @@ paths, including absent needles, 128–255, empty windows, reverse
 direction and a literal needle. A potentially throwing indexed needle
 continues to use general JVM evaluation even for an empty window;
 native lowering still refuses unproven expressions and interface storage.
+
+The same contiguous byte plan now provides `FirstOrDefault`,
+`LastOrDefault`, `SingleOrDefault` and `ElementAtOrDefault`. Native
+Rust uses an immutable lexical `Option<u8>` without changing the
+dictionary storage, class fields, escaping method signatures or
+provider ABI. Coalescing is lazy, null tests distinguish absent items
+from byte zero, and a checked non-null local reuses the result.
+JVM arrays use the existing optional range lookup on int storage;
+concrete JVM lists retain generic enumeration. Generated native
+debug/optimized code and JVM tests cover 1,859 windows, zero and
+high-byte fallbacks, MIN/MAX and negative indices, single cardinality
+faults, exact local narrowing, and a fallible fallback that is not
+evaluated on a hit.
 
 ### Native providers using owned models
 

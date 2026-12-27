@@ -797,7 +797,7 @@ fn nullable_binary(
         && let Type::Nullable(item) = a
     {
         return Some((|| {
-            if item.as_ref() != b || scope.copy_value_layout(item).is_err() {
+            if item.as_ref() != b || nullable::value_layout(item, scope).is_err() {
                 return Err("native coalescing requires an exact value fallback".into());
             }
             let lookup = nullable::lookup(left, types, scope)?;

@@ -5,7 +5,7 @@ use yog_script_analyze::{
     ast::{self, Expr, ExprKind, TypeKind},
 };
 
-use super::{Result, Scope, dictionary, ident, linq};
+use super::{Result, Scope, dictionary, ident, linq, local_scalar};
 
 pub(super) fn binding<'e, 's>(
     value: &'e Expr,
@@ -24,6 +24,15 @@ pub(super) fn binding<'e, 's>(
         .map(|item| (name.as_str(), item))
 }
 
+/// Nullable results have a lexical copy layout, independent of dictionary
+/// storage and the provider wire ABI. A byte Option is not an escaping type.
+pub(super) fn value_layout(item: &Type, scope: &Scope<'_>) -> Result<String> {
+    if item == &Type::U8 {
+        return Ok(local_scalar(item)?.into());
+    }
+    scope.copy_value_layout(item)
+}
+
 /// A local remembers one checked Option. Explicit type annotations must
 /// agree with the exact value, and mutable nullable storage remains outside
 /// this subset.
@@ -37,7 +46,7 @@ pub(super) fn local(
     let Some(Type::Nullable(item)) = types.of(value) else {
         return Ok(None);
     };
-    let layout = scope.copy_value_layout(item)?;
+    let layout = value_layout(item, scope)?;
     if mutable {
         return Err("native nullable value locals are immutable".into());
     }
@@ -45,7 +54,12 @@ pub(super) fn local(
         let TypeKind::Nullable(written) = &declared.kind else {
             return Err("native nullable value local requires the exact nullable type".into());
         };
-        if scope.copy_value_declaration(written)? != layout {
+        let written_layout = if item.as_ref() == &Type::U8 {
+            scope.decl_type(written)?
+        } else {
+            scope.copy_value_declaration(written)?
+        };
+        if written_layout != layout {
             return Err("native nullable value local requires the exact nullable type".into());
         }
     }
