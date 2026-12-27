@@ -1,0 +1,29 @@
+fn main() {
+    let sizes = [0,1,2,15,16,63,64,255,256,257,4096];
+    let counts = [i32::MIN,-1,0,1,2,15,16,63,64,255,256,257,i32::MAX];
+    for size in sizes {
+        let values = (0..size).map(|i| (i * 73) as u8).collect::<Vec<_>>();
+        for skip in counts { for take in counts {
+            let expected = values.iter().copied().skip(skip.max(0) as usize).collect::<Vec<_>>().into_iter().rev().take(take.max(0) as usize).collect::<Vec<_>>();
+            assert_eq!(YsByteWindows::ys_Count(&values,skip,take),expected.len() as i32);
+            assert_eq!(YsByteWindows::ys_LongCount(&values,skip,take),expected.len() as i64);
+            assert_eq!(YsByteWindows::ys_Any(&values,skip,take),!expected.is_empty());
+            let mut copy = YsByteWindows::ys_Copy(&values,skip,take);
+            assert_eq!(copy,expected);
+            if let Some(first) = copy.first_mut() { *first ^= 1; assert_ne!(copy,expected); }
+            let start = values.len().saturating_sub(take.max(0) as usize);
+            let end = values.len().saturating_sub(skip.max(0) as usize).max(start);
+            assert_eq!(YsByteWindows::ys_Tail(&values,take,skip),values[start..end]);
+            if !expected.is_empty() {
+                assert_eq!(YsByteWindows::ys_First(&values,skip,take),expected[0]);
+                assert_eq!(YsByteWindows::ys_Last(&values,skip,take),*expected.last().unwrap());
+                assert_eq!(YsByteWindows::ys_At(&values,skip,take,0),expected[0]);
+                assert_eq!(YsByteWindows::ys_At(&values,skip,take,expected.len() as i32-1),*expected.last().unwrap());
+                if expected.len()==1 { assert_eq!(YsByteWindows::ys_Single(&values,skip,take),expected[0]); }
+            }
+        }}
+    }
+    assert!(std::panic::catch_unwind(||YsByteWindows::ys_First(&[],0,1)).is_err());
+    assert!(std::panic::catch_unwind(||YsByteWindows::ys_Single(&[0,255],0,2)).is_err());
+    assert!(std::panic::catch_unwind(||YsByteWindows::ys_At(&[255],0,1,-1)).is_err());
+}

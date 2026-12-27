@@ -255,6 +255,25 @@ impl Types {
         }
         let (terminal, final_stage) = self.pipeline_terminal(name, args, &item, result)?;
         stages.extend(final_stage);
+        // Flat bytes have proven storage but no general native scalar
+        // callback/nullable contract. Only direct positional windows
+        // and length/copy terminals may use that storage.
+        if item == Type::U8
+            && (!stages.iter().all(PrimitiveStage::contiguous)
+                || !matches!(
+                    terminal,
+                    PipelineTerminal::Count
+                        | PipelineTerminal::LongCount
+                        | PipelineTerminal::Any
+                        | PipelineTerminal::ToArray
+                        | PipelineTerminal::First
+                        | PipelineTerminal::Last
+                        | PipelineTerminal::Single
+                        | PipelineTerminal::ElementAt(_)
+                ))
+        {
+            return None;
+        }
         if stages.is_empty()
             && !matches!(
                 terminal,
@@ -479,13 +498,23 @@ impl Types {
         source: &'a Expr,
         stages: &mut Vec<PrimitiveStage<'a>>,
     ) -> Option<(&'a Expr, Type)> {
-        if let Some((element, _)) = self.primitive_storage(source) {
-            return pipeline_scalar(&element).then_some((source, element));
+        if let Some((element, storage)) = self.primitive_storage(source) {
+            let flat_byte = element == Type::U8
+                && matches!(
+                    storage,
+                    SequenceStorage::Array | SequenceStorage::Collection(CollectionKind::List)
+                );
+            return (pipeline_scalar(&element) || flat_byte).then_some((source, element));
         }
         let (parent, name, args) = self.pipeline_call(source)?;
         let (root, input) = self.pipeline_source(parent, stages)?;
         let (kind, output) = self.collections().checked(self.of(source)?)?;
-        if kind != CollectionKind::Enumerable || !pipeline_scalar(output) {
+        if kind != CollectionKind::Enumerable || (!pipeline_scalar(output) && output != &Type::U8) {
+            return None;
+        }
+        if (input == Type::U8 || output == &Type::U8)
+            && !matches!(name, "Take" | "Skip" | "TakeLast" | "SkipLast" | "Reverse")
+        {
             return None;
         }
         let used = self.method(source)?;

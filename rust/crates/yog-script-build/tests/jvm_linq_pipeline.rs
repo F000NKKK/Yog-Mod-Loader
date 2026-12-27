@@ -465,3 +465,17 @@ fn local_jvm_contains_cost() {
     );
     eprintln!("{result}");
 }
+
+#[test]
+fn same_byte_windows_match_jvm_and_reference() {
+    let Some(result) = support::run(
+        &[(
+            "ByteWindows.ys",
+            include_str!("fixtures/native_linq_pipeline/ByteWindows.ys"),
+        )],
+        include_str!("fixtures/native_linq_pipeline/byte_windows_jvm_driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

@@ -1,0 +1,21 @@
+using System.Linq;
+public sealed class ByteWindows {
+    public static i32 Count(in u8[] values, i32 skip, i32 take) =>
+        values.Skip(skip).Reverse().Take(take).Count();
+    public static i64 LongCount(in List<u8> values, i32 skip, i32 take) =>
+        values.Skip(skip).Reverse().Take(take).LongCount();
+    public static bool Any(in u8[] values, i32 skip, i32 take) =>
+        values.Skip(skip).Reverse().Take(take).Any();
+    public static u8[] Copy(in u8[] values, i32 skip, i32 take) =>
+        values.Skip(skip).Reverse().Take(take).ToArray();
+    public static u8[] Tail(in u8[] values, i32 take, i32 skip) =>
+        values.TakeLast(take).SkipLast(skip).ToArray();
+    public static u8 First(in u8[] values, i32 skip, i32 take) =>
+        values.Skip(skip).Reverse().Take(take).First();
+    public static u8 Last(in u8[] values, i32 skip, i32 take) =>
+        values.Skip(skip).Reverse().Take(take).Last();
+    public static u8 Single(in u8[] values, i32 skip, i32 take) =>
+        values.Skip(skip).Reverse().Take(take).Single();
+    public static u8 At(in u8[] values, i32 skip, i32 take, i32 index) =>
+        values.Skip(skip).Reverse().Take(take).ElementAt(index);
+}

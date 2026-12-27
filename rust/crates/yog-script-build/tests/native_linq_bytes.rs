@@ -85,3 +85,59 @@ fn byte_views_do_not_gain_unproven_native_storage() {
     let source = "using System.Linq; public sealed class Bad { public static bool Any(in IEnumerable<u8> values) => values.Any(); }";
     assert!(lower("Bad.ys", source).is_err());
 }
+
+#[test]
+fn byte_windows_keep_storage_and_direction() {
+    let source = include_str!("fixtures/native_linq_pipeline/ByteWindows.ys");
+    let code = lower("ByteWindows.ys", source).unwrap().code;
+    assert!(code.contains("let ys_window = &(v_values)[..]"), "{code}");
+    assert!(
+        code.contains(".iter().rev().copied().collect::<Vec<_>>()"),
+        "{code}"
+    );
+    assert_eq!(code.matches(".collect::<Vec<_>>()").count(), 1, "{code}");
+    let work = std::env::temp_dir().join(format!("yog-byte-windows-{}", std::process::id()));
+    std::fs::create_dir(&work).unwrap();
+    let input = work.join("probe.rs");
+    std::fs::write(
+        &input,
+        format!(
+            "{code}\n{}",
+            include_str!("fixtures/native_linq_pipeline/byte_windows_rust_driver.txt")
+        ),
+    )
+    .unwrap();
+    let exe = work.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    for flags in [&[][..], &["-O"][..]] {
+        let build = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&input)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        assert!(Command::new(&exe).status().unwrap().success());
+    }
+    std::fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
+fn byte_windows_reject_unproven_callbacks_and_interface_storage() {
+    for method in [
+        "public static i32 Run(in IEnumerable<u8> a) => a.Take(2).Count();",
+        "public static i32 Run(in u8[] a) => a.Where(x => true).Count();",
+        "public static i32 Run(in u8[] a) => a.Take(2).Count(x => true);",
+        "public static i32 Run(in u8[] a) => a.Select(x => 1).Count();",
+        "public static i32 Run(in u8[] a) => a.Take(a.Length / 0).Count();",
+        "public static u8 Run(in u8[] a) => a.Take(2).Min();",
+    ] {
+        let source = format!("using System.Linq; public sealed class Bad {{ {method} }}");
+        assert!(lower("Bad.ys", &source).is_err(), "{method}");
+    }
+}

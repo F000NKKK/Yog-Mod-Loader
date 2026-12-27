@@ -1,0 +1,33 @@
+((java.util.function.Supplier<String>) () -> {
+    int[] sizes = {0,1,2,15,16,63,64,255,256,257,4096};
+    int[] counts = {Integer.MIN_VALUE,-1,0,1,2,15,16,63,64,255,256,257,Integer.MAX_VALUE};
+    for (int size : sizes) {
+        int[] values = new int[size];
+        var list = new dev.yog.script.collections.generic.List<Integer>();
+        for (int i=0;i<size;i++) { values[i]=(i*73)&255; list.Add(values[i]); }
+        for (int skip : counts) for (int take : counts) {
+            int length=Math.min(Math.max(0,take),Math.max(0,size-Math.max(0,skip)));
+            int[] expected=new int[length];
+            for(int i=0;i<length;i++) expected[i]=values[size-1-i];
+            if(t.ByteWindowsScript.ByteWindows.Count(values,skip,take)!=length
+                ||t.ByteWindowsScript.ByteWindows.LongCount(list,skip,take)!=length
+                ||t.ByteWindowsScript.ByteWindows.Any(values,skip,take)!=(length!=0))return "cardinality";
+            int[] copy=t.ByteWindowsScript.ByteWindows.Copy(values,skip,take);
+            if(copy==values||!java.util.Arrays.equals(copy,expected))return "copy";
+            if(length>0){copy[0]^=1;if(values[size-1]!=expected[0])return "alias";}
+            int start=Math.max(0,size-Math.max(0,take)),end=Math.max(start,size-Math.max(0,skip));
+            if(!java.util.Arrays.equals(t.ByteWindowsScript.ByteWindows.Tail(values,take,skip),java.util.Arrays.copyOfRange(values,start,end)))return "tail";
+            if(length>0){
+                if(t.ByteWindowsScript.ByteWindows.First(values,skip,take)!=expected[0]
+                    ||t.ByteWindowsScript.ByteWindows.Last(values,skip,take)!=expected[length-1]
+                    ||t.ByteWindowsScript.ByteWindows.At(values,skip,take,0)!=expected[0]
+                    ||t.ByteWindowsScript.ByteWindows.At(values,skip,take,length-1)!=expected[length-1])return "index";
+                if(length==1&&t.ByteWindowsScript.ByteWindows.Single(values,skip,take)!=expected[0])return "single";
+            }
+        }
+    }
+    try{t.ByteWindowsScript.ByteWindows.First(new int[0],0,1);return "empty";}catch(IllegalStateException expected){}
+    try{t.ByteWindowsScript.ByteWindows.Single(new int[]{0,255},0,2);return "multiple";}catch(IllegalStateException expected){}
+    try{t.ByteWindowsScript.ByteWindows.At(new int[]{255},0,1,-1);return "negative";}catch(IllegalStateException expected){}
+    return "PASS";
+}).get()

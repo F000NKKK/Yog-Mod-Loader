@@ -611,7 +611,20 @@ implementation. Dynamic byte collection interfaces and callback pipelines
 are not added by this change. The native regression checks all 256 byte
 values, empty inputs, boundary lengths, tail mismatches, detached copies,
 mixed operands and refusal of a dynamic IEnumerable in generated Rust
-debug and optimized builds. The JVM lowering and public API are unchanged.
+debug and optimized builds. The public API is unchanged.
+
+Contiguous byte windows now also use the existing checked range plan:
+`Take`, `Skip`, `TakeLast`, `SkipLast`, and `Reverse`, followed by
+`Count`, `LongCount`, `Any`, `ToArray`, `First`, `Last`, `Single`
+or `ElementAt`. Native flat arrays and concrete lists retain byte
+storage; positional results borrow a slice and only the final copy
+allocates. JVM arrays retain their established unsigned int storage and
+use direct range/cardinality, endpoint, or copy lowering. Dynamic
+byte views, byte callbacks, numeric reductions, and nullable byte
+terminals are not added to the native subset. The same fixture checks
+1,859 input/count combinations on generated native debug/optimized Rust
+and the actual JVM, including full 0–255 payloads, extreme counts, reverse
+ordering, detached copies and invalid terminal cardinality/indexes.
 
 ### Native providers using owned models
 
