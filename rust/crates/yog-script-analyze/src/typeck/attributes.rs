@@ -8,7 +8,7 @@ use super::Checker;
 use super::model::Type;
 use crate::ast::{self, Attribute, TypeKind};
 use crate::source::token::Span;
-use yog_script_ids::system::{LOGGER_MESSAGE, SERVICE};
+use yog_script_ids::system::{IMPORT, LOGGER_MESSAGE, SERVICE};
 
 /// The class every attribute class inherits.
 use yog_script_ids::system::ATTRIBUTE;
@@ -152,15 +152,21 @@ impl Checker<'_, '_, '_> {
         let crate::ast::DeclKind::Method(m) = &d.kind else {
             return;
         };
-        let service = d
+        let addresses = d
             .attributes
             .iter()
-            .any(|a| a.path.last().is_some_and(|n| n.text == SERVICE));
-        if d.has(crate::ast::Modifier::Extern) != service {
+            .filter(|a| {
+                a.path
+                    .last()
+                    .is_some_and(|n| matches!(n.text.as_str(), SERVICE | IMPORT))
+            })
+            .count();
+        let extern_method = d.has(crate::ast::Modifier::Extern);
+        if addresses != usize::from(extern_method) {
             self.report.error(
                 script_problem::ATTRIBUTE,
                 m.name.span,
-                format!("an `extern` method is a call on the bus, and a `[{SERVICE}]` one is `extern`: `[{SERVICE}(\"mod:address\")] static extern …`"),
+                format!("an `extern` method needs exactly one `[{SERVICE}]` or `[{IMPORT}]` bus address; both attributes require `extern`"),
             );
         }
     }

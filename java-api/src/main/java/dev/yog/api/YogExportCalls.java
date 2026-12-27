@@ -1,0 +1,51 @@
+package dev.yog.api;
+
+import dev.yog.YogBus;
+import dev.yog.YogMessage;
+import dev.yog.data.YogFrame;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Calls the native Rust export ABI, whose one argument is carried directly
+ * rather than wrapped in a record. The scalar signature tells us what the
+ * boxed Java values cannot: signedness and original width.
+ */
+public final class YogExportCalls {
+    private YogExportCalls() {}
+
+    private static final ConcurrentHashMap<String, Integer> ADDRESSES = new ConcurrentHashMap<>();
+
+    public static <T> T call(String address, YogExportScalar[] parameters, Object[] values,
+                             YogExportScalar reply, Class<T> result) {
+        int at = ADDRESSES.computeIfAbsent(address, YogBus::resolve);
+        YogFrame.Packer payload = YogFrame.Packer.take();
+        try {
+            packRequest(payload, parameters, values);
+        } catch (RuntimeException | Error failure) {
+            payload.release();
+            throw failure;
+        }
+        YogMessage message = YogBus.call(at, payload);
+        if (!message.ok() || message.isEmpty()) {
+            throw new IllegalStateException("Native export " + address + " returned status " + message.status());
+        }
+        return result.cast(readReply(message.frame(), reply));
+    }
+
+    static void packRequest(YogFrame.Packer out, YogExportScalar[] parameters, Object[] values) {
+        if (parameters.length != values.length) throw new IllegalArgumentException("Export argument count mismatch");
+        if (parameters.length == 1) {
+            parameters[0].pack(out, values[0]);
+            return;
+        }
+        int record = out.begin();
+        for (int i = 0; i < parameters.length; i++) parameters[i].pack(out, values[i]);
+        out.end(record);
+    }
+
+    static Object readReply(YogFrame.Unpacker in, YogExportScalar reply) {
+        Object value = reply.unpack(in);
+        in.finish();
+        return value;
+    }
+}

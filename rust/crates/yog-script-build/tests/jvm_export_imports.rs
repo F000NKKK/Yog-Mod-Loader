@@ -1,0 +1,31 @@
+//! The native-export scalar calls are real Java methods emitted from YS.
+mod support;
+
+#[test]
+fn export_import_signature_compiles_on_the_actual_jvm_api() {
+    let source = r#"
+using Yog.Native;
+[Import("probe:zero")] public static extern u64 Zero();
+[Import("probe:one")] public static extern u64 One(u64 value);
+[Import("probe:many")] public static extern bool Many(u8 a, u16 b, u32 c, u64 d);
+[Import("probe:unit")] public static extern void Unit(i32 value);
+[Service("probe:framed")] public static extern i32 Framed(i32 value);
+"#;
+    let Some(value) = support::run(
+        &[("Imports.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> {
+            try {
+                var type = t.ImportsScript.class;
+                if (type.getMethod("Zero").getReturnType() != long.class) return "zero";
+                if (type.getMethod("One", long.class).getReturnType() != long.class) return "one";
+                if (type.getMethod("Many", int.class, int.class, long.class, long.class).getReturnType() != boolean.class) return "many";
+                if (type.getMethod("Unit", int.class).getReturnType() != void.class) return "unit";
+                if (type.getMethod("Framed", int.class).getReturnType() != int.class) return "framed";
+                return "PASS";
+            } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(value, "PASS");
+}

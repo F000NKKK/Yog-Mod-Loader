@@ -1,0 +1,147 @@
+//! Real native Rust export handlers called with Java's exact scalar frames.
+use std::{path::Path, process::Command};
+
+use yog_api::{YogBytes, YogReply, yog_export};
+
+#[yog_export]
+pub fn scalar_zero() -> u64 {
+    u64::MAX
+}
+#[yog_export]
+pub fn scalar_one(value: u64) -> u64 {
+    value
+}
+#[yog_export]
+pub fn scalar_unsigned(a: u8, b: u16, c: u32, d: u64) -> bool {
+    (a, b, c, d) == (u8::MAX, u16::MAX, u32::MAX, u64::MAX)
+}
+#[yog_export]
+pub fn scalar_signed(a: i8, b: i16, c: i32, d: i64) -> bool {
+    (a, b, c, d) == (i8::MIN, i16::MIN, i32::MIN, i64::MIN)
+}
+#[yog_export]
+pub fn scalar_misc(a: f32, b: f64, c: bool, d: String) -> bool {
+    a.to_bits() == (-0.0f32).to_bits() && b == f64::INFINITY && c && d == "Привет"
+}
+#[yog_export]
+pub fn scalar_unit(value: u8) {
+    assert_eq!(value, 255);
+}
+
+fn serve(name: &str, payload: &[u8]) -> Vec<u8> {
+    let registry = yog_api::__yog_export_registry().lock();
+    let entry = registry
+        .iter()
+        .find(|entry| entry.name == name)
+        .expect("native export");
+    let mut reply = Vec::new();
+    let status = unsafe {
+        (entry.handler)(
+            std::ptr::null_mut(),
+            YogBytes::new(payload),
+            &YogReply::to_vec(&mut reply),
+        )
+    };
+    assert_eq!(status, yog_abi::status::OK, "{name}");
+    reply
+}
+
+fn hex_decode(s: &str) -> Vec<u8> {
+    assert_eq!(s.len() % 2, 0);
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for byte in bytes {
+        write!(out, "{byte:02x}").unwrap();
+    }
+    out
+}
+
+#[test]
+fn java_scalar_frames_round_trip_through_actual_native_exports() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../java-api");
+    let jar = root.join("build/libs/yog-java-api.jar");
+    let jdk = std::env::var_os("YOG_TEST_JDK")
+        .or_else(|| std::env::var_os("JAVA_HOME"))
+        .map(std::path::PathBuf::from);
+    let Some(jdk) = jdk.filter(|jdk| {
+        jdk.join("bin")
+            .join(format!("javac{}", std::env::consts::EXE_SUFFIX))
+            .is_file()
+            && jar.is_file()
+    }) else {
+        assert!(
+            std::env::var_os("YOG_REQUIRE_JVM_TESTS").is_none(),
+            "JDK and actual java-api jar required"
+        );
+        eprintln!("SKIPPED: no JDK or java-api jar");
+        return;
+    };
+    let work = std::env::temp_dir().join(format!("yog-export-scalars-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let java = jdk
+        .join("bin")
+        .join(format!("java{}", std::env::consts::EXE_SUFFIX));
+    let javac = jdk
+        .join("bin")
+        .join(format!("javac{}", std::env::consts::EXE_SUFFIX));
+    let compiled = Command::new(javac)
+        .arg("-cp")
+        .arg(&jar)
+        .arg("-d")
+        .arg(&work)
+        .arg(root.join("tests/ExportScalarProbe.java"))
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let classpath = std::env::join_paths([work.as_path(), jar.as_path()]).unwrap();
+    let run = |args: &[String]| {
+        Command::new(&java)
+            .arg("-cp")
+            .arg(&classpath)
+            .arg("dev.yog.api.ExportScalarProbe")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let requests = run(&[]);
+    assert!(
+        requests.status.success(),
+        "{}",
+        String::from_utf8_lossy(&requests.stderr)
+    );
+    let frames = String::from_utf8(requests.stdout).unwrap();
+    let names = [
+        "scalar_zero",
+        "scalar_one",
+        "scalar_unsigned",
+        "scalar_signed",
+        "scalar_misc",
+        "scalar_unit",
+    ];
+    let requests: Vec<_> = frames.lines().collect();
+    assert_eq!(requests.len(), names.len());
+    let replies: Vec<_> = names
+        .into_iter()
+        .zip(requests)
+        .map(|(name, frame)| hex_encode(&serve(name, &hex_decode(frame))))
+        .collect();
+    let checked = run(&replies);
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&checked.stdout).trim(), "PASS");
+    std::fs::remove_dir_all(&work).unwrap();
+}

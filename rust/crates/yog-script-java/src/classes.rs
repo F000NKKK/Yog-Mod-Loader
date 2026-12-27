@@ -493,6 +493,9 @@ impl Gen<'_> {
     /// An `extern` `[Service]` method: its request (a record of its
     /// parameters) called on the bus at the service's address.
     pub(crate) fn service(&mut self, d: &Decl, m: &Method, head: &str) {
+        if let Some(address) = crate::index::attribute_text(d, yog_script_ids::system::IMPORT) {
+            return self.native_import(m, head, &address);
+        }
         let Some(address) = self.service_address(d) else {
             return self.not_yet(
                 "an `extern` method without its `[Service]` address",

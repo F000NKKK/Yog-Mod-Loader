@@ -802,7 +802,14 @@ static i64 Double(i64 x) => x * 2;
 - `[Event]` on an `event`: `+=` listens to what Rust (or anyone) emits
   there; `Overloaded.Invoke(…)` emits it.
 - `[Provide]` on a method: Rust (or another mod) calls it at that address.
-- The attributes are `Yog.Native`'s (`Service`, `Event`,
+- For Rust's `#[yog_export]` functions, use `[Import("mod:method")]` on
+  an extern method. Unlike an ordinary framed `[Service]` request, a
+  single export parameter is packed directly; zero or multiple are
+  a record. The JVM scalar bridge retains the original signedness
+  and width (including all 64 bits of `u64`). Non-scalar imports are
+  diagnosed until descriptor-based record, optional, and result
+  lowering is available. The native Rust backend is unchanged.
+- The attributes are `Yog.Native`'s (`Service`, `Import`, `Event`,
   `Provide`): `using Yog.Native;`.
 - Run by the interpreter (`yog test`), an `extern` call panics unless the
   test provides the address itself (`[Provide]` in the test's source).

@@ -297,3 +297,70 @@ mod TooltipRegistration {
     assert!(java.contains("new dev.yog.script.yog.ItemText("), "{java}");
     assert!(java.contains("implements dev.yog.script.YsMod"), "{java}");
 }
+
+#[test]
+fn rust_export_imports_preserve_scalar_signedness_and_arity() {
+    let source = r#"
+using Yog.Native;
+[Import("probe:zero")] static extern u64 Zero();
+[Import("probe:one")] static extern u64 One(u64 value);
+[Import("probe:many")] static extern i64 Many(u32 a, i64 b, string c);
+[Import("probe:clear")] static extern void Clear();
+[Service("probe:service")] static extern i32 ServiceCall(i32 value);
+"#;
+    let checked = yog_script_analyze::check("T.ys", source);
+    assert!(checked.problems.is_empty(), "{:#?}", checked.problems);
+    let java = yog_script_java::compile("T.ys", source, &checked, "p")
+        .unwrap_or_else(|p| panic!("{p:#?}"))
+        .source;
+    for want in [
+        "YogExportCalls.call(\"probe:zero\", new dev.yog.api.YogExportScalar[] {  }",
+        "YogExportCalls.call(\"probe:one\", new dev.yog.api.YogExportScalar[] { dev.yog.api.YogExportScalar.U64 }",
+        "YogExportScalar.U32, dev.yog.api.YogExportScalar.I64, dev.yog.api.YogExportScalar.STRING",
+        "YogExportScalar.UNIT, Void.class",
+        "YogBus.call(\"probe:service\", new ServiceCallRequest(value)",
+    ] {
+        assert!(java.contains(want), "missing {want} in {java}");
+    }
+    assert!(!java.contains("OneRequest"), "{java}");
+}
+
+#[test]
+fn an_import_does_not_silently_erase_an_unsupported_record_or_optional() {
+    for source in [
+        r#"using Yog.Native;
+record Model(i32 X);
+[Import("probe:record")] static extern Model Read(Model value);"#,
+        r#"using Yog.Native;
+[Import("probe:optional")] static extern i32? Read(i32 value);"#,
+    ] {
+        let checked = yog_script_analyze::check("T.ys", source);
+        assert!(checked.problems.is_empty(), "{:#?}", checked.problems);
+        let errors = match yog_script_java::compile("T.ys", source, &checked, "p") {
+            Ok(_) => panic!("unsupported import compiled"),
+            Err(errors) => errors,
+        };
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("non-scalar Rust export")),
+            "{errors:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_rust_import_cannot_also_claim_a_framed_service_address() {
+    let source = r#"using Yog.Native;
+[Import("probe:rust")] [Service("probe:service")]
+static extern i32 Read(i32 value);"#;
+    let checked = yog_script_analyze::check("T.ys", source);
+    assert!(
+        checked
+            .problems
+            .iter()
+            .any(|p| p.message.contains("exactly one")),
+        "{:#?}",
+        checked.problems
+    );
+}

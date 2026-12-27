@@ -1,0 +1,6 @@
+namespace Yog.Native;
+
+/// Calls a Rust mod's typed exported function, not an ordinary bus service.
+/// Zero or several parameters form a record; one crosses directly.
+/// The JVM backend currently accepts scalar signatures.
+public sealed class Import(string address) : Attribute {}

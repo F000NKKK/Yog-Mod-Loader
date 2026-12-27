@@ -172,6 +172,8 @@ pub const ARGS_SUFFIX: &str = "Args";
 
 /// The bus's attributes (`Yog.Native`): a call, an event, a method provided.
 pub const SERVICE: &str = "Service";
+/// An extern call to a native Rust export, with its exact frame signature.
+pub const IMPORT: &str = "Import";
 pub const EVENT: &str = "Event";
 pub const PROVIDE: &str = "Provide";
 

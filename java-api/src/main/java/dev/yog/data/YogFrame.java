@@ -404,6 +404,7 @@ public final class YogFrame {
             while (true) {
                 if (at == from || shift >= VARINT_MAX_SHIFT) throw new YogData.DecodeException("no frame trailer", at);
                 int x = buf.get(--at) & 0xFF;
+                if (shift == VARINT_MAX_SHIFT - 1 && (x & BITS) > 1) throw new YogData.DecodeException("frame trailer exceeds 64 bits", at);
                 tableLen |= (long) (x & BITS) << shift;
                 if ((x & MORE) == 0) break;
                 shift += SHIFT;
@@ -433,6 +434,7 @@ public final class YogFrame {
                 } else {
                     x = u8(bodyEnd);
                 }
+                if (shift == VARINT_MAX_SHIFT - 1 && (x & BITS) > 1) throw new YogData.DecodeException("varint exceeds 64 bits", table ? tableAt : i);
                 v |= (long) (x & BITS) << shift;
                 if ((x & MORE) == 0) return v;
             }

@@ -136,6 +136,17 @@ macro_rules! bus_api {
     };
 }
 pub const BUS_CALL: &str = concat!(bus_api!(), sep!(), "call");
+/// Typed scalar calls to Rust exports, distinct from packed service records.
+pub const EXPORT_CALL: &str = concat!(
+    java_root!(),
+    sep!(),
+    "api",
+    sep!(),
+    "YogExportCalls",
+    sep!(),
+    "call"
+);
+pub const EXPORT_SCALAR: &str = concat!(java_root!(), sep!(), "api", sep!(), "YogExportScalar");
 /// A bus event emitted, listened to (at the default priority).
 pub const BUS_EMIT: &str = concat!(bus_api!(), sep!(), "emit");
 pub const BUS_ON: &str = concat!(bus_api!(), sep!(), "on");
