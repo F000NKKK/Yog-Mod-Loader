@@ -601,6 +601,18 @@ explicit byte bindings and early break/continue. The checked loop item
 type must exactly match the actual array item; mutable iteration and
 generic byte collection views remain unsupported by this native subset.
 
+Direct checked LINQ terminals on flat `u8[]` and concrete `List<u8>`
+now use the existing byte storage. `Count`, `LongCount` and `Any`
+inspect the length, `SequenceEqual` compares borrowed slices (including
+mixed array/list operands), and array `ToArray` makes a detached byte
+copy. No integer widening or intermediate collection is needed; the
+native comparison permits rustc to choose its optimized byte equality
+implementation. Dynamic byte collection interfaces and callback pipelines
+are not added by this change. The native regression checks all 256 byte
+values, empty inputs, boundary lengths, tail mismatches, detached copies,
+mixed operands and refusal of a dynamic IEnumerable in generated Rust
+debug and optimized builds. The JVM lowering and public API are unchanged.
+
 ### Native providers using owned models
 
 The public entry point and the decoded numeric wire signature of a
