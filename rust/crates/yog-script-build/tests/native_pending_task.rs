@@ -15,7 +15,7 @@ fn pending_tasks_select_runtime_automatically() {
     assert!(lower_project(&source).is_ok());
     let code = lower_project_with_runtime(&source).unwrap().code;
     assert!(code.contains("::yog_script_runtime::Task::start(async move"));
-    assert!(code.contains("observe().await?"));
+    assert!(code.contains("observe_value().await?"));
     assert!(code.contains("let v_alias = v_input.clone();"));
     assert!(code.contains("let v_same = v_alias.clone();"));
     assert_eq!(code.matches("pub const fn yog_scheduler_plan").count(), 1);
@@ -497,7 +497,7 @@ fn materialized_channel_operations_remain_eager_and_repeatably_observable() {
     assert!(code.contains(".write_task("));
     assert!(code.contains(".read().await?"));
     assert!(code.contains("v_pending.is_completed_successfully()"));
-    assert!(code.contains("v_pending.observe().await?"));
+    assert!(code.contains("v_pending.observe_value().await?"));
     assert!(code.contains("DriverPlan::Compute"));
     run_native(
         "ChannelTaskWork.ys",

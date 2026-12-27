@@ -10,6 +10,8 @@ one result, error or cancellation; dropping an unfinished source faults its
 observers. Awaiting is nonblocking, and dropping one observer removes its waker
 without cancelling the producer or other observers.
 
+Checked scalar await expressions borrow a task through a copy-valued observer. A ready success copies the scalar directly; a settled pending task uses the same terminal lock and waiter registry, without cloning either the task handle or the result Arc. Faults and cancellation preserve their original outcomes, and removing one observer never cancels the producer. The public owning TaskFuture/TaskOutcome path remains unchanged for host callers and reference payloads.
+
 The checked authored `TaskCompletionSource` and scalar `TaskCompletionSource<T>`
 local constructors use `ScriptCompletionSource<T>` over the same shared state.
 They expose Task, SetResult/TrySetResult, SetCanceled/TrySetCanceled and

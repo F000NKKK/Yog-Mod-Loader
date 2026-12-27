@@ -833,7 +833,7 @@ impl ReadyBody<'_> {
                 return Err("native non-scalar Task cannot be used as a scalar await".into());
             }
             self.suspends.set(true);
-            return Ok(format!("(*{task}.observe().await?)"));
+            return Ok(format!("({task}.observe_value().await?)"));
         }
         let rendered = match &task.kind {
             ExprKind::Ident(name) if self.tasks.contains(name) && self.types.is_local(task) => {

@@ -124,12 +124,23 @@ impl<T> Shared<T> {
         registration: &mut Option<usize>,
         cx: &Context<'_>,
     ) -> Poll<TaskOutcome<T>> {
+        self.poll_outcome(registration, cx, Clone::clone)
+    }
+
+    /// The scalar observer projects the terminal value while holding the
+    /// same publication lock. The projection is internal, never user code.
+    pub(crate) fn poll_outcome<R>(
+        &self,
+        registration: &mut Option<usize>,
+        cx: &Context<'_>,
+        project: impl Fn(&TaskOutcome<T>) -> R,
+    ) -> Poll<R> {
         let mut prepared = None;
         loop {
             let mut state = self.state.lock();
             if let State::Complete(outcome) = &*state {
                 *registration = None;
-                let result = outcome.clone();
+                let result = project(outcome);
                 drop(state);
                 return Poll::Ready(result);
             }

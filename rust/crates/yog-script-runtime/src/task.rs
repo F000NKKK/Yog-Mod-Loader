@@ -150,6 +150,53 @@ impl<T> Task<T> {
     }
 }
 
+impl<T: Copy> Task<T> {
+    /// Observe an authored scalar value without retaining another task/result
+    /// handle. The compiler borrows the task for the duration of this await.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn observe_value(&self) -> TaskValueFuture<'_, T> {
+        TaskValueFuture {
+            task: self,
+            registration: None,
+        }
+    }
+}
+
+/// A borrowed, repeatable copy-valued observation. It uses the same waiter
+/// registry as the owning observation; dropping it only unregisters its waker.
+#[doc(hidden)]
+pub struct TaskValueFuture<'a, T> {
+    task: &'a Task<T>,
+    registration: Option<usize>,
+}
+
+fn copy_outcome<T: Copy>(outcome: &TaskOutcome<T>) -> Result<T, TaskError> {
+    outcome.as_ref().map(|value| **value).map_err(Clone::clone)
+}
+
+impl<T: Copy> Future for TaskValueFuture<'_, T> {
+    type Output = Result<T, TaskError>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let observer = self.get_mut();
+        match &observer.task.storage {
+            Storage::Ready(outcome) => Poll::Ready(copy_outcome(outcome)),
+            Storage::Pending(shared) => {
+                shared.poll_outcome(&mut observer.registration, cx, copy_outcome)
+            }
+        }
+    }
+}
+
+impl<T> Drop for TaskValueFuture<'_, T> {
+    fn drop(&mut self) {
+        if let Storage::Pending(shared) = &self.task.storage {
+            shared.unregister(&mut self.registration);
+        }
+    }
+}
+
 impl<T> IntoFuture for Task<T> {
     type Output = TaskOutcome<T>;
     type IntoFuture = TaskFuture<T>;

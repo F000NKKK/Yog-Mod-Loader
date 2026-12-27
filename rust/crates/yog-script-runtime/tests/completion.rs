@@ -235,3 +235,102 @@ fn authored_exception_races_result_and_cancel_without_overwriting_winner() {
         assert_eq!(task.is_cancelled(), wins[2]);
     }
 }
+
+#[test]
+fn scalar_observation_shares_completion_and_unregisters_without_owning_a_handle() {
+    let source = TaskCompletionSource::new();
+    let task = source.task();
+    let abandoned = Arc::new(WakeCount::default());
+    let live = Arc::new(WakeCount::default());
+    let owning = Arc::new(WakeCount::default());
+    let mut first = Box::pin(task.observe_value());
+    let mut second = pin!(task.observe_value());
+    let mut shared = pin!(task.observe());
+    assert!(poll(first.as_mut(), &abandoned).is_pending());
+    assert!(poll(second.as_mut(), &live).is_pending());
+    assert!(poll(shared.as_mut(), &owning).is_pending());
+    drop(first);
+    assert!(source.try_set_result(f32::from_bits(0x7fc0_1234)));
+    assert_eq!(abandoned.0.load(Ordering::SeqCst), 0);
+    assert_eq!(live.0.load(Ordering::SeqCst), 1);
+    assert_eq!(owning.0.load(Ordering::SeqCst), 1);
+    for _ in 0..3 {
+        let Poll::Ready(Ok(value)) = poll(second.as_mut(), &live) else {
+            panic!("scalar")
+        };
+        assert_eq!(value.to_bits(), 0x7fc0_1234);
+    }
+    let Poll::Ready(Ok(value)) = poll(shared.as_mut(), &owning) else {
+        panic!("shared")
+    };
+    assert!(Arc::ptr_eq(&value, &task.result().unwrap().unwrap()));
+    assert_eq!(value.to_bits(), 0x7fc0_1234);
+    let ready = Task::from_result(-0.0f32);
+    let retained = ready.result().unwrap().unwrap();
+    assert_eq!(Arc::strong_count(&retained), 2);
+    let mut observer = pin!(ready.observe_value());
+    assert_eq!(Arc::strong_count(&retained), 2);
+    let Poll::Ready(Ok(value)) = poll(observer.as_mut(), &live) else {
+        panic!("ready")
+    };
+    assert_eq!(value.to_bits(), (-0.0f32).to_bits());
+    assert_eq!(Arc::strong_count(&retained), 2);
+
+    let source = TaskCompletionSource::<i64>::new();
+    let task = source.task();
+    let mut observer = pin!(task.observe_value());
+    assert!(poll(observer.as_mut(), &live).is_pending());
+    assert!(source.try_set_error(TaskError::fault("original")));
+    assert_eq!(
+        poll(observer.as_mut(), &live),
+        Poll::Ready(Err(TaskError::fault("original")))
+    );
+    let cancelled = Task::<i64>::from_error(TaskError::Cancelled);
+    let mut observer = pin!(cancelled.observe_value());
+    assert_eq!(
+        poll(observer.as_mut(), &live),
+        Poll::Ready(Err(TaskError::Cancelled))
+    );
+}
+
+#[test]
+#[ignore = "local release-mode scalar observation comparison"]
+fn scalar_observation_benchmark() {
+    use std::{hint::black_box, time::Instant};
+    const CALLS: usize = 1 << 20;
+    let ready = Task::from_result(42i64);
+    let source = TaskCompletionSource::new();
+    let pending = source.task();
+    assert!(source.try_set_result(42i64));
+    let mut cx = Context::from_waker(Waker::noop());
+    for (name, task) in [("ready", &ready), ("settled", &pending)] {
+        let mut owning = vec![];
+        let mut scalar = vec![];
+        for _ in 0..7 {
+            let start = Instant::now();
+            for _ in 0..CALLS {
+                let mut observer = pin!(black_box(task).observe());
+                let Poll::Ready(Ok(value)) = observer.as_mut().poll(&mut cx) else {
+                    panic!("ready")
+                };
+                black_box(*value);
+            }
+            owning.push(start.elapsed().as_secs_f64() * 1e9 / CALLS as f64);
+            let start = Instant::now();
+            for _ in 0..CALLS {
+                let mut observer = pin!(black_box(task).observe_value());
+                let Poll::Ready(Ok(value)) = observer.as_mut().poll(&mut cx) else {
+                    panic!("ready")
+                };
+                black_box(value);
+            }
+            scalar.push(start.elapsed().as_secs_f64() * 1e9 / CALLS as f64);
+        }
+        owning.sort_by(f64::total_cmp);
+        scalar.sort_by(f64::total_cmp);
+        eprintln!(
+            "{name}: owning {:.3} ns, scalar {:.3} ns; {owning:?} {scalar:?}",
+            owning[3], scalar[3]
+        );
+    }
+}

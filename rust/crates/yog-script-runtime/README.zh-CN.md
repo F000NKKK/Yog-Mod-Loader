@@ -7,6 +7,8 @@
 `TaskCompletionSource<T>` 设置成功、失败或取消结果。等待不会阻塞工作线程，
 取消单个观察者不会取消生产者。
 
+经检查的标量 await 表达式通过按值观察者借用任务：已就绪的成功结果直接复制，已完成的挂起任务重用原有终态锁和等待者注册表，无需克隆任务句柄或结果 Arc。故障、取消及移除观察者保持原语义。宿主调用及引用载荷的公开拥有式 TaskFuture/TaskOutcome 路径不变。
+
 原生代码生成支持局部 `TaskCompletionSource` 和标量
 `TaskCompletionSource<T>`，通过同一共享完成状态的 `ScriptCompletionSource<T>`
 实现 Task、SetResult/TrySetResult、SetCanceled/TrySetCanceled 及
