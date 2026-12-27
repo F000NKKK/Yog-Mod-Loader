@@ -6,26 +6,41 @@ public final class LoggerExternalScopeProvider implements dev.yog.script.logging
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void $describe(dev.yog.script.reflection.TypeDescription d) {
         d.Interface(dev.yog.script.Type.Of(dev.yog.script.logging.IExternalScopeProvider.class));
-        d.Field("_current", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.AsyncLocal.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.LoggerExternalScopeProvider.LogScope.class) }), o -> ((dev.yog.script.logging.LoggerExternalScopeProvider) o)._current, null);
+        d.Field("_current", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.AsyncLocal.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink.class) }), o -> ((dev.yog.script.logging.LoggerExternalScopeProvider) o)._current, null);
         d.Method("ForEachScope", 0, new String[] { "TState" }, (o, a) -> { ((dev.yog.script.logging.LoggerExternalScopeProvider) o).ForEachScope((dev.yog.script.Type) a[0], (dev.yog.script.Action2) a[1], a[2]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("callback", dev.yog.script.Type.Of(dev.yog.script.Action2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class), d.MethodParameter(0) }), false).Takes("state", d.MethodParameter(0), false);
-        d.Method("Report", dev.yog.script.reflection.MemberInfo.STATIC | dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] { "TState" }, (o, a) -> { dev.yog.script.logging.LoggerExternalScopeProvider.Report((dev.yog.script.Type) a[0], (dev.yog.script.logging.LoggerExternalScopeProvider.LogScope) a[1], (dev.yog.script.Action2) a[2], a[3]); return null; }).TakesTypes().Returns(dev.yog.script.Type.Of(Void.class)).Takes("scope", dev.yog.script.Type.Of(dev.yog.script.logging.LoggerExternalScopeProvider.LogScope.class), false).Takes("callback", dev.yog.script.Type.Of(dev.yog.script.Action2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class), d.MethodParameter(0) }), false).Takes("state", d.MethodParameter(0), false);
         d.Method("Push", 0, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LoggerExternalScopeProvider) o).Push((Object) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.IDisposable.class)).Takes("state", dev.yog.script.Type.Of(dev.yog.script.host.Object.class), false);
         d.Constructor(0, a -> new dev.yog.script.logging.LoggerExternalScopeProvider());
     }
-    public dev.yog.script.threading.AsyncLocal<dev.yog.script.logging.LoggerExternalScopeProvider.LogScope> _current;
+    public dev.yog.script.threading.AsyncLocal<dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink> _current;
     public LoggerExternalScopeProvider() {
         super();
-        this._current = dev.yog.script.Type.made(new dev.yog.script.threading.AsyncLocal<dev.yog.script.logging.LoggerExternalScopeProvider.LogScope>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.LoggerExternalScopeProvider.LogScope.class) });
+        this._current = dev.yog.script.Type.made(new dev.yog.script.threading.AsyncLocal<dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink.class) });
     }
     public <TState> void ForEachScope(dev.yog.script.Type $typeTState, dev.yog.script.Action2<Object, TState> callback, TState state) {
-        dev.yog.script.logging.LoggerExternalScopeProvider.<TState>Report($typeTState, _current.Value(), callback, state);
-    }
-    private static <TState> void Report(dev.yog.script.Type $typeTState, dev.yog.script.logging.LoggerExternalScopeProvider.LogScope scope, dev.yog.script.Action2<Object, TState> callback, TState state) {
+        final var scope = _current.Value();
         if (java.util.Objects.equals(scope, null)) {
             return;
         }
-        dev.yog.script.logging.LoggerExternalScopeProvider.<TState>Report($typeTState, scope.Parent, callback, state);
-        callback.Invoke(scope.State, state);
+        if (java.util.Objects.equals(scope.Parent(), null)) {
+            callback.Invoke(scope.State(), state);
+            return;
+        }
+        var states = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<Object>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) });
+        var current = scope;
+        while (true) {
+            states.Add(current.State());
+            final var parent = current.Parent();
+            if (java.util.Objects.equals(parent, null)) {
+                break;
+            }
+            current = parent;
+        }
+         {
+            var index = (states.Count() - 1);
+            for (; (index >= 0); index -= 1) {
+                callback.Invoke(states.get_Item(index), state);
+            }
+        }
     }
     public dev.yog.script.IDisposable Push(Object state) {
         final var scope = new dev.yog.script.logging.LoggerExternalScopeProvider.LogScope(this, state, _current.Value());
@@ -51,38 +66,57 @@ public final class LoggerExternalScopeProvider implements dev.yog.script.logging
             }
         }
     }
-    public static final class LogScope implements dev.yog.script.IDisposable {
+    public interface IScopeLink {
+        public static final dev.yog.script.Type $TYPE = dev.yog.script.Type.Declare(dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink.class, "System.Logging.IScopeLink", dev.yog.script.Type.INTERFACE, new String[] {  }, dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink::$describe);
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        private static void $describe(dev.yog.script.reflection.TypeDescription d) {
+            d.Property("State", 0, dev.yog.script.Type.Of(dev.yog.script.host.Object.class), o -> ((dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink) o).State(), null);
+            d.Property("Parent", 0, dev.yog.script.Type.Of(dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink.class), o -> ((dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink) o).Parent(), null);
+        }
+        Object State();
+        dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink Parent();
+    }
+    public static final class LogScope implements dev.yog.script.IDisposable, dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink {
         public static final dev.yog.script.Type $TYPE = dev.yog.script.Type.Declare(dev.yog.script.logging.LoggerExternalScopeProvider.LogScope.class, "System.Logging.LogScope", dev.yog.script.Type.CLASS | dev.yog.script.Type.SEALED, new String[] {  }, dev.yog.script.logging.LoggerExternalScopeProvider.LogScope::$describe);
         @SuppressWarnings({"unchecked", "rawtypes"})
         private static void $describe(dev.yog.script.reflection.TypeDescription d) {
             d.Interface(dev.yog.script.Type.Of(dev.yog.script.IDisposable.class));
+            d.Interface(dev.yog.script.Type.Of(dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink.class));
             d.Field("_provider", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.logging.LoggerExternalScopeProvider.class), o -> ((dev.yog.script.logging.LoggerExternalScopeProvider.LogScope) o)._provider, null);
             d.Field("_disposed", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.Cell.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) }), o -> ((dev.yog.script.logging.LoggerExternalScopeProvider.LogScope) o)._disposed, null);
-            d.Field("State", dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.host.Object.class), o -> ((dev.yog.script.logging.LoggerExternalScopeProvider.LogScope) o).State, null);
-            d.Field("Parent", dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.logging.LoggerExternalScopeProvider.LogScope.class), o -> ((dev.yog.script.logging.LoggerExternalScopeProvider.LogScope) o).Parent, null);
-            d.Constructor(0, a -> new dev.yog.script.logging.LoggerExternalScopeProvider.LogScope((dev.yog.script.logging.LoggerExternalScopeProvider) a[0], (Object) a[1], (dev.yog.script.logging.LoggerExternalScopeProvider.LogScope) a[2])).Takes("provider", dev.yog.script.Type.Of(dev.yog.script.logging.LoggerExternalScopeProvider.class), false).Takes("state", dev.yog.script.Type.Of(dev.yog.script.host.Object.class), false).Takes("parent", dev.yog.script.Type.Of(dev.yog.script.logging.LoggerExternalScopeProvider.LogScope.class), false);
+            d.Field("_state", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.host.Object.class), o -> ((dev.yog.script.logging.LoggerExternalScopeProvider.LogScope) o)._state, null);
+            d.Field("_parent", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink.class), o -> ((dev.yog.script.logging.LoggerExternalScopeProvider.LogScope) o)._parent, null);
+            d.Property("State", 0, dev.yog.script.Type.Of(dev.yog.script.host.Object.class), o -> ((dev.yog.script.logging.LoggerExternalScopeProvider.LogScope) o).State(), null);
+            d.Property("Parent", 0, dev.yog.script.Type.Of(dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink.class), o -> ((dev.yog.script.logging.LoggerExternalScopeProvider.LogScope) o).Parent(), null);
+            d.Constructor(0, a -> new dev.yog.script.logging.LoggerExternalScopeProvider.LogScope((dev.yog.script.logging.LoggerExternalScopeProvider) a[0], (Object) a[1], (dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink) a[2])).Takes("provider", dev.yog.script.Type.Of(dev.yog.script.logging.LoggerExternalScopeProvider.class), false).Takes("state", dev.yog.script.Type.Of(dev.yog.script.host.Object.class), false).Takes("parent", dev.yog.script.Type.Of(dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink.class), false);
             d.Method("ToString", dev.yog.script.reflection.MemberInfo.VIRTUAL, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LoggerExternalScopeProvider.LogScope) o).ToString()).Returns(dev.yog.script.Type.Of(dev.yog.script.host.String.class));
             d.Method("Dispose", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.logging.LoggerExternalScopeProvider.LogScope) o).Dispose(); return null; }).Returns(dev.yog.script.Type.Of(Void.class));
         }
         public dev.yog.script.logging.LoggerExternalScopeProvider _provider;
         public dev.yog.script.Cell<Boolean> _disposed;
-        public Object State;
-        public dev.yog.script.logging.LoggerExternalScopeProvider.LogScope Parent;
-        public LogScope(dev.yog.script.logging.LoggerExternalScopeProvider provider, Object state, dev.yog.script.logging.LoggerExternalScopeProvider.LogScope parent) {
+        public Object _state;
+        public dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink _parent;
+        public LogScope(dev.yog.script.logging.LoggerExternalScopeProvider provider, Object state, dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink parent) {
             super();
             this._disposed = dev.yog.script.Type.made(new dev.yog.script.Cell<Boolean>(false), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) });
             _provider = provider;
-            State = state;
-            Parent = parent;
+            _state = state;
+            _parent = parent;
+        }
+        public Object State() {
+            return _state;
+        }
+        public dev.yog.script.logging.LoggerExternalScopeProvider.IScopeLink Parent() {
+            return _parent;
         }
         public String ToString() {
-            var $t2 = State;
+            var $t2 = State();
             return ($t2 == null ? null : dev.yog.script.host.Object.ToString($t2));
         }
         public void Dispose() {
             if ((!_disposed.Replace(true))) {
                 var $t3 = _provider._current;
-                $t3.set_Value(Parent);
+                $t3.set_Value(Parent());
             }
         }
         @Override

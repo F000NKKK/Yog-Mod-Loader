@@ -1,0 +1,60 @@
+((java.util.function.Supplier<String>) () -> {
+    var provider=new dev.yog.script.logging.LoggerExternalScopeProvider();
+    var type=dev.yog.script.Type.Of(Object.class);
+    var result=new java.util.ArrayList<Object>();
+    dev.yog.script.Action2<Object,Object> collect=(state,unused)->result.add(state);
+    provider.ForEachScope(type,collect,null);
+    if(!result.isEmpty())return "empty scope";
+    var single=provider.Push("single");
+    provider.ForEachScope(type,collect,null);
+    provider.ForEachScope(type,collect,null);
+    if(!result.equals(java.util.List.of("single","single")))return "single scope was disposed by enumeration";
+    single.Dispose();
+    result.clear();
+    var outer=provider.Push("outer");var middle=provider.Push(null);var inner=provider.Push("inner");
+    var temp=new dev.yog.script.IDisposable[1];
+    // Mutation during the outer callback cannot change the traversal that
+    // was already captured, and enumeration cannot dispose a borrowed link.
+    provider.ForEachScope(type,(scope,unused)->{
+        result.add(scope);
+        if("outer".equals(scope)) {
+            inner.Dispose();
+            temp[0]=provider.Push("temporary");
+        }
+    },null);
+    if(!result.equals(java.util.Arrays.asList("outer",null,"inner")))return "snapshot changed during reentry";
+    result.clear();
+    provider.ForEachScope(type,collect,null);
+    if(!result.equals(java.util.Arrays.asList("outer",null,"temporary")))return "enumeration consumed caller scope";
+    temp[0].Dispose();middle.Dispose();outer.Dispose();
+    result.clear();
+    provider.ForEachScope(type,collect,null);
+    if(!result.isEmpty())return "scope stack not restored";
+    var failureOuter=provider.Push("failure-outer");
+    var failureInner=provider.Push("failure-inner");
+    var failure=new IllegalStateException("callback failure");
+    try {
+        provider.ForEachScope(type,(scope,unused)->{throw failure;},null);
+        return "callback failure swallowed";
+    } catch (IllegalStateException actual) {
+        if(actual!=failure)return "callback failure identity";
+    }
+    provider.ForEachScope(type,collect,null);
+    if(!result.equals(java.util.List.of("failure-outer","failure-inner")))return "failed callback consumed scopes";
+    failureInner.Dispose();failureOuter.Dispose();
+    result.clear();
+    final int count=32768;
+    var scopes=new dev.yog.script.IDisposable[count];
+    for(int i=0;i<count;i++)scopes[i]=provider.Push(i);
+    for(int repeat=0;repeat<2;repeat++) {
+        int[] next={0};
+        provider.ForEachScope(type,(scope,unused)->{
+            if(!java.util.Objects.equals(scope,next[0]++))throw new AssertionError("deep scope order");
+        },null);
+        if(next[0]!=count)return "deep scope count";
+    }
+    for(int i=count-1;i>=0;i--)scopes[i].Dispose();
+    provider.ForEachScope(type,collect,null);
+    if(!result.isEmpty())return "deep scope close";
+    return "PASS";
+}).get()
