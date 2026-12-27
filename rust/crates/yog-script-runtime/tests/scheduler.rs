@@ -549,3 +549,72 @@ fn cooperative_yield_suspends_without_timer_driver_and_is_repeatable_when_saved(
     let outside = Task::<()>::start_yield();
     assert!(matches!(outside.result(), Some(Err(TaskError::Fault(_)))));
 }
+
+struct PanickingFaultPayload;
+
+impl Drop for PanickingFaultPayload {
+    fn drop(&mut self) {
+        panic!("fault payload destructor");
+    }
+}
+
+#[test]
+fn eager_frame_preserves_fault_when_panic_payload_drop_panics() {
+    let task = yog_script_runtime::Task::<i32>::start(async {
+        std::panic::panic_any(PanickingFaultPayload);
+    });
+    assert_eq!(
+        task.result(),
+        Some(Err(TaskError::fault("non-string panic payload")))
+    );
+    assert!(task.is_faulted());
+}
+
+#[test]
+fn suspended_worker_preserves_fault_when_panic_payload_drop_panics() {
+    let scheduler = scheduler(2);
+    let source = TaskCompletionSource::new();
+    let gate = source.task();
+    let task = scheduler.with_context(|| {
+        yog_script_runtime::Task::<i32>::start(async move {
+            gate.observe().await?;
+            std::panic::panic_any(PanickingFaultPayload);
+        })
+    });
+    assert!(!task.is_completed());
+    source.try_set_result(());
+    assert_eq!(
+        wait(task.observe()),
+        Err(TaskError::fault("non-string panic payload"))
+    );
+    assert!(task.is_faulted());
+    assert_eq!(
+        *wait(scheduler.spawn(async { 7 }).task().observe()).unwrap(),
+        7
+    );
+}
+
+fn assert_batch_fault(workers: usize) {
+    let scheduler = scheduler(workers);
+    let failure = wait(scheduler.map_owned(vec![1, 2], |value| {
+        if value == 1 {
+            std::panic::panic_any(PanickingFaultPayload);
+        }
+        Ok(value)
+    }));
+    assert_eq!(failure, Err(TaskError::fault("non-string panic payload")));
+    assert_eq!(
+        wait(scheduler.map_owned(vec![3, 4], Ok)).unwrap(),
+        vec![3, 4]
+    );
+}
+
+#[test]
+fn direct_owned_batch_keeps_original_fault() {
+    assert_batch_fault(1);
+}
+
+#[test]
+fn parallel_owned_batch_keeps_original_fault() {
+    assert_batch_fault(2);
+}

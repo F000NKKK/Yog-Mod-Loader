@@ -1,6 +1,6 @@
 //! CPU batches transfer owned, independent work to the existing scheduler.
 //! The barrier publishes results in input order, not completion order.
-use crate::{TaskError, scheduler::panic_text};
+use crate::TaskError;
 use std::{
     num::NonZeroUsize,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -47,7 +47,7 @@ where
             if error.is_cancelled() {
                 TaskError::Cancelled
             } else {
-                TaskError::Fault(panic_text(&*error.into_panic()))
+                TaskError::from_panic(error.into_panic())
             }
         })?;
         ordered[index] = Some(result?);
@@ -67,6 +67,6 @@ fn run_group<T, R>(
         input.into_iter().map(operation).collect()
     })) {
         Ok(result) => result,
-        Err(panic) => Err(TaskError::Fault(panic_text(&*panic))),
+        Err(panic) => Err(TaskError::from_panic(panic)),
     }
 }

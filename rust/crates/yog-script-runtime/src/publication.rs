@@ -17,7 +17,7 @@ impl Publication {
             if self.failure.is_none() {
                 self.failure = Some(payload);
             } else {
-                Self::discard(payload);
+                discard_panic_payload(payload);
             }
         }
     }
@@ -25,20 +25,20 @@ impl Publication {
     pub(crate) fn finish(self) {
         if let Some(payload) = self.failure {
             if std::thread::panicking() {
-                Self::discard(payload);
+                discard_panic_payload(payload);
             } else {
                 resume_unwind(payload);
             }
         }
     }
+}
 
-    fn discard(payload: Box<dyn Any + Send>) {
-        // A custom panic payload can itself panic on drop. Preserve the
-        // earlier failure and do not let an arbitrary destructor abort the
-        // remaining publication or the producer's existing unwind.
-        if let Err(nested) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
-            std::mem::forget(nested);
-        }
+/// Drop an arbitrary caught unwind payload without replacing the original fault.
+pub(crate) fn discard_panic_payload(payload: Box<dyn Any + Send>) {
+    // A custom panic payload can itself panic on drop. Preserve the earlier
+    // failure and avoid recursively dropping a second arbitrary payload.
+    if let Err(nested) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+        std::mem::forget(nested);
     }
 }
 

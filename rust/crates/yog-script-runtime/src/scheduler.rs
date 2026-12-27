@@ -3,7 +3,6 @@
 //! determines which ready frame runs, and parks when there is no ready work.
 
 use std::{
-    any::Any,
     future::{Future, poll_fn},
     io,
     num::NonZeroUsize,
@@ -233,7 +232,7 @@ pub(crate) fn start_timer(duration: Duration, token: &CancellationToken) -> Task
     };
     let timer = match catch_unwind(AssertUnwindSafe(|| tokio::time::sleep(duration))) {
         Ok(timer) => timer,
-        Err(panic) => return Task::from_error(TaskError::Fault(panic_text(&*panic))),
+        Err(panic) => return Task::from_error(TaskError::from_panic(panic)),
     };
     // A None token does not allocate or register cancellation observation.
     if !token.can_be_cancelled() {
@@ -338,16 +337,6 @@ where
 {
     match catch_unwind(AssertUnwindSafe(|| future.poll(cx))) {
         Ok(result) => result,
-        Err(panic) => Poll::Ready(Err(TaskError::Fault(panic_text(&*panic)))),
-    }
-}
-
-pub(crate) fn panic_text(payload: &(dyn Any + Send)) -> Arc<str> {
-    if let Some(message) = payload.downcast_ref::<String>() {
-        Arc::from(message.as_str())
-    } else if let Some(message) = payload.downcast_ref::<&str>() {
-        Arc::from(*message)
-    } else {
-        Arc::from("non-string panic payload")
+        Err(panic) => Poll::Ready(Err(TaskError::from_panic(panic))),
     }
 }

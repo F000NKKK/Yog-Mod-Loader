@@ -39,7 +39,10 @@ impl PreparedDeadline {
         let sleep = catch_unwind(AssertUnwindSafe(|| {
             tokio::time::sleep_until(tokio::time::Instant::from_std(due))
         }))
-        .map_err(|_| TaskError::fault("cancellation deadline requires a timer driver"))?;
+        .map_err(|payload| {
+            crate::publication::discard_panic_payload(payload);
+            TaskError::fault("cancellation deadline requires a timer driver")
+        })?;
         Ok(Self { handle, sleep })
     }
 }

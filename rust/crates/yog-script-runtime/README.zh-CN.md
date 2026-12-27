@@ -19,6 +19,8 @@ TrySetException 不分配结果内存。暂不支持任意逃逸别名、Error �
 `CancellationSource` 与 `CancellationToken` 提供共享的协作式取消信号；
 `spawn_with_cancellation` 同时等待取消和任务结果。取消只在暂停点生效。
 
+在捕获 unwind 的边界，先保存原始任务故障，再释放 panic 载荷。即使自定义载荷的析构函数再次 panic，也不会将原始故障替换为取消、其他错误消息或同步 unwind。此规则适用于立即执行和挂起的原生帧以及直接和并行的拥有式批处理；panic hook 仍正常执行。
+
 显式连接 runtime 的实验性生成模式已经支持有限的标量 async
 （`i32`、`i64`、`f32`、`f64`、`bool`）、等待 Task、
 计时器和取消；已就绪的任务无需启动新调度器。`f32` 任务及通道保留原始位宽和传输位，

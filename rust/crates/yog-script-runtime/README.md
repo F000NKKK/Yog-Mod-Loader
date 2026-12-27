@@ -35,6 +35,8 @@ is cooperative at suspension points: blocking calls and CPU-only code are not
 forcibly interrupted. The host owns the scheduler and may explicitly shut it down
 with a timeout at the synchronous application boundary.
 
+At an unwind boundary, the original task fault is materialized before disposing of the panic payload. A custom payload whose destructor panics cannot replace that fault with cancellation, a different message, or a synchronous unwind. This applies to eager and suspended native frames and direct/parallel owned batches; panic hooks still run normally.
+
 The `yog-script-generator script File.ys` native path automatically
 links this crate when a checked continuation needs a scheduler, including
 static scalar Task-input continuations

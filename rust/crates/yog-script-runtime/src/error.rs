@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{any::Any, fmt};
 use yog_sync::Arc;
 
 /// A terminal task failure, shared by every observer.
@@ -17,6 +17,20 @@ impl TaskError {
     #[must_use]
     pub fn fault(message: impl Into<Arc<str>>) -> Self {
         Self::Fault(message.into())
+    }
+
+    // Convert the original unwind before running its destructor. A second
+    // arbitrary panic must not replace the scheduled task's outcome.
+    pub(crate) fn from_panic(payload: Box<dyn Any + Send>) -> Self {
+        let message = if let Some(message) = payload.downcast_ref::<String>() {
+            Arc::from(message.as_str())
+        } else if let Some(message) = payload.downcast_ref::<&str>() {
+            Arc::from(*message)
+        } else {
+            Arc::from("non-string panic payload")
+        };
+        crate::publication::discard_panic_payload(payload);
+        Self::Fault(message)
     }
 }
 
