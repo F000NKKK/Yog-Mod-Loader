@@ -80,13 +80,18 @@ impl<'p> Interp<'p> {
                 params,
                 body,
                 asynchronous,
-            } => Ok(Value::Fn(Rc::new(Closure {
-                params: params.clone(),
-                body: body.clone(),
-                scopes: self.scopes.clone(),
-                this: self.this.clone(),
-                asynchronous: *asynchronous,
-            }))),
+            } => {
+                let cloned = body.clone();
+                let types = self.lambda_types(body, &cloned);
+                Ok(Value::Fn(Rc::new(Closure {
+                    params: params.clone(),
+                    body: cloned,
+                    types,
+                    scopes: self.scopes.clone(),
+                    this: self.this.clone(),
+                    asynchronous: *asynchronous,
+                })))
+            }
             ExprKind::Switch { expr, arms } => self.switch(expr, arms, e.span),
             ExprKind::Is { expr, pattern } => {
                 let v = self.eval(expr)?;

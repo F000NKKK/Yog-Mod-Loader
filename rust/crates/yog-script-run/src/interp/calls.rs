@@ -4,12 +4,10 @@
 
 use std::rc::Rc;
 
-use yog_script_analyze::ast::{
-    Arg, Decl, DeclKind, Expr, ExprKind, LambdaBody, Method, Modifier, Pass,
-};
+use yog_script_analyze::ast::{Arg, DeclKind, Expr, ExprKind, LambdaBody, Method, Modifier, Pass};
 use yog_script_analyze::token::Span;
 
-use super::{Interp, Run, Stop};
+use super::{Interp, Run, Stop, owned_code::LocalFunction};
 use crate::program::Member;
 use crate::value::{Closure, Value};
 
@@ -193,22 +191,24 @@ impl<'p> Interp<'p> {
             std::mem::replace(&mut self.scopes, c.scopes.clone()),
             std::mem::replace(&mut self.this, c.this.clone()),
         );
-        let out = self.scoped(|i| {
-            let params = &c.params;
-            if params.is_empty() && given.len() == 1 {
-                i.bind(yog_script_analyze::ast::IT, given[0].clone());
-            }
-            for (p, v) in params.iter().zip(given) {
-                i.bind(&p.name.text, v);
-            }
-            match &c.body {
-                LambdaBody::Expr(e) => i.eval(e),
-                LambdaBody::Block(stmts) => match stmts.iter().try_for_each(|s| i.stmt(s)) {
-                    Ok(()) => Ok(Value::Void),
-                    Err(Stop::Return(v)) => Ok(v),
-                    Err(e) => Err(e),
-                },
-            }
+        let out = self.with_owned_types(&c.types, |i| {
+            i.scoped(|i| {
+                let params = &c.params;
+                if params.is_empty() && given.len() == 1 {
+                    i.bind(yog_script_analyze::ast::IT, given[0].clone());
+                }
+                for (p, v) in params.iter().zip(given) {
+                    i.bind(&p.name.text, v);
+                }
+                match &c.body {
+                    LambdaBody::Expr(e) => i.eval(e),
+                    LambdaBody::Block(stmts) => match i.run_block_stmts(stmts) {
+                        Ok(()) => Ok(Value::Void),
+                        Err(Stop::Return(v)) => Ok(v),
+                        Err(e) => Err(e),
+                    },
+                }
+            })
         });
         (self.scopes, self.this) = outer;
         if c.asynchronous {
@@ -241,26 +241,28 @@ fn packed(m: &Method, mut given: Vec<Value>) -> Vec<Value> {
 
 impl<'p> Interp<'p> {
     /// Local function `name` in reach, if there's one.
-    fn local_fn(&self, name: &str) -> Option<std::rc::Rc<Decl>> {
+    fn local_fn(&self, name: &str) -> Option<LocalFunction> {
         self.local_fns
             .iter()
             .rev()
-            .find(|d| matches!(&d.kind, DeclKind::Method(m) if m.name.text == name))
+            .find(|d| matches!(&d.decl.kind, DeclKind::Method(m) if m.name.text == name))
             .cloned()
     }
 
     /// Local function `d` run with `given`, the block's locals in reach.
-    fn run_local_fn(&mut self, d: std::rc::Rc<Decl>, given: Vec<Value>) -> Run<Value> {
-        let DeclKind::Method(m) = &d.kind else {
+    fn run_local_fn(&mut self, d: LocalFunction, given: Vec<Value>) -> Run<Value> {
+        let DeclKind::Method(m) = &d.decl.kind else {
             return Ok(Value::Void);
         };
-        let ran = self.scoped(|i| {
-            for (p, v) in m.params.iter().zip(given) {
-                i.bind(&p.name.text, v);
-            }
-            i.body(m.body.as_ref())
+        let ran = self.with_owned_types(&d.types, |i| {
+            i.scoped(|i| {
+                for (p, v) in m.params.iter().zip(given) {
+                    i.bind(&p.name.text, v);
+                }
+                i.body(m.body.as_ref())
+            })
         })?;
-        Ok(if d.has(Modifier::Async) {
+        Ok(if d.decl.has(Modifier::Async) {
             Value::done(ran)
         } else {
             ran

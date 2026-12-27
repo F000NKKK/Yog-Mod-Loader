@@ -7,17 +7,24 @@ use crate::value::Value;
 
 impl<'p> Interp<'p> {
     pub(crate) fn block(&mut self, b: &Block) -> Run<()> {
-        self.scoped(|i| {
-            // Its local functions, called anywhere in it.
-            let depth = i.local_fns.len();
-            i.local_fns.extend(b.stmts.iter().filter_map(|s| match s {
-                Stmt::Function(d) => Some(std::rc::Rc::new((**d).clone())),
+        self.scoped(|i| i.run_block_stmts(&b.stmts))
+    }
+
+    /// The local functions of both ordinary blocks and block lambdas are
+    /// available throughout their lexical statement list.
+    pub(super) fn run_block_stmts(&mut self, stmts: &[Stmt]) -> Run<()> {
+        let depth = self.local_fns.len();
+        let functions: Vec<_> = stmts
+            .iter()
+            .filter_map(|s| match s {
+                Stmt::Function(d) => Some(self.local_function(d)),
                 _ => None,
-            }));
-            let ran = i.run_stmts(&b.stmts);
-            i.local_fns.truncate(depth);
-            ran
-        })
+            })
+            .collect();
+        self.local_fns.extend(functions);
+        let ran = self.run_stmts(stmts);
+        self.local_fns.truncate(depth);
+        ran
     }
 
     pub(crate) fn stmt(&mut self, s: &Stmt) -> Run<()> {

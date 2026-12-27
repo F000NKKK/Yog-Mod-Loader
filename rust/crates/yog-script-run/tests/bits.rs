@@ -164,3 +164,85 @@ fn legacy_program_accepts_width_independent_rules_only() {
         assert!(err.message.contains("checked integer width"));
     }
 }
+
+#[test]
+fn copied_executable_trees_preserve_checked_width() {
+    let source = r#"
+i32 Apply(Func<i32, i32> f, i32 x) => f(x);
+i64 WideApply(Func<i64, i64> f, i64 x) => f(x);
+i32 NarrowLambda(i32 n) => Apply(x => x << n, 1);
+i64 WideLambda(i32 n) => WideApply(x => x << n, 1i64);
+i32 Local(i32 n) {
+    i32 Shift(i32 x) { let mut v = x; v <<= n; return v; }
+    return Shift(1);
+}
+i64 WideLocal(i32 n) {
+    i64 Shift(i64 x) => x << n;
+    return Shift(1i64);
+}
+i32 Nested(i32 n) => Apply(x => Apply(y => y << n, x), 1);
+i32 LocalInLambda(i32 n) => Apply(x => { i32 Shift(i32 v) => v << n; return Shift(x); }, 1);
+Func<i32, i32> Make(i32 n) => x => x << n;
+i32 Escaped(i32 n) { let f = Make(n); return f(1); }
+i32 LambdaInLocal(i32 n) {
+    i32 Shift(i32 x) => Apply(y => y << n, x);
+    return Shift(1);
+}
+"#;
+    let checked = check("CopiedBits.ys", source);
+    assert!(checked.problems.is_empty(), "{:#?}", checked.problems);
+    let program = Program::of(&[&system::DECLS, &checked.file.decls]).with_types([&checked.types]);
+    let mut run = Interp::new(&program);
+    for n in [-65i32, -33, -1, 0, 31, 32, 63, 64, 65] {
+        for method in [
+            "NarrowLambda",
+            "Local",
+            "Nested",
+            "LocalInLambda",
+            "LambdaInLocal",
+            "Escaped",
+        ] {
+            assert_eq!(
+                call(&mut run, method, &[n.into()]),
+                Value::Int(1i32.wrapping_shl(n as u32).into())
+            );
+        }
+        for method in ["WideLambda", "WideLocal"] {
+            assert_eq!(
+                call(&mut run, method, &[n.into()]),
+                Value::Int(1i64.wrapping_shl(n as u32))
+            );
+        }
+    }
+}
+
+#[test]
+fn copied_types_do_not_collide_across_sources_or_legacy_runs() {
+    let a = check(
+        "A.ys",
+        "i32 A(i32 x) { Func<i32, i32> f = y => y << 32; return f(x); }",
+    );
+    let b = check(
+        "B.ys",
+        "i64 B(i64 x) { Func<i64, i64> f = y => y << 32; return f(x); }",
+    );
+    assert!(a.problems.is_empty(), "{:#?}", a.problems);
+    assert!(b.problems.is_empty(), "{:#?}", b.problems);
+    let sources = [
+        &*system::DECLS,
+        a.file.decls.as_slice(),
+        b.file.decls.as_slice(),
+    ];
+    let program = Program::of(&sources).with_types([&a.types, &b.types]);
+    let mut run = Interp::new(&program);
+    for _ in 0..128 {
+        assert_eq!(call(&mut run, "A", &[1]), Value::Int(1));
+        assert_eq!(call(&mut run, "B", &[1]), Value::Int(1i64 << 32));
+    }
+    let legacy = Program::of(&sources);
+    let mut run = Interp::new(&legacy);
+    for name in ["A", "B"] {
+        let err = run.call(name, vec![Value::Int(1)]).unwrap_err();
+        assert!(err.message.contains("checked integer width"));
+    }
+}

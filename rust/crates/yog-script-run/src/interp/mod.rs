@@ -10,6 +10,7 @@ mod goto;
 mod macros;
 mod objects;
 mod ops;
+pub(crate) mod owned_code;
 mod patterns;
 mod properties;
 mod statics;
@@ -18,7 +19,7 @@ mod switch;
 
 use std::collections::HashMap;
 
-use yog_script_analyze::ast::{Decl, Method, MethodBody};
+use yog_script_analyze::ast::{Method, MethodBody};
 use yog_script_analyze::token::Span;
 
 use crate::program::Program;
@@ -62,7 +63,8 @@ pub struct Interp<'p> {
     /// The type whose method is running (its statics reached by name).
     class: Option<&'p str>,
     /// The local functions in reach, innermost last.
-    local_fns: Vec<std::rc::Rc<Decl>>,
+    local_fns: Vec<owned_code::LocalFunction>,
+    active_types: Vec<std::rc::Rc<owned_code::ExpressionTypes>>,
     /// The length of what's being indexed: what `^n` counts back from.
     counted: Option<i64>,
 }
@@ -90,6 +92,7 @@ impl<'p> Interp<'p> {
             statics: HashMap::new(),
             class: None,
             local_fns: Vec::new(),
+            active_types: Vec::new(),
             counted: None,
         }
     }

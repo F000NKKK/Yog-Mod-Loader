@@ -55,13 +55,13 @@ impl Interp<'_> {
     }
 
     fn bit_result(&self, expr: &Expr, narrow: Option<i64>, wide: i64) -> Run<Value> {
-        match self.program.expression_type(expr) {
+        match self.expression_type(expr) {
             Some(Type::I32) => narrow
                 .map(Value::Int)
                 .ok_or_else(|| self.stop("i32 bit operand out of range".to_string(), expr.span)),
             Some(Type::I64) => Ok(Value::Int(wide)),
-            // Legacy Program::of callers may not supply exact checker metadata
-            // (including copied expression trees). Only evaluate when both
+            // Legacy Program::of callers may not supply exact checker metadata.
+            // Only evaluate when both
             // supported signed widths provably produce the same result.
             None if narrow == Some(wide) => Ok(Value::Int(wide)),
             None => self.panic("bit operation requires checked integer width", expr.span),

@@ -88,3 +88,25 @@ string WidenedBit(string input) { let x = 1i64 << 32; return "" + x; }
         Some(Ok("4294967296".to_string()))
     );
 }
+
+#[test]
+fn procedural_macros_keep_width_inside_copied_functions() {
+    use yog_script_analyze::macros::ProcMacros;
+    let narrow = r#"using System.Meta;
+[ProcMacro]
+string NarrowCopy(string input) { i32 Shift(i32 x) => x << 32; return "" + Shift(1); }
+"#;
+    let wide = r#"using System.Meta;
+[ProcMacro]
+string WideCopy(string input) { Func<i64, i64> shift = x => x << 32; return "" + shift(1i64); }
+"#;
+    let lib = MacroLibrary::load(&[
+        ("NarrowCopy.ys".to_string(), narrow.to_string()),
+        ("WideCopy.ys".to_string(), wide.to_string()),
+    ])
+    .unwrap_or_else(|problems| panic!("{problems:#?}"));
+    for _ in 0..16 {
+        assert_eq!(lib.call("NarrowCopy", ""), Some(Ok("1".to_string())));
+        assert_eq!(lib.call("WideCopy", ""), Some(Ok("4294967296".to_string())));
+    }
+}

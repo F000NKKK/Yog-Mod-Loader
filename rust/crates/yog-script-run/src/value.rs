@@ -50,6 +50,7 @@ pub struct Case {
 pub struct Closure {
     pub params: Vec<LambdaParam>,
     pub body: LambdaBody,
+    pub(crate) types: crate::interp::owned_code::OwnedTypes,
     pub scopes: Vec<HashMap<String, Value>>,
     pub this: Option<Value>,
     /// An `async` lambda: what it gives is a task.

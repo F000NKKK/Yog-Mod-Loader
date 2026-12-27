@@ -78,6 +78,10 @@ impl<'a> Program<'a> {
         self
     }
 
+    pub(crate) fn has_checked_types(&self) -> bool {
+        !self.checked_types.is_empty()
+    }
+
     pub(crate) fn expression_type(&self, expr: &Expr) -> Option<&Type> {
         self.checked_types.iter().find_map(|types| types.of(expr))
     }
