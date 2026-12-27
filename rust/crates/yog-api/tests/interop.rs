@@ -4,7 +4,7 @@
 
 use yog_api::yog_data::Schema;
 use yog_api::yog_data::frame::{Packer, read_frame};
-use yog_api::{YogBytes, YogReply, import, yog_export};
+use yog_api::{Message, YogBytes, YogReply, import, yog_export};
 
 #[yog_export]
 pub fn scale(v: i32, by: i32) -> i32 {
@@ -34,7 +34,69 @@ pub fn rename(pipe: Pipe, name: String) -> Pipe {
 import! {
     from "other" {
         pub fn scale(v: i32, by: i32) -> i32;
+        pub fn explode(code: u32) -> u32;
+        pub fn rename(pipe: Pipe, name: String) -> Pipe;
+        pub fn stored() -> u64;
+        pub fn configure(registry: &mut yog_api::Registry, spec: SignalSpec) -> Result<Option<SignalSpec>, String>;
     }
+}
+
+#[yog_export]
+#[derive(Debug, Clone, PartialEq)]
+pub enum Mode {
+    Disabled,
+    Signal { channels: u16, attenuation: u8 },
+}
+
+#[yog_export]
+#[derive(Debug, Clone, PartialEq)]
+pub struct SignalSpec {
+    pub pipe: Pipe,
+    pub modes: Vec<Mode>,
+    pub optional: Option<u16>,
+}
+
+#[yog_export]
+pub fn configure(
+    _registry: &mut yog_api::Registry,
+    spec: SignalSpec,
+) -> Result<Option<SignalSpec>, String> {
+    Ok(Some(spec))
+}
+
+#[test]
+fn offline_import_descriptors_match_the_actual_provider_wire_shapes() {
+    let declared = other::__yog_import_descriptors();
+    let exports = yog_api::__yog_export_registry().lock();
+    assert_eq!(declared.len(), 5);
+    for contract in &declared {
+        let name = contract
+            .address
+            .strip_prefix("other:")
+            .expect("import namespace");
+        let provider = exports.iter().find(|e| e.name == name).expect("provider");
+        let (request, reply) = (provider.shapes)();
+        assert_eq!(contract.kind, yog_api::event::bus::AddressKind::Service);
+        assert_eq!(contract.shape, request.describe(), "{name} request");
+        assert_eq!(contract.reply, Some(reply.describe()), "{name} reply");
+    }
+
+    // The exported function takes the record itself, not a second wrapper.
+    let configure = declared
+        .iter()
+        .find(|d| d.address == "other:configure")
+        .expect("spec");
+    assert_eq!(configure.shape, SignalSpec::shape().describe());
+    assert_eq!(
+        configure.reply,
+        Some(<Result<Option<SignalSpec>, String>>::shape().describe())
+    );
+    // The contract is itself Yog Data and requires no runtime or manual IDL.
+    let bytes = declared.to_bytes();
+    assert_eq!(
+        Vec::<yog_api::event::bus::Descriptor>::from_bytes(&bytes),
+        Some(declared)
+    );
 }
 
 /// Runs export `name`'s provider on `payload` (a frame of its arguments): its status and reply.

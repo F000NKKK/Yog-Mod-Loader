@@ -154,6 +154,20 @@ declared shape, at the boundary), and bindings (Rust, Java records, the
 IDE's TypeScript and a live browser of a running game's addresses and
 nanites).
 
+An imported mod's wire contracts can also be inspected **offline**. Each
+`import!` module (including a generated exports crate) exposes a hidden
+`__yog_import_descriptors()` hook for binding tools. The descriptors use
+the same `Schema::shape().describe()` calls as the provider: a single
+argument is its own shape, zero or several arguments are a record, and
+the reply is the exported return type, not the caller's outer
+`Option` for an absent provider. Provider documentation and implemented
+interfaces remain the live bus's responsibility. Generated argument records
+use a non-metadata shape name, so their definitions survive serialization.
+The hook supplies metadata for generating bindings; it does not itself
+generate a Yog Script or JVM call adapter. Types currently described as
+`Shape::Any` (including `Result<T, E>`) need a richer shared schema before
+tools can generate checked bindings for those values.
+
 ## Shared memory between Rust and Java
 
 Rust and Java live in one process, so a message needn't be copied into a

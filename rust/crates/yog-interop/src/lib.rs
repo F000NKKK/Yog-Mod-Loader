@@ -117,6 +117,9 @@ fn args_of(name: &syn::Ident, params: &[(syn::Ident, syn::Type)]) -> Args {
         };
     }
     let args = format_ident!("__YogArgs_{}", name);
+    // Leading underscores mark source-only metadata in Yog Data maps.
+    // Keep the private Rust symbol but give its schema a non-metadata name.
+    let shape_name = format!("YogArgs::{}", name);
     let fields = params.iter().map(|(n, t)| quote! { #n: #t });
     let names: Vec<&syn::Ident> = params.iter().map(|(n, _)| n).collect();
     let derive = schema_derive();
@@ -127,6 +130,7 @@ fn args_of(name: &syn::Ident, params: &[(syn::Ident, syn::Type)]) -> Args {
             // Named after the function (`__YogArgs_give_item`), which is snake case.
             #[allow(non_camel_case_types)]
             #derive
+            #[data(rename = #shape_name)]
             struct #args { #(#fields),* }
         },
         pack: quote! { &#args { #(#names),* } },
@@ -346,16 +350,34 @@ pub fn import(input: TokenStream) -> TokenStream {
     let mod_name = &import_block.mod_name;
     let mod_ident = format_ident!("{}", mod_name.replace('-', "_"));
     let mut items = proc_macro2::TokenStream::new();
+    let mut descriptors = Vec::new();
     for item in &import_block.items {
         match item {
-            ImportItem::Func(func) => items.extend(generate_import_fn(func, mod_name)),
+            ImportItem::Func(func) => {
+                let generated = generate_import_fn(func, mod_name);
+                items.extend(generated.item);
+                descriptors.push(generated.descriptor);
+            }
             ImportItem::Type(t) => {
                 let derive = schema_derive();
                 items.extend(quote! { #derive #t });
             }
         }
     }
-    TokenStream::from(quote! { pub mod #mod_ident { use super::*; #items } })
+    TokenStream::from(quote! {
+        pub mod #mod_ident {
+            use super::*;
+            #items
+
+            /// The declared wire contracts, available without loading either mod.
+            /// Documentation and implemented interfaces belong to the live provider.
+            #[doc(hidden)]
+            #[must_use]
+            pub fn __yog_import_descriptors() -> ::std::vec::Vec<::yog_api::event::bus::Descriptor> {
+                ::std::vec![#(#descriptors),*]
+            }
+        }
+    })
 }
 
 /// An imported function: `pub fn name(args) -> Out;` (a body, if written, is ignored).
@@ -364,7 +386,13 @@ struct ImportFn {
     sig: syn::Signature,
 }
 
-fn generate_import_fn(func: &ImportFn, mod_name: &str) -> proc_macro2::TokenStream {
+/// A caller and the offline descriptor derived from its exact request and reply.
+struct ImportedFunction {
+    item: proc_macro2::TokenStream,
+    descriptor: proc_macro2::TokenStream,
+}
+
+fn generate_import_fn(func: &ImportFn, mod_name: &str) -> ImportedFunction {
     let name = &func.sig.ident;
     let name_str = name.to_string();
     let vis = &func.vis;
@@ -378,14 +406,25 @@ fn generate_import_fn(func: &ImportFn, mod_name: &str) -> proc_macro2::TokenStre
     let output = output_type(&func.sig);
     let names: Vec<&syn::Ident> = params.iter().map(|(n, _)| n).collect();
     let types: Vec<&syn::Type> = params.iter().map(|(_, t)| t).collect();
-    quote! {
+    let item = quote! {
         #args_def
 
         /// The other mod's answer; `None` when it isn't loaded or failed (see its log).
         #vis fn #name(#(#names: #types),*) -> ::std::option::Option<#output> {
             ::yog_api::call_export::<#args, #output>(#mod_name, #name_str, #pack)
         }
-    }
+    };
+    let descriptor = quote! {
+        ::yog_api::event::bus::Descriptor {
+            address: ::yog_api::export_address(#mod_name, #name_str),
+            kind: ::yog_api::event::bus::AddressKind::Service,
+            doc: ::std::string::String::new(),
+            shape: <#args as ::yog_api::yog_data::Schema>::shape().describe(),
+            reply: ::std::option::Option::Some(<#output as ::yog_api::yog_data::Schema>::shape().describe()),
+            interfaces: ::std::vec::Vec::new(),
+        }
+    };
+    ImportedFunction { item, descriptor }
 }
 
 // ── Parse helpers ────────────────────────────────────────────────────────
