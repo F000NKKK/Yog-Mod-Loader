@@ -6,6 +6,7 @@ import dev.yog.script.threading.SynchronizationContext;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Yog Script's {@code System.Threading.Tasks.Task}: work that finishes
@@ -23,7 +24,7 @@ public class Task {
     private static final Task COMPLETED = done();
     private static final double NANOS_PER_SECOND = 1e9;
     /** How often a thread blocked on a task runs what's posted to it. */
-    private static final long PUMP_MILLIS = 1;
+    private static final long PUMP_NANOS = TimeUnit.MILLISECONDS.toNanos(1);
 
     private volatile int state = RUNNING;
     private volatile Throwable failure;
@@ -258,35 +259,72 @@ public class Task {
 
     /** Waits at most {@code timeout}: whether it's done (its failure thrown when it failed). */
     public boolean Wait(dev.yog.script.TimeSpan timeout) {
-        long until = System.nanoTime() + Math.round(timeout.TotalSeconds() * NANOS_PER_SECOND);
-        waitUntil(until);
-        if (IsCompleted()) {
-            check();
+        waitFor(Math.round(timeout.TotalSeconds() * NANOS_PER_SECOND), false);
+        if (!IsCompleted()) {
+            return false;
         }
-        return IsCompleted();
+        check();
+        return true;
     }
 
     /** Blocks until it's done, pumping its side's posted work. */
     void waitDone() {
-        waitUntil(Long.MAX_VALUE);
+        waitFor(0, true);
     }
 
-    private void waitUntil(long until) {
-        if (IsCompleted()) {
+    private void waitFor(long budget, boolean indefinite) {
+        if (IsCompleted() || !indefinite && budget <= 0) {
             return;
         }
+        long started = System.nanoTime();
         Scheduler side = Scheduler.current();
-        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
-        onDoneUncaptured(done::countDown);
-        while (!IsCompleted() && System.nanoTime() < until) {
-            if (side != null) {
-                side.runPosted();
+        try {
+            if (side == null) {
+                waitOnMonitor(started, budget, indefinite);
+            } else {
+                waitOnSide(side, started, budget, indefinite);
             }
-            try {
-                done.await(PUMP_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                java.lang.Thread.currentThread().interrupt();
+        } catch (InterruptedException interrupted) {
+            java.lang.Thread.currentThread().interrupt();
+        }
+    }
+
+    // Completion notifies this monitor before running any user callbacks.
+    // No continuation, captured context or latch survives a timeout or interrupt.
+    private synchronized void waitOnMonitor(long started, long budget, boolean indefinite)
+            throws InterruptedException {
+        while (!IsCompleted()) {
+            if (indefinite) {
+                wait();
+            } else {
+                long remaining = budget - (System.nanoTime() - started);
+                if (remaining <= 0) {
+                    return;
+                }
+                TimeUnit.NANOSECONDS.timedWait(this, remaining);
+            }
+        }
+    }
+
+    // A driven game thread must still pump its posted continuations. Never
+    // invoke that work while holding the task's publication monitor.
+    private void waitOnSide(Scheduler side, long started, long budget, boolean indefinite)
+            throws InterruptedException {
+        while (!IsCompleted()) {
+            if (!indefinite && budget - (System.nanoTime() - started) <= 0) {
                 return;
+            }
+            side.runPosted();
+            synchronized (this) {
+                if (IsCompleted()) {
+                    return;
+                }
+                long slice = indefinite ? PUMP_NANOS
+                        : Math.min(PUMP_NANOS, budget - (System.nanoTime() - started));
+                if (slice <= 0) {
+                    return;
+                }
+                TimeUnit.NANOSECONDS.timedWait(this, slice);
             }
         }
     }
@@ -336,6 +374,7 @@ public class Task {
             state = to;
             woken = waiting;
             waiting = List.of();
+            notifyAll();
         }
         publishObservers(woken, Runnable::run);
         return true;

@@ -1,0 +1,89 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        var waiting = dev.yog.script.threading.tasks.Task.class.getDeclaredField("waiting");
+        waiting.setAccessible(true);
+        var task = new dev.yog.script.threading.tasks.Task();
+        for (int i=0;i<4096;i++) {
+            if (task.Wait(dev.yog.script.TimeSpan.Zero)) return "pending poll succeeded";
+        }
+        if (!((java.util.List<?>)waiting.get(task)).isEmpty()) return "retained timeout observers: " + ((java.util.List<?>)waiting.get(task)).size();
+        for (int i=0;i<32;i++) {
+            if (task.Wait(new dev.yog.script.TimeSpan(1000))) return "timed pending poll succeeded";
+        }
+        if (!((java.util.List<?>)waiting.get(task)).isEmpty()) return "positive timeout observers retained";
+        var interrupted = new java.util.concurrent.atomic.AtomicBoolean();
+        Thread cancelWait = new Thread(() -> {
+            task.Wait();
+            interrupted.set(Thread.currentThread().isInterrupted());
+        });
+        cancelWait.setDaemon(true);
+        cancelWait.start();
+        long limit = System.nanoTime() + 2_000_000_000L;
+        while (cancelWait.getState() != Thread.State.WAITING && System.nanoTime() < limit) Thread.onSpinWait();
+        if (cancelWait.getState() != Thread.State.WAITING) return "ordinary indefinite wait polls";
+        var bean = java.lang.management.ManagementFactory.getThreadMXBean();
+        var before = bean.getThreadInfo(cancelWait.threadId()).getWaitedCount();
+        Thread.sleep(25);
+        var after = bean.getThreadInfo(cancelWait.threadId()).getWaitedCount();
+        if (after > before + 1) return "ordinary wait repeatedly woke";
+        cancelWait.interrupt();
+        cancelWait.join(2000);
+        if (cancelWait.isAlive() || !interrupted.get() || task.IsCompleted() || !((java.util.List<?>)waiting.get(task)).isEmpty()) return "interrupt retained or settled task";
+
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var result = new java.util.concurrent.CompletableFuture<Boolean>();
+        task.onDoneUncaptured(() -> {
+            entered.countDown();
+            try { release.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        });
+        Thread waiter = new Thread(() -> result.complete(task.Wait(new dev.yog.script.TimeSpan(Long.MAX_VALUE))));
+        waiter.setDaemon(true);
+        waiter.start();
+        Thread producer = new Thread(task::finish);
+        producer.setDaemon(true);
+        try {
+            limit = System.nanoTime() + 2_000_000_000L;
+            while (waiter.getState() != Thread.State.TIMED_WAITING && !result.isDone() && System.nanoTime() < limit) Thread.onSpinWait();
+            if (result.isDone()) return "large deadline expired before producer";
+            producer.start();
+            if (!entered.await(2, java.util.concurrent.TimeUnit.SECONDS)) return "callback did not enter";
+            if (!result.get(2, java.util.concurrent.TimeUnit.SECONDS)) return "terminal wait false";
+            if (!task.IsCompletedSuccessfully() || !producer.isAlive()) return "wait depended on user callback";
+        } finally { release.countDown(); producer.join(2000); waiter.join(2000); }
+
+        for (int i=0;i<64;i++) {
+            var racing = new dev.yog.script.threading.tasks.Task1<Integer>();
+            var value = new java.util.concurrent.CompletableFuture<Integer>();
+            Thread consumer = new Thread(() -> value.complete(racing.Result()));
+            consumer.setDaemon(true);
+            consumer.start();
+            synchronized (racing) { racing.notifyAll(); }
+            racing.finish(i);
+            if (value.get(2, java.util.concurrent.TimeUnit.SECONDS) != i) return "wake/result race";
+            consumer.join(2000);
+            if (consumer.isAlive()) return "consumer stranded";
+        }
+
+        var failing = new dev.yog.script.threading.tasks.Task();
+        var failure = new IllegalStateException("unique failure");
+        failing.fail(failure);
+        try { failing.Wait(dev.yog.script.TimeSpan.Zero); return "failure lost"; }
+        catch (IllegalStateException expected) { if (expected != failure) return "failure replaced"; }
+        var canceled = new dev.yog.script.threading.tasks.Task();
+        canceled.tryCancel();
+        try { canceled.Wait(dev.yog.script.TimeSpan.Zero); return "cancellation lost"; }
+        catch (java.util.concurrent.CancellationException expected) { }
+
+        var side = dev.yog.script.threading.tasks.Scheduler.here();
+        var driven = side.getClass().getDeclaredField("driven");
+        driven.setAccessible(true);
+        driven.setBoolean(side,true);
+        try {
+            var sideTask = new dev.yog.script.threading.tasks.Task();
+            side.post(sideTask::finish);
+            if (!sideTask.Wait(new dev.yog.script.TimeSpan(20_000_000L))) return "side wait stopped pumping";
+        } finally { driven.setBoolean(side,false); }
+        return "PASS";
+    } catch (Throwable failure) { return failure.toString(); }
+}).get()
