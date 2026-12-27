@@ -156,10 +156,11 @@ public class Task {
         onDone(() -> {
             try {
                 continuation.Invoke(this);
-                next.finish();
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | java.lang.Error e) {
                 next.fail(e);
+                return;
             }
+            next.finish();
         });
         return next;
     }

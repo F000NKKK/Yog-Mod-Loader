@@ -22,11 +22,14 @@ public final class TaskFactory {
     public <TResult> Task1<TResult> StartNew(Func1<TResult> work) {
         Task1<TResult> t = new Task1<>();
         scheduler.run(() -> {
+            TResult value;
             try {
-                t.finish(work.Invoke());
-            } catch (RuntimeException e) {
+                value = work.Invoke();
+            } catch (RuntimeException | java.lang.Error e) {
                 t.fail(e);
+                return;
             }
+            t.finish(value);
         });
         return t;
     }
@@ -36,10 +39,11 @@ public final class TaskFactory {
         scheduler.run(() -> {
             try {
                 work.Invoke();
-                t.finish();
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | java.lang.Error e) {
                 t.fail(e);
+                return;
             }
+            t.finish();
         });
         return t;
     }

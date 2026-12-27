@@ -1,0 +1,69 @@
+((java.util.function.Supplier<String>) () -> {
+    var timeout=dev.yog.script.TimeSpan.FromSeconds(2);
+    class Probe {
+        void check(boolean ok,String context){if(!ok)throw new AssertionError(context);}
+        void fault(dev.yog.script.threading.tasks.Task task,Throwable expected,String label){
+            try {
+                check(task.Wait(timeout),label+" left pending");
+                throw new AssertionError(label+" unexpectedly succeeded");
+            } catch (AssertionError actual) {
+                if(actual!=expected)throw actual;
+            }
+            check(task.IsCompleted()&&task.IsFaulted()&&!task.IsCanceled()&&task.failureOf()==expected,label+" outcome");
+        }
+    }
+    var p=new Probe();
+    var error=new AssertionError("host callback failed");
+    var entered=new java.util.concurrent.CountDownLatch(1);
+    var action=dev.yog.script.threading.tasks.Task.Run((dev.yog.script.Action)()->{entered.countDown();throw error;});
+    try {p.check(entered.await(2,java.util.concurrent.TimeUnit.SECONDS),"pool callback not entered");}
+    catch(InterruptedException interrupted){throw new AssertionError(interrupted);}
+    try {p.fault(action,error,"Task.Run action");}
+    catch(AssertionError failure){return failure.getMessage();}
+    var func=dev.yog.script.threading.tasks.Task.Run((dev.yog.script.Func1<Integer>)()->{throw error;});
+    p.fault(func,error,"Task.Run result");
+
+    var inline=new dev.yog.script.threading.tasks.TaskScheduler(){
+        @Override public void QueueTask(dev.yog.script.Action callback){callback.Invoke();}
+    };
+    var factory=new dev.yog.script.threading.tasks.TaskFactory(inline);
+    p.fault(factory.StartNew((dev.yog.script.Action)()->{throw error;}),error,"inline action");
+    p.fault(factory.StartNew((dev.yog.script.Func1<Integer>)()->{throw error;}),error,"inline result");
+
+    var source=new dev.yog.script.threading.tasks.Task();
+    var next=source.ContinueWith(task->{throw error;});
+    var unrelated=new java.util.concurrent.atomic.AtomicInteger();
+    source.onDoneUncaptured(unrelated::incrementAndGet);
+    source.finish();
+    p.fault(next,error,"pending continuation");
+    p.check(source.IsCompletedSuccessfully()&&unrelated.get()==1,"source or unrelated observer changed");
+    p.fault(source.ContinueWith(task->{throw error;}),error,"ready continuation");
+
+    var cancelled=new java.util.concurrent.CancellationException("cancelled");
+    var cancellation=factory.StartNew((dev.yog.script.Action)()->{throw cancelled;});
+    p.check(cancellation.IsCanceled()&&!cancellation.IsFaulted()&&cancellation.failureOf()==cancelled,"cancellation changed");
+    p.check(factory.StartNew((dev.yog.script.Func1<Integer>)()->42).Result()==42,"normal result changed");
+    // A failure in a completion observer is not the delegate's outcome.
+    var callbacks=new java.util.ArrayDeque<dev.yog.script.Action>();
+    var queued=new dev.yog.script.threading.tasks.TaskFactory(new dev.yog.script.threading.tasks.TaskScheduler(){
+        @Override public void QueueTask(dev.yog.script.Action callback){callbacks.add(callback);}
+    });
+    var successful=queued.StartNew((dev.yog.script.Func1<Integer>)()->17);
+    var observer=new AssertionError("observer failed");
+    var notified=new java.util.concurrent.atomic.AtomicInteger();
+    successful.onDoneUncaptured(()->{throw observer;});
+    successful.onDoneUncaptured(notified::incrementAndGet);
+    try {callbacks.remove().Invoke();return "observer failure swallowed";}
+    catch(AssertionError actual){p.check(actual==observer,"observer identity");}
+    p.check(successful.IsCompletedSuccessfully()&&successful.Result()==17&&notified.get()==1,"observer changed delegate result");
+
+    var parent=new dev.yog.script.threading.tasks.Task();
+    var child=parent.ContinueWith(task->{});
+    child.onDoneUncaptured(()->{throw observer;});
+    child.onDoneUncaptured(notified::incrementAndGet);
+    parent.onDoneUncaptured(notified::incrementAndGet);
+    try {parent.finish();return "continuation observer failure swallowed";}
+    catch(AssertionError actual){p.check(actual==observer,"continuation observer identity");}
+    p.check(parent.IsCompletedSuccessfully()&&child.IsCompletedSuccessfully()&&notified.get()==3,"observer changed continuation result");
+    return "PASS";
+}).get()
