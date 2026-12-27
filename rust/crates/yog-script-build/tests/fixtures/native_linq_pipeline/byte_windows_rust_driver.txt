@@ -14,6 +14,12 @@ fn main() {
             let start = values.len().saturating_sub(take.max(0) as usize);
             let end = values.len().saturating_sub(skip.max(0) as usize).max(start);
             assert_eq!(YsByteWindows::ys_Tail(&values,take,skip),values[start..end]);
+            for needle in 0..=255u8 {
+                assert_eq!(YsByteWindows::ys_Contains(&values,needle),values.contains(&needle));
+                assert_eq!(YsByteWindows::ys_WindowContains(&values,skip,take,needle),expected.contains(&needle));
+                assert_eq!(YsByteWindows::ys_ListContains(&values,skip,take,needle),expected.contains(&needle));
+            }
+            assert_eq!(YsByteWindows::ys_ContainsMax(&values,take),values[start..].contains(&255));
             if !expected.is_empty() {
                 assert_eq!(YsByteWindows::ys_First(&values,skip,take),expected[0]);
                 assert_eq!(YsByteWindows::ys_Last(&values,skip,take),*expected.last().unwrap());

@@ -256,8 +256,8 @@ impl Types {
         let (terminal, final_stage) = self.pipeline_terminal(name, args, &item, result)?;
         stages.extend(final_stage);
         // Flat bytes have proven storage but no general native scalar
-        // callback/nullable contract. Only direct positional windows
-        // and length/copy terminals may use that storage.
+        // callback/nullable contract. Only contiguous positional,
+        // cardinality, copy and membership terminals may use it.
         if item == Type::U8
             && (!stages.iter().all(PrimitiveStage::contiguous)
                 || !matches!(
@@ -266,6 +266,7 @@ impl Types {
                         | PipelineTerminal::LongCount
                         | PipelineTerminal::Any
                         | PipelineTerminal::ToArray
+                        | PipelineTerminal::Contains { .. }
                         | PipelineTerminal::First
                         | PipelineTerminal::Last
                         | PipelineTerminal::Single
@@ -381,7 +382,7 @@ impl Types {
             if value.name.is_some()
                 || value.pass.is_some()
                 || self.of(&value.value) != Some(item)
-                || !self.total_scalar_expression(&value.value)
+                || !self.total_membership_expression(&value.value)
             {
                 return None;
             }
@@ -605,6 +606,27 @@ impl Types {
             input: input.clone(),
             body,
         })
+    }
+
+    /// Membership needs a total needle expression. Unlike callback
+    /// arithmetic, an exact byte local or literal is already supported
+    /// by both renderers without any widening or conversion.
+    fn total_membership_expression(&self, value: &Expr) -> bool {
+        if self.of(value) != Some(&Type::U8) {
+            return self.total_scalar_expression(value);
+        }
+        if self.operator(value).is_some()
+            || self.conversion(value).is_some()
+            || self.recast(value).is_some()
+        {
+            return false;
+        }
+        match &value.kind {
+            ExprKind::Ident(_) => self.is_local(value),
+            ExprKind::Int(number) => u8::try_from(*number).is_ok(),
+            ExprKind::Unit { value, unit } if unit == "u8" => value.parse::<u8>().is_ok(),
+            _ => false,
+        }
     }
 
     /// No indexing, calls, field/property reads, checked arithmetic or

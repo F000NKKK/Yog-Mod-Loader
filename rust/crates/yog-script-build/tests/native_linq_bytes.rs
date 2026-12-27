@@ -96,6 +96,7 @@ fn byte_windows_keep_storage_and_direction() {
         "{code}"
     );
     assert_eq!(code.matches(".collect::<Vec<_>>()").count(), 1, "{code}");
+    assert_eq!(code.matches(".contains(&").count(), 4, "{code}");
     let work = std::env::temp_dir().join(format!("yog-byte-windows-{}", std::process::id()));
     std::fs::create_dir(&work).unwrap();
     let input = work.join("probe.rs");
@@ -136,6 +137,8 @@ fn byte_windows_reject_unproven_callbacks_and_interface_storage() {
         "public static i32 Run(in u8[] a) => a.Select(x => 1).Count();",
         "public static i32 Run(in u8[] a) => a.Take(a.Length / 0).Count();",
         "public static u8 Run(in u8[] a) => a.Take(2).Min();",
+        "public static bool Run(in u8[] a) => a.Take(0).Contains(a[0]);",
+        "public static bool Run(in IEnumerable<u8> a, u8 needle) => a.Take(2).Contains(needle);",
     ] {
         let source = format!("using System.Linq; public sealed class Bad {{ {method} }}");
         assert!(lower("Bad.ys", &source).is_err(), "{method}");

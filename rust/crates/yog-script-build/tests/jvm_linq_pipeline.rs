@@ -479,3 +479,24 @@ fn same_byte_windows_match_jvm_and_reference() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn byte_membership_preserves_fallible_needle() {
+    let source = r#"using System.Linq; public sealed class ByteEffects {
+        public static bool Contains(in u8[] values, in u8[] needles) =>
+            values.Take(0).Contains(needles[0]);
+    }"#;
+    let Some(result) = support::run(
+        &[("ByteEffects.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> {
+            if (t.ByteEffectsScript.ByteEffects.Contains(new int[]{255}, new int[]{255})) return "wrong match";
+            try {
+                t.ByteEffectsScript.ByteEffects.Contains(new int[0], new int[0]);
+                return "needle not evaluated";
+            } catch (IndexOutOfBoundsException expected) { return "PASS"; }
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

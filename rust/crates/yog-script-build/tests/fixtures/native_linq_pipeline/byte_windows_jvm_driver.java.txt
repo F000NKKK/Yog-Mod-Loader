@@ -17,6 +17,18 @@
             if(length>0){copy[0]^=1;if(values[size-1]!=expected[0])return "alias";}
             int start=Math.max(0,size-Math.max(0,take)),end=Math.max(start,size-Math.max(0,skip));
             if(!java.util.Arrays.equals(t.ByteWindowsScript.ByteWindows.Tail(values,take,skip),java.util.Arrays.copyOfRange(values,start,end)))return "tail";
+            for(int needle=0;needle<256;needle++) {
+                boolean all=false,window=false;
+                for(int value:values)if(value==needle){all=true;break;}
+                for(int value:expected)if(value==needle){window=true;break;}
+                if(t.ByteWindowsScript.ByteWindows.Contains(values,needle)!=all
+                    ||t.ByteWindowsScript.ByteWindows.WindowContains(values,skip,take,needle)!=window)return "membership";
+                if((needle==0||needle==127||needle==128||needle==255||(skip==0&&take==255))
+                    &&t.ByteWindowsScript.ByteWindows.ListContains(list,skip,take,needle)!=window)return "list membership";
+            }
+            boolean maximum=false;
+            for(int i=start;i<size;i++)if(values[i]==255){maximum=true;break;}
+            if(t.ByteWindowsScript.ByteWindows.ContainsMax(values,take)!=maximum)return "literal";
             if(length>0){
                 if(t.ByteWindowsScript.ByteWindows.First(values,skip,take)!=expected[0]
                     ||t.ByteWindowsScript.ByteWindows.Last(values,skip,take)!=expected[length-1]

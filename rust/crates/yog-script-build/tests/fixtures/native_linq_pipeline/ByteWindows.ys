@@ -18,4 +18,11 @@ public sealed class ByteWindows {
         values.Skip(skip).Reverse().Take(take).Single();
     public static u8 At(in u8[] values, i32 skip, i32 take, i32 index) =>
         values.Skip(skip).Reverse().Take(take).ElementAt(index);
+    public static bool Contains(in u8[] values, u8 needle) => values.Contains(needle);
+    public static bool WindowContains(in u8[] values, i32 skip, i32 take, u8 needle) =>
+        values.Skip(skip).Reverse().Take(take).Contains(needle);
+    public static bool ListContains(in List<u8> values, i32 skip, i32 take, u8 needle) =>
+        values.Skip(skip).Reverse().Take(take).Contains(needle);
+    public static bool ContainsMax(in u8[] values, i32 take) =>
+        values.TakeLast(take).Contains(255u8);
 }

@@ -626,6 +626,18 @@ terminals are not added to the native subset. The same fixture checks
 and the actual JVM, including full 0–255 payloads, extreme counts, reverse
 ordering, detached copies and invalid terminal cardinality/indexes.
 
+Byte membership with `Contains` now accepts exact byte locals and
+literals on those same contiguous arrays/windows. Native lowering
+borrows the byte slice, and JVM array lowering uses the existing
+primitive range membership loop; concrete JVM lists retain generic
+enumeration. No intermediate window copy or byte widening is introduced
+on the native path. The regression checks every possible needle (256)
+against 1,859 input/count combinations for the array and native list
+paths, including absent needles, 128–255, empty windows, reverse
+direction and a literal needle. A potentially throwing indexed needle
+continues to use general JVM evaluation even for an empty window;
+native lowering still refuses unproven expressions and interface storage.
+
 ### Native providers using owned models
 
 The public entry point and the decoded numeric wire signature of a
