@@ -16,6 +16,18 @@ impl CaughtPanic {
         }
     }
 
+    pub(crate) fn message(&self) -> &str {
+        let payload = self
+            .payload
+            .as_deref()
+            .expect("caught unwind has a payload");
+        payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or("non-string panic payload")
+    }
+
     pub(crate) fn resume(mut self) -> ! {
         resume_unwind(self.payload.take().expect("caught unwind has a payload"))
     }

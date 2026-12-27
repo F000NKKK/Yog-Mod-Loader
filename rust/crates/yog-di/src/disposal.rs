@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::graph::{Entry, Erased, Slot};
-use crate::{Error, ResolveFuture, ServiceKey};
+use crate::{Error, ResolveFuture, ServiceKey, caught_panic::CaughtPanic};
 
 pub(crate) type Disposer = Box<dyn Fn(Erased) -> ResolveFuture<'static, ()> + Send + Sync>;
 
@@ -42,7 +42,7 @@ impl Disposal {
                 let result = poll_fn(|cx| {
                     match catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(cx))) {
                         Ok(result) => result,
-                        Err(payload) => Poll::Ready(Err(disposer_panic(key, &*payload))),
+                        Err(payload) => Poll::Ready(Err(disposer_panic(key, payload))),
                     }
                 })
                 .await;
@@ -70,7 +70,7 @@ impl Disposal {
             if let Some(dispose) = entries[index].dispose.as_ref() {
                 match catch_unwind(AssertUnwindSafe(|| dispose(service))) {
                     Ok(future) => self.current = Some((key, future)),
-                    Err(payload) => self.failures.push((key, disposer_panic(key, &*payload))),
+                    Err(payload) => self.failures.push((key, disposer_panic(key, payload))),
                 }
             } else {
                 self.drop_value(key, service);
@@ -80,19 +80,15 @@ impl Disposal {
 
     fn drop_value<T>(&mut self, key: ServiceKey, value: T) {
         if let Err(payload) = catch_unwind(AssertUnwindSafe(|| drop(value))) {
-            self.failures.push((key, disposer_panic(key, &*payload)));
+            self.failures.push((key, disposer_panic(key, payload)));
         }
     }
 }
 
-fn disposer_panic(key: ServiceKey, payload: &(dyn Any + Send)) -> Error {
-    let message = payload
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| payload.downcast_ref::<&str>().copied())
-        .unwrap_or("non-string panic payload");
+fn disposer_panic(key: ServiceKey, payload: Box<dyn Any + Send>) -> Error {
+    let panic = CaughtPanic::new(payload);
     Error::Disposer {
         service: key,
-        message: message.to_string(),
+        message: panic.message().to_owned(),
     }
 }

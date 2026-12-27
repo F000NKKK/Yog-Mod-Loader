@@ -182,7 +182,7 @@ A cancelled wait retains the pinned callback in the scope or root. A later
 call resumes it exactly once; reported failures are aggregated, including
 callback creation, polling and destruction panics in unwinding builds,
 including destruction of a cached value without a callback. The remaining
-services still drain, and a failure before destruction is retained.
+services still drain, and a failure before destruction is retained. Captured payloads are disposed independently: a second panic in a payload destructor cannot replace the original diagnostic or prevent the remaining teardown.
 In unwinding builds, implicit lifetime release drains the remaining cached handles in reverse dependency order even when a user destructor or an abandoned disposer panics. The first panic resumes after release unless an outer unwind is already active. Synchronous `Drop` still only releases handles: it never secretly blocks,
 starts an executor or runs async callbacks. Explicitly await disposal before
 dropping the owner to guarantee teardown. DI reuses the caller's executor;

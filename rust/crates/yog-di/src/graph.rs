@@ -2,13 +2,14 @@
 
 use std::any::Any;
 use std::collections::HashMap;
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use yog_sync::Mutex;
 
 use crate::{
     Arc, Error, Lifetime, ResolveFuture, Scope, ServiceKey,
     async_slot::AsyncSlot,
+    caught_panic::CaughtPanic,
     disposal::{Disposal, Disposer},
 };
 
@@ -144,19 +145,22 @@ pub(crate) fn release(disposal: Option<Box<Disposal>>, slots: &mut [Slot]) {
     // Abandon an unfinished disposer before releasing the corresponding
     // dependency slots. A panicking user destructor must not skip the
     // remaining reverse-order releases, including during an outer unwind.
-    let mut first_panic = catch_unwind(AssertUnwindSafe(|| drop(disposal))).err();
+    let mut first_panic = catch_unwind(AssertUnwindSafe(|| drop(disposal)))
+        .err()
+        .map(CaughtPanic::new);
     for slot in slots.iter_mut().rev() {
-        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| drop(slot.take())))
-            && first_panic.is_none()
-        {
-            first_panic = Some(payload);
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| drop(slot.take()))) {
+            let panic = CaughtPanic::new(payload);
+            if first_panic.is_none() {
+                first_panic = Some(panic);
+            }
         }
     }
     // Never replace an already-unwinding factory/user panic.
     if let Some(payload) = first_panic
         && !std::thread::panicking()
     {
-        resume_unwind(payload);
+        payload.resume();
     }
 }
 
