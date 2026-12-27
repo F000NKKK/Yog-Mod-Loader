@@ -41,14 +41,18 @@ target = "jvm"
 
 [script.files]
 "src/Simulation/Kernel.ys" = "rust"
+"src/Models/CellRankColumn.ys" = "shared"
 ```
 
 Versions are concrete release identities, not ranges. The example version is
 illustrative, not a released SDK. The compiler backend selection remains
 independent of the tooling SDK version. One authored-source snapshot is
 partitioned before generation: Rust-selected files are lowered together, the
-remaining `.ys` files and generated JVM bindings are compiled into Java jars,
-and `.yns` remains JVM-only. The ordinary mod build links and packages both.
+JVM-selected files and generated JVM bindings are compiled into Java jars,
+and `.yns` remains JVM-only. Shared model files participate in both
+compilation units from the same authored snapshot. Only one plain record or
+sealed model class per file is allowed, without lifecycle/provider attributes;
+both backends must independently accept its types and bodies. The ordinary mod build links and packages both.
 
 The native unit is a generated, non-publishable Cargo dependency under
 `obj/yog-script-native/`. Its public Rust contract uses the existing native
@@ -70,8 +74,10 @@ The generator writes a Cargo manifest and a `native.g.rs` crate root that
 includes the authoritative per-source `.g.rs` inputs at crate scope; a build
 with no Rust sources removes those outputs and the dependency. The SDK identity is recorded
 in the generated source so that switching exact SDKs also invalidates it.
-The JVM partition does not duplicate native classes. Direct calls inside it
-use Java, not JNI. Direct references to an opposite-target declaration are currently diagnosed
+The JVM partition does not duplicate Rust-only classes. An explicit shared
+model has separate JVM and native representations; it does not share state,
+invoke a hidden conversion, or register a service twice. Direct calls inside
+the JVM use Java, not JNI. Direct references to an opposite-target declaration are currently diagnosed
 rather than silently ignored. For explicit cross-target services, Rust-selected
 `[Provide]` methods with supported scalar or numeric-array signatures are
 registered on the existing bus; JVM `[Service]` declarations use the same

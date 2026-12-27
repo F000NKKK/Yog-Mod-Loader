@@ -814,10 +814,15 @@ target = "jvm"
 
 [script.files]
 "src/fabrication/Quote.ys" = "rust"
+"src/Models/CellRankColumn.ys" = "shared"
 ```
 
-The project build validates the selection but does not package Rust-target
-scripts yet. `yog generate script <file.ys>...` (or `yog-script emit-rust`)
+The shared target admits one plain record or sealed model class per authored
+file without lifecycle/provider attributes. Both checked backends consume the
+same source snapshot and emit separate authoritative inputs; object instances
+remain independent, and cross-target calls are not introduced.
+
+`yog generate script <file.ys>...` (or `yog-script emit-rust`)
 checks the selected compilation unit and emits standalone Rust, including the
 unmodified VLSI fabrication quote and owned board geometry. `yog compile native`
 compiles that unit into a library for a separate Rust caller. Read-only `in`

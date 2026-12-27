@@ -537,3 +537,123 @@ fn async_source_selects_the_runtime_dependency_without_a_user_switch() {
             .contains("yog_scheduler_plan")
     );
 }
+
+#[test]
+fn shared_models_are_actual_inputs_to_both_compilers() {
+    let f = Fixture::new();
+    let config = "[mod]\nid='mixed-probe'\n[script.files]\n'src/CellState.ys'='shared'\n'src/Column.ys'='shared'\n'src/NativeReader.ys'='rust'\n";
+    fs::write(
+        f.0.join("src/Column.ys"),
+        r#"
+        public sealed class Column {
+            private readonly i32[] _ranks;
+            private readonly i32 _count;
+            public Column(i32[] ranks, i32 count) { _ranks = move ranks; _count = count; }
+            public i32 Count => _count;
+            public i32 this[i32 index] { get => _ranks[index]; }
+        }
+    "#,
+    )
+    .unwrap();
+    fs::write(f.0.join("src/NativeReader.ys"), "public sealed class NativeReader { public readonly i32 Read(in Column column, CellState state) => column[0] + column.Count + state.Value; }").unwrap();
+    fs::write(
+        f.0.join("src/Ui.ys"),
+        r#"
+        public static class Ui {
+            public static i32 Run() {
+                let a = new i32[2];
+                a[0] = 23; a[1] = 7;
+                let column = new Column(move a, 2);
+                return column[0] + column.Count + new CellState(7).Value;
+            }
+        }
+    "#,
+    )
+    .unwrap();
+    let meta = parse_yog_toml(config).unwrap();
+    let plan = TargetPlan::read(&f.0, &meta).unwrap();
+    assert!(matches!(
+        generate(&f.0, &meta, &plan).unwrap(),
+        NativeUnit::Linked
+    ));
+    crate::script::check_project(&f.0, &[], &plan).unwrap();
+    let obj = f.0.join(yog_ids::project::OBJ);
+    let native = obj.join(CRATE).join(SOURCE);
+    let generated = fs::read_to_string(&native).unwrap();
+    for file in ["CellState", "Column", "NativeReader"] {
+        assert!(generated.contains(&format!("src/{file}.g.rs")));
+    }
+    assert!(!generated.contains("Ui.g.rs"));
+    let java = crate::script::jvm::generate(&f.0, &meta, &[], &plan).unwrap();
+    let published: Vec<_> = ["CellState", "Column", "Ui"]
+        .iter()
+        .map(|name| {
+            f.0.join(yog_ids::project::SCRIPT_GENERATED)
+                .join(format!("jvm/src/{name}.g.java"))
+        })
+        .collect();
+    assert!(published.iter().all(|p| p.is_file()));
+    assert!(
+        !f.0.join(yog_ids::project::SCRIPT_GENERATED)
+            .join("jvm/src/NativeReader.g.java")
+            .exists()
+    );
+
+    // Compile from the actual generated Rust inputs, through a separate host crate.
+    fs::write(obj.join(MANIFEST), "[package]\nname='shared-probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nyog-script-native={path='yog-script-native'}\n[[bin]]\nname='probe'\npath='../src/probe.rs'\n").unwrap();
+    fs::write(f.0.join("src/probe.rs"), "use yog_script_native::{YsCellState,YsColumn,YsNativeReader};fn main(){let column=YsColumn::new(vec![23,7],2);assert_eq!(YsNativeReader::new().ys_Read(&column,YsCellState::new(7)),32)}").unwrap();
+    for release in [false, true] {
+        let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+        command
+            .current_dir(&obj)
+            .env("CARGO_TARGET_DIR", obj.join("target"))
+            .args(["run", "--offline", "--quiet"]);
+        if release {
+            command.arg("--release");
+        }
+        let result = command.output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    let Some(jdk) = std::env::var_os("YOG_TEST_JDK").or_else(|| std::env::var_os("JAVA_HOME"))
+    else {
+        assert!(
+            std::env::var_os("YOG_REQUIRE_JVM_TESTS").is_none(),
+            "JDK required"
+        );
+        return;
+    };
+    let api =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../java-api/build/libs/yog-java-api.jar");
+    assert!(api.is_file(), "Java API jar required");
+    let jdk = PathBuf::from(jdk);
+    let java_tool = |name| {
+        jdk.join("bin")
+            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+    };
+    let jar = f.0.join("shared.jar");
+    let work = f.0.join("jvm");
+    let build = yog_script_build::JvmCompile {
+        javac: &java_tool("javac"),
+        release: 17,
+        classpath: std::slice::from_ref(&api),
+        work: &work,
+    };
+    yog_script_build::compile_published_jar(&java, &published, &build, &jar).unwrap();
+    let caller = f.0.join("Probe.java");
+    fs::write(&caller,"class Probe { public static void main(String[] args) { if(yogscript.mixed_probe.UiScript.Ui.Run()!=32) throw new AssertionError(); } }").unwrap();
+    let result = Command::new(java_tool("java"))
+        .arg("--class-path")
+        .arg(std::env::join_paths([&jar, &api]).unwrap())
+        .arg(&caller)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}

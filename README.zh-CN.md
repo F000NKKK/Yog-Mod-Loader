@@ -185,7 +185,7 @@ mod Glassy {
 }
 ```
 
-yog check 返回与编辑器一致的诊断；yog build 为每个游戏版本生成 scripts/<mc>/<id>.jar 并打包进 .yog。当前支持项目级 [script] target = "jvm" 及 [script.files] 覆盖；Rust target 尚未实现并会被拒绝。
+yog check 返回与编辑器一致的诊断；yog build 为每个游戏版本生成 scripts/<mc>/<id>.jar 并打包进 .yog。支持默认 [script] target = "jvm" 及 [script.files] 的精确源文件覆盖："rust" 编译支持的原生源，"shared" 将单个普通 record 或 sealed 模型类独立编译到两部分；实例不共享内存，也不是远程对象。mod 和服务提供者不得使用 shared。不支持的构造和跨目标引用会明确报错，不会静默回退。
 
 ## 📚 示例
 

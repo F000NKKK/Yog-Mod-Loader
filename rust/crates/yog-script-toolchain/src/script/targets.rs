@@ -6,6 +6,10 @@ use yog_formats::manifest::{ScriptSection, ScriptTarget};
 use yog_ids::Format;
 
 use crate::project::manifest::YogToml;
+use yog_script_analyze::{
+    Env,
+    ast::{DeclKind, Modifier},
+};
 use yog_script_analyzer::script::jvm::{authored_sources, generated_sources};
 use yog_script_build::native::NativeSource;
 
@@ -42,6 +46,11 @@ impl TargetPlan {
             };
             *current = *target;
         }
+        for (name, text) in &sources {
+            if resolved.get(name) == Some(&ScriptTarget::Shared) {
+                validate_shared_model(name, text)?;
+            }
+        }
         Ok(Self {
             targets: resolved,
             sources,
@@ -56,18 +65,46 @@ impl TargetPlan {
     }
 
     fn is_rust(&self, name: &str) -> bool {
-        self.targets.get(name) == Some(&ScriptTarget::Rust)
+        matches!(
+            self.targets.get(name),
+            Some(ScriptTarget::Rust | ScriptTarget::Shared)
+        )
     }
 
     pub(crate) fn jvm_sources(&self, root: &Path) -> Result<Vec<(String, String)>, String> {
         let mut sources: Vec<_> = self
             .sources
             .iter()
-            .filter(|(name, _)| !self.is_rust(name))
+            .filter(|(name, _)| self.targets.get(name) != Some(&ScriptTarget::Rust))
             .cloned()
             .collect();
         sources.extend(generated_sources(root)?);
         Ok(sources)
+    }
+}
+
+/// Shared declarations are independent models, never a duplicated mod or
+/// lifecycle entry point. The ordinary checked lowering still decides
+/// whether every body and resolved dependency is supported by each backend.
+fn validate_shared_model(name: &str, text: &str) -> Result<(), String> {
+    let declarations = yog_script_analyze::declarations(name, text, Env::default());
+    let mut types = declarations
+        .iter()
+        .filter(|decl| !matches!(decl.kind, DeclKind::Using { .. }));
+    let valid = types.next().is_some_and(|decl| {
+        let DeclKind::Type { word, body, .. } = &decl.kind else {
+            return false;
+        };
+        (word.text == "record" || (word.text == "class" && decl.has(Modifier::Sealed)))
+            && decl.attributes.is_empty()
+            && body.iter().all(|member| member.attributes.is_empty())
+    }) && types.next().is_none();
+    if valid {
+        Ok(())
+    } else {
+        Err(format!(
+            "script.files: {name:?}: shared requires one plain record or sealed model class, not a mod, provider or lifecycle declaration"
+        ))
     }
 }
 
@@ -128,6 +165,45 @@ mod tests {
                 .map(|source| source.name)
                 .eq(["src/cost/Quote.ys"])
         );
+    }
+
+    #[test]
+    fn shared_routes_the_same_model_into_both_partitions() {
+        let config = config("[script.files]\n'src/cost/Quote.ys'='shared'\n");
+        let files = vec![
+            ("src/Ui.ys".into(), "public static class Ui {}".into()),
+            (
+                "src/cost/Quote.ys".into(),
+                "public record Quote(i32 Cost);".into(),
+            ),
+        ];
+        let plan = TargetPlan::resolve(Some(&config), files).unwrap();
+        assert!(
+            plan.rust_sources()
+                .map(|source| source.name)
+                .eq(["src/cost/Quote.ys"])
+        );
+        assert_eq!(plan.targets["src/cost/Quote.ys"], ScriptTarget::Shared);
+    }
+
+    #[test]
+    fn shared_refuses_duplicate_lifecycle_or_provider_declarations() {
+        let config = config("[script.files]\n'src/cost/Quote.ys'='shared'\n");
+        for text in [
+            "mod Quote { }",
+            "[Provide(\"demo:q\")] public sealed class Quote {}",
+            "public sealed class Quote { [Provide(\"demo:q\")] public static i32 Run() => 1; }",
+            "public class Quote {}",
+            "public record Quote(i32 Cost); public record Second(i32 Cost);",
+        ] {
+            let error = TargetPlan::resolve(
+                Some(&config),
+                vec![("src/cost/Quote.ys".into(), text.into())],
+            )
+            .err()
+            .expect("invalid shared entry");
+            assert!(error.contains("shared requires"), "{text}: {error}");
+        }
     }
 
     #[test]

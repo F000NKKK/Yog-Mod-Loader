@@ -79,6 +79,9 @@ pub enum ScriptTarget {
     Jvm,
     #[data(rename = "rust")]
     Rust,
+    /// A model emitted independently in both compiled partitions.
+    #[data(rename = "shared")]
+    Shared,
 }
 
 /// `[script]`, with project-relative file overrides under `[script.files]`.

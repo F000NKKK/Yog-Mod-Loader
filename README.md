@@ -304,10 +304,13 @@ mod Glassy {
 `yog build` compiles it into `scripts/<mc>/<id>.jar` inside the `.yog`, one jar
 per game version, each for that version's Java.
 
-The manifest also validates a project-wide `[script] target = "jvm"` and
-file overrides in `[script.files]`. The Rust target is reserved, but this
-release rejects it rather than silently compiling for the JVM. Full native
-Script compilation and first-party mod parity are stable 0.7 acceptance work.
+The manifest supports the default `[script] target = "jvm"` and exact authored
+file overrides in `[script.files]`: `"rust"` lowers supported native sources
+and `"shared"` compiles one plain record or sealed model class independently
+in both partitions. Shared instances are not remote objects or shared memory;
+mods and providers cannot use the shared target. Unsupported constructs and
+opposite-target references are diagnosed, never silently redirected. Full
+native Script compilation and first-party mod parity remain acceptance work.
 
 ## 📚 Examples
 
