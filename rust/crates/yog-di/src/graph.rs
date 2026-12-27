@@ -7,23 +7,21 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use yog_sync::Mutex;
 
 use crate::{
-    Arc, Error, Lifetime, ResolveFuture, Scope, ServiceKey,
+    Arc, Error, Lifetime, ServiceKey,
     async_slot::AsyncSlot,
     caught_panic::CaughtPanic,
     disposal::{Disposal, Disposer},
+    factory::Factory,
 };
 
 pub(crate) type Erased = Arc<dyn Any + Send + Sync>;
-type Factory = Box<dyn Fn(&Scope) -> Result<Erased, Error> + Send + Sync>;
-type AsyncFactory = Box<dyn for<'a> Fn(&'a Scope) -> ResolveFuture<'a, Erased> + Send + Sync>;
 
 pub(crate) struct Entry {
     pub(crate) key: ServiceKey,
     pub(crate) lifetime: Lifetime,
     pub(crate) cache_index: usize,
     pub(crate) dependencies: Vec<ServiceKey>,
-    pub(crate) create: Option<Factory>,
-    pub(crate) create_async: AsyncFactory,
+    pub(crate) factory: Box<dyn Factory>,
     pub(crate) dispose: Option<Disposer>,
 }
 
@@ -177,7 +175,7 @@ fn async_requirements(entries: &[Entry], edges: &[Vec<usize>], order: &[usize]) 
     let mut required = vec![false; entries.len()];
     for node in order.iter().copied() {
         required[node] =
-            entries[node].create.is_none() || edges[node].iter().any(|dep| required[*dep]);
+            !entries[node].factory.supports_sync() || edges[node].iter().any(|dep| required[*dep]);
     }
     required
 }

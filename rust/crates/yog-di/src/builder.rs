@@ -2,6 +2,7 @@
 
 use std::{collections::HashMap, future::Future};
 
+use crate::factory::{AsyncRegistration, SyncRegistration};
 use crate::graph::{Entry, Graph};
 use crate::{Arc, Container, Dependencies, Error, Lifetime, Module, ServiceKey};
 
@@ -110,27 +111,13 @@ impl ContainerBuilder {
     {
         let mut keys = Vec::new();
         dependencies.keys(&mut keys);
-        let shared = Arc::new((dependencies, factory));
-        let sync = Arc::clone(&shared);
         self.add(Entry {
             key,
             lifetime,
             cache_index: 0,
             dependencies: keys,
-            create: Some(Box::new(move |scope| {
-                let (dependencies, factory) = sync.as_ref();
-                let service = factory(dependencies.resolve(scope)?)?;
-                Ok(Arc::new(service))
-            })),
+            factory: Box::new(SyncRegistration::<T, _, _>::new(dependencies, factory)),
             dispose: None,
-            create_async: Box::new(move |scope| {
-                let shared = Arc::clone(&shared);
-                Box::pin(async move {
-                    let (dependencies, factory) = shared.as_ref();
-                    let service = factory(dependencies.resolve_inline(scope).await?)?;
-                    Ok(Arc::new(service) as crate::graph::Erased)
-                })
-            }),
         })
     }
 
@@ -233,22 +220,13 @@ impl ContainerBuilder {
     {
         let mut keys = Vec::new();
         dependencies.keys(&mut keys);
-        let shared = Arc::new((dependencies, factory));
         self.add(Entry {
             key,
             lifetime,
             cache_index: 0,
             dependencies: keys,
-            create: None,
+            factory: Box::new(AsyncRegistration::<T, _, _>::new(dependencies, factory)),
             dispose: None,
-            create_async: Box::new(move |scope| {
-                let shared = Arc::clone(&shared);
-                Box::pin(async move {
-                    let (dependencies, factory) = shared.as_ref();
-                    let service = factory(dependencies.resolve_inline(scope).await?).await?;
-                    Ok(Arc::new(service) as crate::graph::Erased)
-                })
-            }),
         })
     }
 

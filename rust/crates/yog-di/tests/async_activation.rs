@@ -386,3 +386,80 @@ fn nested_typed_async_inputs_preserve_order_and_retry_after_cancel() {
         ]
     );
 }
+
+#[test]
+fn graph_owns_each_factory_across_suspension_container_drop_and_retry() {
+    struct FactoryOwner(Arc<AtomicUsize>);
+    impl FactoryOwner {
+        fn retained(&self) {
+            assert_eq!(self.0.load(Ordering::SeqCst), 0);
+        }
+    }
+    impl Drop for FactoryOwner {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    struct AsyncProduct(usize);
+    struct SyncProduct(Arc<AsyncProduct>);
+    let gate = Arc::new(Gate::default());
+    let async_drops = Arc::new(AtomicUsize::new(0));
+    let sync_drops = Arc::new(AtomicUsize::new(0));
+    let activations = Arc::new(AtomicUsize::new(0));
+    let mut builder = ContainerBuilder::new();
+    builder
+        .register_async::<AsyncProduct, _, _, _>(Lifetime::Scoped, (), {
+            let owner = FactoryOwner(Arc::clone(&async_drops));
+            let gate = Arc::clone(&gate);
+            let activations = Arc::clone(&activations);
+            move |()| {
+                owner.retained();
+                let gate = Arc::clone(&gate);
+                let value = activations.fetch_add(1, Ordering::SeqCst) + 1;
+                async move {
+                    gate.wait().await;
+                    Arc::new(AsyncProduct(value))
+                }
+            }
+        })
+        .unwrap();
+    builder
+        .register::<SyncProduct, _, _>(Lifetime::Scoped, dependency::<AsyncProduct>(), {
+            let owner = FactoryOwner(Arc::clone(&sync_drops));
+            move |dep| {
+                owner.retained();
+                Arc::new(SyncProduct(dep))
+            }
+        })
+        .unwrap();
+
+    let container = builder.build().unwrap();
+    let scope = container.scope();
+    drop(container);
+    assert_eq!(async_drops.load(Ordering::SeqCst), 0);
+    assert_eq!(sync_drops.load(Ordering::SeqCst), 0);
+
+    let wake = Arc::new(WakeCount::default());
+    let mut first = Box::pin(scope.resolve_async::<SyncProduct>());
+    assert!(poll(first.as_mut(), &wake).is_pending());
+    drop(first);
+    assert_eq!(activations.load(Ordering::SeqCst), 1);
+    assert_eq!(async_drops.load(Ordering::SeqCst), 0);
+    assert_eq!(sync_drops.load(Ordering::SeqCst), 0);
+
+    let mut second = Box::pin(scope.resolve_async::<SyncProduct>());
+    assert!(poll(second.as_mut(), &wake).is_pending());
+    gate.open();
+    let product = ready(poll(second.as_mut(), &wake));
+    assert_eq!(product.0.0, 2);
+    drop(second);
+    let cached = ready(poll(
+        pin!(scope.resolve_async::<SyncProduct>()).as_mut(),
+        &wake,
+    ));
+    assert!(Arc::ptr_eq(&product, &cached));
+    drop(scope);
+    assert_eq!(async_drops.load(Ordering::SeqCst), 1);
+    assert_eq!(sync_drops.load(Ordering::SeqCst), 1);
+    assert_eq!(product.0.0, 2);
+}

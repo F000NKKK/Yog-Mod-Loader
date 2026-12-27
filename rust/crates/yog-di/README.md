@@ -41,7 +41,7 @@ fn main() -> Result<(), yog_di::Error> {
 }
 ```
 
-Native asynchronous activation keeps the concrete futures of typed dependency pairs inside the single erased outer activation, rather than allocating a future per pair or input. Dependencies still resolve in declared order; cancellation and errors retain the same retry semantics. The public boxed dependency-resolution method remains available.
+Native asynchronous activation keeps the concrete futures of typed dependency pairs inside the single erased outer activation, rather than allocating a future per pair or input. Dependencies still resolve in declared order; cancellation and errors retain the same retry semantics. The public boxed dependency-resolution method remains available. Each registration owns one typed factory in the immutable graph. Both sync and async activation borrow that registration, and the async future borrows the same lifetime as the scope. There is no separate per-activation factory reference count or duplicated sync/async closure storage.
 
 Nested dependency pairs support any number of dependencies, e.g.
 `(dependency::<A>(), (dependency::<B>(), dependency::<C>()))`.

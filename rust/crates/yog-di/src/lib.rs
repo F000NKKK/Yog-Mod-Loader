@@ -7,6 +7,7 @@ mod container;
 mod dependency;
 mod disposal;
 mod error;
+mod factory;
 mod graph;
 mod key;
 mod lifetime;

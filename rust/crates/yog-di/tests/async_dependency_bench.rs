@@ -120,3 +120,48 @@ fn nested_async_dependency_activation_cost() {
         assert!(counts.iter().all(|n| *n == counts[0]));
     }
 }
+
+#[test]
+#[ignore = "local timing and exact allocation comparison"]
+fn factory_registration_cost() {
+    const N: usize = 131_072;
+    for name in ["sync registration", "async registration"] {
+        let mut times = Vec::new();
+        let mut counts = Vec::new();
+        for _ in 0..7 {
+            let start = Instant::now();
+            ALLOCATIONS.set(0);
+            COUNTING.set(true);
+            for i in 0..N {
+                let mut builder = ContainerBuilder::new();
+                let captured = black_box(i as u64);
+                if name == "sync registration" {
+                    builder
+                        .register::<A, _, _>(Lifetime::Transient, (), move |()| {
+                            Arc::new(A(captured))
+                        })
+                        .unwrap();
+                } else {
+                    builder
+                        .register_async::<A, _, _, _>(
+                            Lifetime::Transient,
+                            (),
+                            move |()| async move { Arc::new(A(captured)) },
+                        )
+                        .unwrap();
+                }
+                black_box(builder);
+            }
+            COUNTING.set(false);
+            counts.push(ALLOCATIONS.get());
+            times.push(start.elapsed().as_secs_f64() * 1e9 / N as f64);
+        }
+        times.sort_by(f64::total_cmp);
+        eprintln!(
+            "{name}: {:.3}ns, allocations/registration {:.3}, raw {times:?} {counts:?}",
+            times[3],
+            counts[0] as f64 / N as f64
+        );
+        assert!(counts.iter().all(|n| *n == counts[0]));
+    }
+}

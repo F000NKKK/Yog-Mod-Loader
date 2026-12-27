@@ -194,11 +194,11 @@ impl Scope {
             Some(Slot::Async(slot)) => match slot.claim::<T>().await {
                 Claim::Cached(value) => return value.ok_or(Error::TypeMismatch(key)),
                 Claim::Activate(activation) => {
-                    let result = (entry.create_async)(self).await;
+                    let result = entry.factory.create_async(self).await;
                     activation.publish(result)?
                 }
             },
-            None => (entry.create_async)(self).await?,
+            None => entry.factory.create_async(self).await?,
             Some(Slot::Sync(_)) => return Err(Error::TypeMismatch(key)),
         };
         Self::typed(&erased, key)
@@ -244,10 +244,7 @@ impl Scope {
     }
 
     fn create(&self, entry: &Entry) -> Result<Erased, Error> {
-        entry
-            .create
-            .as_ref()
-            .ok_or(Error::AsyncActivationRequired(entry.key))?(self)
+        entry.factory.create(self, entry.key)
     }
 
     fn cached<T: ?Sized + Send + Sync + 'static>(
