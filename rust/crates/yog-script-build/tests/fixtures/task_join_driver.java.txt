@@ -44,6 +44,50 @@
         p.check(!typed.IsCompleted(),"join completed early");
         one.finish(3);
         p.check(java.util.Arrays.equals((int[])typed.Result(),new int[]{3,7,3}),"duplicate ordered typed result");
+        var originalA=new dev.yog.script.threading.tasks.Task1<Integer>();
+        var originalB=new dev.yog.script.threading.tasks.Task1<Integer>();
+        @SuppressWarnings("unchecked")
+        dev.yog.script.threading.tasks.Task1<Integer>[] mutable=new dev.yog.script.threading.tasks.Task1[]{originalA,originalB,originalA};
+        var snapshot=dev.yog.script.threading.tasks.Task.WhenAll(int.class,mutable);
+        java.util.Arrays.fill(mutable,dev.yog.script.threading.tasks.Task.FromResult(99));
+        originalB.finish(7);
+        p.check(!snapshot.IsCompleted(),"snapshot completed before original A");
+        originalA.finish(3);
+        p.check(java.util.Arrays.equals((int[])snapshot.Result(),new int[]{3,7,3}),"typed join read caller's changed array");
+        var originalPending=new dev.yog.script.threading.tasks.Task1<Integer>();
+        var replacementPending=new dev.yog.script.threading.tasks.Task1<Integer>();
+        @SuppressWarnings("unchecked")
+        dev.yog.script.threading.tasks.Task1<Integer>[] reused=new dev.yog.script.threading.tasks.Task1[]{originalPending};
+        var detached=dev.yog.script.threading.tasks.Task.WhenAll(int.class,reused);
+        reused[0]=replacementPending;
+        var formerProducer=new Thread(()->originalPending.finish(11));
+        formerProducer.setDaemon(true);
+        formerProducer.start();
+        try {p.join(formerProducer);}
+        finally {replacementPending.finish(99);}
+        p.check(detached.IsCompletedSuccessfully()&&java.util.Arrays.equals((int[])detached.Result(),new int[]{11}),"typed result waited on replacement task");
+
+        var badValue=new dev.yog.script.threading.tasks.Task1<Integer>();
+        @SuppressWarnings("unchecked")
+        dev.yog.script.threading.tasks.Task1<Integer>[] nullable=new dev.yog.script.threading.tasks.Task1[]{badValue};
+        var badResult=dev.yog.script.threading.tasks.Task.WhenAll(int.class,nullable);
+        badValue.finish(null);
+        p.check(badResult.IsFaulted()&&badResult.failureOf() instanceof IllegalArgumentException,"invalid result array left join pending");
+        var badFailure=badResult.failureOf();
+        try {badResult.Result();return "array materialization failure lost";}
+        catch(IllegalArgumentException expected){p.check(expected==badFailure,"array failure identity");}
+
+        var observed=new dev.yog.script.threading.tasks.Task1<Integer>();
+        @SuppressWarnings("unchecked")
+        dev.yog.script.threading.tasks.Task1<Integer>[] observedTasks=new dev.yog.script.threading.tasks.Task1[]{observed};
+        var observedJoin=dev.yog.script.threading.tasks.Task.WhenAll(int.class,observedTasks);
+        var observerFailure=new AssertionError("typed join observer");
+        var observedCount=new java.util.concurrent.atomic.AtomicInteger();
+        observedJoin.onDoneUncaptured(()->{throw observerFailure;});
+        observedJoin.onDoneUncaptured(observedCount::incrementAndGet);
+        try {observed.finish(5);return "observer failure swallowed";}
+        catch(AssertionError expected){p.check(expected==observerFailure,"observer failure identity");}
+        p.check(observedJoin.IsCompletedSuccessfully()&&observedCount.get()==1&&java.util.Arrays.equals((int[])observedJoin.Result(),new int[]{5}),"observer changed typed result");
         p.check(dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[0]).IsCompletedSuccessfully(),"empty join");
         var cancelled=new dev.yog.script.threading.tasks.Task();
         var survivor=new dev.yog.script.threading.tasks.Task();

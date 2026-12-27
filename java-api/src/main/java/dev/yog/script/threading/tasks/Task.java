@@ -120,18 +120,28 @@ public class Task {
 
     /** {@code WhenAll<TResult>}: their results in an array of {@code item}s, in order. */
     public static <T> Task1<Object> WhenAll(Class<?> item, Task1<T>[] tasks) {
+        // The observed tasks and their result slots must refer to the same
+        // inputs even when the caller reuses the array before completion.
+        Task1<T>[] snapshot = tasks.clone();
         Task1<Object> all = new Task1<>();
-        Task joined = WhenAll((Task[]) tasks);
+        Task joined = WhenAll((Task[]) snapshot);
         joined.onDoneUncaptured(() -> {
             Throwable failed = joined.failureOf();
             if (failed != null) {
                 all.fail(failed);
                 return;
             }
-            Object results = java.lang.reflect.Array.newInstance(item, tasks.length);
-            for (int i = 0; i < tasks.length; i++) {
-                java.lang.reflect.Array.set(results, i, tasks[i].Result());
+            final Object results;
+            try {
+                results = java.lang.reflect.Array.newInstance(item, snapshot.length);
+                for (int i = 0; i < snapshot.length; i++) {
+                    java.lang.reflect.Array.set(results, i, snapshot[i].Result());
+                }
+            } catch (RuntimeException | java.lang.Error failure) {
+                all.fail(failure);
+                return;
             }
+            // Publishing observers is not part of result materialization.
             all.finish(results);
         });
         return all;

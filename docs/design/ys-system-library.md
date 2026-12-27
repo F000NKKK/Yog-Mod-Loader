@@ -943,6 +943,15 @@ closes its drain on either fault or cancellation. All detached observers
 are notified even if one throws. Generic TaskCompletionSource construction
 retains its reified type arguments.
 
+The JVM typed `WhenAll<TResult>` takes a stable snapshot of its input
+task array before registering the join. Reusing the caller's array while
+the original tasks are pending cannot change result order, duplicate
+slots, or make the completion callback wait on another task. An exception
+during typed result-array materialization faults the aggregate with the
+original exception rather than leaving it pending. Completion observers
+remain outside that operation: an observer failure is propagated after
+all observers are notified, without replacing an already successful result.
+
 `Task.Delay(Seconds, CancellationToken)` and
 `Task.Delay(TimeSpan, CancellationToken)` accept finite nonnegative
 intervals on JVM. The same side tick queue drives expiry on a game thread;
