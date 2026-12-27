@@ -1,0 +1,14 @@
+// Owned directional contacts, constructed once per topology.
+public sealed class AnalogCableFaceColumn {
+    private readonly AnalogCableFace[] _faces;
+    private readonly i32 _count;
+
+    public AnalogCableFaceColumn(AnalogCableFace[] faces, i32 count) {
+        _faces = move faces;
+        _count = count;
+    }
+
+    public i32 Count => _count;
+    public AnalogCableFace this[i32 index] {
+        get => _faces[index]; }
+}

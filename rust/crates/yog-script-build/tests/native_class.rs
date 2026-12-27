@@ -1,5 +1,6 @@
 //! Compile unchanged VLSI class sources to Rust with no JNI or host runtime.
-//! Fixtures are authored sources from Yog-VLSI d4c7344.
+//! Initial fixtures are authored sources from Yog-VLSI d4c7344; the
+//! unchanged analog face and column are from Yog-VLSI 6fbaeaaf.
 
 mod support;
 
@@ -274,5 +275,151 @@ fn native_indexer_reads_reject_unsupported_signatures_and_visibility() {
         "public sealed class A { public i32 this[i32 i] { get { return i; } } public void Bad() { this[0] = 2; } }",
     ] {
         assert!(lower("A.ys", text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn unchanged_vlsi_record_column_indexer_is_a_checked_value_read() {
+    let face = include_str!("fixtures/native_classes/AnalogCableFace.ys");
+    let column = include_str!("fixtures/native_classes/AnalogCableFaceColumn.ys");
+    let reader = r#"
+        public sealed class FaceReader {
+            public readonly AnalogCableFace Read(in AnalogCableFaceColumn column, i32 index) => column[index];
+            public readonly i32 Rank(in AnalogCableFaceColumn column, i32 index) => column[index].Rank;
+            public readonly i32 Owned(i32 rank, i32 face) {
+                let values = new PairColumn(rank, face);
+                return values[0].Face;
+            }
+            public readonly i32 NestedRank(in NestedColumn values, i32 index) => values[index].First.Rank;
+        }
+    "#;
+    let pair = r#"
+        public sealed class PairColumn {
+            private readonly AnalogCableFace _face;
+            public PairColumn(i32 rank, i32 face) { _face = new AnalogCableFace(rank, face); }
+            public AnalogCableFace this[i32 index] { get => new AnalogCableFace(_face.Rank + index, _face.Face); }
+            public readonly i32 ReadLocal() => this[0].Rank;
+        }
+    "#;
+    let nested = r#"
+        public sealed class NestedColumn {
+            private readonly AnalogCableFace _face;
+            public NestedColumn(i32 rank, i32 face) { _face = new AnalogCableFace(rank, face); }
+            public FacePair this[i32 index] { get => new FacePair(new AnalogCableFace(_face.Rank + index, _face.Face), _face); }
+        }
+    "#;
+    let sources = [
+        ("AnalogCableFace.ys", face),
+        ("AnalogCableFaceColumn.ys", column),
+        ("PairColumn.ys", pair),
+        (
+            "FacePair.ys",
+            "public record FacePair(AnalogCableFace First, AnalogCableFace Second);",
+        ),
+        ("NestedColumn.ys", nested),
+        ("FaceReader.ys", reader),
+    ];
+    let input: Vec<_> = sources
+        .iter()
+        .map(|(name, text)| NativeSource { name, text })
+        .collect();
+    let generated = lower_project(&input).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(generated.exports.is_empty());
+    assert!(!generated.code.contains("JNI"));
+    let dir = std::env::temp_dir().join(format!("yog-native-face-column-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("probe.rs");
+    fs::write(
+        &file,
+        format!(
+            "{}\n{}",
+            generated.code,
+            r#"
+fn main() {
+    let reader=YsFaceReader::new();
+    for count in 1..=96 {
+        let faces: Vec<_>=(0..count).map(|i|YsAnalogCableFace::new(i*31-count,i%6)).collect();
+        let column=YsAnalogCableFaceColumn::new(faces.clone(),count);
+        assert_eq!(column.ys_Count(),count);
+        for i in 0..count {
+            let v=reader.ys_Read(&column,i);
+            assert_eq!(v.ys_Rank(),i*31-count);
+            assert_eq!(v.ys_Face(),i%6);
+            assert_eq!(reader.ys_Rank(&column,i),v.ys_Rank());
+            assert_eq!(reader.ys_Owned(v.ys_Rank(),v.ys_Face()),v.ys_Face());
+            assert_eq!(YsPairColumn::new(v.ys_Rank(),v.ys_Face()).ys_ReadLocal(),v.ys_Rank());
+            assert_eq!(reader.ys_NestedRank(&YsNestedColumn::new(v.ys_Rank(),v.ys_Face()),i),v.ys_Rank()+i);
+        }
+    }
+}
+"#
+        ),
+    )
+    .unwrap();
+    let exe = dir.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    for args in [&[][..], &["-O"][..]] {
+        let build = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(args)
+            .arg(&file)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        assert!(Command::new(&exe).status().unwrap().success());
+    }
+    fs::remove_dir_all(dir).unwrap();
+    let result = support::run(
+        &sources,
+        r#"((java.util.function.Supplier<String>) () -> {
+        var reader=new t.FaceReaderScript.FaceReader();
+        for(int count=1;count<=96;count++){
+            var faces=new t.AnalogCableFaceScript.AnalogCableFace[count];
+            for(int i=0;i<count;i++)faces[i]=new t.AnalogCableFaceScript.AnalogCableFace(i*31-count,i%6);
+            var column=new t.AnalogCableFaceColumnScript.AnalogCableFaceColumn(faces,count);
+            if(column.Count()!=count)return "count";
+            for(int i=0;i<count;i++){
+                var v=reader.Read(column,i);
+                if(v.Rank()!=i*31-count || v.Face()!=i%6 || reader.Rank(column,i)!=v.Rank() || reader.Owned(v.Rank(),v.Face())!=v.Face() || new t.PairColumnScript.PairColumn(v.Rank(),v.Face()).ReadLocal()!=v.Rank() || reader.NestedRank(new t.NestedColumnScript.NestedColumn(v.Rank(),v.Face()),i)!=v.Rank()+i)return "face";
+            }
+        }
+        return "PASS";
+    }).get()"#,
+    );
+    if let Some(result) = result {
+        assert_eq!(result, "PASS");
+    }
+}
+
+#[test]
+fn record_indexer_reads_do_not_expose_private_or_non_value_results() {
+    let face = NativeSource {
+        name: "Face.ys",
+        text: "public record Face(i32 Rank);",
+    };
+    for (column, reader) in [
+        (
+            "public sealed class Column { private Face this[i32 i] { get => new Face(i); } }",
+            "public sealed class Reader { public readonly Face Bad(in Column c) => c[0]; }",
+        ),
+        (
+            "public sealed class Column { private i32[] a = new i32[2]; public i32[] this[i32 i] { get => a; } }",
+            "public sealed class Reader { public readonly i32 Bad(in Column c) => c[0][0]; }",
+        ),
+    ] {
+        let column = NativeSource {
+            name: "Column.ys",
+            text: column,
+        };
+        let reader = NativeSource {
+            name: "Reader.ys",
+            text: reader,
+        };
+        assert!(lower_project(&[face, column, reader]).is_err());
     }
 }

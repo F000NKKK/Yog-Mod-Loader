@@ -737,7 +737,12 @@ fn class_index(
     {
         return Err("unsupported native resolved indexer".into());
     }
-    local_scalar(&getter.ret)?;
+    // A selected positional record is emitted as a Copy value, including
+    // nested value records. Do not treat arbitrary object or array returns
+    // as owned simply because the indexer itself has a read-only receiver.
+    if scope.record_name(&getter.ret).is_none() {
+        local_scalar(&getter.ret)?;
+    }
     let target = if matches!(receiver.kind, ExprKind::This)
         && scope.instance_receiver
         && scope.owner == Some(owner)
