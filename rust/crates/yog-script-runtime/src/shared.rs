@@ -127,7 +127,7 @@ impl<T> Shared<T> {
         self.poll_outcome(registration, cx, Clone::clone)
     }
 
-    /// The scalar observer projects the terminal value while holding the
+    /// Borrowed observers project the terminal outcome while holding the
     /// same publication lock. The projection is internal, never user code.
     pub(crate) fn poll_outcome<R>(
         &self,

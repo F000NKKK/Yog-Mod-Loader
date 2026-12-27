@@ -748,7 +748,7 @@ fn authored_completion_sources_preserve_eager_shared_terminal_state() {
     assert!(code.contains(".try_set_exception(\"broken\")"));
     assert!(code.contains("v_message: ::std::string::String"));
     assert!(code.contains("v_error = v_message.as_str()"));
-    assert!(code.contains("let _ = v_gate.observe().await?;"));
+    assert!(code.contains("v_gate.observe_completion().await?;"));
     for body in [
         "let source = new TaskCompletionSource<i32>(); let alias = source; return 0;",
         "let source = new TaskCompletionSource<i32>(); source.SetException(new Error(\"bad\" + \"message\")); return 0;",

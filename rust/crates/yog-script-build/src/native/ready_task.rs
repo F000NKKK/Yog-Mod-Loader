@@ -325,7 +325,7 @@ impl ReadyBody<'_> {
             }
             if let Some((task, _)) = self.materialized_task(expr)? {
                 self.suspends.set(true);
-                let _ = writeln!(code, "let _ = {task}.observe().await?;");
+                let _ = writeln!(code, "{task}.observe_completion().await?;");
                 return Ok(true);
             }
             if self.yield_operation(expr)? {

@@ -334,3 +334,105 @@ fn scalar_observation_benchmark() {
         );
     }
 }
+
+#[test]
+fn completion_only_observers_preserve_noncopy_payload_identity_and_terminal_state() {
+    struct Payload(Arc<AtomicUsize>);
+    impl Drop for Payload {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    let drops = Arc::new(AtomicUsize::new(0));
+    let live = Arc::new(WakeCount::default());
+    let abandoned = Arc::new(WakeCount::default());
+    let owning = Arc::new(WakeCount::default());
+    let source = TaskCompletionSource::new();
+    let task = source.task();
+    let mut first = Box::pin(task.observe_completion());
+    let mut second = Box::pin(task.observe_completion());
+    let mut shared = Box::pin(task.observe());
+    assert!(poll(first.as_mut(), &abandoned).is_pending());
+    assert!(poll(second.as_mut(), &live).is_pending());
+    assert!(poll(shared.as_mut(), &owning).is_pending());
+    drop(first);
+    assert!(source.try_set_result(Payload(drops.clone())));
+    assert_eq!(abandoned.0.load(Ordering::SeqCst), 0);
+    assert_eq!(live.0.load(Ordering::SeqCst), 1);
+    assert_eq!(owning.0.load(Ordering::SeqCst), 1);
+    let retained = task.result().unwrap().unwrap();
+    assert_eq!(Arc::strong_count(&retained), 2);
+    for _ in 0..3 {
+        assert_eq!(poll(second.as_mut(), &live), Poll::Ready(Ok(())));
+        assert_eq!(Arc::strong_count(&retained), 2);
+    }
+    let Poll::Ready(Ok(value)) = poll(shared.as_mut(), &owning) else {
+        panic!("owning")
+    };
+    assert!(Arc::ptr_eq(&value, &retained));
+    drop(second);
+    drop((shared, retained, value, task, source));
+    assert_eq!(drops.load(Ordering::SeqCst), 1);
+
+    let task = Task::from_result(Payload(drops.clone()));
+    let retained = task.result().unwrap().unwrap();
+    let mut ready = Box::pin(task.observe_completion());
+    assert_eq!(Arc::strong_count(&retained), 2);
+    assert_eq!(poll(ready.as_mut(), &live), Poll::Ready(Ok(())));
+    assert_eq!(Arc::strong_count(&retained), 2);
+    drop(ready);
+    drop((retained, task));
+    assert_eq!(drops.load(Ordering::SeqCst), 2);
+    let source = TaskCompletionSource::<Payload>::new();
+    let task = source.task();
+    let mut pending = pin!(task.observe_completion());
+    assert!(poll(pending.as_mut(), &live).is_pending());
+    assert!(source.try_set_error(TaskError::fault("original")));
+    assert_eq!(
+        poll(pending.as_mut(), &live),
+        Poll::Ready(Err(TaskError::fault("original")))
+    );
+    let cancelled = Task::<Payload>::from_error(TaskError::Cancelled);
+    let mut observer = pin!(cancelled.observe_completion());
+    assert_eq!(
+        poll(observer.as_mut(), &live),
+        Poll::Ready(Err(TaskError::Cancelled))
+    );
+}
+
+#[test]
+#[ignore = "local release-mode completion-only observation comparison"]
+fn completion_observation_benchmark() {
+    use std::{hint::black_box, time::Instant};
+    const CALLS: usize = 1 << 20;
+    let ready = Task::from_result(vec![1i64, 2, 3]);
+    let source = TaskCompletionSource::new();
+    let pending = source.task();
+    assert!(source.try_set_result(vec![1i64, 2, 3]));
+    let mut cx = Context::from_waker(Waker::noop());
+    for (name, task) in [("ready", &ready), ("settled", &pending)] {
+        let mut owning = vec![];
+        let mut completion = vec![];
+        for _ in 0..7 {
+            let start = Instant::now();
+            for _ in 0..CALLS {
+                let mut observer = pin!(black_box(task).observe());
+                // Both paths discard the result and retain its failure state.
+                assert!(black_box(observer.as_mut().poll(&mut cx)).is_ready());
+            }
+            owning.push(start.elapsed().as_secs_f64() * 1e9 / CALLS as f64);
+            let start = Instant::now();
+            for _ in 0..CALLS {
+                let mut observer = pin!(black_box(task).observe_completion());
+                assert!(black_box(observer.as_mut().poll(&mut cx)).is_ready());
+            }
+            completion.push(start.elapsed().as_secs_f64() * 1e9 / CALLS as f64);
+        }
+        owning.sort_by(f64::total_cmp);
+        completion.sort_by(f64::total_cmp);
+        eprintln!(
+            "{name}: owning {:.3} ns, completion {:.3} ns; {owning:?} {completion:?}",
+            owning[3], completion[3]
+        );
+    }
+}

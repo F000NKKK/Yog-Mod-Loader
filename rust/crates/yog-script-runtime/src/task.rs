@@ -148,6 +148,35 @@ impl<T> Task<T> {
     pub fn observe(&self) -> TaskFuture<T> {
         self.clone().into_future()
     }
+
+    /// Observe completion without retaining or cloning a discarded result.
+    /// The authored await still propagates faults and cancellation.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn observe_completion(&self) -> TaskCompletionFuture<'_, T> {
+        TaskCompletionFuture {
+            task: self,
+            registration: None,
+        }
+    }
+
+    fn poll_borrowed<R>(
+        &self,
+        registration: &mut Option<usize>,
+        cx: &Context<'_>,
+        project: impl Fn(&TaskOutcome<T>) -> R,
+    ) -> Poll<R> {
+        match &self.storage {
+            Storage::Ready(outcome) => Poll::Ready(project(outcome)),
+            Storage::Pending(shared) => shared.poll_outcome(registration, cx, project),
+        }
+    }
+
+    fn unregister_borrowed(&self, registration: &mut Option<usize>) {
+        if let Storage::Pending(shared) = &self.storage {
+            shared.unregister(registration);
+        }
+    }
 }
 
 impl<T: Copy> Task<T> {
@@ -180,20 +209,44 @@ impl<T: Copy> Future for TaskValueFuture<'_, T> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let observer = self.get_mut();
-        match &observer.task.storage {
-            Storage::Ready(outcome) => Poll::Ready(copy_outcome(outcome)),
-            Storage::Pending(shared) => {
-                shared.poll_outcome(&mut observer.registration, cx, copy_outcome)
-            }
-        }
+        observer
+            .task
+            .poll_borrowed(&mut observer.registration, cx, copy_outcome)
     }
 }
 
 impl<T> Drop for TaskValueFuture<'_, T> {
     fn drop(&mut self) {
-        if let Storage::Pending(shared) = &self.task.storage {
-            shared.unregister(&mut self.registration);
-        }
+        self.task.unregister_borrowed(&mut self.registration);
+    }
+}
+
+/// A completion-only observer of an already retained task. No result owner
+/// is manufactured, even when the payload is not Copy.
+#[doc(hidden)]
+pub struct TaskCompletionFuture<'a, T> {
+    task: &'a Task<T>,
+    registration: Option<usize>,
+}
+
+fn completion_outcome<T>(outcome: &TaskOutcome<T>) -> Result<(), TaskError> {
+    outcome.as_ref().map(|_| ()).map_err(Clone::clone)
+}
+
+impl<T> Future for TaskCompletionFuture<'_, T> {
+    type Output = Result<(), TaskError>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let observer = self.get_mut();
+        observer
+            .task
+            .poll_borrowed(&mut observer.registration, cx, completion_outcome)
+    }
+}
+
+impl<T> Drop for TaskCompletionFuture<'_, T> {
+    fn drop(&mut self) {
+        self.task.unregister_borrowed(&mut self.registration);
     }
 }
 

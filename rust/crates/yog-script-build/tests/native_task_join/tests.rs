@@ -47,6 +47,7 @@ fn authored_scalar_combinations_use_dense_results_and_original_winners() {
     assert!(code.contains("Task::<i32>::when_any"));
     assert!(code.contains("Task::from_result(::std::vec::Vec::<i32>::from"));
     assert!(code.contains(".get("));
+    assert!(code.contains("v_joined.observe_completion().await?;"));
     assert!(code.contains("let v_alias = v_joined.clone();"));
     assert!(code.contains("let v_same = v_alias.clone();"));
     run_native(

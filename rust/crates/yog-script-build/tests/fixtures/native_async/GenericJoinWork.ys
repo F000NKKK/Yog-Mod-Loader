@@ -15,6 +15,7 @@ public sealed class GenericJoinWork {
 
     public static async Task<i32> AcrossGates(Task<i32> first, Task<i32> other) {
         let joined = Task.WhenAll(first, other, first);
+        await joined;
         let values = await joined;
         let repeated = await joined;
         return values[0] * 100 + values[1] * 10 + repeated[2];
@@ -47,6 +48,7 @@ public sealed class GenericJoinWork {
 
     public static async Task<i32> Any(Task<i32> first, Task<i32> other) {
         let joined = Task.WhenAny(first, other);
+        await joined;
         let selected = await joined;
         return await selected;
     }
