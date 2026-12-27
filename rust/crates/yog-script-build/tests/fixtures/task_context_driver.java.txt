@@ -1,0 +1,96 @@
+((java.util.function.Supplier<String>) () -> {
+    var local = new dev.yog.script.threading.AsyncLocal<String>();
+    var prior = dev.yog.script.threading.ExecutionContext.capture();
+    try {
+        dev.yog.script.threading.ExecutionContext.restore(java.util.Map.of());
+        var task = new dev.yog.script.threading.tasks.Task();
+        var seen = new java.util.ArrayList<String>();
+        task.onDone(() -> {
+            seen.add(local.Value());
+            local.set_Value("first");
+        });
+        task.onDoneUncaptured(() -> {
+            seen.add(local.Value());
+            local.set_Value("second");
+        });
+        local.set_Value("observer");
+        task.onDone(() -> {
+            seen.add(local.Value());
+            local.set_Value("third");
+        });
+        local.set_Value("producer");
+        task.finish();
+        if (!seen.equals(java.util.Arrays.asList(null, null, "observer"))) {
+            return "Observer context leaked: " + seen;
+        }
+        if (!"producer".equals(local.Value())) {
+            return "Observers modified the producer context";
+        }
+
+        // Inline completion is a separate logical invocation too.
+        dev.yog.script.threading.ExecutionContext.restore(java.util.Map.of());
+        dev.yog.script.threading.tasks.Task.CompletedTask().onDone(() -> local.set_Value("inline"));
+        if (local.Value() != null) {
+            return "Inline empty context leaked";
+        }
+        local.set_Value("outer");
+        dev.yog.script.threading.tasks.Task.CompletedTask().onDone(() -> local.set_Value("inline"));
+        if (!"outer".equals(local.Value())) {
+            return "Inline nonempty context leaked";
+        }
+
+        // The scheduled work runs on a thread with an unrelated context.
+        class QueueScheduler extends dev.yog.script.threading.tasks.TaskScheduler {
+            dev.yog.script.Action pending;
+            public void QueueTask(dev.yog.script.Action work) { pending = work; }
+        }
+        var scheduler = new QueueScheduler();
+        dev.yog.script.threading.ExecutionContext.restore(java.util.Map.of());
+        var factory = new dev.yog.script.threading.tasks.TaskFactory(scheduler);
+        var future = factory.StartNew(() -> {
+            var value = local.Value();
+            local.set_Value("scheduled");
+            return value;
+        });
+        local.set_Value("worker");
+        scheduler.pending.Invoke();
+        if (future.Result() != null || !"worker".equals(local.Value())) {
+            return "Scheduled task inherited unrelated worker context";
+        }
+
+        // Reusing a real pool thread must not leak AsyncLocal values between
+        // independently queued tasks (also run with one active processor).
+        dev.yog.script.threading.ExecutionContext.restore(java.util.Map.of());
+        for (int i = 0; i < 128; i++) {
+            dev.yog.script.threading.tasks.Task.Run(() -> {
+                if (local.Value() != null) {
+                    throw new AssertionError("Previous work leaked into the pool");
+                }
+                local.set_Value("pool");
+            }).Wait();
+        }
+        if (local.Value() != null) {
+            return "Pool modified caller context";
+        }
+
+        // Even when the callback throws, restore the actual caller context.
+        dev.yog.script.threading.ExecutionContext.restore(java.util.Map.of());
+        var fault = new IllegalStateException("test failure");
+        var failing = dev.yog.script.threading.ExecutionContext.flowing(() -> {
+            local.set_Value("throwing");
+            throw fault;
+        });
+        local.set_Value("caller");
+        try {
+            failing.run();
+            return "Missing callback failure";
+        } catch (IllegalStateException err) {
+            if (err != fault || !"caller".equals(local.Value())) {
+                return "Failing callback did not restore caller context";
+            }
+        }
+        return "PASS";
+    } finally {
+        dev.yog.script.threading.ExecutionContext.restore(prior);
+    }
+}).get()

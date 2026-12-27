@@ -26,12 +26,9 @@ public final class ExecutionContext {
         CURRENT.set(values);
     }
 
-    /** {@code work}, run with the values flowing here now (nothing to carry: as it is). */
+    /** {@code work}, run in the captured context, including an empty one. */
     public static Runnable flowing(Runnable work) {
         Map<Object, Object> taken = capture();
-        if (taken.isEmpty()) {
-            return work;
-        }
         return () -> {
             Map<Object, Object> outer = capture();
             CURRENT.set(taken);
