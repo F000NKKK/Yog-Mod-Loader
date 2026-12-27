@@ -70,6 +70,15 @@ macro_rules! events {
             }
         })*
 
+        impl EventInfo {
+            /// Public Rust event path, from the very same declaration as the
+            /// wire schema and addresses. No second compiler-side event list.
+            pub fn rust_type(&self) -> Option<&'static str> {
+                $(if self.address == $post { return Some(stringify!($ty)); })*
+                None
+            }
+        }
+
         /// Every event type, plane by plane.
         pub fn all() -> Vec<EventInfo> {
             vec![$(EventInfo {

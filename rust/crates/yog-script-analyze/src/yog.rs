@@ -40,6 +40,68 @@ pub fn event(group: &str, name: &str) -> Option<String> {
     ))
 }
 
+/// A native event and its checked payload, from the common event catalog.
+#[derive(Clone, Debug)]
+pub struct NativeEvent {
+    pub rust_type: String,
+    pub arguments: String,
+    pub keyed: bool,
+    pub fields: Vec<NativeEventField>,
+}
+
+/// The exact schema field and the type exposed by the Yog Script checker.
+#[derive(Clone, Debug)]
+pub struct NativeEventField {
+    pub name: String,
+    pub rust_name: String,
+    pub ty: crate::Type,
+    /// Whether a narrower or unsigned Rust integer needs widening/bit conversion.
+    pub needs_cast: bool,
+}
+
+/// Resolves the same group/member pair as the JVM backend. Keyed events
+/// still require an explicit key at registration time.
+pub fn native_event(group: &str, name: &str) -> Option<NativeEvent> {
+    let g = SURFACE.groups.get(group)?;
+    let plane = g.planes.get(name)?;
+    let arguments = g.events.get(name)?.clone();
+    let event = yog_event::all()
+        .into_iter()
+        .find(|e| e.plane == *plane && e.name == name)?;
+    let path = event.rust_type()?.split_whitespace().collect::<String>();
+    let yog_data::Shape::Struct(shape) = event.shape else {
+        return None;
+    };
+    Some(NativeEvent {
+        rust_type: format!("::yog_api::event::{path}"),
+        arguments,
+        keyed: event.key.is_some(),
+        fields: shape
+            .fields
+            .iter()
+            .map(|f| {
+                let shape = (f.shape)();
+                let ty = crate::Type::of_shape(&shape);
+                let needs_cast = match (&shape, &ty) {
+                    (yog_data::Shape::Int { min, max }, crate::Type::I32) => {
+                        (*min, *max) != (i64::from(i32::MIN), i64::from(i32::MAX))
+                    }
+                    (yog_data::Shape::Int { min, max }, crate::Type::I64) => {
+                        (*min, *max) != (i64::MIN, i64::MAX)
+                    }
+                    _ => false,
+                };
+                NativeEventField {
+                    name: yog_codegen::pascal(f.name),
+                    rust_name: f.name.to_owned(),
+                    ty,
+                    needs_cast,
+                }
+            })
+            .collect(),
+    })
+}
+
 /// A payload type's Java class: an event's arguments' record, a struct's.
 pub fn data(name: &str) -> Option<String> {
     if let Some((plane, event)) = SURFACE.args_planes.get(name) {

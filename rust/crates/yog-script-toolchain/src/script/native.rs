@@ -21,20 +21,20 @@ const DI_VERSION: &str = "0.1.2";
 pub(crate) enum NativeUnit {
     Absent,
     Linked,
-    Services,
+    Registered,
 }
 
 impl NativeUnit {
     pub(crate) fn dependency(self) -> String {
         match self {
             Self::Absent => String::new(),
-            Self::Linked | Self::Services => format!("{CRATE} = {{ path = {CRATE:?} }}\n"),
+            Self::Linked | Self::Registered => format!("{CRATE} = {{ path = {CRATE:?} }}\n"),
         }
     }
 
     pub(crate) fn registration(self) -> Option<&'static str> {
         match self {
-            Self::Services => Some("yog_script_native::register(registry);"),
+            Self::Registered => Some("yog_script_native::register(registry);"),
             Self::Absent | Self::Linked => None,
         }
     }
@@ -77,10 +77,13 @@ pub(crate) fn generate(
             .collect::<Vec<_>>()
             .join("\n")
     })?;
-    let services = if output.providers().is_empty() {
+    let registration = if output.providers().is_empty() && output.subscriptions().is_empty() {
         None
     } else {
-        Some(super::native_services::render(output.providers())?)
+        Some(super::native_services::render(
+            output.providers(),
+            output.subscriptions(),
+        )?)
     };
     let identity = meta
         .sdk_version
@@ -101,7 +104,7 @@ pub(crate) fn generate(
         "[package]\nname = {CRATE:?}\nversion = {:?}\nedition = \"2024\"\npublish = false\n\n[lib]\npath = {SOURCE:?}\n",
         env!("CARGO_PKG_VERSION")
     );
-    if services.is_some() || output.requires_runtime() || output.requires_di() {
+    if registration.is_some() || output.requires_runtime() || output.requires_di() {
         manifest.push_str("\n[dependencies]\n");
     }
     if output.requires_runtime() {
@@ -110,12 +113,12 @@ pub(crate) fn generate(
     if output.requires_di() {
         manifest.push_str(&format!("yog-di = {DI_VERSION:?}\n"));
     }
-    let unit = match services {
-        Some(services) => {
-            code.push_str(&services);
+    let unit = match registration {
+        Some(registration) => {
+            code.push_str(&registration);
             manifest.push_str(&meta.api_line());
             manifest.push('\n');
-            NativeUnit::Services
+            NativeUnit::Registered
         }
         None => NativeUnit::Linked,
     };

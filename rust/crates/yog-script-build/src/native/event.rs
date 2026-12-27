@@ -1,0 +1,166 @@
+//! Bind the ordinary Yog event surface to checked native mod constructors.
+//! The handler sees scalar values from the decoded event, not an owned host
+//! object. Registration remains in the project crate, just like providers.
+use std::collections::BTreeMap;
+
+use yog_script_analyze::{
+    Checked, Type, Types,
+    ast::{BinOp, Decl, DeclKind, ExprKind, Method, Modifier, Stmt},
+    yog::{self, NativeEvent, NativeEventField},
+};
+
+use super::{Result, emit};
+
+/// A checked native event subscription in authored constructor order.
+#[derive(Clone, Debug)]
+pub struct Subscription {
+    pub rust_type: String,
+    pub symbol: String,
+    /// Scalar projections, in the generated callback's parameter order.
+    pub fields: Vec<NativeEventField>,
+}
+
+impl Subscription {
+    fn new(event: &NativeEvent, method: &Method) -> Result<Self> {
+        let fields = scalar_fields(event).cloned().collect();
+        Ok(Self {
+            rust_type: event.rust_type.clone(),
+            symbol: emit::ident("ys", &method.name.text)?,
+            fields,
+        })
+    }
+}
+
+/// Registration statements can be collected before emitting any methods;
+/// a handler's checked event parameter is projected to the scalar subset.
+pub(super) struct Events {
+    subscriptions: Vec<Subscription>,
+    handlers: BTreeMap<String, NativeEvent>,
+}
+
+impl Events {
+    pub(super) fn read(body: &[Decl], checked: &Checked, owner: &str) -> Result<Self> {
+        let mut out = Self {
+            subscriptions: Vec::new(),
+            handlers: BTreeMap::new(),
+        };
+        let mut constructor = false;
+        for decl in body {
+            let DeclKind::Ctor(ctor) = &decl.kind else {
+                continue;
+            };
+            if constructor
+                || !decl.attributes.is_empty()
+                || decl
+                    .modifiers
+                    .iter()
+                    .any(|m| !matches!(m, Modifier::Public | Modifier::Private))
+                || ctor.name.text != owner
+                || !ctor.params.is_empty()
+                || ctor.chain.is_some()
+            {
+                return Err("native events require a single parameterless mod constructor".into());
+            }
+            constructor = true;
+            for stmt in &ctor.body.stmts {
+                out.subscribe(stmt, body, &checked.types, owner)?;
+            }
+        }
+        Ok(out)
+    }
+
+    fn subscribe(&mut self, stmt: &Stmt, body: &[Decl], types: &Types, owner: &str) -> Result<()> {
+        let Stmt::Assign {
+            place,
+            op: Some(BinOp::Add),
+            value,
+        } = stmt
+        else {
+            return Err("native constructor supports only direct SDK event subscriptions".into());
+        };
+        let ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } = &place.kind
+        else {
+            return Err("native constructor requires an SDK event member".into());
+        };
+        let Some(Type::Yog(group)) = types.of(expr) else {
+            return Err("native constructor requires an SDK event group".into());
+        };
+        let event = yog::native_event(group, &name.text).ok_or("unknown native SDK event")?;
+        if event.keyed {
+            return Err("native keyed event subscriptions need explicit key support".into());
+        }
+        let ExprKind::Ident(handler) = &value.kind else {
+            return Err("native event requires a checked static mod method group".into());
+        };
+        let selected = types
+            .method(value)
+            .ok_or("native event handler is not a resolved method")?;
+        let payload = Type::Yog(event.arguments.clone());
+        if selected.owner.as_deref() != Some(owner)
+            || selected.name != *handler
+            || selected.params.as_slice() != std::slice::from_ref(&payload)
+            || selected.ret != Type::Void
+            || selected.generics != 0
+            || !matches!(types.of(value), Some(Type::Fn(parameters, ret)) if parameters.as_slice() == std::slice::from_ref(&payload) && **ret == Type::Void)
+        {
+            return Err(
+                "native event requires exactly void Handler(EventArgs) on the same mod".into(),
+            );
+        }
+        let method = body
+            .iter()
+            .find_map(|decl| match &decl.kind {
+                DeclKind::Method(method)
+                    if method.name.text == *handler
+                        && decl.has(Modifier::Static)
+                        && method.params.len() == 1 =>
+                {
+                    Some(method)
+                }
+                _ => None,
+            })
+            .ok_or("native event handler must be static")?;
+        if let Some(previous) = self.handlers.get(handler)
+            && previous.rust_type != event.rust_type
+        {
+            return Err("native handler cannot subscribe to different payload types".into());
+        }
+        self.subscriptions.push(Subscription::new(&event, method)?);
+        self.handlers.insert(handler.clone(), event);
+        Ok(())
+    }
+
+    pub(super) fn handler(&self, name: &str) -> Option<&NativeEvent> {
+        self.handlers.get(name)
+    }
+
+    pub(super) fn finish(self) -> Vec<Subscription> {
+        self.subscriptions
+    }
+}
+
+/// A stable local name for a projected event field, distinct from authored
+/// variable names and independent of the handler parameter's spelling.
+pub(super) fn field_symbol(field: &NativeEventField) -> Result<String> {
+    emit::ident("_event_field", &field.rust_name)
+}
+
+pub(super) fn scalar_parameters(event: &NativeEvent) -> Result<Vec<String>> {
+    scalar_fields(event)
+        .map(|field| {
+            let ty = emit::local_scalar(&field.ty)?;
+            Ok(format!("{}: {ty}", field_symbol(field)?))
+        })
+        .collect()
+}
+
+fn scalar_fields(event: &NativeEvent) -> impl Iterator<Item = &NativeEventField> {
+    event
+        .fields
+        .iter()
+        .filter(|field| emit::local_scalar(&field.ty).is_ok())
+}

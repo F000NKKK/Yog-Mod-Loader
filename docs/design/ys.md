@@ -891,6 +891,33 @@ a complete native VM. Unsupported files are rejected instead of routed to JVM. O
 or files outside `src/`. A different target is a build setting, not a
 different dialect of `.ys`.
 
+A native mod's parameterless constructor may subscribe to unkeyed SDK events
+using the existing Yog Script surface:
+
+```csharp
+mod Lifecycle {
+    Lifecycle() {
+        Server.Tick += OnTick;
+        Server.Saving += OnSaving;
+    }
+    public static void OnTick(Server.TickArgs args) { }
+    public static void OnSaving(Server.SavingArgs args) { }
+}
+```
+
+The native project generator resolves the shared event catalog and registers
+these exact typed events through `Registry::after` (the same post-event phase as
+JVM `+=`), in constructor order. A script-only mod gets this registration in
+its generated crate root. A mixed mod with its own Rust root calls
+`yog_script_native::register(registry)` once, as for native providers.
+The checked handler receives scalar field projections from the real decoded
+payload; it cannot mutate, retain, or pass around the host event object.
+Constructor side effects, keyed subscriptions, pre-event cancellation, and
+non-scalar field reads remain unsupported in this native subset. In particular,
+`Server.Started` can be subscribed to, but `WorldDir` is not yet a native string
+projection. Standalone Rust generation emits the computation, not a loaded
+mod's registration; use the project build for live event registration.
+
 ### Runtime placement and boundary
 
 - Keep code that reads or changes Minecraft objects on the JVM and the

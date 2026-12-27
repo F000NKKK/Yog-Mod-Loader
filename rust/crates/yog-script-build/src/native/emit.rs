@@ -79,6 +79,7 @@ pub(super) fn checked_type(ty: &Type) -> Result<String> {
 
 #[derive(Clone, Default)]
 pub(super) struct Scope<'a> {
+    pub(super) native_event_parameter: Option<(usize, &'a yog_script_analyze::yog::NativeEvent)>,
     pub(super) callbacks: BTreeMap<usize, callbacks::Callback>,
     pub collections: yog_script_analyze::CollectionKinds,
     pub owner: Option<&'a str>,
@@ -417,6 +418,28 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         return Err(
             "overloaded operators and conversions are not supported in native lowering".into(),
         );
+    }
+    if let Some((binding, event)) = scope.native_event_parameter {
+        if types.local_binding(e) == Some(binding) {
+            return Err("native event payload cannot escape or be stored".into());
+        }
+        if let ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } = &e.kind
+            && types.local_binding(expr) == Some(binding)
+        {
+            let field = event
+                .fields
+                .iter()
+                .find(|f| f.name == name.text)
+                .ok_or("unknown native event payload field")?;
+            if types.of(e) != Some(&field.ty) || local_scalar(&field.ty).is_err() {
+                return Err("native event supports only checked scalar field reads".into());
+            }
+            return super::event::field_symbol(field);
+        }
     }
     if let Some(code) = nullable::read(e, types, scope) {
         return code;

@@ -1,13 +1,16 @@
-//! Bind checked native methods to the same positional record frames as JVM
-//! `[Provide]`. The request is decoded once and moved into the generated call.
+//! Generate the native unit's typed service and event registration. The
+//! real SDK decodes each request or event once before calling authored code.
 
 use std::{collections::BTreeMap, fmt::Write};
-use yog_script_build::native::{Provider, Scalar, WireType};
+use yog_script_build::native::{Provider, Scalar, Subscription, WireType};
 
-pub(super) fn render(providers: &BTreeMap<String, Provider>) -> Result<String, String> {
+pub(super) fn render(
+    providers: &BTreeMap<String, Provider>,
+    subscriptions: &[Subscription],
+) -> Result<String, String> {
     let mut code = String::new();
     let mut register = String::from(
-        "\n/// Registers this unit's native Yog Script services.\npub fn register(registry: &mut ::yog_api::Registry) {\n",
+        "\n/// Registers this unit's native Yog Script services and events.\npub fn register(registry: &mut ::yog_api::Registry) {\n",
     );
     for (index, (address, provider)) in providers.iter().enumerate() {
         let (namespace, name) = address
@@ -55,7 +58,39 @@ pub(super) fn render(providers: &BTreeMap<String, Provider>) -> Result<String, S
             "    registry.provide_export({namespace:?}, &::yog_api::YogExportEntry {{ name: {name:?}, handler: {handler}, doc: \"\", shapes: || (<{request} as ::yog_api::Schema>::shape(), <{reply} as ::yog_api::Schema>::shape()), implements: &[] }});"
         );
     }
+    render_events(&mut register, subscriptions);
     register.push_str("}\n");
     code.push_str(&register);
     Ok(code)
+}
+
+fn render_events(register: &mut String, subscriptions: &[Subscription]) {
+    // The real SDK event type supplies the same decoder and address as a
+    // handwritten Rust handler. No numeric event ID or duplicated schema.
+    for subscription in subscriptions {
+        let event = &subscription.rust_type;
+        let symbol = &subscription.symbol;
+        let arguments = subscription
+            .fields
+            .iter()
+            .map(|field| {
+                let name = &field.rust_name;
+                if field.needs_cast {
+                    format!("event.{name} as {}", field.ty)
+                } else {
+                    format!("event.{name}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let event_parameter = if arguments.is_empty() {
+            "_event"
+        } else {
+            "event"
+        };
+        let _ = writeln!(
+            register,
+            "    registry.after::<{event}, ()>(|{event_parameter}, _cx| {symbol}({arguments}));"
+        );
+    }
 }

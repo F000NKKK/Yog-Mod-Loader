@@ -287,6 +287,12 @@ impl<'a> Body<'a> {
                 self.scope.nullable_values.remove(&name.text);
             }
             Stmt::Assign { place, op, value } => {
+                if let Some((binding, _)) = self.scope.native_event_parameter
+                    && (self.types.local_binding(place) == Some(binding)
+                        || matches!(&place.kind, ExprKind::Member { expr, .. } if self.types.local_binding(expr) == Some(binding)))
+                {
+                    return Err("native event payload is readonly".into());
+                }
                 if nullable::binding(place, self.types, &self.scope).is_some() {
                     return Err("native nullable value locals are immutable".into());
                 }

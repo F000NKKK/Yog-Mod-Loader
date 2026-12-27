@@ -4,6 +4,7 @@
 mod class;
 mod di;
 mod emit;
+mod event;
 mod files;
 mod inline_policy;
 mod project;
@@ -11,6 +12,7 @@ mod provider;
 mod ready_task;
 mod record;
 mod source_map;
+pub use event::Subscription;
 pub use files::{lower_paths, lower_paths_with_runtime};
 pub use project::{NativeSource, lower_project, lower_project_with_runtime};
 pub use provider::{Provider, ProviderParameter, Scalar, WireType};
@@ -57,6 +59,7 @@ pub struct RustSource {
     pub code: String,
     pub exports: BTreeMap<String, String>,
     providers: BTreeMap<String, Provider>,
+    subscriptions: Vec<Subscription>,
     tasks: ready_task::Requirements,
     runtime_plan: bool,
     requires_di: bool,
@@ -73,6 +76,7 @@ impl RustSource {
             code,
             exports,
             providers,
+            subscriptions: Vec::new(),
             tasks: ready_task::Requirements::default(),
             runtime_plan: false,
             requires_di: false,
@@ -128,6 +132,11 @@ impl RustSource {
         self.fragments
             .iter()
             .map(|(name, range)| (name.as_str(), &self.code[range.clone()]))
+    }
+
+    /// Native event subscriptions, in authored order.
+    pub fn subscriptions(&self) -> &[Subscription] {
+        &self.subscriptions
     }
 
     /// The typed, JVM-compatible request and reply contract of every provider.
@@ -235,9 +244,10 @@ fn source<'a>(
             ));
         }
     }
+    let events = event::Events::read(body, checked, &name.text)?;
     let mut functions = BTreeSet::new();
     for decl in body {
-        if matches!(decl.kind, DeclKind::Field(_)) {
+        if matches!(decl.kind, DeclKind::Field(_) | DeclKind::Ctor(_)) {
             continue;
         }
         let DeclKind::Method(method) = &decl.kind else {
@@ -254,25 +264,38 @@ fn source<'a>(
         }
         let (body, ret) = signature(decl, method)?;
         let mut method_scope = scope.clone();
-        let params = method
-            .params
-            .iter()
-            .map(|p| {
-                let ty = match emit::callbacks::Callback::read(&p.ty, &checked.types) {
-                    Some(callback) => {
-                        let callback = callback?;
-                        let ty = callback.rust_type();
-                        method_scope
-                            .callbacks
-                            .insert(yog_script_analyze::Types::binding_id(&p.name), callback);
-                        ty
-                    }
-                    None => emit::decl_type(&p.ty)?,
-                };
-                Ok(format!("mut {}: {ty}", emit::ident("v", &p.name.text)?))
-            })
-            .collect::<Result<Vec<_>>>()?
-            .join(", ");
+        let params = if let Some(event) = events.handler(&method.name.text) {
+            if method.params.len() != 1 || ret != "()" || !decl.attributes.is_empty() {
+                return Err(
+                    "native event handler must have one payload and no provider attributes".into(),
+                );
+            }
+            method_scope.native_event_parameter = Some((
+                yog_script_analyze::Types::binding_id(&method.params[0].name),
+                event,
+            ));
+            event::scalar_parameters(event)?.join(", ")
+        } else {
+            method
+                .params
+                .iter()
+                .map(|p| {
+                    let ty = match emit::callbacks::Callback::read(&p.ty, &checked.types) {
+                        Some(callback) => {
+                            let callback = callback?;
+                            let ty = callback.rust_type();
+                            method_scope
+                                .callbacks
+                                .insert(yog_script_analyze::Types::binding_id(&p.name), callback);
+                            ty
+                        }
+                        None => emit::decl_type(&p.ty)?,
+                    };
+                    Ok(format!("mut {}: {ty}", emit::ident("v", &p.name.text)?))
+                })
+                .collect::<Result<Vec<_>>>()?
+                .join(", ")
+        };
         if let Some(address) = address(decl)?
             && providers
                 .insert(address, Provider::read(symbol.clone(), method)?)
@@ -293,7 +316,9 @@ fn source<'a>(
     if functions.is_empty() {
         return Err("native lowering needs at least one numeric function".into());
     }
-    Ok(RustSource::new(code, providers))
+    let mut output = RustSource::new(code, providers);
+    output.subscriptions = events.finish();
+    Ok(output)
 }
 
 fn signature<'a>(decl: &Decl, method: &'a Method) -> Result<(&'a MethodBody, String)> {

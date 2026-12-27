@@ -163,7 +163,7 @@ fn cross_target_types_fail_and_provider_generation_uses_the_wire_contract() {
     assert!(crate::script::check_project(&f.0, &[], &changed).is_err());
     fs::write(f.0.join("src/CellState.ys"), "using Yog.Native; mod CellState { [Provide(\"test:probe\")] public static i32 Run(i32 n) => n; }").unwrap();
     let unit = f.generate(CONFIG).unwrap();
-    assert!(matches!(unit, NativeUnit::Services));
+    assert!(matches!(unit, NativeUnit::Registered));
     let source =
         fs::read_to_string(f.0.join(yog_ids::project::OBJ).join(CRATE).join(SOURCE)).unwrap();
     assert!(source.contains("#[data(rename = \"n\")]"));
@@ -655,5 +655,132 @@ fn shared_models_are_actual_inputs_to_both_compilers() {
         result.status.success(),
         "{}",
         String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn native_event_mod_registers_through_the_generated_root_and_real_api() {
+    let f = Fixture::new();
+    fs::remove_file(f.0.join("src/CellState.ys")).unwrap();
+    fs::remove_file(f.0.join("src/Ui.ys")).unwrap();
+    let api = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../yog-api")
+        .canonicalize()
+        .unwrap();
+    let abi = api.join("../yog-abi").canonicalize().unwrap();
+    let config = format!(
+        "[mod]\nid='native-event-probe'\n[script]\ntarget='rust'\n[dev]\nyog_api_path={:?}\n",
+        api.to_string_lossy()
+    );
+    fs::write(f.0.join("yog.toml"), &config).unwrap();
+    fs::write(f.0.join("src/Lifecycle.ys"), r#"mod Lifecycle {
+        Lifecycle() { Server.Tick += OnTick; Server.Started += OnStarted; Server.Saving += OnSaving; Client.Key += OnKey; }
+        public static void OnTick(Server.TickArgs args) { }
+        public static void OnStarted(Server.StartedArgs args) { }
+        public static void OnSaving(Server.SavingArgs args) { }
+        public static void OnKey(Client.KeyArgs args) {
+            if (args.Action == 1) { let n = 100 / (args.KeyCode + args.ScanCode + args.Modifiers); if (n == 999) { return; } }
+        }
+    }"#).unwrap();
+    let meta = parse_yog_toml(&config).unwrap();
+    let plan = TargetPlan::read(&f.0, &meta).unwrap();
+    crate::script::check_project(&f.0, &[], &plan).unwrap();
+    let unit = generate(&f.0, &meta, &plan).unwrap();
+    assert!(matches!(unit, NativeUnit::Registered));
+    crate::project::script_lib::write(&f.0, false, unit).unwrap();
+    assert!(!f.0.join("src/lib.rs").exists());
+    let obj = f.0.join(yog_ids::project::OBJ);
+    let root = crate::project::script_lib::root_file(&f.0);
+    let source = fs::read_to_string(&root).unwrap();
+    fs::write(
+        obj.join("probe.rs"),
+        format!(
+            "{}\n{}",
+            source,
+            include_str!("native_tests/event_probe.rs.txt")
+        ),
+    )
+    .unwrap();
+    let manifest = format!(
+        "[package]\nname='native-event-probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\n{}\nyog-api={{path={:?}}}\nyog-abi={{path={:?}}}\n[[bin]]\nname='probe'\npath='probe.rs'\n",
+        unit.dependency(),
+        api.to_string_lossy(),
+        abi.to_string_lossy()
+    );
+    fs::write(obj.join(MANIFEST), manifest).unwrap();
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"),
+        obj.join("Cargo.lock"),
+    )
+    .unwrap();
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| obj.join("target"));
+    // Separate target directory from the parent test to avoid Cargo's lock.
+    let target = target.join("native-event-probe");
+    for profile in [&[][..], &["--release"][..]] {
+        let output = Command::new(&cargo)
+            .current_dir(&obj)
+            .env("CARGO_TARGET_DIR", &target)
+            .args(["run", "--quiet"])
+            .args(profile)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("PASS actual native SDK registration")
+        );
+    }
+
+    // Every currently exposed unkeyed SDK event is type-checked and its
+    // generated projection compiled against the actual API (including wider
+    // integer and floating fields). Do not invoke arbitrary game handlers.
+    let mut groups = std::collections::BTreeSet::new();
+    let mut constructor = String::new();
+    let mut methods = String::new();
+    let catalog = yog_event::all();
+    let expected = catalog.iter().filter(|event| event.key.is_none()).count();
+    for descriptor in catalog {
+        let group = yog_codegen::pascal(descriptor.plane.split('/').next().unwrap());
+        let member = descriptor.name;
+        if !groups.insert((group.clone(), member)) {
+            continue;
+        }
+        let event = yog_script_analyze::yog::native_event(&group, member)
+            .expect("SDK event must resolve in the shared surface");
+        if event.keyed {
+            continue;
+        }
+        let handler = format!("On{group}{member}");
+        constructor.push_str(&format!("{group}.{member} += {handler};\n"));
+        methods.push_str(&format!(
+            "public static void {handler}({} args) {{ }}\n",
+            event.arguments
+        ));
+    }
+    assert_eq!(constructor.matches(" += ").count(), expected);
+    fs::write(
+        f.0.join("src/Lifecycle.ys"),
+        format!("mod Lifecycle {{ Lifecycle() {{ {constructor} }} {methods} }}"),
+    )
+    .unwrap();
+    let plan = TargetPlan::read(&f.0, &meta).unwrap();
+    generate(&f.0, &meta, &plan).unwrap();
+    let output = Command::new(&cargo)
+        .current_dir(&obj)
+        .env("CARGO_TARGET_DIR", &target)
+        .args(["check", "--quiet", "--offline"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
