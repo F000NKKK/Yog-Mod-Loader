@@ -5,6 +5,7 @@
 
 use std::{
     future::Future,
+    marker::PhantomData,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     pin::Pin,
     task::{Context, Poll, Waker},
@@ -45,16 +46,19 @@ pub(crate) struct AsyncSlot {
     state: Mutex<State>,
 }
 
-pub(crate) enum Claim<'a> {
-    Cached(Erased),
+pub(crate) enum Claim<'a, T: ?Sized> {
+    Cached(Option<Arc<T>>),
     Activate(Activation<'a>),
 }
 
 impl AsyncSlot {
-    pub(crate) fn claim(&self) -> impl Future<Output = Claim<'_>> + Send + '_ {
+    pub(crate) fn claim<T: ?Sized + Send + Sync + 'static>(
+        &self,
+    ) -> impl Future<Output = Claim<'_, T>> + Send + '_ {
         Waiting {
             slot: self,
             index: None,
+            service: PhantomData,
         }
     }
 
@@ -95,9 +99,10 @@ impl AsyncSlot {
     }
 }
 
-struct Waiting<'a> {
+struct Waiting<'a, T: ?Sized> {
     slot: &'a AsyncSlot,
     index: Option<usize>,
+    service: PhantomData<fn() -> Arc<T>>,
 }
 
 impl State {
@@ -132,7 +137,7 @@ impl State {
     }
 }
 
-impl Waiting<'_> {
+impl<T: ?Sized> Waiting<'_, T> {
     fn unregister(&mut self, state: &mut State) -> Option<Waker> {
         self.index
             .take()
@@ -161,17 +166,19 @@ impl Waiting<'_> {
     }
 }
 
-impl<'a> Future for Waiting<'a> {
-    type Output = Claim<'a>;
+impl<'a, T: ?Sized + Send + Sync + 'static> Future for Waiting<'a, T> {
+    type Output = Claim<'a, T>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let slot = self.slot;
         let mut prepared = None;
         loop {
             let mut state = slot.state.lock();
-            let (result, retired) = if let Some(value) = state.value.as_ref().map(Arc::clone) {
+            let (result, retired) = if let Some(value) = state.value.as_ref() {
+                // Copy the actual service owner, not the erased wrapper.
+                let typed = value.downcast_ref::<Arc<T>>().cloned();
                 (
-                    Poll::Ready(Claim::Cached(value)),
+                    Poll::Ready(Claim::Cached(typed)),
                     self.unregister(&mut state),
                 )
             } else if !state.activating {
@@ -199,7 +206,7 @@ impl<'a> Future for Waiting<'a> {
     }
 }
 
-impl Drop for Waiting<'_> {
+impl<T: ?Sized> Drop for Waiting<'_, T> {
     fn drop(&mut self) {
         if self.index.is_some() {
             let slot = self.slot;

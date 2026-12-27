@@ -326,3 +326,14 @@ Synchronous cached resolution clones the typed service handle directly under
 the existing slot lock. It does not increment and decrement an intermediate
 type-erased owner. The same guarantee applies to a sync-only graph reached
 through async resolution; activation, lifetime identity and disposal are unchanged.
+
+Already-activated asynchronous singleton and scoped slots now clone the typed
+Arc directly as well, including trait objects and keyed services. The erased
+wrapper stays in the slot; a type mismatch does not reactivate the service.
+The activation/publication, waiter and disposal rules are unchanged. In a
+local Rust 1.100 x86-64 release measurement (262144 resolutions per trial,
+alternating order, median of nine trials), cached async singleton resolution
+was 63.091/63.321 → 54.791/53.126 ns and keyed scoped async resolution
+was 62.921/63.985 → 54.345/52.174 ns. This measures cached public API resolution,
+not activation, scheduling or application throughput. Reproduce with
+`cargo test -p yog-di --release --test async_cached_bench -- --ignored --nocapture`.

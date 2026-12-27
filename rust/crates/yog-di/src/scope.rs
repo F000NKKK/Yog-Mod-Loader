@@ -191,8 +191,8 @@ impl Scope {
         }
         let entry = &self.graph.entries[index];
         let erased = match self.slot(entry) {
-            Some(Slot::Async(slot)) => match slot.claim().await {
-                Claim::Cached(value) => value,
+            Some(Slot::Async(slot)) => match slot.claim::<T>().await {
+                Claim::Cached(value) => return value.ok_or(Error::TypeMismatch(key)),
                 Claim::Activate(activation) => {
                     let result = (entry.create_async)(self).await;
                     activation.publish(result)?

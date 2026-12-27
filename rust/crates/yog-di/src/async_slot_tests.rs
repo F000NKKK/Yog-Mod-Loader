@@ -88,7 +88,7 @@ unsafe fn drop_probe(data: *const ()) {
 }
 
 fn activate(slot: &AsyncSlot) -> Activation<'_> {
-    let mut claim = std::pin::pin!(slot.claim());
+    let mut claim = std::pin::pin!(slot.claim::<u32>());
     match claim.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(Claim::Activate(owner)) => owner,
         _ => panic!("expected owner"),
@@ -101,7 +101,7 @@ fn waiter_clone_and_cancel_do_not_invoke_executor_under_slot_lock() {
     let owner = activate(&slot);
     let probe = Probe::new(&slot);
     let waker = probe.waker();
-    let mut waiter = Box::pin(slot.claim());
+    let mut waiter = Box::pin(slot.claim::<u32>());
     assert!(
         waiter
             .as_mut()
@@ -129,7 +129,7 @@ fn cancelled_waiter_retires_executor_waker_after_unlock() {
     let owner = activate(&slot);
     let probe = Probe::new(&slot);
     let waker = probe.waker();
-    let mut waiter = Box::pin(slot.claim());
+    let mut waiter = Box::pin(slot.claim::<u32>());
     assert!(
         waiter
             .as_mut()
@@ -155,7 +155,7 @@ fn waker_replacement_retires_old_waker_outside_lock_and_same_waker_does_not_clon
     let second = Probe::new(&slot);
     let a = first.waker();
     let b = second.waker();
-    let mut waiter = Box::pin(slot.claim());
+    let mut waiter = Box::pin(slot.claim::<u32>());
     for _ in 0..3 {
         assert!(
             waiter
@@ -174,11 +174,14 @@ fn waker_replacement_retires_old_waker_outside_lock_and_same_waker_does_not_clon
     );
     assert_eq!(first.drops.load(Ordering::SeqCst), 1);
     assert!(first.unlocked.load(Ordering::SeqCst));
-    let value: Erased = Arc::new(42_u32);
+    let value: Erased = Arc::new(Arc::new(42_u32));
     owner.publish(Ok(Arc::clone(&value))).unwrap();
     assert_eq!(second.wakes.load(Ordering::SeqCst), 1);
     match waiter.as_mut().poll(&mut Context::from_waker(&b)) {
-        Poll::Ready(Claim::Cached(cached)) => assert!(Arc::ptr_eq(&cached, &value)),
+        Poll::Ready(Claim::Cached(cached)) => assert!(Arc::ptr_eq(
+            &cached.unwrap(),
+            value.downcast_ref::<Arc<u32>>().unwrap()
+        )),
         _ => panic!("expected published value"),
     }
     assert!(second.unlocked.load(Ordering::SeqCst));
@@ -191,7 +194,7 @@ fn publication_during_waker_clone_is_observed_without_lost_wake() {
     let owner = activate(&slot);
     let probe = Probe::new(&slot);
     let waker = probe.waker();
-    let value: Erased = Arc::new(73_u32);
+    let value: Erased = Arc::new(Arc::new(73_u32));
     thread::scope(|s| {
         let (entered_tx, entered_rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::channel();
@@ -208,9 +211,12 @@ fn publication_during_waker_clone_is_observed_without_lost_wake() {
                 "publication blocked by executor clone"
             );
         }));
-        let mut waiter = Box::pin(slot.claim());
+        let mut waiter = Box::pin(slot.claim::<u32>());
         match waiter.as_mut().poll(&mut Context::from_waker(&waker)) {
-            Poll::Ready(Claim::Cached(cached)) => assert!(Arc::ptr_eq(&cached, &value)),
+            Poll::Ready(Claim::Cached(cached)) => assert!(Arc::ptr_eq(
+                &cached.unwrap(),
+                value.downcast_ref::<Arc<u32>>().unwrap()
+            )),
             _ => panic!("the value was published during clone; do not return Pending"),
         }
         assert!(probe.unlocked.load(Ordering::SeqCst));
@@ -240,22 +246,25 @@ fn cancellation_during_waker_clone_transfers_activation_without_stranding_waiter
                 "cancellation blocked by executor clone"
             );
         }));
-        let mut waiter = Box::pin(slot.claim());
+        let mut waiter = Box::pin(slot.claim::<u32>());
         let next = match waiter.as_mut().poll(&mut Context::from_waker(&waker)) {
             Poll::Ready(Claim::Activate(next)) => next,
             _ => panic!("the released slot must be claimed, not left waiting"),
         };
-        let value: Erased = Arc::new(91_u32);
+        let value: Erased = Arc::new(Arc::new(91_u32));
         next.publish(Ok(Arc::clone(&value))).unwrap();
         assert!(probe.unlocked.load(Ordering::SeqCst));
         assert_eq!(probe.drops.load(Ordering::SeqCst), 1);
         assert_eq!(probe.wakes.load(Ordering::SeqCst), 0);
-        let mut cached = std::pin::pin!(slot.claim());
+        let mut cached = std::pin::pin!(slot.claim::<u32>());
         match cached
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
         {
-            Poll::Ready(Claim::Cached(cached)) => assert!(Arc::ptr_eq(&cached, &value)),
+            Poll::Ready(Claim::Cached(cached)) => assert!(Arc::ptr_eq(
+                &cached.unwrap(),
+                value.downcast_ref::<Arc<u32>>().unwrap()
+            )),
             _ => panic!("expected retry publication"),
         }
     });
@@ -267,16 +276,19 @@ fn uncontended_activation_and_cached_claim_never_clone_executor_waker() {
     let probe = Probe::new(&slot);
     let waker = probe.waker();
     let mut cx = Context::from_waker(&waker);
-    let mut initial = std::pin::pin!(slot.claim());
+    let mut initial = std::pin::pin!(slot.claim::<u32>());
     let owner = match initial.as_mut().poll(&mut cx) {
         Poll::Ready(Claim::Activate(owner)) => owner,
         _ => panic!("expected uncontended claim"),
     };
-    let value: Erased = Arc::new(12_u32);
+    let value: Erased = Arc::new(Arc::new(12_u32));
     owner.publish(Ok(Arc::clone(&value))).unwrap();
-    let mut cached = std::pin::pin!(slot.claim());
+    let mut cached = std::pin::pin!(slot.claim::<u32>());
     match cached.as_mut().poll(&mut cx) {
-        Poll::Ready(Claim::Cached(cached)) => assert!(Arc::ptr_eq(&cached, &value)),
+        Poll::Ready(Claim::Cached(cached)) => assert!(Arc::ptr_eq(
+            &cached.unwrap(),
+            value.downcast_ref::<Arc<u32>>().unwrap()
+        )),
         _ => panic!("expected cached claim"),
     }
     assert_eq!(probe.clones.load(Ordering::SeqCst), 0);
@@ -299,8 +311,8 @@ fn failed_executor_wake_does_not_strand_later_waiters_on_publish() {
     let broken = Waker::from(std::sync::Arc::new(PanickingWake));
     let healthy = Probe::new(&slot);
     let waker = healthy.waker();
-    let mut first = Box::pin(slot.claim());
-    let mut second = Box::pin(slot.claim());
+    let mut first = Box::pin(slot.claim::<u32>());
+    let mut second = Box::pin(slot.claim::<u32>());
     assert!(
         first
             .as_mut()
@@ -313,7 +325,7 @@ fn failed_executor_wake_does_not_strand_later_waiters_on_publish() {
             .poll(&mut Context::from_waker(&waker))
             .is_pending()
     );
-    let value: Erased = Arc::new(17_u32);
+    let value: Erased = Arc::new(Arc::new(17_u32));
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         owner.publish(Ok(Arc::clone(&value))).unwrap();
     }));
@@ -324,7 +336,10 @@ fn failed_executor_wake_does_not_strand_later_waiters_on_publish() {
     assert_eq!(healthy.wakes.load(Ordering::SeqCst), 1);
     assert!(healthy.unlocked.load(Ordering::SeqCst));
     match second.as_mut().poll(&mut Context::from_waker(&waker)) {
-        Poll::Ready(Claim::Cached(cached)) => assert!(Arc::ptr_eq(&cached, &value)),
+        Poll::Ready(Claim::Cached(cached)) => assert!(Arc::ptr_eq(
+            &cached.unwrap(),
+            value.downcast_ref::<Arc<u32>>().unwrap()
+        )),
         _ => panic!("a healthy waiter must see the published value"),
     }
 }
@@ -336,8 +351,8 @@ fn failed_executor_wake_does_not_strand_retry_on_cancel() {
     let broken = Waker::from(std::sync::Arc::new(PanickingWake));
     let healthy = Probe::new(&slot);
     let waker = healthy.waker();
-    let mut first = Box::pin(slot.claim());
-    let mut second = Box::pin(slot.claim());
+    let mut first = Box::pin(slot.claim::<u32>());
+    let mut second = Box::pin(slot.claim::<u32>());
     assert!(
         first
             .as_mut()
@@ -359,7 +374,7 @@ fn failed_executor_wake_does_not_strand_retry_on_cancel() {
     assert!(healthy.unlocked.load(Ordering::SeqCst));
     match second.as_mut().poll(&mut Context::from_waker(&waker)) {
         Poll::Ready(Claim::Activate(next)) => {
-            let value: Erased = Arc::new(23_u32);
+            let value: Erased = Arc::new(Arc::new(23_u32));
             next.publish(Ok(value)).unwrap();
         }
         _ => panic!("the released activation must be retryable"),
@@ -373,8 +388,8 @@ fn executor_wake_panic_during_activation_unwind_preserves_factory_panic() {
     let broken = Waker::from(std::sync::Arc::new(PanickingWake));
     let healthy = Probe::new(&slot);
     let waker = healthy.waker();
-    let mut first = Box::pin(slot.claim());
-    let mut second = Box::pin(slot.claim());
+    let mut first = Box::pin(slot.claim::<u32>());
+    let mut second = Box::pin(slot.claim::<u32>());
     assert!(
         first
             .as_mut()
@@ -399,9 +414,32 @@ fn executor_wake_panic_during_activation_unwind_preserves_factory_panic() {
     assert!(healthy.unlocked.load(Ordering::SeqCst));
     match second.as_mut().poll(&mut Context::from_waker(&waker)) {
         Poll::Ready(Claim::Activate(next)) => {
-            let value: Erased = Arc::new(29_u32);
+            let value: Erased = Arc::new(Arc::new(29_u32));
             next.publish(Ok(value)).unwrap();
         }
         _ => panic!("a factory panic must release activation for retry"),
     }
+}
+
+#[test]
+fn cached_claim_returns_only_the_typed_owner_and_keeps_mismatch_cached() {
+    let slot = AsyncSlot::default();
+    let service = Arc::new(73_u32);
+    let value: Erased = Arc::new(Arc::clone(&service));
+    activate(&slot).publish(Ok(Arc::clone(&value))).unwrap();
+    assert_eq!(Arc::strong_count(&value), 2);
+    assert_eq!(Arc::strong_count(&service), 2);
+    let mut cx = Context::from_waker(Waker::noop());
+    let mismatch = std::pin::pin!(slot.claim::<u64>()).as_mut().poll(&mut cx);
+    assert!(matches!(mismatch, Poll::Ready(Claim::Cached(None))));
+    let mut waiting = std::pin::pin!(slot.claim::<u32>());
+    let typed = match waiting.as_mut().poll(&mut cx) {
+        Poll::Ready(Claim::Cached(Some(typed))) => typed,
+        _ => panic!("expected cached typed handle"),
+    };
+    assert!(Arc::ptr_eq(&typed, &service));
+    assert_eq!(Arc::strong_count(&value), 2);
+    assert_eq!(Arc::strong_count(&service), 3);
+    drop(typed);
+    assert_eq!(Arc::strong_count(&service), 2);
 }
