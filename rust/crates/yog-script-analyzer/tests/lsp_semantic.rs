@@ -1830,3 +1830,151 @@ public class Probe {
     drop(input);
     assert!(process.wait().unwrap().success());
 }
+
+#[test]
+fn stdio_nanites_use_only_the_exact_cached_game_index_and_refresh() {
+    use std::fs;
+    use yog_script_analyze::index::{Class, ClassIndex, Member, Side, access};
+
+    let root = std::env::temp_dir().join(format!(
+        "yog-editor-game-index-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let home = root.join("home");
+    let index = home.join("cache/class-index/1.21.1.ydata");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(index.parent().unwrap()).unwrap();
+    fs::write(
+        root.join("yog.toml"),
+        "[mod]\nid=\"game_probe\"\nversion=\"0.1.0\"\n",
+    )
+    .unwrap();
+    let source = r#"targets mc 1.21.1..1.21.1;
+using Player = System.Game.World.Entity.Player.Player;
+void Probe(Player player) {
+    /* 🧪 */ let pending = player.SetHealth;
+    player.SetHealth(2.0f32);
+    let health = player.Health;
+    let missing = player.Missing;
+}
+"#;
+    let uri = file_uri(root.join("src/Probe.yns")).unwrap();
+    let class_index = |mc: &str, public: bool| ClassIndex {
+        mc: mc.to_owned(),
+        classes: vec![Class {
+            name: "net/minecraft/world/entity/player/Player".into(),
+            side: Side::Shared,
+            access: access::PUBLIC,
+            extends: None,
+            implements: vec![],
+            fields: vec![],
+            methods: vec![
+                Member {
+                    name: "setHealth".into(),
+                    desc: "(F)V".into(),
+                    access: if public {
+                        access::PUBLIC
+                    } else {
+                        access::PRIVATE
+                    },
+                },
+                Member {
+                    name: "getHealth".into(),
+                    desc: "()F".into(),
+                    access: access::PUBLIC,
+                },
+            ],
+        }],
+    };
+    let write_index = |mc, public| {
+        // Replace the versioned cache entry without an in-place partial write.
+        let temp = index.with_extension("tmp");
+        fs::write(&temp, yog_data::to_bytes(&class_index(mc, public))).unwrap();
+        fs::rename(&temp, &index).unwrap();
+    };
+    let mut process = Command::new(env!("CARGO_BIN_EXE_yog-script-analyzer"))
+        .env("YOG_HOME", &home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+    )
+    .unwrap();
+    let init = reply(&mut output);
+    let legend = init["result"]["capabilities"]["semanticTokensProvider"]["legend"]["tokenTypes"]
+        .as_array()
+        .unwrap();
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+    )
+    .unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"yog-nanites","version":1,"text":source}}})).unwrap();
+    let mut marks = |id, source: &str| {
+        write_frame(&mut input, &json!({"jsonrpc":"2.0","id":id,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":uri}}})).unwrap();
+        let response = reply(&mut output);
+        assert_eq!(response["id"], id);
+        let tokens: SemanticTokens = serde_json::from_value(response["result"].clone()).unwrap();
+        decode_marks(source, &tokens, legend)
+    };
+    let method = (3, "SetHealth".into(), "method".into());
+    assert!(!marks(2, source).contains(&method));
+    assert!(!index.exists(), "editor created a missing class index");
+
+    write_index("26.2", true);
+    assert!(
+        !marks(3, source).contains(&method),
+        "wrong version was used"
+    );
+    write_index("1.21.1", true);
+    let available = marks(4, source);
+    assert!(available.contains(&method), "{available:?}");
+    assert!(available.contains(&(4, "SetHealth".into(), "method".into())));
+    assert!(!available.contains(&(5, "Health".into(), "method".into())));
+    assert!(
+        !available
+            .iter()
+            .any(|(line, name, _)| *line == 6 && name == "Missing")
+    );
+
+    write_index("1.21.1", false);
+    assert!(!marks(5, source).contains(&method), "stale public metadata");
+    fs::remove_file(&index).unwrap();
+    assert!(
+        !marks(6, source).contains(&method),
+        "removed cache was retained"
+    );
+    write_index("1.21.1", true);
+    assert!(marks(7, source).contains(&method));
+
+    // Multi-target scripts must not borrow a convenient single-version index.
+    let multi = source.replace("1.21.1..1.21.1", "1.21.1..26.2");
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":multi}]}})).unwrap();
+    write_frame(&mut input,&json!({"jsonrpc":"2.0","id":8,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":uri}}})).unwrap();
+    let response = reply(&mut output);
+    let tokens: SemanticTokens = serde_json::from_value(response["result"].clone()).unwrap();
+    assert!(!decode_marks(&multi, &tokens, legend).contains(&method));
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":9,"method":"shutdown","params":null}),
+    )
+    .unwrap();
+    assert_eq!(reply(&mut output)["id"], 9);
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"exit","params":null}),
+    )
+    .unwrap();
+    drop(input);
+    assert!(process.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
+}

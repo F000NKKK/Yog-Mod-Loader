@@ -23,10 +23,7 @@ const CACHE: &str = "class-index";
 /// The class index of `mc`, from the cache or built (fetching the jars).
 pub fn load(mc: &str) -> Result<ClassIndex, String> {
     let path = cache_path(mc)?;
-    if let Some(index) = std::fs::read(&path)
-        .ok()
-        .and_then(|b| yog_data::read_bytes::<ClassIndex>(&b).ok())
-    {
+    if let Some(index) = read_cached(mc)? {
         return Ok(index);
     }
     let index = build(mc)?;
@@ -38,9 +35,27 @@ pub fn load(mc: &str) -> Result<ClassIndex, String> {
     Ok(index)
 }
 
-fn cache_path(mc: &str) -> Result<PathBuf, String> {
+/// The existing on-disk cache location, without creating any directories.
+pub fn cache_path(mc: &str) -> Result<PathBuf, String> {
+    if mc.is_empty()
+        || !mc
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+'))
+    {
+        return Err("invalid Minecraft version for class index".to_owned());
+    }
     let file = format!("{mc}.{}", yog_ids::Format::Data.ext());
     Ok(yog_home::Home::locate()?.cache_dir().join(CACHE).join(file))
+}
+
+/// Read an existing index only. Missing, damaged or wrongly versioned
+/// entries are unavailable; this route never fetches or builds game jars.
+pub fn read_cached(mc: &str) -> Result<Option<ClassIndex>, String> {
+    let path = cache_path(mc)?;
+    Ok(std::fs::read(path)
+        .ok()
+        .and_then(|bytes| yog_data::read_bytes::<ClassIndex>(&bytes).ok())
+        .filter(|index| index.mc == mc))
 }
 
 /// One side's classes: its jar read, renamed to Mojang's names.

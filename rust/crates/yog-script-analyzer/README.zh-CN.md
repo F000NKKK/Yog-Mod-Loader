@@ -23,3 +23,8 @@ yog-script-analyzer --version
 cargo test --locked -p yog-script-analyzer
 cargo clippy --locked -p yog-script-analyzer --all-targets -- -D warnings
 ```
+
+对于项目中仅指定一个受支持 Minecraft 版本的 Nanites 文件（`.yns`），
+语义标记、诊断和内联提示使用该版本已有的类索引。编辑器请求不会下载游戏 JAR。
+替换或删除索引会使相关分析失效；损坏或版本不一致的索引视为不可用。
+多版本目标仍保留保守的无索引模式。这不添加游戏成员补全，也不改变构建时的多版本检查。

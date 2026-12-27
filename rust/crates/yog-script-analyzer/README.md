@@ -23,3 +23,11 @@ From the repository’s `rust/` directory:
 cargo test --locked -p yog-script-analyzer
 cargo clippy --locked -p yog-script-analyzer --all-targets -- -D warnings
 ```
+
+For a project Nanites file (`.yns`) targeting exactly one supported Minecraft
+version, semantic tokens, diagnostics and inlay analysis use that version's
+already cached class index when available. They never fetch game jars in an
+editor request. Replaced or removed indexes invalidate the relevant analysis;
+a damaged or wrongly versioned entry is treated as unavailable. Multi-version
+targets retain the conservative unindexed view. This does not yet add game
+member completion or change build-time multi-version checks.

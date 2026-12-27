@@ -4,6 +4,7 @@
 mod cache;
 #[cfg(feature = "lsp")]
 pub(crate) mod call_hierarchy;
+mod game_indexes;
 pub(crate) use cache::ProjectCache;
 pub mod jvm;
 #[cfg(feature = "lsp")]
@@ -41,6 +42,7 @@ pub struct ScriptProject {
     to_server: bool,
     files: ObservedFiles,
     analyses: Mutex<HashMap<String, CachedAnalysis>>,
+    game_indexes: Arc<game_indexes::GameIndexes>,
     decls: Vec<(String, Arc<Vec<yog_script_analyze::ast::Decl>>)>,
 }
 
@@ -49,6 +51,8 @@ struct CachedAnalysis {
     path: String,
     text: String,
     value: Arc<OnceLock<EditorAnalysis>>,
+    game: Option<Arc<yog_script_analyze::index::ClassIndex>>,
+    target: Option<&'static str>,
 }
 
 /// Unsaved documents (absolute path and current text) in a server session.
@@ -91,12 +95,15 @@ impl ScriptProject {
     }
 
     fn editor_analysis(&self, path: &str, relative: &str, text: &str) -> EditorAnalysis {
+        let target = self.game_target(path, relative, text);
+        let game = target.and_then(|version| self.game_indexes.get(version));
         let check = || {
             let others = self.other_declarations(relative);
             yog_script_analyze::editor_analysis(
                 path,
                 text,
                 yog_script_analyze::Env {
+                    game: game.as_deref(),
                     files: Some(&self.files),
                     to_server: self.to_server,
                     others: &others,
@@ -113,17 +120,35 @@ impl ScriptProject {
                 path: path.to_owned(),
                 text: text.to_owned(),
                 value: Arc::new(OnceLock::new()),
+                game: game.clone(),
+                target,
             });
-        if entry.path != path || entry.text != text {
+        if entry.path != path || entry.text != text || !game_indexes::same_index(&entry.game, &game)
+        {
             *entry = CachedAnalysis {
                 path: path.to_owned(),
                 text: text.to_owned(),
                 value: Arc::new(OnceLock::new()),
+                game: game.clone(),
+                target,
             };
         }
         let value = Arc::clone(&entry.value);
         drop(entries);
         value.get_or_init(check).clone()
+    }
+
+    fn game_target(&self, path: &str, relative: &str, text: &str) -> Option<&'static str> {
+        if !yog_script_analyze::is_nanites(path) {
+            return None;
+        }
+        let cached = self.analyses.lock().ok().and_then(|entries| {
+            entries
+                .get(relative)
+                .filter(|entry| entry.path == path && entry.text == text)
+                .map(|entry| entry.target)
+        });
+        cached.unwrap_or_else(|| game_indexes::exact_target(path, text))
     }
 
     /// The JVM mod builder has no external procedural macro library. Only
@@ -236,6 +261,10 @@ impl ScriptProject {
             files,
             decls,
             analyses: Mutex::new(analyses),
+            game_indexes: previous.map_or_else(
+                || Arc::new(game_indexes::GameIndexes::default()),
+                |old| Arc::clone(&old.project.game_indexes),
+            ),
         }
     }
 
