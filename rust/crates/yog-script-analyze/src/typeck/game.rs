@@ -3,7 +3,7 @@
 //! `getHealth()`, `isDay()` is `IsDay`, `level()` is `Level`), a method
 //! PascalCase (`Hurt` is `hurt`), a field PascalCase (`FoodData` is `foodData`).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::model::Type;
 use crate::index::{Class, Lookup, Member, access};
@@ -30,12 +30,18 @@ pub(crate) fn parse_desc(desc: &str) -> Option<(Type, &str)> {
         'V' => Type::Void,
         '[' => {
             let (item, rest) = parse_desc(chars.as_str())?;
+            if item == Type::Void {
+                return None;
+            }
             return Some((Type::Array(Box::new(item), 1), rest));
         }
         'L' => {
             let rest = chars.as_str();
             let end = rest.find(';')?;
             let name = &rest[..end];
+            if name.is_empty() {
+                return None;
+            }
             let ty = if name == JAVA_STRING {
                 Type::String
             } else {
@@ -54,11 +60,14 @@ pub(crate) fn method_types(desc: &str) -> Option<(Vec<Type>, Type)> {
     let mut params = Vec::new();
     while !rest.starts_with(')') {
         let (ty, after) = parse_desc(rest)?;
+        if ty == Type::Void {
+            return None;
+        }
         params.push(ty);
         rest = after;
     }
-    let (ret, _) = parse_desc(&rest[1..])?;
-    Some((params, ret))
+    let (ret, trailing) = parse_desc(&rest[1..])?;
+    trailing.is_empty().then_some((params, ret))
 }
 
 /// `Health` → `health`.
@@ -98,20 +107,8 @@ pub(crate) fn member<'i>(lookup: &Lookup<'i>, class: &'i Class, name: &str, call
             Found::Methods(methods)
         };
     }
-    let getters = GETTER_PREFIXES
-        .iter()
-        .map(|p| format!("{p}{name}"))
-        .chain([java.clone()]);
-    for getter in getters {
-        let zero_args = lookup
-            .methods(class, &getter)
-            .into_iter()
-            .filter(|m| is_public(m))
-            .filter_map(|m| method_types(&m.desc))
-            .find(|(params, ret)| params.is_empty() && *ret != Type::Void);
-        if let Some((_, ret)) = zero_args {
-            return Found::Value(ret);
-        }
+    if let Some((_, ret)) = readable_getter(lookup, class, name) {
+        return Found::Value(ret);
     }
     match lookup.field(class, &java) {
         Some(f) if is_public(f) => {
@@ -122,18 +119,60 @@ pub(crate) fn member<'i>(lookup: &Lookup<'i>, class: &'i Class, name: &str, call
     }
 }
 
-/// Complete only names that the indexed instance method resolver can reach.
+/// Preserve the same precedence as value resolution, including a getter
+/// that shadows a field or an inherited spelling.
+fn readable_getter<'i>(
+    lookup: &Lookup<'i>,
+    class: &'i Class,
+    name: &str,
+) -> Option<(&'i Member, Type)> {
+    let getters = GETTER_PREFIXES
+        .iter()
+        .map(|p| format!("{p}{name}"))
+        .chain([camel(name)]);
+    for getter in getters {
+        if let Some(result) = lookup
+            .methods(class, &getter)
+            .into_iter()
+            .filter(|m| is_public(m))
+            .filter_map(|m| method_types(&m.desc).map(|(params, ret)| (m, params, ret)))
+            .find(|(_, params, ret)| params.is_empty() && *ret != Type::Void)
+        {
+            return Some((result.0, result.2));
+        }
+    }
+    None
+}
+
+/// Complete only names that the indexed instance resolver can reach.
 /// Metadata has no source declaration or parameter names, so keep one honest
-/// name per overload group rather than inventing signatures or snippets.
-pub(crate) fn complete_methods<'i>(lookup: &Lookup<'i>, class: &'i Class) -> Vec<CompletionName> {
-    let mut names = BTreeSet::new();
+/// name per spelling rather than inventing signatures or snippets.
+pub(crate) fn complete_members<'i>(lookup: &Lookup<'i>, class: &'i Class) -> Vec<CompletionName> {
+    let mut methods = BTreeSet::new();
+    let mut properties = BTreeSet::new();
     let mut seen = HashSet::new();
     let mut pending = vec![class];
     while let Some(current) = pending.pop() {
         if !seen.insert(current.name.as_str()) {
             continue;
         }
-        names.extend(current.methods.iter().map(|member| member.name.as_str()));
+        for member in &current.methods {
+            let java = member.name.as_str();
+            methods.insert(java);
+            if member.desc.starts_with("()") {
+                let name = java
+                    .strip_prefix("get")
+                    .filter(|suffix| suffix.chars().next().is_some_and(char::is_uppercase))
+                    .map_or_else(|| yog_codegen::pascal(java), str::to_owned);
+                properties.insert(name);
+            }
+        }
+        properties.extend(
+            current
+                .fields
+                .iter()
+                .map(|member| yog_codegen::pascal(&member.name)),
+        );
         pending.extend(
             current
                 .extends
@@ -142,24 +181,58 @@ pub(crate) fn complete_methods<'i>(lookup: &Lookup<'i>, class: &'i Class) -> Vec
                 .filter_map(|name| lookup.class(name)),
         );
     }
-    names
+    let mut choices = BTreeMap::new();
+    for java in methods {
+        let spelling = yog_codegen::pascal(java);
+        if camel(&spelling) == java
+            && legal_spelling(&spelling)
+            && lookup
+                .methods(class, java)
+                .into_iter()
+                .any(completable_instance_method)
+        {
+            choices.insert(spelling, SemanticKind::Method);
+        }
+    }
+    for spelling in properties {
+        if legal_spelling(&spelling) && completable_property(lookup, class, &spelling) {
+            // A bare read is a property even when the same spelling can also
+            // be called. Calling it is still supported; don't offer duplicates.
+            choices.insert(spelling, SemanticKind::Property);
+        }
+    }
+    choices
         .into_iter()
-        .filter_map(|java| {
-            let spelling = yog_codegen::pascal(java);
-            let mut chars = spelling.chars();
-            if camel(&spelling) != java
-                || !chars.next().is_some_and(crate::lexer::is_ident_start)
-                || !chars.all(crate::lexer::is_ident_char)
-                || !lookup
-                    .methods(class, java)
-                    .into_iter()
-                    .any(completable_instance_method)
-            {
-                return None;
-            }
-            Some(CompletionName::new(spelling, SemanticKind::Method))
-        })
+        .map(|(name, kind)| CompletionName::new(name, kind))
         .collect()
+}
+
+fn legal_spelling(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(crate::lexer::is_ident_start) && chars.all(crate::lexer::is_ident_char)
+}
+
+/// Check the actual selected member, not merely an accessible ancestor with
+/// the same name. The indexed lookup can resolve static or synthetic values
+/// in other contexts; this explicit instance editor surface must not offer them.
+fn completable_property<'i>(lookup: &Lookup<'i>, class: &'i Class, name: &str) -> bool {
+    if let Some((getter, _)) = readable_getter(lookup, class, name) {
+        return completable_instance_method(getter)
+            && getter
+                .desc
+                .strip_prefix("()")
+                .is_some_and(valid_value_descriptor);
+    }
+    lookup.field(class, &camel(name)).is_some_and(|field| {
+        is_public(field)
+            && field.access & (access::STATIC | access::SYNTHETIC) == 0
+            && valid_value_descriptor(&field.desc)
+    })
+}
+
+fn valid_value_descriptor(desc: &str) -> bool {
+    // No void, trailing bytes, or malformed array/object descriptor.
+    parse_desc(desc).is_some_and(|(ty, rest)| ty != Type::Void && rest.is_empty())
 }
 
 fn completable_instance_method(member: &Member) -> bool {

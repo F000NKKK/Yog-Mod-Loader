@@ -165,7 +165,7 @@ impl Checker<'_, '_, '_> {
             Type::Game(name) => self.lookup.as_ref().and_then(|lookup| {
                 lookup
                     .class(name)
-                    .map(|class| super::game::complete_methods(lookup, class))
+                    .map(|class| super::game::complete_members(lookup, class))
             }),
             other => self.declared_members(other),
         };

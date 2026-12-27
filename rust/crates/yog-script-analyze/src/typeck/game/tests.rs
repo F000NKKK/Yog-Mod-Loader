@@ -53,6 +53,9 @@ fn descriptors_are_types() {
     let (params, ret) = method_types("(Lnet/minecraft/A;F)Z").unwrap();
     assert_eq!(params, [Type::Game("net/minecraft/A".into()), Type::F32]);
     assert_eq!(ret, Type::Bool);
+    for invalid in ["()Ibad", "(V)I", "([V)V", "()L;", "(L;)V"] {
+        assert!(method_types(invalid).is_none(), "{invalid}");
+    }
 }
 
 #[test]

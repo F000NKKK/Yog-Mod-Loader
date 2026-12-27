@@ -1885,7 +1885,11 @@ void Probe(Player player) {
                 Member {
                     name: "getHealth".into(),
                     desc: "()F".into(),
-                    access: access::PUBLIC,
+                    access: if public {
+                        access::PUBLIC
+                    } else {
+                        access::PRIVATE
+                    },
                 },
             ],
         }],
@@ -1973,29 +1977,29 @@ void Probe(Player player) {
         .unwrap()
         .encode_utf16()
         .count();
-    let mut complete = |id, replacement: Option<&str>| {
+    let mut complete = |id, replacement: Option<&str>, label: &str, typed: usize| {
         if let Some(text) = replacement {
-            write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":3},"contentChanges":[{"text":text}]}})).unwrap();
+            write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":id},"contentChanges":[{"text":text}]}})).unwrap();
         }
-        write_frame(&mut input, &json!({"jsonrpc":"2.0","id":id,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":3,"character":column+4}}})).unwrap();
+        write_frame(&mut input, &json!({"jsonrpc":"2.0","id":id,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":3,"character":column+typed}}})).unwrap();
         let response = reply(&mut output);
         assert_eq!(response["id"], id);
         response["result"]
             .as_array()
-            .and_then(|items| items.iter().find(|item| item["label"] == "SetHealth"))
+            .and_then(|items| items.iter().find(|item| item["label"] == label))
             .cloned()
     };
     assert!(
-        complete(10, None).is_none(),
+        complete(10, None, "SetHealth", 4).is_none(),
         "multi-target completion guessed a version"
     );
     write_index("26.2", true);
     assert!(
-        complete(11, Some(source)).is_none(),
+        complete(11, Some(source), "SetHealth", 4).is_none(),
         "wrong version completion"
     );
     write_index("1.21.1", true);
-    let candidate = complete(12, None).expect("exact indexed method completion");
+    let candidate = complete(12, None, "SetHealth", 4).expect("exact indexed method completion");
     assert_eq!(candidate["kind"], 2);
     assert_eq!(candidate["textEdit"]["newText"], "SetHealth");
     assert_eq!(
@@ -2003,11 +2007,40 @@ void Probe(Player player) {
         json!({"start":{"line":3,"character":column},"end":{"line":3,"character":column+9}})
     );
     write_index("1.21.1", false);
-    assert!(complete(13, None).is_none(), "private method offered");
+    assert!(
+        complete(13, None, "SetHealth", 4).is_none(),
+        "private method offered"
+    );
     fs::remove_file(&index).unwrap();
-    assert!(complete(14, None).is_none(), "removed cache was retained");
+    assert!(
+        complete(14, None, "SetHealth", 4).is_none(),
+        "removed cache was retained"
+    );
     write_index("1.21.1", true);
-    assert!(complete(15, None).is_some());
+    assert!(complete(15, None, "SetHealth", 4).is_some());
+    let partial = source.replacen("player.SetHealth;", "player.HealthOops;", 1);
+    fs::remove_file(&index).unwrap();
+    assert!(complete(16, Some(&partial), "Health", 2).is_none());
+    write_index("26.2", true);
+    assert!(complete(17, None, "Health", 2).is_none());
+    write_index("1.21.1", true);
+    let property = complete(18, None, "Health", 2).expect("exact indexed getter completion");
+    assert_eq!(property["kind"], 10);
+    assert_eq!(property["textEdit"]["newText"], "Health");
+    assert_eq!(
+        property["textEdit"]["range"],
+        json!({"start":{"line":3,"character":column},"end":{"line":3,"character":column+10}})
+    );
+    write_index("1.21.1", false);
+    assert!(
+        complete(19, None, "Health", 2).is_none(),
+        "private getter offered"
+    );
+    write_index("1.21.1", true);
+    let multi_property = partial.replace("1.21.1..1.21.1", "1.21.1..26.2");
+    assert!(complete(20, Some(&multi_property), "Health", 2).is_none());
+    assert!(complete(21, Some(&partial), "Health", 2).is_some());
+
     write_frame(
         &mut input,
         &json!({"jsonrpc":"2.0","id":9,"method":"shutdown","params":null}),

@@ -460,3 +460,127 @@ void Probe(Player player) { /* 🧪 */ player.SetOops; }
             .is_none_or(|x| x.names.is_empty())
     );
 }
+
+#[test]
+fn nanites_completion_resolves_readable_properties_without_shadowed_or_static_values() {
+    use yog_script_analyze::{
+        Env, complete_members_in,
+        index::{Class, ClassIndex, Member, Side, access},
+    };
+    let m = |name: &str, desc: &str, access| Member {
+        name: name.into(),
+        desc: desc.into(),
+        access,
+    };
+    let public = access::PUBLIC;
+    let game = ClassIndex {
+        mc: "1.21.1".into(),
+        classes: vec![
+            Class {
+                name: "net/minecraft/world/entity/player/Player".into(),
+                access: public,
+                side: Side::Shared,
+                extends: Some("net/minecraft/world/entity/LivingEntity".into()),
+                methods: vec![
+                    m("getHealth", "()F", public),
+                    m("getHealth", "(I)F", public),
+                    m("isAlive", "()Z", public),
+                    m("level", "()Lnet/minecraft/world/level/Level;", public),
+                    m("getHidden", "()I", access::PRIVATE),
+                    m("getStatic", "()I", public | access::STATIC),
+                    m("getSynthetic", "()I", public | access::SYNTHETIC),
+                    m("getVoid", "()V", public),
+                    m("getInvalid", "()Ibad", public),
+                    m("getIndexed", "(I)I", public),
+                    m("getShadowed", "()I", public | access::STATIC),
+                    m("setHealth", "(F)V", public),
+                ],
+                fields: vec![
+                    m("privateField", "I", access::PRIVATE),
+                    m("shadowedField", "I", access::PRIVATE),
+                    m("staticField", "I", public | access::STATIC),
+                    m("syntheticField", "I", public | access::SYNTHETIC),
+                    m("invalidField", "Iextra", public),
+                    m("voidField", "[V", public),
+                    m("health", "I", public),
+                ],
+                ..Default::default()
+            },
+            Class {
+                name: "net/minecraft/world/entity/LivingEntity".into(),
+                access: public,
+                fields: vec![m("airSupply", "I", public), m("shadowedField", "I", public)],
+                methods: vec![
+                    m("getShadowed", "()I", public),
+                    m("getAbsorptionAmount", "()F", public),
+                ],
+                ..Default::default()
+            },
+        ],
+    };
+    let source = r#"targets mc 1.21.1..1.21.1;
+using Player = System.Game.World.Entity.Player.Player;
+void Probe(Player player) { /* 🧪 */ player.X; }
+"#;
+    let offset = source.find("player.X").unwrap() + "player.".len();
+    let result = complete_members_in(
+        "Probe.yns",
+        source,
+        offset,
+        Env {
+            game: Some(&game),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let actual = names(&result);
+    for expected in [
+        "AbsorptionAmount",
+        "AirSupply",
+        "Health",
+        "IsAlive",
+        "Level",
+    ] {
+        assert!(
+            actual.contains(&(expected, SemanticKind::Property)),
+            "{actual:?}"
+        );
+    }
+    for forbidden in [
+        "Hidden",
+        "Static",
+        "Synthetic",
+        "Void",
+        "Invalid",
+        "GetInvalid",
+        "Indexed",
+        "Shadowed",
+        "PrivateField",
+        "StaticField",
+        "SyntheticField",
+        "InvalidField",
+        "VoidField",
+        "ShadowedField",
+    ] {
+        assert!(
+            !actual.iter().any(|(name, _)| *name == forbidden),
+            "{actual:?}"
+        );
+    }
+    assert!(actual.contains(&("GetHealth", SemanticKind::Method)));
+    assert!(actual.contains(&("SetHealth", SemanticKind::Method)));
+    assert_eq!(
+        actual.iter().filter(|(name, _)| *name == "Health").count(),
+        1
+    );
+    assert_eq!(
+        actual.iter().filter(|(name, _)| *name == "IsAlive").count(),
+        1
+    );
+    assert!(
+        result
+            .names
+            .iter()
+            .all(|n| n.declaration.is_none() && n.call_parameters().is_none())
+    );
+}
