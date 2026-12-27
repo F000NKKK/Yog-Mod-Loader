@@ -350,3 +350,41 @@ fn registration_probes_are_exact_metadata_and_never_activate_services() {
     assert_eq!(root.try_scope().err(), Some(Error::ContainerDisposed));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn concurrent_cached_sync_resolution_returns_only_typed_owners() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut builder = ContainerBuilder::new();
+    builder
+        .register_keyed::<dyn Clock, Primary, _, _>(Lifetime::Scoped, (), {
+            let calls = Arc::clone(&calls);
+            move |()| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Arc::new(Fixed(7))
+            }
+        })
+        .unwrap();
+    let root = builder.build().unwrap();
+    let scope = root.scope();
+    let expected = scope.resolve_keyed::<dyn Clock, Primary>().unwrap();
+    std::thread::scope(|threads| {
+        for _ in 0..8 {
+            let scope = &scope;
+            let expected = &expected;
+            threads.spawn(move || {
+                for _ in 0..1_024 {
+                    let actual = scope.resolve_keyed::<dyn Clock, Primary>().unwrap();
+                    let asynchronous =
+                        run(scope.resolve_keyed_async::<dyn Clock, Primary>()).unwrap();
+                    assert!(Arc::ptr_eq(expected, &actual));
+                    assert!(Arc::ptr_eq(expected, &asynchronous));
+                    assert_eq!(actual.ticks(), 7);
+                }
+            });
+        }
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(Arc::strong_count(&expected), 2);
+    drop(scope);
+    assert_eq!(Arc::strong_count(&expected), 1);
+}

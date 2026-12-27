@@ -113,12 +113,11 @@ impl Scope {
             return Err(Error::AsyncActivationRequired(key));
         }
         let entry = &self.graph.entries[index];
-        let erased = match self.slot(entry) {
-            Some(Slot::Sync(slot)) => self.cached(entry, slot)?,
-            None => self.create(entry)?,
-            Some(Slot::Async(_)) => return Err(Error::AsyncActivationRequired(key)),
-        };
-        Self::typed(erased, key)
+        match self.slot(entry) {
+            Some(Slot::Sync(slot)) => self.cached(entry, slot),
+            None => Self::typed(&self.create(entry)?, key),
+            Some(Slot::Async(_)) => Err(Error::AsyncActivationRequired(key)),
+        }
     }
 
     /// Activates a service without holding a lifetime-cache lock across await.
@@ -202,7 +201,7 @@ impl Scope {
             None => (entry.create_async)(self).await?,
             Some(Slot::Sync(_)) => return Err(Error::TypeMismatch(key)),
         };
-        Self::typed(erased, key)
+        Self::typed(&erased, key)
     }
 
     /// Close this scope and await explicit disposal of its activated scoped
@@ -235,7 +234,7 @@ impl Scope {
     }
 
     fn typed<T: ?Sized + Send + Sync + 'static>(
-        erased: Erased,
+        erased: &Erased,
         key: ServiceKey,
     ) -> Result<Arc<T>, Error> {
         erased
@@ -251,16 +250,22 @@ impl Scope {
             .ok_or(Error::AsyncActivationRequired(entry.key))?(self)
     }
 
-    fn cached(&self, entry: &Entry, slot: &Mutex<Option<Erased>>) -> Result<Erased, Error> {
+    fn cached<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        entry: &Entry,
+        slot: &Mutex<Option<Erased>>,
+    ) -> Result<Arc<T>, Error> {
         // Only this service's synchronous slot is locked. The validated
         // dependency DAG prevents circular wait even across activations.
+        // Clone the requested typed handle directly from the cached value.
         let mut stored = slot.lock();
         if let Some(service) = stored.as_ref() {
-            return Ok(Arc::clone(service));
+            return Self::typed(service, entry.key);
         }
         let service = self.create(entry)?;
-        *stored = Some(Arc::clone(&service));
-        Ok(service)
+        let result = Self::typed(&service, entry.key);
+        *stored = Some(service);
+        result
     }
 }
 

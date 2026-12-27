@@ -321,3 +321,8 @@ This checked slice supports direct awaits in static adapters returning
 Borrowed scopes cannot escape into a native task, and general authored
 async DI composition/registration or JVM↔Rust object sharing remains
 separate work.
+
+Synchronous cached resolution clones the typed service handle directly under
+the existing slot lock. It does not increment and decrement an intermediate
+type-erased owner. The same guarantee applies to a sync-only graph reached
+through async resolution; activation, lifetime identity and disposal are unchanged.
