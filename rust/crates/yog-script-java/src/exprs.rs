@@ -407,13 +407,9 @@ impl Gen<'_> {
             BinOp::NotEq if objects => format!("!{OBJECTS}.{EQUALS}({l}, {r})"),
             BinOp::Coalesce => format!("{OBJECTS}.{REQUIRE_NON_NULL_ELSE}({l}, {r})"),
             BinOp::In => self.contains(right, &l, &r),
-            // A `u64`'s bits shift in zeros: Java's unsigned shift.
-            BinOp::Shr if self.types.of(left).map(Type::non_null) == Some(&Type::U64) => {
-                format!("({l} {UNSIGNED_SHR} {r})")
-            }
             _ => self
                 .checked_binary(self.types.of(e), op, (&l, &r), e.span)
-                .unwrap_or_else(|| format!("({l} {} {r})", op_text(op))),
+                .unwrap_or_else(|| format!("({l} {} {r})", typed_op_text(op, self.types.of(left)))),
         }
     }
 
@@ -528,6 +524,15 @@ impl Gen<'_> {
         self.drop_flags = flags;
         let text = std::mem::replace(&mut self.code, outer).finish();
         text.trim_end().to_string()
+    }
+}
+
+/// Choose the JVM operator from the checked left operand, including compound assignments.
+pub(crate) fn typed_op_text(op: BinOp, left: Option<&Type>) -> &'static str {
+    if op == BinOp::Shr && left.map(Type::non_null) == Some(&Type::U64) {
+        UNSIGNED_SHR
+    } else {
+        op_text(op)
     }
 }
 

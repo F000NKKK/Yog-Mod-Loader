@@ -517,7 +517,10 @@ impl Gen<'_> {
             {
                 format!("{p} = {c}")
             }
-            Some(op) => format!("{p} {}= {v}", crate::exprs::op_text(op)),
+            Some(op) => format!(
+                "{p} {}= {v}",
+                crate::exprs::typed_op_text(op, self.types.of(place))
+            ),
             None => format!("{p} = {v}"),
         }
     }
@@ -527,7 +530,10 @@ impl Gen<'_> {
     fn op_value(&self, place: &Expr, op: BinOp, read: &str, v: &str) -> String {
         match self.types.assigned(place) {
             Some(used) => self.applied(used, &[read.to_string(), v.to_string()]),
-            None => format!("{read} {} {v}", crate::exprs::op_text(op)),
+            None => format!(
+                "{read} {} {v}",
+                crate::exprs::typed_op_text(op, self.types.of(place))
+            ),
         }
     }
 

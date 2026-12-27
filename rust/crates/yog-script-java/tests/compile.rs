@@ -807,3 +807,32 @@ fn exact_int_atomic_uses_primitive_storage_without_specializing_nullable_or_gene
         "{shadowed}"
     );
 }
+
+#[test]
+fn unsigned_right_shift_assignments_match_expressions() {
+    let source = r#"
+u64 Plain(u64 x, i32 n) => x >> n;
+u64 Local(u64 x, i32 n) { let mut value = x; value >>= n; return value; }
+i64 Signed(i64 x, i32 n) { let mut value = x; value >>= n; return value; }
+u64 Array(u64[] values, i32 n) { values[0] >>= n; return values[0]; }
+u64 Indexed(List<u64> values, i32 n) { values[0] >>= n; return values[0]; }
+public class ShiftBox {
+    public u64 Value { get; set; }
+    private u64 _stored;
+    public u64 Stored { get => _stored; set { _stored = value; } }
+    public void Shift(i32 n) { Value >>= n; Stored >>= n; }
+}
+"#;
+    let out = java(source).unwrap_or_else(|p| panic!("{p:#?}"));
+    for expected in [
+        "return (x >>> n);",
+        "value >>>= n;",
+        "value >>= n;",
+        "values[0] >>>= n;",
+        "Value >>>= n;",
+        "set_Item($t2, $t3 >>> n);",
+        "set_Stored(this.Stored() >>> n);",
+    ] {
+        assert!(out.contains(expected), "missing {expected} in {out}");
+    }
+}
