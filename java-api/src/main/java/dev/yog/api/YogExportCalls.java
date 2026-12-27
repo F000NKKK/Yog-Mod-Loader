@@ -17,6 +17,11 @@ public final class YogExportCalls {
 
     public static <T> T call(String address, YogExportScalar[] parameters, Object[] values,
                              YogExportScalar reply, Class<T> result) {
+        return call(address, (YogExportType[]) parameters, values, reply, result);
+    }
+
+    public static <T> T call(String address, YogExportType[] parameters, Object[] values,
+                             YogExportType reply, Class<T> result) {
         int at = ADDRESSES.computeIfAbsent(address, YogBus::resolve);
         YogFrame.Packer payload = YogFrame.Packer.take();
         try {
@@ -32,7 +37,7 @@ public final class YogExportCalls {
         return result.cast(readReply(message.frame(), reply));
     }
 
-    static void packRequest(YogFrame.Packer out, YogExportScalar[] parameters, Object[] values) {
+    static void packRequest(YogFrame.Packer out, YogExportType[] parameters, Object[] values) {
         if (parameters.length != values.length) throw new IllegalArgumentException("Export argument count mismatch");
         if (parameters.length == 1) {
             parameters[0].pack(out, values[0]);
@@ -43,7 +48,7 @@ public final class YogExportCalls {
         out.end(record);
     }
 
-    static Object readReply(YogFrame.Unpacker in, YogExportScalar reply) {
+    static Object readReply(YogFrame.Unpacker in, YogExportType reply) {
         Object value = reply.unpack(in);
         in.finish();
         return value;

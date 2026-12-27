@@ -2,5 +2,6 @@ namespace Yog.Native;
 
 /// Calls a Rust mod's typed exported function, not an ordinary bus service.
 /// Zero or several parameters form a record; one crosses directly.
-/// The JVM backend currently accepts scalar signatures.
+/// The JVM backend accepts scalars, nullable values, positional records,
+/// and arrays of strings or positional records. Match the native field order.
 public sealed class Import(string address) : Attribute {}

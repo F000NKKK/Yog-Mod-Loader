@@ -1,4 +1,4 @@
-//! The native-export scalar calls are real Java methods emitted from YS.
+//! Native-export imports are real Java methods emitted from YS.
 mod support;
 
 #[test]
@@ -10,9 +10,21 @@ using Yog.Native;
 [Import("probe:many")] public static extern bool Many(u8 a, u16 b, u32 c, u64 d);
 [Import("probe:unit")] public static extern void Unit(i32 value);
 [Service("probe:framed")] public static extern i32 Framed(i32 value);
+[Import("probe:metadata")] public static extern Metadata? MetadataCall(Metadata value);
+
 "#;
     let Some(value) = support::run(
-        &[("Imports.ys", source)],
+        &[
+            ("Imports.ys", source),
+            (
+                "Port.ys",
+                "public record Port(string Label, u64 Direction);",
+            ),
+            (
+                "Metadata.ys",
+                "public record Metadata(u32 Count, Port[] Ports, string[] Labels, i16? Code);",
+            ),
+        ],
         r#"((java.util.function.Supplier<String>) () -> {
             try {
                 var type = t.ImportsScript.class;
@@ -21,6 +33,7 @@ using Yog.Native;
                 if (type.getMethod("Many", int.class, int.class, long.class, long.class).getReturnType() != boolean.class) return "many";
                 if (type.getMethod("Unit", int.class).getReturnType() != void.class) return "unit";
                 if (type.getMethod("Framed", int.class).getReturnType() != int.class) return "framed";
+                if (type.getMethod("MetadataCall", t.MetadataScript.Metadata.class).getReturnType() != t.MetadataScript.Metadata.class) return "metadata";
                 return "PASS";
             } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
         }).get()"#,

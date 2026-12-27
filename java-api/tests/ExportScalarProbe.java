@@ -4,9 +4,24 @@ import dev.yog.data.YogData;
 import dev.yog.data.YogFrame;
 import java.util.HexFormat;
 
-/** Java side of the actual native export scalar round trip (no Minecraft/JNI). */
+/** Java side of the actual typed native export round trip (no Minecraft/JNI). */
 public final class ExportScalarProbe {
     private static final HexFormat HEX = HexFormat.of();
+
+    record Port(String Label, long Direction) {}
+    record Metadata(long Count, Port[] Ports, String[] Labels, Short Code) {}
+
+    private static final YogExportRecord PORT = new YogExportRecord(Port.class,
+            YogExportScalar.STRING, YogExportScalar.U64);
+    private static final YogExportRecord META = new YogExportRecord(Metadata.class,
+            YogExportScalar.U32, new YogExportArray(Port.class, PORT),
+            new YogExportArray(String.class, YogExportScalar.STRING),
+            new YogExportOptional(YogExportScalar.I16));
+    private static final YogExportOptional OPTIONAL_META = new YogExportOptional(META);
+    private static final Metadata SAMPLE = new Metadata(4294967295L,
+            new Port[]{new Port("→A", -1L), new Port("↔Б", 2L)},
+            new String[]{"↔Б", "→A", "↔Б"}, Short.MIN_VALUE);
+    private static final Metadata EMPTY = new Metadata(0L, new Port[0], new String[0], null);
 
     public static void main(String[] args) {
         if (args.length == 0) {
@@ -20,27 +35,47 @@ public final class ExportScalarProbe {
             request(new YogExportScalar[]{YogExportScalar.F32, YogExportScalar.F64,
                     YogExportScalar.BOOL, YogExportScalar.STRING}, -0.0f, Double.POSITIVE_INFINITY, true, "Привет");
             request(new YogExportScalar[]{YogExportScalar.U8}, 255);
+            request(new YogExportType[]{META}, SAMPLE);
+            request(new YogExportType[]{OPTIONAL_META}, (Object) null);
+            request(new YogExportType[]{META}, EMPTY);
+            request(new YogExportType[]{YogExportScalar.STRING, OPTIONAL_META, YogExportScalar.U64},
+                    "before", SAMPLE, -1L);
             return;
         }
         checkRead(args[0], YogExportScalar.U64, -1L);
         checkRead(args[1], YogExportScalar.U64, -1L);
         for (int i = 2; i < 5; i++) checkRead(args[i], YogExportScalar.BOOL, true);
         checkRead(args[5], YogExportScalar.UNIT, null);
+        checkMetadata(args[6], SAMPLE);
+        checkMetadata(args[7], EMPTY);
+        checkRead(args[8], OPTIONAL_META, null);
+        checkRead(args[9], YogExportScalar.BOOL, true);
         malformedUnsignedRejected();
         narrowRangeRejected();
+        malformedRecordRejected();
         System.out.println("PASS");
     }
 
-    private static void request(YogExportScalar[] types, Object... values) {
+    private static void request(YogExportType[] types, Object... values) {
         var p = new YogFrame.Packer();
         YogExportCalls.packRequest(p, types, values);
         System.out.println(HEX.formatHex(p.finish()));
     }
 
-    private static void checkRead(String bytes, YogExportScalar type, Object expected) {
+    private static void checkRead(String bytes, YogExportType type, Object expected) {
         Object found = YogExportCalls.readReply(new YogFrame.Unpacker(HEX.parseHex(bytes)), type);
         if (!java.util.Objects.equals(found, expected)) {
             throw new AssertionError(type + " decoded " + found + ", expected " + expected);
+        }
+    }
+
+    private static void checkMetadata(String bytes, Metadata expected) {
+        Metadata found = (Metadata) YogExportCalls.readReply(new YogFrame.Unpacker(HEX.parseHex(bytes)), OPTIONAL_META);
+        if (found.Count() != expected.Count()
+                || !java.util.Arrays.equals(found.Ports(), expected.Ports())
+                || !java.util.Arrays.equals(found.Labels(), expected.Labels())
+                || !java.util.Objects.equals(found.Code(), expected.Code())) {
+            throw new AssertionError("Native metadata mismatch: " + found);
         }
     }
 
@@ -58,6 +93,27 @@ public final class ExportScalarProbe {
             new YogFrame.Unpacker(badTrailer);
             throw new AssertionError("overflowed frame trailer was accepted");
         } catch (YogData.DecodeException expected) { }
+    }
+
+    private static void malformedRecordRejected() {
+        var p = new YogFrame.Packer();
+        int at = p.begin();
+        p.putI(1);
+        p.end(at);
+        try {
+            YogExportCalls.readReply(new YogFrame.Unpacker(p.finish()), META);
+            throw new AssertionError("Truncated metadata accepted");
+        } catch (IllegalArgumentException expected) { }
+        var extra = new YogFrame.Packer();
+        at = extra.begin();
+        extra.putStr("same");
+        extra.putI(0);
+        extra.putBool(true);
+        extra.end(at);
+        try {
+            YogExportCalls.readReply(new YogFrame.Unpacker(extra.finish()), PORT);
+            throw new AssertionError("Extra record field accepted");
+        } catch (IllegalArgumentException expected) { }
     }
 
     private static void narrowRangeRejected() {

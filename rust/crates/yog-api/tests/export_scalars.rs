@@ -1,7 +1,7 @@
-//! Real native Rust export handlers called with Java's exact scalar frames.
+//! Real native Rust export handlers called with Java's exact typed frames.
 use std::{path::Path, process::Command};
 
-use yog_api::{YogBytes, YogReply, yog_export};
+use yog_api::{Schema, YogBytes, YogReply, yog_export};
 
 #[yog_export]
 pub fn scalar_zero() -> u64 {
@@ -26,6 +26,68 @@ pub fn scalar_misc(a: f32, b: f64, c: bool, d: String) -> bool {
 #[yog_export]
 pub fn scalar_unit(value: u8) {
     assert_eq!(value, 255);
+}
+
+#[derive(Debug, PartialEq, Schema)]
+pub struct ExportPort {
+    label: String,
+    direction: u64,
+}
+
+#[derive(Debug, PartialEq, Schema)]
+pub struct ExportMetadata {
+    count: u32,
+    ports: Vec<ExportPort>,
+    labels: Vec<String>,
+    code: Option<i16>,
+}
+
+#[yog_export]
+pub fn typed_metadata(value: ExportMetadata) -> Option<ExportMetadata> {
+    assert_eq!(value.count, u32::MAX);
+    assert_eq!(
+        value.ports,
+        vec![
+            ExportPort {
+                label: "→A".into(),
+                direction: u64::MAX
+            },
+            ExportPort {
+                label: "↔Б".into(),
+                direction: 2
+            },
+        ]
+    );
+    assert_eq!(value.labels, vec!["↔Б", "→A", "↔Б"]);
+    assert_eq!(value.code, Some(i16::MIN));
+    Some(value)
+}
+
+#[yog_export]
+pub fn typed_empty(value: Option<ExportMetadata>) -> Option<ExportMetadata> {
+    assert!(value.is_none());
+    Some(ExportMetadata {
+        count: 0,
+        ports: vec![],
+        labels: vec![],
+        code: None,
+    })
+}
+
+#[yog_export]
+pub fn typed_none(value: ExportMetadata) -> Option<ExportMetadata> {
+    assert_eq!(value.count, 0);
+    assert!(value.ports.is_empty() && value.labels.is_empty() && value.code.is_none());
+    None
+}
+
+#[yog_export]
+pub fn typed_many(prefix: String, data: Option<ExportMetadata>, suffix: u64) -> bool {
+    prefix == "before"
+        && data.is_some_and(|value| {
+            value.count == u32::MAX && value.ports.len() == 2 && value.code == Some(i16::MIN)
+        })
+        && suffix == u64::MAX
 }
 
 fn serve(name: &str, payload: &[u8]) -> Vec<u8> {
@@ -64,7 +126,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn java_scalar_frames_round_trip_through_actual_native_exports() {
+fn java_typed_frames_round_trip_through_actual_native_exports() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../java-api");
     let jar = root.join("build/libs/yog-java-api.jar");
     let jdk = std::env::var_os("YOG_TEST_JDK")
@@ -128,6 +190,10 @@ fn java_scalar_frames_round_trip_through_actual_native_exports() {
         "scalar_signed",
         "scalar_misc",
         "scalar_unit",
+        "typed_metadata",
+        "typed_empty",
+        "typed_none",
+        "typed_many",
     ];
     let requests: Vec<_> = frames.lines().collect();
     assert_eq!(requests.len(), names.len());

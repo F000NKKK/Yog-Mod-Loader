@@ -805,10 +805,23 @@ static i64 Double(i64 x) => x * 2;
 - For Rust's `#[yog_export]` functions, use `[Import("mod:method")]` on
   an extern method. Unlike an ordinary framed `[Service]` request, a
   single export parameter is packed directly; zero or multiple are
-  a record. The JVM scalar bridge retains the original signedness
-  and width (including all 64 bits of `u64`). Non-scalar imports are
-  diagnosed until descriptor-based record, optional, and result
-  lowering is available. The native Rust backend is unchanged.
+  a record. The JVM bridge retains the original signedness and width
+  (including all 64 bits of `u64`), composes positional records and
+  nullable types (`Option<T>` in Rust), and maps `string[]` and arrays
+  of such records to native vectors. Record fields must match the
+  Rust schema in order and type, without extra body fields. For example:
+
+  ```ys
+  record Port(string Label, u64 Direction);
+  record Metadata(u32 Count, Port[] Ports, string[] Labels, i16? Code);
+  [Import("probe:metadata")]
+  static extern Metadata? MetadataCall(Metadata value);
+  ```
+
+  These are explicit declarations, not inferred imports from offline
+  export metadata yet. Numeric vectors, generic/recursive records, tuples
+  and Result remain diagnosed rather than silently packed as another type.
+  The native Rust backend is unchanged.
 - The attributes are `Yog.Native`'s (`Service`, `Import`, `Event`,
   `Provide`): `using Yog.Native;`.
 - Run by the interpreter (`yog test`), an `extern` call panics unless the

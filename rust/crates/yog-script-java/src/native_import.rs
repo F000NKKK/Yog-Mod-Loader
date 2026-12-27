@@ -8,25 +8,33 @@ use yog_script_analyze::{
 };
 use yog_script_ids::{
     java::{CLASS_LITERAL, NEW, RETURN},
-    jvm::{EXPORT_CALL, EXPORT_SCALAR, OBJECT},
+    jvm::{
+        EXPORT_ARRAY, EXPORT_CALL, EXPORT_OPTIONAL, EXPORT_RECORD, EXPORT_SCALAR, EXPORT_TYPE,
+        OBJECT,
+    },
 };
 
 use crate::Gen;
 
 impl Gen<'_> {
-    /// An extern [Import] call, emitted with the original scalar wire types.
+    /// An extern [Import] call, emitted with explicit native wire types.
     pub(crate) fn native_import(&mut self, method: &Method, head: &str, address: &str) {
+        let scalar_only = method.params.iter().all(|p| scalar(&p.ty).is_some())
+            && method.ret.as_ref().is_none_or(|t| scalar(t).is_some());
         let Some(parameters) = method
             .params
             .iter()
-            .map(|p| scalar(&p.ty))
+            .map(|p| self.export_type(&p.ty, &mut Vec::new()))
             .collect::<Option<Vec<_>>>()
         else {
-            return self.not_yet("a non-scalar Rust export import", method.name.span);
+            return self.not_yet("an unsupported Rust export import type", method.name.span);
         };
-        let reply = method.ret.as_ref().map_or(Some("UNIT"), scalar);
+        let reply = method.ret.as_ref().map_or_else(
+            || Some(format!("{EXPORT_SCALAR}.UNIT")),
+            |t| self.export_type(t, &mut Vec::new()),
+        );
         let Some(reply) = reply else {
-            return self.not_yet("a non-scalar Rust export reply", method.name.span);
+            return self.not_yet("an unsupported Rust export reply type", method.name.span);
         };
         let class = method
             .ret
@@ -38,28 +46,83 @@ impl Gen<'_> {
             .map(|p| Self::ident(&p.name.text))
             .collect::<Vec<_>>()
             .join(", ");
-        let parameters = parameters
-            .iter()
-            .map(|kind| format!("{EXPORT_SCALAR}.{kind}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let parameters = parameters.join(", ");
         let address = self.code.str(address);
+        let wire_type = if scalar_only {
+            EXPORT_SCALAR
+        } else {
+            EXPORT_TYPE
+        };
 
         self.code.open(head);
         let call = format!(
-            "{EXPORT_CALL}({address}, {NEW} {EXPORT_SCALAR}[] {{ {parameters} }}, {NEW} {OBJECT}[] {{ {arguments} }}, {EXPORT_SCALAR}.{reply}, {class}{CLASS_LITERAL})"
+            "{EXPORT_CALL}({address}, {NEW} {wire_type}[] {{ {parameters} }}, {NEW} {OBJECT}[] {{ {arguments} }}, {reply}, {class}{CLASS_LITERAL})"
         );
-        if reply == "UNIT" {
+        if reply == format!("{EXPORT_SCALAR}.UNIT") {
             self.code.line(format!("{call};"));
         } else {
             self.code.line(format!("{RETURN} {call};"));
         }
         self.code.close("");
     }
+
+    /// Build a wire description from the declared positional record fields,
+    /// not from erased Java types. Recursive records and numeric arrays need
+    /// separate native layouts, so reject them rather than inventing bytes.
+    fn export_type(&self, t: &Written, visiting: &mut Vec<String>) -> Option<String> {
+        if let Some(kind) = scalar(t) {
+            return Some(format!("{EXPORT_SCALAR}.{kind}"));
+        }
+        match &t.kind {
+            TypeKind::Nullable(item)
+                if !matches!(item.kind, TypeKind::Nullable(_)) && scalar(item) != Some("UNIT") =>
+            {
+                let item = self.export_type(item, visiting)?;
+                Some(format!("{NEW} {EXPORT_OPTIONAL}({item})"))
+            }
+            TypeKind::Array { item, rank: 1 } => {
+                let layout = self.export_type(item, visiting)?;
+                let record = matches!(&item.kind, TypeKind::Path { path, args }
+                    if path.len() == 1 && args.is_empty()
+                        && self.index.kind(&(path[0].text.clone(), 0)) == Some(crate::index::Kind::Record));
+                if scalar(item) != Some("STRING") && !record {
+                    return None;
+                }
+                let class = self.written(item, true);
+                Some(format!(
+                    "{NEW} {EXPORT_ARRAY}({class}{CLASS_LITERAL}, {layout})"
+                ))
+            }
+            TypeKind::Path { path, args } if path.len() == 1 && args.is_empty() => {
+                let name = &path[0].text;
+                let key = (name.clone(), 0);
+                if visiting.contains(name)
+                    || self.index.kind(&key) != Some(crate::index::Kind::Record)
+                    || self.index.record_components(&key).len()
+                        != self.index.record_params(&key).len()
+                {
+                    return None;
+                }
+                visiting.push(name.clone());
+                let fields = self
+                    .index
+                    .record_types(name)
+                    .iter()
+                    .map(|field| self.export_type(field, visiting))
+                    .collect::<Option<Vec<_>>>();
+                visiting.pop();
+                let fields = fields?;
+                let class = self.written(t, true);
+                let mut arguments = vec![format!("{class}{CLASS_LITERAL}")];
+                arguments.extend(fields);
+                Some(format!("{NEW} {EXPORT_RECORD}({})", arguments.join(", ")))
+            }
+            _ => None,
+        }
+    }
 }
 
-/// Keep this initial bridge exact: generic/record/array/option/result
-/// signatures require their own typed descriptor lowering, not erased casts.
+/// Scalars use the original source widths, not erased Java classes.
 fn scalar(written: &Written) -> Option<&'static str> {
     let TypeKind::Path { path, args } = &written.kind else {
         return None;

@@ -8,10 +8,10 @@ import dev.yog.data.YogFrame;
  * Native scalar integers all use zigzag over their i64 bits; unsigned
  * lists have a different packed representation and are intentionally absent.
  */
-public enum YogExportScalar {
+public enum YogExportScalar implements YogExportType {
     I8, I16, I32, I64, U8, U16, U32, U64, F32, F64, BOOL, STRING, UNIT;
 
-    void pack(YogFrame.Packer out, Object value) {
+    @Override public void pack(YogFrame.Packer out, Object value) {
         switch (this) {
             case I8 -> out.putI(checkedSigned(value, Byte.MIN_VALUE, Byte.MAX_VALUE));
             case I16 -> out.putI(checkedSigned(value, Short.MIN_VALUE, Short.MAX_VALUE));
@@ -32,7 +32,7 @@ public enum YogExportScalar {
         }
     }
 
-    Object unpack(YogFrame.Unpacker in) {
+    @Override public Object unpack(YogFrame.Unpacker in) {
         return switch (this) {
             case I8 -> (byte) signed(in.getI(), Byte.MIN_VALUE, Byte.MAX_VALUE);
             case I16 -> (short) signed(in.getI(), Short.MIN_VALUE, Short.MAX_VALUE);

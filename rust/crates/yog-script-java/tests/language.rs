@@ -326,13 +326,38 @@ using Yog.Native;
 }
 
 #[test]
-fn an_import_does_not_silently_erase_an_unsupported_record_or_optional() {
+fn rust_export_records_keep_field_widths_and_nullable_shapes() {
+    let source = r#"
+using Yog.Native;
+record Port(string Label, u64 Direction);
+record Model(u32 Count, Port[] Ports, string[] Labels, i16? Code);
+[Import("probe:record")] static extern Model? Read(Model value);
+"#;
+    let checked = yog_script_analyze::check("T.ys", source);
+    assert!(checked.problems.is_empty(), "{:#?}", checked.problems);
+    let java = yog_script_java::compile("T.ys", source, &checked, "p")
+        .unwrap_or_else(|p| panic!("{p:#?}"))
+        .source;
+    for want in [
+        "new dev.yog.api.YogExportType[]",
+        "YogExportRecord(Model.class, dev.yog.api.YogExportScalar.U32",
+        "YogExportArray(Port.class, new dev.yog.api.YogExportRecord(Port.class",
+        "YogExportArray(String.class, dev.yog.api.YogExportScalar.STRING)",
+        "YogExportOptional(dev.yog.api.YogExportScalar.I16)",
+        "YogExportOptional(new dev.yog.api.YogExportRecord(Model.class",
+    ] {
+        assert!(java.contains(want), "missing {want}: {java}");
+    }
+}
+
+#[test]
+fn an_import_does_not_silently_erase_unsupported_types() {
     for source in [
         r#"using Yog.Native;
-record Model(i32 X);
-[Import("probe:record")] static extern Model Read(Model value);"#,
+[Import("probe:numeric")] static extern u64[] Read(u64[] value);"#,
         r#"using Yog.Native;
-[Import("probe:optional")] static extern i32? Read(i32 value);"#,
+record Model(i32 X) { public string Extra = "x"; }
+[Import("probe:record")] static extern Model Read(Model value);"#,
     ] {
         let checked = yog_script_analyze::check("T.ys", source);
         assert!(checked.problems.is_empty(), "{:#?}", checked.problems);
@@ -343,7 +368,7 @@ record Model(i32 X);
         assert!(
             errors
                 .iter()
-                .any(|e| e.message.contains("non-scalar Rust export")),
+                .any(|e| e.message.contains("unsupported Rust export")),
             "{errors:#?}"
         );
     }
