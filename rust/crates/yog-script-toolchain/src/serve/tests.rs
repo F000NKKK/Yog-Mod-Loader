@@ -208,6 +208,47 @@ fn textures_and_advancements_take_references_as_written() {
         )
     };
     assert!(texture("@texture:mymod:block/ruby").is_ok());
+
+    // The texture editor feeds the ID returned by texture_file_id back to
+    // content_texture. A String result is escaped as @@texture by Schema;
+    // a typed ID flattens to exactly one @ and survives the binary transport.
+    let texture_path = dir.join("resources/block/ruby.ytexture");
+    let path = Value::from(texture_path.to_string_lossy().as_ref());
+    let roundtrip = |method: &str, params: Vec<(&str, Value)>| {
+        let request = Request {
+            method: method.into(),
+            params: Value::Map(params.into_iter().collect()),
+        };
+        let request = yog_data::read_bytes::<Request>(&yog_data::to_bytes(&request)).unwrap();
+        let reply = answer(&request).unwrap();
+        yog_data::read_bytes::<Value>(&yog_data::to_bytes(&reply)).unwrap()
+    };
+    let id = roundtrip("texture_file_id", vec![("path", path.clone())]);
+    assert_eq!(id.as_str(), Some("@texture:mymod:block/ruby"));
+    let loaded = roundtrip(
+        "content_texture",
+        vec![("path", path.clone()), ("texture", id.clone())],
+    );
+    assert_eq!(
+        loaded.get("url").and_then(Value::as_str),
+        Some(format!("data:image/png;base64,{png}").as_str())
+    );
+    assert_eq!(loaded.get("writable"), Some(&Value::Bool(true)));
+    // The picker is the other producer of these same texture references.
+    let choices = roundtrip("content_textures", vec![("path", path.clone())]);
+    let choice = choices
+        .as_list()
+        .unwrap()
+        .iter()
+        .find_map(|choice| {
+            let value = choice.get("value")?;
+            (value.as_str() == id.as_str()).then_some(value.clone())
+        })
+        .expect("the picker returns the texture's unescaped ID");
+    assert_eq!(
+        roundtrip("body_texture", vec![("path", path), ("texture", choice)]).get("url"),
+        loaded.get("url")
+    );
     // A bare id isn't a reference: said, at the parameter.
     let bare = texture("mymod:block/ruby").unwrap_err();
     assert_eq!(bare.problems[0].path.to_string(), "texture");

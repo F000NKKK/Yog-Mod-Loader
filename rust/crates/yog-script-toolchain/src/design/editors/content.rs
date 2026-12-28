@@ -395,7 +395,7 @@ mod tests {
         assert!(
             textures(&file)
                 .iter()
-                .any(|c| c.value == "@texture:mymod:block/ruby")
+                .any(|c| c.value == yog_data::Id::new("mymod:block/ruby"))
         );
         assert_eq!(own_texture(&file, "@texture:minecraft:item/apple"), None);
         assert_eq!(own_texture(&file, "#layer0"), None);

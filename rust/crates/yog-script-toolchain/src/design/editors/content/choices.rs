@@ -12,7 +12,7 @@ use crate::design::sources::project::mod_root;
 #[derive(yog_data::Schema)]
 pub(crate) struct TextureChoice {
     /// What goes in the content file.
-    pub(crate) value: String,
+    pub(crate) value: yog_data::Id<yog_data::kinds::Texture>,
     /// "Resources", "Resource sets", "Mod assets", "Minecraft blocks", "Minecraft items".
     pub(crate) group: Cow<'static, str>,
 }
@@ -165,7 +165,7 @@ pub(crate) fn textures(file: &Path) -> Vec<TextureChoice> {
             crate::media::assets::textures(root)
                 .into_iter()
                 .map(|t| TextureChoice {
-                    value: format!("{}{}", yog_ids::reference::TEXTURE, t.id),
+                    value: yog_data::Id::new(t.id),
                     group: Cow::Borrowed("Mod textures"),
                 }),
         );
@@ -173,25 +173,17 @@ pub(crate) fn textures(file: &Path) -> Vec<TextureChoice> {
     if let Some(v) = Resources::for_mod(root.as_deref()).vanilla {
         let (items, blocks) = v.texture_names();
         out.extend(blocks.into_iter().map(|b| TextureChoice {
-            value: format!(
-                "{}{}",
-                yog_ids::reference::TEXTURE,
-                yog_ids::join(
-                    yog_ids::ns::MINECRAFT,
-                    &format!("{}{b}", yog_ids::res::BLOCK_DIR)
-                )
-            ),
+            value: yog_data::Id::new(yog_ids::join(
+                yog_ids::ns::MINECRAFT,
+                &format!("{}{b}", yog_ids::res::BLOCK_DIR),
+            )),
             group: Cow::Borrowed("Minecraft blocks"),
         }));
         out.extend(items.into_iter().map(|i| TextureChoice {
-            value: format!(
-                "{}{}",
-                yog_ids::reference::TEXTURE,
-                yog_ids::join(
-                    yog_ids::ns::MINECRAFT,
-                    &format!("{}{i}", yog_ids::res::ITEM_DIR)
-                )
-            ),
+            value: yog_data::Id::new(yog_ids::join(
+                yog_ids::ns::MINECRAFT,
+                &format!("{}{i}", yog_ids::res::ITEM_DIR),
+            )),
             group: Cow::Borrowed("Minecraft items"),
         }));
     }

@@ -49,7 +49,7 @@ fn size(params: &Value) -> Result<(u32, u32), ServiceError> {
 }
 
 /// The texture the `.ytexture` at `file` is: `@texture:<mod>:<path>`.
-fn texture_file_id(file: &Path) -> Option<String> {
+fn texture_file_id(file: &Path) -> Option<yog_data::Id<yog_data::kinds::Texture>> {
     let root = project::mod_root(file)?;
     let rel = file
         .strip_prefix(root.join(yog_ids::project::RESOURCES))
@@ -57,7 +57,7 @@ fn texture_file_id(file: &Path) -> Option<String> {
         .to_string_lossy()
         .replace('\\', yog_ids::sep::PATH);
     let id = yog_formats::texture::id_of(&project::mod_id(&root)?, &rel)?;
-    Some(format!("{}{id}", yog_ids::reference::TEXTURE))
+    Some(yog_data::Id::new(id))
 }
 
 /// The `sound` parameter as `sound_data` takes it: a resource (`@res:Sounds.x`,
