@@ -129,7 +129,7 @@ public final class Semaphore {
 
     public int Release(int releaseCount) {
         Task first = null;
-        ArrayList<Task> rest = null;
+        ArrayList<Task> batch = null;
         IDisposable firstRegistration = null;
         ArrayList<IDisposable> registrations = null;
         int before;
@@ -144,9 +144,12 @@ public final class Semaphore {
                 firstRegistration = removeCancellation(first);
                 left--;
                 while (left > 0 && !waiting.isEmpty()) {
-                    if (rest == null) rest = new ArrayList<>();
+                    if (batch == null) {
+                        batch = new ArrayList<>();
+                        batch.add(first);
+                    }
                     Task next = waiting.pollFirst();
-                    rest.add(next);
+                    batch.add(next);
                     IDisposable registration = removeCancellation(next);
                     if (registration != null) {
                         if (registrations == null) registrations = new ArrayList<>();
@@ -159,8 +162,11 @@ public final class Semaphore {
         }
         if (firstRegistration != null) firstRegistration.Dispose();
         if (registrations != null) registrations.forEach(IDisposable::Dispose);
-        if (first != null) first.finish();
-        if (rest != null) rest.forEach(Task::finish);
+        // Admission already detached these reservations. An observer failure
+        // must not suppress completion of another admitted waiter.
+        // Keep the single-permit path allocation-free.
+        if (batch != null) Task.publishObservers(batch, Task::finish);
+        else if (first != null) first.finish();
         return before;
     }
 

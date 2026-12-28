@@ -63,5 +63,32 @@
     aliasGate.Release();
     if(live.Result()!=20||live.Result()!=20||aliasGate.CurrentCount()!=0) return "alias permit";
     if(!t.SemaphoreWorkScript.SemaphoreWork.AliasLocal().Result()) return "local alias";
+    // A throwing observer must not strand permits already removed from the queue.
+    var batch = new dev.yog.script.threading.Semaphore(0,3);
+    var batchSource = new dev.yog.script.threading.CancellationTokenSource();
+    var batchFirst = batch.WaitAsync();
+    var batchSecond = batch.WaitAsync(batchSource.Token());
+    var batchThird = batch.WaitAsync();
+    var firstError = new IllegalStateException("first observer");
+    var secondError = new IllegalArgumentException("second observer");
+    batchFirst.onDoneUncaptured(() -> { throw firstError; });
+    batchSecond.onDoneUncaptured(() -> { throw secondError; });
+    var thirdWakes = new java.util.concurrent.atomic.AtomicInteger();
+    batchThird.onDoneUncaptured(thirdWakes::incrementAndGet);
+    try {
+        batch.Release(3);
+        return "batch observer failure swallowed";
+    } catch (IllegalStateException actual) {
+        if (actual != firstError) return "batch first failure changed";
+        if (!batchSecond.IsCompletedSuccessfully() || !batchThird.IsCompletedSuccessfully()
+            || thirdWakes.get()!=1) return "batch stranded detached reservations";
+        if (actual.getSuppressed().length != 1 || actual.getSuppressed()[0] != secondError)
+            return "batch suppressed failure lost";
+    }
+    batchSource.Cancel();
+    if (!batchFirst.IsCompletedSuccessfully() || !batchSecond.IsCompletedSuccessfully()
+        || batch.CurrentCount()!=0) return "batch admission revoked";
+    batch.Release(3);
+    if (batch.CurrentCount()!=3) return "batch permit ledger";
     return "PASS";
 }).get()
