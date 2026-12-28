@@ -860,7 +860,13 @@ static i64 Double(i64 x) => x * 2;
   scalar argument and result types must match exactly. These callbacks
   can be invoked repeatedly (including via `Invoke`), but cannot be stored,
   rebound, returned or sent through a wire provider. No JNI, bus frame,
-  boxed delegate or global callback registration is needed.
+  boxed delegate or global callback registration is needed. Synchronous
+  native callables can also return an owned flat primitive array:
+  `Func<i32, i32[]>` becomes `impl FnMut(i32) -> Vec<i32>`. The result
+  can initialize an owned local or return directly, without copying its
+  allocation. The JVM host should return a detached result as it would
+  at the native ownership boundary. Collection inputs, nested arrays,
+  escaping callbacks and wire provider signatures remain unsupported.
 - The attributes are `Yog.Native`'s (`Service`, `Import`, `Event`,
   `Provide`): `using Yog.Native;`.
 - Run by the interpreter (`yog test`), an `extern` call panics unless the
@@ -1046,7 +1052,7 @@ provider wire ABI have not been extended by this return boundary.
 Native mod methods can take the built-in `string` as a borrowed `&str` and
 create local aliases or rebind local strings. `Action<string>` and
 `Func<string, TResult>` pass that same borrow to a direct, nonescaping native
-callback when the result type is in the existing scalar subset. Equality,
+callback when the result type is a supported scalar or owned primitive array. Equality,
 `Length`, `StartsWith`, `EndsWith`, `Contains`, `IndexOf(string)`,
 `LastIndexOf(string)` and `CompareTo(string)` operate on valid Unicode with the
 JVM's UTF-16 lengths, indices and exact comparison difference. UTF-8 search

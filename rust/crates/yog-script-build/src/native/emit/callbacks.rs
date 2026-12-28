@@ -12,12 +12,42 @@ use yog_script_ids::system::{ACTION, FUNC, ROOT};
 #[derive(Clone)]
 pub(in crate::native) struct Callback {
     inputs: Vec<String>,
-    output: String,
+    output: Output,
+}
+
+/// A flat primitive array returned by a native host callable is transferred
+/// as an owned Vec. It cannot borrow or alias the input's Rust storage.
+#[derive(Clone)]
+enum Output {
+    Void,
+    Scalar(String),
+    OwnedArray(String),
+}
+
+impl Output {
+    fn read(item: Option<&Written>) -> Result<Self> {
+        let Some(item) = item else {
+            return Ok(Self::Void);
+        };
+        let ty = super::decl_type(item)?;
+        if matches!(item.kind, TypeKind::Array { rank: 1, .. }) {
+            Ok(Self::OwnedArray(ty))
+        } else {
+            Ok(Self::Scalar(ty))
+        }
+    }
+
+    fn rust_type(&self) -> &str {
+        match self {
+            Self::Void => "()",
+            Self::Scalar(ty) | Self::OwnedArray(ty) => ty,
+        }
+    }
 }
 
 impl Callback {
-    /// Scalar results and scalar/borrowed-string inputs use the selected
-    /// backend ABI. The arity follows the checked System delegate.
+    /// Nonescaping scalar/text inputs and owned array results
+    /// use the selected backend ABI. Arity follows the checked System delegate.
     pub(in crate::native) fn read(ty: &Written, types: &Types) -> Option<Result<Self>> {
         let TypeKind::Path { path, args } = &ty.kind else {
             return None;
@@ -53,20 +83,33 @@ impl Callback {
                         }
                     })
                     .collect::<Result<Vec<_>>>()?,
-                output: output
-                    .map(input)
-                    .transpose()?
-                    .unwrap_or_else(|| "()".into()),
+                output: Output::read(output)?,
             })
         })())
     }
 
     pub(in crate::native) fn trait_type(&self) -> String {
-        format!("FnMut({}) -> {}", self.inputs.join(", "), self.output)
+        format!(
+            "FnMut({}) -> {}",
+            self.inputs.join(", "),
+            self.output.rust_type()
+        )
     }
 
     pub(in crate::native) fn rust_type(&self) -> String {
         format!("impl {}", self.trait_type())
+    }
+}
+
+fn receiver(callee: &Expr) -> Option<&Expr> {
+    match &callee.kind {
+        ExprKind::Ident(_) => Some(callee),
+        ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } if name.text == yog_script_ids::clr::INVOKE => Some(expr),
+        _ => None,
     }
 }
 
@@ -78,15 +121,7 @@ pub(super) fn call(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Option<Result<String>> {
-    let receiver = match &callee.kind {
-        ExprKind::Ident(_) => callee,
-        ExprKind::Member {
-            expr,
-            name,
-            safe: false,
-        } if name.text == yog_script_ids::clr::INVOKE => expr,
-        _ => return None,
-    };
+    let receiver = receiver(callee)?;
     let signature = scope.callbacks.get(&types.local_binding(receiver)?)?;
     Some((|| {
         let ExprKind::Ident(name) = &receiver.kind else {
@@ -97,7 +132,7 @@ pub(super) fn call(
             Some(t) => checked_type(t)?,
             None => return Err("native callback result needs a checked type".into()),
         };
-        if args.len() != signature.inputs.len() || output != signature.output {
+        if args.len() != signature.inputs.len() || output != signature.output.rust_type() {
             return Err("native callback requires its exact checked signature".into());
         }
         let args = args
@@ -128,6 +163,22 @@ pub(super) fn call(
             .collect::<Result<Vec<_>>>()?;
         Ok(format!("{}({})", ident("v", name)?, args.join(", ")))
     })())
+}
+
+/// A checked invocation returning an owned array can initialize/return a
+/// native owned local. Unknown calls and borrowed arrays retain their guards.
+pub(super) fn detached_array(value: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
+    let ExprKind::Call { callee, .. } = &value.kind else {
+        return false;
+    };
+    let Some(receiver) = receiver(callee) else {
+        return false;
+    };
+    matches!(types.of(value), Some(Type::Array(_, 1)))
+        && types
+            .local_binding(receiver)
+            .and_then(|binding| scope.callbacks.get(&binding))
+            .is_some_and(|signature| matches!(signature.output, Output::OwnedArray(_)))
 }
 
 /// Forward only the exact parameter, by a fresh borrow that cannot escape

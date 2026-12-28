@@ -59,6 +59,7 @@ impl<'a> Body<'a> {
                     && self.types.is_local(e)
                     && !self.scope.borrowed_parameter(e, self.types)
                 || self.scope.detached_array_call(e, self.types)
+                || super::callbacks::detached_array(e, self.types, &self.scope)
                 || super::collections::detached_array(e, self.types, &self.scope)
                 || super::linq::detached_array(e, self.types, &self.scope))
         {
@@ -285,6 +286,7 @@ impl<'a> Body<'a> {
                 if matches!(t, Type::Array(_, 1))
                     && !matches!(value.kind, ExprKind::NewArray { .. })
                     && !self.scope.detached_array_call(value, self.types)
+                    && !super::callbacks::detached_array(value, self.types, &self.scope)
                     && !super::collections::detached_array(value, self.types, &self.scope)
                     && !super::linq::detached_array(value, self.types, &self.scope)
                 {
