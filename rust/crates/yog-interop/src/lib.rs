@@ -365,12 +365,14 @@ pub fn import(input: TokenStream) -> TokenStream {
     let mod_ident = format_ident!("{}", mod_name.replace('-', "_"));
     let mut items = proc_macro2::TokenStream::new();
     let mut contracts = Vec::new();
+    let mut result_contracts = Vec::new();
     for item in &import_block.items {
         match item {
             ImportItem::Func(func) => {
                 let generated = generate_import_fn(func, mod_name);
                 items.extend(generated.item);
                 contracts.push(generated.contract);
+                result_contracts.push(generated.result_contract);
             }
             ImportItem::Type(t) => {
                 let derive = schema_derive();
@@ -398,6 +400,16 @@ pub fn import(input: TokenStream) -> TokenStream {
             pub fn __yog_import_contracts() -> ::std::vec::Vec<::yog_api::event::bus::ImportContract> {
                 ::std::vec![#(#contracts),*]
             }
+
+            /// The actual std Result payload shapes, from compiled Schema
+            /// implementations. The ordinary import descriptors remain unchanged.
+            #[doc(hidden)]
+            #[must_use]
+            pub fn __yog_import_result_contracts() -> ::std::vec::Vec<::yog_api::event::bus::ResultImportContract> {
+                let contracts: ::std::vec::Vec<::std::option::Option<::yog_api::event::bus::ResultImportContract>> =
+                    ::std::vec![#(#result_contracts),*];
+                contracts.into_iter().flatten().collect()
+            }
         }
     })
 }
@@ -412,6 +424,7 @@ struct ImportFn {
 struct ImportedFunction {
     item: proc_macro2::TokenStream,
     contract: proc_macro2::TokenStream,
+    result_contract: proc_macro2::TokenStream,
 }
 
 fn generate_import_fn(func: &ImportFn, mod_name: &str) -> ImportedFunction {
@@ -450,7 +463,16 @@ fn generate_import_fn(func: &ImportFn, mod_name: &str) -> ImportedFunction {
             },
         }
     };
-    ImportedFunction { item, contract }
+    let result_contract = quote! {{
+        use ::yog_api::event::bus::ResultContractDescription as _;
+        ::yog_api::event::bus::ResultContractProbe::<#output>::default()
+            .describe(|| ::yog_api::export_address(#mod_name, #name_str))
+    }};
+    ImportedFunction {
+        item,
+        contract,
+        result_contract,
+    }
 }
 
 // ── Parse helpers ────────────────────────────────────────────────────────

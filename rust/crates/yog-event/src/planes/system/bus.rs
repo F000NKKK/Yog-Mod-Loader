@@ -37,6 +37,9 @@ pub struct ImportContract {
     pub parameters: Vec<String>,
 }
 
+mod result_contract;
+pub use result_contract::{ResultContractDescription, ResultContractProbe, ResultImportContract};
+
 /// Every address under `prefix` (`pipes:`, `yog:event/player/`; empty: all).
 #[derive(Debug, Clone, Schema)]
 pub struct List {

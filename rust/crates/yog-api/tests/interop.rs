@@ -289,3 +289,106 @@ fn an_export_carries_its_description() {
     let (_, answer) = (entry.shapes)();
     assert!(matches!(answer, yog_api::yog_data::Shape::Int { .. }));
 }
+
+#[yog_export]
+#[derive(Debug, Clone, PartialEq)]
+pub struct NamedResponse {
+    #[data(rename = "wire_key")]
+    pub value: u32,
+    #[data(default)]
+    pub optional: Option<String>,
+}
+
+mod shadow {
+    pub type Result<T, E> = (T, E);
+}
+
+type AliasedReply = Result<Option<Pipe>, String>;
+
+mod custom_result {
+    use yog_api::yog_data::{Reader, Schema, Shape, Value, ValueRef};
+
+    pub struct Unschematized;
+    pub struct Result<T, E>(std::marker::PhantomData<(T, E)>);
+
+    impl<T, E> Schema for Result<T, E> {
+        fn shape() -> Shape {
+            Shape::Any
+        }
+        fn read(_: &ValueRef<'_>, _: &mut Reader<'_>) -> Option<Self> {
+            Some(Self(std::marker::PhantomData))
+        }
+        fn write(&self) -> Value {
+            Value::Null
+        }
+    }
+}
+
+import! {
+    from "shape-probe" {
+        pub fn actual() -> ::std::result::Result<Option<NamedResponse>, String>;
+        pub fn shadowed() -> shadow::Result<i32, String>;
+        pub fn ordinary() -> Pipe;
+        pub fn aliased() -> AliasedReply;
+        pub fn custom() -> custom_result::Result<custom_result::Unschematized, custom_result::Unschematized>;
+    }
+}
+
+import! { from "empty-shape-probe" {} }
+
+#[test]
+fn offline_result_contracts_report_only_actual_result_payloads() {
+    use yog_api::event::bus::ResultImportContract;
+    use yog_api::yog_data::schema::{DefinitionDoc, ShapeNode};
+    let contracts = other::__yog_import_result_contracts();
+    let [contract] = contracts.as_slice() else {
+        panic!("one declared Result: {contracts:?}");
+    };
+    assert_eq!(contract.address, "other:configure");
+    assert_eq!(contract.success, Option::<SignalSpec>::shape().describe());
+    assert_eq!(contract.error, String::shape().describe());
+    let ShapeNode::Optional { of } = &contract.success.root else {
+        panic!("expected nullable success");
+    };
+    let ShapeNode::Def { name } = of.as_ref() else {
+        panic!("expected named record");
+    };
+    let Some(DefinitionDoc::Struct { fields, .. }) = contract.success.definition(name) else {
+        panic!("expected record fields");
+    };
+    assert_eq!(
+        fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+        ["pipe", "modes", "optional"]
+    );
+    assert_eq!(
+        Vec::<ResultImportContract>::from_bytes(&contracts.to_bytes()),
+        Some(contracts)
+    );
+    let qualified = shape_probe::__yog_import_result_contracts();
+    assert_eq!(qualified.len(), 2);
+    assert_eq!(qualified[0].address, "shape-probe:actual");
+    assert_eq!(
+        qualified[0].success,
+        Option::<NamedResponse>::shape().describe()
+    );
+    assert_eq!(qualified[0].error, String::shape().describe());
+    let ShapeNode::Optional { of } = &qualified[0].success.root else {
+        panic!("expected nullable response");
+    };
+    let ShapeNode::Def { name } = of.as_ref() else {
+        panic!("expected named response");
+    };
+    let Some(DefinitionDoc::Struct { fields, .. }) = qualified[0].success.definition(name) else {
+        panic!("expected actual schema fields");
+    };
+    assert_eq!(
+        fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+        ["wire_key", "optional"]
+    );
+    assert!(!fields[1].required);
+    assert_eq!(qualified[1].address, "shape-probe:aliased");
+    assert_eq!(qualified[1].success, Option::<Pipe>::shape().describe());
+    assert_eq!(qualified[1].error, String::shape().describe());
+    assert_eq!(shape_probe::__yog_import_contracts().len(), 5);
+    assert!(empty_shape_probe::__yog_import_result_contracts().is_empty());
+}

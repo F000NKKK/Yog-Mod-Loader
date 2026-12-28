@@ -288,9 +288,19 @@ transport reply.
 
 This is the runtime boundary for later compiler and shared descriptor
 integration, not yet support for authored compound import declarations.
-The offline symbol/descriptor generator still needs to preserve Result's
-two payloads and derive the native and JVM binding from that information
-rather than invent field names from positional arguments.
+The generated Rust import module exposes `__yog_import_result_contracts()`
+alongside its unchanged `__yog_import_contracts()`. It describes both
+payloads independently from the compiled success and error schemas. Rust
+trait resolution selects the actual standard Result, even through type
+aliases; unrelated custom return types retain their ordinary descriptor.
+For the actual Pipes `network_info` signature this exposes the nullable `NetworkInfo` record with its nested
+`Stack` and `Resource` definitions and the String error; it does not
+replace the existing tagged or packed transport schema. ShapeDoc gives
+the schema's named fields and constraints; the Rust scalar type remains
+authoritative where its range description alone cannot distinguish widths.
+The next symbol/code-generation stage must consume these contracts for
+native and JVM bindings rather than invent field names from positional
+arguments. Authored compound import declarations are not yet enabled.
 
 ## Shared memory between Rust and Java
 
