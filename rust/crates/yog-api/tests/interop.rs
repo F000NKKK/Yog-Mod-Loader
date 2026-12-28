@@ -392,3 +392,144 @@ fn offline_result_contracts_report_only_actual_result_payloads() {
     assert_eq!(shape_probe::__yog_import_contracts().len(), 5);
     assert!(empty_shape_probe::__yog_import_result_contracts().is_empty());
 }
+
+type NetworkId = u64;
+
+#[yog_export]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExactResource {
+    pub kind: String,
+    pub data: Vec<u8>,
+}
+
+#[yog_export]
+#[derive(Debug, Clone, PartialEq)]
+#[data(rename_all = "camelCase")]
+pub struct ExactStack {
+    pub resource: ExactResource,
+    #[data(rename = "wire_amount")]
+    pub amount: NetworkId,
+    pub native_index: usize,
+    #[data(default)]
+    pub limit: Option<u32>,
+    #[data(skip)]
+    pub cache: Vec<u64>,
+}
+
+#[yog_export]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExactNetwork {
+    pub network: u64,
+    pub count: u32,
+    pub contents: Vec<ExactStack>,
+}
+
+#[yog_export]
+pub struct NestedUnsupported {
+    pub mode: Mode,
+}
+
+#[yog_export]
+pub struct RecursiveLayout {
+    pub children: Vec<RecursiveLayout>,
+}
+
+type ExactReply = Result<Option<ExactNetwork>, String>;
+
+import! {
+    from "layout-probe" {
+        pub fn exact() -> ExactReply;
+        pub fn scalar() -> Result<u64, String>;
+        pub fn machine_word() -> Result<usize, String>;
+        pub fn unsupported() -> Result<NestedUnsupported, String>;
+        pub fn recursive() -> Result<RecursiveLayout, String>;
+        pub fn ordinary() -> ExactNetwork;
+        pub fn shadowed() -> shadow::Result<i32, String>;
+        pub fn custom() -> custom_result::Result<custom_result::Unschematized, custom_result::Unschematized>;
+    }
+}
+
+import! {
+    from "imported-layout" {
+        pub struct LocalRecord {
+            pub value: u16,
+        }
+        pub fn get() -> Result<LocalRecord, String>;
+    }
+}
+
+#[test]
+fn offline_exact_result_layouts_keep_nominal_widths_and_wire_names() {
+    use RustLayout::{List, Optional, Record, Scalar};
+    use yog_api::event::bus::{ResultImportLayout, RustLayout, RustScalar};
+    let scalar = |scalar| Scalar { scalar };
+    let layouts = layout_probe::__yog_import_result_layouts();
+    assert_eq!(
+        layouts
+            .iter()
+            .map(|l| l.address.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "layout-probe:exact",
+            "layout-probe:scalar",
+            "layout-probe:machine_word"
+        ]
+    );
+    let Optional { of } = &layouts[0].success else {
+        panic!("nullable record")
+    };
+    let Record { name, fields } = of.as_ref() else {
+        panic!("record")
+    };
+    assert_eq!(name, "ExactNetwork");
+    assert_eq!(fields[0].layout, scalar(RustScalar::U64));
+    assert_eq!(fields[1].layout, scalar(RustScalar::U32));
+    let List { of } = &fields[2].layout else {
+        panic!("list")
+    };
+    let Record { name, fields } = of.as_ref() else {
+        panic!("nested record")
+    };
+    assert_eq!(name, "ExactStack");
+    assert_eq!(fields.len(), 4);
+    assert_eq!(fields[1].rust_name, "amount");
+    assert_eq!(fields[1].wire_name, "wire_amount");
+    assert_eq!(fields[1].layout, scalar(RustScalar::U64));
+    assert_eq!(fields[2].wire_name, "nativeIndex");
+    assert_eq!(fields[2].layout, scalar(RustScalar::Usize));
+    assert!(!fields[3].required);
+    assert_eq!(
+        fields[3].layout,
+        Optional {
+            of: Box::new(scalar(RustScalar::U32))
+        }
+    );
+    let Record { fields, .. } = &fields[0].layout else {
+        panic!("nested resource")
+    };
+    assert_eq!(fields[0].layout, scalar(RustScalar::String));
+    assert_eq!(
+        fields[1].layout,
+        List {
+            of: Box::new(scalar(RustScalar::U8))
+        }
+    );
+    assert_eq!(layouts[0].error, scalar(RustScalar::String));
+    assert_eq!(layouts[1].success, scalar(RustScalar::U64));
+    assert_eq!(layouts[2].success, scalar(RustScalar::Usize));
+    assert_eq!(
+        Vec::<ResultImportLayout>::from_bytes(&layouts.to_bytes()),
+        Some(layouts)
+    );
+    // The existing descriptor API still reports all actual Result schemas,
+    // even when an enum or cyclic record is not a supported exact layout.
+    assert_eq!(layout_probe::__yog_import_contracts().len(), 8);
+    assert_eq!(layout_probe::__yog_import_result_contracts().len(), 5);
+    let imported = imported_layout::__yog_import_result_layouts();
+    let Record { fields, .. } = &imported[0].success else {
+        panic!("import-defined record")
+    };
+    assert_eq!(fields[0].layout, scalar(RustScalar::U16));
+    assert!(other::__yog_import_result_layouts().is_empty());
+    assert!(empty_shape_probe::__yog_import_result_layouts().is_empty());
+}

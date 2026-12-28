@@ -298,9 +298,21 @@ For the actual Pipes `network_info` signature this exposes the nullable `Network
 replace the existing tagged or packed transport schema. ShapeDoc gives
 the schema's named fields and constraints; the Rust scalar type remains
 authoritative where its range description alone cannot distinguish widths.
-The next symbol/code-generation stage must consume these contracts for
-native and JVM bindings rather than invent field names from positional
-arguments. Authored compound import declarations are not yet enabled.
+
+The generated module also exposes `__yog_import_result_layouts()`.
+This is an additional offline contract for supported finite Rust layouts:
+scalar identity (including distinct `u64` and `usize`), optional values,
+vectors and concrete exported named records. Rust trait resolution follows
+aliases and the actual field types; canonical field keys and requiredness
+come from the compiled record Schema. Skipped fields are omitted, and
+custom codecs, unsupported field types, generic or conditional records,
+and recursive layouts are not guessed. The original Result shape and live
+bus descriptor remain unchanged. The typed layout describes source types,
+not a new wire encoding.
+
+The next shared symbol/code-generation stage must consume both contracts
+for native and JVM bindings rather than invent field names or infer widths
+from ranges. Authored compound import declarations are not yet enabled.
 
 ## Shared memory between Rust and Java
 

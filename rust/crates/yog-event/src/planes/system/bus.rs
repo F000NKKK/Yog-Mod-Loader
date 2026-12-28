@@ -40,6 +40,12 @@ pub struct ImportContract {
 mod result_contract;
 pub use result_contract::{ResultContractDescription, ResultContractProbe, ResultImportContract};
 
+mod result_layout;
+pub use result_layout::{
+    ExactRustLayout, LayoutContext, ResultImportLayout, ResultLayoutDescription, RustFieldLayout,
+    RustLayout, RustLayoutDescription, RustLayoutProbe, RustScalar,
+};
+
 /// Every address under `prefix` (`pipes:`, `yog:event/player/`; empty: all).
 #[derive(Debug, Clone, Schema)]
 pub struct List {

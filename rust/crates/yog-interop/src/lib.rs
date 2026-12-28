@@ -10,6 +10,7 @@ use quote::{format_ident, quote};
 use syn::ext::IdentExt;
 
 mod inject;
+mod layout;
 mod mirror;
 mod nanite;
 
@@ -202,9 +203,10 @@ pub fn yog_export(attr: TokenStream, item: TokenStream) -> TokenStream {
         Err(e) => return e.to_compile_error().into(),
     };
     let tokens = proc_macro2::TokenStream::from(item.clone());
-    if syn::parse2::<syn::ItemStruct>(tokens.clone()).is_ok() {
+    if let Ok(record) = syn::parse2::<syn::ItemStruct>(tokens.clone()) {
         let derive = schema_derive();
-        return TokenStream::from(quote! { #derive #tokens });
+        let layout = layout::record(&record);
+        return TokenStream::from(quote! { #derive #tokens #layout });
     }
     if let Ok(e) = syn::parse2::<syn::ItemEnum>(tokens.clone()) {
         let derive = schema_derive();
@@ -366,6 +368,7 @@ pub fn import(input: TokenStream) -> TokenStream {
     let mut items = proc_macro2::TokenStream::new();
     let mut contracts = Vec::new();
     let mut result_contracts = Vec::new();
+    let mut result_layouts = Vec::new();
     for item in &import_block.items {
         match item {
             ImportItem::Func(func) => {
@@ -373,10 +376,14 @@ pub fn import(input: TokenStream) -> TokenStream {
                 items.extend(generated.item);
                 contracts.push(generated.contract);
                 result_contracts.push(generated.result_contract);
+                result_layouts.push(generated.result_layout);
             }
             ImportItem::Type(t) => {
                 let derive = schema_derive();
-                items.extend(quote! { #derive #t });
+                let layout = syn::parse2::<syn::ItemStruct>(t.clone())
+                    .ok()
+                    .map(|record| layout::record(&record));
+                items.extend(quote! { #derive #t #layout });
             }
         }
     }
@@ -410,6 +417,15 @@ pub fn import(input: TokenStream) -> TokenStream {
                     ::std::vec![#(#result_contracts),*];
                 contracts.into_iter().flatten().collect()
             }
+
+            /// Exact supported Rust result types, not inferred from wire ranges.
+            #[doc(hidden)]
+            #[must_use]
+            pub fn __yog_import_result_layouts() -> ::std::vec::Vec<::yog_api::event::bus::ResultImportLayout> {
+                let layouts: ::std::vec::Vec<::std::option::Option<::yog_api::event::bus::ResultImportLayout>> =
+                    ::std::vec![#(#result_layouts),*];
+                layouts.into_iter().flatten().collect()
+            }
         }
     })
 }
@@ -425,6 +441,7 @@ struct ImportedFunction {
     item: proc_macro2::TokenStream,
     contract: proc_macro2::TokenStream,
     result_contract: proc_macro2::TokenStream,
+    result_layout: proc_macro2::TokenStream,
 }
 
 fn generate_import_fn(func: &ImportFn, mod_name: &str) -> ImportedFunction {
@@ -468,10 +485,16 @@ fn generate_import_fn(func: &ImportFn, mod_name: &str) -> ImportedFunction {
         ::yog_api::event::bus::ResultContractProbe::<#output>::default()
             .describe(|| ::yog_api::export_address(#mod_name, #name_str))
     }};
+    let result_layout = quote! {{
+        use ::yog_api::event::bus::ResultLayoutDescription as _;
+        ::yog_api::event::bus::RustLayoutProbe::<#output>::default()
+            .result_layout(|| ::yog_api::export_address(#mod_name, #name_str))
+    }};
     ImportedFunction {
         item,
         contract,
         result_contract,
+        result_layout,
     }
 }
 
