@@ -11,6 +11,7 @@ use yog_data::{
     Schema, ShapeDoc,
     schema::{DefinitionDoc, ShapeNode},
 };
+pub use yog_event::bus::ImportMetadata;
 use yog_event::bus::{
     AddressKind, ImportContract, ImportRequestLayout, ResultImportContract, ResultImportLayout,
     RustLayout, RustScalar,
@@ -116,6 +117,78 @@ impl ResultBinding {
         );
         files
     }
+}
+
+/// Generated source and exact checked wire metadata travel together, using
+/// the same schema for the CLI, editor and future compiler consumers.
+#[derive(Debug, Clone, PartialEq, Schema)]
+#[data(crate = "yog_data")]
+pub struct GeneratedImport {
+    pub binding: ResultBinding,
+    pub files: Vec<GeneratedFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Schema)]
+#[data(crate = "yog_data")]
+pub struct GeneratedFile {
+    pub name: String,
+    pub source: String,
+}
+
+impl GeneratedImport {
+    /// Select exactly one contract of each kind. Unrelated or unsupported
+    /// services remain in the snapshot; duplicate/missing entries for the
+    /// requested service cannot be silently resolved by list order.
+    pub fn from_metadata(
+        metadata: &ImportMetadata,
+        address: &str,
+        class_name: &str,
+        optional_transport: bool,
+    ) -> Result<Self> {
+        let import = unique(
+            &metadata.contracts,
+            |c| c.descriptor.address == address,
+            "import",
+        )?;
+        let request = unique(
+            &metadata.requests,
+            |c| c.address == address,
+            "request layout",
+        )?;
+        let reply = unique(
+            &metadata.result_contracts,
+            |c| c.address == address,
+            "Result schema",
+        )?;
+        let layout = unique(
+            &metadata.result_layouts,
+            |c| c.address == address,
+            "Result layout",
+        )?;
+        let binding = result_binding(
+            import,
+            request,
+            reply,
+            layout,
+            class_name,
+            optional_transport,
+        )?;
+        let files = binding
+            .files()
+            .into_iter()
+            .map(|(name, source)| GeneratedFile { name, source })
+            .collect();
+        Ok(Self { binding, files })
+    }
+}
+
+fn unique<'a, T>(items: &'a [T], matches: impl Fn(&T) -> bool, kind: &str) -> Result<&'a T> {
+    let mut found = items.iter().filter(|item| matches(item));
+    let first = found.next().ok_or_else(|| format!("missing {kind}"))?;
+    if found.next().is_some() {
+        return Err(format!("duplicate {kind}"));
+    }
+    Ok(first)
 }
 
 /// Generate only from matching metadata belonging to one service. Pointer
@@ -430,6 +503,41 @@ mod tests {
                 .find(|c| c.address == addr)
                 .unwrap(),
         )
+    }
+
+    #[test]
+    fn compiled_metadata_routes_only_unique_exact_contracts() {
+        let snapshot = test_probe::__yog_import_metadata();
+        let bytes = yog_data::to_bytes(&snapshot);
+        let decoded: ImportMetadata = yog_data::read_bytes(&bytes).unwrap();
+        assert_eq!(decoded, snapshot);
+        let generated =
+            GeneratedImport::from_metadata(&decoded, "test-probe:get_info", "ProbeImports", true)
+                .unwrap();
+        assert_eq!(generated.files.len(), 4);
+        let text = yog_data::to_text(&generated);
+        assert_eq!(
+            yog_data::from_text::<GeneratedImport>(&text).unwrap().value,
+            generated
+        );
+        let mut duplicate = decoded.clone();
+        duplicate.requests.push(duplicate.requests[0].clone());
+        assert!(
+            GeneratedImport::from_metadata(&duplicate, "test-probe:get_info", "ProbeImports", true)
+                .unwrap_err()
+                .contains("duplicate request layout")
+        );
+        let mut missing = decoded;
+        missing.result_layouts.clear();
+        assert!(
+            GeneratedImport::from_metadata(&missing, "test-probe:get_info", "ProbeImports", true)
+                .unwrap_err()
+                .contains("missing Result layout")
+        );
+        assert!(
+            GeneratedImport::from_metadata(&snapshot, "test-probe:missing", "ProbeImports", true)
+                .is_err()
+        );
     }
 
     #[test]

@@ -14,6 +14,7 @@ mod design_host;
 mod designer_lib;
 mod doctor;
 mod emit_native;
+mod generate_import;
 mod help;
 mod import;
 mod mappings;
@@ -47,6 +48,7 @@ commands!(
     build,
     compile_native,
     emit_native,
+    generate_import,
     check,
     clean_generated,
     prepare,

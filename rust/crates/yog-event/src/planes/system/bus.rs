@@ -47,6 +47,17 @@ pub use result_layout::{
     RustParameterLayout, RustScalar,
 };
 
+/// Offline snapshot of a compiled Rust import module. The separate lists
+/// preserve unsupported layouts rather than pretending every contract is
+/// representable in another language.
+#[derive(Debug, Clone, PartialEq, Schema)]
+pub struct ImportMetadata {
+    pub contracts: Vec<ImportContract>,
+    pub requests: Vec<ImportRequestLayout>,
+    pub result_contracts: Vec<ResultImportContract>,
+    pub result_layouts: Vec<ResultImportLayout>,
+}
+
 /// Every address under `prefix` (`pipes:`, `yog:event/player/`; empty: all).
 #[derive(Debug, Clone, Schema)]
 pub struct List {

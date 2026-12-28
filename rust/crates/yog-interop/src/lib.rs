@@ -437,6 +437,18 @@ pub fn import(input: TokenStream) -> TokenStream {
                     ::std::vec![#(#request_layouts),*];
                 layouts.into_iter().flatten().collect()
             }
+
+            /// Snapshot for the shared offline generator, with no live bus calls.
+            #[doc(hidden)]
+            #[must_use]
+            pub fn __yog_import_metadata() -> ::yog_api::event::bus::ImportMetadata {
+                ::yog_api::event::bus::ImportMetadata {
+                    contracts: __yog_import_contracts(),
+                    requests: __yog_import_request_layouts(),
+                    result_contracts: __yog_import_result_contracts(),
+                    result_layouts: __yog_import_result_layouts(),
+                }
+            }
         }
     })
 }

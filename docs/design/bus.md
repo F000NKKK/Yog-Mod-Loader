@@ -323,6 +323,18 @@ change the bus transport. Native and JVM compound import lowering and
 CLI integration must consume this verified metadata before such a declaration
 can be executed; generating and analyzing it does not prove runtime support.
 
+A compiled import module exposes `__yog_import_metadata()` as one Schema
+snapshot of these four contract lists. Its binary (`yog_data::to_bytes`) or
+Yog Data text (`yog_data::to_text`) can be given to the existing supervised
+generator via `yog generate imports <metadata.ydata> <address> <class>
+[--required]`. The standalone generator accepts `imports` with the same
+arguments. The output is one Yog Data document containing the verified
+`binding` and its separate source `files`; it is printed only after every
+contract matches, and does not overwrite authored files. Default transport
+is `TryImport`; `--required` uses `Import`. The editor and CLI can read the
+same document, without reconstructing the wire types. Runtime lowering of
+compound calls remains separate.
+
 ## Shared memory between Rust and Java
 
 Rust and Java live in one process, so a message needn't be copied into a

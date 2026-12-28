@@ -26,6 +26,7 @@ const GROUPS: &[GroupSpec] = &[
         &[
             ("workspace", &["prepare"]),
             ("script", &["emit-native"]),
+            ("imports", &["generate-import"]),
             ("ui", &["ui", "gen"]),
             ("resources", &["res", "check"]),
             ("content", &["content", "check"]),
@@ -73,6 +74,9 @@ fn usage(group: &str, name: &str) -> &'static str {
         ("project", "remove") => "<crate>    Remove a Rust dependency",
         ("generate", "script") => {
             "<file.ys>...    Generate a standalone native Rust compilation unit"
+        }
+        ("generate", "imports") => {
+            "<metadata.ydata> <address> <class> [--required]    Generate typed Rust import declarations"
         }
         ("generate", "workspace") => "[--json]    Generate the IDE workspace and bindings",
         ("generate", "ui") => "[files | --editor]    Generate UI source from YUI",

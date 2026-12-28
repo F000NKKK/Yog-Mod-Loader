@@ -9,6 +9,8 @@ Commands:
   build release       Optimized, the debug info split out to artifacts/symbols/<platform>/
   build [debug] --dev For a game that hot-reloads it (Yog-IDLE, dev.sh): what hot reload checks
   check               Generate obj/ and `cargo check` the mod (host only)
+  generate imports <metadata.ydata> <address> <class> [--required]
+                      Generate typed Rust import declarations and wire metadata
   prepare [--json]    Generate the IDE workspace and bindings; print the Cargo manifest path
   bench [filter]      Run the mod's benches/*.rs #[yog_api::bench] functions (host only)
   designer-lib        Build the mod's library for this machine (Yog-IDLE's designer); prints its path
