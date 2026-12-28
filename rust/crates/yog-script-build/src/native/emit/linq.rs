@@ -308,9 +308,13 @@ pub(super) fn emit_pipeline(
         } else {
             format!("{name}.get(ys_index)")
         };
-        return Ok(format!(
-            "{{ {prefix} usize::try_from({index}).ok().and_then(|ys_index| {access}.copied()) }}"
-        ));
+        let result =
+            format!("usize::try_from({index}).ok().and_then(|ys_index| {access}.copied())");
+        return Ok(if prefix.is_empty() {
+            result
+        } else {
+            format!("{{ {prefix} {result} }}")
+        });
     }
     if plan.stages.is_empty()
         && (window != 0

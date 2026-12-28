@@ -143,7 +143,6 @@ fn byte_windows_reject_unproven_callbacks_and_interface_storage() {
         "public static u8 Run(in u8[] a) => a.Min(x => x);",
         "public static bool Run(in u8[] a) => a.Take(0).Contains(a[0]);",
         "public static bool Run(in IEnumerable<u8> a, u8 needle) => a.Take(2).Contains(needle);",
-        "public static u8? Run(in u8[] a) => a.FirstOrDefault();",
         "public static u8 Run(in u8[] a) { let mut value = a.FirstOrDefault(); return value ?? 5u8; }",
         "public static u8 Run(in IEnumerable<u8> a) => a.FirstOrDefault() ?? 5u8;",
         "public static u8 Run(in u8[] a) => a.Where(x => true).FirstOrDefault() ?? 5u8;",
