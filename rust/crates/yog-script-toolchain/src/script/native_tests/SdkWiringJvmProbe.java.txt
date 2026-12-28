@@ -112,16 +112,18 @@ public class SdkWiringJvmProbe {
         var playerArg = new Class<?>[]{String.class};
         for (String player : List.of("test:live", "test:empty", "test:unicode", "test:missing")) {
             String uuid = switch (player) { case "test:live" -> "player-1"; case "test:empty" -> ""; case "test:unicode" -> "п🌍"; default -> null; };
+            String mode = switch (player) { case "test:live" -> "creative"; case "test:empty" -> "survival"; case "test:unicode" -> "冒険"; default -> null; };
             long slot = switch (player) { case "test:live" -> 8L; case "test:empty" -> 0L; case "test:unicode" -> 4294967295L; default -> -1L; };
             int measure = switch (player) { case "test:live" -> 358; case "test:empty" -> 0; case "test:unicode" -> 4; default -> -1; };
             int before = playerReads.get();
             equal(invoke("PlayerUuid",playerArg,player),uuid);
+            equal(invoke("PlayerMode",playerArg,player),mode);
             equal(invoke("PlayerSlot",playerArg,player),slot);
             equal(invoke("PlayerCreative",playerArg,player),player.equals("test:live"));
             equal(invoke("PlayerMeasure",playerArg,player),measure);
             equal(invoke("HasPlayer",playerArg,player),uuid!=null);
-            equal(playerReads.get()-before,5);
+            equal(playerReads.get()-before,6);
         }
-        System.out.println("PASS JVM SDK frames: world redstone, absent result, world time, nullable owned text (28 exactly-once calls), flat SDK PlayerInfo (20 exactly-once calls)");
+        System.out.println("PASS JVM SDK frames: world redstone, absent result, world time, nullable owned text (28 exactly-once calls), flat SDK PlayerInfo (24 exactly-once calls)");
     }
 }

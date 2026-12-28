@@ -37,6 +37,11 @@ mod Wiring {
         if (info == null) { return null; }
         return info.Uuid;
     }
+    static string? PlayerMode(string player) {
+        let info = new Player(player).Info();
+        if (info == null) { return null; }
+        return info.Gamemode;
+    }
     static i64 PlayerSlot(string player) {
         let info = new Player(player).Info();
         if (info == null) { return -1; }

@@ -130,19 +130,22 @@ pub(super) fn read(e: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<
 }
 
 /// Moving a decoded owned String out of a proved owner at its return point
-/// is safe. Atom strings are only borrowed; no implicit allocation occurs.
+/// is safe. An Atom has shared/interned storage, so only an escaping owned
+/// text result copies its bytes; ordinary projections still borrow them.
 pub(super) fn owned_text_return(
     e: &Expr,
     types: &Types,
     scope: &Scope<'_>,
 ) -> Option<Result<String>> {
     Some(projection(e, types, scope)?.and_then(|p| {
-        if !matches!(p.shape, Shape::Str) {
-            return Err("native SDK record text return requires an owned string field".into());
-        }
-        Ok(format!(
-            "Some(({}).expect(\"checked non-null SDK record\").{})",
+        let field = format!(
+            "({}).expect(\"checked non-null SDK record\").{}",
             p.owner, p.field
-        ))
+        );
+        match p.shape {
+            Shape::Str => Ok(format!("Some({field})")),
+            Shape::Atom => Ok(format!("Some({field}.as_str().to_owned())")),
+            _ => Err("native SDK record text return requires a string field".into()),
+        }
     }))
 }

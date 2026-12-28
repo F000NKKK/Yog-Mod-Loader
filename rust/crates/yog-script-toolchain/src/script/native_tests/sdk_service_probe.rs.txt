@@ -71,6 +71,7 @@ fn main() {
     assert!(!yog_script_native::ys_Loaded("yog-pipes")); // no registered host
     assert_eq!(yog_script_native::ys_EntityNbt("test:live"), None);
     assert_eq!(yog_script_native::ys_PlayerUuid("test:live"), None);
+    assert_eq!(yog_script_native::ys_PlayerMode("test:live"), None);
     unsafe { yog_mod_register(&API, c"native-sdk-probe".as_ptr()); }
     assert!(yog_script_native::ys_Loaded("yog-pipes"));
     assert!(!yog_script_native::ys_Loaded("other"));
@@ -119,21 +120,22 @@ fn main() {
         assert_eq!(owned.as_deref(),expected);
         assert_eq!(NBT_READS.load(Ordering::Relaxed)-before,1);
     }
-    for (player, uuid, slot, creative, measure) in [
-        ("test:live", Some("player-1"), 8, true, 358),
-        ("test:empty", Some(""), 0, false, 0),
-        ("test:unicode", Some("п🌍"), i64::from(u32::MAX), false, 4),
-        ("test:missing", None, -1, false, -1),
-        ("test:bad", None, -1, false, -1),
-        ("test:unavailable", None, -1, false, -1),
+    for (player, uuid, mode, slot, creative, measure) in [
+        ("test:live", Some("player-1"), Some("creative"), 8, true, 358),
+        ("test:empty", Some(""), Some("survival"), 0, false, 0),
+        ("test:unicode", Some("п🌍"), Some("冒険"), i64::from(u32::MAX), false, 4),
+        ("test:missing", None, None, -1, false, -1),
+        ("test:bad", None, None, -1, false, -1),
+        ("test:unavailable", None, None, -1, false, -1),
     ] {
         let before = PLAYER_READS.load(Ordering::Relaxed);
         assert_eq!(yog_script_native::ys_PlayerUuid(player).as_deref(), uuid);
+        assert_eq!(yog_script_native::ys_PlayerMode(player).as_deref(), mode);
         assert_eq!(yog_script_native::ys_PlayerSlot(player), slot);
         assert_eq!(yog_script_native::ys_PlayerCreative(player), creative);
         assert_eq!(yog_script_native::ys_PlayerMeasure(player), measure);
         assert_eq!(yog_script_native::ys_HasPlayer(player), uuid.is_some());
-        assert_eq!(PLAYER_READS.load(Ordering::Relaxed)-before, 5);
+        assert_eq!(PLAYER_READS.load(Ordering::Relaxed)-before, 6);
     }
-    println!("PASS native SDK frames: world redstone, absent/malformed reply, mod lookup, world time, nullable owned text (42 exactly-once calls), flat SDK PlayerInfo (30 exactly-once calls)");
+    println!("PASS native SDK frames: world redstone, absent/malformed reply, mod lookup, world time, nullable owned text (42 exactly-once calls), flat SDK PlayerInfo (36 exactly-once calls)");
 }

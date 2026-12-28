@@ -146,6 +146,11 @@ fn native_sdk_record_local_projects_checked_fields_without_a_second_query() {
             if (info == null) { return null; }
             return info.Uuid;
         }
+        static string? Mode(string player) {
+            let info = new Player(player).Info();
+            if (info == null) { return null; }
+            return info.Gamemode;
+        }
         static i64 Slot(string player) {
             let info = new Player(player).Info();
             if (info == null) { return -1; }
@@ -169,10 +174,11 @@ fn native_sdk_record_local_projects_checked_fields_without_a_second_query() {
             .code
             .matches("::yog_api::event::player::Info")
             .count(),
-        4
+        5
     );
     assert!(native.code.contains(".uuid"));
     assert!(native.code.contains(".gamemode).as_str()"));
+    assert!(native.code.contains(".gamemode.as_str().to_owned()"));
     assert!(native.code.contains("i64::from"));
     assert!(!native.code.contains(".clone()"));
     let checked = yog_script_analyze::check("Probe.ys", source);
@@ -186,7 +192,6 @@ fn native_sdk_record_owner_cannot_alias_escape_or_use_unchecked_fields() {
     for source in [
         "mod M { static bool F(string p) { let mut r = new Player(p).Info(); return r != null; } }",
         "mod M { static bool F(string p) { let r = new Player(p).Info(); let alias = r; return alias != null; } }",
-        "mod M { static string? F(string p) { let r = new Player(p).Info(); if(r == null) { return null; } return r.Gamemode; } }",
         "mod M { static PlayerInfo? F(string p) => new Player(p).Info(); }",
         "mod M { static i32 F(string p) { let r = new Player(p).Info(); return r.Air; } }",
         "mod M { static i32 F(string p) { let r = new Player(p).Info(); if(r == null) { return 0; } let copy = r; return copy.Air; } }",
