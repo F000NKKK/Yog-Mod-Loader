@@ -172,7 +172,9 @@ use a non-metadata shape name, so their definitions survive serialization.
 The hook supplies metadata for generating bindings; it does not itself
 generate a Yog Script or JVM call adapter. Types currently described as
 `Shape::Any` (including `Result<T, E>`) need a richer shared schema before
-tools can generate checked bindings for those values.
+tools can generate checked bindings for those values. An explicitly
+authored JVM import can use scalar `Result<T,E>` without guessing from
+offline metadata, because the two scalar types are declared in the source.
 
 ### Calling a Rust export from native Yog Script
 

@@ -2,6 +2,8 @@ package dev.yog.api;
 
 import dev.yog.data.YogData;
 import dev.yog.data.YogFrame;
+import dev.yog.script.Result;
+import java.util.Map;
 import java.util.HexFormat;
 
 /** Java side of the actual typed native export round trip (no Minecraft/JNI). */
@@ -9,6 +11,7 @@ public final class ExportScalarProbe {
     private static final HexFormat HEX = HexFormat.of();
 
     record Port(String Label, long Direction) {}
+    record PipePosition(String Dim, int X, int Y, int Z) {}
     record Metadata(long Count, Port[] Ports, String[] Labels, Short Code) {}
 
     private static final YogExportRecord PORT = new YogExportRecord(Port.class,
@@ -22,6 +25,17 @@ public final class ExportScalarProbe {
             new Port[]{new Port("→A", -1L), new Port("↔Б", 2L)},
             new String[]{"↔Б", "→A", "↔Б"}, Short.MIN_VALUE);
     private static final Metadata EMPTY = new Metadata(0L, new Port[0], new String[0], null);
+
+    private static final YogExportRecord PIPE_POSITION = new YogExportRecord(PipePosition.class,
+            YogExportScalar.STRING, YogExportScalar.I32, YogExportScalar.I32, YogExportScalar.I32);
+    private static final YogExportResult<Integer, String> BYTE_RESULT = new YogExportResult<>(
+            YogExportScalar.U8, Integer.class, YogExportScalar.STRING, String.class);
+    private static final YogExportResult<Void, String> UNIT_RESULT = new YogExportResult<>(
+            YogExportScalar.UNIT, Void.class, YogExportScalar.STRING, String.class);
+    private static final YogExportResult<Long, Double> WIDE_RESULT = new YogExportResult<>(
+            YogExportScalar.U64, Long.class, YogExportScalar.F64, Double.class);
+    private static final YogExportResult<Short, Float> NARROW_RESULT = new YogExportResult<>(
+            YogExportScalar.I16, Short.class, YogExportScalar.F32, Float.class);
 
     public static void main(String[] args) {
         if (args.length == 0) {
@@ -40,6 +54,16 @@ public final class ExportScalarProbe {
             request(new YogExportType[]{META}, EMPTY);
             request(new YogExportType[]{YogExportScalar.STRING, OPTIONAL_META, YogExportScalar.U64},
                     "before", SAMPLE, -1L);
+            request(new YogExportType[]{YogExportScalar.U8}, 255);
+            request(new YogExportType[]{YogExportScalar.STRING}, "@ошибка🌍");
+            request(new YogExportType[]{UNIT_RESULT}, new Result.Ok<Void, String>(null));
+            request(new YogExportType[]{BYTE_RESULT}, new Result.Err<Integer, String>("@ошибка🌍"));
+            request(new YogExportType[]{WIDE_RESULT}, new Result.Ok<Long, Double>(-1L));
+            request(new YogExportType[]{NARROW_RESULT}, new Result.Err<Short, Float>(-0.0f));
+            request(new YogExportType[]{YogExportScalar.STRING, PIPE_POSITION, YogExportScalar.U8},
+                    "redstone", new PipePosition("minecraft:overworld", Integer.MIN_VALUE, 64, Integer.MAX_VALUE), 255);
+            request(new YogExportType[]{YogExportScalar.STRING, PIPE_POSITION, YogExportScalar.U8, YogExportScalar.U8},
+                    "redstone", new PipePosition("minecraft:overworld", Integer.MIN_VALUE, 64, Integer.MAX_VALUE), 255, 0);
             return;
         }
         checkRead(args[0], YogExportScalar.U64, -1L);
@@ -50,6 +74,15 @@ public final class ExportScalarProbe {
         checkMetadata(args[7], EMPTY);
         checkRead(args[8], OPTIONAL_META, null);
         checkRead(args[9], YogExportScalar.BOOL, true);
+        checkRead(args[10], BYTE_RESULT, new Result.Ok<Integer, String>(255));
+        checkRead(args[11], BYTE_RESULT, new Result.Err<Integer, String>("@ошибка🌍"));
+        checkRead(args[12], UNIT_RESULT, new Result.Ok<Void, String>(null));
+        checkRead(args[13], BYTE_RESULT, new Result.Err<Integer, String>("@ошибка🌍"));
+        checkRead(args[14], WIDE_RESULT, new Result.Ok<Long, Double>(-1L));
+        checkRead(args[15], NARROW_RESULT, new Result.Err<Short, Float>(-0.0f));
+        checkRead(args[16], BYTE_RESULT, new Result.Ok<Integer, String>(255));
+        checkRead(args[17], UNIT_RESULT, new Result.Err<Void, String>("@нет сети🌍"));
+        malformedResultRejected();
         malformedUnsignedRejected();
         narrowRangeRejected();
         malformedRecordRejected();
@@ -113,6 +146,27 @@ public final class ExportScalarProbe {
         try {
             YogExportCalls.readReply(new YogFrame.Unpacker(extra.finish()), PORT);
             throw new AssertionError("Extra record field accepted");
+        } catch (IllegalArgumentException expected) { }
+    }
+
+    private static void malformedResultRejected() {
+        for (Object bad : new Object[] {Map.of(), Map.of("unknown", 1),
+                Map.of("ok", 1, "err", "bad"), Map.of("ok", 256), Map.of("ok", -1),
+                Map.of("ok", true), Map.of("err", 42),
+                java.util.Collections.singletonMap("ok", null),
+                Map.of("err", "@item:minecraft:stone"), true}) {
+            var p = new YogFrame.Packer();
+            p.putTagged(bad);
+            try {
+                YogExportCalls.readReply(new YogFrame.Unpacker(p.finish()), BYTE_RESULT);
+                throw new AssertionError("Malformed Result accepted: " + bad);
+            } catch (IllegalArgumentException expected) { }
+        }
+        var p = new YogFrame.Packer();
+        p.putTagged(Map.of("ok", true));
+        try {
+            YogExportCalls.readReply(new YogFrame.Unpacker(p.finish()), UNIT_RESULT);
+            throw new AssertionError("Non-unit Result success accepted");
         } catch (IllegalArgumentException expected) { }
     }
 

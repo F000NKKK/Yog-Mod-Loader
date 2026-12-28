@@ -150,6 +150,8 @@ pub const EXPORT_SCALAR: &str = concat!(java_root!(), sep!(), "api", sep!(), "Yo
 pub const EXPORT_TYPE: &str = concat!(java_root!(), sep!(), "api", sep!(), "YogExportType");
 pub const EXPORT_RECORD: &str = concat!(java_root!(), sep!(), "api", sep!(), "YogExportRecord");
 pub const EXPORT_OPTIONAL: &str = concat!(java_root!(), sep!(), "api", sep!(), "YogExportOptional");
+pub const EXPORT_RESULT: &str = concat!(java_root!(), sep!(), "api", sep!(), "YogExportResult");
+pub const RESULT_CLASS: &str = concat!(runtime!(), sep!(), "Result");
 pub const EXPORT_ARRAY: &str = concat!(java_root!(), sep!(), "api", sep!(), "YogExportArray");
 /// A bus event emitted, listened to (at the default priority).
 pub const BUS_EMIT: &str = concat!(bus_api!(), sep!(), "emit");

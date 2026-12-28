@@ -9,8 +9,8 @@ use yog_script_analyze::{
 use yog_script_ids::{
     java::{CLASS_LITERAL, NEW, RETURN},
     jvm::{
-        EXPORT_ARRAY, EXPORT_CALL, EXPORT_OPTIONAL, EXPORT_RECORD, EXPORT_SCALAR, EXPORT_TYPE,
-        OBJECT,
+        EXPORT_ARRAY, EXPORT_CALL, EXPORT_OPTIONAL, EXPORT_RECORD, EXPORT_RESULT, EXPORT_SCALAR,
+        EXPORT_TYPE, OBJECT, RESULT_CLASS,
     },
 };
 
@@ -29,6 +29,15 @@ impl Gen<'_> {
         else {
             return self.not_yet("an unsupported Rust export import type", method.name.span);
         };
+        if method.ret.as_ref().is_some_and(|t| {
+            matches!(&t.kind,
+            TypeKind::Nullable(item) if self.export_result(item).is_some())
+        }) {
+            return self.not_yet(
+                "an unsupported Rust export nullable Result reply type",
+                method.name.span,
+            );
+        }
         let reply = method.ret.as_ref().map_or_else(
             || Some(format!("{EXPORT_SCALAR}.UNIT")),
             |t| self.export_type(t, &mut Vec::new()),
@@ -55,8 +64,19 @@ impl Gen<'_> {
         };
 
         self.code.open(head);
+        let direct_result = method
+            .ret
+            .as_ref()
+            .is_some_and(|t| self.export_result(t).is_some());
+        // Result<T,E> carries its own component classes, preserving the
+        // typed return without an unchecked conversion from an erased Class.
+        let result_class = if direct_result {
+            String::new()
+        } else {
+            format!(", {class}{CLASS_LITERAL}")
+        };
         let call = format!(
-            "{EXPORT_CALL}({address}, {NEW} {wire_type}[] {{ {parameters} }}, {NEW} {OBJECT}[] {{ {arguments} }}, {reply}, {class}{CLASS_LITERAL})"
+            "{EXPORT_CALL}({address}, {NEW} {wire_type}[] {{ {parameters} }}, {NEW} {OBJECT}[] {{ {arguments} }}, {reply}{result_class})"
         );
         if reply == format!("{EXPORT_SCALAR}.UNIT") {
             self.code.line(format!("{call};"));
@@ -72,6 +92,9 @@ impl Gen<'_> {
     fn export_type(&self, t: &Written, visiting: &mut Vec<String>) -> Option<String> {
         if let Some(kind) = scalar(t) {
             return Some(format!("{EXPORT_SCALAR}.{kind}"));
+        }
+        if let Some(result) = self.export_result(t) {
+            return Some(result);
         }
         match &t.kind {
             TypeKind::Nullable(item)
@@ -119,6 +142,31 @@ impl Gen<'_> {
             }
             _ => None,
         }
+    }
+    /// The intrinsic Result maps to Substrate Data's tagged singleton map.
+    /// Use the resolved library type, not a user-defined enum with this name.
+    fn export_result(&self, t: &Written) -> Option<String> {
+        let TypeKind::Path { path, args } = &t.kind else {
+            return None;
+        };
+        let [ok, error] = args.as_slice() else {
+            return None;
+        };
+        if !matches!(path.as_slice(), [name] if name.text == yog_script_ids::system::RESULT)
+            && !matches!(path.as_slice(), [root, name] if root.text == yog_script_ids::system::ROOT && name.text == yog_script_ids::system::RESULT)
+        {
+            return None;
+        }
+        if self.index.place(yog_script_ids::system::RESULT, 2) != RESULT_CLASS {
+            return None;
+        }
+        let ok_kind = scalar(ok)?;
+        let error_kind = scalar(error)?;
+        let ok_class = self.written(ok, true);
+        let error_class = self.written(error, true);
+        Some(format!(
+            "{NEW} {EXPORT_RESULT}<>({EXPORT_SCALAR}.{ok_kind}, {ok_class}{CLASS_LITERAL}, {EXPORT_SCALAR}.{error_kind}, {error_class}{CLASS_LITERAL})"
+        ))
     }
 }
 

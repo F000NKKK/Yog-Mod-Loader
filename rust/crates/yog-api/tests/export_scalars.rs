@@ -90,6 +90,75 @@ pub fn typed_many(prefix: String, data: Option<ExportMetadata>, suffix: u64) -> 
         && suffix == u64::MAX
 }
 
+#[yog_export]
+pub fn result_ok(value: u8) -> Result<u8, String> {
+    Ok(value)
+}
+
+#[yog_export]
+pub fn result_err(value: String) -> Result<u8, String> {
+    Err(value)
+}
+
+#[yog_export]
+pub fn result_unit(value: Result<(), String>) -> Result<(), String> {
+    assert_eq!(value, Ok(()));
+    value
+}
+
+#[yog_export]
+pub fn result_echo(value: Result<u8, String>) -> Result<u8, String> {
+    assert_eq!(value, Err("@ошибка🌍".into()));
+    value
+}
+
+#[yog_export]
+pub fn result_wide(value: Result<u64, f64>) -> Result<u64, f64> {
+    assert_eq!(value, Ok(u64::MAX));
+    value
+}
+
+#[yog_export]
+pub fn result_narrow(value: Result<i16, f32>) -> Result<i16, f32> {
+    assert_eq!(value.as_ref().unwrap_err().to_bits(), (-0.0f32).to_bits());
+    value
+}
+
+#[derive(Debug, PartialEq, Schema)]
+pub struct PipePosition {
+    dim: String,
+    x: i32,
+    y: i32,
+    z: i32,
+}
+
+fn check_pipe_position(capability: &str, pos: PipePosition, channel: u8) {
+    assert_eq!(capability, "redstone");
+    assert_eq!(pos.dim, "minecraft:overworld");
+    assert_eq!(
+        (pos.x, pos.y, pos.z, channel),
+        (i32::MIN, 64, i32::MAX, 255)
+    );
+}
+
+#[yog_export]
+pub fn pipe_level(capability: String, pos: PipePosition, channel: u8) -> Result<u8, String> {
+    check_pipe_position(&capability, pos, channel);
+    Ok(channel)
+}
+
+#[yog_export]
+pub fn pipe_emit(
+    capability: String,
+    pos: PipePosition,
+    channel: u8,
+    value: u8,
+) -> Result<(), String> {
+    check_pipe_position(&capability, pos, channel);
+    assert_eq!(value, 0);
+    Err("@нет сети🌍".into())
+}
+
 fn serve(name: &str, payload: &[u8]) -> Vec<u8> {
     let registry = yog_api::__yog_export_registry().lock();
     let entry = registry
@@ -194,6 +263,14 @@ fn java_typed_frames_round_trip_through_actual_native_exports() {
         "typed_empty",
         "typed_none",
         "typed_many",
+        "result_ok",
+        "result_err",
+        "result_unit",
+        "result_echo",
+        "result_wide",
+        "result_narrow",
+        "pipe_level",
+        "pipe_emit",
     ];
     let requests: Vec<_> = frames.lines().collect();
     assert_eq!(requests.len(), names.len());

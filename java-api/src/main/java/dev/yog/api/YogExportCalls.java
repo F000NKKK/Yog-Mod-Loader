@@ -3,6 +3,7 @@ package dev.yog.api;
 import dev.yog.YogBus;
 import dev.yog.YogMessage;
 import dev.yog.data.YogFrame;
+import dev.yog.script.Result;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -22,6 +23,19 @@ public final class YogExportCalls {
 
     public static <T> T call(String address, YogExportType[] parameters, Object[] values,
                              YogExportType reply, Class<T> result) {
+        return result.cast(readReply(callFrame(address, parameters, values), reply));
+    }
+
+    /** A typed Result does not require an unchecked Java generic cast. */
+    public static <T, E> Result<T, E> call(String address, YogExportType[] parameters,
+                                             Object[] values, YogExportResult<T, E> reply) {
+        YogFrame.Unpacker in = callFrame(address, parameters, values);
+        Result<T, E> value = reply.unpack(in);
+        in.finish();
+        return value;
+    }
+
+    private static YogFrame.Unpacker callFrame(String address, YogExportType[] parameters, Object[] values) {
         int at = ADDRESSES.computeIfAbsent(address, YogBus::resolve);
         YogFrame.Packer payload = YogFrame.Packer.take();
         try {
@@ -34,7 +48,7 @@ public final class YogExportCalls {
         if (!message.ok() || message.isEmpty()) {
             throw new IllegalStateException("Native export " + address + " returned status " + message.status());
         }
-        return result.cast(readReply(message.frame(), reply));
+        return message.frame();
     }
 
     static void packRequest(YogFrame.Packer out, YogExportType[] parameters, Object[] values) {

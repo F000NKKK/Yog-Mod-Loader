@@ -351,6 +351,29 @@ record Model(u32 Count, Port[] Ports, string[] Labels, i16? Code);
 }
 
 #[test]
+fn rust_export_result_uses_typed_tagged_reply() {
+    let source = r#"
+using Yog.Native;
+[Import("probe:level")] static extern Result<u8, string> Level(string dim, i32 x, u8 channel);
+[Import("probe:emit")] static extern Result<Void, string> Emit(u8 value);
+[Import("probe:echo")] static extern Result<u64, f64> Echo(Result<u64, f64> value);
+"#;
+    let checked = yog_script_analyze::check("T.ys", source);
+    assert!(checked.problems.is_empty(), "{:#?}", checked.problems);
+    let java = yog_script_java::compile("T.ys", source, &checked, "p")
+        .unwrap_or_else(|p| panic!("{p:#?}"))
+        .source;
+    for want in [
+        "YogExportResult<>(dev.yog.api.YogExportScalar.U8, Integer.class",
+        "YogExportResult<>(dev.yog.api.YogExportScalar.UNIT, Void.class",
+        "YogExportResult<>(dev.yog.api.YogExportScalar.U64, Long.class",
+    ] {
+        assert!(java.contains(want), "missing {want}: {java}");
+    }
+    assert!(!java.contains(">.class"), "{java}");
+}
+
+#[test]
 fn an_import_does_not_silently_erase_unsupported_types() {
     for source in [
         r#"using Yog.Native;
@@ -358,6 +381,11 @@ fn an_import_does_not_silently_erase_unsupported_types() {
         r#"using Yog.Native;
 record Model(i32 X) { public string Extra = "x"; }
 [Import("probe:record")] static extern Model Read(Model value);"#,
+        r#"using Yog.Native;
+record Model(i32 X);
+[Import("probe:result")] static extern Result<Model, string> Read();"#,
+        r#"using Yog.Native;
+[Import("probe:maybe")] static extern Result<u8, string>? Read();"#,
     ] {
         let checked = yog_script_analyze::check("T.ys", source);
         assert!(checked.problems.is_empty(), "{:#?}", checked.problems);

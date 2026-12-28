@@ -819,8 +819,12 @@ static i64 Double(i64 x) => x * 2;
   ```
 
   These are explicit declarations, not inferred imports from offline
-  export metadata yet. Numeric vectors, generic/recursive records, tuples
-  and Result remain diagnosed rather than silently packed as another type.
+  export metadata yet. JVM imports support scalar `Result<T,E>` as the
+  native tagged singleton map (`ok` or `err`), including unit success.
+  Numeric vectors, generic/recursive records, tuples, compound Result
+  payloads and top-level nullable Result replies remain diagnosed rather
+  than silently packed as another type. A transport failure is still an
+  exception, distinct from an authored Rust `Err`.
   The native backend supports a narrower checked subset of scalar and
   freshly constructed flat text-record arguments; see [native export calls](bus.md#calling-a-rust-export-from-native-yog-script).
 - Native-only static mod functions can instead receive Rust callables as

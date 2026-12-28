@@ -53,6 +53,64 @@ public enum YogExportScalar implements YogExportType {
         };
     }
 
+    /** The canonical untyped value produced by Rust Schema.write(), not a packed scalar. */
+    Object toTagged(Object value) {
+        if (value == null && this != UNIT) throw new IllegalArgumentException("Missing Result payload");
+        return switch (this) {
+            case I8 -> checkedSigned(value, Byte.MIN_VALUE, Byte.MAX_VALUE);
+            case I16 -> checkedSigned(value, Short.MIN_VALUE, Short.MAX_VALUE);
+            case I32 -> checkedSigned(value, Integer.MIN_VALUE, Integer.MAX_VALUE);
+            case I64, U64 -> ((Number) value).longValue();
+            case U8 -> checkedUnsigned(value, 0xFFL);
+            case U16 -> checkedUnsigned(value, 0xFFFFL);
+            case U32 -> checkedUnsigned(value, 0xFFFFFFFFL);
+            case F32 -> (double) (Float) value;
+            case F64 -> (Double) value;
+            case BOOL -> (Boolean) value;
+            case STRING -> {
+                String text = (String) value;
+                String typed = dev.yog.YogNames.Sep.TYPED;
+                yield text.startsWith(typed) ? typed + text : text;
+            }
+            case UNIT -> {
+                if (value != null) throw new IllegalArgumentException("Unit has no value");
+                yield null;
+            }
+        };
+    }
+
+    /** Decode canonical tagged scalar payloads without silently narrowing integers. */
+    Object fromTagged(Object value) {
+        return switch (this) {
+            case I8 -> (byte) signed(taggedInteger(value), Byte.MIN_VALUE, Byte.MAX_VALUE);
+            case I16 -> (short) signed(taggedInteger(value), Short.MIN_VALUE, Short.MAX_VALUE);
+            case I32 -> (int) signed(taggedInteger(value), Integer.MIN_VALUE, Integer.MAX_VALUE);
+            case I64, U64 -> taggedInteger(value);
+            case U8 -> (int) unsigned(taggedInteger(value), 0xFFL);
+            case U16 -> (int) unsigned(taggedInteger(value), 0xFFFFL);
+            case U32 -> unsigned(taggedInteger(value), 0xFFFFFFFFL);
+            case F32 -> ((Double) value).floatValue();
+            case F64 -> (Double) value;
+            case BOOL -> (Boolean) value;
+            case STRING -> {
+                String text = (String) value;
+                String typed = dev.yog.YogNames.Sep.TYPED;
+                if (!text.startsWith(typed)) yield text;
+                if (!text.startsWith(typed + typed)) throw new IllegalArgumentException("Expected plain tagged text");
+                yield text.substring(typed.length());
+            }
+            case UNIT -> {
+                if (value != null) throw new IllegalArgumentException("Expected tagged unit");
+                yield null;
+            }
+        };
+    }
+
+    private static long taggedInteger(Object value) {
+        if (!(value instanceof Long n)) throw new IllegalArgumentException("Expected tagged integer");
+        return n;
+    }
+
     private static long checkedSigned(Object value, long min, long max) {
         return signed(((Number) value).longValue(), min, max);
     }
