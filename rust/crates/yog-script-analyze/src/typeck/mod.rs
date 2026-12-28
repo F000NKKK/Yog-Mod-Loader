@@ -141,6 +141,8 @@ pub(crate) struct Checker<'r, 's, 'i> {
     /// The lambdas being checked, innermost last: each by its expression,
     /// and the scopes outside it (a local of one of those it captures).
     lambdas: Vec<(usize, usize)>,
+    /// Scope floors of local functions, whose enclosing bindings they can capture.
+    local_function_floors: Vec<usize>,
     /// The `unsafe` blocks the code is in: the threads checks skipped.
     unsafe_code: usize,
     /// The type parameters' `where` constraints in scope, innermost last.
@@ -488,6 +490,7 @@ fn check_with_editor<'d>(
         delegates: delegates::Delegates::new(),
         operators: operators::Operators::new(),
         lambdas: Vec::new(),
+        local_function_floors: Vec::new(),
         unsafe_code: 0,
         constraints: Vec::new(),
         meeting: false,

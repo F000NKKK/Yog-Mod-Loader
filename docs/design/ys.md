@@ -248,7 +248,13 @@ The same words, two kinds of storage:
   `let old = Memory.Replace(ref this.Items, new List<Item>())` form transfers
   a private mutable owned list to a new local and leaves the field initialized
   with a fresh empty list. Rust uses `mem::replace`; the JVM reads the previous
-  reference before installing the new one. General value exchange and
+  reference before installing the new one. An exact owned list local can be
+  moved back with `Memory.Replace(ref this.Items, move old)`; the previous
+  field value may be discarded as a statement. A proven fresh or exchanged
+  local retains its storage on both backends. Rebinding, lending by
+  `ref`/`out`, capturing the local in a nested callable, and moving a
+  borrowed or aliased local are not independent ownership proofs.
+  General value exchange and
   `Take(ref this.Cache)` (leaves `default`, Rust's `mem::take`) remain design
   goals. A local struct may be moved out of field by
   field (`move pos.Item`); it's whole again once that field is assigned.

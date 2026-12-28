@@ -68,6 +68,8 @@ pub struct Types {
     methods: HashMap<usize, MethodUse>,
     /// Checked ownership exchanges, not arbitrary calls named Replace.
     pub(super) ownership_exchanges: std::collections::HashSet<usize>,
+    /// Exact list local declarations reached by nested callable bodies.
+    pub(super) captured_list_locals: std::collections::HashSet<usize>,
     /// The getter selected for an authored or bundled index expression.
     indexers: HashMap<usize, MethodUse>,
     /// Calls across sides, by the call.
@@ -515,9 +517,27 @@ impl Types {
         self.shadowed_locals.get(&binding).copied()
     }
 
-    /// A bundled Memory.Replace call with proven independent fresh storage.
+    /// A bundled Memory.Replace call with checked ownership transfer.
     pub fn ownership_exchange(&self, e: &Expr) -> bool {
         self.ownership_exchanges.contains(&key(e))
+    }
+
+    /// Exact bundled List construction with fresh, empty storage.
+    pub(crate) fn fresh_exchange_list(&self, e: &Expr) -> bool {
+        self.of(e).is_some_and(|ty| {
+            matches!(
+                self.collections().checked(ty),
+                Some((crate::CollectionKind::List, _))
+            )
+        }) && matches!(&e.kind, crate::ast::ExprKind::New {ty: Some(_), args, init, items}
+                if args.as_deref().unwrap_or_default().is_empty() && init.is_empty() && items.is_empty())
+    }
+
+    /// A captured list local cannot transfer its storage while a closure
+    /// or local function can still use it (including forward declarations).
+    pub(crate) fn captured_list_local(&self, e: &Expr) -> bool {
+        self.local_binding(e)
+            .is_some_and(|binding| self.captured_list_locals.contains(&binding))
     }
 
     pub(super) fn set_method(&mut self, e: &Expr, used: MethodUse) {

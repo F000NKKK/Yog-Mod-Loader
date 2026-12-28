@@ -41,6 +41,19 @@ impl Checker<'_, '_, '_> {
     /// Local `name` (of type `ty`, bound in scope `depth`) read at `at`:
     /// captured by each lambda being checked it's outside of.
     pub(in super::super) fn local_read(&mut self, name: &str, ty: &Type, depth: usize, at: Span) {
+        if (self.lambdas.iter().any(|&(_, floor)| depth < floor)
+            || self
+                .local_function_floors
+                .iter()
+                .any(|&floor| depth < floor))
+            && matches!(
+                self.types.collections().checked(ty),
+                Some((crate::CollectionKind::List, _))
+            )
+            && let Some(binding) = self.scopes[depth][name].binding
+        {
+            self.types.captured_list_locals.insert(binding);
+        }
         self.captured(depth, || Capture {
             name: name.to_string(),
             ty: ty.clone(),

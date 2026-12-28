@@ -26,6 +26,19 @@ public sealed class Journal {
         let entries = Memory.Replace(ref _entries, new List<Frame>());
         return entries.Count;
     }
+    public i32 ReplayReuse(Action<i32> apply) {
+        let mut entries = Memory.Replace(ref _entries, new List<Frame>());
+        let count = entries.Count;
+        for (let mut i = 0; i < entries.Count; i += 1) {
+            apply(entries[i].Word);
+        }
+        entries.Clear();
+        if (_entries.Count == 0) {
+            Memory.Replace(ref _entries, move entries);
+        }
+        _confirmed = 0;
+        return count;
+    }
     public i32 Replay(Action<i32> apply) {
         let entries = Memory.Replace(ref this._entries, new List<Frame>());
         for (let mut i = 0; i < entries.Count; i += 1) {
@@ -89,6 +102,25 @@ fn main() {{
     assert_eq!(journal.ys_Count(), 0);
     journal.ys_Record(99);
     assert_eq!(journal.ys_Replay(|word| assert_eq!(word, 99)), 1);
+    // Capacity and identity survive successful replay across repeated refills.
+    for word in 0..1024 {{ journal.ys_Record(word); }}
+    let pointer = journal.f__entries.as_ptr();
+    let capacity = journal.f__entries.capacity();
+    for _ in 0..16 {{
+        assert_eq!(journal.ys_ReplayReuse(|_| {{}}), 1024);
+        assert_eq!(journal.f__entries.as_ptr(), pointer);
+        assert_eq!(journal.f__entries.capacity(), capacity);
+        assert_eq!(journal.ys_Count(), 0);
+        for word in 0..1024 {{ journal.ys_Record(word); }}
+        assert_eq!(journal.f__entries.as_ptr(), pointer);
+    }}
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{
+        journal.ys_ReplayReuse(|word| {{ if word == 7 {{ panic!("fault"); }} }});
+    }}));
+    assert!(result.is_err());
+    assert_eq!(journal.ys_Count(), 0);
+    assert_eq!(journal.f__entries.capacity(), 0);
+    assert_eq!(journal.ys_Confirmed(), 1024);
 }}
 "#
         ),
@@ -149,7 +181,24 @@ fn exchange_detaches_real_jvm_list_before_callbacks() {
             journal.Record(88);
             if(journal.Discard()!=1 || journal.Count()!=0) return "discard";
             journal.Record(99);
-            return journal.Replay(word -> {if(word!=99)throw new AssertionError("word");})==1 ? "PASS" : "reuse";
+            if(journal.Replay(word -> {if(word!=99)throw new AssertionError("word");})!=1) return "reuse";
+            for(int i=0;i<1024;i++) journal.Record(i);
+            var retained = field.get(journal);
+            for(int cycle=0;cycle<16;cycle++) {
+                if(journal.ReplayReuse(word -> {
+                    if(journal.Count()!=0) throw new AssertionError("not detached");
+                })!=1024 || field.get(journal)!=retained || journal.Count()!=0) return "retain";
+                for(int i=0;i<1024;i++) journal.Record(i);
+                if(field.get(journal)!=retained) return "refill";
+            }
+            try {
+                journal.ReplayReuse(word -> {if(word==7) throw new IllegalStateException("fault");});
+                return "missing fault";
+            } catch(IllegalStateException expected) {}
+            if(field.get(journal)==retained || journal.Count()!=0 || journal.Confirmed()!=1024) return "fault reuse";
+            journal.Record(55);
+            journal.ReplayReuse(word -> journal.Record(56));
+            return journal.Count()==1 && journal.Discard()==1 ? "PASS" : "reentrant loss";
         } catch(ReflectiveOperationException error) {throw new AssertionError(error);}
     }).get()
     "#,
@@ -162,6 +211,12 @@ fn exchange_detaches_real_jvm_list_before_callbacks() {
 #[test]
 fn exchange_rejects_non_owned_or_non_fresh_places_in_both_backends() {
     for source in [
+        "public sealed class Bad { private List<Frame> _items = new List<Frame>(); public void Run(in List<Frame> other) { Memory.Replace(ref _items,move other); } }",
+        "public sealed class Bad { private List<Frame> _items = new List<Frame>(); public void Run(List<Frame> other) { Memory.Replace(ref _items,move other); } }",
+        "public sealed class Bad { private List<Frame> _items = new List<Frame>(); public void Run() { let alias=_items; Memory.Replace(ref _items,move alias); } }",
+        "public sealed class Bad { private List<Frame> _items = new List<Frame>(); public void Run(bool test) { let mut old=Memory.Replace(ref _items,new List<Frame>()); if(test) { old=_items; } Memory.Replace(ref _items,move old); } }",
+        "public sealed class Bad { private List<Frame> _items = new List<Frame>(); public void Run() { let old=Memory.Replace(ref _items,new List<Frame>()); Memory.Replace(ref _items,move old); Memory.Replace(ref _items,move old); } }",
+        "public sealed class Bad { private List<Frame> _items = new List<Frame>(); public void Run() { let mut old=Memory.Replace(ref _items,new List<Frame>()); let f = () => old.Count; Memory.Replace(ref _items,move old); } }",
         "public sealed class Bad { private readonly List<Frame> _items = new List<Frame>(); public void Run() { let old=Memory.Replace(ref _items,new List<Frame>()); } }",
         "public sealed class Bad { private List<Frame> _items = new List<Frame>(); public readonly void Run() { let old=Memory.Replace(ref _items,new List<Frame>()); } }",
         "public sealed class Bad { private List<Frame> _items = new List<Frame>(); public void Run() { let old=Memory.Replace(ref _items,_items); } }",
@@ -241,4 +296,52 @@ fn reflected_exchange_returns_previous_and_writes_back_replacement() {
         return;
     };
     assert_eq!(result, "PASS");
+}
+
+#[test]
+fn moved_exchange_checks_binding_provenance_on_every_path() {
+    let source = |body: &str| {
+        format!(
+            r#"
+public sealed class Journal {{
+    private List<i32> _items = new List<i32>();
+    private void Rebind(ref List<i32> list) {{ list = _items; }}
+    public void Run(bool condition) {{ {body} }}
+}}
+"#
+        )
+    };
+    let valid = [
+        "let mut owned=new List<i32>(); owned.Add(5); Memory.Replace(ref _items,move owned);",
+        "let mut old=Memory.Replace(ref _items,new List<i32>()); old.Clear(); Memory.Replace(ref _items,move old);",
+        "let mut old=Memory.Replace(ref _items,new List<i32>()); if(condition) { old.Clear(); } Memory.Replace(ref _items,move old);",
+        "let old=Memory.Replace(ref _items,new List<i32>()); i32 Unrelated() => 5; Memory.Replace(ref _items,move old);",
+        "let old=Memory.Replace(ref _items,new List<i32>()); { let old=new List<i32>(); Func<i32> read=()=>old.Count; } Memory.Replace(ref _items,move old);",
+    ];
+    for body in valid {
+        let checked = yog_script_analyze::check("Journal.ys", &source(body));
+        assert!(
+            !checked.problems.iter().any(|p| p.is_error()),
+            "{body}: {:#?}",
+            checked.problems
+        );
+    }
+    let invalid = [
+        "let old=_items; Memory.Replace(ref _items,move old);",
+        "let mut old=Memory.Replace(ref _items,new List<i32>()); Rebind(ref old); Memory.Replace(ref _items,move old);",
+        "let mut old=Memory.Replace(ref _items,new List<i32>()); if(condition) { old=_items; } Memory.Replace(ref _items,move old);",
+        "let mut old=Memory.Replace(ref _items,new List<i32>()); Func<i32> read=()=>old.Count; Memory.Replace(ref _items,move old);",
+        "let mut old=Memory.Replace(ref _items,new List<i32>()); Memory.Replace(ref _items,move old); i32 Read() => old.Count;",
+    ];
+    for body in invalid {
+        let checked = yog_script_analyze::check("Journal.ys", &source(body));
+        assert!(
+            checked.problems.iter().any(|p| p.is_error()
+                && p.code
+                    .as_ref()
+                    .is_some_and(|code| code.to_string() == yog_ids::script_problem::BORROW)),
+            "{body}: {:#?}",
+            checked.problems
+        );
+    }
 }

@@ -23,6 +23,12 @@ impl Checker<'_, '_> {
                 Some(v) => {
                     self.expr(v);
                     self.bind(binding);
+                    if let Binding::One(name) = binding
+                        && (self.types.ownership_exchange(v) || self.types.fresh_exchange_list(v))
+                        && let Some(local) = self.state.get_mut(&name.text)
+                    {
+                        local.exchange_list = true;
+                    }
                 }
                 None => self.bind_unset(binding),
             },
@@ -97,6 +103,20 @@ impl Checker<'_, '_> {
             }
             Stmt::Expr(e) | Stmt::Value(e) => self.expr(e),
             Stmt::Function(d) => self.local_function(d),
+            Stmt::Lock {
+                target,
+                value,
+                body,
+                ..
+            } => {
+                self.expr(target);
+                self.scoped(|c| {
+                    if let Some(name) = value {
+                        c.state.declare(&name.text, Var::default());
+                    }
+                    c.stmt(body);
+                });
+            }
             _ => {}
         }
     }
@@ -181,6 +201,7 @@ impl Checker<'_, '_> {
         if let Some(v) = self.state.get_mut(name) {
             v.moved = None;
             v.unset = None;
+            v.exchange_list = false;
         }
     }
 }

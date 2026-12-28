@@ -22,6 +22,7 @@ impl Checker<'_, '_> {
             ExprKind::Declare { name, .. } => self.state.declare(&name.text, Var::default()),
             ExprKind::Call { callee, args } => {
                 self.expr(callee);
+                self.check_exchange(e, args);
                 self.args(args);
             }
             ExprKind::New { args, init, .. } => {
@@ -100,6 +101,25 @@ impl Checker<'_, '_> {
         var.moved = Some(at);
     }
 
+    /// Transfer only a local whose independent storage is proven on every
+    /// path. Ordinary borrowed parameters, field aliases and rebinds are
+    /// not an ownership proof.
+    fn check_exchange(&mut self, call: &Expr, args: &[Arg]) {
+        if self.types.ownership_exchange(call)
+            && let [_, replacement] = args
+            && replacement.pass == Some(Pass::Move)
+            && let ExprKind::Ident(name) = &replacement.value.kind
+            && (!self.state.get(name).is_some_and(|v| v.exchange_list)
+                || self.types.captured_list_local(&replacement.value))
+        {
+            self.problem(
+                script_problem::BORROW,
+                replacement.value.span,
+                format!("`{name}` does not own proven independent list storage for Memory.Replace"),
+            );
+        }
+    }
+
     /// A call's arguments: one `ref` or `move` of a value and nothing else
     /// of it in the same call; then each, in order.
     fn args(&mut self, args: &[Arg]) {
@@ -130,6 +150,12 @@ impl Checker<'_, '_> {
             match (a.pass, &a.value.kind) {
                 (Some(Pass::Move), _) => self.moved(&a.value, a.value.span),
                 (Some(Pass::Out), ExprKind::Ident(name)) => self.renew(name),
+                (Some(Pass::Ref), ExprKind::Ident(name)) => {
+                    self.used(name, a.value.span);
+                    if let Some(var) = self.state.get_mut(name) {
+                        var.exchange_list = false;
+                    }
+                }
                 _ => self.expr(&a.value),
             }
         }

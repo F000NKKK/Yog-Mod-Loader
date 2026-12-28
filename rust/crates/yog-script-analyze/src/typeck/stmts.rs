@@ -30,7 +30,9 @@ impl Checker<'_, '_, '_> {
             Stmt::Function(d) => {
                 if let crate::ast::DeclKind::Method(m) = &d.kind {
                     let side = self.side;
+                    self.local_function_floors.push(self.scopes.len());
                     self.method_decl(d, m, side);
+                    self.local_function_floors.pop();
                 }
             }
             Stmt::Local {

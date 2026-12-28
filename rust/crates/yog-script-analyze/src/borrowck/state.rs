@@ -16,6 +16,8 @@ pub(super) struct Var {
     /// Where it was declared without a value, not given one on some path
     /// to here (a local without one, an `out` parameter).
     pub unset: Option<Span>,
+    /// Storage proven independent by an exact fresh constructor or exchange.
+    pub exchange_list: bool,
 }
 
 impl Var {
@@ -83,6 +85,7 @@ impl State {
                     if let Some(m) = mine.get_mut(&name) {
                         m.moved = m.moved.or(var.moved);
                         m.unset = m.unset.or(var.unset);
+                        m.exchange_list &= var.exchange_list;
                     }
                 }
                 mine

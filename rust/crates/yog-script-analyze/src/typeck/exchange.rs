@@ -31,14 +31,13 @@ impl Checker<'_, '_, '_> {
             return;
         };
         if place.pass != Some(Pass::Ref)
-            || replacement.pass.is_some()
             || place.name.is_some()
             || replacement.name.is_some()
             || !self.exchangeable_field(&place.value)
-            || !self.fresh_exchange_list(&place.value, &replacement.value)
+            || !self.exchange_list(&place.value, replacement)
         {
             self.report.error(script_problem::BORROW, call.span,
-                "Memory.Replace requires a mutable private owned list field and an exact fresh empty list");
+                "Memory.Replace requires a mutable private owned list field and an exact fresh empty list or a moved owned list local");
             return;
         }
         self.types.ownership_exchanges.insert(Types::key_of(call));
@@ -69,17 +68,23 @@ impl Checker<'_, '_, '_> {
         })
     }
 
-    fn fresh_exchange_list(&self, place: &Expr, replacement: &Expr) -> bool {
+    fn exchange_list(&self, place: &Expr, replacement: &Arg) -> bool {
+        let value = &replacement.value;
         let Some(ty) = self.types.of(place) else {
             return false;
         };
         matches!(
             self.types.collections().checked(ty),
             Some((CollectionKind::List, _))
-        ) && self.types.of(replacement) == Some(ty)
-            && self.types.conversion(replacement).is_none()
-            && self.types.recast(replacement).is_none()
-            && matches!(&replacement.kind, ExprKind::New {ty: Some(_), args, init, items}
-                if args.as_deref().unwrap_or_default().is_empty() && init.is_empty() && items.is_empty())
+        ) && self.types.of(value) == Some(ty)
+            && self.types.conversion(value).is_none()
+            && self.types.recast(value).is_none()
+            && match replacement.pass {
+                None => self.types.fresh_exchange_list(value),
+                Some(Pass::Move) => {
+                    matches!(&value.kind, ExprKind::Ident(name) if self.local(name).is_some())
+                }
+                _ => false,
+            }
     }
 }

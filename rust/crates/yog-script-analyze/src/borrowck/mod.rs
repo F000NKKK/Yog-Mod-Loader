@@ -100,6 +100,7 @@ impl Checker<'_, '_> {
             let var = Var {
                 lent: p.pass.filter(|p| matches!(p, Pass::In | Pass::Ref)),
                 moved: None,
+                exchange_list: false,
                 unset: (p.pass == Some(Pass::Out)).then_some(p.name.span),
             };
             if p.pass == Some(Pass::Out) {

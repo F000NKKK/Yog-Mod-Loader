@@ -566,6 +566,9 @@ impl<'a> Body<'a> {
             }
             Stmt::Return(Some(e), _) => self.return_value(e)?,
             Stmt::Return(None, _) if self.result == "()" => self.code.push_str("return;\n"),
+            Stmt::Expr(e) if self.types.ownership_exchange(e) => {
+                self.code.push_str(&format!("drop({});\n", self.emit(e)?));
+            }
             Stmt::Expr(e) if super::dictionary::is_call(e, self.types, &self.scope) => {
                 self.code.push_str(&format!("{};\n", self.emit(e)?));
             }
