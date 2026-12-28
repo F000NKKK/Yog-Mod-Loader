@@ -8,5 +8,6 @@ using System.Threading.Tasks;
 internal readonly sealed class LogTargetGuard {
     public LogTargetGuard() {}
     public readonly void Check();
+    public readonly Task Guard(Task task);
     public readonly Task Invoke(Func<Task> callback);
 }

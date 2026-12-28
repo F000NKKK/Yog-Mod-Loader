@@ -17,15 +17,16 @@ public final class ActivationDependency {
      * graph traversal or gate is needed before installing its observer.
      */
     static void forwardNew(Task result, Task predecessor) {
-        Task target = identity(predecessor);
+        Task target = predecessor.observationTarget();
         if (!target.activationSettled()) {
             result.activationWait = target;
+            result.inheritWaitGuard(target);
         }
     }
 
     /** Register a real wait, not a mere reference to an unresolved task. */
     public static void link(Task waiter, Task awaited) {
-        Task target = identity(awaited);
+        Task target = awaited.observationTarget();
         if (waiter.activationSettled() || target.activationSettled()) {
             return;
         }
@@ -59,13 +60,5 @@ public final class ActivationDependency {
         synchronized (GATE) {
             waiter.activationWait = null;
         }
-    }
-
-    private static Task identity(Task target) {
-        Task next;
-        while ((next = target.activationTarget()) != target) {
-            target = next;
-        }
-        return target;
     }
 }

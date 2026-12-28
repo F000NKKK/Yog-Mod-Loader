@@ -119,6 +119,7 @@ public abstract class Async<T> implements Runnable {
         if (awaited.IsCompleted()) {
             return false;
         }
+        awaited.checkWaitAllowed();
         if (dev.yog.script.AsyncOnce.hasActiveInitialization()) {
             ActivationDependency.link(task, awaited);
         }

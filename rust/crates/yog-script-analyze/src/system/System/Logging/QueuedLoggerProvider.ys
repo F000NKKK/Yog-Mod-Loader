@@ -131,7 +131,9 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
 
     /// Waits for every entry queued so far to be written, or propagates a
     /// failed writer. After completion the drain itself is authoritative.
-    public async Task FlushAsync() {
+    public Task FlushAsync() => _target.Guard(FlushCoreAsync());
+
+    private async Task FlushCoreAsync() {
         _target.Check();
         let writing = Started();
         let flushed = new TaskCompletionSource();
@@ -257,7 +259,9 @@ public abstract readonly class QueuedLoggerProvider : ILoggerProvider, IAsyncDis
     }
 
     /// Writes what's queued, then stops.
-    public async Task DisposeAsync() {
+    public Task DisposeAsync() => _target.Guard(DisposeCoreAsync());
+
+    private async Task DisposeCoreAsync() {
         _target.Check();
         _closing.Store(true);
         _queue.Writer.Complete();

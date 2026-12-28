@@ -3,7 +3,9 @@ package dev.yog.script.threading.tasks;
 import dev.yog.script.Action1;
 import dev.yog.script.YsPanic;
 import dev.yog.script.threading.SynchronizationContext;
+import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.concurrent.TimeUnit;
@@ -39,8 +41,83 @@ public class Task {
     Task activationTarget() {
         return this;
     }
-    /** Guarded by {@code this}. */
-    private List<Runnable> waiting = new ArrayList<>();
+
+    /** The task that owns the actual state, monitor and observer list. */
+    final Task observationTarget() {
+        Task target = this;
+        Task next;
+        while ((next = target.activationTarget()) != target) {
+            target = next;
+        }
+        return target;
+    }
+
+    /** Runtime-only: attach a contextual check before exposing a terminal
+     * handle. The check throws IllegalStateException for a forbidden wait.
+     * Never invoke a contextual check under the publication monitor. */
+    public final Task guardPendingWait(Runnable guard) {
+        java.util.Objects.requireNonNull(guard);
+        Task target = observationTarget();
+        if (target.IsCompleted()) {
+            return this;
+        }
+        synchronized (target) {
+            if (!target.IsCompleted()) {
+                if (target.waiting instanceof GuardedObservers guarded) {
+                    if (guarded.guard != guard) {
+                        throw new IllegalStateException("task already has a pending wait guard");
+                    }
+                } else {
+                    target.waiting = new GuardedObservers(target.waiting, guard);
+                }
+            }
+        }
+        return this;
+    }
+
+    /** The result is fresh and the predecessor is the actual observation
+     * target, so no observer can have seen this result yet. */
+    final void inheritWaitGuard(Task predecessor) {
+        if (predecessor.waiting instanceof GuardedObservers guarded) {
+            waiting = new GuardedObservers(waiting, guarded.guard);
+        }
+    }
+
+    /** The waiting context, not the context in which the handle was obtained,
+     * decides whether it may actually wait. Completed values remain readable. */
+    final void checkWaitAllowed() {
+        Task target = observationTarget();
+        if (target.waiting instanceof GuardedObservers guarded && !target.IsCompleted()) {
+            try {
+                guarded.guard.run();
+            } catch (IllegalStateException failure) {
+                if (!target.IsCompleted()) {
+                    throw failure;
+                }
+            }
+        }
+    }
+    /** Updates are guarded by {@code this}. The list reference is visible to
+     * an observing context without taking the publication monitor. Ordinary
+     * tasks retain the ordinary list and object layout; only guarded handles
+     * decorate their existing list, with no copied observers. */
+    private volatile List<Runnable> waiting = new ArrayList<>();
+
+    private static final class GuardedObservers extends AbstractList<Runnable> {
+        private final List<Runnable> observers;
+        private final Runnable guard;
+
+        GuardedObservers(List<Runnable> observers, Runnable guard) {
+            this.observers = observers;
+            this.guard = guard;
+        }
+
+        @Override public Runnable get(int index) { return observers.get(index); }
+        @Override public int size() { return observers.size(); }
+        @Override public boolean add(Runnable observer) { return observers.add(observer); }
+        @Override public boolean remove(Object observer) { return observers.remove(observer); }
+        @Override public Iterator<Runnable> iterator() { return observers.iterator(); }
+    }
 
     public boolean IsCompleted() {
         return state != RUNNING;
@@ -220,18 +297,24 @@ public class Task {
     }
 
     /** Install a runtime observer only while this task is pending. */
-    final synchronized boolean tryAddObserver(Runnable observer) {
-        if (IsCompleted()) {
-            return false;
+    final boolean tryAddObserver(Runnable observer) {
+        Task target = observationTarget();
+        synchronized (target) {
+            if (target.IsCompleted()) {
+                return false;
+            }
+            target.waiting.add(observer);
+            return true;
         }
-        waiting.add(observer);
-        return true;
     }
 
     /** Remove a pending runtime observer without running it. */
-    final synchronized void removeObserver(Runnable observer) {
-        if (!IsCompleted()) {
-            waiting.remove(observer);
+    final void removeObserver(Runnable observer) {
+        Task target = observationTarget();
+        synchronized (target) {
+            if (!target.IsCompleted()) {
+                target.waiting.remove(observer);
+            }
         }
     }
 
@@ -290,9 +373,15 @@ public class Task {
     }
 
     private void waitFor(long budget, boolean indefinite) {
+        Task target = observationTarget();
+        if (target != this) {
+            target.waitFor(budget, indefinite);
+            return;
+        }
         if (IsCompleted() || !indefinite && budget <= 0) {
             return;
         }
+        checkWaitAllowed();
         long started = System.nanoTime();
         Scheduler side = Scheduler.current();
         try {
@@ -389,7 +478,7 @@ public class Task {
             }
             failure = why;
             state = to;
-            woken = waiting;
+            woken = waiting instanceof GuardedObservers guarded ? guarded.observers : waiting;
             waiting = List.of();
             notifyAll();
         }

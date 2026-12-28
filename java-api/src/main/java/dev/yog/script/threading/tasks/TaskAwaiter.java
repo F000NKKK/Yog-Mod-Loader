@@ -16,6 +16,7 @@ public class TaskAwaiter {
 
     /** {@code continuation} run once the task is done, in the awaiting context. */
     public void OnCompleted(Action continuation) {
+        task.checkWaitAllowed();
         task.onDone(continuation::Invoke);
     }
 

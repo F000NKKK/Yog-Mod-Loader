@@ -1,0 +1,145 @@
+((java.util.function.Supplier<String>) () -> {
+    var timeout=dev.yog.script.TimeSpan.FromSeconds(2);
+    var type=dev.yog.script.Type.Of(dev.yog.script.host.String.class);
+    // Eight real authored async/sync target waits: acquisition occurs in an
+    // external context, observation inside a resumed target.
+    for(int mode=0;mode<5;mode++)for(boolean close:new boolean[]{false,true}){
+        var sink=new t.LoggingMovedSinkScript.LoggingMovedSink(mode);
+        sink.CreateLogger("moved").Log(type,dev.yog.script.logging.LogLevel.Information,
+            new dev.yog.script.logging.EventId(1,null),"entry",null,(m,e)->m);
+        if(!sink.Entered.Task().Wait(timeout))return "missing target entry "+mode;
+        var terminal=close?sink.DisposeAsync():sink.FlushAsync();
+        if(terminal.IsCompleted())return "external terminal returned early "+mode;
+        sink.Moved.SetResult(terminal);
+        if(mode==4){
+            if(!sink.RaceEntered.Task().Wait(timeout))return "independent race never entered";
+            if(terminal.IsCompleted())return "terminal won without target";
+            sink.Independent.SetResult();
+            if(!terminal.Wait(timeout)||!terminal.IsCompletedSuccessfully())return "independent race failed";
+            if(!sink.DisposeAsync().Wait(timeout))return "independent close stalled";
+        }else{
+            try{
+                if(!terminal.Wait(timeout))return "moved self-wait deadlocked "+mode+" close="+close;
+                return "moved self-wait ignored "+mode;
+            }catch(RuntimeException failure){
+                if(!String.valueOf(failure.getMessage()).contains("own queued logger"))return "wrong moved failure "+mode+": "+failure;
+            }
+            if(!terminal.IsFaulted())return "writer did not publish its real failure";
+        }
+    }
+    // A contextual refusal must not fault or retire the actual producer.
+    var guard=new dev.yog.script.logging.LogTargetGuard();
+    var target=new dev.yog.script.threading.tasks.Task();
+    var root=new dev.yog.script.threading.tasks.Task();
+    var guarded=guard.Guard(root);
+    var captured=new java.util.concurrent.atomic.AtomicReference<java.util.Map<Object,Object>>();
+    var prior=dev.yog.script.threading.ExecutionContext.capture();
+    guard.Invoke(()->{ captured.set(dev.yog.script.threading.ExecutionContext.capture()); return target; });
+    var forwarded=dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[]{guarded.ConfigureAwait(false)});
+    var callbacks=new java.util.concurrent.atomic.AtomicInteger();
+    var continued=guarded.ContinueWith(t->callbacks.incrementAndGet());
+    var ready=guard.Guard(new dev.yog.script.threading.tasks.Task());
+    ready.finish();
+    guarded.onDoneUncaptured(callbacks::incrementAndGet); // nonwaiting external observer
+    try {
+        dev.yog.script.threading.ExecutionContext.restore(captured.get());
+        ready.Wait(); // the target's active context cannot forbid an already settled task
+        if(guarded.Wait(dev.yog.script.TimeSpan.FromSeconds(0)))return "zero-budget poll reported a result";
+        for(var pending:new dev.yog.script.threading.tasks.Task[]{guarded,forwarded,continued,guarded.ConfigureAwait(false).ConfigureAwait(false)}) {
+            try { pending.Wait(timeout); return "guarded observation returned"; }
+            catch(IllegalStateException expected){ if(!expected.getMessage().contains("own queued logger"))return "wrong refusal"; }
+            if(pending.IsCompleted())return "refusal settled shared task";
+            try { pending.GetAwaiter().OnCompleted(callbacks::incrementAndGet); return "awaiter registration did not reject"; }
+            catch(IllegalStateException expected){}
+        }
+    } finally {dev.yog.script.threading.ExecutionContext.restore(prior);}
+    if(callbacks.get()!=0)return "pending observer fired";
+    target.finish(); root.finish();
+    if(!forwarded.Wait(timeout)||!continued.Wait(timeout)||!guarded.IsCompletedSuccessfully()||callbacks.get()!=2)return "external completion damaged";
+
+    // Completion may race the contextual refusal. The guard deliberately
+    // pauses while the other thread settles; no publication monitor may
+    // be held across the guard, and the ready value wins.
+    var completing=new dev.yog.script.threading.tasks.Task();
+    var guardEntered=new java.util.concurrent.CountDownLatch(1);
+    var releaseGuard=new java.util.concurrent.CountDownLatch(1);
+    completing.guardPendingWait(()->{
+        guardEntered.countDown();
+        try { if(!releaseGuard.await(2,java.util.concurrent.TimeUnit.SECONDS))throw new AssertionError("guard not released"); }
+        catch(InterruptedException error){throw new AssertionError(error);}
+        throw new IllegalStateException("guard refusal racing completion");
+    });
+    var observed=new java.util.concurrent.CompletableFuture<Boolean>();
+    var observing=new Thread(()->{
+        try{observed.complete(completing.Wait(timeout));}
+        catch(Throwable failure){observed.completeExceptionally(failure);}
+    });
+    observing.setDaemon(true); observing.start();
+    try{
+        if(!guardEntered.await(2,java.util.concurrent.TimeUnit.SECONDS))return "guard never entered";
+        var settlement=java.util.concurrent.CompletableFuture.runAsync(completing::finish);
+        settlement.get(2,java.util.concurrent.TimeUnit.SECONDS);
+        releaseGuard.countDown();
+        if(!observed.get(2,java.util.concurrent.TimeUnit.SECONDS))return "racing ready result lost";
+    }catch(Exception failure){return "guard held publication monitor or replaced ready outcome: "+failure;}
+    finally{releaseGuard.countDown();}
+
+    // Raw runtime observers of a transparent ConfigureAwait view follow the
+    // actual task, preserving the original winning identity.
+    var raw=new dev.yog.script.threading.tasks.Task();
+    var view=raw.ConfigureAwait(false);
+    var join=dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[]{view});
+    var race=dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[]{view});
+    var blocked=new java.util.concurrent.atomic.AtomicBoolean();
+    var waiter=new Thread(()->{view.Wait();blocked.set(true);});
+    waiter.setDaemon(true); waiter.start();
+    long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+    while(waiter.getState()!=Thread.State.WAITING&&System.nanoTime()<deadline)Thread.onSpinWait();
+    if(waiter.getState()!=Thread.State.WAITING)return "test waiter did not block";
+    raw.finish();
+    try {waiter.join(2000);}catch(InterruptedException error){throw new AssertionError(error);}
+    if(!blocked.get())return "transparent blocking wait stranded";
+    if(!join.Wait(timeout)||!race.Wait(timeout)||race.Result()!=view)return "transparent join/race lost completion or identity";
+
+    // Registration and completion can race on transparent input views.
+    for(int i=0;i<128;i++){
+        var racedRaw=new dev.yog.script.threading.tasks.Task();
+        var racedView=racedRaw.ConfigureAwait(false);
+        var settled=java.util.concurrent.CompletableFuture.runAsync(racedRaw::finish);
+        var joinedRace=dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[]{racedView});
+        var racedWinner=dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[]{racedView});
+        try{settled.get(2,java.util.concurrent.TimeUnit.SECONDS);}catch(Exception failure){return failure.toString();}
+        if(!joinedRace.Wait(timeout)||!racedWinner.Wait(timeout)||racedWinner.Result()!=racedView)return "racing wrapper registration lost "+i;
+    }
+
+    // Cancellation and original failure are also observed through the view.
+    var cancelled=new dev.yog.script.threading.tasks.Task();
+    var cancelledJoin=dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[]{cancelled.ConfigureAwait(false)});
+    cancelled.tryCancel();
+    if(!cancelledJoin.IsCanceled())return "transparent cancellation lost";
+    var failed=new dev.yog.script.threading.tasks.Task();
+    var failedJoin=dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[]{failed.ConfigureAwait(false)});
+    var original=new IllegalStateException("original");
+    failed.fail(original);
+    if(failedJoin.failureOf()!=original)return "transparent fault replaced";
+
+    // A disposal callback returning a view of its own terminal is still a
+    // cycle. The later callback must nevertheless drain.
+    var cyclic=new dev.yog.script.threading.tasks.Task();
+    var disposed=new java.util.concurrent.atomic.AtomicInteger();
+    var order=new dev.yog.script.collections.generic.List<dev.yog.script.Func1<dev.yog.script.threading.tasks.Task>>();
+    order.Add(()->cyclic.ConfigureAwait(false));
+    order.Add(()->{disposed.incrementAndGet();return dev.yog.script.threading.tasks.Task.CompletedTask();});
+    new dev.yog.script.threading.tasks.AsyncDisposal(order,cyclic).StartOnCaller();
+    if(!cyclic.IsFaulted()||disposed.get()!=1)return "wrapped disposal self-cycle was not rejected";
+    var reentrant=new dev.yog.script.threading.tasks.Task();
+    var reentrantOrder=new dev.yog.script.collections.generic.List<dev.yog.script.Func1<dev.yog.script.threading.tasks.Task>>();
+    reentrantOrder.Add(()->{
+        dev.yog.script.threading.tasks.AsyncDisposal.WaitFor(reentrant.ConfigureAwait(false));
+        return dev.yog.script.threading.tasks.Task.CompletedTask();
+    });
+    var reentrantDriver=new Thread(()->new dev.yog.script.threading.tasks.AsyncDisposal(reentrantOrder,reentrant).StartOnCaller());
+    reentrantDriver.setDaemon(true); reentrantDriver.start();
+    if(!reentrant.Wait(timeout)||!reentrant.IsCompletedSuccessfully())return "transparent synchronous reentry blocked";
+    return "PASS";
+}).get()

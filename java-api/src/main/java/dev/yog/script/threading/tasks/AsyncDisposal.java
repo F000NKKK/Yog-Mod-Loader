@@ -51,8 +51,9 @@ public final class AsyncDisposal {
     }
 
     private static boolean isActive(Task completion) {
+        Task target = completion.observationTarget();
         for (Invocation active = ACTIVE.Value(); active != null; active = active.parent) {
-            if (active.owner == completion && active.isPending()) {
+            if (active.owner.observationTarget() == target && active.isPending()) {
                 return true;
             }
         }
@@ -68,7 +69,8 @@ public final class AsyncDisposal {
         ACTIVE.set_Value(invocation);
         try {
             Task task = Objects.requireNonNull(callback.Invoke());
-            invocation.returned = task == completion ? Task.CompletedTask() : task;
+            invocation.returned = task.observationTarget() == completion.observationTarget()
+                    ? Task.CompletedTask() : task;
             return task;
         } finally {
             if (invocation.returned == null) {
@@ -134,7 +136,7 @@ public final class AsyncDisposal {
                 Func1<Task> callback = callbacks.get_Item(position);
                 callbacks.set_Item(position++, null);
                 task = invoke(callback);
-                if (task == completion) {
+                if (task.observationTarget() == completion.observationTarget()) {
                     throw new IllegalStateException("disposer cannot await its own disposal");
                 }
             } catch (RuntimeException | java.lang.Error error) {

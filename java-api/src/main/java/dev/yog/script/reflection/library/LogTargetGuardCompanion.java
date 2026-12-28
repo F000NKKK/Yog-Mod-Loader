@@ -12,6 +12,7 @@ public final class LogTargetGuardCompanion {
         d.Attribute(() -> new dev.yog.script.Intrinsic());
         d.Constructor(0, a -> new dev.yog.script.logging.LogTargetGuard());
         d.Method("Check", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.logging.LogTargetGuard) o).Check(); return null; }).Returns(dev.yog.script.Type.Of(Void.class));
+        d.Method("Guard", 0, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LogTargetGuard) o).Guard((dev.yog.script.threading.tasks.Task) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class)).Takes("task", dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class), false);
         d.Method("Invoke", 0, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LogTargetGuard) o).Invoke((dev.yog.script.Func1) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class)).Takes("callback", dev.yog.script.Type.Of(dev.yog.script.Func1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }), false);
     }
 }

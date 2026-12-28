@@ -10,6 +10,12 @@ import java.util.Objects;
 /** Identifies an in-flight target even when it resumes on another thread. */
 public final class LogTargetGuard {
     private final AsyncLocal<Invocation> active = new AsyncLocal<>();
+    private final Runnable waitCheck = this::Check;
+
+    /** Mark the public terminal task, not its producer or unrelated waiters. */
+    public Task Guard(Task task) {
+        return task.guardPendingWait(waitCheck);
+    }
 
     public void Check() {
         Invocation invocation = active.Value();
