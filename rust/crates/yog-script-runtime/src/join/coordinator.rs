@@ -63,7 +63,7 @@ impl<T: Send + Sync + 'static, P: Combination<T>> Coordinator<T, P> {
                         .map(|(index, task)| {
                             (index >= start).then(|| Entry {
                                 task: task.clone(),
-                                observer: task.observe(),
+                                observer: task.observe_terminal(),
                             })
                         })
                         .collect(),
@@ -77,7 +77,12 @@ impl<T: Send + Sync + 'static, P: Combination<T>> Coordinator<T, P> {
                 }
             }
         }
-        Task::pending(shared)
+        let output = Task::pending(shared);
+        if let [task] = tasks {
+            task.forward_wait_guard(output)
+        } else {
+            output
+        }
     }
 
     /// Returns true once the result has been selected. A per-input waker

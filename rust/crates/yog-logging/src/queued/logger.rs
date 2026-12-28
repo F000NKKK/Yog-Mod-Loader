@@ -90,12 +90,18 @@ impl<E: Send + 'static> QueuedLogger<E> {
         }
         let (sender, receiver) = unbounded_channel();
         let accounting = Arc::new(Accounting::new(capacity));
+        let guard_owner = Arc::clone(&accounting);
         let completion = spawn(Worker::new(
             target,
             Arc::clone(&accounting),
             receiver,
             batch_size,
-        ));
+        ))
+        .with_wait_guard(move || {
+            TargetGuard::new(&guard_owner)
+                .active()
+                .then(TargetGuard::fault)
+        });
         Ok(Self {
             accounting,
             sender,

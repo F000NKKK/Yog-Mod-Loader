@@ -327,3 +327,85 @@ fn unhandled_reentry_faults_writer_and_releases_capacity() {
     assert_eq!(log.pending_count(), 0);
     owner.lock().take();
 }
+
+struct TerminalHandles {
+    completion: Task<()>,
+    shutdown: Task<()>,
+    joined: Task<()>,
+    race: Task<Task<()>>,
+}
+
+struct MovedTerminal {
+    terminal: Arc<Mutex<Option<TerminalHandles>>>,
+    resume: Task<()>,
+    entered: std::sync::mpsc::Sender<()>,
+    finished: std::sync::mpsc::Sender<()>,
+}
+
+impl LogTarget for MovedTerminal {
+    async fn write_batch(&mut self, _: &[LogEvent]) -> Result<(), TaskError> {
+        self.entered.send(()).unwrap();
+        self.resume.observe().await?;
+        let TerminalHandles {
+            completion,
+            shutdown,
+            joined,
+            race,
+        } = self.terminal.lock().take().unwrap();
+        // All handles were obtained by an external caller before this
+        // continuation resumed. Every observation must refuse a self-wait.
+        assert_eq!(completion.observe().await, Err(reentry_error()));
+        assert_eq!(completion.observe_completion().await, Err(reentry_error()));
+        assert_eq!(completion.observe_value().await, Err(reentry_error()));
+        assert_eq!(shutdown.observe().await, Err(reentry_error()));
+        assert_eq!(joined.observe().await, Err(reentry_error()));
+        assert!(matches!(race.observe().await, Err(e) if e == reentry_error()));
+        self.finished.send(()).unwrap();
+        Ok(())
+    }
+}
+
+#[test]
+fn terminal_tasks_acquired_outside_the_target_cannot_deadlock_it() {
+    let scheduler = scheduler();
+    let terminal = Arc::new(Mutex::new(None));
+    let resume = TaskCompletionSource::new();
+    let (entered, observed) = std::sync::mpsc::channel();
+    let (finished, result) = std::sync::mpsc::channel();
+    let log = QueuedLogger::new(
+        &scheduler,
+        MovedTerminal {
+            terminal: Arc::clone(&terminal),
+            resume: resume.task(),
+            entered,
+            finished,
+        },
+        size(4),
+        size(1),
+    )
+    .unwrap();
+    assert_eq!(log.try_log(event(1)), QueueWrite::Accepted);
+    observed.recv_timeout(Duration::from_secs(2)).unwrap();
+    let completion = log.completion();
+    let shutdown = log.shutdown();
+    assert!(!completion.is_completed() && !shutdown.is_completed());
+    let joined = Task::when_all_void(std::slice::from_ref(&completion));
+    let race = Task::when_any(std::slice::from_ref(&completion));
+    assert!(!joined.is_completed() && !race.is_completed());
+    *terminal.lock() = Some(TerminalHandles {
+        completion: completion.clone(),
+        shutdown: shutdown.clone(),
+        joined: joined.clone(),
+        race: race.clone(),
+    });
+    resume.try_set_result(());
+    if result.recv_timeout(Duration::from_secs(2)).is_err() {
+        scheduler.shutdown(Duration::from_secs(1));
+        panic!("a moved terminal task deadlocked the target");
+    }
+    wait(completion.observe()).unwrap();
+    wait(shutdown.observe()).unwrap();
+    wait(joined.observe()).unwrap();
+    assert!(wait(race.observe()).unwrap().is_completed_successfully());
+    assert_eq!(log.pending_count(), 0);
+}

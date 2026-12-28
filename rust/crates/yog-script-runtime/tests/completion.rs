@@ -436,3 +436,129 @@ fn completion_observation_benchmark() {
         );
     }
 }
+
+#[test]
+fn guarded_wait_refuses_only_the_current_observer_and_unregisters_its_waker() {
+    use std::sync::atomic::AtomicBool;
+    let source = TaskCompletionSource::new();
+    let plain = source.task();
+    let blocked = Arc::new(AtomicBool::new(false));
+    let task = plain.clone().with_wait_guard({
+        let blocked = Arc::clone(&blocked);
+        move || {
+            blocked
+                .load(Ordering::Acquire)
+                .then(|| TaskError::fault("refused"))
+        }
+    });
+    let dropped = Arc::new(WakeCount::default());
+    let live = Arc::new(WakeCount::default());
+    let mut owned = pin!(task.observe());
+    let mut value = pin!(task.observe_value());
+    let mut completion = pin!(task.observe_completion());
+    let mut external = pin!(plain.observe());
+    assert!(poll(owned.as_mut(), &dropped).is_pending());
+    assert!(poll(value.as_mut(), &dropped).is_pending());
+    assert!(poll(completion.as_mut(), &dropped).is_pending());
+    assert!(poll(external.as_mut(), &live).is_pending());
+    blocked.store(true, Ordering::Release);
+    let error = TaskError::fault("refused");
+    assert_eq!(
+        poll(owned.as_mut(), &dropped),
+        Poll::Ready(Err(error.clone()))
+    );
+    assert_eq!(
+        poll(value.as_mut(), &dropped),
+        Poll::Ready(Err(error.clone()))
+    );
+    assert_eq!(poll(completion.as_mut(), &dropped), Poll::Ready(Err(error)));
+    assert_eq!(task.status(), TaskStatus::Pending);
+    assert!(source.try_set_result(42));
+    // All three refused observers remain alive here, but none is woken.
+    assert_eq!(dropped.0.load(Ordering::SeqCst), 0);
+    assert_eq!(live.0.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        poll(external.as_mut(), &live),
+        Poll::Ready(Ok(Arc::new(42)))
+    );
+    // Terminal outcomes are never replaced with a contextual refusal.
+    assert_eq!(
+        poll(pin!(task.observe_value()).as_mut(), &live),
+        Poll::Ready(Ok(42))
+    );
+    assert_eq!(*task.result().unwrap().unwrap(), 42);
+}
+
+#[test]
+fn stacked_wait_guards_are_preserved_and_already_ready_tasks_remain_ready() {
+    let source = TaskCompletionSource::<i32>::new();
+    let wake = Arc::new(WakeCount::default());
+    let first = source
+        .task()
+        .with_wait_guard(|| Some(TaskError::fault("first")));
+    let both = first
+        .clone()
+        .with_wait_guard(|| Some(TaskError::fault("second")));
+    assert_eq!(
+        poll(pin!(both.observe()).as_mut(), &wake),
+        Poll::Ready(Err(TaskError::fault("first")))
+    );
+    let second = source
+        .task()
+        .with_wait_guard(|| None)
+        .with_wait_guard(|| Some(TaskError::fault("second")));
+    assert_eq!(
+        poll(pin!(second.observe_value()).as_mut(), &wake),
+        Poll::Ready(Err(TaskError::fault("second")))
+    );
+    assert!(source.try_set_result(7));
+    assert_eq!(
+        poll(pin!(both.observe_value()).as_mut(), &wake),
+        Poll::Ready(Ok(7))
+    );
+    let ready =
+        Task::from_result(9).with_wait_guard(|| panic!("ready task must not invoke a wait guard"));
+    assert_eq!(
+        poll(pin!(ready.observe_value()).as_mut(), &wake),
+        Poll::Ready(Ok(9))
+    );
+}
+
+#[test]
+fn guarded_input_is_not_a_completed_when_any_winner_and_single_joins_keep_guard() {
+    let source = TaskCompletionSource::<i32>::new();
+    let blocked = source
+        .task()
+        .with_wait_guard(|| Some(TaskError::fault("refused")));
+    let other_source = TaskCompletionSource::new();
+    let other = other_source.task();
+    let wake = Arc::new(WakeCount::default());
+    let any = Task::when_any(&[blocked.clone(), other.clone()]);
+    assert!(!any.is_completed());
+    assert!(other_source.try_set_result(9));
+    assert_eq!(
+        *any.result().unwrap().unwrap().result().unwrap().unwrap(),
+        9
+    );
+    assert!(!blocked.is_completed());
+    let all = Task::when_all_values(std::slice::from_ref(&blocked));
+    let any_one = Task::when_any(std::slice::from_ref(&blocked));
+    let error = TaskError::fault("refused");
+    assert!(matches!(poll(pin!(all.observe()).as_mut(), &wake), Poll::Ready(Err(e)) if e==error));
+    assert!(
+        matches!(poll(pin!(any_one.observe()).as_mut(), &wake), Poll::Ready(Err(e)) if e==error)
+    );
+    assert!(!all.is_completed() && !any_one.is_completed());
+    assert!(source.try_set_result(7));
+    assert_eq!(all.result().unwrap().unwrap().as_slice(), [7]);
+    assert_eq!(
+        *any_one
+            .result()
+            .unwrap()
+            .unwrap()
+            .result()
+            .unwrap()
+            .unwrap(),
+        7
+    );
+}

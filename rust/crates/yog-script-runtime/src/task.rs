@@ -15,6 +15,45 @@ pub type TaskOutcome<T> = Result<Arc<T>, TaskError>;
 enum Storage<T> {
     Ready(TaskOutcome<T>),
     Pending(Arc<Shared<T>>),
+    // Only services with a contextual wait prohibition allocate this
+    // wrapper; ordinary eager tasks never allocate or call a guard.
+    Guarded(Arc<Guarded<T>>),
+}
+
+type WaitGuard = dyn Fn() -> Option<TaskError> + Send + Sync;
+
+struct Guarded<T> {
+    shared: Arc<Shared<T>>,
+    refusal: Arc<WaitGuard>,
+}
+
+impl<T> Guarded<T> {
+    fn poll<R>(
+        &self,
+        registration: &mut Option<usize>,
+        cx: &Context<'_>,
+        project: impl Fn(&TaskOutcome<T>) -> R,
+    ) -> Poll<R> {
+        // Evaluate outside the state lock and at observation time, not
+        // only at handle creation. A refused wait is local to the observer;
+        // the actual producer and unrelated waiters remain untouched.
+        if let Some(error) = (self.refusal)() {
+            self.shared.unregister(registration);
+            let outcome = self.shared.result().unwrap_or(Err(error));
+            return Poll::Ready(project(&outcome));
+        }
+        self.shared.poll_outcome(registration, cx, project)
+    }
+}
+
+impl<T> Storage<T> {
+    fn shared(&self) -> Option<&Arc<Shared<T>>> {
+        match self {
+            Self::Ready(_) => None,
+            Self::Pending(shared) => Some(shared),
+            Self::Guarded(guarded) => Some(&guarded.shared),
+        }
+    }
 }
 
 impl<T> Clone for Storage<T> {
@@ -22,6 +61,7 @@ impl<T> Clone for Storage<T> {
         match self {
             Self::Ready(value) => Self::Ready(value.clone()),
             Self::Pending(shared) => Self::Pending(Arc::clone(shared)),
+            Self::Guarded(guarded) => Self::Guarded(Arc::clone(guarded)),
         }
     }
 }
@@ -49,17 +89,67 @@ impl<T> Task<T> {
 
     #[cfg(test)]
     pub(crate) fn observer_count(&self) -> usize {
-        match &self.storage {
-            Storage::Ready(_) => 0,
-            Storage::Pending(shared) => shared.observer_count(),
-        }
+        self.storage
+            .shared()
+            .map_or(0, |shared| shared.observer_count())
     }
 
     /// Identity of a pending completion, used only while retaining the task.
     pub(crate) fn pending_identity(&self) -> Option<usize> {
+        self.storage
+            .shared()
+            .map(|shared| Arc::as_ptr(shared) as usize)
+    }
+
+    /// Attach an internal contextual refusal to pending wait observations.
+    /// A refusal faults only that observer, not the shared task. Ready values
+    /// keep their normal outcome. Used by service owners to prohibit waiting
+    /// on the very worker currently awaiting them.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_wait_guard(
+        self,
+        refuse: impl Fn() -> Option<TaskError> + Send + Sync + 'static,
+    ) -> Self {
+        if matches!(&self.storage, Storage::Ready(_)) {
+            return self;
+        }
+        self.with_wait_guard_arc(Arc::new(refuse))
+    }
+
+    fn with_wait_guard_arc(mut self, refusal: Arc<WaitGuard>) -> Self {
+        self.storage = match self.storage {
+            Storage::Ready(outcome) => Storage::Ready(outcome),
+            Storage::Pending(shared) => Storage::Guarded(Arc::new(Guarded { shared, refusal })),
+            Storage::Guarded(previous) => {
+                let earlier = Arc::clone(&previous.refusal);
+                Storage::Guarded(Arc::new(Guarded {
+                    shared: Arc::clone(&previous.shared),
+                    refusal: Arc::new(move || earlier().or_else(|| refusal())),
+                }))
+            }
+        };
+        self
+    }
+
+    /// Join coordinators observe the actual terminal state, not a local
+    /// wait refusal: otherwise WhenAny could select a still-pending task.
+    pub(crate) fn observe_terminal(&self) -> TaskFuture<T> {
         match &self.storage {
-            Storage::Pending(shared) => Some(Arc::as_ptr(shared) as usize),
-            Storage::Ready(_) => None,
+            Storage::Guarded(guarded) => TaskFuture {
+                storage: Storage::Pending(Arc::clone(&guarded.shared)),
+                registration: None,
+            },
+            _ => self.observe(),
+        }
+    }
+
+    /// A one-input combination cannot settle before that input. Preserve
+    /// its wait prohibition even when the combination was created elsewhere.
+    pub(crate) fn forward_wait_guard<U>(&self, output: Task<U>) -> Task<U> {
+        match &self.storage {
+            Storage::Guarded(guarded) => output.with_wait_guard_arc(Arc::clone(&guarded.refusal)),
+            _ => output,
         }
     }
 
@@ -122,6 +212,7 @@ impl<T> Task<T> {
         match &self.storage {
             Storage::Ready(result) => TaskStatus::outcome(result),
             Storage::Pending(shared) => shared.status(),
+            Storage::Guarded(guarded) => guarded.shared.status(),
         }
     }
 
@@ -151,6 +242,7 @@ impl<T> Task<T> {
         match &self.storage {
             Storage::Ready(result) => Some(result.clone()),
             Storage::Pending(shared) => shared.result(),
+            Storage::Guarded(guarded) => guarded.shared.result(),
         }
     }
 
@@ -180,11 +272,12 @@ impl<T> Task<T> {
         match &self.storage {
             Storage::Ready(outcome) => Poll::Ready(project(outcome)),
             Storage::Pending(shared) => shared.poll_outcome(registration, cx, project),
+            Storage::Guarded(guarded) => guarded.poll(registration, cx, project),
         }
     }
 
     fn unregister_borrowed(&self, registration: &mut Option<usize>) {
-        if let Storage::Pending(shared) = &self.storage {
+        if let Some(shared) = self.storage.shared() {
             shared.unregister(registration);
         }
     }
@@ -288,13 +381,14 @@ impl<T> Future for TaskFuture<T> {
         match &observer.storage {
             Storage::Ready(outcome) => Poll::Ready(outcome.clone()),
             Storage::Pending(shared) => shared.poll(&mut observer.registration, cx),
+            Storage::Guarded(guarded) => guarded.poll(&mut observer.registration, cx, Clone::clone),
         }
     }
 }
 
 impl<T> Drop for TaskFuture<T> {
     fn drop(&mut self) {
-        if let Storage::Pending(shared) = &self.storage {
+        if let Some(shared) = self.storage.shared() {
             shared.unregister(&mut self.registration);
         }
     }
@@ -325,7 +419,7 @@ impl Task<()> {
     /// Publish cancellation from an internal signal or timer authority.
     /// This is deliberately unavailable to ordinary task observers.
     pub(crate) fn cancel_signal(&self) {
-        if let Storage::Pending(shared) = &self.storage {
+        if let Some(shared) = self.storage.shared() {
             shared.complete(Err(TaskError::Cancelled));
         }
     }
