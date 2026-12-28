@@ -689,6 +689,7 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                 (Type::I32, Type::I64)
                     | (Type::I64, Type::I32)
                     | (Type::U8 | Type::U32 | Type::U64, Type::I32 | Type::I64)
+                    | (Type::U8 | Type::U32 | Type::I32 | Type::I64, Type::U64)
                     | (Type::I32 | Type::I64, Type::U8)
                     | (Type::I32 | Type::I64 | Type::F64, Type::F32)
                     | (Type::F32, Type::I32 | Type::I64 | Type::F64)
@@ -697,6 +698,8 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             // Signed widening sign-extends; u8/u32 widening zero-extends.
             // Unchecked narrowing retains the low bits, and u64 to i64
             // preserves the whole wire word, including its high bit.
+            // Widen unsigned inputs to u64 without sign extension; signed
+            // inputs retain their two's-complement bits when cast to u64.
             // Floating conversions share Java's rounding/saturation
             // rules. Checked contexts and user conversion operators are
             // refused elsewhere, rather than silently changing semantics.
@@ -1486,7 +1489,9 @@ pub(super) fn binary(op: BinOp, ty: &Type, l: &str, r: &str) -> Result<String> {
             // Yog/C# and JVM mask the signed shift count by the operand width.
             return Ok(format!("({l}).{method}(({r}) as u32)"));
         }
-        _ if matches!(ty, Type::I32 | Type::I64) => {
+        _ if matches!(ty, Type::I32 | Type::I64)
+            || (*ty == Type::U64 && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul)) =>
+        {
             let method = match op {
                 BinOp::Add => "wrapping_add",
                 BinOp::Sub => "wrapping_sub",

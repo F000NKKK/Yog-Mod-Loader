@@ -1049,6 +1049,14 @@ may return the scalar itself, while the borrowed record still cannot escape.
 Optional fields, mutable nullable storage, nullable arguments and the existing
 provider wire ABI have not been extended by this return boundary.
 
+Native unchecked `u64` addition, subtraction and multiplication retain the
+low 64 bits, matching the JVM's long representation. Explicit casts from
+`u8` or `u32` to `u64` zero-extend; `i32` and `i64` casts use the full
+two's-complement bit pattern. An unsigned comparison after the operation
+therefore behaves identically on both targets, including past the signed
+boundary. Checked unsigned arithmetic, unsigned division/remainder and
+32-bit unsigned arithmetic remain outside this native subset.
+
 Native mod methods can take the built-in `string` as a borrowed `&str` and
 create local aliases or rebind local strings. `Action<string>` and
 `Func<string, TResult>` pass that same borrow to a direct, nonescaping native
