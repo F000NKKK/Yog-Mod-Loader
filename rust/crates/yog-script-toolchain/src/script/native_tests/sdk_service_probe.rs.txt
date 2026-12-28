@@ -1,5 +1,6 @@
-use yog_api::{BlockPos, Service};
-use yog_api::event::{block::{Place, RedstonePower, SetRedstoneOutput, State}, entity::Nbt, game::ModLoaded, world::Time};
+use yog_api::{BlockPos, PlayerInfo, Service};
+use yog_api::event::{block::{Place, RedstonePower, SetRedstoneOutput, State}, entity::Nbt, game::ModLoaded, player::Info, world::Time};
+static PLAYER_READS: AtomicUsize = AtomicUsize::new(0);
 static NBT_READS: AtomicUsize = AtomicUsize::new(0);
 static STATE_READS: AtomicUsize = AtomicUsize::new(0);
 static OUTPUTS: Mutex<Vec<(String, BlockPos, i32)>> = Mutex::new(Vec::new());
@@ -38,6 +39,18 @@ unsafe extern "C" fn sdk_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *
             "test:bad" => vec![255],
             _ => return status::NO_HANDLER,
         }
+    } else if id == address(Info::ADDRESS) {
+        let Some(request) = Info::from_bytes(bytes) else { return status::BAD_PAYLOAD };
+        PLAYER_READS.fetch_add(1, Ordering::Relaxed);
+        let (uuid, mode, slot, xp_level, xp_total, air, may_fly, flying) = match request.player.as_str() {
+            "test:live" => ("player-1", "creative", 8, 7, 42, 300, true, true),
+            "test:empty" => ("", "survival", 0, 0, 0, 0, false, false),
+            "test:unicode" => ("п🌍", "冒険", u32::MAX, -7, 3, 5, true, false),
+            "test:missing" => { unsafe { YogReply::send(reply, &None::<PlayerInfo>.to_bytes()) }; return status::OK; },
+            "test:bad" => { unsafe { YogReply::send(reply, &[255]) }; return status::OK; },
+            _ => return status::NO_HANDLER,
+        };
+        Some(PlayerInfo { uuid: uuid.to_owned(), gamemode: mode.into(), selected_slot: slot, xp_level, xp_total, air, may_fly, flying }).to_bytes()
     } else if id == address(SetRedstoneOutput::ADDRESS) {
         let Some(request) = SetRedstoneOutput::from_bytes(bytes) else { return status::BAD_PAYLOAD };
         OUTPUTS.lock().unwrap().push((request.dim.clone(), request.pos, request.level));
@@ -57,6 +70,7 @@ unsafe extern "C" fn sdk_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *
 fn main() {
     assert!(!yog_script_native::ys_Loaded("yog-pipes")); // no registered host
     assert_eq!(yog_script_native::ys_EntityNbt("test:live"), None);
+    assert_eq!(yog_script_native::ys_PlayerUuid("test:live"), None);
     unsafe { yog_mod_register(&API, c"native-sdk-probe".as_ptr()); }
     assert!(yog_script_native::ys_Loaded("yog-pipes"));
     assert!(!yog_script_native::ys_Loaded("other"));
@@ -105,5 +119,21 @@ fn main() {
         assert_eq!(owned.as_deref(),expected);
         assert_eq!(NBT_READS.load(Ordering::Relaxed)-before,1);
     }
-    println!("PASS native SDK frames: world redstone, absent/malformed reply, mod lookup, world time, nullable owned text (42 exactly-once calls)");
+    for (player, uuid, slot, creative, measure) in [
+        ("test:live", Some("player-1"), 8, true, 358),
+        ("test:empty", Some(""), 0, false, 0),
+        ("test:unicode", Some("п🌍"), i64::from(u32::MAX), false, 4),
+        ("test:missing", None, -1, false, -1),
+        ("test:bad", None, -1, false, -1),
+        ("test:unavailable", None, -1, false, -1),
+    ] {
+        let before = PLAYER_READS.load(Ordering::Relaxed);
+        assert_eq!(yog_script_native::ys_PlayerUuid(player).as_deref(), uuid);
+        assert_eq!(yog_script_native::ys_PlayerSlot(player), slot);
+        assert_eq!(yog_script_native::ys_PlayerCreative(player), creative);
+        assert_eq!(yog_script_native::ys_PlayerMeasure(player), measure);
+        assert_eq!(yog_script_native::ys_HasPlayer(player), uuid.is_some());
+        assert_eq!(PLAYER_READS.load(Ordering::Relaxed)-before, 5);
+    }
+    println!("PASS native SDK frames: world redstone, absent/malformed reply, mod lookup, world time, nullable owned text (42 exactly-once calls), flat SDK PlayerInfo (30 exactly-once calls)");
 }

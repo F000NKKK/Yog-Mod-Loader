@@ -69,6 +69,28 @@ pub fn native_service(group: &str, name: &str) -> Option<NativeService> {
     })
 }
 
+/// A record's schema is shared with the checker, symbols and Java bus.
+pub fn native_record_shape(name: &str) -> Option<yog_data::schema::StructShape> {
+    SURFACE.structs.get(name).cloned()
+}
+
+/// Resolve an authored record projection by the same spelling as the
+/// checker. The returned Rust field, wire shape and script type agree.
+pub fn native_record_field(
+    name: &str,
+    field: &str,
+) -> Option<(&'static str, yog_data::Shape, crate::Type)> {
+    let field = SURFACE
+        .structs
+        .get(name)?
+        .fields
+        .iter()
+        .find(|f| yog_codegen::pascal(f.name) == field)?;
+    let shape = (field.shape)();
+    let ty = crate::Type::of_shape(&shape);
+    Some((field.name, shape, ty))
+}
+
 /// Group `group`'s event `name`'s record, in full (`…YogEvents.Block.Break`).
 pub fn event(group: &str, name: &str) -> Option<String> {
     let plane = SURFACE.groups.get(group)?.planes.get(name)?;

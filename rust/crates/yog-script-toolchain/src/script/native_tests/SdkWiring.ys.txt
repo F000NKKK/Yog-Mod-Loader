@@ -32,4 +32,25 @@ mod Wiring {
         return state;
     }
     static i64 Time(string dim) => new World(dim).Time() ?? -5_000_000_000;
+    static string? PlayerUuid(string player) {
+        let info: PlayerInfo? = new Player(player).Info();
+        if (info == null) { return null; }
+        return info.Uuid;
+    }
+    static i64 PlayerSlot(string player) {
+        let info = new Player(player).Info();
+        if (info == null) { return -1; }
+        return info.SelectedSlot;
+    }
+    static bool PlayerCreative(string player) {
+        let info = new Player(player).Info();
+        return info != null && info.Gamemode == "creative" && info.MayFly;
+    }
+    static i32 PlayerMeasure(string player) {
+        let info = new Player(player).Info();
+        if (info == null) { return -1; }
+        let uuid = info.Uuid;
+        return uuid.Length + info.Air + info.XpLevel + info.XpTotal + (info.Flying ? 1 : 0);
+    }
+    static bool HasPlayer(string player) => new Player(player).Info() != null;
 }

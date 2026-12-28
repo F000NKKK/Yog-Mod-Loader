@@ -8,6 +8,7 @@ pub(super) mod dictionary;
 mod linq;
 mod nullable;
 mod owned;
+mod sdk_record;
 mod sdk_service;
 pub(in crate::native) mod text;
 pub(super) use binary_plan::checked_binary;
@@ -446,6 +447,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             }
             return super::event::field_symbol(field);
         }
+    }
+    if let Some(code) = sdk_record::read(e, types, scope) {
+        return code;
     }
     if let Some(code) = nullable::read(e, types, scope) {
         return code;

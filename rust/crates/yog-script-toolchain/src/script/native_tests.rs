@@ -1037,6 +1037,7 @@ fn native_sdk_calls_go_through_real_generated_mod_and_packed_bus() {
     let mut methods = String::new();
     let mut count = 0;
     let mut owned_text_count = 0;
+    let mut record_count = 0;
     for descriptor in yog_event::services() {
         let yog_data::Shape::Struct(shape) = &descriptor.shape else {
             continue;
@@ -1091,6 +1092,60 @@ fn native_sdk_calls_go_through_real_generated_mod_and_packed_bus() {
                 _ => false,
             }
         }
+        // Independently enumerate flat optional SDK records whose fields
+        // fit the native scalar/text projection subset. Compile every field
+        // through the actual generated Rust crate, not just string inspection.
+        if let yog_data::Shape::Optional(inner) = &descriptor.reply
+            && let yog_data::Shape::Struct(record) = inner()
+        {
+            let fields = record
+                .fields
+                .iter()
+                .map(|field| {
+                    let field_name = yog_codegen::pascal(field.name);
+                    match (field.shape)() {
+                        yog_data::Shape::Str | yog_data::Shape::Atom => {
+                            Some(format!("r.{field_name}.Length >= 0"))
+                        }
+                        yog_data::Shape::Bool => {
+                            Some(format!("(r.{field_name} || !r.{field_name})"))
+                        }
+                        yog_data::Shape::Float { bits: 32 | 64 } => {
+                            Some(format!("r.{field_name} == r.{field_name}"))
+                        }
+                        yog_data::Shape::Int { min, max }
+                            if matches!(
+                                (min, max),
+                                (-128, 127)
+                                    | (0, 255)
+                                    | (-32768, 32767)
+                                    | (0, 65535)
+                                    | (-2147483648, 2147483647)
+                                    | (0, 4294967295)
+                                    | (i64::MIN, i64::MAX)
+                            ) =>
+                        {
+                            Some(format!("r.{field_name} == r.{field_name}"))
+                        }
+                        _ => None,
+                    }
+                })
+                .collect::<Option<Vec<_>>>();
+            if let Some(fields) = fields {
+                let (receiver, args) = if handle.is_some() {
+                    (format!("new {group}({})", values[0]), &values[1..])
+                } else {
+                    (group.clone(), values.as_slice())
+                };
+                let comparison = if fields.is_empty() {
+                    "true".to_owned()
+                } else {
+                    fields.join(" && ")
+                };
+                methods.push_str(&format!("static bool Record{record_count}(string text, bool flag, i32 number, i64 longValue, f32 floatValue, f64 doubleValue) {{ let r = {receiver}.{}({}); if (r == null) {{ return false; }} return {comparison}; }}\n",descriptor.name,args.join(", ")));
+                record_count += 1;
+            }
+        }
         let supported = match &descriptor.reply {
             yog_data::Shape::Optional(inner) => {
                 let shape = inner();
@@ -1125,6 +1180,7 @@ fn native_sdk_calls_go_through_real_generated_mod_and_packed_bus() {
     }
     assert!(count > 10);
     assert!(owned_text_count > 1);
+    assert!(record_count > 0);
     fs::write(
         f.0.join("src/Wiring.ys"),
         format!("mod Catalog {{ {methods} }}"),
@@ -1147,7 +1203,7 @@ fn native_sdk_calls_go_through_real_generated_mod_and_packed_bus() {
         String::from_utf8_lossy(&result.stderr)
     );
     println!(
-        "PASS {count} catalog service signatures and {owned_text_count} owned nullable text returns compile against real SDK"
+        "PASS {count} catalog service signatures, {owned_text_count} owned nullable text returns and {record_count} flat optional record projections compile against real SDK"
     );
 }
 

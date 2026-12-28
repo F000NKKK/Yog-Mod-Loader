@@ -45,6 +45,9 @@ pub(super) fn local(
     let Some(Type::Nullable(item)) = types.of(value) else {
         return Ok(None);
     };
+    if let Some(code) = super::sdk_record::local(item, declared, value, mutable, types, scope) {
+        return code.map(|code| Some((item.as_ref().clone(), code)));
+    }
     let layout = value_layout(item, scope)?;
     if mutable {
         return Err("native nullable value locals are immutable".into());
@@ -98,6 +101,9 @@ pub(super) fn owned_text_return(value: &Expr, types: &Types, scope: &Scope<'_>) 
     if types.conversion(value).is_some() || types.recast(value).is_some() {
         return Err("native nullable text return requires its exact checked type".into());
     }
+    if let Some(result) = super::sdk_record::owned_text_return(value, types, scope) {
+        return result;
+    }
     if let Some(result) = owned_sdk_text(value, types, scope) {
         return result;
     }
@@ -121,6 +127,9 @@ pub(super) fn read(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Res
     Some((|| {
         if types.of(value) != Some(item) || types.recast(value).is_some() {
             return Err("native nullable value read requires checked non-null narrowing".into());
+        }
+        if super::sdk_record::shape(item).is_some() {
+            return Err("native SDK record values cannot escape their lexical projections".into());
         }
         if item == &Type::String {
             return Ok(format!(

@@ -37,8 +37,11 @@ fn address(name: &str) -> u32 {
 unsafe extern "C" fn atom(_: *mut c_void, name: YogStr) -> u32 {
     address(unsafe { name.as_str() })
 }
-unsafe extern "C" fn atom_name(_: *mut c_void, _: u32) -> YogStr {
-    YogStr::EMPTY
+unsafe extern "C" fn atom_name(_: *mut c_void, id: u32) -> YogStr {
+    // Interned strings are never removed or mutated. Moving String handles
+    // when the Vec grows does not move their immutable heap bytes.
+    let atoms = ATOMS.lock().unwrap();
+    id.checked_sub(8000).and_then(|i| atoms.get(i as usize)).map_or(YogStr::EMPTY, |s| YogStr::from_str(s))
 }
 unsafe extern "C" fn call(_: *mut c_void, _: u32, _: YogBytes, _: *const YogReply) -> YogStatus {
     status::NO_HANDLER

@@ -137,3 +137,61 @@ fn nullable_sdk_text_moves_its_owned_result_to_the_native_boundary() {
     assert!(native.code.contains("return v_state;"));
     assert!(!native.code.contains("v_state.clone()"));
 }
+
+#[test]
+fn native_sdk_record_local_projects_checked_fields_without_a_second_query() {
+    let source = r#"mod Probe {
+        static string? Uuid(string player) {
+            let info: PlayerInfo? = new Player(player).Info();
+            if (info == null) { return null; }
+            return info.Uuid;
+        }
+        static i64 Slot(string player) {
+            let info = new Player(player).Info();
+            if (info == null) { return -1; }
+            return info.SelectedSlot;
+        }
+        static bool Creative(string player) {
+            let info = new Player(player).Info();
+            return info != null && info.Gamemode == "creative" && info.MayFly;
+        }
+        static i32 Measure(string player) {
+            let info = new Player(player).Info();
+            if (info == null) { return -1; }
+            let uuid = info.Uuid;
+            return uuid.Length + info.Air + info.XpLevel + info.XpTotal + (info.Flying ? 1 : 0);
+        }
+    }"#;
+    let native = lower("Probe.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(native.requires_sdk());
+    assert_eq!(
+        native
+            .code
+            .matches("::yog_api::event::player::Info")
+            .count(),
+        4
+    );
+    assert!(native.code.contains(".uuid"));
+    assert!(native.code.contains(".gamemode).as_str()"));
+    assert!(native.code.contains("i64::from"));
+    assert!(!native.code.contains(".clone()"));
+    let checked = yog_script_analyze::check("Probe.ys", source);
+    let java = yog_script_java::compile("Probe.ys", source, &checked, "yogscript.probe")
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(java.source.contains("YogServices.Player.Info"));
+}
+
+#[test]
+fn native_sdk_record_owner_cannot_alias_escape_or_use_unchecked_fields() {
+    for source in [
+        "mod M { static bool F(string p) { let mut r = new Player(p).Info(); return r != null; } }",
+        "mod M { static bool F(string p) { let r = new Player(p).Info(); let alias = r; return alias != null; } }",
+        "mod M { static string? F(string p) { let r = new Player(p).Info(); if(r == null) { return null; } return r.Gamemode; } }",
+        "mod M { static PlayerInfo? F(string p) => new Player(p).Info(); }",
+        "mod M { static i32 F(string p) { let r = new Player(p).Info(); return r.Air; } }",
+        "mod M { static i32 F(string p) { let r = new Player(p).Info(); if(r == null) { return 0; } let copy = r; return copy.Air; } }",
+        "mod M { static string? F(string p) { let r = new Player(p).Info(); if(r == null) { return null; } let alias = r.Uuid; return alias; } }",
+    ] {
+        assert!(lower("M.ys", source).is_err(), "{source}");
+    }
+}
