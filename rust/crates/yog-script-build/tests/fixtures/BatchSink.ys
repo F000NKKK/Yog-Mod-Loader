@@ -15,6 +15,11 @@ public readonly sealed class BatchSink : QueuedLoggerProvider {
     public BatchSink(i32 capacity, i32 batchSize) : base(capacity, batchSize) {}
 
     protected override Task WriteAsync(QueuedEntry entry) {
+        if (BatchSize == 1) {
+            let mut entries = new List<QueuedEntry>();
+            entries.Add(entry);
+            return WriteBatchAsync(move entries);
+        }
         let failure = new TaskCompletionSource();
         failure.SetException(new Error("batched sink received a single-entry call"));
         return failure.Task;

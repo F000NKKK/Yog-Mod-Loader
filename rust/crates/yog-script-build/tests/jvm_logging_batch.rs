@@ -33,3 +33,14 @@ fn failure_of_a_batch_that_consumed_a_flush_barrier_reaches_all_waiters() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn failure_of_a_flush_observer_cannot_fault_the_draining_provider() {
+    let Some(result) = support::run(
+        SOURCES,
+        include_str!("fixtures/log_batch_observer_failure.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
