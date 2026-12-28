@@ -203,7 +203,7 @@ mod SignalReader {
 The native compiler generates the existing `yog_api::call_export` call,
 not a new service or JNI function. One argument crosses directly; zero
 or multiple arguments form a positional request record. The current native
-subset is i32, i64, u8, f32, f64 and bool in both directions, string
+subset is i32, i64, u8, u32, u64, f32, f64 and bool in both directions, string
 parameters, and void results. A missing, failed, malformed or incompatible
 reply fails the call instead of returning a fabricated default.
 Native calls from stateful mod/class methods remain rejected until their

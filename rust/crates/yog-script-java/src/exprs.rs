@@ -8,7 +8,9 @@ use yog_script_analyze::ast::{BinOp, Expr, ExprKind, LambdaBody, Stmt, StrSeg, U
 use yog_script_ids::java::{
     BOOLEAN, CHAR, DOUBLE, FALSE, FLOAT, INT, LONG, NULL, RETURN, ZERO, ZERO_CHAR,
 };
-use yog_script_ids::jvm::{COPY, EQUALS, OBJECT, OBJECTS, REF_VALUE, REQUIRE_NON_NULL_ELSE};
+use yog_script_ids::jvm::{
+    COMPARE_UNSIGNED, COPY, EQUALS, LONG_CLASS, OBJECT, OBJECTS, REF_VALUE, REQUIRE_NON_NULL_ELSE,
+};
 use yog_script_ids::members::TO_STRING;
 use yog_script_ids::units::SECOND_SUFFIXES;
 
@@ -230,7 +232,31 @@ impl Gen<'_> {
 
     /// A number written `value`, of the type `e` is where it stands (`1L`
     /// where an `i64` is wanted, `2f` an `f32`).
-    fn number(&self, value: &str, e: &Expr) -> String {
+    fn number(&mut self, value: &str, e: &Expr) -> String {
+        match self.types.of(e) {
+            Some(Type::U32) => match value.parse::<u32>() {
+                Ok(integer) => return format!("{integer}L"),
+                Err(_) => {
+                    self.not_yet("unsigned 32-bit literal outside its range", e.span);
+                    return String::new();
+                }
+            },
+            Some(Type::U64) => match value.parse::<u64>() {
+                Ok(integer) => {
+                    // JVM long stores the same bits, even above Long.MAX_VALUE.
+                    return if let Ok(signed) = i64::try_from(integer) {
+                        format!("{signed}L")
+                    } else {
+                        format!("({}L)", i64::from_ne_bytes(integer.to_ne_bytes()))
+                    };
+                }
+                Err(_) => {
+                    self.not_yet("unsigned 64-bit literal outside its range", e.span);
+                    return String::new();
+                }
+            },
+            _ => {}
+        }
         match self.types.of(e).and_then(primitive) {
             Some(LONG) => format!("{value}L"),
             Some(FLOAT) => format!("{value}f"),
@@ -399,6 +425,15 @@ impl Gen<'_> {
             )
         {
             return format!("((({left}) ({l})) {} (({right}) ({r})))", op_text(op));
+        }
+        if matches!(op, BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq)
+            && self.types.of(left) == Some(&Type::U64)
+            && self.types.of(right) == Some(&Type::U64)
+        {
+            return format!(
+                "({LONG_CLASS}.{COMPARE_UNSIGNED}({l}, {r}) {} 0)",
+                op_text(op)
+            );
         }
         let objects =
             !matches!(self.types.of(left).map(|t| t.non_null()), Some(t) if primitive(t).is_some());

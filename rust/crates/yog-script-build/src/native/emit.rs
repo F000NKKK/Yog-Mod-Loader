@@ -42,6 +42,8 @@ pub(super) fn local_only_type(ty: &ast::Type) -> Option<&'static str> {
     }
     match path[0].text.as_str() {
         "u8" => Some("u8"),
+        "u32" => Some("u32"),
+        "u64" => Some("u64"),
         "f32" => Some("f32"),
         _ => None,
     }
@@ -62,6 +64,8 @@ pub(super) fn decl_type(ty: &ast::Type) -> Result<String> {
 pub(super) fn local_scalar(ty: &Type) -> Result<&'static str> {
     match ty {
         Type::U8 => Ok("u8"),
+        Type::U32 => Ok("u32"),
+        Type::U64 => Ok("u64"),
         Type::F32 => Ok("f32"),
         _ => numeric_type(ty),
     }
@@ -491,6 +495,24 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         ExprKind::Int(n) if ty(types, e)? == &Type::I64 => Ok(format!("{n}i64")),
         ExprKind::Int(n) if ty(types, e)? == &Type::U8 && u8::try_from(*n).is_ok() => {
             Ok(format!("{n}u8"))
+        }
+        ExprKind::Int(n) if ty(types, e)? == &Type::U32 && u32::try_from(*n).is_ok() => {
+            Ok(format!("{n}u32"))
+        }
+        ExprKind::Int(n) if ty(types, e)? == &Type::U64 && u64::try_from(*n).is_ok() => {
+            Ok(format!("{n}u64"))
+        }
+        ExprKind::Unit { value, unit } if unit == "u32" && ty(types, e)? == &Type::U32 => {
+            let integer = value
+                .parse::<u32>()
+                .map_err(|_| "native u32 literal requires an exact decimal u32")?;
+            Ok(format!("{integer}u32"))
+        }
+        ExprKind::Unit { value, unit } if unit == "u64" && ty(types, e)? == &Type::U64 => {
+            let integer = value
+                .parse::<u64>()
+                .map_err(|_| "native u64 literal requires an exact decimal u64")?;
+            Ok(format!("{integer}u64"))
         }
         ExprKind::Unit { value, unit } if unit == "i32" && ty(types, e)? == &Type::I32 => {
             let integer = value

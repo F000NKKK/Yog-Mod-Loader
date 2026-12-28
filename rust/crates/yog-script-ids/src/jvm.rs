@@ -49,6 +49,9 @@ pub const SEP: &str = sep!();
 pub const RUNTIME: &str = runtime!();
 
 /// Java's classes compiled code names.
+/// Full qualification prevents authored types named Long from shadowing the JVM wrapper.
+pub const LONG_CLASS: &str = "java.lang.Long";
+pub const COMPARE_UNSIGNED: &str = "compareUnsigned";
 pub const OBJECTS: &str = concat!(java_util!(), sep!(), "Objects");
 /// What a `T?`'s `Value` reads its box through: it, or a failure when `null`.
 pub const REQUIRE_NON_NULL: &str = "requireNonNull";

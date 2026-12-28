@@ -48,7 +48,7 @@ fn native_scalar_rust_imports_use_checked_class_declarations() {
 #[test]
 fn native_rust_imports_reject_unproven_layouts_and_stateful_calls() {
     for imports in [
-        r#"using Yog.Native; public class PipeImports { [Import("probe:bad")] public static extern u64 Bad(u64 x); }"#,
+        r#"using Yog.Native; public class PipeImports { [Import("probe:bad")] public static extern u16 Bad(u16 x); }"#,
         r#"using Yog.Native; public class PipeImports { [Import("probe:bad")] public static extern i32[] Bad(i32[] x); }"#,
         r#"using Yog.Native; public class PipeImports { [Import("probe:bad")] public static extern string Bad(); }"#,
         r#"using Yog.Native; public class PipeImports { [Import("probe:bad")] public static extern i32? Bad(); }"#,

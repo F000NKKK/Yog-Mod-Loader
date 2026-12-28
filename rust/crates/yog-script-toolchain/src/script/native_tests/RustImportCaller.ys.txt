@@ -1,6 +1,16 @@
 mod Caller {
     public static i32 ReadZero() => PipeImports.Zero();
     public static u8 ReadOne(u8 value) => PipeImports.One(value);
+    public static u32 ReadWidth32(u32 value) => PipeImports.Width32(value);
+    public static u64 ReadWidth64(u64 value) => PipeImports.Width64(value);
+    public static u64 ReadUnsignedResult(u64 value) {
+        let response = PipeImports.UnsignedResult(value);
+        return response.UnwrapOr(18446744073709551615u64);
+    }
+    public static bool IsUnsignedResultGreater(u64 value, u64 bound) {
+        let response = PipeImports.UnsignedResult(value);
+        return response.IsOk() && response.Unwrap() > bound;
+    }
     public static i64 ReadMany(i32 a, string text, f32 b) => PipeImports.Many(a, text, b);
     public static f64 ReadRound(f64 value) => PipeImports.Round(value);
     public static bool ReadCheck(bool value) => PipeImports.Check(value);

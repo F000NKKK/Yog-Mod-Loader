@@ -8,6 +8,14 @@ fn zero() -> i32 { EXPORT_CALLS.fetch_add(1, Ordering::Relaxed); i32::MIN }
 #[yog_export]
 fn one(value: u8) -> u8 { EXPORT_CALLS.fetch_add(1, Ordering::Relaxed); value }
 #[yog_export]
+fn width32(value: u32) -> u32 { value }
+#[yog_export]
+fn width64(value: u64) -> u64 { value }
+#[yog_export]
+fn unsigned_result(value: u64) -> Result<u64, String> {
+    if value == 0 { Err("zero".into()) } else { Ok(value) }
+}
+#[yog_export]
 fn many(a: i32, text: String, b: f32) -> i64 {
     EXPORT_CALLS.fetch_add(1, Ordering::Relaxed);
     assert_eq!(a, i32::MIN);
@@ -228,5 +236,25 @@ fn main() {
     assert_eq!(yog_script_native::ys_OptionalFallback(2), 255);
     assert!(yog_script_native::ys_TryOptionalMissing());
     assert!(yog_script_native::ys_TryOptionalBad());
+    for value in [0u32, 1, i32::MAX as u32, 1u32 << 31, u32::MAX] {
+        assert_eq!(yog_script_native::ys_ReadWidth32(value), value);
+    }
+    for value in [0u64, 1, i64::MAX as u64, 1u64 << 63, u64::MAX - 1, u64::MAX] {
+        assert_eq!(yog_script_native::ys_ReadWidth64(value), value);
+        assert_eq!(yog_script_native::ys_ReadUnsignedResult(value), if value == 0 { u64::MAX } else { value });
+        for bound in [0, 1, i64::MAX as u64, 1u64 << 63, u64::MAX] {
+            assert_eq!(yog_script_native::ys_IsUnsignedResultGreater(value, bound), value != 0 && value > bound);
+        }
+    }
+    let frames = IMPORT_FRAMES.lock().unwrap();
+    let width32 = frames.iter().filter(|(at, _)| *at == address("probe:width32"));
+    for ((_, bytes), value) in width32.zip([0u32, 1, i32::MAX as u32, 1u32 << 31, u32::MAX]) {
+        assert_eq!(*bytes, value.to_bytes());
+    }
+    let width64 = frames.iter().filter(|(at, _)| *at == address("probe:width64"));
+    for ((_, bytes), value) in width64.zip([0u64, 1, i64::MAX as u64, 1u64 << 63, u64::MAX - 1, u64::MAX]) {
+        assert_eq!(*bytes, value.to_bytes());
+    }
+    println!("PASS native unsigned imports: scalar and Result, full-width direct bytes and comparisons");
     println!("PASS native nullable scalar results: 16 outcomes, present-null vs missing transport vs error vs exact zero/255");
 }
