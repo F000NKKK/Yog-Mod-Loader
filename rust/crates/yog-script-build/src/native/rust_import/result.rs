@@ -7,34 +7,59 @@ use yog_script_ids::{members, system};
 
 use super::{Result, emit, scalar};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
+enum Payload {
+    Scalar(&'static str),
+    Record(String),
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub(in crate::native) struct Reply {
-    scalar: &'static str,
+    payload: Payload,
     nullable: bool,
 }
 
 impl Reply {
     fn new(scalar: &'static str, nullable: bool) -> Option<Self> {
-        // Unit already uses the null wire value.
-        (!nullable || scalar != "()").then_some(Self { scalar, nullable })
+        (!nullable || scalar != "()").then_some(Self {
+            payload: Payload::Scalar(scalar),
+            nullable,
+        })
     }
 
-    pub(super) fn payload_type(self) -> String {
-        if self.nullable {
-            format!("::std::option::Option<{}>", self.scalar)
-        } else {
-            self.scalar.into()
+    fn record(name: &str, nullable: bool) -> Self {
+        Self {
+            payload: Payload::Record(name.into()),
+            nullable,
         }
     }
 
-    pub(super) fn rust_type(self) -> String {
-        format!("::std::result::Result<{}, String>", self.payload_type())
+    fn is_record(&self) -> bool {
+        matches!(self.payload, Payload::Record(_))
+    }
+
+    pub(super) fn payload_type(&self) -> Result<String> {
+        let Payload::Scalar(scalar) = self.payload else {
+            return Err("verified compound replies use their generated adapter".into());
+        };
+        Ok(if self.nullable {
+            format!("::std::option::Option<{scalar}>")
+        } else {
+            scalar.into()
+        })
+    }
+
+    pub(super) fn rust_type(&self) -> Result<String> {
+        Ok(format!(
+            "::std::result::Result<{}, String>",
+            self.payload_type()?
+        ))
     }
 }
 
 /// Restrict this stage to Copy scalar (or unit/nullable scalar) successes
 /// and owned text errors. The checked intrinsic, not a same-named source enum, owns Result.
-pub(in crate::native) fn written(ty: &Type, types: &Types) -> Option<Reply> {
+fn written_payload<'a>(ty: &'a Type, types: &Types) -> Option<(&'a Type, bool)> {
     if !types.library_result() {
         return None;
     }
@@ -52,10 +77,14 @@ pub(in crate::native) fn written(ty: &Type, types: &Types) -> Option<Reply> {
     if !emit::text::written_string(error) {
         return None;
     }
-    let (ok, nullable) = match &ok.kind {
+    Some(match &ok.kind {
         TypeKind::Nullable(item) => (item.as_ref(), true),
         _ => (ok, false),
-    };
+    })
+}
+
+pub(in crate::native) fn written(ty: &Type, types: &Types) -> Option<Reply> {
+    let (ok, nullable) = written_payload(ty, types)?;
     let scalar = if matches!(&ok.kind, TypeKind::Path {path,args} if args.is_empty()
         && path.len()==1 && (yog_script_analyze::builtin_type(&path[0].text)
             .or_else(|| yog_script_analyze::system_type(&path[0].text)) == Some(CheckedType::Void)))
@@ -74,6 +103,23 @@ pub(super) fn written_optional(ty: &Type, types: &Types) -> Option<Reply> {
     written(item, types)
 }
 
+fn written_scoped(ty: &Type, types: &Types, scope: &emit::Scope<'_>) -> Option<Reply> {
+    if let Some(reply) = written(ty, types) {
+        return Some(reply);
+    }
+    let (ok, nullable) = written_payload(ty, types)?;
+    let name = super::record_name(ok)?;
+    crate::native::verified_import::record(name, scope)?;
+    Some(Reply::record(name, nullable))
+}
+
+fn written_optional_scoped(ty: &Type, types: &Types, scope: &emit::Scope<'_>) -> Option<Reply> {
+    let TypeKind::Nullable(item) = &ty.kind else {
+        return None;
+    };
+    written_scoped(item, types, scope)
+}
+
 pub(in crate::native) fn is_optional(value: &CheckedType, types: &Types) -> bool {
     matches!(value, CheckedType::Nullable(item) if is_result(item, types))
 }
@@ -83,7 +129,7 @@ pub(in crate::native) fn is_result(value: &CheckedType, types: &Types) -> bool {
         && matches!(value, CheckedType::Own(name, args) if name==system::RESULT && args.len()==2)
 }
 
-fn checked(value: &CheckedType, types: &Types) -> Option<Reply> {
+fn checked(value: &CheckedType, types: &Types, scope: &emit::Scope<'_>) -> Option<Reply> {
     if !is_result(value, types) {
         return None;
     }
@@ -97,6 +143,12 @@ fn checked(value: &CheckedType, types: &Types) -> Option<Reply> {
         CheckedType::Nullable(item) => (item.as_ref(), true),
         _ => (ok, false),
     };
+    if let CheckedType::Own(name, args) = ok
+        && args.is_empty()
+        && crate::native::verified_import::record(name, scope).is_some()
+    {
+        return Some(Reply::record(name, nullable));
+    }
     let scalar = if ok == &CheckedType::Void {
         "()"
     } else {
@@ -110,7 +162,15 @@ pub(in crate::native) fn direct(value: &Expr, types: &Types, scope: &emit::Scope
         && types
             .method(value)
             .is_some_and(|m| super::is_call(m, scope))
-        && types.of(value).and_then(|t| checked(t, types)).is_some()
+        && types
+            .of(value)
+            .and_then(|t| checked(t, types, scope))
+            .is_some_and(|reply| {
+                !reply.is_record()
+                    || types.method(value).is_some_and(|m| {
+                        crate::native::verified_import::selected(m, scope).is_some()
+                    })
+            })
 }
 
 pub(in crate::native) fn direct_optional(
@@ -122,7 +182,7 @@ pub(in crate::native) fn direct_optional(
         && types
             .method(value)
             .is_some_and(|m| super::is_call(m, scope))
-        && matches!(types.of(value), Some(CheckedType::Nullable(item)) if checked(item, types).is_some())
+        && matches!(types.of(value), Some(CheckedType::Nullable(item)) if checked(item, types, scope).is_some_and(|reply| !reply.is_record() || types.method(value).is_some_and(|m| crate::native::verified_import::selected(m,scope).is_some())))
 }
 
 pub(in crate::native) fn optional_local(
@@ -137,10 +197,12 @@ pub(in crate::native) fn optional_local(
         return None;
     }
     Some((|| {
-        let reply = checked(item, types).ok_or("unsupported native Rust Result payload")?;
+        let reply = checked(item, types, scope).ok_or("unsupported native Rust Result payload")?;
         if mutable
             || !direct_optional(value, types, scope)
-            || declared.is_some_and(|ty| written_optional(ty, types) != Some(reply))
+            || declared.is_some_and(|ty| {
+                written_optional_scoped(ty, types, scope).as_ref() != Some(&reply)
+            })
         {
             return Err(
                 "native optional Rust Result requires an immutable local from a direct TryImport"
@@ -163,10 +225,10 @@ pub(in crate::native) fn local(
         return None;
     }
     Some((|| {
-        let reply = checked(kind, types).ok_or("unsupported native Rust Result payload")?;
+        let reply = checked(kind, types, scope).ok_or("unsupported native Rust Result payload")?;
         if mutable
             || !direct(value, types, scope)
-            || declared.is_some_and(|ty| written(ty, types) != Some(reply))
+            || declared.is_some_and(|ty| written_scoped(ty, types, scope).as_ref() != Some(&reply))
         {
             return Err(
                 "native Rust Result requires an immutable local from a direct import".into(),
@@ -228,7 +290,8 @@ fn lower_method(
         return None;
     }
     Some((|| {
-        let reply = checked(receiver, types).ok_or("unsupported native Rust Result payload")?;
+        let reply =
+            checked(receiver, types, scope).ok_or("unsupported native Rust Result payload")?;
         let method = types.method(e).ok_or("unchecked native Result method")?;
         if scope.host_services.is_none()
             || method.owner.as_deref() != Some(system::RESULT)
@@ -279,7 +342,7 @@ impl Receiver {
             && let Some((binding, item)) = scope.nullable_values.get(name)
             && types.local_binding(expr) == Some(*binding)
             && types.of(expr) == Some(item)
-            && checked(item, types) == Some(reply)
+            && checked(item, types, scope).as_ref() == Some(&reply)
         {
             let borrow = if owned { "" } else { ".as_ref()" };
             format!(
@@ -311,7 +374,8 @@ impl Receiver {
             (members::IS_ERR, []) => Ok(format!("({receiver}).is_err()")),
             (members::ERROR_OR_NULL, []) if self.owned => Ok(format!("({receiver}).err()")),
             (members::ERROR_OR_NULL, []) => Ok(format!("({receiver}).as_ref().err().cloned()")),
-            (members::UNWRAP_OR, [fallback]) if self.reply.scalar != "()" => {
+            (members::UNWRAP_OR, [fallback]) if matches!(self.reply.payload, Payload::Scalar(scalar) if scalar != "()") =>
+            {
                 let fallback = if self.reply.nullable {
                     emit::nullable_import_value(&fallback.value, types, scope)?
                 } else {
@@ -321,11 +385,20 @@ impl Receiver {
                     "({receiver}).as_ref().copied().unwrap_or({fallback})"
                 ))
             }
+            (members::UNWRAP, []) if self.reply.is_record() => {
+                if self.owned || !self.reply.nullable {
+                    return Err("verified native record unwrap requires a borrowed immutable Result with nullable payload".into());
+                }
+                Ok(format!(
+                    "match ({receiver}).as_ref() {{ Ok(value) => value.as_ref(), Err(error) => panic!(\"`Unwrap()` on an error: Err({{}})\", error) }}"
+                ))
+            }
             (members::UNWRAP, []) => Ok(format!(
                 "match &({receiver}) {{ Ok(value) => *value, Err(error) => panic!(\"`Unwrap()` on an error: Err({{}})\", error) }}"
             )),
             (members::EXPECT, [message])
-                if types.of(&message.value) == Some(&CheckedType::String) =>
+                if !self.reply.is_record()
+                    && types.of(&message.value) == Some(&CheckedType::String) =>
             {
                 let message = emit::expression(&message.value, types, scope)?;
                 Ok(format!(

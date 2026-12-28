@@ -14,10 +14,14 @@ mod ready_task;
 mod record;
 mod rust_import;
 mod source_map;
+mod verified_import;
 pub use event::Subscription;
 pub use files::{lower_paths, lower_paths_with_runtime};
 pub use import_plan::NativeImportPlan;
-pub use project::{NativeSource, lower_project, lower_project_with_runtime};
+pub use project::{
+    NativeImportSpec, NativeSource, lower_project, lower_project_with_imports,
+    lower_project_with_runtime,
+};
 pub use provider::{Provider, ProviderParameter, Scalar, WireType};
 pub use source_map::{SourceAnchor, source_anchors};
 
@@ -39,6 +43,7 @@ struct PublicClassMembers<'a> {
     async_di: std::cell::Cell<bool>,
     static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     stateless_mod_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    verified_imports: &'a [NativeImportPlan],
     rust_imports: BTreeMap<&'a str, BTreeSet<&'a str>>,
     async_static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     readonly_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,

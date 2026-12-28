@@ -463,6 +463,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             return super::event::field_symbol(field);
         }
     }
+    if let Some(code) = super::verified_import::read(e, types, scope) {
+        return code;
+    }
     if let Some(code) = sdk_record::read(e, types, scope) {
         return code;
     }
@@ -1011,6 +1014,10 @@ fn call(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
+    if let Some(result) = super::verified_import::call(expression_node, callee, args, types, scope)
+    {
+        return result;
+    }
     if let Some(result) = super::rust_import::result::method(expression_node, types, scope) {
         return result;
     }

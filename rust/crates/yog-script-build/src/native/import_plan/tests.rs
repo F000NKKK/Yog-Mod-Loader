@@ -58,3 +58,77 @@ fn refused_provider_defaults_are_not_invented() {
             .contains("unsupported provider constraints")
     );
 }
+
+#[test]
+fn verified_contract_attaches_to_an_authored_native_call() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let files = [NativeSource {
+        name: "Caller.ys",
+        text: r#"
+mod Caller {
+    public static u64 Read(string key) {
+        let reply = Imports.Info(key);
+        if (reply == null) { return 1u64; }
+        if (reply.IsErr()) { return 2u64; }
+        let entry: Reply? = reply.Unwrap();
+        if (entry == null) { return 3u64; }
+        return entry.Amount;
+    }
+}
+"#,
+    }];
+    let spec = NativeImportSpec {
+        metadata: &metadata,
+        address: "native-probe:info",
+        class_name: "Imports",
+        optional_transport: true,
+    };
+    let output = lower_project_with_imports(&files, &[spec]).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(output.code.contains("yog_verified_import_0::invoke"));
+    assert!(output.code.contains("call_export_record_result"));
+    assert!(output.code.contains(".part_0"));
+    assert!(output.requires_sdk());
+}
+
+#[test]
+fn verified_contract_rejects_authored_generated_file_collision() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let files = [NativeSource {
+        name: "Reply.ys",
+        text: "public record Reply(i32 Amount);",
+    }];
+    let spec = NativeImportSpec {
+        metadata: &metadata,
+        address: "native-probe:info",
+        class_name: "Imports",
+        optional_transport: true,
+    };
+    assert!(lower_project_with_imports(&files, &[spec]).is_err());
+}
+
+#[test]
+fn verified_record_cannot_escape_a_direct_temporary_result() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let files = [NativeSource {
+        name: "Caller.ys",
+        text: r#"
+mod Caller {
+    public static u64 Read(string key) {
+        let entry = Imports.Info(key).Unwrap();
+        if (entry == null) { return 0u64; }
+        return entry.Amount;
+    }
+}
+"#,
+    }];
+    let spec = NativeImportSpec {
+        metadata: &metadata,
+        address: "native-probe:info",
+        class_name: "Imports",
+        optional_transport: false,
+    };
+    assert!(lower_project_with_imports(&files, &[spec]).is_err());
+}

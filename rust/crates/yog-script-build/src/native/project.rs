@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use yog_codegen_ys::interop::ImportMetadata;
 use yog_data::Diagnostic;
 use yog_script_analyze::{
     Checked, Env,
@@ -11,7 +12,8 @@ use yog_script_analyze::{
 };
 
 use super::{
-    PublicClassMembers, PublicConstants, RustSource, native_error, record::Records, source,
+    NativeImportPlan, PublicClassMembers, PublicConstants, RustSource, native_error,
+    record::Records, source,
 };
 
 /// One authored source file in a native compilation unit.
@@ -26,7 +28,7 @@ pub struct NativeSource<'a> {
 /// unsupported lowering is reported with the original file and no partial
 /// Rust source is returned.
 pub fn lower_project(files: &[NativeSource<'_>]) -> Result<RustSource, Vec<Diagnostic>> {
-    lower_project_inner(files, None)
+    lower_project_inner(files, None, &[])
 }
 
 /// Explicitly use the runtime-backed task ABI for a host that needs it.
@@ -34,12 +36,41 @@ pub fn lower_project(files: &[NativeSource<'_>]) -> Result<RustSource, Vec<Diagn
 pub fn lower_project_with_runtime(
     files: &[NativeSource<'_>],
 ) -> Result<RustSource, Vec<Diagnostic>> {
-    lower_project_inner(files, Some(true))
+    lower_project_inner(files, Some(true), &[])
+}
+
+/// Select an exact compiled Rust import contract. Generated declaration
+/// files are checked together with authored sources, not hand-authored again.
+pub struct NativeImportSpec<'a> {
+    pub metadata: &'a ImportMetadata,
+    pub address: &'a str,
+    pub class_name: &'a str,
+    pub optional_transport: bool,
+}
+
+pub fn lower_project_with_imports(
+    files: &[NativeSource<'_>],
+    imports: &[NativeImportSpec<'_>],
+) -> Result<RustSource, Vec<Diagnostic>> {
+    let plans = imports
+        .iter()
+        .map(|spec| {
+            NativeImportPlan::from_metadata(
+                spec.metadata,
+                spec.address,
+                spec.class_name,
+                spec.optional_transport,
+            )
+            .map_err(|detail| native_error("<imports>", detail))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    lower_project_inner(files, None, &plans)
 }
 
 fn lower_project_inner(
     files: &[NativeSource<'_>],
     force_runtime: Option<bool>,
+    plans: &[NativeImportPlan],
 ) -> Result<RustSource, Vec<Diagnostic>> {
     if files.is_empty() {
         return Err(native_error(
@@ -48,6 +79,46 @@ fn lower_project_inner(
         ));
     }
     let mut files = files.to_vec();
+    let mut generated = BTreeMap::new();
+    let mut record_contracts = BTreeMap::new();
+    let mut classes = BTreeSet::new();
+    for plan in plans {
+        let binding = &plan.generated.binding;
+        if !classes.insert(binding.class_name.as_str()) {
+            return Err(native_error("<imports>", "duplicate verified import class"));
+        }
+        for record in &binding.records {
+            if let Some(previous) = record_contracts.insert(record.name.as_str(), record)
+                && previous != record
+            {
+                return Err(native_error(
+                    "<imports>",
+                    "conflicting verified import record contracts",
+                ));
+            }
+        }
+        for file in &plan.generated.files {
+            if let Some(previous) = generated.insert(file.name.as_str(), file.source.as_str())
+                && previous != file.source.as_str()
+            {
+                return Err(native_error(
+                    "<imports>",
+                    "conflicting verified import declaration files",
+                ));
+            }
+        }
+    }
+    if files.iter().any(|file| generated.contains_key(file.name)) {
+        return Err(native_error(
+            "<imports>",
+            "verified import file collides with authored source",
+        ));
+    }
+    files.extend(
+        generated
+            .iter()
+            .map(|(&name, &text)| NativeSource { name, text }),
+    );
     files.sort_unstable_by_key(|file| file.name);
     let mut names = BTreeSet::new();
     let mut problems = Vec::new();
@@ -91,10 +162,10 @@ fn lower_project_inner(
         return Err(problems);
     }
     match force_runtime {
-        Some(runtime) => lower_checked(&checked, runtime),
-        None => match lower_checked(&checked, false) {
+        Some(runtime) => lower_checked(&checked, runtime, plans, &generated),
+        None => match lower_checked(&checked, false, plans, &generated) {
             Ok(ready) => Ok(ready),
-            Err(_) => lower_checked(&checked, true),
+            Err(_) => lower_checked(&checked, true, plans, &generated),
         },
     }
 }
@@ -133,21 +204,38 @@ fn global_names(checked: &Checked) -> Vec<(u8, &str)> {
 fn lower_checked(
     checked: &[(NativeSource<'_>, Checked)],
     pending_tasks: bool,
+    plans: &[NativeImportPlan],
+    generated: &BTreeMap<&str, &str>,
 ) -> Result<RustSource, Vec<Diagnostic>> {
     let mut code = String::new();
+    for (index, plan) in plans.iter().enumerate() {
+        code.push_str(&format!(
+            "mod yog_verified_import_{index} {{\n{}\n}}\n",
+            plan.rust
+        ));
+    }
     let mut tasks = super::ready_task::Requirements::default();
     let mut providers = BTreeMap::new();
     let mut subscriptions = Vec::new();
     let mut fragments = BTreeMap::new();
     let mut names = BTreeMap::new();
     let mut problems = Vec::new();
-    let records = Records::collect(checked.iter().map(|(_, unit)| unit));
+    // Verified declarations are analyzer-only. Their native values belong
+    // to the adapter; ordinary value-record lowering must not create aliases
+    // to types whose standalone source emission is deliberately skipped.
+    let records = Records::collect(
+        checked
+            .iter()
+            .filter(|(file, _)| !generated.contains_key(file.name))
+            .map(|(_, unit)| unit),
+    );
     let mut public_constants = PublicConstants::new();
     for (class, field) in checked.iter().flat_map(|(_, unit)| class_constants(unit)) {
         public_constants.entry(class).or_default().insert(field);
     }
     let mut classes = PublicClassMembers {
         pending_tasks,
+        verified_imports: plans,
         ..Default::default()
     };
     for (_, unit) in checked {
@@ -166,6 +254,9 @@ fn lower_checked(
                     format!("native symbol {:?} also emitted by {previous}", name.1),
                 ));
             }
+        }
+        if generated.contains_key(file.name) {
+            continue;
         }
         match source(unit, &records, &public_constants, &classes) {
             Ok(output) => {
@@ -194,7 +285,7 @@ fn lower_checked(
         output.runtime_plan = tasks.runtime || classes.async_di.get();
         output.tasks = tasks;
         output.requires_di = classes.uses_di.get();
-        output.requires_sdk = classes.uses_sdk.get();
+        output.requires_sdk = classes.uses_sdk.get() || !plans.is_empty();
         Ok(output.finish())
     } else {
         Err(problems)

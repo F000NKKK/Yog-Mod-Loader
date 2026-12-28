@@ -343,8 +343,19 @@ exact scalar widths). Its `invoke` calls the existing checked Result
 transport, including the record decoder for optional named successes.
 Unsupported provider defaults, range constraints and non-scalar error
 payloads are rejected rather than inferred. This is a compiler backend
-component; binding an authored Yog Script call and its record lifetimes to
-this adapter is a separate lowering step.
+component. `native::lower_project_with_imports` takes authored files and
+selected `NativeImportSpec` snapshots; it checks the exact generated
+declarations alongside the authored sources, rejects colliding source or
+record contracts, then links the adapter without emitting a duplicate
+value record. Checked stateless calls can pass exact scalars and direct
+positional records. A compound `Result` stays in an immutable local; a
+nullable record extracted via `Unwrap` is borrowed from that owner, and
+only after non-null narrowing are exact scalar and text fields projected.
+The outer transport absence, business error and optional success remain
+distinct, and integer widths come from the verified layout. An escaping
+record, nested/collection projection, or unsupported request shape is
+refused. The standalone compiler API is available here; project-wide CLI
+configuration and JVM compound lowering remain separate stages.
 
 ## Shared memory between Rust and Java
 

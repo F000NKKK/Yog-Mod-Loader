@@ -154,11 +154,11 @@ pub(super) fn render(
         Transport::Required => result::written(ty, types),
         Transport::Optional => result::written_optional(ty, types),
     });
-    let result = if let Some(reply) = reply {
+    let result = if let Some(reply) = &reply {
         if transport == Transport::Optional {
-            format!("::std::option::Option<{}>", reply.rust_type())
+            format!("::std::option::Option<{}>", reply.rust_type()?)
         } else {
-            reply.rust_type()
+            reply.rust_type()?
         }
     } else if transport == Transport::Optional {
         return Err("unsupported native Rust optional Result reply".into());
@@ -196,7 +196,7 @@ pub(super) fn render(
         };
         code.push_str(&format!(
             "::yog_api::call_export_result::<_, {}, String>({mod_id:?}, {symbol:?}, &{request}){required}\n",
-            reply.payload_type()
+            reply.payload_type()?
         ));
     } else {
         render_call(&mut code, address, &result, &request);

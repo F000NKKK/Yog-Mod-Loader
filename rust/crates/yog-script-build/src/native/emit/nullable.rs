@@ -50,6 +50,11 @@ pub(super) fn local(
     ) {
         return code.map(|code| Some((item.as_ref().clone(), code)));
     }
+    if let Some(code) =
+        crate::native::verified_import::local(item, declared, value, mutable, types, scope)
+    {
+        return code.map(|code| Some((item.as_ref().clone(), code)));
+    }
     if let Some(code) = super::sdk_record::local(item, declared, value, mutable, types, scope) {
         return code.map(|code| Some((item.as_ref().clone(), code)));
     }
@@ -169,6 +174,12 @@ pub(super) fn read(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Res
     Some((|| {
         if types.of(value) != Some(item) || types.recast(value).is_some() {
             return Err("native nullable value read requires checked non-null narrowing".into());
+        }
+        if matches!(item, Type::Own(name,args) if args.is_empty() && crate::native::verified_import::record(name,scope).is_some())
+        {
+            return Err(
+                "verified Rust record values cannot escape their lexical projections".into(),
+            );
         }
         if super::sdk_record::shape(item).is_some() {
             return Err("native SDK record values cannot escape their lexical projections".into());
