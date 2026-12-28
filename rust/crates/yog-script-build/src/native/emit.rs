@@ -10,6 +10,7 @@ mod nullable;
 mod owned;
 mod sdk_record;
 mod sdk_service;
+pub(in crate::native) mod slots;
 pub(in crate::native) mod text;
 pub(super) use binary_plan::checked_binary;
 pub(super) use body::Body;
@@ -1058,6 +1059,9 @@ fn call(
         return result;
     }
     if let Some(result) = callbacks::call(expression_node, callee, args, types, scope) {
+        return result;
+    }
+    if let Some(result) = slots::call(expression_node, callee, args, types, scope) {
         return result;
     }
     if let Some(result) = dictionary::call(expression_node, callee, args, types, scope, false) {

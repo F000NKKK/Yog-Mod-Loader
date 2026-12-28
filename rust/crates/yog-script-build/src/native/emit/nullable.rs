@@ -257,6 +257,9 @@ pub(super) fn lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
     {
         return Err("native nullable value lookup cannot erase a conversion".into());
     }
+    if let Some(result) = super::slots::lookup(value, types, scope) {
+        return result;
+    }
     if let Some((name, item)) = binding(value, types, scope) {
         if !matches!(types.of(value), Some(Type::Nullable(inner)) if inner.as_ref() == item) {
             return Err("native nullable value lookup requires the exact nullable binding".into());

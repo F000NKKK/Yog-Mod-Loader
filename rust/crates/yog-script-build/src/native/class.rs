@@ -178,6 +178,23 @@ impl<'a> ClassSource<'a> {
         {
             return Err("native collection fields require owned List storage".into());
         }
+        if let Some(storage) = emit::slots::field_storage(field, &self.checked.types, &self.scope) {
+            if declaration
+                .modifiers
+                .iter()
+                .any(|m| !matches!(m, Modifier::Private | Modifier::Readonly))
+                || !self.scope.fields.insert(&field.name.text)
+            {
+                return Err("native nullable class slots must be private owned fields".into());
+            }
+            if declaration.has(Modifier::Readonly) {
+                self.scope.readonly_fields.insert(&field.name.text);
+            }
+            let (declared, initializer) = storage?;
+            return self
+                .fields
+                .add_initialized(&field.name.text, declared, initializer);
+        }
         let shared = super::di::injection::field_type(&field.ty, &self.checked.types, &self.scope)?;
         let declared = if let Some(declared) = shared {
             if !declaration.has(Modifier::Private)

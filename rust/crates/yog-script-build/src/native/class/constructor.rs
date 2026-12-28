@@ -19,6 +19,21 @@ pub(super) struct Fields<'a> {
 }
 
 impl<'a> Fields<'a> {
+    pub(super) fn add_initialized(
+        &mut self,
+        name: &'a str,
+        declared: String,
+        initializer: String,
+    ) -> Result<()> {
+        let symbol = emit::ident("f", name)?;
+        if !self.initialized.insert(name) || self.kinds.insert(name, declared.clone()).is_some() {
+            return Err("duplicate native field initializer".into());
+        }
+        self.layout.push_str(&format!("{symbol}: {declared},\n"));
+        self.expressions.push(format!("{symbol}: {initializer}"));
+        Ok(())
+    }
+
     pub(super) fn add(
         &mut self,
         field: &'a Field,

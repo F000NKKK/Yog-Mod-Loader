@@ -16,6 +16,8 @@ Plain positional records also accept computed getter-only properties with an exp
 
 Sealed native classes also support getter-only properties and single-i32 indexers with checked block bodies, local values and early returns. The same shared receiver and public Rust accessor names are retained; receiver mutation and calls to mutating instance methods are rejected. An exact checked scalar or generated Copy positional-record getter can be called using `this[i]` or a selected sealed class’s owned or borrowed instance, without new storage or runtime dispatch. Nested supported value records retain their inline layout; array and arbitrary object results remain rejected. Other classes require a public getter; setters, overloaded or multi-parameter indexers, and general reference semantics remain unsupported.
 
+A private, fixed-length field declared as an explicitly nullable sealed-class array (for example `Cell?[]`) may own lazy object slots. Each slot is initialized to null, may receive null, a fresh exact-class instance or a moved local, and supports checked null tests, immediate public scalar getters and synchronous void calls with exact nonescaping arguments. Native lowering stores small arrays inline and constructs objects only on assignment; larger arrays retain checked indexing with heap storage. This does not support aliasing, general reference arrays, escaping objects or readonly mutation.
+
 ## Source and verification
 
 From the repository’s rust/ directory:
