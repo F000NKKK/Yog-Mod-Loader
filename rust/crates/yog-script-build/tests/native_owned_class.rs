@@ -7,6 +7,11 @@ public sealed class Graph {
     private i32 _count = 0;
     public i32 Count => _count;
     public void Replace(i32 count) { _count = count; }
+    public readonly void PublishValue(Action<i32> emit) { emit(_count); }
+    public readonly i32 Evaluate(Func<i32,i32> transform) => transform(_count);
+    public readonly void Relay(i32 remaining, Action<i32> emit) {
+        if (remaining > 0) { emit(remaining); Relay(remaining - 1, emit); }
+    }
 }
 "#;
 const SCRATCH: &str = r#"
@@ -170,8 +175,15 @@ public sealed class GraphList {
     public void Reverse() { _graphs.Reverse(); }
     public readonly void Publish(Action<i32> emit) {
         for(let mut index=0; index<_graphs.Count; index+=1) {
-            emit(_graphs[index].Count);
+            _graphs[index].PublishValue(emit);
         }
+    }
+    public readonly i32 SumAdjusted(Func<i32,i32> transform) {
+        let mut sum = 0;
+        for(let mut index=0; index<_graphs.Count; index+=1) {
+            sum += _graphs[index].Evaluate(transform);
+        }
+        return sum;
     }
     public void Remove(i32 index) { _graphs.RemoveAt(index); }
     public void Clear() { _graphs.Clear(); }
@@ -195,6 +207,14 @@ fn native_owned_class_list_moves_items_and_borrows_indexed_receivers() {
     assert!(code.contains("f__graphs: Vec<YsGraph>"), "{code}");
     assert!(code.contains(".push(v_graph)"), "{code}");
     assert!(code.contains(".ys_Replace(v_count)"), "{code}");
+    assert!(
+        code.contains(".__yog_callback_PublishValue(&mut *v_emit)"),
+        "{code}"
+    );
+    assert!(
+        code.contains("fn __yog_callback_Relay<YogCallback1: FnMut(i32) -> ()>"),
+        "{code}"
+    );
     assert!(!code.contains("Box<"), "{code}");
     assert!(!code.contains(".clone()"), "{code}");
     let directory =
@@ -222,6 +242,10 @@ fn main() {{
     list.ys_Publish(|value| published.push(value));
     assert_eq!(&published[..3], &[1023, 9000, 1022]);
     assert_eq!(published.len(), 1025);
+    assert_eq!(list.ys_SumAdjusted(|value| value + 1), published.iter().sum::<i32>() + published.len() as i32);
+    let mut relay = Vec::new();
+    YsGraph::new().ys_Relay(5, |value| relay.push(value));
+    assert_eq!(relay, [5,4,3,2,1]);
     assert_eq!(list.ys_At(1), 9000);
     assert_eq!(list.ys_At(2), 1022);
     list.ys_Clear();
@@ -318,6 +342,10 @@ fn owned_class_list_matches_real_jvm() {
             list.Publish(published::add);
             if(published.size()!=1025 || !published.subList(0,3).equals(java.util.List.of(1023,9000,1022)))
                 return "callback";
+            if(list.SumAdjusted(value -> value+1)!=published.stream().mapToInt(Integer::intValue).sum()+published.size()) return "function forwarding";
+            var relayed = new java.util.ArrayList<Integer>();
+            new t.GraphScript.Graph().Relay(5,relayed::add);
+            if(!relayed.equals(java.util.List.of(5,4,3,2,1))) return "recursive forwarding";
             if(list.At(1)!=9000 || list.At(2)!=1022) return "insert";
             list.Clear();
             if(list.Count()!=0 || t.GraphListScript.GraphList.Local()!=19) return "clear/local";
@@ -336,6 +364,8 @@ fn sync_class_callbacks_cannot_escape_or_be_reinterpreted() {
         "public sealed class Graph { private Action<i32> _saved; public Graph(Action<i32> emit) { _saved = emit; } }",
         "public sealed class Graph { public Action<i32> Bad(Action<i32> emit) => emit; }",
         "public sealed class Graph { public void Bad(Action<i32> emit) { let alias = emit; } }",
+        "public sealed class Graph { public void Both(Action<i32> a, Action<i32> b) { a(1); b(2); } public void Bad(Action<i32> emit) { Both(emit,emit); } }",
+        "public sealed class Graph { public void Sink(Action<i32> emit,i32 value) { emit(value); } public void Bad(Action<i32> emit) { Sink(emit,7); } }",
     ] {
         assert!(
             lower_project(&[NativeSource {

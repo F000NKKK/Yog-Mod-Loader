@@ -1097,10 +1097,14 @@ fn call(
         return Err("unsupported native call arguments".into());
     }
     let resolved = types.method(expression_node);
+    let forwards_callback = callbacks::check_forwarded_arguments(args, types, scope)?;
     let arguments = args
         .iter()
         .enumerate()
         .map(|(index, arg)| {
+            if let Some(argument) = callbacks::forward(arg, index, resolved, types, scope) {
+                return argument;
+            }
             if let Some(method) = resolved
                 && super::rust_import::is_call(method, scope)
                 && let Some(value) = super::rust_import::record_argument(arg, types, scope)
@@ -1342,7 +1346,11 @@ fn call(
     }
     Ok(format!(
         "{receiver}{}({})",
-        ident("ys", name)?,
+        if forwards_callback {
+            ident("__yog_callback", name)?
+        } else {
+            ident("ys", name)?
+        },
         arguments.join(", ")
     ))
 }

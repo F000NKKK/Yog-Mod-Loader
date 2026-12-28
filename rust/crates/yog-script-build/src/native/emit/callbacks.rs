@@ -3,7 +3,7 @@
 
 use super::{Result, Scope, checked_type, expression, ident};
 use yog_script_analyze::{
-    Type, Types,
+    MethodUse, Type, Types,
     ast::{Arg, Expr, ExprKind, Type as Written, TypeKind},
 };
 use yog_script_ids::system::{ACTION, FUNC, ROOT};
@@ -61,8 +61,12 @@ impl Callback {
         })())
     }
 
+    pub(in crate::native) fn trait_type(&self) -> String {
+        format!("FnMut({}) -> {}", self.inputs.join(", "), self.output)
+    }
+
     pub(in crate::native) fn rust_type(&self) -> String {
-        format!("impl FnMut({}) -> {}", self.inputs.join(", "), self.output)
+        format!("impl {}", self.trait_type())
     }
 }
 
@@ -123,5 +127,77 @@ pub(super) fn call(
             })
             .collect::<Result<Vec<_>>>()?;
         Ok(format!("{}({})", ident("v", name)?, args.join(", ")))
+    })())
+}
+
+/// Forward only the exact parameter, by a fresh borrow that cannot escape
+/// the selected native synchronous class method. All other scalar arguments
+/// are evaluated before the reborrows, so they cannot alias a live borrow.
+pub(super) fn check_forwarded_arguments(
+    args: &[Arg],
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<bool> {
+    let mut seen = std::collections::BTreeSet::new();
+    for arg in args {
+        if let Some(binding) = types.local_binding(&arg.value)
+            && scope.callbacks.contains_key(&binding)
+        {
+            if !seen.insert(binding) {
+                return Err("native callback cannot be borrowed twice by one call".into());
+            }
+        } else if !seen.is_empty() {
+            return Err("native forwarded callbacks must follow evaluated scalar arguments".into());
+        }
+    }
+    Ok(!seen.is_empty())
+}
+
+pub(super) fn forward(
+    arg: &Arg,
+    index: usize,
+    method: Option<&MethodUse>,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    scope.callbacks.get(&types.local_binding(&arg.value)?)?;
+    Some((|| {
+        let ExprKind::Ident(name) = &arg.value.kind else {
+            return Err("native forwarded callback requires its exact parameter".into());
+        };
+        let method = method.ok_or("native callback forwarding requires a checked method")?;
+        let owner = method
+            .owner
+            .as_deref()
+            .ok_or("native callback forwarding requires a class")?;
+        let native_class_method = scope.classes.is_some_and(|classes| {
+            classes.sealed.contains(owner)
+                && (classes
+                    .readonly_methods
+                    .get(owner)
+                    .is_some_and(|methods| methods.contains(method.name.as_str()))
+                    || classes
+                        .mutating_methods
+                        .get(owner)
+                        .is_some_and(|methods| methods.contains(method.name.as_str())))
+        });
+        if scope.owner.is_none()
+            || !native_class_method
+            || method.owner_arity != 0
+            || method.overload != 0
+            || method.generics != 0
+            || method.extension
+            || method.rest_from.is_some()
+            || arg.name.is_some()
+            || arg.pass.is_some()
+            || types.conversion(&arg.value).is_some()
+            || types.recast(&arg.value).is_some()
+            || types.of(&arg.value) != method.taken.get(index)
+        {
+            return Err(
+                "native callback must forward to its exact nonescaping class parameter".into(),
+            );
+        }
+        Ok(format!("&mut *{}", ident("v", name)?))
     })())
 }

@@ -405,6 +405,17 @@ impl<'a> ClassSource<'a> {
             MethodBody::Expr(expr) => emitter.return_expr(expr)?,
         }
         let hint = inline_policy::hint(declaration, method, &self.checked.types, &method_scope);
+        if !method_scope.callbacks.is_empty() {
+            return callback_method(
+                declaration,
+                method,
+                &method_scope,
+                params,
+                &result,
+                &emitter.code,
+                hint,
+            );
+        }
         Ok(format!(
             "{hint}{}fn {}({}) -> {result} {{\n{}}}\n",
             visibility(declaration),
@@ -580,6 +591,53 @@ fn float_constant(value: &Expr, types: &yog_script_analyze::Types) -> bool {
         }
         _ => false,
     }
+}
+
+/// The host-facing signature stays stable. Within the selected native
+/// project, forwarding borrows the same generic FnMut type: recursive calls
+/// cannot grow a chain of increasingly nested &mut callback types.
+fn callback_method(
+    declaration: &Decl,
+    method: &Method,
+    scope: &emit::Scope<'_>,
+    params: Vec<String>,
+    result: &str,
+    body: &str,
+    hint: &str,
+) -> Result<String> {
+    let mut borrowed = params.clone();
+    let mut generics = Vec::new();
+    let mut arguments = Vec::new();
+    let offset = usize::from(scope.instance_receiver);
+    for (index, parameter) in method.params.iter().enumerate() {
+        let local = emit::ident("v", &parameter.name.text)?;
+        if let Some(callback) = scope
+            .callbacks
+            .get(&yog_script_analyze::Types::binding_id(&parameter.name))
+        {
+            let generic = format!("YogCallback{index}");
+            generics.push(format!("{generic}: {}", callback.trait_type()));
+            borrowed[index + offset] = format!("{local}: &mut {generic}");
+            arguments.push(format!("&mut {local}"));
+        } else {
+            arguments.push(local);
+        }
+    }
+    let symbol = emit::ident("__yog_callback", &method.name.text)?;
+    let receiver = if scope.instance_receiver {
+        "self."
+    } else {
+        "Self::"
+    };
+    Ok(format!(
+        "{hint}{}fn {}({}) -> {result} {{\n{receiver}{symbol}({})\n}}\nfn {symbol}<{}>({}) -> {result} {{\n{body}}}\n",
+        visibility(declaration),
+        emit::ident("ys", &method.name.text)?,
+        params.join(", "),
+        arguments.join(", "),
+        generics.join(", "),
+        borrowed.join(", "),
+    ))
 }
 
 fn method_parameters(

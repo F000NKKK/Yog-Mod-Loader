@@ -579,6 +579,14 @@ A synchronous sealed-class method may also accept checked nonescaping
 scalar Action/Func parameters. Its native host caller supplies a monomorphized
 FnMut rather than an allocated delegate; constructors, storage, returned
 delegates and arbitrary captured callback aliases remain unsupported.
+A checked class method can forward its own callback parameter to a selected
+native class method with the same delegate type. The host-facing signature
+remains `impl FnMut`; the generated internal helper takes a generic mutable
+borrow, so forwarding (including recursive forwarding) neither allocates nor
+nests the callback's generic type. Forwarded arguments must be distinct and
+follow the evaluated scalar arguments; storing, returning, coercing or
+aliasing the delegate is still rejected.
+
 
 
 Exceptions aren't Yog Script's way: what fails gives a `Result` or `T?`
