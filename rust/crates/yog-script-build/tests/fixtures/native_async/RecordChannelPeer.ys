@@ -1,0 +1,9 @@
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+
+public sealed class RecordChannelPeer {
+    public static async Task<Sample> Forward(Channel<Sample> channel, CancellationToken token) {
+        return await RecordChannelWork.Receive(channel.Reader, token);
+    }
+}

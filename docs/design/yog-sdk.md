@@ -179,7 +179,7 @@ valid across suspension; no transient JVM/Rust string bridge is required.
 
 Resolved non-generic static async calls in the selected native project accept
 exact positional scalar, generated immutable record, and void Task signatures,
-checked bundled scalar channel roots and endpoints, local semaphores, and cancellation tokens. Passing a
+checked bundled copy-valued channel roots and endpoints, local semaphores, and cancellation tokens. Passing a
 named local channel, reader, writer, semaphore or token shares its existing
 runtime handle; accessing a bundled Reader, Writer or Token property
 already produces a shared handle.

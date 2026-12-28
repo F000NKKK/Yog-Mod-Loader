@@ -1,0 +1,64 @@
+((java.util.function.Supplier<String>) () -> {
+    var fallback=new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(78,-78),-3);
+    for(int x:new int[]{Integer.MIN_VALUE,-17,0,42,Integer.MAX_VALUE}){
+        var value=new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(x,-x),9);
+        var task=t.RecordChannelWorkScript.RecordChannelWork.RoundTrip(value);
+        if(!task.IsCompletedSuccessfully()||!task.Result().equals(value)||!task.Result().equals(value))return "roundtrip";
+        if(!t.RecordChannelWorkScript.RecordChannelWork.DropOldest(fallback,value).Result().equals(value))return "drop oldest";
+        var input=dev.yog.script.threading.channels.Channel.<t.SampleScript.Sample>CreateUnbounded();
+        if(!t.RecordChannelWorkScript.RecordChannelWork.TryOrRead(input.Reader(),fallback).Result().equals(fallback))return "missing";
+        input.Writer().TryWrite(value);input.Writer().TryWrite(fallback);
+        if(!t.RecordChannelWorkScript.RecordChannelWork.TryOrRead(input.Reader(),fallback).Result().equals(value)||!input.Reader().TryRead().equals(fallback))return "repeat consume";
+    }
+    var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<t.SampleScript.Sample>();
+    var gateInput=dev.yog.script.threading.channels.Channel.<t.SampleScript.Sample>CreateUnbounded();
+    gateInput.Writer().TryWrite(fallback);
+    var ready=t.RecordChannelWorkScript.RecordChannelWork.TryOrAwait(gateInput.Reader(),gate.Task());
+    if(!ready.IsCompletedSuccessfully()||!ready.Result().equals(fallback))return "lazy fallback";
+    var missing=t.RecordChannelWorkScript.RecordChannelWork.TryOrAwait(gateInput.Reader(),gate.Task());
+    if(missing.IsCompleted())return "fallback early";
+    gate.SetResult(fallback);
+    if(!missing.Result().equals(fallback))return "fallback pending";
+    var first=new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(1,-1),11);
+    var second=new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(2,-2),22);
+    var channel=dev.yog.script.threading.channels.Channel.<t.SampleScript.Sample>CreateBounded(1);
+    channel.Writer().TryWrite(first);
+    var pending=t.RecordChannelWorkScript.RecordChannelWork.Pending(channel,second);
+    if(pending.IsCompleted()||!channel.Reader().TryRead().equals(first)||!pending.Result().equals(second)||channel.Reader().TryRead()!=null)return "backpressure";
+    var input=dev.yog.script.threading.channels.Channel.<t.SampleScript.Sample>CreateUnbounded();
+    var output=dev.yog.script.threading.channels.Channel.<t.SampleScript.Sample>CreateUnbounded();
+    var relay=t.RecordChannelWorkScript.RecordChannelWork.Relay(input.Reader(),output.Writer());
+    if(relay.IsCompleted())return "relay early";
+    for(int x=0;x<64;x++)input.Writer().TryWrite(new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(x,-x),x*3));
+    input.Writer().Complete();
+    if(relay.Result()!=64)return "relay count";
+    for(int x=0;x<64;x++)if(!output.Reader().TryRead().equals(new t.SampleScript.Sample(new t.CoordinateScript.Coordinate(x,-x),x*3)))return "relay order";
+    if(output.Reader().TryRead()!=null||!output.Reader().Completion().IsCompletedSuccessfully())return "relay completion";
+    var source=new dev.yog.script.threading.CancellationTokenSource();
+    source.Cancel();
+    var queued=dev.yog.script.threading.channels.Channel.<t.SampleScript.Sample>CreateUnbounded();
+    queued.Writer().TryWrite(first);
+    var cancelled=t.RecordChannelWorkScript.RecordChannelWork.Receive(queued.Reader(),source.Token());
+    try{cancelled.Result();return "pre cancelled";}catch(java.util.concurrent.CancellationException expected){}
+    if(!queued.Reader().TryRead().equals(first))return "pre cancel lost item";
+    source=new dev.yog.script.threading.CancellationTokenSource();
+    var pendingInput=dev.yog.script.threading.channels.Channel.<t.SampleScript.Sample>CreateUnbounded();
+    cancelled=t.RecordChannelWorkScript.RecordChannelWork.Receive(pendingInput.Reader(),source.Token());
+    if(cancelled.IsCompleted())return "cancel early";
+    source.Cancel();
+    try{cancelled.Result();return "pending cancelled";}catch(java.util.concurrent.CancellationException expected){}
+    pendingInput.Writer().TryWrite(second);
+    if(!pendingInput.Reader().TryRead().equals(second))return "cancel lost item";
+    source=new dev.yog.script.threading.CancellationTokenSource();
+    var incoming=dev.yog.script.threading.channels.Channel.<t.SampleScript.Sample>CreateUnbounded();
+    var received=t.RecordChannelPeerScript.RecordChannelPeer.Forward(incoming,source.Token());
+    incoming.Writer().TryWrite(first);
+    if(!received.Result().equals(first))return "receive";
+    source.Cancel();
+    if(!received.Result().equals(first)||incoming.Reader().TryRead()!=null)return "repeat";
+    var closed=dev.yog.script.threading.channels.Channel.<t.SampleScript.Sample>CreateUnbounded();
+    closed.Writer().Complete();
+    var fault=t.RecordChannelWorkScript.RecordChannelWork.Receive(closed.Reader(),dev.yog.script.threading.CancellationToken.None());
+    try{fault.Result();return "closed read";}catch(RuntimeException expected){if(!fault.IsFaulted())return "wrong fault";}
+    return "PASS";
+}).get()

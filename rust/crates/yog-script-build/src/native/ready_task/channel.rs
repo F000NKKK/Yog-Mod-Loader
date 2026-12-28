@@ -11,16 +11,16 @@ use yog_script_analyze::{
 };
 use yog_script_ids::system::{CANCELLATION_TOKEN, CHANNEL, CHANNEL_READER, CHANNEL_WRITER, TASK};
 
-use super::{ReadyBody, Result, emit, is_scalar, task_scalar};
+use super::{ReadyBody, Result, copy_value, emit};
 
 #[derive(Clone)]
 pub(super) struct Binding {
     owner: &'static str,
-    scalar: String,
+    item_layout: String,
 }
 
 impl Binding {
-    pub(super) fn from_source(ty: &ast::Type) -> Result<Option<Self>> {
+    pub(super) fn from_source(scope: &emit::Scope<'_>, ty: &ast::Type) -> Result<Option<Self>> {
         let TypeKind::Path { path, args } = &ty.kind else {
             return Ok(None);
         };
@@ -31,16 +31,13 @@ impl Binding {
             return Ok(None);
         };
         let [item] = args.as_slice() else {
-            return Err("native channel requires one scalar item".into());
+            return Err("native channel requires one supported copy item".into());
         };
-        let scalar = emit::decl_type(item)?;
-        if !is_scalar(&scalar) {
-            return Err("native channel requires a supported scalar item".into());
-        }
-        Ok(Some(Self { owner, scalar }))
+        let item_layout = copy_value::declaration(scope, item)?;
+        Ok(Some(Self { owner, item_layout }))
     }
 
-    fn from_checked(ty: &Type) -> Result<Option<Self>> {
+    fn from_checked(scope: &emit::Scope<'_>, ty: &Type) -> Result<Option<Self>> {
         let Type::Own(name, items) = ty else {
             return Ok(None);
         };
@@ -52,12 +49,12 @@ impl Binding {
         };
         Ok(Some(Self {
             owner,
-            scalar: task_scalar(item)?.into(),
+            item_layout: copy_value::checked(scope, item)?,
         }))
     }
 
     pub(super) fn rust_type(&self) -> String {
-        format!("::yog_script_runtime::{}<{}>", self.owner, self.scalar)
+        format!("::yog_script_runtime::{}<{}>", self.owner, self.item_layout)
     }
 
     pub(super) fn bundled(&self, types: &Types) -> bool {
@@ -68,9 +65,9 @@ impl Binding {
         }
     }
 
-    fn matches(&self, checked: &Type) -> bool {
+    fn matches(&self, scope: &emit::Scope<'_>, checked: &Type) -> bool {
         matches!(checked, Type::Own(owner, items) if owner == self.owner
-            && matches!(items.as_slice(), [item] if task_scalar(item).ok() == Some(self.scalar.as_str())))
+            && matches!(items.as_slice(), [item] if copy_value::checked(scope, item).as_deref().ok() == Some(self.item_layout.as_str())))
     }
 }
 
@@ -138,7 +135,7 @@ impl ReadyBody<'_> {
                 };
                 let binding = Binding {
                     owner,
-                    scalar: root_binding.scalar,
+                    item_layout: root_binding.item_layout,
                 };
                 (binding, format!("{root}.{getter}()"))
             }
@@ -146,7 +143,7 @@ impl ReadyBody<'_> {
         };
         if !self.runtime_linked
             || !binding.bundled(self.types)
-            || !binding.matches(self.checked(expr)?)
+            || !binding.matches(self.scope, self.checked(expr)?)
         {
             return Err("native channel receiver must have the exact bundled type".into());
         }
@@ -371,7 +368,7 @@ impl ReadyBody<'_> {
     }
 
     /// TryRead consumes exactly one immediate item, without registering
-    /// a pending receive. Its Option may stay in an immutable scalar local
+    /// a pending receive. Its Option may stay in an immutable copy-valued local
     /// or be consumed by a checked null test or coalescing expression.
     pub(super) fn channel_nullable(&self, value: &Expr) -> Result<Option<String>> {
         let checked = self.checked(value)?;
@@ -385,7 +382,7 @@ impl ReadyBody<'_> {
         let Type::Nullable(item) = checked else {
             return Ok(None);
         };
-        task_scalar(item)?;
+        self.value_type(item)?;
         let Some(call) = self.endpoint_call(value)? else {
             return Ok(None);
         };

@@ -24,12 +24,17 @@ pub(super) fn declaration(scope: &emit::Scope<'_>, ty: &ast::Type) -> Result<Str
     Ok(scalar)
 }
 
+/// The same checked layout is used by tasks and channel endpoints.
+pub(super) fn checked(scope: &emit::Scope<'_>, ty: &Type) -> Result<String> {
+    if scope.record_name(ty).is_some() {
+        return scope.checked_type(ty);
+    }
+    Ok(task_scalar(ty)?.into())
+}
+
 impl ReadyBody<'_> {
     pub(super) fn value_type(&self, ty: &Type) -> Result<String> {
-        if self.scope.record_name(ty).is_some() {
-            return self.scope.checked_type(ty);
-        }
-        Ok(task_scalar(ty)?.into())
+        checked(self.scope, ty)
     }
 
     /// Only constructors and primary-component reads are known infallible.

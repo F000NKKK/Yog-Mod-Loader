@@ -368,7 +368,7 @@ impl ReadyBody<'_> {
                         emit::ident("v", &p.name.text)?
                     ));
                 }
-                if let Some(endpoint) = channel::Binding::from_source(&p.ty)? {
+                if let Some(endpoint) = channel::Binding::from_source(self.scope, &p.ty)? {
                     if !self.runtime_linked || !endpoint.bundled(self.types) {
                         return Err("native channel endpoints require bundled channels and runtime-backed lowering".into());
                     }

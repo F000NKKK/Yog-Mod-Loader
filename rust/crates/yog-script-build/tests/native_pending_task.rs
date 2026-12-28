@@ -1847,3 +1847,86 @@ fn copy_record_tasks_refuse_unproven_payloads_and_operations() {
         );
     }
 }
+
+const RECORD_CHANNEL_WORK: &str = include_str!("fixtures/native_async/RecordChannelWork.ys");
+
+fn record_channel_sources() -> [NativeSource<'static>; 4] {
+    [
+        NativeSource {
+            name: "Coordinate.ys",
+            text: COORDINATE_RECORD,
+        },
+        NativeSource {
+            name: "Sample.ys",
+            text: SAMPLE_RECORD,
+        },
+        NativeSource {
+            name: "RecordChannelWork.ys",
+            text: RECORD_CHANNEL_WORK,
+        },
+        NativeSource {
+            name: "RecordChannelPeer.ys",
+            text: include_str!("fixtures/native_async/RecordChannelPeer.ys"),
+        },
+    ]
+}
+
+#[test]
+fn copy_record_channels_lower_without_erasing_payload() {
+    let code = lower_project(&record_channel_sources())
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(code.contains("::yog_script_runtime::Channel::<YsSample>"));
+    assert!(code.contains("::yog_script_runtime::ChannelReader<YsSample>"));
+    assert!(code.contains("::yog_script_runtime::ChannelWriter<YsSample>"));
+    assert!(code.contains("let ys_reader = &"));
+    assert!(code.contains("read_next().await"));
+    assert!(code.contains("read_task_cancellable"));
+}
+
+#[test]
+fn copy_record_channels_execute_in_native_debug_and_release() {
+    run_native_project(
+        "RecordChannelWork.ys",
+        &record_channel_sources(),
+        include_str!("fixtures/native_async/record-channel-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn copy_record_channels_match_real_jvm() {
+    let source = record_channel_sources();
+    let sources: Vec<_> = source
+        .iter()
+        .map(|source| (source.name, source.text))
+        .collect();
+    let Some(result) = support::run(
+        &sources,
+        include_str!("fixtures/native_async/record-channel-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn copy_record_channels_reject_unproven_payloads() {
+    for body in [
+        "public static async Task<Sample[]> Run(ChannelReader<Sample[]> reader) => await reader.ReadAsync();",
+        "public static async Task<Unsupported> Run(ChannelReader<Unsupported> reader) => await reader.ReadAsync();",
+        "public static async Task<Sample> Run(Channel<i32> channel) => await channel.Reader.ReadAsync();",
+    ] {
+        let text = format!(
+            "using System.Threading.Channels; using System.Threading.Tasks; public sealed class Unsupported {{ {body} }}"
+        );
+        let bad = NativeSource {
+            name: "Unsupported.ys",
+            text: &text,
+        };
+        let source = record_channel_sources();
+        assert!(
+            lower_project(&[source[0], source[1], bad]).is_err(),
+            "{body}"
+        );
+    }
+}

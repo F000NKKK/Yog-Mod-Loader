@@ -8,7 +8,7 @@ use yog_script_ids::system::{BOUNDED_CHANNEL_FULL_MODE, CHANNEL};
 
 impl ReadyBody<'_> {
     pub(super) fn channel_factory(&mut self, value: &Expr) -> Result<Option<(Binding, String)>> {
-        let Some(binding) = Binding::from_checked(self.checked(value)?)? else {
+        let Some(binding) = Binding::from_checked(self.scope, self.checked(value)?)? else {
             return Ok(None);
         };
         if binding.owner != CHANNEL {
@@ -22,7 +22,7 @@ impl ReadyBody<'_> {
                 let [item] = args.as_slice() else {
                     return Err("native channel factory requires one written item type".into());
                 };
-                if super::super::emit::decl_type(item)? != binding.scalar {
+                if super::copy_value::declaration(self.scope, item)? != binding.item_layout {
                     return Err("native channel factory written item type differs".into());
                 }
                 expr.as_ref()
@@ -61,8 +61,8 @@ impl ReadyBody<'_> {
         {
             return Err("native channel requires the exact bundled factory".into());
         }
-        let scalar = &binding.scalar;
-        let root = format!("::yog_script_runtime::Channel::<{scalar}>");
+        let item = &binding.item_layout;
+        let root = format!("::yog_script_runtime::Channel::<{item}>");
         let rendered = match (name.text.as_str(), args.as_slice()) {
             ("CreateUnbounded", []) if method.params.is_empty() => format!("{root}::unbounded()"),
             ("CreateBounded", [capacity] | [capacity, _])

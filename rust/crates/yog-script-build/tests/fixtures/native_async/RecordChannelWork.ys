@@ -1,0 +1,59 @@
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+
+public sealed class RecordChannelWork {
+    public static async Task<Sample> RoundTrip(Sample value) {
+        let channel = Channel.CreateBounded<Sample>(1);
+        let alias = channel;
+        await alias.Writer.WriteAsync(value);
+        channel.Writer.Complete();
+        let task = channel.Reader.ReadAsync();
+        let first = await task;
+        let second = await task;
+        return new Sample(new Coordinate(first.Position.X, second.Position.Y), first.Power);
+    }
+
+    public static async Task<Sample> TryOrRead(ChannelReader<Sample> reader, Sample fallback) {
+        let found = reader.TryRead();
+        if (found != null) {
+            return found;
+        }
+        let other = reader.TryRead() ?? fallback;
+        return other;
+    }
+
+    public static async Task<Sample> TryOrAwait(ChannelReader<Sample> reader, Task<Sample> fallback) {
+        return reader.TryRead() ?? await fallback;
+    }
+
+    public static async Task<Sample> Pending(Channel<Sample> channel, Sample value) {
+        await channel.Writer.WriteAsync(value);
+        return await channel.Reader.ReadAsync();
+    }
+
+    public static async Task<Sample> Receive(ChannelReader<Sample> reader, CancellationToken token) {
+        let task = reader.ReadAsync(token);
+        let value = await task;
+        let again = await task;
+        return new Sample(new Coordinate(value.Position.X, again.Position.Y), value.Power);
+    }
+
+    public static async Task<i32> Relay(ChannelReader<Sample> reader, ChannelWriter<Sample> writer) {
+        let mut count = 0;
+        await foreach (Sample entry in reader.ReadAllAsync()) {
+            await writer.WriteAsync(entry);
+            count += 1;
+        }
+        writer.Complete();
+        return count;
+    }
+
+    public static async Task<Sample> DropOldest(Sample first, Sample second) {
+        let channel = Channel.CreateBounded<Sample>(1, BoundedChannelFullMode.DropOldest);
+        channel.Writer.TryWrite(first);
+        await channel.Writer.WriteAsync(second);
+        channel.Writer.Complete();
+        return await channel.Reader.ReadAsync();
+    }
+}

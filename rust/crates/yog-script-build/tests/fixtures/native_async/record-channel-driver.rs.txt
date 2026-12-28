@@ -1,0 +1,86 @@
+use yog_script_runtime::{BoundedChannelFullMode, CancellationTokenSource, Channel};
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+fn sample(x: i32, power: i32) -> YsSample { YsSample::new(YsCoordinate::new(x,x.wrapping_neg()),power) }
+fn main() {
+    assert_eq!(PLAN.drivers, DriverPlan::Compute);
+    for x in [i32::MIN,-17,0,42,i32::MAX] {
+        let value = sample(x,9);
+        let fallback = sample(78,-3);
+        let task = YsRecordChannelWork::ys_RoundTrip(value);
+        assert!(task.is_completed_successfully());
+        assert!(wait(task.observe_value()).unwrap() == value);
+        assert!(wait(task.observe_value()).unwrap() == value);
+        assert!(wait(YsRecordChannelWork::ys_DropOldest(fallback,value).observe_value()).unwrap() == value);
+        let input = Channel::unbounded();
+        assert!(wait(YsRecordChannelWork::ys_TryOrRead(input.reader(),fallback).observe_value()).unwrap() == fallback);
+        assert!(input.writer().try_write(value).is_ok());
+        assert!(input.writer().try_write(fallback).is_ok());
+        assert!(wait(YsRecordChannelWork::ys_TryOrRead(input.reader(),fallback).observe_value()).unwrap() == value);
+        assert!(input.reader().try_read() == Some(fallback));
+    }
+
+    let scheduler = Scheduler::from_plan(PLAN).unwrap();
+    let gate = TaskCompletionSource::new();
+    let input = Channel::unbounded();
+    assert!(input.writer().try_write(sample(5,6)).is_ok());
+    let ready = YsRecordChannelWork::ys_TryOrAwait(input.reader(),gate.task());
+    assert!(ready.is_completed_successfully());
+    assert!(wait(ready.observe_value()).unwrap() == sample(5,6));
+    let missing = scheduler.with_context(||YsRecordChannelWork::ys_TryOrAwait(input.reader(),gate.task()));
+    assert!(!missing.is_completed());
+    gate.try_set_result(sample(7,8));
+    assert!(wait(missing.observe_value()).unwrap() == sample(7,8));
+    let first = sample(1,11);
+    let second = sample(2,22);
+    let channel = Channel::bounded(NonZeroUsize::new(1).unwrap(),BoundedChannelFullMode::Wait);
+    assert!(channel.writer().try_write(first).is_ok());
+    let pending = scheduler.with_context(||YsRecordChannelWork::ys_Pending(channel.clone(),second));
+    assert!(!pending.is_completed());
+    assert!(channel.reader().try_read() == Some(first));
+    assert!(wait(pending.observe_value()).unwrap() == second);
+    assert!(channel.reader().try_read() == None);
+
+    let input = Channel::unbounded();
+    let output = Channel::unbounded();
+    let relay = scheduler.with_context(||YsRecordChannelWork::ys_Relay(input.reader(),output.writer()));
+    assert!(!relay.is_completed());
+    for x in 0..64 { assert!(input.writer().try_write(sample(x,x*3)).is_ok()); }
+    input.writer().complete();
+    assert!(wait(relay.observe_value()).unwrap() == 64);
+    for x in 0..64 { assert!(output.reader().try_read() == Some(sample(x,x*3))); }
+    assert!(output.reader().try_read() == None);
+    assert!(output.reader().completion().is_completed_successfully());
+
+    let source = CancellationTokenSource::new();
+    source.cancel();
+    let queued = Channel::unbounded();
+    assert!(queued.writer().try_write(first).is_ok());
+    let cancelled = YsRecordChannelWork::ys_Receive(queued.reader(),source.token());
+    assert_eq!(wait(cancelled.observe_value()).err().unwrap(),TaskError::Cancelled);
+    assert!(queued.reader().try_read() == Some(first));
+
+    let source = CancellationTokenSource::new();
+    let pending_input = Channel::unbounded();
+    let cancelled = scheduler.with_context(||YsRecordChannelWork::ys_Receive(pending_input.reader(),source.token()));
+    assert!(!cancelled.is_completed());
+    source.cancel();
+    assert_eq!(wait(cancelled.observe_value()).err().unwrap(),TaskError::Cancelled);
+    assert!(pending_input.writer().try_write(second).is_ok());
+    assert!(pending_input.reader().try_read() == Some(second));
+
+    let source = CancellationTokenSource::new();
+    let incoming = Channel::unbounded();
+    let received = scheduler.with_context(||YsRecordChannelPeer::ys_Forward(incoming.clone(),source.token()));
+    assert!(!received.is_completed());
+    assert!(incoming.writer().try_write(first).is_ok());
+    assert!(wait(received.observe_value()).unwrap() == first);
+    source.cancel();
+    assert!(wait(received.observe_value()).unwrap() == first);
+    assert!(incoming.reader().try_read() == None);
+    let closed = Channel::unbounded();
+    closed.writer().complete();
+    let fault = YsRecordChannelWork::ys_Receive(closed.reader(),yog_script_runtime::CancellationToken::none());
+    assert!(matches!(wait(fault.observe_value()),Err(TaskError::Fault(_))));
+    scheduler.shutdown(Duration::from_secs(1));
+    eprintln!("PASS record channels: 64 ordered records, bounded admission, exactly-once read, cancellation and closed fault");
+}

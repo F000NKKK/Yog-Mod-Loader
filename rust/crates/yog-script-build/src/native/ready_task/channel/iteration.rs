@@ -10,7 +10,7 @@ use yog_script_analyze::{
 use yog_script_ids::system::{ASYNC_ENUMERABLE, CANCELLATION_TOKEN, CHANNEL_READER};
 
 use super::super::control_flow::Flow;
-use super::{ReadyBody, Result, emit, task_scalar};
+use super::{ReadyBody, Result, copy_value, emit};
 
 impl ReadyBody<'_> {
     pub(in crate::native::ready_task) fn channel_foreach(
@@ -41,14 +41,17 @@ impl ReadyBody<'_> {
             || self.types.item(iter) != Some(call.item)
         {
             return Err(
-                "native await foreach requires the exact bundled scalar channel sequence".into(),
+                "native await foreach requires the exact bundled copy-valued channel sequence"
+                    .into(),
             );
         }
-        let scalar = task_scalar(call.item)?;
+        let item = self.value_type(call.item)?;
         if let Some(written) = ty
-            && emit::decl_type(written)? != scalar
+            && copy_value::declaration(self.scope, written)? != item
         {
-            return Err("native await foreach binding requires the exact scalar item type".into());
+            return Err(
+                "native await foreach binding requires the exact copy-valued item type".into(),
+            );
         }
         let token = match call.args {
             [] if call.taken.is_empty() => None,

@@ -991,8 +991,8 @@ before publication, and a first fault needs no result allocation. The all-ready
 compiler path constructs the exact record vector directly. The completed
 array is read-only within the checked async frame (length and checked index,
 including primary-component reads); arbitrary arrays, escaping or mutating
-joined arrays, arbitrary objects, computed getters, record operators and
-record-valued channels remain unsupported. `WhenAny` returns the original
+joined arrays, arbitrary objects, computed getters and record operators
+remain unsupported. `WhenAny` returns the original
 materialized winner, including faults and cancellation. No provider wire
 format or native scheduler changes.
 
@@ -1179,8 +1179,9 @@ samples of 65536 delivered values: capacity 1, 2.578/3.655 million items/s;
 host measurements, not comparisons with the JVM or a full-game benchmark.
 
 Runtime-linked native generation now also accepts ordinary owned bundled
-`ChannelReader<T>` and `ChannelWriter<T>` parameters for the existing scalar
-async subset (`i32`, `i64`, `f32`, `f64`, `bool`). An immediate
+`ChannelReader<T>` and `ChannelWriter<T>` parameters for the checked copy-valued
+async subset (`u8`, `i32`, `i64`, `f32`, `f64`, `bool`, and generated
+immutable positional records, including nested records). An immediate
 `await reader.ReadAsync()`, `await reader.WaitToReadAsync()` or
 `await writer.WriteAsync(value)` lowers to the shared runtime's read,
 readiness or send future in the enclosing frame. This preserves backpressure,
@@ -1202,6 +1203,16 @@ can be bound once to locals or accessed directly by the checked Reader and
 Writer properties; immediately awaited operations still use one frame.
 `TryWrite` and `Complete` use the same synchronous queue operations, and
 `await reader.Completion` observes the shared drain outcome.
+Record-valued channels reuse the exact same generated Copy layout as
+native tasks: roots, endpoints, factories, bounded admission, materialized
+receives, `TryRead` with checked nullable narrowing/lazy fallback, and
+`await foreach` retain the concrete record type. The existing generic queue
+stores values directly without boxing or a new runtime representation.
+The actual RecordChannelWork fixture checks ordered transfer, shared
+handles, cross-class forwarding, backpressure, cancellation and closed
+receive faults on native and JVM. Arbitrary reference objects and arrays
+remain outside this native compiler subset.
+
 The checked `ChannelReader<T>.Count` property now reads the same queue's
 buffered item count via a checked i32 conversion. It neither consumes an
 item nor creates a worker/Task. The actual generated native and JVM
@@ -1300,7 +1311,7 @@ loops do not introduce implicit suspension or preemption.
 
 The bundled `ChannelReader<T>.ReadAllAsync(CancellationToken token)`
 overload is now available on both backends; the parameterless overload
-remains unchanged at the source surface. Native scalar channel iteration
+remains unchanged at the source surface. Native copy-valued channel iteration
 binds the endpoint and proven token once in the enclosing frame, and
 awaits `read_next_cancellable(ys_token).await?` directly. The shared
 cancellation selector checks the token before polling the receive; None
@@ -2410,7 +2421,7 @@ uses the channel-owned eager authority, not a race against an independently
 running send or a forwarded task. None keeps the original unobserved
 path. JVM uses the same monitored admission queue, exact pending entry
 identity and disposable token registration; no external worker is
-created. Native support is still the checked scalar channel subset,
+created. Native support is still the checked copy-valued channel subset,
 not an arbitrary generic or void-returning async ABI.
 
 Tests exercise pre-cancelled calls, pending FIFO cancellation, committed
