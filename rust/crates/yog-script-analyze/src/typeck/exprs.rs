@@ -402,11 +402,33 @@ impl Checker<'_, '_, '_> {
             // A literal is the number wanted (`1` an `i64`'s, as C#'s).
             if super::builtin::is_number(wanted.non_null()) && *wanted.non_null() != Type::Decimal {
                 self.types.set(e, wanted.non_null().clone());
+                // The sign is a separate AST node. Retain the contextual
+                // i64 width on its unsuffixed integer magnitude as well;
+                // otherwise the native emitter negates i32/u32 first, and
+                // JVM Java literals may be narrowed or rejected.
+                if *wanted.non_null() == Type::I64 {
+                    self.contextual_i64_magnitude(e);
+                }
             }
             return;
         }
         self.want(&t, wanted, e.span);
         self.note_conversion(e, &t, wanted);
+    }
+
+    fn contextual_i64_magnitude(&mut self, e: &Expr) -> bool {
+        let integer = match &e.kind {
+            ExprKind::Int(_) => true,
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                expr,
+            } => self.contextual_i64_magnitude(expr),
+            _ => false,
+        };
+        if integer {
+            self.types.set(e, Type::I64);
+        }
+        integer
     }
 
     /// `cond ? then : otherwise`: of `then`'s type (`cond`'s patterns' names
