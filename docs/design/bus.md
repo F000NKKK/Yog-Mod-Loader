@@ -351,10 +351,15 @@ value record. Checked stateless calls can pass exact scalars and direct
 positional records. A compound `Result` stays in an immutable local; a
 nullable record extracted via `Unwrap` is borrowed from that owner, and
 only after non-null narrowing are exact scalar and text fields projected.
+Nested named records and verified lists/byte arrays are traversed as
+borrowed places. Count/Length and a single exact i32 index are supported;
+index expressions are evaluated once, negative and out-of-range indices
+fail rather than wrap or alias another element. Nested fields retain their
+provider wire layout, and terminal strings borrow the original owner.
 The outer transport absence, business error and optional success remain
-distinct, and integer widths come from the verified layout. An escaping
-record, nested/collection projection, or unsupported request shape is
-refused. The standalone compiler API is available here; project-wide CLI
+distinct, and integer widths come from the verified layout. Escaping or
+mutating decoded records/lists, unproved nested nullable access, and
+unsupported request shapes are refused. The standalone compiler API is available here; project-wide CLI
 configuration and JVM compound lowering remain separate stages.
 
 ## Shared memory between Rust and Java

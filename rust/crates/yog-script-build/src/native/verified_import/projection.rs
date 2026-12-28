@@ -1,0 +1,260 @@
+//! Borrowed paths through a verified Rust reply. A collection or record is
+//! only a place in its immutable owner; it never becomes a movable YS value.
+use super::{Result, Scope, emit, record, scalar_type};
+use yog_codegen_ys::interop::{RecordBinding, RustLayout, RustScalar};
+use yog_data::schema::ShapeNode;
+use yog_script_analyze::{
+    CollectionKind, Type, Types,
+    ast::{Expr, ExprKind},
+};
+use yog_script_ids::members;
+
+pub(in crate::native) fn read(
+    e: &Expr,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    project(e, types, scope).map(|p| p.and_then(Projection::terminal))
+}
+
+/// The verified decoded storage corresponding to one checked path.
+#[derive(Clone, Copy)]
+enum Kind<'a> {
+    Record(&'a RecordBinding),
+    Scalar(RustScalar),
+    Sequence {
+        element: &'a RustLayout,
+        shape: Option<&'a ShapeNode>,
+        bytes: bool,
+    },
+    Count,
+}
+
+impl<'a> Kind<'a> {
+    fn layout(
+        layout: &'a RustLayout,
+        shape: Option<&'a ShapeNode>,
+        scope: &Scope<'a>,
+    ) -> Result<Self> {
+        match layout {
+            RustLayout::Scalar { scalar } => Ok(Self::Scalar(*scalar)),
+            RustLayout::Record { name, .. } => {
+                let binding = scope
+                    .classes
+                    .and_then(|classes| {
+                        classes
+                            .verified_imports
+                            .iter()
+                            .flat_map(|plan| &plan.generated.binding.records)
+                            .find(|record| &record.wire_name == name)
+                    })
+                    .ok_or("missing verified nested Rust record")?;
+                Ok(Self::Record(binding))
+            }
+            RustLayout::List { of } => match shape {
+                Some(ShapeNode::List { of: element_shape }) => Ok(Self::Sequence {
+                    element: of,
+                    shape: Some(element_shape),
+                    bytes: false,
+                }),
+                Some(ShapeNode::Bytes)
+                    if matches!(
+                        of.as_ref(),
+                        RustLayout::Scalar {
+                            scalar: RustScalar::U8
+                        }
+                    ) =>
+                {
+                    Ok(Self::Sequence {
+                        element: of,
+                        shape: None,
+                        bytes: true,
+                    })
+                }
+                _ => Err("unverified native collection wire shape".into()),
+            },
+            RustLayout::Optional { .. } => {
+                Err("nested nullable native record requires its own checked narrowing".into())
+            }
+        }
+    }
+
+    fn checked(self, value: &Type, scope: &Scope<'a>) -> bool {
+        match self {
+            Self::Record(record) => {
+                matches!(value, Type::Own(name,args) if name==&record.name && args.is_empty())
+            }
+            Self::Scalar(scalar) => scalar_type(scalar).as_ref() == Some(value),
+            Self::Count => value == &Type::I32,
+            Self::Sequence {
+                element,
+                shape,
+                bytes,
+            } => {
+                let item = if bytes {
+                    match value {
+                        Type::Array(item, 1) => Some(item.as_ref()),
+                        _ => None,
+                    }
+                } else {
+                    match scope.collections.checked(value) {
+                        Some((CollectionKind::List, item)) => Some(item),
+                        _ => None,
+                    }
+                };
+                match (item, Self::layout(element, shape, scope)) {
+                    (Some(item), Ok(kind)) => kind.checked(item, scope),
+                    _ => false,
+                }
+            }
+        }
+    }
+}
+
+struct Projection<'a> {
+    place: String,
+    kind: Kind<'a>,
+}
+
+impl Projection<'_> {
+    fn terminal(self) -> Result<String> {
+        match self.kind {
+            Kind::Scalar(RustScalar::String) => Ok(format!("({}).as_str()", self.place)),
+            Kind::Scalar(_) | Kind::Count => Ok(self.place),
+            Kind::Record(_) | Kind::Sequence { .. } => {
+                Err("verified Rust record or list cannot escape its lexical projections".into())
+            }
+        }
+    }
+}
+
+fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Projection<'a>>> {
+    match &e.kind {
+        ExprKind::Ident(owner) => {
+            let (binding, item) = scope.nullable_values.get(owner)?;
+            let Type::Own(name, args) = item else {
+                return None;
+            };
+            if !args.is_empty() {
+                return None;
+            }
+            let record = record(name, scope)?;
+            if types.local_binding(e) != Some(*binding) {
+                return None;
+            }
+            Some((|| {
+                let place = format!(
+                    "({}).as_ref().expect(\"checked non-null Rust import record\")",
+                    emit::ident("v", owner)?
+                );
+                checked(
+                    e,
+                    Projection {
+                        place,
+                        kind: Kind::Record(record),
+                    },
+                    types,
+                    scope,
+                )
+            })())
+        }
+        ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } => {
+            let previous = match project(expr, types, scope)? {
+                Ok(p) => p,
+                Err(error) => return Some(Err(error)),
+            };
+            let (kind, place) = match previous.kind {
+                Kind::Record(record) => {
+                    let Some((index, field)) = record
+                        .fields
+                        .iter()
+                        .enumerate()
+                        .find(|(_, f)| f.name == name.text)
+                    else {
+                        return Some(Err("unknown verified Rust record property".into()));
+                    };
+                    let kind = match Kind::layout(&field.layout, Some(&field.shape), scope) {
+                        Ok(k) => k,
+                        Err(error) => return Some(Err(error)),
+                    };
+                    (kind, format!("({}).part_{index}", previous.place))
+                }
+                Kind::Sequence { bytes, .. }
+                    if name.text
+                        == if bytes {
+                            members::LENGTH
+                        } else {
+                            members::COUNT
+                        } =>
+                {
+                    (
+                        Kind::Count,
+                        format!(
+                            "i32::try_from(({}).len()).expect(\"collection count exceeds i32\")",
+                            previous.place
+                        ),
+                    )
+                }
+                Kind::Sequence { .. } => {
+                    return Some(Err("unsupported verified native collection property".into()));
+                }
+                // Text and numeric operations use the existing typed emitters.
+                Kind::Scalar(_) | Kind::Count => return None,
+            };
+            Some(checked(e, Projection { kind, place }, types, scope))
+        }
+        ExprKind::Index {
+            expr,
+            args,
+            safe: false,
+        } => {
+            let previous = match project(expr, types, scope)? {
+                Ok(p) => p,
+                Err(error) => return Some(Err(error)),
+            };
+            Some((|| {
+                let Kind::Sequence { element, shape, .. } = previous.kind else {
+                    return Err("verified native indexing requires a list or byte array".into());
+                };
+                let [index] = args.as_slice() else {
+                    return Err("verified native indexing requires one index".into());
+                };
+                if types.of(index) != Some(&Type::I32)
+                    || types.conversion(index).is_some()
+                    || types.recast(index).is_some()
+                {
+                    return Err("verified native index requires exact i32".into());
+                }
+                let index = emit::expression(index, types, scope)?;
+                let place = format!(
+                    "({})[usize::try_from({index}).expect(\"negative collection index\")]",
+                    previous.place
+                );
+                let kind = Kind::layout(element, shape, scope)?;
+                checked(e, Projection { kind, place }, types, scope)
+            })())
+        }
+        _ => None,
+    }
+}
+
+fn checked<'a>(
+    e: &Expr,
+    projection: Projection<'a>,
+    types: &Types,
+    scope: &Scope<'a>,
+) -> Result<Projection<'a>> {
+    if types
+        .of(e)
+        .is_none_or(|ty| !projection.kind.checked(ty, scope))
+        || types.conversion(e).is_some()
+        || types.recast(e).is_some()
+    {
+        return Err("verified Rust projection requires its exact checked type".into());
+    }
+    Ok(projection)
+}
