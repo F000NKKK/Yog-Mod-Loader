@@ -27,6 +27,12 @@ pub(super) fn construct(value: &Expr, types: &Types, scope: &Scope<'_>) -> Resul
     {
         return Err("unsupported native list initializer".into());
     }
+    if let Some(class) = scope.class_name(element) {
+        if !args.as_deref().unwrap_or_default().is_empty() {
+            return Err("native owned class list requires fresh empty storage".into());
+        }
+        return Ok(format!("Vec::<Ys{class}>::new()"));
+    }
     let scalar = scope.collection_item(element)?;
     match args.as_deref().unwrap_or_default() {
         [] => Ok(format!("Vec::<{scalar}>::new()")),
@@ -170,6 +176,9 @@ struct ListCall<'a, 's> {
 
 impl ListCall<'_, '_> {
     fn render(&self) -> Result<String> {
+        if self.scope.class_name(self.element).is_some() {
+            return self.render_owned();
+        }
         let place = &self.place;
         match (self.name, self.args) {
             ("Add", [item]) => self.mutation(format!(
@@ -197,6 +206,43 @@ impl ListCall<'_, '_> {
             ("ToArray", []) => Ok(format!("({place}).to_vec()")),
             _ => Err("unsupported native list operation".into()),
         }
+    }
+
+    fn render_owned(&self) -> Result<String> {
+        let place = &self.place;
+        let code =
+            match (self.name, self.args) {
+                ("Add", [item]) => format!("({place}).push({})", self.owned_item(item)?),
+                ("Insert", [index, item]) => format!(
+                    "({place}).insert(({}) as usize, {})",
+                    self.argument(index, &Type::I32)?,
+                    self.owned_item(item)?
+                ),
+                ("Clear", []) => format!("({place}).clear()"),
+                ("RemoveAt", [index]) => format!(
+                    "{{ ({place}).remove(({}) as usize); }}",
+                    self.argument(index, &Type::I32)?
+                ),
+                ("Reverse", []) => format!("({place}).reverse()"),
+                _ => return Err(
+                    "native owned class list operation would require copying or aliasing elements"
+                        .into(),
+                ),
+            };
+        self.mutation(code)
+    }
+
+    fn owned_item(&self, arg: &Arg) -> Result<String> {
+        if ty(self.types, &arg.value)? != self.element {
+            return Err("native owned class insertion requires an exact element".into());
+        }
+        if arg.pass.is_none() && matches!(arg.value.kind, ExprKind::New { .. }) {
+            return expression(&arg.value, self.types, self.scope);
+        }
+        if arg.pass == Some(Pass::In) {
+            return Err("native owned class insertion cannot store a borrow".into());
+        }
+        self.scope.class_argument(arg, self.types)
     }
 
     fn mutation(&self, code: String) -> Result<String> {

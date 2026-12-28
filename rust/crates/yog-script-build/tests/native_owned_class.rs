@@ -1,4 +1,5 @@
 //! Inline class composition is exercised as generated Rust, with no host or JNI.
+mod support;
 use yog_script_build::native::{NativeSource, lower_project};
 
 const GRAPH: &str = r#"
@@ -150,4 +151,168 @@ fn recursive_inline_class_layout_is_rejected_before_emission() {
         text: "public sealed class Two { private One _one = new One(); }",
     };
     assert!(lower_project(&[one, two]).is_err());
+}
+
+const GRAPH_LIST: &str = r#"
+public sealed class GraphList {
+    private List<Graph> _graphs = new List<Graph>();
+    public i32 Count => _graphs.Count;
+    public void Add(i32 count) {
+        let mut graph = new Graph();
+        graph.Replace(count);
+        _graphs.Add(move graph);
+    }
+    public void AddDefault() { _graphs.Add(new Graph()); }
+    public void Insert(i32 index, i32 count) { let mut graph = new Graph(); graph.Replace(count); _graphs.Insert(index, move graph); }
+    public static i32 Local() { let mut local = new List<Graph>(); local.Add(new Graph()); local[0].Replace(19); return local[0].Count; }
+    public void Replace(i32 index, i32 count) { _graphs[index].Replace(count); }
+    public readonly i32 At(i32 index) => _graphs[index].Count;
+    public void Reverse() { _graphs.Reverse(); }
+    public void Remove(i32 index) { _graphs.RemoveAt(index); }
+    public void Clear() { _graphs.Clear(); }
+}
+"#;
+
+#[test]
+fn native_owned_class_list_moves_items_and_borrows_indexed_receivers() {
+    let code = lower_project(&[
+        NativeSource {
+            name: "Graph.ys",
+            text: GRAPH,
+        },
+        NativeSource {
+            name: "GraphList.ys",
+            text: GRAPH_LIST,
+        },
+    ])
+    .unwrap()
+    .code;
+    assert!(code.contains("f__graphs: Vec<YsGraph>"), "{code}");
+    assert!(code.contains(".push(v_graph)"), "{code}");
+    assert!(code.contains(".ys_Replace(v_count)"), "{code}");
+    assert!(!code.contains("Box<"), "{code}");
+    assert!(!code.contains(".clone()"), "{code}");
+    let directory =
+        std::env::temp_dir().join(format!("yog-owned-class-list-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let input = directory.join("probe.rs");
+    std::fs::write(
+        &input,
+        format!(
+            r#"{code}
+fn main() {{
+    let mut list = YsGraphList::new();
+    assert_eq!(list.ys_Count(), 0);
+    for value in 0..1024 {{ list.ys_Add(value); }}
+    list.ys_AddDefault();
+    list.ys_Replace(1024, 2048);
+    assert_eq!(list.ys_At(1024), 2048);
+    assert_eq!(list.ys_At(1), 1);
+    list.ys_Reverse();
+    assert_eq!(list.ys_At(0), 2048);
+    list.ys_Remove(0);
+    assert_eq!(list.ys_At(0), 1023);
+    list.ys_Insert(1, 9000);
+    assert_eq!(list.ys_At(1), 9000);
+    assert_eq!(list.ys_At(2), 1022);
+    list.ys_Clear();
+    assert_eq!(list.ys_Count(), 0);
+    assert_eq!(YsGraphList::ys_Local(), 19);
+    list.ys_Add(7);
+    assert_eq!(list.ys_At(0), 7);
+}}
+"#
+        ),
+    )
+    .unwrap();
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for optimize in [false, true] {
+        let executable =
+            directory.join(format!("probe-{optimize}{}", std::env::consts::EXE_SUFFIX));
+        let mut command = std::process::Command::new(&rustc);
+        command.args(["--edition=2024", "-D", "warnings"]);
+        if optimize {
+            command.arg("-O");
+        }
+        let output = command
+            .arg(&input)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{code}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            std::process::Command::new(executable)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn native_owned_class_list_rejects_aliases_copies_and_readonly_mutation() {
+    for body in [
+        "public void Bad() { let mut graph = new Graph(); _graphs.Add(graph); }",
+        "public void Bad() { let graph = _graphs[0]; }",
+        "public void Bad() { _graphs.Add(_graphs[0]); }",
+        "public void Bad() { let copy = _graphs.ToArray(); }",
+        "public readonly void Bad() { _graphs[0].Replace(1); }",
+        "public bool Bad() => _graphs.Contains(new Graph());",
+        "public void Bad() { _graphs.AddRange(in _graphs); }",
+        "public void Bad(in List<Graph> items) { let count = items.Count; }",
+        "public Graph Bad() => _graphs[0];",
+        "public void Bad() { let alias = move _graphs[0]; }",
+    ] {
+        let source = format!(
+            "public sealed class GraphList {{ private List<Graph> _graphs = new List<Graph>(); {body} }}"
+        );
+        assert!(
+            lower_project(&[
+                NativeSource {
+                    name: "Graph.ys",
+                    text: GRAPH
+                },
+                NativeSource {
+                    name: "GraphList.ys",
+                    text: &source
+                },
+            ])
+            .is_err(),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn owned_class_list_matches_real_jvm() {
+    let Some(result) = support::run(
+        &[("Graph.ys", GRAPH), ("GraphList.ys", GRAPH_LIST)],
+        r#"((java.util.function.Supplier<String>) () -> {
+            var list = new t.GraphListScript.GraphList();
+            if(list.Count()!=0) return "initial";
+            for(int i=0;i<1024;i++) list.Add(i);
+            list.AddDefault();
+            list.Replace(1024,2048);
+            if(list.At(1024)!=2048 || list.At(1)!=1) return "indexed";
+            list.Reverse();
+            if(list.At(0)!=2048) return "reverse";
+            list.Remove(0);
+            if(list.At(0)!=1023) return "remove";
+            list.Insert(1,9000);
+            if(list.At(1)!=9000 || list.At(2)!=1022) return "insert";
+            list.Clear();
+            if(list.Count()!=0 || t.GraphListScript.GraphList.Local()!=19) return "clear/local";
+            list.Add(7);
+            return list.At(0)==7 ? "PASS" : "reuse";
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
 }

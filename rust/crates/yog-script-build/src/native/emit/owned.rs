@@ -2,7 +2,7 @@
 //! and checked borrowing. Class references never become general Rust values.
 use super::{Result, Scope, expression, ty};
 use yog_script_analyze::{
-    Type, Types,
+    CollectionKind, Type, Types,
     ast::{Arg, Expr, ExprKind, Param, Pass},
 };
 
@@ -30,11 +30,44 @@ impl Scope<'_> {
         e: &Expr,
         types: &'t Types,
     ) -> Option<&'t str> {
-        if self.owned_local(e, types) || self.instance_field(e, types).is_some() {
+        if self.owned_local(e, types)
+            || self.instance_field(e, types).is_some()
+            || self.owned_list_element(e, types).is_some()
+        {
             self.class_name(types.of(e)?)
         } else {
             None
         }
+    }
+
+    /// Indexing an owned class list may only borrow the element in place.
+    /// No alias or copy of the object is introduced.
+    pub(super) fn owned_list_element<'e>(
+        &self,
+        value: &'e Expr,
+        types: &Types,
+    ) -> Option<&'e Expr> {
+        let ExprKind::Index {
+            expr,
+            args,
+            safe: false,
+        } = &value.kind
+        else {
+            return None;
+        };
+        let [index] = args.as_slice() else {
+            return None;
+        };
+        let (kind, item) = self.collections.checked(types.of(expr)?)?;
+        (kind == CollectionKind::List
+            && self.class_name(item).is_some()
+            && types.of(value)? == item
+            && types.of(index)? == &Type::I32
+            && (self.instance_field(expr, types).is_some()
+                || matches!(expr.kind, ExprKind::Ident(_))
+                    && types.is_local(expr)
+                    && !self.borrowed_parameter(expr, types)))
+        .then_some(expr.as_ref())
     }
 
     pub(super) fn class_argument(&self, arg: &Arg, types: &Types) -> Result<String> {

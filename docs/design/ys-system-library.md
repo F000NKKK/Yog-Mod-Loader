@@ -564,6 +564,19 @@ tick or Minecraft speedups. Reproduce via `extrema_rust_bench.txt` and
 
 Native sealed classes can initialize private list storage at declaration and run a checked constructor body on the fresh instance. Multiple constructors use the checked overload index; the original first constructor remains `new`, and subsequent overloads have distinct `new_overload_N` entry points. Borrowed flat-array arguments are passed as slices, and ownership checks still reject incomplete fields, aliasing and constructor chains outside this subset.
 
+A concrete, owned native `List<T>` can also store exact project-local sealed
+classes. Each element is an inline owned Rust value, not a boxed reference.
+Fresh objects and explicit moves can be added or inserted; indexed method
+and property access borrows the element in place. Count, Clear, RemoveAt and
+Reverse retain the same list order and ownership. Readonly receivers cannot
+mutate an element. Copying, escaping an element as an alias, class-list
+interface views, borrowed list parameters, cloning constructors and
+equality/search operations remain unsupported until their ownership semantics
+can be represented exactly on both backends. Tests exercise actual generated
+Rust (Debug and optimized) and JVM code across growth, mutation, insertion,
+reverse, removal and reuse.
+
+
 Exceptions aren't Yog Script's way: what fails gives a `Result` or `T?`
 (`TryGetValue`, `TryParse` give the value or `null`, no `out`), what can't
 go on panics (`list[99]` out of range, `Dequeue` on an empty queue) — a

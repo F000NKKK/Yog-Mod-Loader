@@ -156,6 +156,14 @@ impl Scope<'_> {
 
     pub(super) fn decl_type(&self, ty: &ast::Type) -> Result<String> {
         if let Some((kind, item)) = self.collections.written(ty) {
+            if let Some(class) = self.sealed_class_decl(item) {
+                if kind != yog_script_analyze::CollectionKind::List {
+                    return Err(
+                        "native owned class collections require concrete List storage".into(),
+                    );
+                }
+                return Ok(format!("Vec<Ys{class}>"));
+            }
             let item = self.decl_type(item)?;
             if (item == "u8" && kind != yog_script_analyze::CollectionKind::List)
                 || item.starts_with("Vec<")
@@ -279,6 +287,14 @@ impl Scope<'_> {
 
     pub(super) fn checked_type(&self, ty: &Type) -> Result<String> {
         if let Some((kind, item)) = self.collections.checked(ty) {
+            if let Some(class) = self.class_name(item) {
+                if kind != yog_script_analyze::CollectionKind::List {
+                    return Err(
+                        "native owned class collections require concrete List storage".into(),
+                    );
+                }
+                return Ok(format!("Vec<Ys{class}>"));
+            }
             if item == &Type::U8 && kind != yog_script_analyze::CollectionKind::List {
                 return Err("native byte collection requires concrete List storage".into());
             }
@@ -1270,9 +1286,11 @@ fn call(
                         .is_some_and(|members| members.contains(name))
                 });
                 if !readonly
-                    && scope.instance_field(expr, types).is_some_and(|field| {
+                    && (scope.instance_field(expr, types).is_some_and(|field| {
                         scope.readonly_receiver || scope.readonly_fields.contains(field)
-                    })
+                    }) || scope
+                        .owned_list_element(expr, types)
+                        .is_some_and(|list| !collections::mutable_list_place(list, types, scope)))
                 {
                     return Err("native readonly owned field cannot be mutated".into());
                 }
