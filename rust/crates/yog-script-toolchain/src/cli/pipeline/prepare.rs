@@ -14,6 +14,8 @@ use yog_ids::{build_problem, rust_crate};
 
 use super::steps::warn_all;
 use super::targets::{cargo_command, generate_rust_toolchain, require_profile_toolchain};
+use crate::script::{dependency_exports, native::NativeUnit, targets::TargetPlan};
+use yog_script_build::native::DependencyImportSnapshot;
 
 /// A mod project made ready for cargo: `obj/` (Cargo.toml, generated
 /// `.yui` screen code, toolchain, lock) written, translations compiled.
@@ -34,7 +36,9 @@ pub(crate) fn prepare() -> Result<Prepared, String> {
     require_profile_toolchain()?;
     let root = project_root()?;
     let mut meta = read_meta(&root).map_err(|e| diagnostics::failed(build_problem::MANIFEST, e))?;
-    let targets = crate::script::targets::TargetPlan::read(&root, &meta)
+    let mut targets = TargetPlan::read(&root, &meta)
+        .map_err(|e| diagnostics::failed(build_problem::MANIFEST, e))?;
+    let imports = prepare_dependency_imports(&root, &meta, &mut targets)
         .map_err(|e| diagnostics::failed(build_problem::MANIFEST, e))?;
     let native = crate::script::native::generate(&root, &meta, &targets)?;
     // Resources first: `.yui` screens and yog.toml (name, description,
@@ -58,6 +62,7 @@ pub(crate) fn prepare() -> Result<Prepared, String> {
     script_lib::write(&root, content.source.is_some(), native)?;
     let build_dir = write_build_dir(&root, &meta, native)?;
     settle_lock(&root, &build_dir)?;
+    publish_dependency_imports(&root, &build_dir, &meta, imports, true)?;
     Ok(Prepared {
         root,
         meta,
@@ -66,6 +71,61 @@ pub(crate) fn prepare() -> Result<Prepared, String> {
         content,
         jvm,
     })
+}
+
+/// Resolve declared exports before native script checking, using the same
+/// generated Cargo graph the project will build. Pure Rust/JVM projects
+/// do not need this additional preparation.
+pub(super) fn prepare_dependency_imports(
+    root: &Path,
+    meta: &YogToml,
+    targets: &mut TargetPlan,
+) -> Result<Vec<DependencyImportSnapshot>, String> {
+    if meta.mod_dependencies.is_empty() || targets.rust_sources().next().is_none() {
+        return Ok(Vec::new());
+    }
+    let native = if root
+        .join(yog_ids::project::SCRIPT_NATIVE)
+        .join(CARGO_TOML)
+        .is_file()
+    {
+        NativeUnit::Linked
+    } else {
+        NativeUnit::Absent
+    };
+    let benches = bench::discover(root).map_err(diagnostics::reported)?;
+    let build_dir = write_cargo_graph(root, meta, &benches, native)?;
+    let lock = restore_lock(root, &build_dir)?;
+    update_old_deps(&build_dir, &lock);
+    let packages = dependency_exports::graph(&build_dir, &meta.mod_dependencies, false)?;
+    let snapshots = packages
+        .iter()
+        .map(|package| package.snapshot(root))
+        .collect::<Result<Vec<_>, _>>()?;
+    for snapshot in &snapshots {
+        targets
+            .imports
+            .add_dependency(&snapshot.mod_id, &snapshot.metadata)?;
+    }
+    for (address, reason) in targets.imports.unsupported() {
+        eprintln!("warning: Rust export {address} is not yet available to Yog Script: {reason}");
+    }
+    Ok(snapshots)
+}
+
+pub(super) fn publish_dependency_imports(
+    root: &Path,
+    build_dir: &Path,
+    meta: &YogToml,
+    snapshots: Vec<DependencyImportSnapshot>,
+    locked: bool,
+) -> Result<(), String> {
+    if snapshots.is_empty() {
+        return Ok(());
+    }
+    let packages = dependency_exports::graph(build_dir, &meta.mod_dependencies, locked)?;
+    dependency_exports::verify(&packages, &snapshots)?;
+    DependencyImportSnapshot::write_cache(root, snapshots)
 }
 
 /// What forbids a mod's own `Cargo.toml`: the build writes the real one.

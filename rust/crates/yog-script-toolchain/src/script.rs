@@ -2,6 +2,7 @@
 //! `yog-script-analyzer`, shared by the standalone language server and this CLI.
 
 mod artifacts;
+pub(crate) mod dependency_exports;
 pub mod jvm;
 pub(crate) mod native;
 mod native_map;

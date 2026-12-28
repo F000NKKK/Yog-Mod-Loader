@@ -1,8 +1,12 @@
 //! Shared project-level Rust import discovery for the build and editor.
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+};
 
-use yog_codegen_ys::interop::decode_import_metadata;
-use yog_data::Diagnostic;
+use yog_codegen_ys::interop::{GeneratedImport, ImportMetadata, decode_import_metadata};
+use yog_data::{Diagnostic, Schema};
 use yog_formats::manifest::{ManifestFile, ScriptImport};
 
 use super::{
@@ -10,10 +14,119 @@ use super::{
     project::{import_declarations, lower_project_inner},
 };
 
+/// A dependency resolved by Cargo, with compiled metadata from that exact
+/// package. The editor consumes this same generated snapshot, never scans
+/// arbitrary registry directories or launches Cargo on each edit.
+#[derive(Clone, Schema)]
+pub struct DependencyImportSnapshot {
+    pub mod_id: String,
+    pub package_id: String,
+    pub api_package_id: Option<String>,
+    pub features: Vec<String>,
+    pub api_features: Vec<String>,
+    pub metadata: ImportMetadata,
+}
+
+#[derive(Schema)]
+struct DependencyImportCache {
+    manifest: String,
+    lock: String,
+    entries: Vec<DependencyImportSnapshot>,
+}
+
+fn cargo_lock(root: &Path) -> PathBuf {
+    root.join(yog_ids::project::OBJ).join("Cargo.lock")
+}
+
+fn cache_path(root: &Path) -> Result<PathBuf, String> {
+    let relative = Path::new(yog_ids::project::SCRIPT_IMPORT_CACHE);
+    let mut path = root.to_path_buf();
+    for component in relative
+        .parent()
+        .ok_or("missing import cache directory")?
+        .components()
+    {
+        path.push(component);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            _ => return Err(format!("not a generated directory: {}", path.display())),
+        }
+    }
+    let path = root.join(relative);
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() => Ok(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(path),
+        _ => Err(format!("not a generated file: {}", path.display())),
+    }
+}
+
+impl DependencyImportSnapshot {
+    pub fn write_cache(root: &Path, entries: Vec<Self>) -> Result<(), String> {
+        let path = cache_path(root)?;
+        let manifest = fs::read_to_string(root.join(yog_ids::file::MANIFEST))
+            .map_err(|error| error.to_string())?;
+        let lock = fs::read_to_string(cargo_lock(root)).map_err(|error| error.to_string())?;
+        let bytes = yog_data::to_bytes(&DependencyImportCache {
+            manifest,
+            lock,
+            entries,
+        });
+        if fs::read(&path).is_ok_and(|existing| existing == bytes) {
+            return Ok(());
+        }
+        fs::create_dir_all(path.parent().ok_or("missing import cache directory")?)
+            .map_err(|error| error.to_string())?;
+        // The editor can read while generation is running; publish only a
+        // complete cache. create_new prevents following a stale temp symlink.
+        use std::io::Write as _;
+        let temporary = path.with_extension(format!(
+            "tmp-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .map_err(|error| error.to_string())?;
+        let result = file.write_all(&bytes).and_then(|_| {
+            drop(file);
+            fs::rename(&temporary, &path)
+        });
+        if result.is_err() {
+            let _ = fs::remove_file(temporary);
+        }
+        result.map_err(|error| error.to_string())
+    }
+
+    fn read_cache(root: &Path, manifest: &str) -> Result<Vec<Self>, String> {
+        let path = cache_path(root)?;
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.to_string()),
+        };
+        let cache: DependencyImportCache = yog_data::read_bytes(&bytes)
+            .map_err(|error| format!("invalid generated import cache: {error:?}"))?;
+        let lock = match fs::read_to_string(cargo_lock(root)) {
+            Ok(lock) => lock,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.to_string()),
+        };
+        if cache.manifest != manifest || cache.lock != lock {
+            return Ok(Vec::new());
+        }
+        Ok(cache.entries)
+    }
+}
+
 /// A verified immutable snapshot of the native import selections.
 #[derive(Default)]
 pub struct ProjectImports {
     plans: Vec<NativeImportPlan>,
+    declarations: BTreeMap<String, String>,
+    unsupported: BTreeMap<String, String>,
 }
 
 impl ProjectImports {
@@ -38,8 +151,89 @@ impl ProjectImports {
                 .map_err(|error| format!("script.imports: {}: {error}", entry.address))?,
             );
         }
-        import_declarations(&plans)?;
-        Ok(Self { plans })
+        let declarations = import_declarations(&plans)?;
+        Ok(Self {
+            plans,
+            declarations,
+            unsupported: BTreeMap::new(),
+        })
+    }
+
+    /// Add a resolved dependency's compiled export metadata. Expose every
+    /// currently representable contract under its deterministic provider
+    /// class. Retain the reason for every unsupported contract so callers
+    /// can distinguish incomplete language support from a missing provider.
+    pub fn add_dependency(
+        &mut self,
+        mod_id: &str,
+        metadata: &ImportMetadata,
+    ) -> Result<(), String> {
+        let class = GeneratedImport::dependency_class(mod_id)?;
+        let mut addresses = std::collections::BTreeSet::new();
+        let mut next = Vec::new();
+        let mut unsupported = BTreeMap::new();
+        for contract in &metadata.contracts {
+            let address = &contract.descriptor.address;
+            let (owner, _) = yog_ids::split(address);
+            if owner != mod_id || !addresses.insert(address.as_str()) {
+                return Err(format!(
+                    "invalid or duplicate export contract for {mod_id}: {address}"
+                ));
+            }
+            // An older explicitly selected import still works. Do not
+            // generate an additional public alias for that same address.
+            if let Some(selected) = self
+                .plans
+                .iter()
+                .find(|plan| plan.generated.binding.address == *address)
+            {
+                let prior = &selected.generated.binding;
+                let resolved = NativeImportPlan::from_metadata(
+                    metadata,
+                    address,
+                    &prior.class_name,
+                    prior.optional_transport,
+                )
+                .map_err(|reason| {
+                    format!("resolved export {address} differs from explicit selection: {reason}")
+                })?;
+                if resolved.generated != selected.generated || resolved.rust != selected.rust {
+                    return Err(format!(
+                        "resolved export {address} differs from explicit selection"
+                    ));
+                }
+                continue;
+            }
+            match NativeImportPlan::from_metadata(metadata, address, &class, true) {
+                Ok(plan) => next.push(plan),
+                Err(reason) => {
+                    unsupported.insert(address.clone(), reason);
+                }
+            }
+        }
+        next.sort_by(|left, right| {
+            left.generated
+                .binding
+                .address
+                .cmp(&right.generated.binding.address)
+        });
+        let old_len = self.plans.len();
+        self.plans.extend(next);
+        match import_declarations(&self.plans) {
+            Ok(declarations) => {
+                self.declarations = declarations;
+                self.unsupported.extend(unsupported);
+                Ok(())
+            }
+            Err(error) => {
+                self.plans.truncate(old_len);
+                Err(error)
+            }
+        }
+    }
+
+    pub fn unsupported(&self) -> &BTreeMap<String, String> {
+        &self.unsupported
     }
 
     /// The editor reads the same manifest and snapshots; it never relies on
@@ -52,14 +246,18 @@ impl ProjectImports {
         };
         let manifest = yog_data::schema::from_toml::<ManifestFile>(&text)
             .map_err(|error| format!("{error:?}"))?;
-        Self::read(
+        let mut imports = Self::read(
             root,
             manifest
                 .value
                 .script
                 .as_ref()
                 .map_or(&[], |script| script.imports.as_slice()),
-        )
+        )?;
+        for entry in DependencyImportSnapshot::read_cache(root, &text)? {
+            imports.add_dependency(&entry.mod_id, &entry.metadata)?;
+        }
+        Ok(imports)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -67,8 +265,10 @@ impl ProjectImports {
     }
 
     pub fn declarations(&self) -> BTreeMap<&str, &str> {
-        // The selections were validated as one unit by read().
-        import_declarations(&self.plans).expect("verified project import declarations")
+        self.declarations
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect()
     }
 
     pub fn editor_sources(&self) -> Vec<(String, String)> {

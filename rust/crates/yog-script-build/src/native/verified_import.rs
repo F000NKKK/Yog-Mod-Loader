@@ -88,6 +88,12 @@ pub(super) fn call(
             .host_services
             .ok_or("verified import requires SDK")?
             .set(true);
+        scope
+            .classes
+            .ok_or("verified import requires project scope")?
+            .used_verified_imports
+            .borrow_mut()
+            .insert(index);
         Ok(format!(
             "yog_verified_import_{index}::invoke({})",
             values.join(", ")

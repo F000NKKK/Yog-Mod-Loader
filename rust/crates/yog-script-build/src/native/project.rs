@@ -67,18 +67,27 @@ pub fn lower_project_with_imports(
     lower_project_inner(files, None, &plans)
 }
 
-/// Validated shared declarations; duplicate classes or conflicting record contracts
-/// are never silently overwritten by another selected import.
+/// One class per dependency, with all selected methods in deterministic order.
+/// Identical shared records are emitted once; conflicting records, class
+/// owners or methods are rejected rather than overwritten.
 pub(super) fn import_declarations(
     plans: &[NativeImportPlan],
-) -> Result<BTreeMap<&str, &str>, String> {
+) -> Result<BTreeMap<String, String>, String> {
+    use yog_codegen_ys::interop::ResultBinding;
     let mut generated = BTreeMap::new();
     let mut record_contracts = BTreeMap::new();
-    let mut classes = BTreeSet::new();
+    let mut classes: BTreeMap<&str, (&str, BTreeMap<&str, &ResultBinding>)> = BTreeMap::new();
     for plan in plans {
         let binding = &plan.generated.binding;
-        if !classes.insert(binding.class_name.as_str()) {
-            return Err("duplicate verified import class".into());
+        let (provider, _) = yog_ids::split(&binding.address);
+        let (owner, methods) = classes
+            .entry(binding.class_name.as_str())
+            .or_insert_with(|| (provider, BTreeMap::new()));
+        if *owner != provider {
+            return Err("conflicting verified import class providers".into());
+        }
+        if methods.insert(&binding.method_name, binding).is_some() {
+            return Err("duplicate verified import method".into());
         }
         for record in &binding.records {
             if let Some(previous) = record_contracts.insert(record.name.as_str(), record)
@@ -87,12 +96,19 @@ pub(super) fn import_declarations(
                 return Err("conflicting verified import record contracts".into());
             }
         }
-        for file in &plan.generated.files {
-            if let Some(previous) = generated.insert(file.name.as_str(), file.source.as_str())
-                && previous != file.source.as_str()
-            {
-                return Err("conflicting verified import declaration files".into());
-            }
+    }
+    for (name, record) in record_contracts {
+        generated.insert(format!("{name}.ys"), record.source());
+    }
+    for (name, (_, methods)) in classes {
+        if generated
+            .insert(
+                format!("{name}.ys"),
+                ResultBinding::class_source(name, methods.into_values()),
+            )
+            .is_some()
+        {
+            return Err("verified import class collides with record".into());
         }
     }
     Ok(generated)
@@ -118,11 +134,10 @@ pub(super) fn lower_project_inner(
             "verified import file collides with authored source",
         ));
     }
-    files.extend(
-        generated
-            .iter()
-            .map(|(&name, &text)| NativeSource { name, text }),
-    );
+    files.extend(generated.iter().map(|(name, text)| NativeSource {
+        name: name.as_str(),
+        text: text.as_str(),
+    }));
     files.sort_unstable_by_key(|file| file.name);
     let mut names = BTreeSet::new();
     let mut problems = Vec::new();
@@ -209,15 +224,9 @@ fn lower_checked(
     checked: &[(NativeSource<'_>, Checked)],
     pending_tasks: bool,
     plans: &[NativeImportPlan],
-    generated: &BTreeMap<&str, &str>,
+    generated: &BTreeMap<String, String>,
 ) -> Result<RustSource, Vec<Diagnostic>> {
     let mut code = String::new();
-    for (index, plan) in plans.iter().enumerate() {
-        code.push_str(&format!(
-            "mod yog_verified_import_{index} {{\n{}\n}}\n",
-            plan.rust
-        ));
-    }
     let mut tasks = super::ready_task::Requirements::default();
     let mut providers = BTreeMap::new();
     let mut subscriptions = Vec::new();
@@ -283,13 +292,30 @@ fn lower_checked(
         }
     }
     if problems.is_empty() {
+        // The entire dependency surface is available to the analyzer, but
+        // only calls actually selected by native lowering produce wire
+        // adapters. Keep them in the shared prelude used by both flat and
+        // split compilation units, shifting authored fragment offsets.
+        let mut prelude = String::new();
+        for &index in classes.used_verified_imports.borrow().iter() {
+            prelude.push_str(&format!(
+                "mod yog_verified_import_{index} {{\n{}\n}}\n",
+                plans[index].rust
+            ));
+        }
+        for range in fragments.values_mut() {
+            range.start += prelude.len();
+            range.end += prelude.len();
+        }
+        code.insert_str(0, &prelude);
         let mut output = RustSource::new(code, providers);
         output.fragments = fragments;
         output.subscriptions = subscriptions;
         output.runtime_plan = tasks.runtime || classes.async_di.get();
         output.tasks = tasks;
         output.requires_di = classes.uses_di.get();
-        output.requires_sdk = classes.uses_sdk.get() || !plans.is_empty();
+        output.requires_sdk =
+            classes.uses_sdk.get() || !classes.used_verified_imports.borrow().is_empty();
         Ok(output.finish())
     } else {
         Err(problems)

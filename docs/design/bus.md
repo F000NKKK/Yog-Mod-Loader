@@ -359,8 +359,14 @@ provider wire layout, and terminal strings borrow the original owner.
 The outer transport absence, business error and optional success remain
 distinct, and integer widths come from the verified layout. Escaping or
 mutating decoded records/lists, unproved nested nullable access, and
-unsupported request shapes are refused. The standalone compiler API is available here; project-wide CLI
-configuration and JVM compound lowering remain separate stages.
+unsupported request shapes are refused. The project generator now resolves
+`[dependencies.exports]` through Cargo and captures compiled metadata from
+the exact package. New `yog publish exports` packages include the snapshot;
+older packages are captured by a host-only probe against the resolved SDK.
+Compatible methods share a provider class, and only referenced native adapters
+are emitted. Other signatures are diagnosed, not reconstructed from source.
+The same manifest/lock-validated generated cache serves the editor.
+JVM compound lowering remains a separate stage.
 
 ## Shared memory between Rust and Java
 

@@ -909,31 +909,37 @@ a complete native VM. Unsupported files are rejected instead of routed to JVM. O
 or files outside `src/`. A different target is a build setting, not a
 different dialect of `.ys`.
 
-Verified Rust Result contracts can be selected in the project manifest rather
-than written by hand. Keep the binary or textual metadata snapshot exported
-from the actual Rust import crate inside the project, and select its exact
-address and a unique declaration class:
+Verified Rust exports are discovered from the existing dependency declaration:
 
 ```toml
-[[script.imports]]
-metadata = "imports/pipes.ydata"
-address = "yog-pipes:network_info"
-class = "PipeNetworkImports"
-required = false
+[dependencies.exports]
+yog-pipes = "0.15.0"
 ```
 
-The build reads the same snapshot used by `yog generate imports`, validates
-the Rust layout and Schema together, and links an adapter into the native
-script unit. Generated declarations are published read-only under
-`obj/script-generated/imports/`; they are not JVM build inputs. The project
-analyzer resolves declarations directly from the selected snapshot, including
-before the first build. Changes to the snapshot are included in its source
-analysis. An invalid or missing snapshot, conflicting class/record definitions,
-or a selection without native sources fails the build. The default optional
-transport remains distinct from an error Result; `required = true` selects
-the required transport. The provider mod's normal runtime dependency must
-still be declared as appropriate. These contracts do not add JVM compound
-Result lowering or automatic downloading of metadata.
+A native Yog Script source can call the generated provider class directly:
+
+```csharp
+let reply = YogPipes.NetworkInfo(capability, position);
+```
+
+The generator resolves the project's actual Cargo dependency graph, including
+renames, versions, features and patches. `yog publish exports` includes the
+compiled contract snapshot with the exports crate; legacy crates without it
+are captured by a host-only probe using the resolved SDK. The compiler checks
+Rust layout and Schema together, groups compatible methods under one
+provider class, and reports unavailable contracts with their reasons. Only
+adapters actually called by native code are linked. The same verified
+declarations are published under `obj/script-generated/imports/`; the editor
+uses the generated cache only when its manifest and Cargo lock still match.
+These declarations are not JVM build inputs.
+
+Existing explicit `[[script.imports]]` selections (metadata, address, class,
+optional required transport) remain supported and checked against the resolved
+dependency; they are not necessary for ordinary imports. The default optional
+transport remains distinct from an error Result; a provider's normal runtime
+dependency must still be declared as appropriate. The automatic surface
+only includes signatures supported by the native backend; it does not add
+JVM compound Result lowering.
 
 A native mod's parameterless constructor may subscribe to unkeyed SDK events
 using the existing Yog Script surface:

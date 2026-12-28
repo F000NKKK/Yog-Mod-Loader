@@ -105,7 +105,7 @@ pub(super) fn publish<'a>(
     Ok(())
 }
 
-fn verify_ancestors(root: &Path, relative: &Path) -> Result<(), String> {
+pub(super) fn verify_ancestors(root: &Path, relative: &Path) -> Result<(), String> {
     let mut current = root.to_path_buf();
     for part in relative.components() {
         current.push(part);
@@ -118,7 +118,7 @@ fn verify_ancestors(root: &Path, relative: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn verify_file(path: &Path) -> Result<(), String> {
+pub(super) fn verify_file(path: &Path) -> Result<(), String> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),

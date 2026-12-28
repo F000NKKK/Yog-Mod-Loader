@@ -7,7 +7,10 @@ use crate::project::{bench, script_lib};
 use crate::ui::yui;
 use crate::{content, diagnostics, yres};
 
-use super::prepare::{read_meta, resolve_metadata, restore_lock, write_cargo_graph};
+use super::prepare::{
+    prepare_dependency_imports, publish_dependency_imports, read_meta, resolve_metadata,
+    restore_lock, write_cargo_graph,
+};
 use super::steps::warn_all;
 
 /// Generate the analysis graph and the actual generated bindings. An
@@ -22,18 +25,24 @@ pub(crate) fn prepare() -> Result<PathBuf, String> {
     let benches = benchmarks(&root);
     // Guarantee a crate root even for a newly-created Script-only project,
     // before best-effort content generation.
-    let native = match crate::script::targets::TargetPlan::read(&root, &meta)
-        .and_then(|targets| crate::script::native::generate(&root, &meta, &targets))
-    {
-        Ok(native) => native,
-        Err(error) => {
-            partial("native script binding", error);
-            crate::script::native::NativeUnit::Absent
-        }
-    };
+    let mut imports = Vec::new();
+    let native =
+        match crate::script::targets::TargetPlan::read(&root, &meta).and_then(|mut targets| {
+            imports = prepare_dependency_imports(&root, &meta, &mut targets)?;
+            crate::script::native::generate(&root, &meta, &targets)
+        }) {
+            Ok(native) => native,
+            Err(error) => {
+                partial("native script binding", error);
+                crate::script::native::NativeUnit::Absent
+            }
+        };
     script_lib::write(&root, root.join(content::GENERATED_FILE).is_file(), native)?;
     let build_dir = write_cargo_graph(&root, &meta, &benches, native)?;
     restore_lock(&root, &build_dir)?;
+    if let Err(error) = publish_dependency_imports(&root, &build_dir, &meta, imports, false) {
+        partial("Rust export contracts", error);
+    }
     generate_content(&root, &meta, &refs);
     generate_screens(&root, &refs);
     if let Err(error) =

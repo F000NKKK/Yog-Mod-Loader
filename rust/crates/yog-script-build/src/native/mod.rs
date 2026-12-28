@@ -23,7 +23,7 @@ pub use project::{
     NativeImportSpec, NativeSource, lower_project, lower_project_with_imports,
     lower_project_with_runtime,
 };
-pub use project_imports::ProjectImports;
+pub use project_imports::{DependencyImportSnapshot, ProjectImports};
 pub use provider::{Provider, ProviderParameter, Scalar, WireType};
 pub use source_map::{SourceAnchor, source_anchors};
 
@@ -46,6 +46,7 @@ struct PublicClassMembers<'a> {
     static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     stateless_mod_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     verified_imports: &'a [NativeImportPlan],
+    used_verified_imports: std::cell::RefCell<BTreeSet<usize>>,
     rust_imports: BTreeMap<&'a str, BTreeSet<&'a str>>,
     async_static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     readonly_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,

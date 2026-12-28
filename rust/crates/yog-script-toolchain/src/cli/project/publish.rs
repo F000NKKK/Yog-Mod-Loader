@@ -69,6 +69,90 @@ fn write_crate(dir: &std::path::Path, c: &Crate, manifest: &YogToml) -> Result<(
     write_file(
         &dir.join(yog_ids::project::SRC).join("lib.rs"),
         lib_rs.as_bytes(),
+    )?;
+    let functions = c.items.iter().any(|item| {
+        item.kind == exports::ExportKind::Fn && exports::import_signature(&item.source).is_some()
+    });
+    write_contracts(dir, &c.name, &c.mod_id, functions)
+}
+
+/// Capture the actual compiled Schema and Rust layout, not a reconstruction
+/// from source tokens. The ephemeral example is never part of the package.
+fn write_contracts(
+    dir: &std::path::Path,
+    crate_name: &str,
+    mod_id: &str,
+    functions: bool,
+) -> Result<(), String> {
+    use yog_codegen_ys::interop::{ImportMetadata, decode_import_metadata};
+    let destination = dir.join(yog_ids::file::EXPORT_CONTRACTS);
+    if !functions {
+        let metadata = ImportMetadata {
+            contracts: vec![],
+            requests: vec![],
+            result_contracts: vec![],
+            result_layouts: vec![],
+        };
+        return write_file(&destination, &yog_data::to_bytes(&metadata));
+    }
+    const EXAMPLE: &str = "yog_capture_export_contracts";
+    let examples = dir.join("examples");
+    let source = examples.join(format!("{EXAMPLE}.rs"));
+    std::fs::create_dir_all(&examples).map_err(|error| error.to_string())?;
+    write_file(&source, contract_example(crate_name).as_bytes())?;
+    // Declare the temporary target explicitly: normalized Cargo packages
+    // set autoexamples = false. Restore the exact publication manifest
+    // before packaging, including when Cargo fails.
+    let manifest = dir.join("Cargo.toml");
+    let original = std::fs::read_to_string(&manifest).map_err(|error| error.to_string())?;
+    let temporary = format!(
+        "{original}\n[[example]]\nname = {EXAMPLE:?}\npath = {:?}\n",
+        format!("examples/{EXAMPLE}.rs")
+    );
+    write_file(&manifest, temporary.as_bytes())?;
+    let result = crate::cli::pipeline::targets::cargo_command().and_then(|mut cargo| {
+        cargo
+            .args([
+                "run",
+                "--quiet",
+                "--example",
+                EXAMPLE,
+                "--",
+                yog_ids::file::EXPORT_CONTRACTS,
+            ])
+            .current_dir(dir)
+            .status()
+            .map_err(|error| format!("compiling export contracts: {error}"))
+    });
+    write_file(&manifest, original.as_bytes())?;
+    std::fs::remove_file(&source).map_err(|error| error.to_string())?;
+    std::fs::remove_dir(&examples).map_err(|error| error.to_string())?;
+    if !result?.success() {
+        return Err(
+            "cannot compile export contracts; use an SDK with Rust import metadata support".into(),
+        );
+    }
+    let bytes = std::fs::read(&destination).map_err(|error| error.to_string())?;
+    let metadata = decode_import_metadata(&bytes)?;
+    if metadata.contracts.is_empty()
+        || metadata
+            .contracts
+            .iter()
+            .any(|contract| yog_ids::split(&contract.descriptor.address).0 != mod_id)
+    {
+        return Err("compiled export contracts do not match the published mod".into());
+    }
+    Ok(())
+}
+
+fn contract_example(crate_name: &str) -> String {
+    format!(
+        r#"fn main() -> std::io::Result<()> {{
+    let path = std::env::args_os().nth(1).expect("metadata path");
+    let metadata = {crate_name}::__yog_import_metadata();
+    std::fs::write(path, yog_api::yog_data::to_bytes(&metadata))
+}}
+"#
     )
 }
 
@@ -111,3 +195,64 @@ pub(crate) fn publish_exports(dry_run: bool) -> Result<(), String> {
 
 /// Where exports crates are generated, under `obj/`.
 const EXPORTS_DIR: &str = "exports";
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    use std::{fs, path::PathBuf};
+    use yog_codegen_ys::interop::decode_import_metadata;
+
+    #[test]
+    #[ignore = "requires published Yog Pipes 0.15.0 source and the VLSI legacy reference"]
+    fn compiled_export_contract_is_in_package_without_ephemeral_example() {
+        let pipes = PathBuf::from(
+            std::env::var_os("YOG_PIPES_EXPORT_FIXTURE").expect("published Pipes fixture"),
+        );
+        let vlsi = PathBuf::from(std::env::var_os("YOG_VLSI_FIXTURE").expect("VLSI reference"));
+        let api = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../yog-api")
+            .canonicalize()
+            .unwrap();
+        let directory =
+            std::env::temp_dir().join(format!("yog-publish-contracts-{}", std::process::id()));
+        fs::create_dir_all(directory.join("src")).unwrap();
+        let mut cargo = fs::read_to_string(pipes.join("Cargo.toml")).unwrap();
+        cargo.push_str(&format!(
+            "\n[patch.crates-io]\nyog-api = {{ path = {:?} }}\n",
+            api.to_str().unwrap()
+        ));
+        fs::write(directory.join("Cargo.toml"), cargo).unwrap();
+        fs::copy(pipes.join("src/lib.rs"), directory.join("src/lib.rs")).unwrap();
+        fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"),
+            directory.join("Cargo.lock"),
+        )
+        .unwrap();
+        write_contracts(&directory, "yog_pipes_exports", "yog-pipes", true).unwrap();
+        let actual = fs::read(directory.join(yog_ids::file::EXPORT_CONTRACTS)).unwrap();
+        let previous = fs::read(vlsi.join("imports/pipes.ydata")).unwrap();
+        assert_eq!(
+            decode_import_metadata(&actual).unwrap(),
+            decode_import_metadata(&previous).unwrap()
+        );
+        assert!(!directory.join("examples").exists());
+        let list = crate::cli::cargo_command()
+            .unwrap()
+            .args(["package", "--list", "--allow-dirty", "--offline"])
+            .current_dir(&directory)
+            .output()
+            .unwrap();
+        assert!(
+            list.status.success(),
+            "{}",
+            String::from_utf8_lossy(&list.stderr)
+        );
+        let list = String::from_utf8(list.stdout).unwrap();
+        assert!(
+            list.lines()
+                .any(|name| name == yog_ids::file::EXPORT_CONTRACTS)
+        );
+        assert!(!list.contains("yog_capture_export_contracts"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+}

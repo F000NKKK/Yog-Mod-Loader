@@ -27,6 +27,8 @@ names! {
     file {
         /// A mod's manifest.
         MANIFEST = crate::concatcp!(crate::ns::YOG, crate::sep::DOT, "toml"),
+        /// Compiled export contracts published with a generated exports crate.
+        EXPORT_CONTRACTS = crate::concatcp!("exports", crate::sep::DOT, crate::Format::Data.ext()),
         /// The versions a mod's build resolved.
         LOCK = crate::concatcp!(crate::ns::YOG, crate::sep::DOT, "lock"),
     }
@@ -98,6 +100,10 @@ names! {
         SCRIPT_GENERATED = crate::concatcp!(crate::project::OBJ, crate::sep::PATH, "script-generated"),
         /// Checked Rust import declarations for the project editor.
         SCRIPT_IMPORTS = crate::concatcp!(crate::project::SCRIPT_GENERATED, crate::sep::PATH, crate::script_manifest::IMPORTS),
+        /// Resolved native export contracts shared by the generator and editor.
+        SCRIPT_IMPORT_CACHE = crate::concatcp!(crate::project::SCRIPT_GENERATED, crate::sep::PATH, "export-contracts", crate::sep::DOT, crate::Format::Data.ext()),
+        /// Temporary Cargo probes for legacy Rust export packages.
+        SCRIPT_EXPORT_PROBES = crate::concatcp!(crate::project::SCRIPT_GENERATED, crate::sep::PATH, "export-probes"),
         /// The actual linked native script unit.
         SCRIPT_NATIVE = crate::concatcp!(crate::project::OBJ, crate::sep::PATH, "yog-script-native"),
         /// What `yog build` makes (as .NET's `bin/`): the `.yog`, one a

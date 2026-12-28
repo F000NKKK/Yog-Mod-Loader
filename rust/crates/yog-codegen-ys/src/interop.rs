@@ -112,6 +112,25 @@ impl ResultBinding {
         )
     }
 
+    /// A dependency's imports share one class. The caller validates that
+    /// methods, records and provider ownership do not collide before grouping.
+    pub fn class_source<'a>(
+        class_name: &str,
+        bindings: impl IntoIterator<Item = &'a Self>,
+    ) -> String {
+        let methods = bindings
+            .into_iter()
+            .map(Self::method_source)
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "using Yog.Native;\n{}\npublic class {} {{\n    {}\n}}\n",
+            collection_using(&methods),
+            Ys::ident(class_name),
+            methods.replace('\n', "\n    ")
+        )
+    }
+
     /// One source type per file. This is a checked declaration surface,
     /// not a claim that compound reply lowering already exists.
     pub fn files(&self) -> BTreeMap<String, String> {
@@ -122,12 +141,7 @@ impl ResultBinding {
             .collect::<BTreeMap<_, _>>();
         files.insert(
             format!("{}.ys", self.class_name),
-            format!(
-                "using Yog.Native;\n{}\npublic class {} {{\n    {}\n}}\n",
-                collection_using(&self.method_source()),
-                Ys::ident(&self.class_name),
-                self.method_source().replace('\n', "\n    ")
-            ),
+            Self::class_source(&self.class_name, [self]),
         );
         files
     }
@@ -150,6 +164,16 @@ pub struct GeneratedFile {
 }
 
 impl GeneratedImport {
+    /// Public class name of a dependency, using the same casing rules as
+    /// individual exported methods. No authored import table is necessary.
+    pub fn dependency_class(mod_id: &str) -> Result<String> {
+        let class = pascal(mod_id);
+        if !yog_ids::valid_namespace(mod_id) || !identifier(&class) {
+            return Err(format!("invalid Rust export dependency name: {mod_id}"));
+        }
+        Ok(class)
+    }
+
     /// Select exactly one contract of each kind. Unrelated or unsupported
     /// services remain in the snapshot; duplicate/missing entries for the
     /// requested service cannot be silently resolved by list order.
