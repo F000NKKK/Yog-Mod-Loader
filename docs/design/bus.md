@@ -335,6 +335,17 @@ is `TryImport`; `--required` uses `Import`. The editor and CLI can read the
 same document, without reconstructing the wire types. Runtime lowering of
 compound calls remains separate.
 
+The checked binding also retains the exact Rust layouts, rather than asking
+backends to parse the authored type strings. The native compiler's
+`NativeImportPlan::from_metadata` renders an owned adapter with generated
+Schema wire records (canonical field renames, nested records, vectors and
+exact scalar widths). Its `invoke` calls the existing checked Result
+transport, including the record decoder for optional named successes.
+Unsupported provider defaults, range constraints and non-scalar error
+payloads are rejected rather than inferred. This is a compiler backend
+component; binding an authored Yog Script call and its record lifetimes to
+this adapter is a separate lowering step.
+
 ## Shared memory between Rust and Java
 
 Rust and Java live in one process, so a message needn't be copied into a

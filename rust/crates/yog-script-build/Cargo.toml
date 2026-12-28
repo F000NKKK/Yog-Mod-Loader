@@ -12,6 +12,8 @@ description = "Yog Script's compiler: a .ys/.yns source checked against the game
 substrate-process = { workspace = true }
 # Yog Script's names.
 yog-script-ids = { workspace = true }
+# Exact offline Rust import plans from the shared generator.
+yog-codegen-ys = { workspace = true }
 yog-script-analyze = { workspace = true }
 yog-script-run = { workspace = true }
 yog-script-java = { workspace = true }
@@ -24,6 +26,7 @@ yog-ids = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
+yog-api = { workspace = true }
 # Source-only generated-frame integration; no runtime in the compiler dependency graph.
 yog-script-runtime = { workspace = true }
 criterion = { workspace = true, features = ["cargo_bench_support"] }

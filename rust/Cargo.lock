@@ -2927,6 +2927,8 @@ dependencies = [
  "criterion",
  "substrate-data",
  "substrate-process",
+ "yog-api",
+ "yog-codegen-ys",
  "yog-data",
  "yog-home",
  "yog-ids",

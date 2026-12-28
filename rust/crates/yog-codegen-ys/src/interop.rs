@@ -11,11 +11,10 @@ use yog_data::{
     Schema, ShapeDoc,
     schema::{DefinitionDoc, ShapeNode},
 };
-pub use yog_event::bus::ImportMetadata;
 use yog_event::bus::{
     AddressKind, ImportContract, ImportRequestLayout, ResultImportContract, ResultImportLayout,
-    RustLayout, RustScalar,
 };
+pub use yog_event::bus::{ImportMetadata, RustLayout, RustScalar};
 use yog_script_analyze::words;
 use yog_script_ids::{clr, system};
 
@@ -30,6 +29,7 @@ pub struct FieldBinding {
     pub name: String,
     pub wire_name: String,
     pub ty: String,
+    pub layout: RustLayout,
     pub required: bool,
     pub shape: ShapeNode,
     pub range: Option<[f64; 2]>,
@@ -70,6 +70,8 @@ pub struct ResultBinding {
     pub parameters: Vec<FieldBinding>,
     pub success: String,
     pub error: String,
+    pub success_layout: RustLayout,
+    pub error_layout: RustLayout,
     pub optional_transport: bool,
     pub records: Vec<RecordBinding>,
 }
@@ -271,6 +273,7 @@ pub fn result_binding(
             name,
             wire_name: param.name.clone(),
             ty: builder.ty(&param.layout, schema, shape, false)?,
+            layout: param.layout.clone(),
             required,
             shape: shape.clone(),
             range,
@@ -288,6 +291,8 @@ pub fn result_binding(
         parameters,
         success,
         error,
+        success_layout: layout.success.clone(),
+        error_layout: layout.error.clone(),
         optional_transport,
         records: builder.records.into_values().collect(),
     })
@@ -371,6 +376,7 @@ impl Builder {
                         name,
                         wire_name: wire.name.clone(),
                         ty: self.ty(&field.layout, doc, &wire.shape, false)?,
+                        layout: field.layout.clone(),
                         required: wire.required,
                         shape: wire.shape.clone(),
                         range: wire.range,
