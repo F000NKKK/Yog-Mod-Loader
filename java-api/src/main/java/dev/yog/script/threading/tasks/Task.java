@@ -28,6 +28,17 @@ public class Task {
 
     private volatile int state = RUNNING;
     private volatile Throwable failure;
+    // Only actual pending activation waits use this edge. The graph gate
+    // is independent of task publication; ordinary tasks leave it null.
+    volatile Task activationWait;
+
+    final boolean activationSettled() {
+        return state != RUNNING;
+    }
+
+    Task activationTarget() {
+        return this;
+    }
     /** Guarded by {@code this}. */
     private List<Runnable> waiting = new ArrayList<>();
 
@@ -380,6 +391,7 @@ public class Task {
             waiting = List.of();
             notifyAll();
         }
+        ActivationDependency.clear(this);
         publishObservers(woken, Runnable::run);
         return true;
     }

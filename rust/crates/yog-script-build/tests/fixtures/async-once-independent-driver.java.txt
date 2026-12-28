@@ -1,0 +1,142 @@
+((java.util.function.Supplier<String>) () -> {
+    class Probe {
+        void check(boolean condition, String reason) {
+            if (!condition) throw new AssertionError(reason);
+        }
+        void released(dev.yog.script.threading.tasks.Task task) {
+            try {
+                var edge=dev.yog.script.threading.tasks.Task.class.getDeclaredField("activationWait");
+                edge.setAccessible(true);
+                check(edge.get(task)==null,"completed activation retained wait edge");
+            } catch(ReflectiveOperationException error){throw new AssertionError(error);}
+        }
+        void cycle(dev.yog.script.threading.tasks.Task task) {
+            try {
+                check(task.Wait(dev.yog.script.TimeSpan.FromSeconds(2)), "independent activation hung");
+                throw new AssertionError("independent cycle succeeded");
+            } catch (IllegalStateException expected) {
+                check(task.IsFaulted() && expected.getMessage().contains("recursive AsyncOnce"),
+                    "wrong failure: " + task.failureOf());
+            }
+        }
+    }
+    var p=new Probe();
+    var first=t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+    var second=t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+    var firstGate=new dev.yog.script.threading.tasks.Task();
+    var secondGate=new dev.yog.script.threading.tasks.Task();
+    var pendingFirst=first.GetOrInitAsync(() -> t.AsyncOnceProbeScript.AsyncOnceProbe.Reenter(second,firstGate));
+    var pendingSecond=second.GetOrInitAsync(() -> t.AsyncOnceProbeScript.AsyncOnceProbe.Reenter(first,secondGate));
+    p.check(!pendingFirst.IsCompleted()&&!pendingSecond.IsCompleted(),"independent reservations already settled");
+    firstGate.finish();
+    p.check(!pendingFirst.IsCompleted()&&!pendingSecond.IsCompleted(),"one-way dependency already settled");
+    secondGate.finish();
+    p.cycle(pendingFirst);p.cycle(pendingSecond);
+    p.released(pendingFirst);p.released(pendingSecond);
+    p.check(first.Get()==null&&second.Get()==null,"failed reservations cached");
+    p.check(first.GetOrInitAsync(() -> dev.yog.script.threading.tasks.Task.FromResult(31)).Result()==31 &&
+            second.GetOrInitAsync(() -> dev.yog.script.threading.tasks.Task.FromResult(32)).Result()==32,
+            "cycle retry failed");
+
+    // A longer chain has no special-case depth or pair-only shortcut.
+    var cells=new java.util.ArrayList<dev.yog.script.AsyncOnce<Integer>>();
+    var gates=new java.util.ArrayList<dev.yog.script.threading.tasks.Task>();
+    var chain=new java.util.ArrayList<dev.yog.script.threading.tasks.Task1<Integer>>();
+    for(int i=0;i<12;i++){
+        cells.add(t.AsyncOnceProbeScript.AsyncOnceProbe.Cell());
+        gates.add(new dev.yog.script.threading.tasks.Task());
+    }
+    for(int i=0;i<12;i++){
+        int index=i;
+        chain.add(cells.get(i).GetOrInitAsync(() ->
+            t.AsyncOnceProbeScript.AsyncOnceProbe.Reenter(cells.get((index+1)%12),gates.get(index))));
+    }
+    for(int i=0;i<11;i++){
+        gates.get(i).finish();
+        for(var item:chain)p.check(!item.IsCompleted(),"open chain settled");
+    }
+    gates.get(11).finish();
+    for(var item:chain){p.cycle(item);p.released(item);}
+    for(var item:cells)p.check(item.Get()==null,"chain cached a fault");
+
+    // A discarded child awaits another activation, but the parent's result
+    // depends only on held. Tracking mere lookups would reject this graph.
+    var owner=t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+    var other=t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+    var held=new dev.yog.script.threading.tasks.Task1<Integer>();
+    var discardedGate=new dev.yog.script.threading.tasks.Task();
+    var otherGate=new dev.yog.script.threading.tasks.Task();
+    var discarded=new java.util.concurrent.atomic.AtomicReference<dev.yog.script.threading.tasks.Task1<Integer>>();
+    var ownerResult=owner.GetOrInitAsync(() -> {
+        discarded.set(t.AsyncOnceProbeScript.AsyncOnceProbe.Reenter(other,discardedGate));
+        return held;
+    });
+    var otherResult=other.GetOrInitAsync(() -> t.AsyncOnceProbeScript.AsyncOnceProbe.Reenter(owner,otherGate));
+    discardedGate.finish();otherGate.finish();
+    p.check(!ownerResult.IsCompleted()&&!otherResult.IsCompleted()&&!discarded.get().IsCompleted(),
+        "discarded child produced false cycle");
+    held.finish(55);
+    p.check(ownerResult.Result()==55&&otherResult.Result()==55&&discarded.get().Result()==55,
+        "valid dependency graph did not settle");
+
+    // Two independent native host factories may directly return one another's
+    // reservations. Both claimants rendezvous after the reservations exist.
+    var executor=java.util.concurrent.Executors.newFixedThreadPool(2, work -> {
+        var thread=new Thread(work);thread.setDaemon(true);return thread;
+    });
+    try {
+        for(int i=0;i<64;i++){
+            var left=t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+            var right=t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+            var barrier=new java.util.concurrent.CyclicBarrier(2);
+            var leftStart=executor.submit(() -> left.GetOrInitAsync(() -> {
+                try{barrier.await(2,java.util.concurrent.TimeUnit.SECONDS);}
+                catch(Exception error){throw new AssertionError(error);}
+                return right.GetOrInitAsync(() -> {throw new AssertionError("right admitted twice");});
+            }));
+            var rightStart=executor.submit(() -> right.GetOrInitAsync(() -> {
+                try{barrier.await(2,java.util.concurrent.TimeUnit.SECONDS);}
+                catch(Exception error){throw new AssertionError(error);}
+                return left.GetOrInitAsync(() -> {throw new AssertionError("left admitted twice");});
+            }));
+            p.cycle(leftStart.get(2,java.util.concurrent.TimeUnit.SECONDS));
+            p.cycle(rightStart.get(2,java.util.concurrent.TimeUnit.SECONDS));
+            p.check(left.Get()==null&&right.Get()==null,"racing cycle cached");
+        }
+    } catch (Exception error) { throw new AssertionError(error); }
+    finally { executor.shutdownNow(); }
+
+    // Dynamic cached DI factories across two independent scopes. The scope
+    // lifetime observer and ConfigureAwait(false) are real wrapper tasks.
+    var countGate=new dev.yog.script.threading.tasks.Task();
+    var longGate=new dev.yog.script.threading.tasks.Task();
+    var countScope=new java.util.concurrent.atomic.AtomicReference<dev.yog.script.dependencyinjection.Scope>();
+    var longScope=new java.util.concurrent.atomic.AtomicReference<dev.yog.script.dependencyinjection.Scope>();
+    var countAttempts=new java.util.concurrent.atomic.AtomicInteger();
+    var longAttempts=new java.util.concurrent.atomic.AtomicInteger();
+    var countType=dev.yog.script.Type.Of(dev.yog.script.host.Int32.class);
+    var longType=dev.yog.script.Type.Of(dev.yog.script.host.Int64.class);
+    var builder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+    builder.<Integer>RegisterAsync(countType,dev.yog.script.dependencyinjection.Lifetime.Singleton,
+        () -> countAttempts.incrementAndGet()==1
+            ? t.AsyncOnceProbeScript.AsyncOnceProbe.CountAfter(countScope.get(),countGate)
+            : dev.yog.script.threading.tasks.Task.FromResult(new dev.yog.script.Shared<>(71)));
+    builder.<Long>RegisterAsync(longType,dev.yog.script.dependencyinjection.Lifetime.Singleton,
+        () -> longAttempts.incrementAndGet()==1
+            ? t.AsyncOnceProbeScript.AsyncOnceProbe.LongAfter(longScope.get(),longGate)
+            : dev.yog.script.threading.tasks.Task.FromResult(new dev.yog.script.Shared<>(72L)));
+    var root=builder.Build();
+    var scopeFirst=root.CreateScope();
+    var scopeSecond=root.CreateScope();
+    countScope.set(scopeFirst);longScope.set(scopeSecond);
+    var count=scopeFirst.<Integer>ResolveAsync(countType);
+    var quantity=scopeSecond.<Long>ResolveAsync(longType);
+    p.check(!count.IsCompleted()&&!quantity.IsCompleted(),"DI settled before gates");
+    countGate.finish();longGate.finish();
+    p.cycle(count);p.cycle(quantity);
+    p.check(scopeFirst.<Integer>ResolveAsync(countType).Result().Value()==71 &&
+        scopeSecond.<Long>ResolveAsync(longType).Result().Value()==72L &&
+        countAttempts.get()==2&&longAttempts.get()==2,"DI retry after independent cycle");
+    scopeFirst.Dispose();scopeSecond.Dispose();root.Dispose();
+    return "PASS";
+}).get()

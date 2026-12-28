@@ -112,8 +112,21 @@ registrations retain their existing synchronous `Once<T>` path.
 Async cached entries use one `AsyncOnce<T>` reservation. The factory starts
 outside the cache lock, concurrent callers await the same activation, and a
 fault releases the reservation and propagates the original failure to existing
-waiters. Later calls may retry. The native Rust `yog-di` contract follows the
-same rules, but the object-based Yog Script library is currently JVM-only.
+waiters. Later calls may retry. On the JVM a logical recursive lookup is
+rejected immediately. Independently initiated cached factories can also
+form an asynchronous wait cycle: each actual suspended state machine,
+reservation and DI lifetime forwarding task owns its pending dependency.
+The short graph gate checks and inserts a wait edge atomically; it does
+not run user callbacks or acquire Task monitors. Completion and resumption
+retire the edge. A discarded lookup or child task is not treated as an
+await by its parent; pending independent callers still share the cache.
+The cycle faults the affected activations and releases their reservations.
+This covers direct and generated async awaits in the activation flow
+(including uncaptured DI observation), not arbitrary pre-existing tasks,
+task combinators, blocking waits, transient-only cycles or native
+cross-flow cycle detection. The native Rust `yog-di` cache contract retains
+its own retry and shared-result behavior; the object-based Yog Script
+library is currently JVM-only.
 
 ### Asynchronous scoped and singleton teardown (JVM)
 

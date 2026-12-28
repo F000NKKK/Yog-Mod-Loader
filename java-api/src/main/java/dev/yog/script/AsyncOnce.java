@@ -3,6 +3,7 @@ package dev.yog.script;
 import dev.yog.script.threading.AsyncLocal;
 import dev.yog.script.threading.ExecutionContext;
 import dev.yog.script.threading.tasks.Task1;
+import dev.yog.script.threading.tasks.ActivationDependency;
 import java.util.Objects;
 
 /**
@@ -57,6 +58,17 @@ public final class AsyncOnce<T> extends TypedObject {
         return false;
     }
 
+    /** Runtime-only: pending async machines in the activation flow track
+     * their actual wait, rather than treating every lookup as a dependency. */
+    public static boolean hasActiveInitialization() {
+        for (Activation activation = INITIALIZING.Value(); activation != null; activation = activation.parent()) {
+            if (!activation.reservation().IsCompleted()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static IllegalStateException recursion() {
         return new IllegalStateException("recursive AsyncOnce initialization");
     }
@@ -75,6 +87,12 @@ public final class AsyncOnce<T> extends TypedObject {
         }
         if (activation == reservation) {
             fail(reservation, recursion());
+            return;
+        }
+        try {
+            ActivationDependency.link(reservation, activation);
+        } catch (IllegalStateException cycle) {
+            fail(reservation, cycle);
             return;
         }
         activation.onDoneUncaptured(() -> settle(reservation, activation));

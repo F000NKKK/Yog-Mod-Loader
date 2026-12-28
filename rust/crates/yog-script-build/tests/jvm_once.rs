@@ -25,3 +25,17 @@ fn asynchronous_once_detects_logical_cycles_without_rejecting_independent_caller
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn independent_cached_activations_cannot_wait_on_each_other() {
+    let Some(result) = support::run(
+        &[(
+            "AsyncOnceProbe.ys",
+            include_str!("fixtures/AsyncOnceProbe.ys"),
+        )],
+        include_str!("fixtures/async-once-independent-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

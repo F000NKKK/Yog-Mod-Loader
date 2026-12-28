@@ -99,6 +99,7 @@ public abstract class Async<T> implements Runnable {
             return;
         }
         WAITING.remove(this);
+        ActivationDependency.clear(task);
         // What it changes flows on in it, not back to whoever ran it.
         java.util.Map<Object, Object> outer = dev.yog.script.threading.ExecutionContext.capture();
         try {
@@ -117,6 +118,9 @@ public abstract class Async<T> implements Runnable {
     protected final boolean $suspend(Task awaited) {
         if (awaited.IsCompleted()) {
             return false;
+        }
+        if (dev.yog.script.AsyncOnce.hasActiveInitialization()) {
+            ActivationDependency.link(task, awaited);
         }
         WAITING.add(this);
         awaiting = awaited;

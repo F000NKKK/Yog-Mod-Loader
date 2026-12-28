@@ -98,6 +98,11 @@ public final class ScopeLifetime {
             return task;
         }
         Task1<T> observed = new Task1<>();
+        // This forwarding task settles only when the inner activation does.
+        // Preserve the actual edge for independently initiated DI cycles.
+        if (dev.yog.script.AsyncOnce.hasActiveInitialization()) {
+            dev.yog.script.threading.tasks.ActivationDependency.link(observed, task);
+        }
         task.onDoneUncaptured(() -> {
             leave();
             Throwable failure = task.failureOf();

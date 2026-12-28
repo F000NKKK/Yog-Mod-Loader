@@ -21,6 +21,11 @@ final class Uncaptured<TResult> extends Task1<TResult> {
     }
 
     @Override
+    Task activationTarget() {
+        return of;
+    }
+
+    @Override
     public boolean IsCompleted() {
         return of.IsCompleted();
     }
