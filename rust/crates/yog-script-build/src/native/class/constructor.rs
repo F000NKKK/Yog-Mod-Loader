@@ -6,7 +6,7 @@ use crate::native::{Result, constructor_symbol, emit};
 use std::collections::{BTreeMap, BTreeSet};
 use yog_script_analyze::{
     Checked, CollectionKind, Type, Types,
-    ast::{BinOp, Ctor, Decl, DeclKind, Expr, ExprKind, Field, Modifier, Pass, Stmt, UnOp},
+    ast::{Arg, BinOp, Ctor, Decl, DeclKind, Expr, ExprKind, Field, Modifier, Pass, Stmt, UnOp},
 };
 
 #[derive(Clone, Default)]
@@ -63,7 +63,9 @@ impl<'a> Fields<'a> {
         self.kinds.insert(name, declared);
         if let Some(value) = value {
             if !literal(value, types, scope)
-                && !fresh_class(value, |arg| literal(arg, types, scope))
+                && !fresh_class(value, |arg| {
+                    arg.pass.is_none() && literal(&arg.value, types, scope)
+                })
             {
                 return Err(
                     "native field initializer requires a scalar, constant-sized numeric array or fresh class with proven constant arguments"
@@ -344,16 +346,32 @@ fn literal(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> bool {
         || matches!(&value.kind, ExprKind::NewArray { sizes, .. } if sizes.iter().all(|size| constant_i32(size, types, scope)))
 }
 
-fn fresh_class(value: &Expr, valid: impl Fn(&Expr) -> bool) -> bool {
-    matches!(&value.kind, ExprKind::New { ty: Some(_), args, init, items } if init.is_empty() && items.is_empty() && args.as_deref().unwrap_or_default().iter().all(|arg| arg.name.is_none() && arg.pass.is_none() && valid(&arg.value)))
+fn fresh_class(value: &Expr, valid: impl Fn(&Arg) -> bool) -> bool {
+    matches!(&value.kind, ExprKind::New { ty: Some(_), args, init, items } if init.is_empty() && items.is_empty() && args.as_deref().unwrap_or_default().iter().all(|arg| arg.name.is_none() && valid(arg)))
+}
+
+/// Prove arguments cannot access the incomplete receiver. Exact constructor
+/// selection and the array transfer itself are checked by normal emission.
+fn constructor_argument(arg: &Arg, types: &Types, scope: &emit::Scope<'_>) -> bool {
+    let source = match (arg.pass, &arg.value.kind) {
+        (Some(Pass::Move), ExprKind::Ident(_)) => &arg.value,
+        (None, ExprKind::Move(source)) => source,
+        (None, _) => {
+            return literal(&arg.value, types, scope)
+                || (matches!(arg.value.kind, ExprKind::Ident(_)) && types.is_local(&arg.value));
+        }
+        _ => return false,
+    };
+    matches!(source.kind, ExprKind::Ident(_))
+        && types.is_local(source)
+        && matches!(types.of(source), Some(Type::Array(_, 1)))
+        && !scope.borrowed_parameter(source, types)
+        && !scope.mutable_borrowed_parameter(source, types)
 }
 
 fn constructor_value(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> bool {
     literal(value, types, scope)
-        || fresh_class(value, |arg| {
-            literal(arg, types, scope)
-                || (matches!(arg.kind, ExprKind::Ident(_)) && types.is_local(arg))
-        })
+        || fresh_class(value, |arg| constructor_argument(arg, types, scope))
         || matches!(&value.kind, ExprKind::Ident(_) if types.is_local(value))
         || matches!(&value.kind, ExprKind::Move(inner) if matches!(inner.kind, ExprKind::Ident(_)) && types.is_local(inner))
         || matches!(&value.kind, ExprKind::NewArray { sizes, .. } if sizes.iter().all(|size| constant_i32(size, types, scope) || types.is_local(size)))

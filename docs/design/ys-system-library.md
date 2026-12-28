@@ -562,7 +562,7 @@ warm benchmark. These are isolated exact query measurements, not VM
 tick or Minecraft speedups. Reproduce via `extrema_rust_bench.txt` and
 `extrema_bench.java.txt`.
 
-Native sealed classes can initialize private list storage at declaration and run a checked constructor body on the fresh instance. Multiple constructors use the checked overload index; the original first constructor remains `new`, and subsequent overloads have distinct `new_overload_N` entry points. Borrowed flat-array arguments are passed as slices, and ownership checks still reject incomplete fields, aliasing and constructor chains outside this subset.
+Native sealed classes can initialize private list storage at declaration and run a checked constructor body on the fresh instance. Multiple constructors use the checked overload index; the original first constructor remains `new`, and subsequent overloads have distinct `new_overload_N` entry points. Borrowed flat-array arguments are passed as slices, and ownership checks still reject incomplete fields, aliasing and constructor chains outside this subset. A direct class field initializer inside a constructor can also construct a fresh sealed object from explicitly moved owned flat arrays (for example, `_frame = new Frame(move words, budget);`). The selected constructor must accept the exact array type by ownership; borrowed parameters, field moves, aliases, repeated moves and receiver-dependent arguments remain rejected. The generated Rust transfers the original vector allocation, and the JVM retains the original array identity without copying.
 
 A concrete, owned native `List<T>` can also store exact project-local sealed
 classes. Each element is an inline owned Rust value, not a boxed reference.
