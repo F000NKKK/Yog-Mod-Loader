@@ -159,6 +159,7 @@ impl Index {
                         .insert((m.name.text.clone(), arity(&m.generics)), info);
                 }
                 DeclKind::Type { .. } => self.type_decl(d),
+                DeclKind::Mod { name, body } => self.mod_decl(&name.text, body),
                 DeclKind::Content { .. } => self.content_decl(d),
                 DeclKind::Enum { .. } => self.enum_decl(d),
                 DeclKind::Unit { name, .. } => {
@@ -217,6 +218,36 @@ impl Index {
                     .insert((of.0.clone(), e.text.clone()), attribute_text(m, EVENT));
             }
         }
+    }
+
+    /// Mods are actual authored class owners, not file-level methods.
+    /// Index them even in other project files, overriding a same-named
+    /// bundled type when the analyzer resolves the authored owner.
+    fn mod_decl(&mut self, name: &str, body: &[Decl]) {
+        self.declared(name, 0);
+        if !self.library {
+            self.intrinsics.remove(name);
+            self.hosts.remove(name);
+        }
+        let key = (name.to_owned(), 0);
+        self.body_members(&key, body);
+        self.note_shape(key.clone(), &Default::default(), body);
+        self.nested_types(name, body);
+        self.note_ctors(&key, body);
+        self.types.insert(
+            key,
+            Info {
+                kind: Kind::Class,
+                computed: computed(body),
+                bases: Vec::new(),
+                takes_args: body.iter().any(
+                    |member| matches!(&member.kind, DeclKind::Ctor(c) if !c.params.is_empty()),
+                ),
+                is_abstract: false,
+                record_params: Vec::new(),
+                record_fields: own_fields(body),
+            },
+        );
     }
 
     /// A class, struct, record or interface.

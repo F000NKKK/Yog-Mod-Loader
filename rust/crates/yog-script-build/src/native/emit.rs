@@ -33,7 +33,7 @@ pub(super) fn ident(prefix: &str, name: &str) -> Result<String> {
 }
 
 /// Local native scalar storage is independent of the existing provider wire ABI.
-fn local_only_type(ty: &ast::Type) -> Option<&'static str> {
+pub(super) fn local_only_type(ty: &ast::Type) -> Option<&'static str> {
     let TypeKind::Path { path, args } = &ty.kind else {
         return None;
     };
@@ -91,6 +91,7 @@ pub(super) struct Scope<'a> {
     pub(super) callbacks: BTreeMap<usize, callbacks::Callback>,
     pub collections: yog_script_analyze::CollectionKinds,
     pub owner: Option<&'a str>,
+    pub(super) stateless_mod: Option<&'a str>,
     /// A class instance receiver is in scope (not a static method).
     pub instance_receiver: bool,
     pub readonly_receiver: bool,
@@ -1112,6 +1113,13 @@ fn call(
         );
     }
     let receiver = match receiver {
+        None if scope.stateless_mod.is_some()
+            && method.owner_arity == 0
+            && method.owner.as_deref() == scope.stateless_mod
+            && scope.static_methods.contains(name) =>
+        {
+            String::new()
+        }
         None if method.owner.as_deref() == scope.owner && scope.owner.is_some() => {
             if scope.instance_receiver && scope.instance_methods.contains(name) {
                 "self.".to_owned()
@@ -1136,6 +1144,22 @@ fn call(
                     && method.owner.as_deref() == Some(owner.as_str()) =>
             {
                 "Self::".to_owned()
+            }
+            ExprKind::Ident(owner)
+                if scope.stateless_mod.is_some()
+                    && !types.is_local(expr)
+                    && method.owner_arity == 0
+                    && method.owner.as_deref() == Some(owner.as_str())
+                    && (scope.stateless_mod == Some(owner.as_str())
+                        && scope.static_methods.contains(name)
+                        || scope.classes.is_some_and(|classes| {
+                            classes
+                                .stateless_mod_methods
+                                .get(owner.as_str())
+                                .is_some_and(|members| members.contains(name))
+                        })) =>
+            {
+                String::new()
             }
             ExprKind::Ident(owner)
                 if !types.is_local(expr)

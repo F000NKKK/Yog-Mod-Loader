@@ -830,6 +830,15 @@ static i64 Double(i64 x) => x * 2;
   The native backend supports a narrower checked subset of scalar and
   freshly constructed flat text-record arguments, and non-escaping scalar
   `Result<T, string>` replies; see [native export calls](bus.md#calling-a-rust-export-from-native-yog-script).
+- Public static scalar methods in selected stateless `mod` files call
+  one another directly, including checked calls to another source's
+  authored module. The existing flattened `ys_Name` symbol remains the
+  native ABI; private methods are reachable only within their owner,
+  and duplicate native symbols or owners are rejected. Borrowed text
+  parameters retain their checked lifetime; no bus or reflection is
+  inserted. The JVM indexes a mod as its authored class owner, including
+  across files and when its name hides a bundled type. Calls from native
+  locked class scopes into stateless host-service methods remain excluded.
 - Native-only static mod functions can instead receive Rust callables as
   ordinary `Action` or `Func` parameters. Their checked scalar signatures
   become `impl FnMut(...)` in the generated Rust-facing API, so a Rust

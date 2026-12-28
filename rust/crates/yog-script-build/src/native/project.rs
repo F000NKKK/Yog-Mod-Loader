@@ -109,7 +109,10 @@ fn global_names(checked: &Checked) -> Vec<(u8, &str)> {
             DeclKind::Mod { name, body } if super::stateful_mod(body) => {
                 names.push((3, name.text.as_str()));
             }
-            DeclKind::Mod { body, .. } => {
+            DeclKind::Mod { name, body } => {
+                // A stateless owner can be reached from another selected
+                // source now, so its checked name must also be unique.
+                names.push((3, name.text.as_str()));
                 for member in body {
                     match &member.kind {
                         DeclKind::Method(method) => names.push((0, method.name.text.as_str())),
@@ -229,6 +232,22 @@ impl<'a> PublicClassMembers<'a> {
     /// Public members of authored classes; aliases must never cross out of
     /// the selected native partition.
     fn collect(&mut self, checked: &'a Checked) {
+        for decl in &checked.file.decls {
+            if let DeclKind::Mod { name, body } = &decl.kind
+                && !super::stateful_mod(body)
+                && decl.modifiers.is_empty()
+                && decl.attributes.is_empty()
+            {
+                let public = body
+                    .iter()
+                    .filter(|member| member.has(Modifier::Public))
+                    .filter_map(super::stateless_callable)
+                    .map(|method| method.name.text.as_str())
+                    .collect();
+                self.stateless_mod_methods
+                    .insert(name.text.as_str(), public);
+            }
+        }
         let Some(decl) = super::single_native_type(checked) else {
             return;
         };

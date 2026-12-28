@@ -36,6 +36,7 @@ struct PublicClassMembers<'a> {
     uses_sdk: std::cell::Cell<bool>,
     async_di: std::cell::Cell<bool>,
     static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    stateless_mod_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     rust_imports: BTreeMap<&'a str, BTreeSet<&'a str>>,
     async_static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     readonly_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
@@ -255,6 +256,13 @@ fn source<'a>(
         );
     }
     scope.host_services = Some(&classes.uses_sdk);
+    scope.stateless_mod = Some(&name.text);
+    scope.static_methods.extend(
+        body.iter()
+            .filter_map(stateless_callable)
+            .map(|method| method.name.text.as_str()),
+    );
+
     for decl in body {
         if let DeclKind::Field(field) = &decl.kind {
             let Some(value) = &field.value else {
@@ -358,6 +366,29 @@ fn source<'a>(
     let mut output = RustSource::new(code, providers);
     output.subscriptions = events.finish();
     Ok(output)
+}
+
+/// A direct mod-to-mod call has the stateless scalar ABI, with borrowed
+/// text parameters and no escaping callback, array or service frame.
+fn stateless_callable(decl: &Decl) -> Option<&Method> {
+    let DeclKind::Method(method) = &decl.kind else {
+        return None;
+    };
+    if !decl.attributes.is_empty()
+        || signature(decl, method).is_err()
+        || method.ret.as_ref().is_some_and(|ty| !stateless_scalar(ty))
+        || method
+            .params
+            .iter()
+            .any(|p| !stateless_scalar(&p.ty) && !emit::text::written_string(&p.ty))
+    {
+        return None;
+    }
+    Some(method)
+}
+
+fn stateless_scalar(ty: &yog_script_analyze::ast::Type) -> bool {
+    emit::local_only_type(ty).is_some() || matches!(WireType::parse(ty), Ok(WireType::Scalar(_)))
 }
 
 fn signature<'a>(decl: &Decl, method: &'a Method) -> Result<(&'a MethodBody, String)> {
