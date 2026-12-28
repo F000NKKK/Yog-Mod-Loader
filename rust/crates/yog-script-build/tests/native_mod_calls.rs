@@ -10,6 +10,12 @@ mod Signal {
     private static i32 Bias(i32 value) => value + 1;
     public static i32 Twice(i32 value) => Bias(Bias(value));
     public static bool Names(string first, string second) => first == second;
+    public static string? Error(bool fail) {
+        if (fail) { return "@世界"; }
+        return null;
+    }
+    private static string? PrivateError(bool fail) => Error(fail);
+    public static string? CheckError(bool fail) => PrivateError(fail);
 }
 "#;
 
@@ -18,6 +24,9 @@ mod Bus {
     public static u8 Send(u8 value) => Signal.Clamp(value);
     public static i32 Check(i32 value) => Signal.Twice(value);
     public static bool Text(string value) => Signal.Names(value, "@世界");
+    public static string? Forward(bool fail) => Signal.CheckError(fail);
+    public static string? Local(bool fail) { let result = Signal.Error(fail); return result; }
+    public static bool HasError(bool fail) { let result = Signal.Error(fail); return result != null; }
 }
 "#;
 
@@ -50,6 +59,11 @@ fn main() {{
     for value in [-100i32, 0, 100] {{ assert_eq!(ys_Check(value), value + 2); }}
     assert!(ys_Text("@世界"));
     assert!(!ys_Text(""));
+    for fail in [false, true] {{
+        assert_eq!(ys_Forward(fail).as_deref(), fail.then_some("@世界"));
+        assert_eq!(ys_Local(fail).as_deref(), fail.then_some("@世界"));
+        assert_eq!(ys_HasError(fail), fail);
+    }}
 }}
 "#,
             output.code
@@ -79,6 +93,9 @@ fn main() {{
 fn stateless_calls_do_not_grant_private_or_locked_class_access() {
     for source in [
         "mod Consumer { public static i32 Read() => Signal.Bias(1); }",
+        "mod Consumer { public static string? Read() => Signal.PrivateError(true); }",
+        "mod Consumer { public static string? Read() { let owned = Signal.Error(true); let alias = owned; return alias; } }",
+        "public sealed class Consumer { public static string? Read() => Signal.Error(true); }",
         "public sealed class Consumer { public static u8 Read(u8 n) => Signal.Clamp(n); }",
         "mod Consumer { public static i32 Read() => Missing.Other(1); }",
         "mod Consumer { public static u8 Clamp(u8 n) => n; }",
@@ -108,6 +125,12 @@ fn same_authored_stateless_module_calls_execute_on_the_jvm() {
         r#"((java.util.function.Supplier<String>) () -> {
             for(int n=0;n<256;n++) if(t.BusScript.Bus.Send(n)!=Math.min(n,15)) return "byte";
             if(t.BusScript.Bus.Check(100)!=102 || !t.BusScript.Bus.Text("@世界") || t.BusScript.Bus.Text("")) return "value";
+            for(boolean fail:new boolean[]{false,true}) {
+                String expected=fail?"@世界":null;
+                if(!java.util.Objects.equals(t.BusScript.Bus.Forward(fail),expected) ||
+                   !java.util.Objects.equals(t.BusScript.Bus.Local(fail),expected) ||
+                   t.BusScript.Bus.HasError(fail)!=fail) return "nullable";
+            }
             return "PASS";
         }).get()"#,
     ) else {

@@ -83,8 +83,8 @@ pub(super) fn local(
     Ok(Some((item.as_ref().clone(), code)))
 }
 
-/// The checked service or import owns this nullable text. Never accept
-/// arbitrary borrowed text or an unchecked provider result.
+/// A checked service, import or selected stateless module method owns this
+/// nullable text. Never accept arbitrary borrowed text or an unchecked result.
 pub(super) fn owned_text(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<String>> {
     if !matches!(types.of(value), Some(Type::Nullable(item)) if item.as_ref() == &Type::String) {
         return None;
@@ -95,7 +95,37 @@ pub(super) fn owned_text(value: &Expr, types: &Types, scope: &Scope<'_>) -> Opti
     if let Some(result) = super::sdk_service::call(value, callee, args, types, scope) {
         return Some(result);
     }
-    crate::native::rust_import::result::method(value, types, scope)
+    if let Some(result) = crate::native::rust_import::result::method(value, types, scope) {
+        return Some(result);
+    }
+    let method = types.method(value)?;
+    let owner = method.owner.as_deref()?;
+    if scope.stateless_mod.is_none() || method.owner_arity != 0 {
+        return None;
+    }
+    let selected = match &callee.kind {
+        ExprKind::Ident(name) if !types.is_local(callee) => {
+            scope.stateless_mod == Some(owner) && scope.static_methods.contains(name.as_str())
+        }
+        ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } => {
+            matches!(&expr.kind, ExprKind::Ident(receiver) if receiver == owner)
+                && !types.is_local(expr)
+                && (scope.stateless_mod == Some(owner)
+                    && scope.static_methods.contains(name.text.as_str())
+                    || scope.classes.is_some_and(|classes| {
+                        classes
+                            .stateless_mod_methods
+                            .get(owner)
+                            .is_some_and(|members| members.contains(name.text.as_str()))
+                    }))
+        }
+        _ => false,
+    };
+    selected.then(|| super::call(value, callee, args, types, scope))
 }
 
 pub(super) fn owned_text_return(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
@@ -128,7 +158,7 @@ pub(super) fn owned_text_return(value: &Expr, types: &Types, scope: &Scope<'_>) 
     {
         return ident("v", name);
     }
-    Err("native nullable text return requires a direct SDK result or its owning local".into())
+    Err("native nullable text return requires an owned checked result or its owning local".into())
 }
 
 /// Values outside a null test/coalesce can be read only after the analyzer

@@ -369,14 +369,18 @@ fn source<'a>(
 }
 
 /// A direct mod-to-mod call has the stateless scalar ABI, with borrowed
-/// text parameters and no escaping callback, array or service frame.
+/// text parameters and owned optional text results; no escaping callback,
+/// array or service frame.
 fn stateless_callable(decl: &Decl) -> Option<&Method> {
     let DeclKind::Method(method) = &decl.kind else {
         return None;
     };
     if !decl.attributes.is_empty()
         || signature(decl, method).is_err()
-        || method.ret.as_ref().is_some_and(|ty| !stateless_scalar(ty))
+        || method
+            .ret
+            .as_ref()
+            .is_some_and(|ty| !stateless_scalar(ty) && !emit::text::written_optional_string(ty))
         || method
             .params
             .iter()
