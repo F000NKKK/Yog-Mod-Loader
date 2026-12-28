@@ -131,7 +131,7 @@ public final class ScopeLifetime {
                 rejected.tryFail(new YsPanic("container has live scopes; dispose scopes before container", ""));
                 return rejected;
             }
-            completion = new Task();
+            completion = AsyncDisposal.Guard(new Task());
             closing = completion;
         }
         // This continuation holds the child gate until its disposal has

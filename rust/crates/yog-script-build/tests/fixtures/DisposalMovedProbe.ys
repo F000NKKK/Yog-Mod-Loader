@@ -1,0 +1,24 @@
+using System.Threading.Tasks;
+
+public readonly sealed class DisposalMovedProbe {
+    public readonly TaskCompletionSource Entered = new TaskCompletionSource();
+    public readonly TaskCompletionSource<Task> Moved = new TaskCompletionSource<Task>();
+    public readonly TaskCompletionSource RaceEntered = new TaskCompletionSource();
+    public readonly TaskCompletionSource Independent = new TaskCompletionSource();
+    private readonly i32 _mode;
+    public DisposalMovedProbe(i32 mode) { _mode = mode; }
+
+    public async Task Run() {
+        Entered.TrySetResult();
+        let terminal = await Moved.Task.ConfigureAwait(false);
+        if (_mode == 0) { await terminal.ConfigureAwait(false); }
+        if (_mode == 1) { await Task.WhenAll(terminal).ConfigureAwait(false); }
+        if (_mode == 2) { await Task.WhenAny(terminal).ConfigureAwait(false); }
+        if (_mode == 3) { terminal.Wait(); }
+        if (_mode == 4) {
+            RaceEntered.TrySetResult();
+            let winner = await Task.WhenAny(terminal, Independent.Task).ConfigureAwait(false);
+            if (winner != Independent.Task) { panic!("disposal won before its callback finished"); }
+        }
+    }
+}

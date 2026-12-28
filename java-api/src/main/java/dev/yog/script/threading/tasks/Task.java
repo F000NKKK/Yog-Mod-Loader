@@ -75,6 +75,16 @@ public class Task {
         return this;
     }
 
+    /** A single-predecessor task cannot settle before its guarded owner. */
+    final boolean sharesPendingWaitGuard(Task other) {
+        Task target = observationTarget();
+        Task source = other.observationTarget();
+        return !target.IsCompleted()
+                && target.waiting instanceof GuardedObservers dependent
+                && source.waiting instanceof GuardedObservers owner
+                && dependent.guard == owner.guard;
+    }
+
     /** The result is fresh and the predecessor is the actual observation
      * target, so no observer can have seen this result yet. */
     final void inheritWaitGuard(Task predecessor) {

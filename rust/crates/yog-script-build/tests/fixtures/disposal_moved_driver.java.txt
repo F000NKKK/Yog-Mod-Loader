@@ -1,0 +1,94 @@
+((java.util.function.Supplier<String>) () -> {
+    var timeout = dev.yog.script.TimeSpan.FromSeconds(2);
+    var type = dev.yog.script.Type.Of(dev.yog.script.host.Int32.class);
+    var drained = new java.util.concurrent.atomic.AtomicInteger();
+    class Check {
+        void that(boolean value, String message) {
+            if (!value) throw new AssertionError(message);
+        }
+        void fault(dev.yog.script.threading.tasks.Task terminal) {
+            try { that(terminal.Wait(timeout), "disposal stalled"); }
+            catch (RuntimeException error) {
+                that(error.getSuppressed().length == 1 &&
+                    error.getSuppressed()[0].getMessage().contains("own disposal"), "wrong failure: " + error);
+            }
+            that(terminal.IsFaulted(), "disposal did not fault");
+        }
+        void observed(t.DisposalMovedProbeScript.DisposalMovedProbe probe,
+                      dev.yog.script.threading.tasks.Task terminal, int mode) {
+            that(probe.Entered.Task().Wait(timeout), "callback not entered");
+            that(!terminal.IsCompleted(), "disposal returned early");
+            probe.Moved.SetResult(terminal);
+            if (mode == 4) {
+                that(probe.RaceEntered.Task().Wait(timeout), "race not entered");
+                that(!terminal.IsCompleted(), "independent race prematurely settled");
+                probe.Independent.SetResult();
+                that(terminal.Wait(timeout) && terminal.IsCompletedSuccessfully(), "independent race failed");
+            } else {
+                fault(terminal);
+            }
+        }
+    }
+    var check = new Check();
+    for (int mode = 0; mode < 5; mode++) {
+        for (boolean child : new boolean[]{false, true}) {
+            var probe = new t.DisposalMovedProbeScript.DisposalMovedProbe(mode);
+            var builder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+            builder.<Integer>Register(type, child ? dev.yog.script.dependencyinjection.Lifetime.Scoped
+                : dev.yog.script.dependencyinjection.Lifetime.Singleton, () -> new dev.yog.script.Shared<>(42));
+            builder.OnDisposeAsync(type, ignored -> probe.Run());
+            var root = builder.Build();
+            var scope = root.CreateScope();
+            scope.Resolve(type);
+            if (!child) scope.Dispose();
+            var terminal = child ? scope.DisposeAsync() : root.DisposeAsync();
+            check.observed(probe, terminal, mode);
+            check.that(terminal == (child ? scope.DisposeAsync() : root.DisposeAsync()), "terminal identity changed");
+            if (child) root.Dispose();
+        }
+        var probe = new t.DisposalMovedProbeScript.DisposalMovedProbe(mode);
+        var factory = new dev.yog.script.logging.LoggerFactory();
+        class Provider implements dev.yog.script.logging.ILoggerProvider, dev.yog.script.IAsyncDisposable {
+            public dev.yog.script.logging.ILogger CreateLogger(String category) { return dev.yog.script.logging.NullLogger.Instance; }
+            public void Dispose() { throw new AssertionError("unexpected synchronous provider close"); }
+            public dev.yog.script.threading.tasks.Task DisposeAsync() { return probe.Run(); }
+        }
+        class Later implements dev.yog.script.logging.ILoggerProvider {
+            public dev.yog.script.logging.ILogger CreateLogger(String category) { return dev.yog.script.logging.NullLogger.Instance; }
+            public void Dispose() { drained.incrementAndGet(); }
+        }
+        factory.AddProvider(new Provider());
+        factory.AddProvider(new Later());
+        var terminal = factory.DisposeAsync();
+        int before = drained.get();
+        check.observed(probe, terminal, mode);
+        check.that(terminal == factory.DisposeAsync() && drained.get() == before + 1, "later provider skipped or terminal changed");
+    }
+    // Returning a single-predecessor derivative of one's own completion is
+    // also a cycle even though no direct await is issued in the callback.
+    for (int mode = 0; mode < 3; mode++) {
+        var factory = new dev.yog.script.logging.LoggerFactory();
+        final int kind = mode;
+        class Derived implements dev.yog.script.logging.ILoggerProvider, dev.yog.script.IAsyncDisposable {
+            public dev.yog.script.logging.ILogger CreateLogger(String category) { return dev.yog.script.logging.NullLogger.Instance; }
+            public void Dispose() { throw new AssertionError("wrong disposal"); }
+            public dev.yog.script.threading.tasks.Task DisposeAsync() {
+                var terminal = factory.DisposeAsync();
+                var tasks = new dev.yog.script.threading.tasks.Task[]{terminal.ConfigureAwait(false)};
+                if (kind == 0) return dev.yog.script.threading.tasks.Task.WhenAll(tasks);
+                if (kind == 1) return dev.yog.script.threading.tasks.Task.WhenAny(tasks);
+                return terminal.ContinueWith(ignored -> {});
+            }
+        }
+        class Tail implements dev.yog.script.logging.ILoggerProvider {
+            public dev.yog.script.logging.ILogger CreateLogger(String category) { return dev.yog.script.logging.NullLogger.Instance; }
+            public void Dispose() { drained.incrementAndGet(); }
+        }
+        factory.AddProvider(new Derived());
+        factory.AddProvider(new Tail());
+        int before = drained.get();
+        check.fault(factory.DisposeAsync());
+        check.that(drained.get() == before + 1, "derived cycle skipped later callback");
+    }
+    return "PASS";
+}).get()

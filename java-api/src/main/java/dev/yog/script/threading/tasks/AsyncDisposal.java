@@ -43,6 +43,17 @@ public final class AsyncDisposal {
         wake();
     }
 
+    /** Protect a terminal before the owner publishes it. A synchronous
+     * reentrant Dispose still uses WaitFor, but awaiting the terminal from
+     * its own asynchronous callback is a dependency cycle. */
+    public static Task Guard(Task completion) {
+        return completion.guardPendingWait(() -> {
+            if (isActive(completion)) {
+                throw new IllegalStateException("disposer cannot await its own disposal");
+            }
+        });
+    }
+
     /** A disposer may close its own owner again, even after an await. */
     public static void WaitFor(Task completion) {
         if (completion.IsCompleted() || !isActive(completion)) {
@@ -69,8 +80,7 @@ public final class AsyncDisposal {
         ACTIVE.set_Value(invocation);
         try {
             Task task = Objects.requireNonNull(callback.Invoke());
-            invocation.returned = task.observationTarget() == completion.observationTarget()
-                    ? Task.CompletedTask() : task;
+            invocation.returned = dependsOnCompletion(task) ? Task.CompletedTask() : task;
             return task;
         } finally {
             if (invocation.returned == null) {
@@ -78,6 +88,11 @@ public final class AsyncDisposal {
             }
             ExecutionContext.restore(outer);
         }
+    }
+
+    private boolean dependsOnCompletion(Task task) {
+        return task.observationTarget() == completion.observationTarget()
+                || task.sharesPendingWaitGuard(completion);
     }
 
     private static final class Invocation {
@@ -136,7 +151,7 @@ public final class AsyncDisposal {
                 Func1<Task> callback = callbacks.get_Item(position);
                 callbacks.set_Item(position++, null);
                 task = invoke(callback);
-                if (task.observationTarget() == completion.observationTarget()) {
+                if (dependsOnCompletion(task)) {
                     throw new IllegalStateException("disposer cannot await its own disposal");
                 }
             } catch (RuntimeException | java.lang.Error error) {

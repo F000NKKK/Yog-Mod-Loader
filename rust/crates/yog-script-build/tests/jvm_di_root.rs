@@ -63,3 +63,17 @@ fn asynchronous_self_disposal_reenters_without_releasing_independent_waiters() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn asynchronous_disposer_cannot_wait_on_moved_own_terminal_or_its_derivatives() {
+    let Some(result) = support::run(
+        &[(
+            "DisposalMovedProbe.ys",
+            include_str!("fixtures/DisposalMovedProbe.ys"),
+        )],
+        include_str!("fixtures/disposal_moved_driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

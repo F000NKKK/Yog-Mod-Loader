@@ -119,7 +119,7 @@ public readonly sealed class LoggerFactory : ILoggerFactory, IAsyncDisposable {
             foreach (let p in s.Providers) {
                 callbacks.Add(() => closeProvider(p));
             }
-            completion = new TaskCompletionSource().Task;
+            completion = AsyncDisposal.Guard(new TaskCompletionSource().Task);
             s.Closing = completion;
         }
         if (completion == null) { panic!("missing factory disposal task"); }

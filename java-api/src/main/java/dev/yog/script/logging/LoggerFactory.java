@@ -210,7 +210,7 @@ public final class LoggerFactory implements dev.yog.script.logging.ILoggerFactor
     return closeProvider.Invoke(p);
 });
             }
-            completion = new dev.yog.script.threading.tasks.TaskCompletionSource().Task();
+            completion = dev.yog.script.threading.tasks.AsyncDisposal.Guard(new dev.yog.script.threading.tasks.TaskCompletionSource().Task());
             s.Closing = completion;
         }
         finally {

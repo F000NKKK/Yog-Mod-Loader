@@ -9,5 +9,6 @@ internal readonly sealed class AsyncDisposal {
     public AsyncDisposal(List<Func<Task>> callbacks, Task completion) {}
     public readonly void StartOnCaller();
     public readonly void StartOnPool();
+    public static Task Guard(Task completion);
     public static void WaitFor(Task completion);
 }
