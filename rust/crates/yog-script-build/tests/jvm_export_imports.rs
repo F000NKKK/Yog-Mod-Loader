@@ -88,6 +88,9 @@ static u8 TryRead(string dim, u8 channel, u8 fallback) {
     if (result == null) { return 0; }
     return result.UnwrapOr(fallback);
 }
+static void Discard(string dim, u8 value) {
+    Emit(new Position(dim, 1, 2, 3), value);
+}
 "#;
     let Some(value) = support::run(
         &[
@@ -104,6 +107,7 @@ static u8 TryRead(string dim, u8 channel, u8 fallback) {
                 var emit = type.getMethod("Emit", t.PositionScript.Position.class, int.class);
                 if (!level.getGenericReturnType().getTypeName().equals("dev.yog.script.Result<java.lang.Integer, java.lang.String>")) return level.toString();
                 if (!emit.getGenericReturnType().getTypeName().equals("dev.yog.script.Result<java.lang.Void, java.lang.String>")) return emit.toString();
+                if (type.getMethod("Discard", String.class, int.class).getReturnType() != void.class) return "discard";
                 return "PASS";
             } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
         }).get()"#,

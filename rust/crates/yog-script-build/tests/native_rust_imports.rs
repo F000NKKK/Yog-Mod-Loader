@@ -249,3 +249,65 @@ fn native_error_text_preserves_checked_result_and_owned_optional_boundary() {
         );
     }
 }
+
+#[test]
+fn checked_rust_result_imports_may_be_discarded_by_call_statement() {
+    let source = lower_project(&[
+        NativeSource {
+            name: "ImportPosition.ys",
+            text: POSITION,
+        },
+        NativeSource {
+            name: "Imports.ys",
+            text: IMPORTS,
+        },
+        NativeSource {
+            name: "Caller.ys",
+            text: r#"
+mod Caller {
+    public static void Discard(string dim, u8 value) {
+        PipeImports.Emit(new ImportPosition(dim, 1, 2, 3), value);
+        PipeImports.TryEmit(new ImportPosition(dim, 1, 2, 3), value);
+    }
+}
+"#,
+        },
+    ])
+    .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(
+        source
+            .code
+            .matches("let _ = YsPipeImports::ys_Emit(")
+            .count(),
+        1
+    );
+    assert_eq!(
+        source
+            .code
+            .matches("let _ = YsPipeImports::ys_TryEmit(")
+            .count(),
+        1
+    );
+    let source = r#"public sealed class Caller {
+        public static void Discard(string dim, u8 value) {
+            PipeImports.TryEmit(new ImportPosition(dim, 1, 2, 3), value);
+        }
+    }"#;
+    assert!(
+        lower_project(&[
+            NativeSource {
+                name: "ImportPosition.ys",
+                text: POSITION
+            },
+            NativeSource {
+                name: "Imports.ys",
+                text: IMPORTS
+            },
+            NativeSource {
+                name: "Caller.ys",
+                text: source
+            },
+        ])
+        .is_err()
+    );
+}

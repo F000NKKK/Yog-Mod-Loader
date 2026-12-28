@@ -563,6 +563,20 @@ impl<'a> Body<'a> {
             {
                 self.code.push_str(&format!("let _ = {};\n", result?));
             }
+            // The authored call statement intentionally discards a checked
+            // provider reply. Evaluate it exactly once; do not retain an
+            // unused Result or turn an expected business error into a panic.
+            Stmt::Expr(e)
+                if crate::native::rust_import::result::direct(e, self.types, &self.scope)
+                    || crate::native::rust_import::result::direct_optional(
+                        e,
+                        self.types,
+                        &self.scope,
+                    ) =>
+            {
+                let call = super::call_result_import(e, self.types, &self.scope)?;
+                self.code.push_str(&format!("let _ = {call};\n"));
+            }
             Stmt::Expr(e)
                 if self.types.of(e) == Some(&Type::Void)
                     && let Some(result) =
