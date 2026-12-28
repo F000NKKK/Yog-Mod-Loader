@@ -221,6 +221,15 @@ impl Gen<'_> {
     }
 
     pub(crate) fn call(&mut self, e: &Expr, callee: &Expr, args: &[Arg]) -> String {
+        if self.types.ownership_exchange(e) {
+            if let [place, replacement] = args {
+                let field = self.expr(&place.value);
+                let replacement = self.expr(&replacement.value);
+                return format!("{RUNTIME}.{HELPERS}.{BEFORE}({field}, {field} = {replacement})");
+            }
+            self.not_yet("invalid checked ownership exchange", e.span);
+            return String::new();
+        }
         if let Some(optimized) = self.array_linq(e, callee, args) {
             return optimized;
         }

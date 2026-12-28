@@ -124,6 +124,8 @@ pub(crate) struct OwnType {
     /// Its stored fields (fields and auto-properties, not static): what
     /// says whether it may cross threads.
     pub stored: Vec<String>,
+    /// Declared private mutable instance fields, never computed properties.
+    pub(super) exchangeable_fields: std::collections::HashSet<String>,
     /// Its static fields, and those of them each thread has its own of
     /// (`[ThreadStatic]`).
     pub statics: Vec<String>,

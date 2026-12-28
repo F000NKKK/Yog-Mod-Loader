@@ -309,7 +309,10 @@ impl<'a> Body<'a> {
                     return Ok(());
                 }
                 let collection = self.scope.collections.checked(t);
-                if collection.is_some() && !matches!(value.kind, ExprKind::New { .. }) {
+                if collection.is_some()
+                    && !matches!(value.kind, ExprKind::New { .. })
+                    && !self.types.ownership_exchange(value)
+                {
                     return Err("native list locals require fresh construction".into());
                 }
                 let keyword = if *mutable || matches!(t, Type::Array(_, 1)) || collection.is_some()

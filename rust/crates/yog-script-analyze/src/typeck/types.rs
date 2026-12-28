@@ -66,6 +66,8 @@ pub struct Types {
     constructor_rests: HashMap<usize, (usize, Type)>,
     /// The method each call chose, by the call.
     methods: HashMap<usize, MethodUse>,
+    /// Checked ownership exchanges, not arbitrary calls named Replace.
+    pub(super) ownership_exchanges: std::collections::HashSet<usize>,
     /// The getter selected for an authored or bundled index expression.
     indexers: HashMap<usize, MethodUse>,
     /// Calls across sides, by the call.
@@ -511,6 +513,11 @@ impl Types {
     /// Stable compiler-local alias number for a declaration that shadows another.
     pub fn local_alias(&self, binding: usize) -> Option<usize> {
         self.shadowed_locals.get(&binding).copied()
+    }
+
+    /// A bundled Memory.Replace call with proven independent fresh storage.
+    pub fn ownership_exchange(&self, e: &Expr) -> bool {
+        self.ownership_exchanges.contains(&key(e))
     }
 
     pub(super) fn set_method(&mut self, e: &Expr, used: MethodUse) {

@@ -91,7 +91,8 @@ impl Gen<'_> {
             _ => format!("(({}) {OBJECT}).{n}({args})", owner.raw),
         };
         let gives = m.ret.is_some();
-        let runtime = self.index.is_intrinsic(owner.name);
+        let runtime =
+            self.index.is_intrinsic(owner.name) && owner.name != yog_script_ids::system::MEMORY;
         match around_cells((&m.params, handed), &call, (gives, runtime)) {
             Some(block) => format!("({OBJECT}, {ARGS}) -> {block}"),
             None if gives => format!("({OBJECT}, {ARGS}) -> {call}"),

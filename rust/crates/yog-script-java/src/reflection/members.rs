@@ -266,7 +266,8 @@ impl Gen<'_> {
         (params, handed): (&[Param], usize),
         generics: &[String],
     ) -> String {
-        let cells = !self.index.is_intrinsic(owner.name);
+        let cells =
+            !self.index.is_intrinsic(owner.name) || owner.name == yog_script_ids::system::MEMORY;
         let types = (0..handed).map(|i| format!("({TYPE}) {ARGS}[{i}]"));
         let values = params.iter().enumerate().map(|(i, p)| {
             let at = i + handed;

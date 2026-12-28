@@ -126,6 +126,7 @@ pub const FUNC: &str = "Func";
 
 /// Numbers' functions (`Math.Max`).
 pub const MATH: &str = "Math";
+pub const MEMORY: &str = "Memory";
 
 /// The collections Yog's values come as: a list (`List<T>`), a map
 /// (`Dictionary<string, T>`); what `foreach` goes through (`IEnumerable<T>`);

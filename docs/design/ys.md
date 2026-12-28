@@ -244,9 +244,13 @@ The same words, two kinds of storage:
   it's called only on a `let mut` or through a `ref`. A `move` method
   (`public move Stream Into() …`) consumes `this` — Rust's `self`.
 - **Fields**: an object owns its fields' values. Moving one out leaves a
-  hole, so it's written as an exchange: `let old = Replace(ref this.Slot,
-  new Item())`, `Take(ref this.Cache)` (leaves `default`) — Rust's
-  `mem::replace`/`mem::take`. A local struct may be moved out of field by
+  hole, so it's written as an exchange. The checked
+  `let old = Memory.Replace(ref this.Items, new List<Item>())` form transfers
+  a private mutable owned list to a new local and leaves the field initialized
+  with a fresh empty list. Rust uses `mem::replace`; the JVM reads the previous
+  reference before installing the new one. General value exchange and
+  `Take(ref this.Cache)` (leaves `default`, Rust's `mem::take`) remain design
+  goals. A local struct may be moved out of field by
   field (`move pos.Item`); it's whole again once that field is assigned.
 - **Lambdas** borrow what they capture, as long as they live (a stored
   lambda can't outlive what it borrows); `move x => …` takes ownership of

@@ -29,6 +29,16 @@ pub(super) fn members(t: &mut OwnType, body: &[Decl], origin: Option<SymbolSourc
                     },
                 );
                 threads::field(t, d, &f.name.text);
+                if d.has(ast::Modifier::Private)
+                    && d.modifiers
+                        .iter()
+                        .all(|m| matches!(m, ast::Modifier::Private))
+                    && d.attributes.is_empty()
+                    && f.bound.is_none()
+                    && f.was.is_none()
+                {
+                    t.exchangeable_fields.insert(f.name.text.clone());
+                }
             }
             DeclKind::Property {
                 ty,

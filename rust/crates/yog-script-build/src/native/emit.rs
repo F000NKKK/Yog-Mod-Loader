@@ -5,6 +5,7 @@ pub(in crate::native) mod callbacks;
 mod collection_scalar;
 mod collections;
 pub(super) mod dictionary;
+mod exchange;
 mod linq;
 mod nullable;
 mod owned;
@@ -1049,6 +1050,9 @@ fn call(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
+    if types.ownership_exchange(expression_node) {
+        return exchange::replace(args, types, scope);
+    }
     if let Some(result) = super::verified_import::call(expression_node, callee, args, types, scope)
     {
         return result;

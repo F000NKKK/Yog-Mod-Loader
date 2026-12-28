@@ -1,0 +1,9 @@
+namespace System;
+using System.Collections.Generic;
+
+/// Ownership-preserving replacement of stored values.
+[Intrinsic]
+public static class Memory {
+    /// Exchange an owned list field for a fresh list and return the previous owner.
+    public static List<T> Replace<T>(ref List<T> place, List<T> replacement);
+}
