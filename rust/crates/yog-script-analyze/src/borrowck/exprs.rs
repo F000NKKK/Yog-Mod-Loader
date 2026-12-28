@@ -25,9 +25,12 @@ impl Checker<'_, '_> {
                 self.check_exchange(e, args);
                 self.args(args);
             }
-            ExprKind::New { args, init, .. } => {
+            ExprKind::New {
+                args, init, items, ..
+            } => {
                 self.args(args.as_deref().unwrap_or_default());
                 init.iter().for_each(|(_, v)| self.expr(v));
+                items.iter().for_each(|s| self.stmt(s));
             }
             ExprKind::Lambda { params, body, .. } => {
                 // Its code runs later: what it moves isn't moved here, its
@@ -109,14 +112,20 @@ impl Checker<'_, '_> {
             && let [_, replacement] = args
             && replacement.pass == Some(Pass::Move)
             && let ExprKind::Ident(name) = &replacement.value.kind
-            && (!self.state.get(name).is_some_and(|v| v.exchange_list)
-                || self.types.captured_list_local(&replacement.value))
         {
-            self.problem(
-                script_problem::BORROW,
-                replacement.value.span,
-                format!("`{name}` does not own proven independent list storage for Memory.Replace"),
-            );
+            self.visited_exchanges
+                .insert(crate::typeck::Types::key_of(call));
+            if !self.state.get(name).is_some_and(|v| v.exchange_list)
+                || self.types.captured_list_local(&replacement.value)
+            {
+                self.problem(
+                    script_problem::BORROW,
+                    replacement.value.span,
+                    format!(
+                        "`{name}` does not own proven independent list storage for Memory.Replace"
+                    ),
+                );
+            }
         }
     }
 

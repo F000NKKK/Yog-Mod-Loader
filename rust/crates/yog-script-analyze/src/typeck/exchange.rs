@@ -40,7 +40,13 @@ impl Checker<'_, '_, '_> {
                 "Memory.Replace requires a mutable private owned list field and an exact fresh empty list or a moved owned list local");
             return;
         }
-        self.types.ownership_exchanges.insert(Types::key_of(call));
+        let key = Types::key_of(call);
+        self.types.ownership_exchanges.insert(key);
+        if replacement.pass == Some(Pass::Move) {
+            self.types
+                .moved_exchange_sites
+                .insert(key, replacement.value.span);
+        }
     }
 
     fn exchangeable_field(&self, place: &Expr) -> bool {

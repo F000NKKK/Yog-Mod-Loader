@@ -68,6 +68,8 @@ pub struct Types {
     methods: HashMap<usize, MethodUse>,
     /// Checked ownership exchanges, not arbitrary calls named Replace.
     pub(super) ownership_exchanges: std::collections::HashSet<usize>,
+    /// Moved exchanges require a visit by the flow-sensitive borrow checker.
+    pub(super) moved_exchange_sites: HashMap<usize, crate::token::Span>,
     /// Exact list local declarations reached by nested callable bodies.
     pub(super) captured_list_locals: std::collections::HashSet<usize>,
     /// The getter selected for an authored or bundled index expression.
@@ -481,7 +483,7 @@ impl Types {
         self.templates.insert(key(e), t);
     }
 
-    pub(super) fn key_of(e: &Expr) -> usize {
+    pub(crate) fn key_of(e: &Expr) -> usize {
         key(e)
     }
 
@@ -520,6 +522,16 @@ impl Types {
     /// A bundled Memory.Replace call with checked ownership transfer.
     pub fn ownership_exchange(&self, e: &Expr) -> bool {
         self.ownership_exchanges.contains(&key(e))
+    }
+
+    /// Every moved exchange discovered by type checking, including those
+    /// in a source construct the borrow checker does not yet traverse.
+    pub(crate) fn moved_exchange_sites(
+        &self,
+    ) -> impl Iterator<Item = (usize, crate::token::Span)> + '_ {
+        self.moved_exchange_sites
+            .iter()
+            .map(|(&key, &span)| (key, span))
     }
 
     /// Exact bundled List construction with fresh, empty storage.

@@ -18,14 +18,24 @@ use yog_analysis::Report;
 use yog_ids::script_problem;
 
 pub(crate) fn check(file: &File, types: &crate::typeck::Types, report: &mut Report<'_>) {
-    Checker {
+    let mut checker = Checker {
         report,
         types,
         state: State::new(),
         reported: HashSet::new(),
         outs: Vec::new(),
+        visited_exchanges: HashSet::new(),
+    };
+    checker.decls(&file.decls);
+    for (key, span) in types.moved_exchange_sites() {
+        if !checker.visited_exchanges.contains(&key) {
+            checker.problem(
+                script_problem::BORROW,
+                span,
+                "Memory.Replace cannot prove ownership of this moved list".into(),
+            );
+        }
     }
-    .decls(&file.decls);
 }
 
 struct Checker<'r, 's> {
@@ -37,6 +47,7 @@ struct Checker<'r, 's> {
     reported: HashSet<(u32, u32)>,
     /// The method's `out` parameters: each given a value before it ends.
     outs: Vec<String>,
+    visited_exchanges: HashSet<usize>,
 }
 
 impl Checker<'_, '_> {

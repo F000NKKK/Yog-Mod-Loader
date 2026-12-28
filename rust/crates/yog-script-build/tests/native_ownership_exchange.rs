@@ -313,6 +313,7 @@ public sealed class Journal {{
     };
     let valid = [
         "let mut owned=new List<i32>(); owned.Add(5); Memory.Replace(ref _items,move owned);",
+        "let old=Memory.Replace(ref _items,new List<i32>()); let nested=new List<List<i32>> { Memory.Replace(ref _items,move old) };",
         "let mut old=Memory.Replace(ref _items,new List<i32>()); old.Clear(); Memory.Replace(ref _items,move old);",
         "let mut old=Memory.Replace(ref _items,new List<i32>()); if(condition) { old.Clear(); } Memory.Replace(ref _items,move old);",
         "let old=Memory.Replace(ref _items,new List<i32>()); i32 Unrelated() => 5; Memory.Replace(ref _items,move old);",
@@ -328,6 +329,7 @@ public sealed class Journal {{
     }
     let invalid = [
         "let old=_items; Memory.Replace(ref _items,move old);",
+        "let old=_items; let nested=new List<List<i32>> { Memory.Replace(ref _items,move old) };",
         "let mut old=Memory.Replace(ref _items,new List<i32>()); Rebind(ref old); Memory.Replace(ref _items,move old);",
         "let mut old=Memory.Replace(ref _items,new List<i32>()); if(condition) { old=_items; } Memory.Replace(ref _items,move old);",
         "let mut old=Memory.Replace(ref _items,new List<i32>()); Func<i32> read=()=>old.Count; Memory.Replace(ref _items,move old);",
