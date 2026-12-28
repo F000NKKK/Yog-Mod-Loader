@@ -845,6 +845,16 @@ fn float32_literal(value: &str) -> Result<String> {
     Ok(format!("f32::from_bits(0x{:08x}u32)", rounded.to_bits()))
 }
 
+/// A nullable scalar fallback uses the same checked lexical lookup as a
+/// null test. It is still evaluated eagerly by Result.UnwrapOr.
+pub(super) fn nullable_import_value(
+    value: &Expr,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    nullable::lookup(value, types, scope)
+}
+
 /// Fuse checked scalar/value-record lookups with nullable operations; the owned
 /// Option is evaluated exactly once, and the fallback only on a miss.
 fn nullable_binary(

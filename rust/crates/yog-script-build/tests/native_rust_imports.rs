@@ -25,6 +25,14 @@ fn native_scalar_rust_imports_use_checked_class_declarations() {
     ])
     .unwrap_or_else(|e| panic!("{e:#?}"));
     assert!(source.requires_sdk());
+    assert!(source.code.contains(
+        "::std::option::Option<::std::result::Result<::std::option::Option<u8>, String>>"
+    ));
+    assert!(
+        source
+            .code
+            .contains("::yog_api::call_export_result::<_, ::std::option::Option<u8>, String>")
+    );
     assert!(source.code.contains("::yog_api::call_export"));
     assert!(source.code.contains("probe"));
     assert!(source.code.contains("ys_One"));

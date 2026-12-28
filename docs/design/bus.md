@@ -241,7 +241,7 @@ encoding and moves the record into a multi-argument frame without another
 clone.
 
 A stateless native import can now return `Result<T, string>` for one of
-the supported Copy scalar successes or unit (`Void`). Use the checked
+the supported Copy scalar successes, a nullable Copy scalar success, or unit (`Void`). Use the checked
 intrinsic's `IsOk()`, `IsErr()`, `Unwrap()`, `Expect(message)`, scalar
 `UnwrapOr(fallback)` or `ErrorOrNull()` directly or on an immutable local
 initialized by the import. It reads the same canonical tagged map as the
@@ -265,8 +265,12 @@ return reply.ErrorOrNull();
 
 This function returns nullable owned text: null on successful delivery,
 the original error on a business failure, or an explicit application
-message on transport failure. Compound Result payloads remain unsupported
-natively. The existing export ABI and offline descriptor generator are
+message on transport failure. For native `Result<u8?, string>?`, the
+outer null means no valid reply, `Err` is the provider's error, and
+`Ok(null)` is a successful query with no value. A present zero is distinct
+from all three. The inner value can be narrowed or coalesced, or read with
+an exact nullable fallback. Other compound Result payloads remain
+unsupported natively. The existing export ABI and offline descriptor generator are
 unchanged.
 
 ## Shared memory between Rust and Java

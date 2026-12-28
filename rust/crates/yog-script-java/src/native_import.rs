@@ -183,13 +183,30 @@ impl Gen<'_> {
         if self.index.place(yog_script_ids::system::RESULT, 2) != RESULT_CLASS {
             return None;
         }
-        let ok_kind = scalar(ok)?;
-        let error_kind = scalar(error)?;
+        let (ok_kind, nullable_ok) = result_scalar(ok)?;
+        let (error_kind, nullable_error) = result_scalar(error)?;
         let ok_class = self.written(ok, true);
         let error_class = self.written(error, true);
+        let nullable = if nullable_ok || nullable_error {
+            format!(", {nullable_ok}, {nullable_error}")
+        } else {
+            String::new()
+        };
         Some(format!(
-            "{NEW} {EXPORT_RESULT}<>({EXPORT_SCALAR}.{ok_kind}, {ok_class}{CLASS_LITERAL}, {EXPORT_SCALAR}.{error_kind}, {error_class}{CLASS_LITERAL})"
+            "{NEW} {EXPORT_RESULT}<>({EXPORT_SCALAR}.{ok_kind}, {ok_class}{CLASS_LITERAL}, {EXPORT_SCALAR}.{error_kind}, {error_class}{CLASS_LITERAL}{nullable})"
         ))
+    }
+}
+
+/// Tagged result components can distinguish a nullable scalar from a
+/// nullable transport Result; unit and nested nulls remain ambiguous.
+fn result_scalar(written: &Written) -> Option<(&'static str, bool)> {
+    match &written.kind {
+        TypeKind::Nullable(item) => {
+            let kind = scalar(item)?;
+            (kind != "UNIT").then_some((kind, true))
+        }
+        _ => scalar(written).map(|kind| (kind, false)),
     }
 }
 

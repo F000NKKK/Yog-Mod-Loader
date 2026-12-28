@@ -9,17 +9,31 @@ use super::{Result, emit, scalar};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::native) struct Reply {
-    pub ok: &'static str,
+    scalar: &'static str,
+    nullable: bool,
 }
 
 impl Reply {
+    fn new(scalar: &'static str, nullable: bool) -> Option<Self> {
+        // Unit already uses the null wire value.
+        (!nullable || scalar != "()").then_some(Self { scalar, nullable })
+    }
+
+    pub(super) fn payload_type(self) -> String {
+        if self.nullable {
+            format!("::std::option::Option<{}>", self.scalar)
+        } else {
+            self.scalar.into()
+        }
+    }
+
     pub(super) fn rust_type(self) -> String {
-        format!("::std::result::Result<{}, String>", self.ok)
+        format!("::std::result::Result<{}, String>", self.payload_type())
     }
 }
 
-/// Restrict this stage to Copy scalar (or unit) successes and owned text
-/// errors. The checked intrinsic, not a same-named source enum, owns Result.
+/// Restrict this stage to Copy scalar (or unit/nullable scalar) successes
+/// and owned text errors. The checked intrinsic, not a same-named source enum, owns Result.
 pub(in crate::native) fn written(ty: &Type, types: &Types) -> Option<Reply> {
     if !types.library_result() {
         return None;
@@ -38,7 +52,11 @@ pub(in crate::native) fn written(ty: &Type, types: &Types) -> Option<Reply> {
     if !emit::text::written_string(error) {
         return None;
     }
-    let ok = if matches!(&ok.kind, TypeKind::Path {path,args} if args.is_empty()
+    let (ok, nullable) = match &ok.kind {
+        TypeKind::Nullable(item) => (item.as_ref(), true),
+        _ => (ok, false),
+    };
+    let scalar = if matches!(&ok.kind, TypeKind::Path {path,args} if args.is_empty()
         && path.len()==1 && (yog_script_analyze::builtin_type(&path[0].text)
             .or_else(|| yog_script_analyze::system_type(&path[0].text)) == Some(CheckedType::Void)))
     {
@@ -46,7 +64,7 @@ pub(in crate::native) fn written(ty: &Type, types: &Types) -> Option<Reply> {
     } else {
         scalar(ok, false).ok()?
     };
-    Some(Reply { ok })
+    Reply::new(scalar, nullable)
 }
 
 pub(super) fn written_optional(ty: &Type, types: &Types) -> Option<Reply> {
@@ -75,13 +93,16 @@ fn checked(value: &CheckedType, types: &Types) -> Option<Reply> {
     let [ok, CheckedType::String] = args.as_slice() else {
         return None;
     };
-    Some(Reply {
-        ok: if ok == &CheckedType::Void {
-            "()"
-        } else {
-            emit::local_scalar(ok).ok()?
-        },
-    })
+    let (ok, nullable) = match ok {
+        CheckedType::Nullable(item) => (item.as_ref(), true),
+        _ => (ok, false),
+    };
+    let scalar = if ok == &CheckedType::Void {
+        "()"
+    } else {
+        emit::local_scalar(ok).ok()?
+    };
+    Reply::new(scalar, nullable)
 }
 
 pub(in crate::native) fn direct(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> bool {
@@ -290,8 +311,12 @@ impl Receiver {
             (members::IS_ERR, []) => Ok(format!("({receiver}).is_err()")),
             (members::ERROR_OR_NULL, []) if self.owned => Ok(format!("({receiver}).err()")),
             (members::ERROR_OR_NULL, []) => Ok(format!("({receiver}).as_ref().err().cloned()")),
-            (members::UNWRAP_OR, [fallback]) if self.reply.ok != "()" => {
-                let fallback = emit::expression(&fallback.value, types, scope)?;
+            (members::UNWRAP_OR, [fallback]) if self.reply.scalar != "()" => {
+                let fallback = if self.reply.nullable {
+                    emit::nullable_import_value(&fallback.value, types, scope)?
+                } else {
+                    emit::expression(&fallback.value, types, scope)?
+                };
                 Ok(format!(
                     "({receiver}).as_ref().copied().unwrap_or({fallback})"
                 ))

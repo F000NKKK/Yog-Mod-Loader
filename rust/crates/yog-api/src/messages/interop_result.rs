@@ -1,11 +1,11 @@
-//! Strict scalar Result replies from native exports. The wire is the existing
+//! Strict scalar and nullable scalar Result replies from native exports. The wire is the existing
 //! Substrate Data tagged map, not a second result protocol.
 use yog_data::{
     Reader, Schema, Shape, Value, ValueRef,
     schema::{RESULT_ERR, RESULT_OK},
 };
 
-/// Canonical scalar payloads of a native export Result.
+/// Canonical scalar or nullable scalar payloads of a native export Result.
 #[doc(hidden)]
 pub trait ExportResultScalar: Schema {
     fn canonical(value: &ValueRef<'_>) -> bool;
@@ -42,6 +42,20 @@ impl ExportResultScalar for String {
     }
 }
 
+// Only non-null scalar payloads may be made optional: Option<()> and
+// nested Options collapse distinct cases in Substrate's tagged Value wire.
+macro_rules! canonical_optional {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl ExportResultScalar for Option<$ty> {
+            fn canonical(value: &ValueRef<'_>) -> bool {
+                matches!(value, ValueRef::Null) || <$ty as ExportResultScalar>::canonical(value)
+            }
+        }
+    )+};
+}
+
+canonical_optional!(i8, i16, i32, i64, u8, u16, u32, u64, f32, f64, bool, String);
+
 struct WireResult<T, E>(Result<T, E>);
 
 impl<T: ExportResultScalar, E: ExportResultScalar> Schema for WireResult<T, E> {
@@ -72,7 +86,7 @@ impl<T: ExportResultScalar, E: ExportResultScalar> Schema for WireResult<T, E> {
     }
 }
 
-/// A checked scalar Result reply; None is transport failure, not a Rust Err.
+/// A checked Result reply; outer None is transport failure, not Ok(None) or Err.
 /// Read directly from the borrowed tagged payload, without an owned Value tree.
 #[doc(hidden)]
 pub fn call_export_result<A: Schema, T: ExportResultScalar, E: ExportResultScalar>(

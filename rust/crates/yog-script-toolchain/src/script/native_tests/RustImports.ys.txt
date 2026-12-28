@@ -32,4 +32,8 @@ public class PipeImports {
     [TryImport("probe:badresultunit")] public static extern Result<Void, string>? TryBadUnit();
     [TryImport("probe:badresulttext")] public static extern Result<u8, string>? TryBadText();
     [TryImport("probe:malformed")] public static extern Result<u8, string>? TryMalformed();
+    [Import("probe:optional")] public static extern Result<u8?, string> Optional(u8 mode);
+    [TryImport("probe:optional")] public static extern Result<u8?, string>? TryOptional(u8 mode);
+    [TryImport("probe:badresultwidth")] public static extern Result<u8?, string>? TryOptionalBad();
+    [TryImport("probe:missingresult")] public static extern Result<u8?, string>? TryOptionalMissing();
 }

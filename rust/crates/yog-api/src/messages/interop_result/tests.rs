@@ -78,3 +78,31 @@ fn malformed_tagged_result_never_looks_like_a_valid_reply() {
     );
     assert!(WireResult::<(), String>::from_bytes(&unit.to_bytes()).is_none());
 }
+
+#[test]
+fn nullable_success_is_not_a_transport_failure_or_business_error() {
+    assert_eq!(decoded(Ok::<_, String>(Some(u64::MAX))), Ok(Some(u64::MAX)));
+    assert_eq!(decoded(Ok::<Option<u8>, String>(None)), Ok(None));
+    assert_eq!(decoded(Ok::<_, String>(Some(false))), Ok(Some(false)));
+    assert_eq!(decoded(Ok::<_, String>(Some(0u8))), Ok(Some(0)));
+    assert_eq!(
+        decoded(Err::<Option<u8>, _>("".to_owned())),
+        Err(String::new())
+    );
+    assert_eq!(
+        decoded(Ok::<_, String>(Some(-0.0f32)))
+            .unwrap()
+            .unwrap()
+            .to_bits(),
+        (-0.0f32).to_bits()
+    );
+    for bad in [
+        Value::Int(256),
+        Value::Float(1.0),
+        Value::Bool(true),
+        Value::Map(Default::default()),
+    ] {
+        let reply = Value::Map([(RESULT_OK.to_owned(), bad)].into_iter().collect());
+        assert!(WireResult::<Option<u8>, String>::from_bytes(&reply.to_bytes()).is_none());
+    }
+}

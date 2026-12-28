@@ -89,6 +89,14 @@ fn badresultunit() -> yog_api::yog_data::Value {
     Value::Map([("ok".to_owned(), Value::Bool(true))].into_iter().collect())
 }
 #[yog_export]
+fn optional(mode: u8) -> Result<Option<u8>, String> {
+    match mode {
+        1 => Ok(None),
+        2 => Err("@нет сети🌍".into()),
+        _ => Ok(Some(mode)),
+    }
+}
+#[yog_export]
 fn failed() -> i32 { panic!("deliberate failing Rust export") }
 #[yog_export]
 fn badwidth() -> i32 { -1 }
@@ -210,4 +218,15 @@ fn main() {
 
     println!("PASS native Rust imports: actual #[yog_export] handlers; scalar and record 17 successes/6 failures, Result 10 successful caller outcomes/8 explicit failures; optional Result 14 outcomes");
 
+    for (mode, expected) in [(0, 0), (1, -1), (2, -2), (128, 128), (255, 255)] {
+        assert_eq!(yog_script_native::ys_ReadOptional(mode), expected);
+        assert_eq!(yog_script_native::ys_TryReadOptional(mode), expected);
+    }
+    assert_eq!(yog_script_native::ys_OptionalCoalesce(0), 0);
+    assert_eq!(yog_script_native::ys_OptionalCoalesce(1), 77);
+    assert_eq!(yog_script_native::ys_OptionalFallback(1), -1);
+    assert_eq!(yog_script_native::ys_OptionalFallback(2), 255);
+    assert!(yog_script_native::ys_TryOptionalMissing());
+    assert!(yog_script_native::ys_TryOptionalBad());
+    println!("PASS native nullable scalar results: 16 outcomes, present-null vs missing transport vs error vs exact zero/255");
 }

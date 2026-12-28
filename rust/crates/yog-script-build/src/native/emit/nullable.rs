@@ -220,6 +220,9 @@ pub(super) fn lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
     {
         return linq::emit_pipeline(plan, types, scope);
     }
+    if let Some(result) = crate::native::rust_import::result::method(value, types, scope) {
+        return result;
+    }
     if let Some(result) = owned_text(value, types, scope) {
         return result;
     }

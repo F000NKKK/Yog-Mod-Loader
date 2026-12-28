@@ -72,4 +72,29 @@ mod Caller {
         let text = reply.ErrorOrNull();
         return reply.IsErr() && text != null && text.StartsWith("@нет");
     }
+    public static i32 ReadOptional(u8 mode) {
+        let reply = PipeImports.Optional(mode);
+        if (reply.IsErr()) { return -2; }
+        let value: u8? = reply.Unwrap();
+        if (value == null) { return -1; }
+        return (i32)value;
+    }
+    public static i32 TryReadOptional(u8 mode) {
+        let reply = PipeImports.TryOptional(mode);
+        if (reply == null) { return -3; }
+        if (reply.IsErr()) { return -2; }
+        let value = reply.Unwrap();
+        if (value == null) { return -1; }
+        return (i32)value;
+    }
+    public static i32 OptionalCoalesce(u8 mode) => (i32)(PipeImports.Optional(mode).Unwrap() ?? (u8)77);
+    public static i32 OptionalFallback(u8 mode) {
+        let fallback = PipeImports.Optional((u8)255).Unwrap();
+        let reply = PipeImports.Optional(mode);
+        let value = reply.UnwrapOr(fallback);
+        if (value == null) { return -1; }
+        return (i32)value;
+    }
+    public static bool TryOptionalMissing() => PipeImports.TryOptionalMissing() == null;
+    public static bool TryOptionalBad() => PipeImports.TryOptionalBad() == null;
 }

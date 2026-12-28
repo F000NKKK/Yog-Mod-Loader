@@ -50,6 +50,7 @@ using Yog.Native;
 [Import("probe:level")] static extern Result<u8, string> Level(string capability, Position pos, u8 channel);
 [Import("probe:emit")] static extern Result<Void, string> Emit(Position pos, u8 value);
 [Import("probe:echo")] static extern Result<u64, f64> Echo(Result<u64, f64> value);
+[Import("probe:optional")] static extern Result<u8?, string?> EchoOptional(Result<u8?, string?> value);
 "#;
     let Some(value) = support::run(
         &[
@@ -65,6 +66,8 @@ using Yog.Native;
                 var level = type.getMethod("Level", String.class, t.PositionScript.Position.class, int.class);
                 var emit = type.getMethod("Emit", t.PositionScript.Position.class, int.class);
                 var echo = type.getMethod("Echo", dev.yog.script.Result.class);
+                var optional = type.getMethod("EchoOptional", dev.yog.script.Result.class);
+                if (!optional.getGenericReturnType().getTypeName().equals("dev.yog.script.Result<java.lang.Integer, java.lang.String>")) return optional.toString();
                 if (!level.getGenericReturnType().getTypeName().equals("dev.yog.script.Result<java.lang.Integer, java.lang.String>")) return level.toString();
                 if (!emit.getGenericReturnType().getTypeName().equals("dev.yog.script.Result<java.lang.Void, java.lang.String>")) return emit.toString();
                 if (!echo.getGenericReturnType().getTypeName().equals("dev.yog.script.Result<java.lang.Long, java.lang.Double>")) return echo.toString();

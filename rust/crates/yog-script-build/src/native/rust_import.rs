@@ -196,7 +196,7 @@ pub(super) fn render(
         };
         code.push_str(&format!(
             "::yog_api::call_export_result::<_, {}, String>({mod_id:?}, {symbol:?}, &{request}){required}\n",
-            reply.ok
+            reply.payload_type()
         ));
     } else {
         render_call(&mut code, address, &result, &request);

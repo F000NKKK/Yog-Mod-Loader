@@ -39,6 +39,11 @@ public final class ExportScalarProbe {
     private static final YogExportResult<Short, Float> NARROW_RESULT = new YogExportResult<>(
             YogExportScalar.I16, Short.class, YogExportScalar.F32, Float.class);
 
+    private static final YogExportResult<Integer, String> OPTIONAL_BYTE_RESULT = new YogExportResult<>(
+            YogExportScalar.U8, Integer.class, YogExportScalar.STRING, String.class, true, false);
+    private static final YogExportResult<Integer, String> OPTIONAL_BOTH_RESULT = new YogExportResult<>(
+            YogExportScalar.U8, Integer.class, YogExportScalar.STRING, String.class, true, true);
+
     public static void main(String[] args) {
         if (args.length == 0) {
             request(new YogExportScalar[0]);
@@ -66,6 +71,11 @@ public final class ExportScalarProbe {
                     "redstone", new PipePosition("minecraft:overworld", Integer.MIN_VALUE, 64, Integer.MAX_VALUE), 255);
             request(new YogExportType[]{YogExportScalar.STRING, PIPE_POSITION, YogExportScalar.U8, YogExportScalar.U8},
                     "redstone", new PipePosition("minecraft:overworld", Integer.MIN_VALUE, 64, Integer.MAX_VALUE), 255, 0);
+            request(new YogExportType[]{OPTIONAL_BYTE_RESULT}, new Result.Ok<Integer, String>(null));
+            request(new YogExportType[]{OPTIONAL_BYTE_RESULT}, new Result.Ok<Integer, String>(0));
+            request(new YogExportType[]{OPTIONAL_BYTE_RESULT}, new Result.Ok<Integer, String>(255));
+            request(new YogExportType[]{OPTIONAL_BYTE_RESULT}, new Result.Err<Integer, String>("@ошибка🌍"));
+            request(new YogExportType[]{OPTIONAL_BOTH_RESULT}, new Result.Err<Integer, String>(null));
             return;
         }
         checkRead(args[0], YogExportScalar.U64, -1L);
@@ -84,6 +94,19 @@ public final class ExportScalarProbe {
         checkRead(args[15], NARROW_RESULT, new Result.Err<Short, Float>(-0.0f));
         checkRead(args[16], BYTE_RESULT, new Result.Ok<Integer, String>(255));
         checkRead(args[17], UNIT_RESULT, new Result.Err<Void, String>("@нет сети🌍"));
+        checkRead(args[18], OPTIONAL_BYTE_RESULT, new Result.Ok<Integer, String>(null));
+        checkRead(args[19], OPTIONAL_BYTE_RESULT, new Result.Ok<Integer, String>(0));
+        checkRead(args[20], OPTIONAL_BYTE_RESULT, new Result.Ok<Integer, String>(255));
+        checkRead(args[21], OPTIONAL_BYTE_RESULT, new Result.Err<Integer, String>("@ошибка🌍"));
+        checkRead(args[22], OPTIONAL_BOTH_RESULT, new Result.Err<Integer, String>(null));
+        if (!new Result.Ok<Integer, String>(null).equals(YogExportCalls.tryReadReply(
+                    YogMessage.of(YogBus.OK, HEX.parseHex(args[18])), OPTIONAL_BYTE_RESULT))
+                || YogExportCalls.tryReadReply(YogMessage.of(YogBus.NO_HANDLER), OPTIONAL_BYTE_RESULT) != null)
+            throw new AssertionError("Present null success was confused with transport failure");
+        var badOptional = new YogFrame.Packer();
+        badOptional.putTagged(Map.of("ok", 256));
+        if (YogExportCalls.tryReadReply(YogMessage.of(YogBus.OK, badOptional.finish()), OPTIONAL_BYTE_RESULT) != null)
+            throw new AssertionError("Out-of-range nullable result accepted");
         optionalResultTransport(args);
         malformedResultRejected();
         malformedUnsignedRejected();

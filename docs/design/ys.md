@@ -820,7 +820,8 @@ static i64 Double(i64 x) => x * 2;
 
   These are explicit declarations, not inferred imports from offline
   export metadata yet. JVM imports support scalar `Result<T,E>` as the
-  native tagged singleton map (`ok` or `err`), including unit success.
+  native tagged singleton map (`ok` or `err`), including unit success and
+  nullable scalar payloads.
   Numeric vectors, generic/recursive records, tuples and compound Result
   payloads remain diagnosed rather than silently packed as another type.
   A required `[Import]` transport failure is an exception, distinct from
@@ -829,7 +830,7 @@ static i64 Double(i64 x) => x * 2;
   actual business error without panicking; success returns null.
   The native backend supports a narrower checked subset of scalar and
   freshly constructed flat text-record arguments, and non-escaping scalar
-  `Result<T, string>` replies; see [native export calls](bus.md#calling-a-rust-export-from-native-yog-script).
+  `Result<T, string>` replies (including nullable Copy scalar success); see [native export calls](bus.md#calling-a-rust-export-from-native-yog-script).
 - Public static scalar methods in selected stateless `mod` files call
   one another directly, including checked calls to another source's
   authored module. The existing flattened `ys_Name` symbol remains the

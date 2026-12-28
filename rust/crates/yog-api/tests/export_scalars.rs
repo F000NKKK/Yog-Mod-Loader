@@ -124,6 +124,18 @@ pub fn result_narrow(value: Result<i16, f32>) -> Result<i16, f32> {
     value
 }
 
+#[yog_export]
+pub fn result_optional(value: Result<Option<u8>, String>) -> Result<Option<u8>, String> {
+    value
+}
+
+#[yog_export]
+pub fn result_optional_both(
+    value: Result<Option<u8>, Option<String>>,
+) -> Result<Option<u8>, Option<String>> {
+    value
+}
+
 #[derive(Debug, PartialEq, Schema)]
 pub struct PipePosition {
     dim: String,
@@ -271,6 +283,11 @@ fn java_typed_frames_round_trip_through_actual_native_exports() {
         "result_narrow",
         "pipe_level",
         "pipe_emit",
+        "result_optional",
+        "result_optional",
+        "result_optional",
+        "result_optional",
+        "result_optional_both",
     ];
     let requests: Vec<_> = frames.lines().collect();
     assert_eq!(requests.len(), names.len());
