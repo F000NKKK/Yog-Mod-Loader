@@ -39,3 +39,17 @@ fn independent_cached_activations_cannot_wait_on_each_other() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn single_task_combinators_do_not_hide_activation_cycles() {
+    let Some(result) = support::run(
+        &[(
+            "AsyncOnceProbe.ys",
+            include_str!("fixtures/AsyncOnceProbe.ys"),
+        )],
+        include_str!("fixtures/async-once-forwarded-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

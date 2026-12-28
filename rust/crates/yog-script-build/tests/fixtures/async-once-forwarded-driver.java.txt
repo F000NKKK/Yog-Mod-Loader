@@ -1,0 +1,75 @@
+((java.util.function.Supplier<String>) () -> {
+    class Probe {
+        void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
+        void cycle(dev.yog.script.threading.tasks.Task task){
+            try {
+                check(task.Wait(dev.yog.script.TimeSpan.FromSeconds(2)), "forwarded activation hung");
+                throw new AssertionError("cycle succeeded");
+            } catch(IllegalStateException expected){
+                check(task.IsFaulted()&&expected.getMessage().contains("recursive AsyncOnce"),"wrong failure "+expected);
+            }
+        }
+        void released(dev.yog.script.threading.tasks.Task task){
+            try {
+                var field=dev.yog.script.threading.tasks.Task.class.getDeclaredField("activationWait");
+                field.setAccessible(true);
+                check(field.get(task)==null,"completed forward retained predecessor");
+            }catch(ReflectiveOperationException e){throw new AssertionError(e);}
+        }
+    }
+    var p=new Probe();
+    for(boolean race:new boolean[]{false,true}){
+        var left=t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+        var right=t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+        var leftGate=new dev.yog.script.threading.tasks.Task();
+        var rightGate=new dev.yog.script.threading.tasks.Task();
+        var pendingLeft=left.GetOrInitAsync(()->race
+            ? t.AsyncOnceProbeScript.AsyncOnceProbe.RaceReenter(right,leftGate)
+            : t.AsyncOnceProbeScript.AsyncOnceProbe.JoinReenter(right,leftGate));
+        var pendingRight=right.GetOrInitAsync(()->t.AsyncOnceProbeScript.AsyncOnceProbe.Reenter(left,rightGate));
+        leftGate.finish();
+        p.check(!pendingLeft.IsCompleted()&&!pendingRight.IsCompleted(),"one-way dependency unexpectedly settled");
+        rightGate.finish();
+        p.cycle(pendingLeft);p.cycle(pendingRight);p.released(pendingLeft);p.released(pendingRight);
+        p.check(left.Get()==null&&right.Get()==null,"failure cached");
+        p.check(left.GetOrInitAsync(()->dev.yog.script.threading.tasks.Task.FromResult(1)).Result()==1,"retry left");
+        p.check(right.GetOrInitAsync(()->dev.yog.script.threading.tasks.Task.FromResult(2)).Result()==2,"retry right");
+    }
+    var source=new dev.yog.script.threading.tasks.Task1<Integer>();
+    var join=dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[]{source});
+    var race=dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[]{source});
+    var observed=new java.util.concurrent.atomic.AtomicInteger();
+    var next=source.ContinueWith(task->observed.incrementAndGet());
+    source.finish(7);
+    p.check(join.IsCompletedSuccessfully()&&race.Result()==source&&next.IsCompletedSuccessfully()&&observed.get()==1,"forward success changed");
+    p.released(join);p.released(race);p.released(next);
+    var fault=new dev.yog.script.threading.tasks.Task();
+    var singleRace=dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[]{fault});
+    fault.fail(new IllegalStateException("normal fault"));
+    p.check(singleRace.IsCompletedSuccessfully()&&singleRace.Result()==fault,"WhenAny stopped returning faulted winner");
+    p.released(singleRace);
+    var invalidArray=new dev.yog.script.threading.tasks.Task1<Object>();
+    var badConversion=dev.yog.script.Generics.arrayTask(invalidArray,int[].class);
+    invalidArray.finish(new Object[]{"not an integer"});
+    p.check(badConversion.IsFaulted()&&badConversion.failureOf() instanceof IllegalArgumentException,
+        "invalid generic array conversion left result pending");
+    p.released(badConversion);
+    var validArray=new dev.yog.script.threading.tasks.Task1<Object>();
+    var adapted=dev.yog.script.Generics.arrayTask(validArray,int[].class);
+    var observerFailure=new AssertionError("mapped observer");
+    var after=new java.util.concurrent.atomic.AtomicInteger();
+    adapted.onDoneUncaptured(()->{throw observerFailure;});
+    adapted.onDoneUncaptured(after::incrementAndGet);
+    try {validArray.finish(new Integer[]{9});throw new AssertionError("observer failure swallowed");}
+    catch(AssertionError expected){p.check(expected==observerFailure,"wrong mapped observer failure");}
+    p.check(adapted.IsCompletedSuccessfully()&&adapted.Result()[0]==9&&after.get()==1,
+        "observer fault corrupted converted result");
+    p.released(adapted);
+    // An independent alternative can win a multi-race: do not infer a mandatory wait.
+    var pending=new dev.yog.script.threading.tasks.Task();
+    var alternate=new dev.yog.script.threading.tasks.Task();
+    var multi=dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[]{pending,alternate});
+    alternate.finish();
+    p.check(multi.Result()==alternate&&!pending.IsCompleted(),"multi-race semantics changed");
+    return "PASS";
+}).get()

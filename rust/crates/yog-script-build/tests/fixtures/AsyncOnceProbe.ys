@@ -9,6 +9,18 @@ public static class AsyncOnceProbe {
         return await cell.GetOrInitAsync(() => Task.FromResult(13));
     }
 
+    public static async Task<i32> JoinReenter(AsyncOnce<i32> cell, Task gate) {
+        await gate;
+        let values = await Task.WhenAll(cell.GetOrInitAsync(() => Task.FromResult(13)));
+        return values[0];
+    }
+
+    public static async Task<i32> RaceReenter(AsyncOnce<i32> cell, Task gate) {
+        await gate;
+        let winner = await Task.WhenAny(cell.GetOrInitAsync(() => Task.FromResult(13)));
+        return await winner;
+    }
+
     public static async Task<Shared<i32>> CountAfter(Scope scope, Task gate) {
         await gate;
         let other = await scope.ResolveAsync<i64>();

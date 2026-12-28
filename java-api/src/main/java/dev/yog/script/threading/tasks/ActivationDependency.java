@@ -11,6 +11,18 @@ public final class ActivationDependency {
 
     private static final Object GATE = new Object();
 
+    /**
+     * A freshly allocated, not-yet-exposed forwarding result has exactly
+     * one predecessor. No path can already reference this result, so no
+     * graph traversal or gate is needed before installing its observer.
+     */
+    static void forwardNew(Task result, Task predecessor) {
+        Task target = identity(predecessor);
+        if (!target.activationSettled()) {
+            result.activationWait = target;
+        }
+    }
+
     /** Register a real wait, not a mere reference to an unresolved task. */
     public static void link(Task waiter, Task awaited) {
         Task target = identity(awaited);

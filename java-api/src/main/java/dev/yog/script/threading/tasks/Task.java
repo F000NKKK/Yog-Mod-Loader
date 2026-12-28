@@ -136,6 +136,7 @@ public class Task {
         Task1<T>[] snapshot = tasks.clone();
         Task1<Object> all = new Task1<>();
         Task joined = WhenAll((Task[]) snapshot);
+        ActivationDependency.forwardNew(all, joined);
         joined.onDoneUncaptured(() -> {
             Throwable failed = joined.failureOf();
             if (failed != null) {
@@ -174,6 +175,7 @@ public class Task {
 
     public Task ContinueWith(Action1<Task> continuation) {
         Task next = new Task();
+        ActivationDependency.forwardNew(next, this);
         onDone(() -> {
             try {
                 continuation.Invoke(this);
@@ -391,7 +393,9 @@ public class Task {
             waiting = List.of();
             notifyAll();
         }
-        ActivationDependency.clear(this);
+        // The terminal state is already visible. A racing link rechecks it
+        // after insertion, so retiring this edge needs no graph gate.
+        activationWait = null;
         publishObservers(woken, Runnable::run);
         return true;
     }
