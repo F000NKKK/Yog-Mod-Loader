@@ -2463,7 +2463,7 @@ dependencies = [
 
 [[package]]
 name = "yog-api"
-version = "0.110.4"
+version = "0.110.5"
 dependencies = [
  "ctor",
  "substrate-data",
@@ -2519,7 +2519,7 @@ dependencies = [
 
 [[package]]
 name = "yog-cli"
-version = "0.64.2"
+version = "0.64.3"
 dependencies = [
  "criterion",
  "libc",
@@ -2559,7 +2559,7 @@ dependencies = [
 
 [[package]]
 name = "yog-codegen-ys"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "yog-api",
  "yog-codegen",
@@ -2639,7 +2639,7 @@ dependencies = [
 
 [[package]]
 name = "yog-event"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "pastey",
  "substrate-data",
@@ -2667,7 +2667,7 @@ dependencies = [
 
 [[package]]
 name = "yog-formats"
-version = "0.20.3"
+version = "0.20.4"
 dependencies = [
  "serde_json",
  "substrate-data",
@@ -2730,7 +2730,7 @@ dependencies = [
 
 [[package]]
 name = "yog-ids"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "const_format",
  "yog-codegen",
@@ -2740,7 +2740,7 @@ dependencies = [
 
 [[package]]
 name = "yog-interop"
-version = "0.30.1"
+version = "0.30.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2872,7 +2872,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script"
-version = "0.10.7"
+version = "0.10.8"
 dependencies = [
  "substrate-data",
  "tokio",
@@ -2901,7 +2901,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script-analyzer"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "lsp-types",
  "serde",
@@ -2922,7 +2922,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script-build"
-version = "0.8.8"
+version = "0.8.9"
 dependencies = [
  "criterion",
  "substrate-data",
@@ -2944,25 +2944,25 @@ dependencies = [
 
 [[package]]
 name = "yog-script-compiler"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "yog-script-toolchain",
 ]
 
 [[package]]
 name = "yog-script-generator"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "yog-script-toolchain",
 ]
 
 [[package]]
 name = "yog-script-ids"
-version = "0.5.2"
+version = "0.5.3"
 
 [[package]]
 name = "yog-script-java"
-version = "0.7.6"
+version = "0.7.7"
 dependencies = [
  "substrate-data",
  "yog-analysis",
@@ -2995,7 +2995,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script-toolchain"
-version = "0.64.2"
+version = "0.64.3"
 dependencies = [
  "base64",
  "criterion",

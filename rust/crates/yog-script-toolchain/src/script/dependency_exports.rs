@@ -450,7 +450,7 @@ yog-api = {{ path = {:?} }}
         assert!(output.code.contains("yog_verified_import_"));
         verify(
             &graph(&obj, &dependencies, true).unwrap(),
-            &[snapshot.clone()],
+            std::slice::from_ref(&snapshot),
         )
         .unwrap();
         DependencyImportSnapshot::write_cache(&root, vec![snapshot]).unwrap();

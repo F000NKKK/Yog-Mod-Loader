@@ -11,7 +11,7 @@ Requires Rust 1.100.0.
 ## Dependency
 
 ```sh
-cargo add yog-interop@0.30.1
+cargo add yog-interop@0.30.2
 ```
 
 Ordinary mods usually only need the [yog-api](https://crates.io/crates/yog-api) facade.
