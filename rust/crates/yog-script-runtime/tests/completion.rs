@@ -562,3 +562,106 @@ fn guarded_input_is_not_a_completed_when_any_winner_and_single_joins_keep_guard(
         7
     );
 }
+
+#[test]
+fn guarded_combinations_with_one_actual_dependency_refuse_only_the_observer() {
+    use std::sync::atomic::AtomicBool;
+
+    let source = TaskCompletionSource::<i32>::new();
+    let blocked = Arc::new(AtomicBool::new(true));
+    let task = source.task().with_wait_guard({
+        let blocked = Arc::clone(&blocked);
+        move || {
+            blocked
+                .load(Ordering::Acquire)
+                .then(|| TaskError::fault("refused"))
+        }
+    });
+    let wake = Arc::new(WakeCount::default());
+    let ready = Task::from_result(3);
+    let all = Task::when_all_values(&[ready.clone(), task.clone(), ready, task.clone()]);
+    let shared = Task::when_all(&[task.clone(), Task::from_result(4)]);
+    let any = Task::when_any(&[task.clone(), task.clone()]);
+    let error = TaskError::fault("refused");
+    assert!(matches!(poll(pin!(all.observe()).as_mut(), &wake), Poll::Ready(Err(e)) if e==error));
+    assert!(
+        matches!(poll(pin!(shared.observe()).as_mut(), &wake), Poll::Ready(Err(e)) if e==error)
+    );
+    assert!(matches!(poll(pin!(any.observe()).as_mut(), &wake), Poll::Ready(Err(e)) if e==error));
+    assert!(!all.is_completed() && !shared.is_completed() && !any.is_completed());
+
+    let other_source = TaskCompletionSource::new();
+    let other = other_source.task();
+    let independent_all = Task::when_all_values(&[task.clone(), other.clone()]);
+    let independent_any = Task::when_any(&[task.clone(), other]);
+    assert!(poll(pin!(independent_all.observe()).as_mut(), &wake).is_pending());
+    assert!(poll(pin!(independent_any.observe()).as_mut(), &wake).is_pending());
+    let independent_failure = TaskError::fault("independent failure");
+    assert!(other_source.try_set_error(independent_failure.clone()));
+    assert_eq!(independent_all.result().unwrap(), Err(independent_failure));
+    assert!(independent_any.result().unwrap().unwrap().is_faulted());
+
+    blocked.store(false, Ordering::Release);
+    assert!(poll(pin!(all.observe()).as_mut(), &wake).is_pending());
+    assert!(source.try_set_result(7));
+    assert_eq!(all.result().unwrap().unwrap().as_slice(), [3, 7, 3, 7]);
+    assert_eq!(
+        shared
+            .result()
+            .unwrap()
+            .unwrap()
+            .iter()
+            .map(|v| **v)
+            .collect::<Vec<_>>(),
+        [7, 4]
+    );
+    assert_eq!(
+        *any.result().unwrap().unwrap().result().unwrap().unwrap(),
+        7
+    );
+
+    let unit_source = TaskCompletionSource::<()>::new();
+    let unit = unit_source
+        .task()
+        .with_wait_guard(|| Some(TaskError::fault("unit refused")));
+    let joined = Task::when_all_void(&[Task::from_result(()), unit.clone(), unit]);
+    assert!(
+        matches!(poll(pin!(joined.observe_completion()).as_mut(), &wake), Poll::Ready(Err(e)) if e==TaskError::fault("unit refused"))
+    );
+    assert!(unit_source.try_set_result(()));
+    assert!(joined.is_completed_successfully());
+}
+
+#[test]
+fn same_completion_retains_distinct_guards_without_repeating_aliases() {
+    let source = TaskCompletionSource::<i32>::new();
+    let first_calls = Arc::new(AtomicUsize::new(0));
+    let second_calls = Arc::new(AtomicUsize::new(0));
+    let first = source.task().with_wait_guard({
+        let calls = Arc::clone(&first_calls);
+        move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            None
+        }
+    });
+    let second = source.task().with_wait_guard({
+        let calls = Arc::clone(&second_calls);
+        move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Some(TaskError::fault("second guard"))
+        }
+    });
+    let joined = Task::when_any(&[first.clone(), first, second.clone(), second]);
+    let wake = Arc::new(WakeCount::default());
+    assert!(
+        matches!(poll(pin!(joined.observe()).as_mut(), &wake), Poll::Ready(Err(e)) if e==TaskError::fault("second guard"))
+    );
+    assert_eq!(first_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(second_calls.load(Ordering::SeqCst), 1);
+    assert!(!joined.is_completed());
+    assert!(source.try_set_result(11));
+    assert_eq!(
+        *joined.result().unwrap().unwrap().result().unwrap().unwrap(),
+        11
+    );
+}

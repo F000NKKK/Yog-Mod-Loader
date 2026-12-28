@@ -8,3 +8,14 @@ fn task_join_releases_pending_observers_on_failure() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn combinations_keep_guard_when_only_one_actual_dependency_remains() {
+    let Some(result) = support::run(
+        &[],
+        include_str!("fixtures/task_join_guard_driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

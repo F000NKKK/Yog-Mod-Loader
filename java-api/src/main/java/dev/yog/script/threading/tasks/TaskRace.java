@@ -30,12 +30,7 @@ final class TaskRace<T extends Task> {
             return new Task1<>();
         }
         TaskRace<T> race = new TaskRace<>();
-        if (tasks.length == 1) {
-            T only = tasks[0];
-            ActivationDependency.forwardNew(race.result, only);
-            race.observe(only);
-            return race.result;
-        }
+        ActivationDependency.forwardSolePending(race.result, tasks);
         for (T task : tasks) {
             if (!race.observe(task)) {
                 break;

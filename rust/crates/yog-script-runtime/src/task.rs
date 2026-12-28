@@ -101,6 +101,14 @@ impl<T> Task<T> {
             .map(|shared| Arc::as_ptr(shared) as usize)
     }
 
+    /// Identity of a contextual guard, while retaining its guarded handle.
+    pub(crate) fn wait_guard_identity(&self) -> Option<usize> {
+        match &self.storage {
+            Storage::Guarded(guarded) => Some(Arc::as_ptr(guarded) as usize),
+            _ => None,
+        }
+    }
+
     /// Attach an internal contextual refusal to pending wait observations.
     /// A refusal faults only that observer, not the shared task. Ready values
     /// keep their normal outcome. Used by service owners to prohibit waiting

@@ -9,6 +9,13 @@ reference rather than cloning user-owned values. `TaskCompletionSource<T>` settl
 one result, error or cancellation; dropping an unfinished source faults its
 observers. Awaiting is nonblocking, and dropping one observer removes its waker
 without cancelling the producer or other observers.
+A contextual terminal wait prohibition also follows a combination whose
+remaining inputs at construction observe the same actual completion, even
+with repeated handles and already successful companions in WhenAll.
+Distinct contextual guards are retained once each; a local refusal never
+settles the underlying task. Independent pending inputs can still win a
+race or fail a join. This is not a general dynamic dependency-cycle solver.
+
 Status-only observations of shared tasks use one atomic acquire load; the
 winning terminal outcome publishes its status before releasing the payload lock
 and waking observers. A pending result query returns directly from that

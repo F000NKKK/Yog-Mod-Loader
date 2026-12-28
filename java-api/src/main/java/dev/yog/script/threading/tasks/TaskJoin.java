@@ -28,12 +28,7 @@ final class TaskJoin {
             return empty;
         }
         TaskJoin join = new TaskJoin(tasks.length);
-        if (tasks.length == 1) {
-            Task only = tasks[0];
-            ActivationDependency.forwardNew(join.result, only);
-            join.observe(only);
-            return join.result;
-        }
+        ActivationDependency.forwardSolePending(join.result, tasks);
         for (Task task : tasks) {
             if (!join.observe(task)) {
                 break;

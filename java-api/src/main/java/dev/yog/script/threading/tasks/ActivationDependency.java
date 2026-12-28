@@ -24,6 +24,27 @@ public final class ActivationDependency {
         }
     }
 
+    /** A combination with successful companions or repeated aliases of one
+     * unresolved observation target still has only one actual dependency.
+     * Two independent unresolved targets may settle a fail-fast join or a
+     * race without each other, so neither is a necessary predecessor. */
+    static void forwardSolePending(Task result, Task[] tasks) {
+        Task dependency = null;
+        for (Task task : tasks) {
+            Task target = task.observationTarget();
+            if (target.IsCompletedSuccessfully()) {
+                continue;
+            }
+            if (target.activationSettled() || (dependency != null && dependency != target)) {
+                return;
+            }
+            dependency = target;
+        }
+        if (dependency != null) {
+            forwardNew(result, dependency);
+        }
+    }
+
     /** Register a real wait, not a mere reference to an unresolved task. */
     public static void link(Task waiter, Task awaited) {
         Task target = awaited.observationTarget();

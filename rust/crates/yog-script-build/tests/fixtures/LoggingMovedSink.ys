@@ -17,6 +17,8 @@ public readonly sealed class LoggingMovedSink : QueuedLoggerProvider {
         if (_mode == 1) { await Task.WhenAll(terminal.ConfigureAwait(false)).ConfigureAwait(false); }
         if (_mode == 2) { await Task.WhenAny(terminal.ConfigureAwait(false)).ConfigureAwait(false); }
         if (_mode == 3) { terminal.Wait(); }
+        if (_mode == 5) { await Task.WhenAll(Task.CompletedTask, terminal.ConfigureAwait(false), terminal).ConfigureAwait(false); }
+        if (_mode == 6) { await Task.WhenAny(terminal.ConfigureAwait(false), terminal).ConfigureAwait(false); }
         if (_mode == 4) {
             RaceEntered.TrySetResult();
             let winner = await Task.WhenAny(terminal.ConfigureAwait(false), Independent.Task).ConfigureAwait(false);

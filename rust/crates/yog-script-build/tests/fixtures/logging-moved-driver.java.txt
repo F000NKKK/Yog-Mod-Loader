@@ -1,9 +1,9 @@
 ((java.util.function.Supplier<String>) () -> {
     var timeout=dev.yog.script.TimeSpan.FromSeconds(2);
     var type=dev.yog.script.Type.Of(dev.yog.script.host.String.class);
-    // Eight real authored async/sync target waits: acquisition occurs in an
+    // Twelve real authored async/sync target waits: acquisition occurs in an
     // external context, observation inside a resumed target.
-    for(int mode=0;mode<5;mode++)for(boolean close:new boolean[]{false,true}){
+    for(int mode=0;mode<7;mode++)for(boolean close:new boolean[]{false,true}){
         var sink=new t.LoggingMovedSinkScript.LoggingMovedSink(mode);
         sink.CreateLogger("moved").Log(type,dev.yog.script.logging.LogLevel.Information,
             new dev.yog.script.logging.EventId(1,null),"entry",null,(m,e)->m);

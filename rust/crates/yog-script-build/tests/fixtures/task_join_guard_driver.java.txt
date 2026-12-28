@@ -1,0 +1,36 @@
+((java.util.function.Supplier<String>) () -> {
+    var blocked = new java.util.concurrent.atomic.AtomicBoolean(true);
+    var input = new dev.yog.script.threading.tasks.Task1<Integer>();
+    var timeout = dev.yog.script.TimeSpan.FromMilliseconds(2);
+    input.guardPendingWait(() -> {
+        if(blocked.get()) throw new IllegalStateException("refused");
+    });
+    var alias = input.Task$ConfigureAwait(false);
+    var ready = dev.yog.script.threading.tasks.Task.FromResult(3);
+    @SuppressWarnings("unchecked")
+    dev.yog.script.threading.tasks.Task1<Integer>[] inputs = new dev.yog.script.threading.tasks.Task1[]{ready,input,ready,alias};
+    var all = dev.yog.script.threading.tasks.Task.WhenAll(int.class,inputs);
+    var unit = dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[]{ready,input,alias});
+    var any = dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[]{input,alias});
+    for(var task : new dev.yog.script.threading.tasks.Task[]{all,unit,any}){
+        try {
+            task.Wait(timeout);
+            return "guard lost";
+        } catch (IllegalStateException failure) {
+            if(!"refused".equals(failure.getMessage())) return "wrong refusal";
+        }
+        if(task.IsCompleted()) return "local refusal settled task";
+    }
+    var independent = new dev.yog.script.threading.tasks.Task1<Integer>();
+    var independentAll = dev.yog.script.threading.tasks.Task.WhenAll(new dev.yog.script.threading.tasks.Task[]{input,independent});
+    var independentAny = dev.yog.script.threading.tasks.Task.WhenAny(new dev.yog.script.threading.tasks.Task[]{input,independent});
+    if(independentAll.Wait(timeout)||independentAny.Wait(timeout)) return "distinct input completed early";
+    var independentFailure = new IllegalStateException("independent failure");
+    independent.fail(independentFailure);
+    if(independentAll.failureOf()!=independentFailure||independentAny.Result()!=independent) return "independent failure or winner changed";
+    blocked.set(false);
+    if(all.Wait(timeout)) return "join completed early";
+    input.finish(7);
+    if(!java.util.Arrays.equals((int[])all.Result(),new int[]{3,7,3,7})||!unit.IsCompletedSuccessfully()||any.Result()!=input) return "terminal value changed";
+    return "PASS";
+}).get()

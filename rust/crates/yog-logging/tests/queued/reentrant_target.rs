@@ -333,6 +333,8 @@ struct TerminalHandles {
     shutdown: Task<()>,
     joined: Task<()>,
     race: Task<Task<()>>,
+    joined_ready: Task<()>,
+    repeated_race: Task<Task<()>>,
 }
 
 struct MovedTerminal {
@@ -351,6 +353,8 @@ impl LogTarget for MovedTerminal {
             shutdown,
             joined,
             race,
+            joined_ready,
+            repeated_race,
         } = self.terminal.lock().take().unwrap();
         // All handles were obtained by an external caller before this
         // continuation resumed. Every observation must refuse a self-wait.
@@ -360,6 +364,8 @@ impl LogTarget for MovedTerminal {
         assert_eq!(shutdown.observe().await, Err(reentry_error()));
         assert_eq!(joined.observe().await, Err(reentry_error()));
         assert!(matches!(race.observe().await, Err(e) if e == reentry_error()));
+        assert_eq!(joined_ready.observe().await, Err(reentry_error()));
+        assert!(matches!(repeated_race.observe().await, Err(e) if e == reentry_error()));
         self.finished.send(()).unwrap();
         Ok(())
     }
@@ -391,12 +397,21 @@ fn terminal_tasks_acquired_outside_the_target_cannot_deadlock_it() {
     assert!(!completion.is_completed() && !shutdown.is_completed());
     let joined = Task::when_all_void(std::slice::from_ref(&completion));
     let race = Task::when_any(std::slice::from_ref(&completion));
+    let joined_ready = Task::when_all_void(&[
+        Task::from_result(()),
+        completion.clone(),
+        completion.clone(),
+    ]);
+    let repeated_race = Task::when_any(&[completion.clone(), completion.clone()]);
     assert!(!joined.is_completed() && !race.is_completed());
+    assert!(!joined_ready.is_completed() && !repeated_race.is_completed());
     *terminal.lock() = Some(TerminalHandles {
         completion: completion.clone(),
         shutdown: shutdown.clone(),
         joined: joined.clone(),
         race: race.clone(),
+        joined_ready: joined_ready.clone(),
+        repeated_race: repeated_race.clone(),
     });
     resume.try_set_result(());
     if result.recv_timeout(Duration::from_secs(2)).is_err() {
@@ -407,5 +422,11 @@ fn terminal_tasks_acquired_outside_the_target_cannot_deadlock_it() {
     wait(shutdown.observe()).unwrap();
     wait(joined.observe()).unwrap();
     assert!(wait(race.observe()).unwrap().is_completed_successfully());
+    wait(joined_ready.observe()).unwrap();
+    assert!(
+        wait(repeated_race.observe())
+            .unwrap()
+            .is_completed_successfully()
+    );
     assert_eq!(log.pending_count(), 0);
 }
