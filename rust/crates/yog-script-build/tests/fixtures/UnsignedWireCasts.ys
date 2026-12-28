@@ -1,0 +1,8 @@
+/// Explicit unsigned-to-signed conversions used at signed wire boundaries.
+/// Unchecked narrowing retains the low bits; widening u32 preserves value.
+public sealed class UnsignedWireCasts {
+    public static i32 Pack(u32 value) => (i32)value;
+    public static i64 Widen(u32 value) => (i64)value;
+    public static i32 LowWord(u64 value) => (i32)value;
+    public static i64 WholeWord(u64 value) => (i64)value;
+}

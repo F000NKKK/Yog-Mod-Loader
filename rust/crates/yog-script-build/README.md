@@ -18,6 +18,8 @@ Sealed native classes also support getter-only properties and single-i32 indexer
 
 A private, fixed-length field declared as an explicitly nullable sealed-class array (for example `Cell?[]`) may own lazy object slots. Each slot is initialized to null, may receive null, a fresh exact-class instance or a moved local, and supports checked null tests, immediate public scalar getters and synchronous void calls with exact nonescaping arguments. Native lowering stores small arrays inline and constructs objects only on assignment; larger arrays retain checked indexing with heap storage. This does not support aliasing, general reference arrays, escaping objects or readonly mutation.
 
+Explicit unchecked `u32`/`u64` to `i32`/`i64` casts use the same integer semantics as the JVM: widening u32 to i64 preserves its unsigned magnitude, narrowing retains the low 32 bits, and u64 to i64 retains the entire 64-bit word. Generated Rust uses primitive casts without allocation or a wire ABI change. Checked casts and the remaining signed-to-unsigned or unsigned arithmetic paths are not widened by this support.
+
 ## Source and verification
 
 From the repository’s rust/ directory:
