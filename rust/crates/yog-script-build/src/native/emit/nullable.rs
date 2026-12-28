@@ -1,5 +1,5 @@
-//! Checked native nullable scalar or value-record storage. Keep an Option in a lexical
-//! local; only checked null operations and narrowed value reads consume it.
+//! Checked native nullable scalar, value-record and SDK text locals. Keep an
+//! Option in lexical storage; narrowed text reads borrow its contents.
 use yog_script_analyze::{
     Type, Types,
     ast::{self, Expr, ExprKind, TypeKind},
@@ -15,20 +15,19 @@ pub(super) fn binding<'e, 's>(
     let ExprKind::Ident(name) = &value.kind else {
         return None;
     };
-    if !types.is_local(value) {
-        return None;
-    }
-    scope
-        .nullable_values
-        .get(name)
-        .map(|item| (name.as_str(), item))
+    let binding = types.local_binding(value)?;
+    let (owner, item) = scope.nullable_values.get(name)?;
+    (*owner == binding).then_some((name.as_str(), item))
 }
 
-/// Nullable results have a lexical copy layout, independent of dictionary
+/// Nullable results have a lexical layout, independent of dictionary
 /// storage and the provider wire ABI. A byte Option is not an escaping type.
 pub(super) fn value_layout(item: &Type, scope: &Scope<'_>) -> Result<String> {
     if item == &Type::U8 {
         return Ok(local_scalar(item)?.into());
+    }
+    if item == &Type::String {
+        return Ok("String".into());
     }
     scope.copy_value_layout(item)
 }
@@ -54,16 +53,26 @@ pub(super) fn local(
         let TypeKind::Nullable(written) = &declared.kind else {
             return Err("native nullable value local requires the exact nullable type".into());
         };
-        let written_layout = if item.as_ref() == &Type::U8 {
-            scope.decl_type(written)?
-        } else {
-            scope.copy_value_declaration(written)?
-        };
+        let written_layout =
+            if item.as_ref() == &Type::String && super::text::written_string(written) {
+                "String".into()
+            } else if item.as_ref() == &Type::U8 {
+                scope.decl_type(written)?
+            } else {
+                scope.copy_value_declaration(written)?
+            };
         if written_layout != layout {
             return Err("native nullable value local requires the exact nullable type".into());
         }
     }
-    Ok(Some((item.as_ref().clone(), lookup(value, types, scope)?)))
+    let mut code = lookup(value, types, scope)?;
+    if item.as_ref() == &Type::String && binding(value, types, scope).is_some() {
+        // Immutable aliases borrow the existing Option; never move or clone
+        // its owned text. Both Option<String> and Option<&str> dereference
+        // to the same lexical view.
+        code = format!("({code}).as_deref()");
+    }
+    Ok(Some((item.as_ref().clone(), code)))
 }
 
 /// Values outside a null test/coalesce can be read only after the analyzer
@@ -74,6 +83,12 @@ pub(super) fn read(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Res
     Some((|| {
         if types.of(value) != Some(item) || types.recast(value).is_some() {
             return Err("native nullable value read requires checked non-null narrowing".into());
+        }
+        if item == &Type::String {
+            return Ok(format!(
+                "({}).as_deref().expect(\"checked non-null text\")",
+                ident("v", name)?
+            ));
         }
         let kind = if scope.proven_record(item) {
             "record"

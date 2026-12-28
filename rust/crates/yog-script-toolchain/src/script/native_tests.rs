@@ -1096,10 +1096,11 @@ fn native_sdk_calls_go_through_real_generated_mod_and_packed_bus() {
                 scalar_reply(&shape)
                     || matches!(
                         shape,
-                        yog_data::Shape::Int {
-                            min: 0,
-                            max: 255 | 4294967295
-                        }
+                        yog_data::Shape::Str
+                            | yog_data::Shape::Int {
+                                min: 0,
+                                max: 255 | 4294967295
+                            }
                     )
             }
             s => scalar_reply(s),

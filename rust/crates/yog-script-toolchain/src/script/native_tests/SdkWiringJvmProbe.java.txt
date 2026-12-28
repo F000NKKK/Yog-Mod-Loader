@@ -1,6 +1,7 @@
 import dev.yog.bus.YogEvents.Block.Place;
 import dev.yog.bus.YogServices.Block.RedstonePower;
 import dev.yog.bus.YogServices.Block.SetRedstoneOutput;
+import dev.yog.bus.YogServices.Block.State;
 import dev.yog.bus.YogServices.World.Time;
 import dev.yog.bus.YogTypes.BlockPos;
 import java.util.ArrayList;
@@ -39,6 +40,17 @@ public class SdkWiringJvmProbe {
             return req.dim().equals("test:live");
         }),true);
         equal(Time.provide(req -> req.dim().equals("test:live") ? 9_000_000_000L : null),true);
+        var stateReads = new java.util.concurrent.atomic.AtomicInteger();
+        equal(State.provide(req -> {
+            equal(req.pos(),pos);
+            stateReads.incrementAndGet();
+            return switch (req.dim()) {
+                case "test:live" -> "yog-vlsi:redstone_port[power=0]";
+                case "test:empty" -> "";
+                case "test:unicode" -> "п🌍";
+                default -> null;
+            };
+        }),true);
         new Wiring();
         for (String dim : List.of("test:live", "test:zero", "test:missing")) {
             int power = dim.equals("test:live") ? 15 : dim.equals("test:zero") ? 0 : -1;
@@ -51,6 +63,24 @@ public class SdkWiringJvmProbe {
         equal(invoke("Time",new Class<?>[]{String.class},"test:live"),9_000_000_000L);
         equal(invoke("Time",new Class<?>[]{String.class},"test:missing"),-5_000_000_000L);
         equal(outputs.size(),5);
-        System.out.println("PASS JVM SDK frames: world redstone, absent result, world time");
+        var readText = new Class<?>[]{String.class, int.class, int.class, int.class, String.class};
+        for (String dim : List.of("test:live","test:empty","test:unicode","test:missing")) {
+            String value = switch (dim) {
+                case "test:live" -> "yog-vlsi:redstone_port[power=0]";
+                case "test:empty" -> "";
+                case "test:unicode" -> "п🌍";
+                default -> null;
+            };
+            int before = stateReads.get();
+            for (String prefix : List.of("yog-vlsi:redstone_port","","п")) {
+                equal(invoke("IsPort",readText,dim,pos.x(),pos.y(),pos.z(),prefix),
+                      value != null && value.startsWith(prefix));
+            }
+            equal(invoke("StateMeasure",readText,dim,pos.x(),pos.y(),pos.z(),"п🌍"),
+                  value == null ? 103 : 2 * value.length());
+            equal(invoke("HasState",read,dim,pos.x(),pos.y(),pos.z()),value != null);
+            equal(stateReads.get()-before,5);
+        }
+        System.out.println("PASS JVM SDK frames: world redstone, absent result, world time, nullable text (20 exactly-once calls)");
     }
 }

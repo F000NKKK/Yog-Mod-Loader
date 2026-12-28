@@ -11,5 +11,18 @@ mod Wiring {
     }
     static bool Write(string dim, i32 x, i32 y, i32 z, i32 level) =>
         new World(dim).SetRedstoneOutput(new BlockPos(x, y, z), level);
+    static bool IsPort(string dim, i32 x, i32 y, i32 z, string prefix) {
+        let state = new World(dim).State(new BlockPos(x, y, z));
+        return state != null && state.StartsWith(prefix);
+    }
+    static i32 StateMeasure(string dim, i32 x, i32 y, i32 z, string fallback) {
+        let state: string? = new World(dim).State(new BlockPos(x, y, z));
+        let alias: string? = state;
+        let actual = alias ?? fallback;
+        if (state == null) { return actual.Length + 100; }
+        return actual.Length + state.Length;
+    }
+    static bool HasState(string dim, i32 x, i32 y, i32 z) =>
+        new World(dim).State(new BlockPos(x,y,z)) != null;
     static i64 Time(string dim) => new World(dim).Time() ?? -5_000_000_000;
 }

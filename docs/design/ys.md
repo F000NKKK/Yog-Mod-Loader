@@ -967,11 +967,19 @@ semantics. The native subset supports exact signed scalar and floating-point
 parameters, borrowed strings copied into the existing owned SDK request,
 direct handle construction, and SDK `BlockPos` values directly from an event
 or a positional constructor. Scalar and supported nullable scalar replies
-retain their original widths and presence. The generated Cargo unit includes
+retain their original widths and presence. A nullable SDK text reply keeps
+its decoded `Option<String>` in an immutable lexical local. Checked null
+tests, narrowed string reads, aliases and local coalescing borrow that
+owner without copying its contents; absence differs from an empty string.
+For example, `let state = new World(dim).State(new BlockPos(x,y,z));` followed by
+`state != null && state.StartsWith(prefix)` makes one SDK call. Direct
+coalescing of a temporary text reply requires first binding its owner.
+The generated Cargo unit includes
 the SDK dependency even without event/provider registration. Calls from
 instance-state scopes are not yet enabled: synchronous host callbacks could
-otherwise re-enter an instance while its lock is held. Owned text replies,
-arbitrary SDK records, stored handles and unsupported conversion layouts
+otherwise re-enter an instance while its lock is held. Non-null owned
+text replies, escaping text ownership, arbitrary SDK records, stored handles
+and unsupported conversion layouts
 remain outside this native subset.
 
 Native mod methods can take the built-in `string` as a borrowed `&str` and
@@ -982,8 +990,9 @@ callback when the result type is in the existing scalar subset. Equality,
 `LastIndexOf(string)` and `CompareTo(string)` operate on valid Unicode with the
 JVM's UTF-16 lengths, indices and exact comparison difference. UTF-8 search
 positions are converted at scalar boundaries without allocating a UTF-16
-array. String-producing operations, owned fields, returned text, nullable
-text and string-valued service frames are not added by this read-only subset.
+array. String-producing operations, owned fields and returned text are not
+added by this read-only subset; optional SDK text is a lexical exception
+described above, not a new text wire ABI.
 
 ### Runtime placement and boundary
 

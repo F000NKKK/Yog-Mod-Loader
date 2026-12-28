@@ -59,6 +59,10 @@ fn explicit_positions_and_optional_results_preserve_both_backends() {
 fn unsupported_sdk_effects_or_value_layouts_remain_compile_errors() {
     for source in [
         "mod M { static string F() => Game.Dir(); }",
+        "mod M { static string? F(string dim) => new World(dim).State(new BlockPos(0,0,0)); }",
+        "mod M { static bool F(string dim) { let mut state = new World(dim).State(new BlockPos(0,0,0)); return state != null; } }",
+        "mod M { static bool F(string dim) { let state = new World(dim).State(new BlockPos(0,0,0)); state = null; return state != null; } }",
+        "mod M { static i32 F(string dim) => (new World(dim).State(new BlockPos(0,0,0)) ?? \"fallback\").Length; }",
         "mod M { static i32 F(string dim) => new World(dim).ScanRegion(new BlockPos(0,0,0), new BlockPos(1,1,1)).Count; }",
         "mod M { private bool found = false; M() { Server.Tick += Tick; } private void Tick(Server.TickArgs e) { found = Game.ModLoaded(\"yog-pipes\"); } }",
         "mod M { static bool F(string dim) { let world = new World(dim); return world.IsRaining(); } }",
@@ -86,4 +90,29 @@ fn static_services_in_handle_groups_do_not_add_a_phantom_subject() {
         "{}",
         java.source
     );
+}
+
+#[test]
+fn nullable_sdk_text_can_be_read_after_checked_narrowing() {
+    let source = r#"mod M {
+        static bool IsPort(string dim, i32 x, i32 y, i32 z, string prefix) {
+            let state = new World(dim).State(new BlockPos(x,y,z));
+            return state != null && state.StartsWith(prefix);
+        }
+    }"#;
+    let native = lower("M.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(native.requires_sdk());
+    assert!(native.code.contains("::yog_api::event::block::State"));
+    assert!(native.code.contains(".as_deref().expect("));
+    assert_eq!(
+        native
+            .code
+            .matches("::yog_api::event::block::State")
+            .count(),
+        1
+    );
+    let checked = yog_script_analyze::check("M.ys", source);
+    let java = yog_script_java::compile("M.ys", source, &checked, "yogscript.m")
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(java.source.contains("YogServices.Block.State"));
 }

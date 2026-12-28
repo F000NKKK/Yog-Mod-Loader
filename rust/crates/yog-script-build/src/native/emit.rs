@@ -97,7 +97,7 @@ pub(super) struct Scope<'a> {
     pub host_di_owned_parameters: BTreeSet<&'a str>,
     pub host_di_owned_locals: BTreeSet<&'a str>,
     pub host_di_optional_locals: BTreeSet<String>,
-    pub(super) nullable_values: BTreeMap<String, Type>,
+    pub(super) nullable_values: BTreeMap<String, (usize, Type)>,
     pub constants: BTreeSet<&'a str>,
     pub fields: BTreeSet<&'a str>,
     pub readonly_fields: BTreeSet<&'a str>,
@@ -445,14 +445,14 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             return super::event::field_symbol(field);
         }
     }
+    if let Some(code) = nullable::read(e, types, scope) {
+        return code;
+    }
     if let Some(result) = text::read(e, types, scope) {
         return result;
     }
     if let Some(result) = text::property(e, types, scope) {
         return result;
-    }
-    if let Some(code) = nullable::read(e, types, scope) {
-        return code;
     }
     if let Some(code) = super::di::expression(e, types, scope) {
         return code;
@@ -845,7 +845,15 @@ fn nullable_binary(
             if item.as_ref() != b || nullable::value_layout(item, scope).is_err() {
                 return Err("native coalescing requires an exact value fallback".into());
             }
-            let lookup = nullable::lookup(left, types, scope)?;
+            let mut lookup = nullable::lookup(left, types, scope)?;
+            if item.as_ref() == &Type::String {
+                if nullable::binding(left, types, scope).is_none() {
+                    return Err(
+                        "native nullable text coalescing requires a lexical local owner".into(),
+                    );
+                }
+                lookup = format!("({lookup}).as_deref()");
+            }
             let fallback = expression(right, types, scope)?;
             Ok(format!(
                 "(match {lookup} {{ Some(value) => value, None => {fallback} }})"

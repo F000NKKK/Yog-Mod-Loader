@@ -174,6 +174,9 @@ fn reply(shape: &Shape) -> Result<String> {
             Ok(String::new())
         }
         Shape::Optional(inner) => match &inner() {
+            // The decoded Option owns its string. A local may borrow its
+            // contents only after checked non-null narrowing.
+            Shape::Str => Ok(String::new()),
             Shape::Int { min: 0, max: 255 } => Ok(".map(i32::from)".into()),
             Shape::Int {
                 min: 0,

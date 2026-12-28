@@ -230,7 +230,10 @@ impl<'a> Body<'a> {
                 {
                     self.code
                         .push_str(&format!("let {} = {code};\n", ident("v", &name.text)?));
-                    self.scope.nullable_values.insert(name.text.clone(), item);
+                    self.scope.nullable_values.insert(
+                        name.text.clone(),
+                        (yog_script_analyze::Types::binding_id(name), item),
+                    );
                     return Ok(());
                 }
                 if let Some(code) = self.scope.borrowed_row_local(

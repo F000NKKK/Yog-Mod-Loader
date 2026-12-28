@@ -1,5 +1,6 @@
 use yog_api::{BlockPos, Service};
-use yog_api::event::{block::{Place, RedstonePower, SetRedstoneOutput}, game::ModLoaded, world::Time};
+use yog_api::event::{block::{Place, RedstonePower, SetRedstoneOutput, State}, game::ModLoaded, world::Time};
+static STATE_READS: AtomicUsize = AtomicUsize::new(0);
 static OUTPUTS: Mutex<Vec<(String, BlockPos, i32)>> = Mutex::new(Vec::new());
 unsafe extern "C" fn sdk_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *const YogReply) -> YogStatus {
     let bytes = unsafe { bytes.as_slice() };
@@ -10,6 +11,18 @@ unsafe extern "C" fn sdk_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *
             "test:live" => Some(15u8).to_bytes(),
             "test:zero" => Some(0u8).to_bytes(),
             "test:missing" => None::<u8>.to_bytes(),
+            "test:bad" => vec![255],
+            _ => return status::NO_HANDLER,
+        }
+    } else if id == address(State::ADDRESS) {
+        let Some(request) = State::from_bytes(bytes) else { return status::BAD_PAYLOAD };
+        assert_eq!(request.pos, BlockPos::new(-16, 95, 31));
+        STATE_READS.fetch_add(1, Ordering::Relaxed);
+        match request.dim.as_str() {
+            "test:live" => Some("yog-vlsi:redstone_port[power=0]".to_string()).to_bytes(),
+            "test:empty" => Some(String::new()).to_bytes(),
+            "test:unicode" => Some("п🌍".to_string()).to_bytes(),
+            "test:missing" => None::<String>.to_bytes(),
             "test:bad" => vec![255],
             _ => return status::NO_HANDLER,
         }
@@ -50,5 +63,22 @@ fn main() {
     assert!(yog_script_native::ys_Write("test:live",pos.x,pos.y,pos.z,7));
     assert!(!yog_script_native::ys_Write("test:missing",pos.x,pos.y,pos.z,2));
     assert_eq!(OUTPUTS.lock().unwrap().len(),7);
-    println!("PASS native SDK frames: world redstone, absent/malformed reply, mod lookup, world time");
+    let prefix = "yog-vlsi:redstone_port";
+    for (dim, value) in [
+        ("test:live", Some("yog-vlsi:redstone_port[power=0]")),
+        ("test:empty", Some("")),
+        ("test:unicode", Some("п🌍")),
+        ("test:missing", None), ("test:bad", None), ("test:unavailable", None)
+    ] {
+        let before = STATE_READS.load(Ordering::Relaxed);
+        for prefix in [prefix, "", "п"] {
+            assert_eq!(yog_script_native::ys_IsPort(dim,pos.x,pos.y,pos.z,prefix),
+                value.is_some_and(|s| s.starts_with(prefix)));
+        }
+        let size = value.map_or(103, |s| 2 * s.encode_utf16().count() as i32);
+        assert_eq!(yog_script_native::ys_StateMeasure(dim,pos.x,pos.y,pos.z,"п🌍"),size);
+        assert_eq!(yog_script_native::ys_HasState(dim,pos.x,pos.y,pos.z),value.is_some());
+        assert_eq!(STATE_READS.load(Ordering::Relaxed)-before,5);
+    }
+    println!("PASS native SDK frames: world redstone, absent/malformed reply, mod lookup, world time, nullable text (30 exactly-once calls)");
 }
