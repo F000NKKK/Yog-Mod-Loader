@@ -1596,11 +1596,12 @@ public final class YogNames {
         public static final String TARGET = "obj/target";
         public static final String GENERATED = "obj/generated";
         public static final String SCRIPT_GENERATED = "obj/script-generated";
+        public static final String SCRIPT_IMPORTS = "obj/script-generated/imports";
         public static final String SCRIPT_NATIVE = "obj/yog-script-native";
         public static final String BIN = "bin";
 
         /** Every name of the group, in order. */
-        public static final java.util.List<String> ALL_VALUES = java.util.List.of(RESOURCES, CONTENT, FONT_COPIES, SRC, OBJ, TARGET, GENERATED, SCRIPT_GENERATED, SCRIPT_NATIVE, BIN);
+        public static final java.util.List<String> ALL_VALUES = java.util.List.of(RESOURCES, CONTENT, FONT_COPIES, SRC, OBJ, TARGET, GENERATED, SCRIPT_GENERATED, SCRIPT_IMPORTS, SCRIPT_NATIVE, BIN);
     }
 
     public static final class ScriptTarget {
@@ -1620,10 +1621,15 @@ public final class YogNames {
         public static final String SECTION = "script";
         public static final String TARGET = "target";
         public static final String FILES = "files";
+        public static final String IMPORTS = "imports";
+        public static final String IMPORT_METADATA = "metadata";
+        public static final String IMPORT_ADDRESS = "address";
+        public static final String IMPORT_CLASS = "class";
+        public static final String IMPORT_REQUIRED = "required";
         public static final String DEFAULT_TARGET = "jvm";
 
         /** Every name of the group, in order. */
-        public static final java.util.List<String> ALL_VALUES = java.util.List.of(SECTION, TARGET, FILES, DEFAULT_TARGET);
+        public static final java.util.List<String> ALL_VALUES = java.util.List.of(SECTION, TARGET, FILES, IMPORTS, IMPORT_METADATA, IMPORT_ADDRESS, IMPORT_CLASS, IMPORT_REQUIRED, DEFAULT_TARGET);
     }
 
     public static final class GameVersion {

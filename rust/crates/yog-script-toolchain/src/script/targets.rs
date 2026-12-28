@@ -11,17 +11,28 @@ use yog_script_analyze::{
     ast::{DeclKind, Modifier},
 };
 use yog_script_analyzer::script::jvm::{authored_sources, generated_sources};
-use yog_script_build::native::NativeSource;
+use yog_script_build::native::{NativeSource, ProjectImports};
 
 /// Exact authored-source routing. Generated `.ys` bindings remain JVM sources.
 pub(crate) struct TargetPlan {
     targets: BTreeMap<String, ScriptTarget>,
     sources: Vec<(String, String)>,
+    pub(crate) imports: ProjectImports,
 }
 
 impl TargetPlan {
     pub(crate) fn read(root: &Path, meta: &YogToml) -> Result<Self, String> {
-        Self::resolve(meta.script.as_ref(), authored_sources(root)?)
+        let mut plan = Self::resolve(meta.script.as_ref(), authored_sources(root)?)?;
+        plan.imports = ProjectImports::read(
+            root,
+            meta.script
+                .as_ref()
+                .map_or(&[], |script| script.imports.as_slice()),
+        )?;
+        if !plan.imports.is_empty() && plan.rust_sources().next().is_none() {
+            return Err("script.imports requires a native Yog Script source".into());
+        }
+        Ok(plan)
     }
 
     fn resolve(
@@ -54,6 +65,7 @@ impl TargetPlan {
         Ok(Self {
             targets: resolved,
             sources,
+            imports: ProjectImports::default(),
         })
     }
 

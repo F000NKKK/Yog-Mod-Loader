@@ -52,11 +52,13 @@ fn the_exports_name_every_group() {
 fn the_generated_script_paths_are_shared_by_compiler_and_ide() {
     assert_eq!(project::SCRIPT_GENERATED, "obj/script-generated");
     assert_eq!(project::SCRIPT_NATIVE, "obj/yog-script-native");
+    assert_eq!(project::SCRIPT_IMPORTS, "obj/script-generated/imports");
     let ts = export::typescript();
     let java = export::java(export::JAVA_PACKAGE, export::JAVA_CLASS);
     for (name, value) in [
         ("SCRIPT_GENERATED", project::SCRIPT_GENERATED),
         ("SCRIPT_NATIVE", project::SCRIPT_NATIVE),
+        ("SCRIPT_IMPORTS", project::SCRIPT_IMPORTS),
     ] {
         assert!(ts.contains(&format!("  {name}: \"{value}\",")));
         assert!(java.contains(&format!("String {name} = \"{value}\";")));
@@ -125,6 +127,11 @@ fn script_targets_and_manifest_keys_are_generated() {
         ("SECTION", script_manifest::SECTION),
         ("TARGET", script_manifest::TARGET),
         ("FILES", script_manifest::FILES),
+        ("IMPORTS", script_manifest::IMPORTS),
+        ("IMPORT_METADATA", script_manifest::IMPORT_METADATA),
+        ("IMPORT_ADDRESS", script_manifest::IMPORT_ADDRESS),
+        ("IMPORT_CLASS", script_manifest::IMPORT_CLASS),
+        ("IMPORT_REQUIRED", script_manifest::IMPORT_REQUIRED),
         ("DEFAULT_TARGET", script_manifest::DEFAULT_TARGET),
     ] {
         assert!(ts.contains(&format!("  {name}: {value:?},")));

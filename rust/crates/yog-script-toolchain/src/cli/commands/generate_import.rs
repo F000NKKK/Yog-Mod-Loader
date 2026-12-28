@@ -2,7 +2,7 @@
 
 use std::io::Write;
 use std::path::Path;
-use yog_codegen_ys::interop::{GeneratedImport, ImportMetadata};
+use yog_codegen_ys::interop::{GeneratedImport, decode_import_metadata};
 
 pub(super) const WORDS: &[&str] = &["generate-import"];
 const USAGE: &str = "usage: yog generate imports <metadata.ydata> <address> <class> [--required]";
@@ -22,14 +22,8 @@ pub(super) fn run(rest: &[String]) -> Result<(), String> {
 
 fn generate(path: &Path, address: &str, class: &str, optional: bool) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let metadata: ImportMetadata = if yog_data::source::is_binary(&bytes) {
-        yog_data::read_bytes(&bytes).map_err(|e| format!("{}: {e:?}", path.display()))?
-    } else {
-        let source = std::str::from_utf8(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-        yog_data::from_text(source)
-            .map_err(|e| format!("{}: {e:?}", path.display()))?
-            .value
-    };
+    let metadata =
+        decode_import_metadata(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
     let generated = GeneratedImport::from_metadata(&metadata, address, class, optional)?;
     Ok(yog_data::to_text(&generated))
 }

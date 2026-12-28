@@ -1415,3 +1415,122 @@ fn native_rust_imports_call_actual_rust_exports_through_the_packed_bus() {
         .unwrap();
     println!("PASS same authored Rust import declarations and callers compile to JVM");
 }
+
+#[yog_api::yog_export]
+struct ProjectImportReply {
+    #[data(rename = "wire_amount")]
+    amount: u64,
+}
+
+yog_api::import! {
+    from "project-import-probe" {
+        pub fn info(key: String) -> std::result::Result<Option<ProjectImportReply>, String>;
+    }
+}
+
+#[test]
+fn manifest_imports_generate_native_adapter_and_editor_declarations() {
+    let fixture = Fixture::new();
+    let snapshot = project_import_probe::__yog_import_metadata();
+    let metadata = fixture.0.join("probe.ydata");
+    fs::write(&metadata, yog_data::to_bytes(&snapshot)).unwrap();
+    let api = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../yog-api")
+        .canonicalize()
+        .unwrap();
+    let config = format!(
+        "{CONFIG}\n[dev]\nyog_api_path={:?}\n[[script.imports]]\nmetadata='probe.ydata'\naddress='project-import-probe:info'\nclass='ProbeImports'\n",
+        api.to_string_lossy()
+    );
+    fs::write(fixture.0.join("yog.toml"), &config).unwrap();
+    let caller = r#"
+mod Caller {
+    public static u64 Read(string key) {
+        let reply = ProbeImports.Info(key);
+        if (reply == null) { return 1u64; }
+        if (reply.IsErr()) { return 2u64; }
+        let entry: ProjectImportReply? = reply.Unwrap();
+        if (entry == null) { return 3u64; }
+        return entry.Amount;
+    }
+}
+"#;
+    fs::write(fixture.0.join("src/CellState.ys"), caller).unwrap();
+    let analysis = yog_script_analyzer::script::ScriptProject::read(&fixture.0).check(
+        "src/CellState.ys",
+        caller,
+        None,
+    );
+    assert!(
+        !analysis.iter().any(yog_data::Diagnostic::is_error),
+        "{analysis:?}"
+    );
+    fixture.generate(&config).unwrap();
+    let emitted =
+        fs::read_to_string(fixture.0.join(yog_ids::project::SCRIPT_NATIVE).join(SOURCE)).unwrap();
+    assert!(emitted.contains("call_export_record_result"));
+    assert!(emitted.contains("wire_amount"));
+    let imports = yog_script_build::native::ProjectImports::read_manifest(&fixture.0).unwrap();
+    let editor_sources = imports.editor_sources();
+    assert_eq!(editor_sources.len(), 2);
+    for (name, source) in &editor_sources {
+        assert_eq!(fs::read_to_string(fixture.0.join(name)).unwrap(), *source);
+    }
+    let meta = parse_yog_toml(&config).unwrap();
+    let plan = TargetPlan::read(&fixture.0, &meta).unwrap();
+    assert_eq!(
+        plan.jvm_sources(&fixture.0)
+            .unwrap()
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["src/Ui.ys"]
+    );
+    // Text snapshots are equivalent; malformed or escaped paths are rejected.
+    fs::write(&metadata, yog_data::to_text(&snapshot)).unwrap();
+    fixture.generate(&config).unwrap();
+    for invalid in ["../probe.ydata", "/probe.ydata", "missing.ydata"] {
+        assert!(
+            fixture
+                .generate(&config.replace("probe.ydata", invalid))
+                .is_err()
+        );
+    }
+    assert!(fixture.generate(&format!("{config}\n[[script.imports]]\nmetadata='probe.ydata'\naddress='project-import-probe:info'\nclass='ProbeImports'\n")).is_err());
+    #[cfg(unix)]
+    {
+        let outside = Fixture::new();
+        let outside_metadata = outside.0.join("outside.ydata");
+        fs::write(&outside_metadata, yog_data::to_bytes(&snapshot)).unwrap();
+        std::os::unix::fs::symlink(&outside_metadata, fixture.0.join("escape.ydata")).unwrap();
+        assert!(
+            fixture
+                .generate(&config.replace("probe.ydata", "escape.ydata"))
+                .is_err()
+        );
+    }
+    let no_native = config.replace("'src/CellState.ys'='rust'", "'src/CellState.ys'='jvm'");
+    assert!(
+        fixture
+            .generate(&no_native)
+            .err()
+            .unwrap()
+            .contains("requires a native")
+    );
+    fs::write(&metadata, "not a metadata snapshot").unwrap();
+    assert!(fixture.generate(&config).is_err());
+    // The editor must not trust the old generated declaration after corruption.
+    let broken = yog_script_analyzer::script::ScriptProject::read(&fixture.0).check(
+        "src/CellState.ys",
+        caller,
+        None,
+    );
+    assert!(broken.iter().any(yog_data::Diagnostic::is_error));
+    // Removing the selection cleans its generated declarations, not other files.
+    fs::write(fixture.0.join("src/CellState.ys"), CELL).unwrap();
+    fixture.generate(CONFIG).unwrap();
+    for (name, _) in &editor_sources {
+        assert!(!fixture.0.join(name).exists());
+    }
+    assert!(metadata.exists());
+}

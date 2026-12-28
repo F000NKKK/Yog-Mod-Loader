@@ -60,6 +60,9 @@ pub type OpenSources<'a> = [(PathBuf, &'a str)];
 
 pub(crate) fn project_sources(root: &Path, opened: &OpenSources<'_>) -> Vec<(String, String)> {
     let mut sources = jvm::sources(root).unwrap_or_default();
+    if let Ok(imports) = yog_script_build::native::ProjectImports::read_manifest(root) {
+        sources.extend(imports.editor_sources());
+    }
     for (path, text) in opened {
         if Format::of_path(path) != Some(Format::Script)
             || mod_root(path) != Some(root)
@@ -180,7 +183,7 @@ impl ScriptProject {
 
     /// The project of the mod at `root`.
     pub fn read(root: &Path) -> Self {
-        Self::from_sources(root, &jvm::sources(root).unwrap_or_default())
+        Self::from_sources(root, &project_sources(root, &[]))
     }
 
     /// An explicit source partition, for example the JVM side of a mixed build.

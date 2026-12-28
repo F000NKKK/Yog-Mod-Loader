@@ -100,6 +100,25 @@ pub struct ScriptSection {
     pub target: ScriptTarget,
     #[data(default)]
     pub files: Ordered<ScriptTarget>,
+    /// Exact compiled Rust contracts for the native partition.
+    #[data(default)]
+    pub imports: Vec<ScriptImport>,
+}
+
+/// A project-relative snapshot and the address/class selected from it.
+#[derive(Schema, Debug)]
+pub struct ScriptImport {
+    /// Project-relative binary or text import metadata snapshot.
+    pub metadata: String,
+    /// Exact provider address (mod-id:export).
+    pub address: String,
+    /// Name of the generated Yog Script declaration class.
+    #[data(rename = "class")]
+    pub class_name: String,
+    /// Required transport: report missing provider as a native failure.
+    /// Optional transport (the default) returns null separately from Result.
+    #[data(default)]
+    pub required: bool,
 }
 
 /// Exact project SDK selection, separate from the per-file code generation targets.
@@ -158,6 +177,37 @@ pub struct Built {
 #[cfg(test)]
 mod script_target_tests {
     use super::*;
+
+    #[test]
+    fn manifest_import_fields_match_shared_symbol_catalog() {
+        use yog_data::Shape;
+        use yog_ids::script_manifest as names;
+        let Shape::Struct(section) = ScriptSection::shape() else {
+            panic!("struct expected");
+        };
+        let imports = section
+            .fields
+            .iter()
+            .find(|field| field.name == names::IMPORTS)
+            .unwrap();
+        assert!(!imports.required);
+        let Shape::Struct(import) = ScriptImport::shape() else {
+            panic!("struct expected");
+        };
+        assert_eq!(
+            import
+                .fields
+                .iter()
+                .map(|field| (field.name, field.required))
+                .collect::<Vec<_>>(),
+            [
+                (names::IMPORT_METADATA, true),
+                (names::IMPORT_ADDRESS, true),
+                (names::IMPORT_CLASS, true),
+                (names::IMPORT_REQUIRED, false),
+            ]
+        );
+    }
 
     #[test]
     fn manifest_targets_match_the_shared_symbol_catalog() {

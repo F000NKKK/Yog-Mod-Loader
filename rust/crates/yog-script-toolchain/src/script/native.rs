@@ -2,7 +2,6 @@
 //! Its generated public Rust symbols are directly usable by authored `.rs`.
 
 use std::{fs, io, path::Path};
-use yog_script_build::native::lower_project;
 
 use super::{
     artifacts::{self, Backend},
@@ -56,6 +55,7 @@ pub(crate) fn generate(
         }
         artifacts::publish(root, Backend::Rust, std::iter::empty())?;
         artifacts::publish(root, Backend::RustMap, std::iter::empty())?;
+        artifacts::publish(root, Backend::RustImports, std::iter::empty())?;
         return Ok(NativeUnit::Absent);
     }
     if meta.id.replace('_', "-") == CRATE
@@ -70,7 +70,7 @@ pub(crate) fn generate(
             "{CRATE} is reserved for the generated native Yog Script unit"
         ));
     }
-    let output = lower_project(&sources).map_err(|errors| {
+    let output = targets.imports.lower(&sources).map_err(|errors| {
         errors
             .into_iter()
             .map(crate::diagnostics::reported)
@@ -132,6 +132,7 @@ pub(crate) fn generate(
     verify_file(&directory.join(SOURCE))?;
     verify_file(&directory.join(MANIFEST))?;
     artifacts::publish(root, Backend::Rust, output.fragments())?;
+    artifacts::publish(root, Backend::RustImports, targets.imports.declarations())?;
     let maps = super::native_map::publish(root, &sources, &output)?;
     code.push_str(&super::native_map::embedded_source(&maps)?);
     manifest.push_str(&format!(

@@ -909,6 +909,32 @@ a complete native VM. Unsupported files are rejected instead of routed to JVM. O
 or files outside `src/`. A different target is a build setting, not a
 different dialect of `.ys`.
 
+Verified Rust Result contracts can be selected in the project manifest rather
+than written by hand. Keep the binary or textual metadata snapshot exported
+from the actual Rust import crate inside the project, and select its exact
+address and a unique declaration class:
+
+```toml
+[[script.imports]]
+metadata = "imports/pipes.ydata"
+address = "yog-pipes:network_info"
+class = "PipeNetworkImports"
+required = false
+```
+
+The build reads the same snapshot used by `yog generate imports`, validates
+the Rust layout and Schema together, and links an adapter into the native
+script unit. Generated declarations are published read-only under
+`obj/script-generated/imports/`; they are not JVM build inputs. The project
+analyzer resolves declarations directly from the selected snapshot, including
+before the first build. Changes to the snapshot are included in its source
+analysis. An invalid or missing snapshot, conflicting class/record definitions,
+or a selection without native sources fails the build. The default optional
+transport remains distinct from an error Result; `required = true` selects
+the required transport. The provider mod's normal runtime dependency must
+still be declared as appropriate. These contracts do not add JVM compound
+Result lowering or automatic downloading of metadata.
+
 A native mod's parameterless constructor may subscribe to unkeyed SDK events
 using the existing Yog Script surface:
 

@@ -96,6 +96,8 @@ names! {
         GENERATED = crate::concatcp!(crate::project::OBJ, crate::sep::PATH, "generated"),
         /// Per-source compiler inputs of checked Yog Script code.
         SCRIPT_GENERATED = crate::concatcp!(crate::project::OBJ, crate::sep::PATH, "script-generated"),
+        /// Checked Rust import declarations for the project editor.
+        SCRIPT_IMPORTS = crate::concatcp!(crate::project::SCRIPT_GENERATED, crate::sep::PATH, crate::script_manifest::IMPORTS),
         /// The actual linked native script unit.
         SCRIPT_NATIVE = crate::concatcp!(crate::project::OBJ, crate::sep::PATH, "yog-script-native"),
         /// What `yog build` makes (as .NET's `bin/`): the `.yog`, one a
@@ -115,6 +117,11 @@ names! {
         SECTION = "script",
         TARGET = crate::word::TARGET,
         FILES = "files",
+        IMPORTS = "imports",
+        IMPORT_METADATA = "metadata",
+        IMPORT_ADDRESS = "address",
+        IMPORT_CLASS = "class",
+        IMPORT_REQUIRED = "required",
         DEFAULT_TARGET = crate::script_target::JVM,
     }
 

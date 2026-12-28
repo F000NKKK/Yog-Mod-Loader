@@ -22,6 +22,18 @@ use super::Ys;
 
 type Result<T> = std::result::Result<T, String>;
 
+/// Decode exactly the same binary or text import snapshot in all consumers.
+pub fn decode_import_metadata(bytes: &[u8]) -> Result<ImportMetadata> {
+    if yog_data::source::is_binary(bytes) {
+        yog_data::read_bytes(bytes).map_err(|error| format!("{error:?}"))
+    } else {
+        let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
+        yog_data::from_text(text)
+            .map(|decoded| decoded.value)
+            .map_err(|error| format!("{error:?}"))
+    }
+}
+
 /// One checked source field and the exact wire key used by the decoder.
 #[derive(Debug, Clone, PartialEq, Schema)]
 #[data(crate = "yog_data")]

@@ -11,6 +11,7 @@ use std::{
 pub(super) enum Backend {
     Rust,
     RustMap,
+    RustImports,
     Java,
 }
 
@@ -18,6 +19,7 @@ impl Backend {
     fn directory(self) -> &'static str {
         match self {
             Self::Rust | Self::RustMap => yog_ids::script_target::RUST,
+            Self::RustImports => yog_ids::script_manifest::IMPORTS,
             Self::Java => yog_ids::script_target::JVM,
         }
     }
@@ -26,6 +28,7 @@ impl Backend {
         match self {
             Self::Rust => "g.rs",
             Self::RustMap => "g.rs.map.json",
+            Self::RustImports => "g.ys",
             Self::Java => "g.java",
         }
     }

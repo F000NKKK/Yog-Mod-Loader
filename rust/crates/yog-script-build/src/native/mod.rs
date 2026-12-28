@@ -9,6 +9,7 @@ mod files;
 mod import_plan;
 mod inline_policy;
 mod project;
+mod project_imports;
 mod provider;
 mod ready_task;
 mod record;
@@ -22,6 +23,7 @@ pub use project::{
     NativeImportSpec, NativeSource, lower_project, lower_project_with_imports,
     lower_project_with_runtime,
 };
+pub use project_imports::ProjectImports;
 pub use provider::{Provider, ProviderParameter, Scalar, WireType};
 pub use source_map::{SourceAnchor, source_anchors};
 

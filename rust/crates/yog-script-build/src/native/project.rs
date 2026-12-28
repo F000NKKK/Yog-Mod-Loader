@@ -67,7 +67,38 @@ pub fn lower_project_with_imports(
     lower_project_inner(files, None, &plans)
 }
 
-fn lower_project_inner(
+/// Validated shared declarations; duplicate classes or conflicting record contracts
+/// are never silently overwritten by another selected import.
+pub(super) fn import_declarations(
+    plans: &[NativeImportPlan],
+) -> Result<BTreeMap<&str, &str>, String> {
+    let mut generated = BTreeMap::new();
+    let mut record_contracts = BTreeMap::new();
+    let mut classes = BTreeSet::new();
+    for plan in plans {
+        let binding = &plan.generated.binding;
+        if !classes.insert(binding.class_name.as_str()) {
+            return Err("duplicate verified import class".into());
+        }
+        for record in &binding.records {
+            if let Some(previous) = record_contracts.insert(record.name.as_str(), record)
+                && previous != record
+            {
+                return Err("conflicting verified import record contracts".into());
+            }
+        }
+        for file in &plan.generated.files {
+            if let Some(previous) = generated.insert(file.name.as_str(), file.source.as_str())
+                && previous != file.source.as_str()
+            {
+                return Err("conflicting verified import declaration files".into());
+            }
+        }
+    }
+    Ok(generated)
+}
+
+pub(super) fn lower_project_inner(
     files: &[NativeSource<'_>],
     force_runtime: Option<bool>,
     plans: &[NativeImportPlan],
@@ -79,35 +110,8 @@ fn lower_project_inner(
         ));
     }
     let mut files = files.to_vec();
-    let mut generated = BTreeMap::new();
-    let mut record_contracts = BTreeMap::new();
-    let mut classes = BTreeSet::new();
-    for plan in plans {
-        let binding = &plan.generated.binding;
-        if !classes.insert(binding.class_name.as_str()) {
-            return Err(native_error("<imports>", "duplicate verified import class"));
-        }
-        for record in &binding.records {
-            if let Some(previous) = record_contracts.insert(record.name.as_str(), record)
-                && previous != record
-            {
-                return Err(native_error(
-                    "<imports>",
-                    "conflicting verified import record contracts",
-                ));
-            }
-        }
-        for file in &plan.generated.files {
-            if let Some(previous) = generated.insert(file.name.as_str(), file.source.as_str())
-                && previous != file.source.as_str()
-            {
-                return Err(native_error(
-                    "<imports>",
-                    "conflicting verified import declaration files",
-                ));
-            }
-        }
-    }
+    let generated =
+        import_declarations(plans).map_err(|detail| native_error("<imports>", detail))?;
     if files.iter().any(|file| generated.contains_key(file.name)) {
         return Err(native_error(
             "<imports>",
