@@ -49,6 +49,20 @@ pub(super) fn local_only_type(ty: &ast::Type) -> Option<&'static str> {
     }
 }
 
+/// A nullable scalar is an owned Rust Option at a linked method's return
+/// boundary. This does not change fields, parameters or service wire types.
+pub(super) fn optional_scalar_type(ty: &ast::Type) -> Option<String> {
+    let TypeKind::Nullable(item) = &ty.kind else {
+        return None;
+    };
+    let inner = local_only_type(item).map(str::to_owned).or_else(|| {
+        super::Scalar::parse(item)
+            .ok()
+            .map(|scalar| scalar.to_string())
+    })?;
+    Some(format!("Option<{inner}>"))
+}
+
 pub(super) fn decl_type(ty: &ast::Type) -> Result<String> {
     if let Some(scalar) = local_only_type(ty) {
         return Ok(scalar.into());

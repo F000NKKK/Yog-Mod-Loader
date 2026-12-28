@@ -255,3 +255,34 @@ mod Caller {
     };
     assert!(lower_project_with_imports(&files, &[spec]).is_err());
 }
+
+#[test]
+fn verified_import_projection_can_return_optional_unsigned_value() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let files = [NativeSource {
+        name: "Caller.ys",
+        text: r#"
+mod Caller {
+    public static u64? MaybeAmount(string key) {
+        let reply = Imports.Info(key);
+        if (reply == null || reply.IsErr()) { return null; }
+        let entry = reply.Unwrap();
+        if (entry == null) { return null; }
+        return entry.Amount;
+    }
+}
+"#,
+    }];
+    let spec = NativeImportSpec {
+        metadata: &metadata,
+        address: "native-probe:info",
+        class_name: "Imports",
+        optional_transport: true,
+    };
+    let output = lower_project_with_imports(&files, &[spec]).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(output.code.contains("Option<u64>"));
+    assert!(output.code.contains("return None;"));
+    assert!(output.code.contains("return Some("));
+    assert!(output.requires_sdk());
+}

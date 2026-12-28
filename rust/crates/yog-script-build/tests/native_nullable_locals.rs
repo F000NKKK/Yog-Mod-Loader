@@ -121,11 +121,35 @@ fn nullable_locals_match_real_jvm() {
 }
 
 #[test]
+fn native_nullable_copy_locals_and_dictionary_values_can_return_by_value() {
+    let source = r#"using System.Linq; using System.Collections.Generic;
+        public sealed class CopyReturns {
+            public readonly i32? First(in i32[] a) {
+                let value = a.FirstOrDefault();
+                return value;
+            }
+            public static i32? Find(bool present) {
+                let mut d = new Dictionary<i32,i32>();
+                if (present) { d[0] = 0; }
+                return d.TryGetValue(0);
+            }
+        }"#;
+    let code = lower("CopyReturns.ys", source)
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    run_native(
+        &code,
+        "fn main() { let m=YsCopyReturns::new(); assert_eq!(m.ys_First(&[]),None); assert_eq!(m.ys_First(&[0]),Some(0)); assert_eq!(YsCopyReturns::ys_Find(false),None); assert_eq!(YsCopyReturns::ys_Find(true),Some(0)); }",
+        "copy-returns",
+        false,
+    );
+}
+
+#[test]
 fn native_nullable_scalars_do_not_extend_mutable_storage_or_abi() {
     for body in [
         "public readonly i32 Run(in i32[] a) { let mut value = a.FirstOrDefault(); return value ?? 1; }",
         "public readonly i32 Run(in i32[] a) { let value = a.FirstOrDefault(); return value; }",
-        "public readonly i32? Run(in i32[] a) { let value = a.FirstOrDefault(); return value; }",
         "public readonly i32 Run(i32? value) => value ?? 0;",
         "public readonly i32 Run(in i32[] a) { let value = a.FirstOrDefault(x => x / 0 > 0); return value ?? 1; }",
     ] {

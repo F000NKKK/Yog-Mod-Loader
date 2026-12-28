@@ -75,12 +75,8 @@ fn main() {{
 
 #[test]
 fn nullable_values_do_not_escape_the_supported_native_contract() {
-    for source in [
-        "public sealed class Bad { public static i32? Run() { let d = new Dictionary<i32,i32>(); return d.TryGetValue(0); } }",
-        "public sealed class Bad { public static i32 Run(i32? value) => value ?? 1; }",
-    ] {
-        assert!(lower("Bad.ys", source).is_err(), "{source}");
-    }
+    let source = "public sealed class Bad { public static i32 Run(i32? value) => value ?? 1; }";
+    assert!(lower("Bad.ys", source).is_err(), "{source}");
 }
 
 #[test]

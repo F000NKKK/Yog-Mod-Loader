@@ -1026,6 +1026,17 @@ text replies, escaping text ownership, arbitrary SDK records, stored handles
 and unsupported conversion layouts
 remain outside this native subset.
 
+A linked synchronous authored native method may return a nullable scalar
+(`i32?`, `i64?`, `u8?`, `u32?`, `u64?`, `bool?`, `f32?` or `f64?`).
+It returns `Option<T>` in Rust, without a sentinel: `null` lowers to
+`None` and an exact checked value to `Some(value)`. An immutable nullable
+local or a resolved authored method call can forward the owned value without
+a second lookup; unsigned widths and floating-point representations are
+retained. In particular a checked scalar projection of a verified Rust Result
+may return the scalar itself, while the borrowed record still cannot escape.
+Optional fields, mutable nullable storage, nullable arguments and the existing
+provider wire ABI have not been extended by this return boundary.
+
 Native mod methods can take the built-in `string` as a borrowed `&str` and
 create local aliases or rebind local strings. `Action<string>` and
 `Func<string, TResult>` pass that same borrow to a direct, nonescaping native

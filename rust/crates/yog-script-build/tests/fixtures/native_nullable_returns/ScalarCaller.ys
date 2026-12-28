@@ -1,0 +1,3 @@
+mod ScalarCaller {
+    public static u64? CrossMod(bool present, u64 value) => ScalarReturns.Forward64(present, value);
+}

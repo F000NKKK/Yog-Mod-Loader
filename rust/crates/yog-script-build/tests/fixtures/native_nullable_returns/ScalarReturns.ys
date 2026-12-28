@@ -1,0 +1,47 @@
+mod ScalarReturns {
+    public static i32? Signed32(bool present, i32 value) {
+        if (!present) { return null; }
+        return value;
+    }
+    public static i64? Signed64(bool present, i64 value) {
+        if (!present) { return null; }
+        return value;
+    }
+    public static u8? ByteReturn(bool present, u8 value) {
+        if (!present) { return null; }
+        return value;
+    }
+    public static u32? Unsigned32(bool present, u32 value) {
+        if (!present) { return null; }
+        return value;
+    }
+    public static u64? Unsigned64(bool present, u64 value) {
+        if (!present) { return null; }
+        return value;
+    }
+    public static bool? FlagReturn(bool present, bool value) {
+        if (!present) { return null; }
+        return value;
+    }
+    public static f32? FloatReturn(bool present, f32 value) {
+        if (!present) { return null; }
+        return value;
+    }
+    public static f64? DoubleReturn(bool present, f64 value) {
+        if (!present) { return null; }
+        return value;
+    }
+    public static u64? Forward64(bool present, u64 value) => Unsigned64(present, value);
+    public static u64? Local64(bool present, u64 value) {
+        let found: u64? = Unsigned64(present, value);
+        return found;
+    }
+    public static u64 Fallback64(bool present, u64 value) {
+        let found = Unsigned64(present, value);
+        return found ?? 7u64;
+    }
+    public static bool Has64(bool present, u64 value) {
+        let found = Unsigned64(present, value);
+        return found != null;
+    }
+}

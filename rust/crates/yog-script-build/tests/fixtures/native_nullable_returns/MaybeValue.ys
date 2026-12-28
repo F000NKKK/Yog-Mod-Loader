@@ -1,0 +1,7 @@
+public sealed class MaybeValue {
+    public static i32? Choose(bool present, i32 value) {
+        if (!present) { return null; }
+        return value;
+    }
+    public static i32? Again(bool present, i32 value) => Choose(present, value);
+}

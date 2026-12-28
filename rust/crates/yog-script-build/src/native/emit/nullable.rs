@@ -23,8 +23,8 @@ pub(super) fn binding<'e, 's>(
 /// Nullable results have a lexical layout, independent of dictionary
 /// storage and the provider wire ABI. A byte Option is not an escaping type.
 pub(super) fn value_layout(item: &Type, scope: &Scope<'_>) -> Result<String> {
-    if item == &Type::U8 {
-        return Ok(local_scalar(item)?.into());
+    if let Ok(scalar) = local_scalar(item) {
+        return Ok(scalar.into());
     }
     if item == &Type::String {
         return Ok("String".into());
@@ -69,7 +69,7 @@ pub(super) fn local(
         let written_layout =
             if item.as_ref() == &Type::String && super::text::written_string(written) {
                 "String".into()
-            } else if item.as_ref() == &Type::U8 {
+            } else if local_scalar(item).is_ok() {
                 scope.decl_type(written)?
             } else {
                 scope.copy_value_declaration(written)?
@@ -166,6 +166,51 @@ pub(super) fn owned_text_return(value: &Expr, types: &Types, scope: &Scope<'_>) 
     Err("native nullable text return requires an owned checked result or its owning local".into())
 }
 
+/// A checked nullable scalar return preserves None and every representation
+/// of Some, including zero and floating-point sign bits. No implicit cast,
+/// provider wire widening or escape of a borrowed payload is introduced.
+pub(super) fn scalar_return(
+    value: &Expr,
+    layout: &str,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    if types.conversion(value).is_some() || types.recast(value).is_some() {
+        return Err("native nullable scalar return requires the exact checked type".into());
+    }
+    if matches!(value.kind, ExprKind::Null) {
+        return Ok("None".into());
+    }
+    match types.of(value) {
+        Some(Type::Nullable(item)) if local_scalar(item)? == layout => lookup(value, types, scope),
+        Some(item) if local_scalar(item)? == layout => {
+            super::expression(value, types, scope).map(|code| format!("Some({code})"))
+        }
+        _ => Err("native nullable scalar return requires the exact checked type".into()),
+    }
+}
+
+/// A resolved authored nullable scalar call uses the ordinary checked native
+/// method lowering, not a synthesized optional value or a second call.
+fn authored_scalar_call(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<String>> {
+    if !matches!(types.of(value), Some(Type::Nullable(item)) if local_scalar(item).is_ok()) {
+        return None;
+    }
+    let ExprKind::Call { callee, args } = &value.kind else {
+        return None;
+    };
+    let method = types.method(value)?;
+    let owner = method.owner.as_deref()?;
+    let authored = scope.stateless_mod == Some(owner)
+        || scope.owner == Some(owner)
+        || scope.classes.is_some_and(|classes| {
+            classes.stateless_mod_methods.contains_key(owner)
+                || classes.static_methods.contains_key(owner)
+                || classes.sealed.contains(owner)
+        });
+    authored.then(|| super::call(value, callee, args, types, scope))
+}
+
 /// Values outside a null test/coalesce can be read only after the analyzer
 /// has narrowed the exact immutable binding to its value. No unchecked
 /// unwrapping or additional lookup is introduced.
@@ -235,6 +280,9 @@ pub(super) fn lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         return result;
     }
     if let Some(result) = owned_text(value, types, scope) {
+        return result;
+    }
+    if let Some(result) = authored_scalar_call(value, types, scope) {
         return result;
     }
     if let ExprKind::Call { callee, args } = &value.kind

@@ -362,7 +362,7 @@ impl<'a> ClassSource<'a> {
         let result = method
             .ret
             .as_ref()
-            .map(|t| self.scope.decl_type(t))
+            .map(|t| emit::optional_scalar_type(t).map_or_else(|| self.scope.decl_type(t), Ok))
             .transpose()?
             .unwrap_or_else(|| "()".into());
         let body = method.body.as_ref().ok_or("native method needs a body")?;

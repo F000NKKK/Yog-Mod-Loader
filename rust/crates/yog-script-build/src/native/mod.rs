@@ -386,10 +386,11 @@ fn stateless_callable(decl: &Decl) -> Option<&Method> {
     };
     if !decl.attributes.is_empty()
         || signature(decl, method).is_err()
-        || method
-            .ret
-            .as_ref()
-            .is_some_and(|ty| !stateless_scalar(ty) && !emit::text::written_optional_string(ty))
+        || method.ret.as_ref().is_some_and(|ty| {
+            !stateless_scalar(ty)
+                && !emit::text::written_optional_string(ty)
+                && emit::optional_scalar_type(ty).is_none()
+        })
         || method
             .params
             .iter()
@@ -431,11 +432,15 @@ fn signature<'a>(decl: &Decl, method: &'a Method) -> Result<(&'a MethodBody, Str
     let ret = method.ret.as_ref().map_or_else(
         || Ok("()".into()),
         |ty| {
-            if decl.attributes.is_empty() && emit::text::written_optional_string(ty) {
-                Ok("Option<String>".into())
-            } else {
-                emit::decl_type(ty)
+            if decl.attributes.is_empty() {
+                if emit::text::written_optional_string(ty) {
+                    return Ok("Option<String>".into());
+                }
+                if let Some(result) = emit::optional_scalar_type(ty) {
+                    return Ok(result);
+                }
             }
+            emit::decl_type(ty)
         },
     )?;
     Ok((body, ret))

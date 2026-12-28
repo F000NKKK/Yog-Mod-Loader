@@ -43,6 +43,15 @@ impl<'a> Body<'a> {
             self.code.push_str(&format!("return {code};\n"));
             return Ok(());
         }
+        if let Some(inner) = self
+            .result
+            .strip_prefix("Option<")
+            .and_then(|ty| ty.strip_suffix('>'))
+        {
+            let code = nullable::scalar_return(e, inner, self.types, &self.scope)?;
+            self.code.push_str(&format!("return {code};\n"));
+            return Ok(());
+        }
         if self.scope.owner.is_some()
             && self.result.starts_with("Vec<")
             && !(matches!(e.kind, ExprKind::NewArray { .. })
