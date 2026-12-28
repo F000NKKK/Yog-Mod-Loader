@@ -132,7 +132,9 @@ graph, including synchronous consumers of async dependencies. Synchronous
 resolvers share one activation for a singleton or scope. The cache lock
 is released before awaiting; cancelling or failing an activation releases its
 reservation and wakes waiters to retry. Waiters that have themselves cancelled
-are removed. Executor-specific waker cloning, replacement, cancellation and
+are removed. Successful publication detaches the entire waiter buffer, wakes
+its live registrations outside the lock and releases the peak allocation;
+failed activation retains reusable slots for retries. Executor-specific waker cloning, replacement, cancellation and
 notification never invoke callbacks while holding the cache lock. If the
 activation changes while cloning a waker, the waiter rechecks the slot before
 registering. In unwinding builds, a panic from one executor wake callback

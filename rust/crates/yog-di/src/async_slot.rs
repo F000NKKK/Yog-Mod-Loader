@@ -67,21 +67,36 @@ impl AsyncSlot {
     }
 
     fn complete(&self, value: Option<Erased>) {
-        let wakers = {
+        let (retired, wakers) = {
             let mut state = self.state.lock();
             state.value = value;
             state.activating = false;
-            state
-                .waiters
-                .iter_mut()
-                .filter_map(WaiterSlot::take_waker)
-                .collect::<Vec<_>>()
+            if state.value.is_some() {
+                // Publication is permanent: no existing waiter can register
+                // again. Retire the entire backing allocation in one move.
+                state.vacant = None;
+                state.registered = 0;
+                (std::mem::take(&mut state.waiters), Vec::new())
+            } else {
+                // A failed activation can be retried by an existing waiter.
+                // Keep its slot identity but take its current notification.
+                let wakers = state
+                    .waiters
+                    .iter_mut()
+                    .filter_map(WaiterSlot::take_waker)
+                    .collect::<Vec<_>>();
+                (Vec::new(), wakers)
+            }
         };
         // Wake outside the lock: a custom executor may poll immediately.
         // One panicking executor must not strand unrelated waiters whose
         // notifications were already removed from the state.
         let mut first_panic = None;
-        for waker in wakers {
+        for waker in retired
+            .into_iter()
+            .filter_map(|mut slot| slot.take_waker())
+            .chain(wakers)
+        {
             if let Err(payload) = catch_unwind(AssertUnwindSafe(|| waker.wake())) {
                 if first_panic.is_none() {
                     first_panic = Some(CaughtPanic::new(payload));
@@ -141,9 +156,13 @@ impl State {
 
 impl<T: ?Sized> Waiting<'_, T> {
     fn unregister(&mut self, state: &mut State) -> Option<Waker> {
-        self.index
-            .take()
-            .and_then(|index| state.remove_waiter(index))
+        let index = self.index.take()?;
+        // A successful publication retires every token at once. Polling or
+        // dropping a previously registered future must not index that buffer.
+        if state.value.is_some() {
+            return None;
+        }
+        state.remove_waiter(index)
     }
 
     fn needs_registration(&self, state: &State, waker: &Waker) -> bool {

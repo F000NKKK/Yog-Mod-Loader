@@ -552,3 +552,51 @@ fn panicking_executor_payload_during_factory_unwind_preserves_factory_panic() {
         _ => panic!("a failed factory must release the activation"),
     }
 }
+
+#[test]
+fn successful_activation_releases_peak_waiter_storage_before_waiters_repoll() {
+    let slot = Arc::new(AsyncSlot::default());
+    let owner = activate(&slot);
+    let probe = Probe::new(&slot);
+    let waker = probe.waker();
+    let mut context = Context::from_waker(&waker);
+    let mut waiters: Vec<_> = (0..4096).map(|_| Box::pin(slot.claim::<u32>())).collect();
+    for waiter in &mut waiters {
+        assert!(waiter.as_mut().poll(&mut context).is_pending());
+    }
+    waiters.truncate(3);
+    assert!(slot.state.lock().waiters.capacity() >= 4096);
+    let value: Erased = Arc::new(Arc::new(42_u32));
+    owner.publish(Ok(value)).unwrap();
+    assert_eq!(probe.wakes.load(Ordering::SeqCst), 3);
+    assert_eq!(slot.state.lock().waiters.capacity(), 0);
+    // Both repolling and cancellation can still consume their old tokens.
+    drop(waiters.pop());
+    for waiter in &mut waiters {
+        match waiter.as_mut().poll(&mut context) {
+            Poll::Ready(Claim::Cached(Some(value))) => assert_eq!(*value, 42),
+            _ => panic!("expected cached service"),
+        }
+    }
+    assert!(probe.unlocked.load(Ordering::SeqCst));
+}
+
+#[test]
+fn successful_retry_discards_waiter_buffer_retained_for_failed_activation() {
+    let slot = AsyncSlot::default();
+    let owner = activate(&slot);
+    let mut context = Context::from_waker(Waker::noop());
+    let mut waiters: Vec<_> = (0..4096).map(|_| Box::pin(slot.claim::<u32>())).collect();
+    for waiter in &mut waiters {
+        assert!(waiter.as_mut().poll(&mut context).is_pending());
+    }
+    drop(waiters);
+    let retained = slot.state.lock().waiters.capacity();
+    assert!(retained >= 4096);
+    drop(owner);
+    assert_eq!(slot.state.lock().waiters.capacity(), retained);
+    let retry = activate(&slot);
+    let value: Erased = Arc::new(Arc::new(23_u32));
+    retry.publish(Ok(value)).unwrap();
+    assert_eq!(slot.state.lock().waiters.capacity(), 0);
+}
