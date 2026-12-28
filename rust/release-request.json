@@ -1,22 +1,26 @@
 {
-  "expected_sha": "d87e28b40ef58cf1728fd875761eb82c2d4c4121",
+  "expected_sha": "d0056ca62418fe127d7f43c3a3734d87ef336f13",
   "packages": [
+    "yog-api",
+    "yog-cli",
+    "yog-di",
+    "yog-event",
     "yog-formats",
+    "yog-ids",
+    "yog-interop",
+    "yog-logging",
+    "yog-runtime",
+    "yog-script",
     "yog-script-analyze",
+    "yog-script-analyzer",
+    "yog-script-build",
+    "yog-script-compiler",
+    "yog-script-generator",
+    "yog-script-ids",
     "yog-script-java",
     "yog-script-run",
     "yog-script-runtime",
-    "yog-di",
-    "yog-logging",
-    "yog-api",
-    "yog-runtime",
-    "yog-script-build",
-    "yog-script",
-    "yog-script-analyzer",
-    "yog-script-toolchain",
-    "yog-cli",
-    "yog-script-compiler",
-    "yog-script-generator"
+    "yog-script-toolchain"
   ],
   "publish": true
 }
