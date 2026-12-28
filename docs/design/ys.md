@@ -910,11 +910,11 @@ these exact typed events through `Registry::after` (the same post-event phase as
 JVM `+=`), in constructor order. A script-only mod gets this registration in
 its generated crate root. A mixed mod with its own Rust root calls
 `yog_script_native::register(registry)` once, as for native providers.
-The checked handler receives scalar and borrowed string field projections from
-the real decoded payload. A `Server.StartedArgs.WorldDir` is a read-only `&str`
+The checked handler receives scalar, copied SDK block position and borrowed
+string field projections from the real decoded payload. A `Server.StartedArgs.WorldDir` is a read-only `&str`
 borrow from the decoded SDK event (not a copy); the payload object itself
 cannot be mutated, retained, or passed around. Constructor side effects,
-keyed subscriptions, pre-event cancellation, and other non-scalar field reads
+keyed subscriptions, pre-event cancellation, and other record field reads
 remain unsupported. Standalone Rust generation emits the computation, not a
 loaded mod's registration; use the project build for live event registration.
 
@@ -945,6 +945,34 @@ subscriptions retain their direct path, and static numeric providers remain
 supported. This is in-memory registration lifetime state, not disk storage,
 hot-reload migration, or a full native object model. Async instance methods,
 stateful bus providers and arbitrary constructor effects remain unsupported.
+
+A stateless native mod may also call the shared SDK directly, including from
+its event methods, with no handwritten native bridge:
+
+```csharp
+mod Wiring {
+    Wiring() { Block.Place += OnPlace; }
+    static void OnPlace(Block.PlaceArgs e) {
+        let power = new World(e.Dimension).RedstonePower(e.Pos) ?? 0;
+        new World(e.Dimension).SetRedstoneOutput(e.Pos, power);
+    }
+    static bool HasPipes() => Game.ModLoaded("yog-pipes");
+}
+```
+
+The checker and native renderer resolve the same service descriptor as the JVM.
+The generated Rust constructs the actual request type and calls the existing
+packed SDK bus; absent or malformed answers retain its default/nullable
+semantics. The native subset supports exact signed scalar and floating-point
+parameters, borrowed strings copied into the existing owned SDK request,
+direct handle construction, and SDK `BlockPos` values directly from an event
+or a positional constructor. Scalar and supported nullable scalar replies
+retain their original widths and presence. The generated Cargo unit includes
+the SDK dependency even without event/provider registration. Calls from
+instance-state scopes are not yet enabled: synchronous host callbacks could
+otherwise re-enter an instance while its lock is held. Owned text replies,
+arbitrary SDK records, stored handles and unsupported conversion layouts
+remain outside this native subset.
 
 Native mod methods can take the built-in `string` as a borrowed `&str` and
 create local aliases or rebind local strings. `Action<string>` and

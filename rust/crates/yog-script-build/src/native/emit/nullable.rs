@@ -113,5 +113,10 @@ pub(super) fn lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
     {
         return linq::emit_pipeline(plan, types, scope);
     }
+    if let ExprKind::Call { callee, args } = &value.kind
+        && let Some(result) = super::sdk_service::call(value, callee, args, types, scope)
+    {
+        return result;
+    }
     dictionary::nullable_lookup(value, types, scope)
 }

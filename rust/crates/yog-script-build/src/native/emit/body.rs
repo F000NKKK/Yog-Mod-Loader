@@ -528,6 +528,13 @@ impl<'a> Body<'a> {
             {
                 self.code.push_str(&format!("{};\n", result?));
             }
+            Stmt::Expr(e)
+                if let ExprKind::Call { callee, args } = &e.kind
+                    && let Some(result) =
+                        super::sdk_service::call(e, callee, args, self.types, &self.scope) =>
+            {
+                self.code.push_str(&format!("let _ = {};\n", result?));
+            }
             // A checked native instance call may execute as a void statement.
             Stmt::Expr(e)
                 if (self.scope.instance_receiver

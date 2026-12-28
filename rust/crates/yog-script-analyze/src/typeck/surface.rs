@@ -20,6 +20,7 @@ pub(crate) struct YogMethod {
     pub domain: &'static str,
     /// Its address on the bus.
     pub address: &'static str,
+    pub on_handle: bool,
 }
 
 /// A handle's or a domain's methods, by name (overloads side by side), and
@@ -92,6 +93,7 @@ impl Surface {
                 reply: s.reply.clone(),
                 domain: s.domain,
                 address: s.address,
+                on_handle: subject.is_some(),
             };
             out.groups
                 .entry(group)

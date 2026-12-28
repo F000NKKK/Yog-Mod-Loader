@@ -950,3 +950,285 @@ fn stateful_mod_event_signatures_compile_and_dispatch_on_jvm() {
         println!("{report}");
     }
 }
+
+#[test]
+fn native_sdk_calls_go_through_real_generated_mod_and_packed_bus() {
+    let f = Fixture::new();
+    fs::remove_file(f.0.join("src/CellState.ys")).unwrap();
+    fs::remove_file(f.0.join("src/Ui.ys")).unwrap();
+    let api = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../yog-api")
+        .canonicalize()
+        .unwrap();
+    let abi = api.join("../yog-abi").canonicalize().unwrap();
+    let config = format!(
+        "[mod]\nid='native-sdk-probe'\n[script]\ntarget='rust'\n[dev]\nyog_api_path={:?}\n",
+        api.to_string_lossy()
+    );
+    fs::write(f.0.join("yog.toml"), &config).unwrap();
+    fs::write(
+        f.0.join("src/Wiring.ys"),
+        include_str!("native_tests/SdkWiring.ys.txt"),
+    )
+    .unwrap();
+    let meta = parse_yog_toml(&config).unwrap();
+    let plan = TargetPlan::read(&f.0, &meta).unwrap();
+    crate::script::check_project(&f.0, &[], &plan).unwrap();
+    let unit = generate(&f.0, &meta, &plan).unwrap();
+    assert!(matches!(unit, NativeUnit::Registered));
+    crate::project::script_lib::write(&f.0, false, unit).unwrap();
+    let obj = f.0.join(yog_ids::project::OBJ);
+    let source = fs::read_to_string(crate::project::script_lib::root_file(&f.0)).unwrap();
+    let host = include_str!("native_tests/event_probe_host.rs.txt")
+        .replace("    call,\n", "    call: sdk_call,\n");
+    fs::write(
+        obj.join("probe.rs"),
+        format!(
+            "{source}\n{host}\n{}",
+            include_str!("native_tests/sdk_service_probe.rs.txt")
+        ),
+    )
+    .unwrap();
+    fs::write(obj.join(MANIFEST), format!("[package]\nname='native-sdk-probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\n{}\nyog-api={{path={:?}}}\nyog-abi={{path={:?}}}\n[[bin]]\nname='probe'\npath='probe.rs'\n",unit.dependency(), api.to_string_lossy(),abi.to_string_lossy())).unwrap();
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"),
+        obj.join("Cargo.lock"),
+    )
+    .unwrap();
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| obj.join("target"))
+        .join("native-event-probe");
+    for profile in [&[][..], &["--release"][..]] {
+        let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .current_dir(&obj)
+            .env("CARGO_TARGET_DIR", &target)
+            .args(["run", "--quiet"])
+            .args(profile)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(report.contains("PASS native SDK frames"));
+        println!("{profile:?}: {report}");
+    }
+    // A linked unit also needs the SDK even without a registered provider or event.
+    fs::write(
+        f.0.join("src/Wiring.ys"),
+        "mod Query { static bool Loaded(string id) => Game.ModLoaded(id); }",
+    )
+    .unwrap();
+    let plan = TargetPlan::read(&f.0, &meta).unwrap();
+    assert!(matches!(
+        generate(&f.0, &meta, &plan).unwrap(),
+        NativeUnit::Linked
+    ));
+    assert!(
+        fs::read_to_string(obj.join(CRATE).join(MANIFEST))
+            .unwrap()
+            .contains("yog-api")
+    );
+
+    let mut methods = String::new();
+    let mut count = 0;
+    for descriptor in yog_event::services() {
+        let yog_data::Shape::Struct(shape) = &descriptor.shape else {
+            continue;
+        };
+        let handle = shape
+            .fields
+            .first()
+            .and_then(|f| yog_event::SUBJECTS.iter().find(|(key, _)| *key == f.name));
+        let group = handle.map(|(_, name)| name.to_string()).unwrap_or_else(|| {
+            descriptor
+                .domain
+                .split('/')
+                .map(yog_codegen::pascal)
+                .collect::<Vec<_>>()
+                .join(".")
+        });
+        if yog_script_analyze::yog::native_service(&group, descriptor.name).is_none() {
+            continue;
+        }
+        let Some(values) = shape
+            .fields
+            .iter()
+            .map(|f| match (f.shape)() {
+                yog_data::Shape::Str => Some("text"),
+                yog_data::Shape::Bool => Some("flag"),
+                yog_data::Shape::Int { min, max }
+                    if (min, max) == (i64::from(i32::MIN), i64::from(i32::MAX)) =>
+                {
+                    Some("number")
+                }
+                yog_data::Shape::Int { min, max } if (min, max) == (i64::MIN, i64::MAX) => {
+                    Some("longValue")
+                }
+                yog_data::Shape::Float { bits: 32 } => Some("floatValue"),
+                yog_data::Shape::Float { bits: 64 } => Some("doubleValue"),
+                yog_data::Shape::Struct(s) if s.name == "BlockPos" => {
+                    Some("new BlockPos(number, number, number)")
+                }
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        fn scalar_reply(shape: &yog_data::Shape) -> bool {
+            match shape {
+                yog_data::Shape::Bool | yog_data::Shape::Float { .. } => true,
+                yog_data::Shape::Int { min, max } => {
+                    (*min, *max) == (i64::from(i32::MIN), i64::from(i32::MAX))
+                        || (*min, *max) == (i64::MIN, i64::MAX)
+                }
+                _ => false,
+            }
+        }
+        let supported = match &descriptor.reply {
+            yog_data::Shape::Optional(inner) => {
+                let shape = inner();
+                scalar_reply(&shape)
+                    || matches!(
+                        shape,
+                        yog_data::Shape::Int {
+                            min: 0,
+                            max: 255 | 4294967295
+                        }
+                    )
+            }
+            s => scalar_reply(s),
+        };
+        if !supported {
+            continue;
+        }
+        let (receiver, args) = if handle.is_some() {
+            (format!("new {group}({})", values[0]), &values[1..])
+        } else {
+            (group, values.as_slice())
+        };
+        let args = args.join(", ");
+        methods.push_str(&format!("static void Call{count}(string text, bool flag, i32 number, i64 longValue, f32 floatValue, f64 doubleValue) {{ {receiver}.{}({args}); }}\n",descriptor.name));
+        count += 1;
+    }
+    assert!(count > 10);
+    fs::write(
+        f.0.join("src/Wiring.ys"),
+        format!("mod Catalog {{ {methods} }}"),
+    )
+    .unwrap();
+    let plan = TargetPlan::read(&f.0, &meta).unwrap();
+    assert!(matches!(
+        generate(&f.0, &meta, &plan).unwrap(),
+        NativeUnit::Linked
+    ));
+    let result = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+        .current_dir(obj.join(CRATE))
+        .env("CARGO_TARGET_DIR", &target)
+        .args(["check", "--offline", "--quiet"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    println!("PASS {count} catalog service signatures compile against real SDK");
+}
+
+#[test]
+fn same_sdk_wiring_source_compiles_and_calls_jvm_bus() {
+    let Some(jdk) = std::env::var_os("YOG_TEST_JDK").or_else(|| std::env::var_os("JAVA_HOME"))
+    else {
+        assert!(
+            std::env::var_os("YOG_REQUIRE_JVM_TESTS").is_none(),
+            "JDK required"
+        );
+        return;
+    };
+    let jdk = PathBuf::from(jdk);
+    let java_tool = |name| {
+        jdk.join("bin")
+            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+    };
+    let api =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../java-api/build/libs/yog-java-api.jar");
+    assert!(api.is_file(), "Java API jar required");
+    let f = Fixture::new();
+    fs::remove_file(f.0.join("src/CellState.ys")).unwrap();
+    fs::remove_file(f.0.join("src/Ui.ys")).unwrap();
+    fs::write(
+        f.0.join("src/Wiring.ys"),
+        include_str!("native_tests/SdkWiring.ys.txt"),
+    )
+    .unwrap();
+    let meta = parse_yog_toml("[mod]\nid='native-sdk-probe'\n[script]\ntarget='jvm'\n").unwrap();
+    let plan = TargetPlan::read(&f.0, &meta).unwrap();
+    let java = crate::script::jvm::generate(&f.0, &meta, &[], &plan).unwrap();
+    let published =
+        f.0.join(yog_ids::project::SCRIPT_GENERATED)
+            .join("jvm/src/Wiring.g.java");
+    let jar = f.0.join("wiring.jar");
+    let work = f.0.join("jvm");
+    let build = yog_script_build::JvmCompile {
+        javac: &java_tool("javac"),
+        release: 17,
+        classpath: std::slice::from_ref(&api),
+        work: &work,
+    };
+    yog_script_build::compile_published_jar(&java, &[published], &build, &jar).unwrap();
+    let probe = f.0.join("SdkWiringJvmProbe.java");
+    fs::write(
+        &probe,
+        include_str!("native_tests/SdkWiringJvmProbe.java.txt"),
+    )
+    .unwrap();
+    let bridge = f.0.join("NativeBridge.java");
+    fs::write(&bridge,"package dev.yog; public final class NativeBridge { public static native void nativeInit(String modsDir); }").unwrap();
+    let classes = f.0.join("classes");
+    let mut cp = vec![jar, api];
+    if let Some(slf4j) = std::env::var_os("YOG_TEST_SLF4J_JAR") {
+        cp.push(slf4j.into());
+    }
+    let result = Command::new(java_tool("javac"))
+        .arg("-cp")
+        .arg(std::env::join_paths(&cp).unwrap())
+        .arg("-d")
+        .arg(&classes)
+        .args([&bridge, &probe])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    cp.push(classes);
+    let mut cmd = Command::new(java_tool("java"));
+    cmd.arg("-cp")
+        .arg(std::env::join_paths(&cp).unwrap())
+        .arg("SdkWiringJvmProbe");
+    let runtime = std::env::var_os("YOG_TEST_RUNTIME_LIB");
+    if let Some(runtime) = &runtime {
+        let empty = f.0.join("empty-mods");
+        fs::create_dir(&empty).unwrap();
+        cmd.arg(runtime).arg(empty);
+    }
+    let result = cmd.output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    if runtime.is_some() {
+        let report = String::from_utf8_lossy(&result.stdout);
+        assert!(report.contains("PASS JVM SDK frames"));
+        println!("{report}");
+    }
+}

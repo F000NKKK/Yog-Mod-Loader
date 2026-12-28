@@ -1,0 +1,89 @@
+use yog_script_build::native::lower;
+
+#[test]
+fn native_block_queries_and_output_use_shared_request_types() {
+    let source = r#"mod Wiring {
+        Wiring() { Block.Place += OnPlace; }
+        static void OnPlace(Block.PlaceArgs e) {
+            let power = new World(e.Dimension).RedstonePower(e.Pos) ?? 0;
+            new World(e.Dimension).SetRedstoneOutput(e.Pos, power);
+        }
+        static bool Loaded(string id) => Game.ModLoaded(id);
+    }"#;
+    let generated = lower("Wiring.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    println!("{}", generated.code);
+    assert!(
+        generated
+            .code
+            .contains("::yog_api::event::block::RedstonePower")
+    );
+    assert!(
+        generated
+            .code
+            .contains("::yog_api::event::block::SetRedstoneOutput")
+    );
+    assert!(generated.code.contains("::yog_api::event::game::ModLoaded"));
+}
+
+#[test]
+fn explicit_positions_and_optional_results_preserve_both_backends() {
+    let source =
+        include_str!("../../yog-script-toolchain/src/script/native_tests/SdkWiring.ys.txt");
+    let native = lower("Wiring.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(native.requires_sdk());
+    assert!(
+        native
+            .code
+            .contains("::yog_api::BlockPos::new(v_x, v_y, v_z)")
+    );
+    assert!(native.code.contains(".map(i32::from)"));
+    assert!(native.code.contains("::yog_api::event::world::Time"));
+    let checked = yog_script_analyze::check("Wiring.ys", source);
+    let java = yog_script_java::compile("Wiring.ys", source, &checked, "yogscript.wiring")
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    for request in [
+        "Block.RedstonePower",
+        "Block.SetRedstoneOutput",
+        "Game.ModLoaded",
+        "World.Time",
+    ] {
+        assert!(
+            java.source.contains(&format!("YogServices.{request}")),
+            "{}",
+            java.source
+        );
+    }
+}
+
+#[test]
+fn unsupported_sdk_effects_or_value_layouts_remain_compile_errors() {
+    for source in [
+        "mod M { static string F() => Game.Dir(); }",
+        "mod M { static i32 F(string dim) => new World(dim).ScanRegion(new BlockPos(0,0,0), new BlockPos(1,1,1)).Count; }",
+        "mod M { private bool found = false; M() { Server.Tick += Tick; } private void Tick(Server.TickArgs e) { found = Game.ModLoaded(\"yog-pipes\"); } }",
+        "mod M { static bool F(string dim) { let world = new World(dim); return world.IsRaining(); } }",
+    ] {
+        assert!(lower("M.ys", source).is_err(), "{source}");
+    }
+    let no_sdk = lower("Pure.ys", "mod Pure { static i32 Twice(i32 n) => n * 2; }").unwrap();
+    assert!(!no_sdk.requires_sdk());
+}
+
+#[test]
+fn static_services_in_handle_groups_do_not_add_a_phantom_subject() {
+    // Entity.Mount is a static catalog entry, despite Entity also being a handle.
+    let source = r#"mod M {
+        static bool Mount(string rider, string vehicle) => Entity.Mount(rider, vehicle, false);
+    }"#;
+    let native = lower("M.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(native.code.contains("event::entity::Mount { rider:"));
+    let checked = yog_script_analyze::check("M.ys", source);
+    let java = yog_script_java::compile("M.ys", source, &checked, "yogscript.m")
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(
+        java.source
+            .contains("YogServices.Entity.Mount(rider, vehicle, false).call()"),
+        "{}",
+        java.source
+    );
+}

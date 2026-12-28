@@ -1,0 +1,54 @@
+use yog_api::{BlockPos, Service};
+use yog_api::event::{block::{Place, RedstonePower, SetRedstoneOutput}, game::ModLoaded, world::Time};
+static OUTPUTS: Mutex<Vec<(String, BlockPos, i32)>> = Mutex::new(Vec::new());
+unsafe extern "C" fn sdk_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *const YogReply) -> YogStatus {
+    let bytes = unsafe { bytes.as_slice() };
+    let frame = if id == address(RedstonePower::ADDRESS) {
+        let Some(request) = RedstonePower::from_bytes(bytes) else { return status::BAD_PAYLOAD };
+        assert_eq!(request.pos, BlockPos::new(-16, 95, 31));
+        match request.dim.as_str() {
+            "test:live" => Some(15u8).to_bytes(),
+            "test:zero" => Some(0u8).to_bytes(),
+            "test:missing" => None::<u8>.to_bytes(),
+            "test:bad" => vec![255],
+            _ => return status::NO_HANDLER,
+        }
+    } else if id == address(SetRedstoneOutput::ADDRESS) {
+        let Some(request) = SetRedstoneOutput::from_bytes(bytes) else { return status::BAD_PAYLOAD };
+        OUTPUTS.lock().unwrap().push((request.dim.clone(), request.pos, request.level));
+        (request.dim == "test:live").to_bytes()
+    } else if id == address(ModLoaded::ADDRESS) {
+        let Some(request) = ModLoaded::from_bytes(bytes) else { return status::BAD_PAYLOAD };
+        (request.id == "yog-pipes").to_bytes()
+    } else if id == address(Time::ADDRESS) {
+        let Some(request) = Time::from_bytes(bytes) else { return status::BAD_PAYLOAD };
+        (request.dim == "test:live").then_some(9_000_000_000i64).to_bytes()
+    } else {
+        return status::NO_HANDLER;
+    };
+    unsafe { YogReply::send(reply, &frame) };
+    status::OK
+}
+fn main() {
+    assert!(!yog_script_native::ys_Loaded("yog-pipes")); // no registered host
+    unsafe { yog_mod_register(&API, c"native-sdk-probe".as_ptr()); }
+    assert!(yog_script_native::ys_Loaded("yog-pipes"));
+    assert!(!yog_script_native::ys_Loaded("other"));
+    assert_eq!(yog_script_native::ys_Time("test:live"), 9_000_000_000);
+    assert_eq!(yog_script_native::ys_Time("test:missing"), -5_000_000_000);
+    let pos = BlockPos::new(-16,95,31);
+    for (dim, power, coalesced) in [
+        ("test:live",15,15), ("test:zero",0,0), ("test:missing",-1,0),
+        ("test:bad",-1,0), ("test:unavailable",-1,0)
+    ] {
+        assert_eq!(yog_script_native::ys_Read(dim, pos.x, pos.y, pos.z),power);
+        let frame = Place { player_name: "test".into(), block_id: "minecraft:stone".into(),
+            pos, dimension:dim.into(), sneaking:false }.to_bytes();
+        assert_eq!(dispatch(address(Place::ADDRESS), &frame), [status::OK;2]);
+        assert_eq!(OUTPUTS.lock().unwrap().last().unwrap(), &(dim.into(),pos,coalesced));
+    }
+    assert!(yog_script_native::ys_Write("test:live",pos.x,pos.y,pos.z,7));
+    assert!(!yog_script_native::ys_Write("test:missing",pos.x,pos.y,pos.z,2));
+    assert_eq!(OUTPUTS.lock().unwrap().len(),7);
+    println!("PASS native SDK frames: world redstone, absent/malformed reply, mod lookup, world time");
+}

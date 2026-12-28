@@ -157,6 +157,7 @@ macro_rules! actions {
                 shape: <$name as yog_data::Schema>::shape(),
                 reply: <$reply as yog_data::Schema>::shape(),
                 host: Some($host),
+                rust_type: concat!(module_path!(), "::", stringify!($name)),
             }),*]
         }
     };

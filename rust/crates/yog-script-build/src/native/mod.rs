@@ -32,6 +32,7 @@ type PublicConstants<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
 struct PublicClassMembers<'a> {
     pending_tasks: bool,
     uses_di: std::cell::Cell<bool>,
+    uses_sdk: std::cell::Cell<bool>,
     async_di: std::cell::Cell<bool>,
     static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     async_static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
@@ -63,6 +64,7 @@ pub struct RustSource {
     tasks: ready_task::Requirements,
     runtime_plan: bool,
     requires_di: bool,
+    requires_sdk: bool,
     fragments: BTreeMap<String, std::ops::Range<usize>>,
 }
 
@@ -80,6 +82,7 @@ impl RustSource {
             tasks: ready_task::Requirements::default(),
             runtime_plan: false,
             requires_di: false,
+            requires_sdk: false,
             fragments: BTreeMap::new(),
         }
     }
@@ -110,6 +113,11 @@ impl RustSource {
     /// The generated unit uses the published host dependency injection API.
     pub fn requires_di(&self) -> bool {
         self.requires_di
+    }
+
+    /// Native functions call the actual SDK, even without subscriptions.
+    pub fn requires_sdk(&self) -> bool {
+        self.requires_sdk
     }
 
     /// Shared code preceding the first authored fragment of a project.
@@ -243,6 +251,7 @@ fn source<'a>(
             classes,
         );
     }
+    scope.host_services = Some(&classes.uses_sdk);
     for decl in body {
         if let DeclKind::Field(field) = &decl.kind {
             let Some(value) = &field.value else {

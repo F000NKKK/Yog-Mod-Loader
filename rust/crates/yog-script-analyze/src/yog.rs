@@ -25,7 +25,47 @@ pub fn service(group: &str, method: &str) -> Option<Service> {
             java::SERVICES,
             java::record_path(m.domain, method)
         ),
-        on_handle: is_handle(group),
+        on_handle: m.on_handle,
+    })
+}
+
+/// Native service parameters keep the actual SDK wire shape as well as the
+/// script type, so lowering cannot silently change unsigned widths or keys.
+pub struct NativeService {
+    pub rust_type: String,
+    pub fields: Vec<(String, yog_data::Shape, crate::Type)>,
+    pub reply: yog_data::Shape,
+    pub result: crate::Type,
+    pub on_handle: bool,
+}
+
+/// Resolve only an unambiguous method of the shared SDK surface.
+pub fn native_service(group: &str, name: &str) -> Option<NativeService> {
+    let methods = SURFACE.groups.get(group)?.methods.get(name)?;
+    let [method] = methods.as_slice() else {
+        return None;
+    };
+    let descriptor = yog_event::services()
+        .into_iter()
+        .find(|s| s.address == method.address)?;
+    let path = descriptor.rust_path()?;
+    let yog_data::Shape::Struct(shape) = descriptor.shape else {
+        return None;
+    };
+    Some(NativeService {
+        rust_type: format!("::yog_api::event::{path}"),
+        fields: shape
+            .fields
+            .iter()
+            .map(|f| {
+                let shape = (f.shape)();
+                let ty = crate::Type::of_shape(&shape);
+                (f.name.to_owned(), shape, ty)
+            })
+            .collect(),
+        result: crate::Type::of_shape(&descriptor.reply),
+        reply: descriptor.reply,
+        on_handle: method.on_handle,
     })
 }
 

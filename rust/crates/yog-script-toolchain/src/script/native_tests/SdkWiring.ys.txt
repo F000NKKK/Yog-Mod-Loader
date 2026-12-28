@@ -1,0 +1,15 @@
+mod Wiring {
+    Wiring() { Block.Place += OnPlace; }
+    static void OnPlace(Block.PlaceArgs e) {
+        let power = new World(e.Dimension).RedstonePower(e.Pos) ?? 0;
+        new World(e.Dimension).SetRedstoneOutput(e.Pos, power);
+    }
+    static bool Loaded(string id) => Game.ModLoaded(id);
+    static i32 Read(string dim, i32 x, i32 y, i32 z) {
+        let value = new World(dim).RedstonePower(new BlockPos(x, y, z));
+        return value ?? -1;
+    }
+    static bool Write(string dim, i32 x, i32 y, i32 z, i32 level) =>
+        new World(dim).SetRedstoneOutput(new BlockPos(x, y, z), level);
+    static i64 Time(string dim) => new World(dim).Time() ?? -5_000_000_000;
+}

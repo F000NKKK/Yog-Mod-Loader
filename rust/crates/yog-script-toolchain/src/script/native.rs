@@ -104,7 +104,11 @@ pub(crate) fn generate(
         "[package]\nname = {CRATE:?}\nversion = {:?}\nedition = \"2024\"\npublish = false\n\n[lib]\npath = {SOURCE:?}\n",
         env!("CARGO_PKG_VERSION")
     );
-    if registration.is_some() || output.requires_runtime() || output.requires_di() {
+    if registration.is_some()
+        || output.requires_runtime()
+        || output.requires_di()
+        || output.requires_sdk()
+    {
         manifest.push_str("\n[dependencies]\n");
     }
     if output.requires_runtime() {
@@ -113,11 +117,14 @@ pub(crate) fn generate(
     if output.requires_di() {
         manifest.push_str(&format!("yog-di = {DI_VERSION:?}\n"));
     }
+    if registration.is_some() || output.requires_sdk() {
+        manifest.push_str(&meta.api_line());
+        manifest.push('\n');
+    }
     let unit = match registration {
         Some(registration) => {
             code.push_str(&registration);
-            manifest.push_str(&meta.api_line());
-            manifest.push('\n');
+
             NativeUnit::Registered
         }
         None => NativeUnit::Linked,

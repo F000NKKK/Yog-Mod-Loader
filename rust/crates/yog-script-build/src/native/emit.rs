@@ -8,6 +8,7 @@ pub(super) mod dictionary;
 mod linq;
 mod nullable;
 mod owned;
+mod sdk_service;
 pub(in crate::native) mod text;
 pub(super) use binary_plan::checked_binary;
 pub(super) use body::Body;
@@ -80,6 +81,7 @@ pub(super) fn checked_type(ty: &Type) -> Result<String> {
 
 #[derive(Clone, Default)]
 pub(super) struct Scope<'a> {
+    pub(super) host_services: Option<&'a std::cell::Cell<bool>>,
     pub(super) borrowed_text: BTreeSet<usize>,
     pub(super) native_event_parameter: Option<(usize, &'a yog_script_analyze::yog::NativeEvent)>,
     pub(super) callbacks: BTreeMap<usize, callbacks::Callback>,
@@ -916,6 +918,9 @@ fn call(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
+    if let Some(result) = sdk_service::call(expression_node, callee, args, types, scope) {
+        return result;
+    }
     if let Some(result) = text::call(expression_node, callee, args, types, scope) {
         return result;
     }

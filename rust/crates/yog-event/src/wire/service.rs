@@ -43,6 +43,22 @@ pub struct ServiceInfo {
     pub reply: Shape,
     /// The Java host's method answering it (`NativeBridge.<host>`), for an action.
     pub host: Option<&'static str>,
+    /// Original Rust request type, produced by the service declaration.
+    pub rust_type: &'static str,
+}
+
+impl ServiceInfo {
+    /// Public Rust event facade path. The private plane grouping and the
+    /// actions module are re-exported by yog-event, not public API paths.
+    pub fn rust_path(&self) -> Option<String> {
+        let Some(path) = self.rust_type.strip_prefix("yog_event::planes::") else {
+            return Some(self.rust_type.split_whitespace().collect());
+        };
+        let (_, path) = path.split_once("::")?;
+        let (module, name) = path.rsplit_once("::")?;
+        let module = module.strip_suffix("::actions").unwrap_or(module);
+        Some(format!("{module}::{name}"))
+    }
 }
 
 /// Each domain's actions.
@@ -97,6 +113,7 @@ macro_rules! services {
                 shape: <$ty as Schema>::shape(),
                 reply: <$reply as Schema>::shape(),
                 host: None,
+                rust_type: stringify!($ty),
             }),*]
         }
     };

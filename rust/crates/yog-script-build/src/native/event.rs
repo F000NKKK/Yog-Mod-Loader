@@ -200,6 +200,8 @@ fn projected_fields(event: &NativeEvent) -> impl Iterator<Item = &NativeEventFie
 pub(super) fn projection_type(field: &NativeEventField) -> Result<&'static str> {
     if field.borrow_text && field.ty == Type::String {
         Ok("&str")
+    } else if field.ty == Type::Yog("BlockPos".into()) {
+        Ok("::yog_api::BlockPos")
     } else {
         emit::local_scalar(&field.ty)
     }

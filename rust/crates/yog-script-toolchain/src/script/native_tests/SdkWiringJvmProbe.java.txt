@@ -1,0 +1,56 @@
+import dev.yog.bus.YogEvents.Block.Place;
+import dev.yog.bus.YogServices.Block.RedstonePower;
+import dev.yog.bus.YogServices.Block.SetRedstoneOutput;
+import dev.yog.bus.YogServices.World.Time;
+import dev.yog.bus.YogTypes.BlockPos;
+import java.util.ArrayList;
+import java.util.List;
+import yogscript.native_sdk_probe.WiringScript.Wiring;
+
+public class SdkWiringJvmProbe {
+    static Object invoke(String name, Class<?>[] types, Object... args) throws Exception {
+        var method = Wiring.class.getDeclaredMethod(name, types);
+        method.setAccessible(true);
+        return method.invoke(null, args);
+    }
+    static void equal(Object actual, Object expected) {
+        if (!java.util.Objects.equals(actual, expected)) throw new AssertionError(actual + " != " + expected);
+    }
+    public static void main(String[] args) throws Exception {
+        var read = new Class<?>[]{String.class, int.class, int.class, int.class};
+        var write = new Class<?>[]{String.class, int.class, int.class, int.class, int.class};
+        Wiring.class.getDeclaredMethod("Read", read);
+        Wiring.class.getDeclaredMethod("Write", write);
+        if (args.length == 0) return;
+        System.load(args[0]);
+        dev.yog.NativeBridge.nativeInit(args[1]);
+        var pos = new BlockPos(-16,95,31);
+        var outputs = new ArrayList<SetRedstoneOutput>();
+        equal(RedstonePower.provide(req -> {
+            equal(req.pos(),pos);
+            return switch (req.dim()) {
+                case "test:live" -> 15;
+                case "test:zero" -> 0;
+                default -> null;
+            };
+        }),true);
+        equal(SetRedstoneOutput.provide(req -> {
+            outputs.add(req);
+            return req.dim().equals("test:live");
+        }),true);
+        equal(Time.provide(req -> req.dim().equals("test:live") ? 9_000_000_000L : null),true);
+        new Wiring();
+        for (String dim : List.of("test:live", "test:zero", "test:missing")) {
+            int power = dim.equals("test:live") ? 15 : dim.equals("test:zero") ? 0 : -1;
+            equal(invoke("Read",read,dim,pos.x(),pos.y(),pos.z()),power);
+            new Place("test","minecraft:stone",pos,dim,false).emit();
+            equal(outputs.get(outputs.size()-1),new SetRedstoneOutput(dim,pos,Math.max(power,0)));
+        }
+        equal(invoke("Write",write,"test:live",pos.x(),pos.y(),pos.z(),7),true);
+        equal(invoke("Write",write,"test:missing",pos.x(),pos.y(),pos.z(),2),false);
+        equal(invoke("Time",new Class<?>[]{String.class},"test:live"),9_000_000_000L);
+        equal(invoke("Time",new Class<?>[]{String.class},"test:missing"),-5_000_000_000L);
+        equal(outputs.size(),5);
+        System.out.println("PASS JVM SDK frames: world redstone, absent result, world time");
+    }
+}

@@ -191,6 +191,7 @@ fn lower_checked(
         output.runtime_plan = tasks.runtime || classes.async_di.get();
         output.tasks = tasks;
         output.requires_di = classes.uses_di.get();
+        output.requires_sdk = classes.uses_sdk.get();
         Ok(output.finish())
     } else {
         Err(problems)
