@@ -10,8 +10,8 @@ use std::{
 };
 
 use yog_script_runtime::{
-    CancellationSource, DriverPlan, Scheduler, SchedulerPlan, TaskCompletionSource, TaskError,
-    TaskFuture, TaskStatus,
+    CancellationSource, DriverPlan, Scheduler, SchedulerPlan, Task, TaskCompletionSource,
+    TaskError, TaskFuture, TaskStatus,
 };
 use yog_sync::{Arc, Mutex};
 
@@ -617,4 +617,50 @@ fn direct_owned_batch_keeps_original_fault() {
 #[test]
 fn parallel_owned_batch_keeps_original_fault() {
     assert_batch_fault(2);
+}
+
+#[test]
+fn task_run_uses_entered_pool_without_eager_caller_execution() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let absent = {
+        let calls = Arc::clone(&calls);
+        Task::run(move || calls.fetch_add(1, Ordering::SeqCst))
+    };
+    assert!(absent.is_faulted());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let pool = scheduler(2);
+    let caller = thread::current().id();
+    let worker_ids = Arc::new(Mutex::new(HashSet::new()));
+    let (started, observed) = std::sync::mpsc::channel();
+    let tasks = pool.with_context(|| {
+        (0..64)
+            .map(|n| {
+                let started = started.clone();
+                let worker_ids = Arc::clone(&worker_ids);
+                let calls = Arc::clone(&calls);
+                Task::run(move || {
+                    let current = thread::current().id();
+                    assert_ne!(current, caller);
+                    worker_ids.lock().insert(current);
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    started.send(n).unwrap();
+                    n * 2
+                })
+            })
+            .collect::<Vec<_>>()
+    });
+    // Every job executes even without an observer.
+    for _ in 0..tasks.len() {
+        observed.recv_timeout(Duration::from_secs(8)).unwrap();
+    }
+    for (n, task) in tasks.iter().enumerate() {
+        assert_eq!(*wait(task.observe()).unwrap(), n * 2);
+        assert_eq!(*wait(task.observe()).unwrap(), n * 2);
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 64);
+    assert!(!worker_ids.lock().is_empty());
+    assert!(worker_ids.lock().len() <= 2);
+    let failed = pool.with_context(|| Task::<i32>::run(|| panic!("pool failure")));
+    assert!(wait(failed.observe()).is_err());
+    assert!(failed.is_faulted());
 }

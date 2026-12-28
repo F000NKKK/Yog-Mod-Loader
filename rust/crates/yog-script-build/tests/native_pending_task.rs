@@ -1930,3 +1930,106 @@ fn copy_record_channels_reject_unproven_payloads() {
         );
     }
 }
+
+#[test]
+fn authored_pool_work_schedules_immutable_values_and_repeats_results() {
+    let source = include_str!("fixtures/native_async/PoolWork.ys");
+    let files = [
+        NativeSource {
+            name: "PoolSample.ys",
+            text: include_str!("fixtures/native_async/PoolSample.ys"),
+        },
+        NativeSource {
+            name: "PoolWork.ys",
+            text: source,
+        },
+    ];
+    let code = lower_project_with_runtime(&files)
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(code.contains("::yog_script_runtime::Task::run(move ||"));
+    assert!(code.contains("DriverPlan::Compute"));
+    for body in [
+        "let mut value = 1; let task = Task.Run(() => value); value = 2; return await task;",
+        "return await Task.Run(() => 1 / 0);",
+    ] {
+        let unsupported = format!(
+            "using System.Threading.Tasks; public sealed class Unsupported {{ public static async Task<i32> Run() {{ {body} }} }}"
+        );
+        assert!(
+            lower_project_with_runtime(&[NativeSource {
+                name: "Unsupported.ys",
+                text: &unsupported
+            }])
+            .is_err()
+        );
+    }
+    run_native_project(
+        "PoolWork.ys",
+        &files,
+        r#"
+fn main() {
+    let absent = YsPoolWork::ys_Immediate(3);
+    assert!(absent.is_faulted());
+    assert!(matches!(wait(absent.observe_value()), Err(TaskError::Fault(_))));
+    let plan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+    assert_eq!(plan, SchedulerPlan::new(NonZeroUsize::new(2).unwrap(), DriverPlan::Compute));
+    let scheduler = Scheduler::from_plan(plan).unwrap();
+    let gate = TaskCompletionSource::new();
+    let pending = scheduler.with_context(|| YsPoolWork::ys_AfterGate(gate.task()));
+    assert!(!pending.is_completed());
+    gate.try_set_result(41);
+    assert_eq!(wait(pending.observe_value()).unwrap(), 42);
+    for n in [i32::MIN, -9, 0, 7, i32::MAX] {
+        let first = scheduler.with_context(|| YsPoolWork::ys_RunValue(n));
+        let second = scheduler.with_context(|| YsPoolWork::ys_Immediate(n));
+        let detached = scheduler.with_context(|| YsPoolWork::ys_Detached(n));
+        assert_eq!(wait(detached.observe_value()).unwrap(), n);
+        let sample = YsPoolSample::new(n, n.wrapping_neg());
+        let record = scheduler.with_context(|| YsPoolWork::ys_Record(sample));
+        for _ in 0..2 {
+            let item = wait(record.observe_value()).unwrap();
+            assert_eq!(item.ys_X(), n.wrapping_add(1));
+            assert_eq!(item.ys_Y(), n.wrapping_neg());
+            assert_eq!(wait(first.observe_value()).unwrap(), n.wrapping_add(1).wrapping_mul(2));
+            assert_eq!(wait(second.observe_value()).unwrap(), n.wrapping_mul(3));
+        }
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn authored_pool_work_matches_real_jvm() {
+    let Some(result) = support::run(
+        &[
+            (
+                "PoolSample.ys",
+                include_str!("fixtures/native_async/PoolSample.ys"),
+            ),
+            (
+                "PoolWork.ys",
+                include_str!("fixtures/native_async/PoolWork.ys"),
+            ),
+        ],
+        r#"((java.util.function.Supplier<String>) () -> {
+            for(int n:new int[]{Integer.MIN_VALUE,-9,0,7,Integer.MAX_VALUE}){
+                var first=t.PoolWorkScript.PoolWork.RunValue(n);
+                var second=t.PoolWorkScript.PoolWork.Immediate(n);
+                if(first.Result()!=(n+1)*2||first.Result()!=(n+1)*2||second.Result()!=n*3||second.Result()!=n*3||t.PoolWorkScript.PoolWork.Detached(n).Result()!=n)return "mismatch";
+                var record=t.PoolWorkScript.PoolWork.Record(new t.PoolSampleScript.PoolSample(n,-n));
+                for(int i=0;i<2;i++)if(record.Result().X()!=n+1||record.Result().Y()!=-n)return "record";
+            }
+            var gate=new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+            var pending=t.PoolWorkScript.PoolWork.AfterGate(gate.Task());
+            if(pending.IsCompleted())return "gate ignored";
+            gate.SetResult(41);
+            if(pending.Result()!=42)return "gate result";
+            return "PASS";
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

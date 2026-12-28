@@ -74,6 +74,17 @@ impl<T> Task<T> {
         crate::scheduler::start_current(future)
     }
 
+    /// Schedule an authored synchronous job on the current Yog worker pool.
+    /// Unlike an eager async prefix, the job is never evaluated by its caller.
+    #[must_use]
+    pub fn run<F>(work: F) -> Self
+    where
+        T: Send + Sync + 'static,
+        F: FnOnce() -> T + Send + 'static,
+    {
+        crate::scheduler::run_current(work)
+    }
+
     /// Execute a frame whose result is already a shared owner. This is the
     /// native representation of an authored Task<Shared<T>>: observers
     /// receive that same Arc, not an Arc around a second Arc.

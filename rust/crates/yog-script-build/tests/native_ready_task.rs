@@ -183,7 +183,6 @@ fn ready_tasks_match_jvm_eager_and_repeated_observation() {
 #[test]
 fn ready_only_lowering_refuses_pending_and_faulting_work() {
     for body in [
-        "return await Task.Run(() => 1);",
         "if (n < 0) return await Task.FromResult(1 / n); return n;",
         "if (n < 0) { let task = Task.FromResult(n); return await task; } return n;",
         "return await Task.FromResult(1 / n);",

@@ -219,6 +219,24 @@ where
     }
 }
 
+/// A pool job has no eager prefix. Submit its owned frame exactly once;
+/// do not create an executor or run it on the calling thread.
+pub(crate) fn run_current<T, F>(work: F) -> Task<T>
+where
+    T: Send + Sync + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let handle = match Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == RuntimeFlavor::MultiThread => handle,
+        _ => {
+            return Task::from_error(TaskError::fault(
+                "Task.Run requires an entered Yog scheduler",
+            ));
+        }
+    };
+    spawn_on(&handle, async move { Ok(work()) }).task()
+}
+
 /// A materialized timer has no user prefix to poll eagerly. Construct
 /// the monotonic deadline at the call, then schedule its one owned frame
 /// directly. This avoids start_current's speculative Box and noop poll.

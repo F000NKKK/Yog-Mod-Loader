@@ -24,6 +24,7 @@ mod control_flow;
 mod copy_value;
 mod delay;
 mod join;
+mod pool;
 mod semaphore;
 mod yield_task;
 use join::Materialized;
@@ -285,10 +286,14 @@ impl ReadyBody<'_> {
         {
             return Ok(());
         }
-        if let Stmt::Expr(value) = statement
-            && self.await_statement(value, code)?
-        {
-            return Ok(());
+        if let Stmt::Expr(value) = statement {
+            if self.await_statement(value, code)? {
+                return Ok(());
+            }
+            if let Some(task) = self.pool_task(value)? {
+                let _ = writeln!(code, "let _ = {task};");
+                return Ok(());
+            }
         }
         if self.channel_statement(statement, code)?
             || self.cancellation_statement(statement, code)?
@@ -568,6 +573,9 @@ impl ReadyBody<'_> {
             self.checks_failure = true;
             rendered
         } else if let Some(rendered) = self.semaphore_task(value)? {
+            self.materialized_tasks.insert(name.text.clone());
+            rendered
+        } else if let Some(rendered) = self.pool_task(value)? {
             self.materialized_tasks.insert(name.text.clone());
             rendered
         } else if self.yield_operation(value)? {
@@ -854,6 +862,9 @@ impl ReadyBody<'_> {
             && let Some(task) = self.checked_async_task(value)?
         {
             return Ok(Some(task));
+        }
+        if let Some(task) = self.pool_task(value)? {
+            return Ok(Some((task, Materialized::Value)));
         }
         if let Some(task) = self.semaphore_task(value)? {
             return Ok(Some((task, Materialized::Void)));
