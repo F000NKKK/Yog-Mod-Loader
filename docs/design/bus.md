@@ -269,9 +269,28 @@ message on transport failure. For native `Result<u8?, string>?`, the
 outer null means no valid reply, `Err` is the provider's error, and
 `Ok(null)` is a successful query with no value. A present zero is distinct
 from all three. The inner value can be narrowed or coalesced, or read with
-an exact nullable fallback. Other compound Result payloads remain
-unsupported natively. The existing export ABI and offline descriptor generator are
-unchanged.
+an exact nullable fallback. Compound Result payloads are not yet lowered
+from Yog Script.
+
+The native API now has a checked record-reply boundary,
+`call_export_record_result<A, T, E>`, where `T` is a Schema record or an
+optional Schema record and `E` is a checked scalar error. It validates the
+borrowed tagged reply using the actual provider-derived `Schema::shape()`:
+wire field names (including renamed fields), required fields, unique keys,
+nested records and lists, scalar tags and nullable values. The existing
+Schema then reads the exact widths and range constraints, so a valid
+`u64::MAX` survives while a float masquerading as an integer, an unknown
+field or an overflowing byte is rejected. There is no separate dynamic
+owned value tree. Unsupported encountered shapes fail closed. Positional
+packed requests, the original scalar Result API and the export ABI are
+unchanged. An optional record's successful absence is not a missing
+transport reply.
+
+This is the runtime boundary for later compiler and shared descriptor
+integration, not yet support for authored compound import declarations.
+The offline symbol/descriptor generator still needs to preserve Result's
+two payloads and derive the native and JVM binding from that information
+rather than invent field names from positional arguments.
 
 ## Shared memory between Rust and Java
 

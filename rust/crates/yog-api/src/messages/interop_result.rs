@@ -1,5 +1,8 @@
 //! Strict scalar and nullable scalar Result replies from native exports. The wire is the existing
 //! Substrate Data tagged map, not a second result protocol.
+mod record;
+pub use record::call_export_record_result;
+
 use yog_data::{
     Reader, Schema, Shape, Value, ValueRef,
     schema::{RESULT_ERR, RESULT_OK},
