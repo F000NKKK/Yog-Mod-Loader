@@ -56,7 +56,11 @@ cargo test --locked -p yog-logging
 排队和写入中的事件。`try_log_with(|| event)` 先预留容量，再格式化；满时丢弃最新
 事件，不等待 I/O。消费者批量取出已有事件，不跨越 flush 标记，并复用批次缓冲区。
 `flush()` 立即插入标记；`shutdown()` 关闭入口并处理已接受的事件。
-目标故障或取消会传递到等待者。不创建额外调度器。
+目标故障或取消会传递到等待者。不创建额外调度器。目标不能等待正在等待自身的队列：
+在该目标中调用 `flush()`、`shutdown()` 或 `completion()` 会返回错误，不关闭
+入口，也不插入新标记。保护覆盖目标 future 的构建与轮询，包括 await 后的继续执行；
+标记完成后的观察者唤醒不在此范围内。其他独立队列仍可使用；独立启动的任务和外部
+依赖环不在保护范围。非阻塞日志准入路径保持不变。
 
 `LoggerFilterOptions` 和 `LoggerFilterRule` 在 `options.bind(&queue, provider, alias, category)`
 绑定类别时选择规则。提供者名称和别名精确匹配；类别不区分大小写，支持前缀或单个

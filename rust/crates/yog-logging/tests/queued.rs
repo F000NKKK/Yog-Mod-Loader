@@ -368,3 +368,6 @@ mod structured;
 
 #[path = "queued/target_flush.rs"]
 mod target_flush;
+
+#[path = "queued/reentrant_target.rs"]
+mod reentrant_target;

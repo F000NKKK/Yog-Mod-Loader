@@ -73,7 +73,16 @@ reuses its batch vector and releases the whole batch's capacity at once.
 droppable observation future. `shutdown()` closes admission, drains
 accepted sends, and returns a repeatable Task outcome. In-flight sends
 racing shutdown either reach the drain or return Closed. Failed/cancelled
-targets propagate the original terminal outcome to waiters.
+targets propagate the original terminal outcome to waiters. A target cannot
+wait on the very queue that is awaiting that target. The queue faults such
+`flush()`, `shutdown()` or `completion()` calls, including a flush
+future polled from the target after a suspension, without closing admission
+or inserting a new barrier on rejection. Target construction and future
+polls carry the queue identity; observer wakes after a committed barrier
+are outside that scope. Independent queues remain usable from the target.
+This guard follows the target's own future, not arbitrary independently
+spawned tasks or external dependency cycles. Nonblocking logging itself
+does not use this guard.
 
 ### Provider and category rules
 

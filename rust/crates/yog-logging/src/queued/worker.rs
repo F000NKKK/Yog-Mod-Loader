@@ -5,10 +5,13 @@ use std::{
 };
 use tokio::sync::mpsc::{UnboundedReceiver, error::TryRecvError};
 use yog_script_runtime::{TaskCompletionSource, TaskError};
+use yog_sync::Arc;
 
 use super::{
     LogEvent,
+    accounting::Accounting,
     batch::{Batch, ReservedEvent},
+    target_guard::TargetGuard,
 };
 
 /// An explicitly configured target. Borrowed batches remain valid through
@@ -37,6 +40,7 @@ pub(super) enum Work<E> {
 
 pub(super) struct Worker<T, E> {
     target: T,
+    accounting: Arc<Accounting>,
     receiver: UnboundedReceiver<Work<E>>,
     batch_size: NonZeroUsize,
     batch: Batch<E>,
@@ -45,11 +49,13 @@ pub(super) struct Worker<T, E> {
 impl<T: LogTarget<E>, E: Send + 'static> Worker<T, E> {
     pub(super) fn new(
         target: T,
+        accounting: Arc<Accounting>,
         receiver: UnboundedReceiver<Work<E>>,
         batch_size: NonZeroUsize,
     ) -> Self {
         Self {
             target,
+            accounting,
             receiver,
             batch_size,
             batch: Batch::default(),
@@ -64,11 +70,17 @@ impl<T: LogTarget<E>, E: Send + 'static> Worker<T, E> {
                 Work::Close => self.receiver.close(),
             }
         }
-        self.target.flush().await
+        self.flush_target().await
+    }
+
+    async fn flush_target(&mut self) -> Result<(), TaskError> {
+        TargetGuard::new(&self.accounting)
+            .invoke(|| self.target.flush())
+            .await
     }
 
     async fn flush_marker(&mut self, marker: TaskCompletionSource<()>) -> Result<(), TaskError> {
-        self.target.flush().await?;
+        self.flush_target().await?;
         // The target has successfully committed this barrier. A caller-owned
         // executor may panic while waking its observer; that must not turn
         // successful target I/O into a terminal writer failure.
@@ -85,7 +97,9 @@ impl<T: LogTarget<E>, E: Send + 'static> Worker<T, E> {
     async fn write_available(&mut self, first: ReservedEvent<E>) -> Result<(), TaskError> {
         self.batch.push(first);
         let barrier = self.gather();
-        self.target.write_batch(self.batch.entries()).await?;
+        TargetGuard::new(&self.accounting)
+            .invoke(|| self.target.write_batch(self.batch.entries()))
+            .await?;
         self.batch.clear();
         if let Some(marker) = barrier {
             self.flush_marker(marker).await?;

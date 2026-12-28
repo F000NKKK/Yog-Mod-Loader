@@ -7,6 +7,7 @@ use super::{
     LogEvent, LogTarget,
     accounting::Accounting,
     batch::ReservedEvent,
+    target_guard::TargetGuard,
     worker::{Work, Worker},
 };
 
@@ -89,7 +90,12 @@ impl<E: Send + 'static> QueuedLogger<E> {
         }
         let (sender, receiver) = unbounded_channel();
         let accounting = Arc::new(Accounting::new(capacity));
-        let completion = spawn(Worker::new(target, receiver, batch_size));
+        let completion = spawn(Worker::new(
+            target,
+            Arc::clone(&accounting),
+            receiver,
+            batch_size,
+        ));
         Ok(Self {
             accounting,
             sender,
@@ -135,17 +141,28 @@ impl<E: Send + 'static> QueuedLogger<E> {
     }
 
     /// Observe the shared terminal writer without closing the queue.
+    /// A target trying to get its own terminal task receives a faulted task.
     #[must_use]
     pub fn completion(&self) -> Task<()> {
+        if TargetGuard::new(&self.accounting).active() {
+            return Task::from_error(TargetGuard::fault());
+        }
         self.completion.clone()
     }
 
     /// Inserts an ordered barrier immediately, even before the returned
     /// future is polled. Dropping an observer does not cancel the writer.
+    /// A call from its own target, or polling a barrier inside that target,
+    /// returns a fault instead of deadlocking the drain.
     pub fn flush(&self) -> impl Future<Output = Result<(), TaskError>> + Send + use<E> {
-        let marker = self.flush_marker();
-        let completion = self.completion();
+        let accounting = Arc::clone(&self.accounting);
+        let reentrant = TargetGuard::new(&accounting).active();
+        let marker = if reentrant { None } else { self.flush_marker() };
+        let completion = self.completion.clone();
         async move {
+            if reentrant || TargetGuard::new(&accounting).active() {
+                return Err(TargetGuard::fault());
+            }
             if let Some(marker) = marker
                 && marker.observe().await.is_ok()
             {
@@ -169,7 +186,11 @@ impl<E: Send + 'static> QueuedLogger<E> {
     /// Close admission and drain accepted entries. In-flight producers may
     /// race with close; a successful send is always drained unless the
     /// worker fails. Repeated calls return the same terminal outcome.
+    /// Calls from this logger's own target fault without closing admission.
     pub fn shutdown(&self) -> Task<()> {
+        if TargetGuard::new(&self.accounting).active() {
+            return Task::from_error(TargetGuard::fault());
+        }
         if self.accounting.close() {
             // A closed receiver already has its own terminal outcome.
             drop(self.sender.send(Work::Close));

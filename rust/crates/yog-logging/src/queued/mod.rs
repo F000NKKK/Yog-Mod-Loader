@@ -9,6 +9,7 @@ mod filter;
 mod layout;
 mod logger;
 mod structured;
+mod target_guard;
 mod worker;
 
 pub use category_logger::{CategoryLogger, FilteredWrite};
