@@ -1298,3 +1298,116 @@ fn same_sdk_wiring_source_compiles_and_calls_jvm_bus() {
         println!("{report}");
     }
 }
+
+#[test]
+fn native_rust_imports_call_actual_rust_exports_through_the_packed_bus() {
+    let f = Fixture::new();
+    fs::remove_file(f.0.join("src/CellState.ys")).unwrap();
+    fs::remove_file(f.0.join("src/Ui.ys")).unwrap();
+    let api = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../yog-api")
+        .canonicalize()
+        .unwrap();
+    let abi = api.join("../yog-abi").canonicalize().unwrap();
+    let config = format!(
+        "[mod]\nid='native-import-probe'\n[script]\ntarget='rust'\n[dev]\nyog_api_path={:?}\n",
+        api.to_string_lossy()
+    );
+    fs::write(f.0.join("yog.toml"), &config).unwrap();
+    for (name, body) in [
+        (
+            "RustImports.ys",
+            include_str!("native_tests/RustImports.ys.txt"),
+        ),
+        (
+            "Caller.ys",
+            include_str!("native_tests/RustImportCaller.ys.txt"),
+        ),
+    ] {
+        fs::write(f.0.join("src").join(name), body).unwrap();
+    }
+    let meta = parse_yog_toml(&config).unwrap();
+    let plan = TargetPlan::read(&f.0, &meta).unwrap();
+    crate::script::check_project(&f.0, &[], &plan).unwrap();
+    let unit = generate(&f.0, &meta, &plan).unwrap();
+    assert!(matches!(unit, NativeUnit::Linked));
+    let obj = f.0.join(yog_ids::project::OBJ);
+    assert!(
+        fs::read_to_string(obj.join(CRATE).join(MANIFEST))
+            .unwrap()
+            .contains("yog-api")
+    );
+    let host = include_str!("native_tests/event_probe_host.rs.txt")
+        .replace("    call,\n", "    call: import_call,\n");
+    fs::write(
+        obj.join("probe.rs"),
+        format!(
+            "{host}\n{}",
+            include_str!("native_tests/rust_import_probe.rs.txt")
+        ),
+    )
+    .unwrap();
+    fs::write(obj.join(MANIFEST), format!("[package]\nname='native-import-probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\n{}\nyog-api={{path={:?}}}\nyog-abi={{path={:?}}}\n[[bin]]\nname='probe'\npath='probe.rs'\n",unit.dependency(), api.to_string_lossy(),abi.to_string_lossy())).unwrap();
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"),
+        obj.join("Cargo.lock"),
+    )
+    .unwrap();
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| obj.join("target"))
+        .join("native-event-probe");
+    for profile in [&[][..], &["--release"][..]] {
+        let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .current_dir(&obj)
+            .env("CARGO_TARGET_DIR", &target)
+            .args(["run", "--quiet"])
+            .args(profile)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(report.contains("PASS native Rust imports"));
+        println!("{profile:?}: {report}");
+    }
+
+    // The identical authored declarations and calls must still compile with
+    // the established JVM export descriptor, not a bespoke native-only syntax.
+    let Some(jdk) = std::env::var_os("YOG_TEST_JDK").or_else(|| std::env::var_os("JAVA_HOME"))
+    else {
+        assert!(
+            std::env::var_os("YOG_REQUIRE_JVM_TESTS").is_none(),
+            "JDK required"
+        );
+        return;
+    };
+    let api =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../java-api/build/libs/yog-java-api.jar");
+    assert!(api.is_file(), "Java API jar required");
+    let meta = parse_yog_toml("[mod]\nid='native-import-probe'\n[script]\ntarget='jvm'\n").unwrap();
+    let plan = TargetPlan::read(&f.0, &meta).unwrap();
+    let java = crate::script::jvm::generate(&f.0, &meta, &[], &plan).unwrap();
+    let published = java
+        .files()
+        .iter()
+        .map(|file| artifacts::published_input(&f.0, Backend::Java, &file.source_path))
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let javac = PathBuf::from(jdk)
+        .join("bin")
+        .join(format!("javac{}", std::env::consts::EXE_SUFFIX));
+    let build = yog_script_build::JvmCompile {
+        javac: &javac,
+        release: 17,
+        classpath: std::slice::from_ref(&api),
+        work: &f.0.join("jvm"),
+    };
+    yog_script_build::compile_published_jar(&java, &published, &build, &f.0.join("imports.jar"))
+        .unwrap();
+    println!("PASS same authored Rust import declarations and callers compile to JVM");
+}

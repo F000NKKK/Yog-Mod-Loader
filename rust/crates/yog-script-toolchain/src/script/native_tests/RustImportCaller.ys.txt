@@ -1,0 +1,13 @@
+mod Caller {
+    public static i32 ReadZero() => PipeImports.Zero();
+    public static u8 ReadOne(u8 value) => PipeImports.One(value);
+    public static i64 ReadMany(i32 a, string text, f32 b) => PipeImports.Many(a, text, b);
+    public static f64 ReadRound(f64 value) => PipeImports.Round(value);
+    public static bool ReadCheck(bool value) => PipeImports.Check(value);
+    public static void Reset() { PipeImports.Clear(); }
+    public static i32 ReadMissing() => PipeImports.Missing();
+    public static i32 ReadFailed() => PipeImports.Failed();
+    public static u8 ReadBadWidth() => PipeImports.BadWidth();
+    public static void ResetBad() => PipeImports.BadUnit();
+    public static i32 ReadMalformed() => PipeImports.Malformed();
+}

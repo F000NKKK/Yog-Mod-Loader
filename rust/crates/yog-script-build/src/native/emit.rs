@@ -1073,6 +1073,11 @@ fn call(
     let Some(method) = types.method(expression_node) else {
         return Err("native call is not a resolved method".into());
     };
+    if super::rust_import::is_call(method, scope) && scope.host_services.is_none() {
+        return Err(
+            "native Rust imports require a stateless mod scope (no instance lock held)".into(),
+        );
+    }
     let receiver = match receiver {
         None if method.owner.as_deref() == scope.owner && scope.owner.is_some() => {
             if scope.instance_receiver && scope.instance_methods.contains(name) {

@@ -285,6 +285,14 @@ impl<'a> PublicClassMembers<'a> {
             self.constructors.insert(class, public);
         }
         for member in body {
+            if let DeclKind::Method(method) = &member.kind
+                && super::rust_import::declared(member)
+            {
+                self.rust_imports
+                    .entry(class)
+                    .or_default()
+                    .insert(&method.name.text);
+            }
             if !member.has(Modifier::Public) {
                 continue;
             }

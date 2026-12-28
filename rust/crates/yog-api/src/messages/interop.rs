@@ -10,7 +10,7 @@ use yog_data::Schema;
 use yog_event::Message;
 
 use crate::messages::service::call_at;
-use crate::mods::registry::guard;
+use crate::mods::registry::{global_api, guard};
 
 /// A `#[yog_export]` function, as its `ctor` registers it.
 #[doc(hidden)]
@@ -61,6 +61,11 @@ pub unsafe fn __yog_serve<A: Schema, R: Schema>(
 /// Calls mod `mod_id`'s export `name` with `args`: its answer, `None` when
 /// it isn't there (the mod isn't loaded) or failed.
 pub fn call_export<A: Schema, R: Schema>(mod_id: &str, name: &str, args: &A) -> Option<R> {
+    // Resolve only after registration installs the host's shared atom table.
+    // A premature import must not intern local-only address numbers.
+    if global_api().is_null() {
+        return None;
+    }
     R::from_bytes(&call_at(
         yog_event::resolve(&export_address(mod_id, name)),
         &args.to_bytes(),

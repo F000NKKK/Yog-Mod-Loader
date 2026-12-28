@@ -11,6 +11,7 @@ mod project;
 mod provider;
 mod ready_task;
 mod record;
+mod rust_import;
 mod source_map;
 pub use event::Subscription;
 pub use files::{lower_paths, lower_paths_with_runtime};
@@ -35,6 +36,7 @@ struct PublicClassMembers<'a> {
     uses_sdk: std::cell::Cell<bool>,
     async_di: std::cell::Cell<bool>,
     static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    rust_imports: BTreeMap<&'a str, BTreeSet<&'a str>>,
     async_static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     readonly_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     mutating_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
@@ -170,7 +172,8 @@ fn is_native_import(decl: &Decl) -> bool {
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING_TASKS)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING_CHANNELS)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING)
-            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::DEPENDENCY_INJECTION))
+            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::DEPENDENCY_INJECTION)
+            || path.iter().map(|n| n.text.as_str()).eq(["Yog", "Native"]))
 }
 
 fn single_native_type(checked: &Checked) -> Option<&Decl> {
@@ -220,11 +223,11 @@ fn source<'a>(
     scope.classes = Some(classes);
     let mut code = String::new();
     let mut providers = BTreeMap::new();
-    let mut mods = checked.file.decls.iter().filter(|decl| {
-        !is_native_import(decl)
-            && !matches!(&decl.kind, DeclKind::Using { path, global: false, statics: false }
-            if path.iter().map(|n| n.text.as_str()).eq(["Yog", "Native"]))
-    });
+    let mut mods = checked
+        .file
+        .decls
+        .iter()
+        .filter(|decl| !is_native_import(decl));
     let Some(Decl {
         kind: DeclKind::Mod { name, body },
         attributes,

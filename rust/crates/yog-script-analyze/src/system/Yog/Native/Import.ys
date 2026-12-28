@@ -4,4 +4,10 @@ namespace Yog.Native;
 /// Zero or several parameters form a record; one crosses directly.
 /// The JVM backend accepts scalars, nullable values, positional records,
 /// and arrays of strings or positional records. Match the native field order.
+/// The Rust backend accepts static extern methods in a native class:
+/// i32, i64, u8, f32, f64 and bool parameters/results, plus string
+/// parameters and void results.
+/// Call these imports from a stateless native mod scope so the synchronous
+/// cross-mod request cannot re-enter an instance lock. Missing or invalid
+/// answers fail the call, rather than producing a default value.
 public sealed class Import(string address) : Attribute {}

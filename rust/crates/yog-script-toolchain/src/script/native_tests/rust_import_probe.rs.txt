@@ -1,0 +1,81 @@
+use yog_api::{Registry, yog_export};
+static EXPORT_CALLS: AtomicUsize = AtomicUsize::new(0);
+static CLEAR_CALLS: AtomicUsize = AtomicUsize::new(0);
+static IMPORT_FRAMES: Mutex<Vec<(u32, Vec<u8>)>> = Mutex::new(Vec::new());
+
+#[yog_export]
+fn zero() -> i32 { EXPORT_CALLS.fetch_add(1, Ordering::Relaxed); i32::MIN }
+#[yog_export]
+fn one(value: u8) -> u8 { EXPORT_CALLS.fetch_add(1, Ordering::Relaxed); value }
+#[yog_export]
+fn many(a: i32, text: String, b: f32) -> i64 {
+    EXPORT_CALLS.fetch_add(1, Ordering::Relaxed);
+    assert_eq!(a, i32::MIN);
+    assert_eq!(text, "@玩家🌍");
+    assert_eq!(b.to_bits(), (-0.0f32).to_bits());
+    i64::MIN
+}
+#[yog_export]
+fn round(value: f64) -> f64 { EXPORT_CALLS.fetch_add(1, Ordering::Relaxed); value }
+#[yog_export]
+fn check(value: bool) -> bool { EXPORT_CALLS.fetch_add(1, Ordering::Relaxed); !value }
+#[yog_export]
+fn clear() { CLEAR_CALLS.fetch_add(1, Ordering::Relaxed); }
+#[yog_export]
+fn failed() -> i32 { panic!("deliberate failing Rust export") }
+#[yog_export]
+fn badwidth() -> i32 { -1 }
+#[yog_export]
+fn badunit() -> bool { true }
+
+unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *const YogReply) -> YogStatus {
+    if id == address("probe:malformed") {
+        unsafe { YogReply::send(reply, &[255]) };
+        return status::OK;
+    }
+    let entry = PROVIDERS.lock().unwrap().iter().find(|(at, _, _)| *at == id).copied();
+    if let Some((_, ctx, handler)) = entry {
+        IMPORT_FRAMES.lock().unwrap().push((id, unsafe { bytes.as_slice() }.to_vec()));
+        unsafe { handler(ctx as *mut c_void, bytes, reply) }
+    } else {
+        status::NO_HANDLER
+    }
+}
+fn main() {
+    // Calling before host registration must fail without installing private
+    // address atoms. Real call_export guard then allows host resolution.
+    assert!(std::panic::catch_unwind(yog_script_native::ys_ReadZero).is_err());
+    assert!(ATOMS.lock().unwrap().is_empty());
+    let mut registry = unsafe { Registry::from_raw(&API) };
+    for entry in yog_api::__yog_export_registry().lock().iter() {
+        registry.provide_export("probe", entry);
+    }
+    assert_eq!(yog_script_native::ys_ReadZero(), i32::MIN);
+    for value in [0u8, 1, 128, 255] { assert_eq!(yog_script_native::ys_ReadOne(value), value); }
+    assert_eq!(yog_script_native::ys_ReadMany(i32::MIN, "@玩家🌍", -0.0), i64::MIN);
+    for value in [0.0f64, -0.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        assert_eq!(yog_script_native::ys_ReadRound(value).to_bits(), value.to_bits());
+    }
+    for value in [true, false] { assert_eq!(yog_script_native::ys_ReadCheck(value), !value); }
+    yog_script_native::ys_Reset();
+    assert_eq!(EXPORT_CALLS.load(Ordering::Relaxed), 13);
+    assert_eq!(CLEAR_CALLS.load(Ordering::Relaxed), 1);
+    // Inspect the exact direct one-argument ABI; a framed record would not
+    // decode as the scalar, even if a test host happened to accept it.
+    let frames = IMPORT_FRAMES.lock().unwrap();
+    assert_eq!(frames.len(), 14);
+    for ((_, bytes), value) in frames.iter().filter(|(at, _)| *at == address("probe:one")).zip([0u8, 1, 128, 255]) {
+        assert_eq!(*bytes, value.to_bytes());
+    }
+    drop(frames);
+    assert!(std::panic::catch_unwind(yog_script_native::ys_ReadMissing).is_err());
+    assert!(std::panic::catch_unwind(yog_script_native::ys_ReadFailed).is_err());
+    assert!(std::panic::catch_unwind(yog_script_native::ys_ReadBadWidth).is_err());
+    assert!(std::panic::catch_unwind(yog_script_native::ys_ResetBad).is_err());
+    assert!(std::panic::catch_unwind(yog_script_native::ys_ReadMalformed).is_err());
+    assert_eq!(EXPORT_CALLS.load(Ordering::Relaxed), 13);
+    assert_eq!(CLEAR_CALLS.load(Ordering::Relaxed), 1);
+    // Failure is not a successful zero, and it cannot poison later calls.
+    assert_eq!(yog_script_native::ys_ReadOne(255), 255);
+    println!("PASS native Rust imports: actual #[yog_export] handlers, 15 successful calls, 6 explicit failures");
+}

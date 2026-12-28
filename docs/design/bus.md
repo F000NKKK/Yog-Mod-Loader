@@ -174,6 +174,42 @@ generate a Yog Script or JVM call adapter. Types currently described as
 `Shape::Any` (including `Result<T, E>`) need a richer shared schema before
 tools can generate checked bindings for those values.
 
+### Calling a Rust export from native Yog Script
+
+The same authored class declaration works on the JVM and in the supported
+native partition. For example, a Rust mod `probe` may export
+`#[yog_export] fn level(channel: u8) -> u8`. A separate Yog Script mod
+declares the exact wire signature in a native class:
+
+```csharp
+using Yog.Native;
+
+public class PipeImports {
+    [Import("probe:level")]
+    public static extern u8 Level(u8 channel);
+}
+```
+
+Its stateless native mod source can call the checked method:
+
+```csharp
+mod SignalReader {
+    public static u8 Read(u8 channel) => PipeImports.Level(channel);
+}
+```
+
+The native compiler generates the existing `yog_api::call_export` call,
+not a new service or JNI function. One argument crosses directly; zero
+or multiple arguments form a positional request record. The current native
+subset is i32, i64, u8, f32, f64 and bool in both directions, string
+parameters, and void results. A missing, failed, malformed or incompatible
+reply fails the call instead of returning a fabricated default.
+Native calls from stateful mod/class methods remain rejected until their
+synchronous cross-mod effects can be proven safe with instance locks.
+Record and `Result<T,E>` imports are not yet supported natively; this is
+the first scalar interoperability step, not a replacement for the existing
+Rust exports crate generator or a full descriptor-driven binding system.
+
 ## Shared memory between Rust and Java
 
 Rust and Java live in one process, so a message needn't be copied into a

@@ -1,0 +1,15 @@
+using Yog.Native;
+
+public class PipeImports {
+    [Import("probe:zero")] public static extern i32 Zero();
+    [Import("probe:one")] public static extern u8 One(u8 value);
+    [Import("probe:many")] public static extern i64 Many(i32 a, string text, f32 b);
+    [Import("probe:round")] public static extern f64 Round(f64 value);
+    [Import("probe:check")] public static extern bool Check(bool value);
+    [Import("probe:clear")] public static extern void Clear();
+    [Import("probe:missing")] public static extern i32 Missing();
+    [Import("probe:failed")] public static extern i32 Failed();
+    [Import("probe:badwidth")] public static extern u8 BadWidth();
+    [Import("probe:badunit")] public static extern void BadUnit();
+    [Import("probe:malformed")] public static extern i32 Malformed();
+}

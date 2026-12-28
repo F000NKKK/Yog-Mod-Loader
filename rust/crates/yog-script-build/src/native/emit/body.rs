@@ -552,7 +552,10 @@ impl<'a> Body<'a> {
             Stmt::Expr(e)
                 if (self.scope.instance_receiver
                     || super::collections::is_list_call(e, self.types, &self.scope)
-                    || super::owned::is_owned_class_call(e, self.types, &self.scope))
+                    || super::owned::is_owned_class_call(e, self.types, &self.scope)
+                    || self.types.method(e).is_some_and(|method| {
+                        crate::native::rust_import::is_call(method, &self.scope)
+                    }))
                     && matches!(e.kind, ExprKind::Call { .. })
                     && self
                         .types
