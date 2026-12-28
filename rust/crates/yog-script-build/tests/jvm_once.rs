@@ -53,3 +53,17 @@ fn single_task_combinators_do_not_hide_activation_cycles() {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn joins_detect_activation_cycles_when_the_independent_companion_succeeds() {
+    let Some(result) = support::run(
+        &[(
+            "AsyncOnceProbe.ys",
+            include_str!("fixtures/AsyncOnceProbe.ys"),
+        )],
+        include_str!("fixtures/async-once-dynamic-join-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

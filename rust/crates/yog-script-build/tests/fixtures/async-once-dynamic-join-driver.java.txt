@@ -1,0 +1,143 @@
+((java.util.function.Supplier<String>) () -> {
+    class Probe {
+        void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
+        void cycle(dev.yog.script.threading.tasks.Task task){
+            try {
+                check(task.Wait(dev.yog.script.TimeSpan.FromSeconds(1)), "dynamic join hung");
+                throw new AssertionError("cycle succeeded");
+            } catch(IllegalStateException expected){
+                check(task.IsFaulted()&&expected.getMessage().contains("recursive AsyncOnce"),"wrong failure "+expected);
+            }
+        }
+        void released(dev.yog.script.threading.tasks.Task task){
+            try {
+                var field=dev.yog.script.threading.tasks.Task.class.getDeclaredField("activationWait");
+                field.setAccessible(true);
+                check(field.get(task)==null,"completed activation retained edge");
+            } catch(ReflectiveOperationException error){throw new AssertionError(error);}
+        }
+        void run(boolean aliases, boolean companionFirst){
+            var left=t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+            var right=t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+            var leftGate=new dev.yog.script.threading.tasks.Task();
+            var rightGate=new dev.yog.script.threading.tasks.Task();
+            var companion=new dev.yog.script.threading.tasks.Task1<Integer>();
+            var pendingLeft=left.GetOrInitAsync(()->aliases
+                ? t.AsyncOnceProbeScript.DynamicJoinProbe.Aliases(right,leftGate,companion)
+                : t.AsyncOnceProbeScript.DynamicJoinProbe.Join(right,leftGate,companion));
+            var pendingRight=right.GetOrInitAsync(()->t.AsyncOnceProbeScript.AsyncOnceProbe.Reenter(left,rightGate));
+            leftGate.finish();
+            check(!pendingLeft.IsCompleted()&&!pendingRight.IsCompleted(),"join settled early");
+            if(companionFirst) {
+                companion.finish(3);
+                check(!pendingLeft.IsCompleted()&&!pendingRight.IsCompleted(),"open dependency settled early");
+                rightGate.finish();
+            } else {
+                rightGate.finish();
+                check(!pendingLeft.IsCompleted()&&!pendingRight.IsCompleted(),"fail-fast companion could still fail");
+                companion.finish(3);
+            }
+            cycle(pendingLeft);cycle(pendingRight);released(pendingLeft);released(pendingRight);
+            check(left.Get()==null&&right.Get()==null,"failure cached");
+            check(left.GetOrInitAsync(()->dev.yog.script.threading.tasks.Task.FromResult(1)).Result()==1,"retry left");
+            check(right.GetOrInitAsync(()->dev.yog.script.threading.tasks.Task.FromResult(2)).Result()==2,"retry right");
+        }
+    }
+    var p=new Probe();
+    for(boolean aliases:new boolean[]{false,true}) {
+        for(boolean first:new boolean[]{false,true}) p.run(aliases,first);
+    }
+    // More than two canonical groups exercise the distinct-count path:
+    // retiring one companion cannot make the final target necessary.
+    var groupA=t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+    var groupB=t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+    var groupGateA=new dev.yog.script.threading.tasks.Task();
+    var groupGateB=new dev.yog.script.threading.tasks.Task();
+    var groupExtraA=new dev.yog.script.threading.tasks.Task1<Integer>();
+    var groupExtraB=new dev.yog.script.threading.tasks.Task1<Integer>();
+    var groupResultA=groupA.GetOrInitAsync(()->t.AsyncOnceProbeScript.DynamicJoinProbe.Several(groupB,groupGateA,groupExtraA,groupExtraB));
+    var groupResultB=groupB.GetOrInitAsync(()->t.AsyncOnceProbeScript.AsyncOnceProbe.Reenter(groupA,groupGateB));
+    groupGateA.finish();groupGateB.finish();groupExtraA.finish(1);
+    p.check(!groupResultA.IsCompleted()&&!groupResultB.IsCompleted(),"another companion could fail");
+    groupExtraB.finish(2);
+    p.cycle(groupResultA);p.cycle(groupResultB);
+    p.released(groupResultA);p.released(groupResultB);
+    p.check(groupA.Get()==null&&groupB.Get()==null,"group activation cached failure");
+
+    // The final dependent edge and the reverse activation edge may be
+    // inserted concurrently. Either winner must deliver the same fault.
+    var workers=java.util.concurrent.Executors.newFixedThreadPool(2, work -> {
+        var thread=new Thread(work);thread.setDaemon(true);return thread;
+    });
+    try {
+        for(int i=0;i<32;i++){
+            var left=t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+            var right=t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+            var leftGate=new dev.yog.script.threading.tasks.Task();
+            var rightGate=new dev.yog.script.threading.tasks.Task();
+            var extra=new dev.yog.script.threading.tasks.Task1<Integer>();
+            var pendingLeft=left.GetOrInitAsync(()->t.AsyncOnceProbeScript.DynamicJoinProbe.Aliases(right,leftGate,extra));
+            var pendingRight=right.GetOrInitAsync(()->t.AsyncOnceProbeScript.AsyncOnceProbe.Reenter(left,rightGate));
+            leftGate.finish();
+            var go=new java.util.concurrent.CountDownLatch(1);
+            var first=workers.submit(()->{go.await();rightGate.finish();return null;});
+            var second=workers.submit(()->{go.await();extra.finish(3);return null;});
+            go.countDown();
+            first.get(2,java.util.concurrent.TimeUnit.SECONDS);
+            second.get(2,java.util.concurrent.TimeUnit.SECONDS);
+            p.cycle(pendingLeft);p.cycle(pendingRight);
+            p.released(pendingLeft);p.released(pendingRight);
+            p.check(left.Get()==null&&right.Get()==null,"racing activation cached failure");
+        }
+    } catch(Exception error){throw new AssertionError(error);}
+    finally{workers.shutdownNow();}
+
+    // A genuinely independent fault must still win, not be replaced by a
+    // cycle error while it is a possible fail-fast outcome.
+    var first=t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+    var second=t.AsyncOnceProbeScript.AsyncOnceProbe.Cell();
+    var gateA=new dev.yog.script.threading.tasks.Task();
+    var gateB=new dev.yog.script.threading.tasks.Task();
+    var companion=new dev.yog.script.threading.tasks.Task1<Integer>();
+    var leftResult=first.GetOrInitAsync(()->t.AsyncOnceProbeScript.DynamicJoinProbe.Join(second,gateA,companion));
+    var rightResult=second.GetOrInitAsync(()->t.AsyncOnceProbeScript.AsyncOnceProbe.Reenter(first,gateB));
+    gateA.finish();gateB.finish();
+    var original=new IllegalArgumentException("companion failure");
+    companion.fail(original);
+    p.check(leftResult.failureOf()==original&&rightResult.failureOf()==original,"fail-fast failure changed");
+    // The same closure through real Singleton registrations in two live
+    // DI scopes, including the scope's forwarding observer.
+    var countGate=new dev.yog.script.threading.tasks.Task();
+    var longGate=new dev.yog.script.threading.tasks.Task();
+    var external=new dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<Long>>();
+    var countScope=new java.util.concurrent.atomic.AtomicReference<dev.yog.script.dependencyinjection.Scope>();
+    var longScope=new java.util.concurrent.atomic.AtomicReference<dev.yog.script.dependencyinjection.Scope>();
+    var countAttempts=new java.util.concurrent.atomic.AtomicInteger();
+    var longAttempts=new java.util.concurrent.atomic.AtomicInteger();
+    var countType=dev.yog.script.Type.Of(dev.yog.script.host.Int32.class);
+    var longType=dev.yog.script.Type.Of(dev.yog.script.host.Int64.class);
+    var builder=new dev.yog.script.dependencyinjection.ContainerBuilder();
+    builder.<Integer>RegisterAsync(countType,dev.yog.script.dependencyinjection.Lifetime.Singleton,
+        () -> countAttempts.incrementAndGet()==1
+            ? t.AsyncOnceProbeScript.DynamicJoinProbe.CountAfter(countScope.get(),countGate,external)
+            : dev.yog.script.threading.tasks.Task.FromResult(new dev.yog.script.Shared<>(71)));
+    builder.<Long>RegisterAsync(longType,dev.yog.script.dependencyinjection.Lifetime.Singleton,
+        () -> longAttempts.incrementAndGet()==1
+            ? t.AsyncOnceProbeScript.AsyncOnceProbe.LongAfter(longScope.get(),longGate)
+            : dev.yog.script.threading.tasks.Task.FromResult(new dev.yog.script.Shared<>(72L)));
+    var root=builder.Build();
+    var scopeFirst=root.CreateScope();
+    var scopeSecond=root.CreateScope();
+    countScope.set(scopeFirst);longScope.set(scopeSecond);
+    var count=scopeFirst.<Integer>ResolveAsync(countType);
+    var quantity=scopeSecond.<Long>ResolveAsync(longType);
+    countGate.finish();longGate.finish();
+    p.check(!count.IsCompleted()&&!quantity.IsCompleted(),"DI settled before external companion");
+    external.finish(new dev.yog.script.Shared<>(7L));
+    p.cycle(count);p.cycle(quantity);
+    p.check(scopeFirst.<Integer>ResolveAsync(countType).Result().Value()==71 &&
+        scopeSecond.<Long>ResolveAsync(longType).Result().Value()==72L &&
+        countAttempts.get()==2&&longAttempts.get()==2,"DI retry after dynamic cycle");
+    scopeFirst.Dispose();scopeSecond.Dispose();root.Dispose();
+    return "PASS";
+}).get()

@@ -121,10 +121,20 @@ not run user callbacks or acquire Task monitors. Completion and resumption
 retire the edge. A discarded lookup or child task is not treated as an
 await by its parent; pending independent callers still share the cache.
 The cycle faults the affected activations and releases their reservations.
-This covers direct and generated async awaits in the activation flow
-(including uncaptured DI observation), not arbitrary pre-existing tasks,
-task combinators, blocking waits, transient-only cycles or native
-cross-flow cycle detection. The native Rust `yog-di` cache contract retains
+This covers direct and generated async awaits in the activation flow,
+including uncaptured DI observation and combinators with a single actual
+pending dependency. A fail-fast JVM `Task.WhenAll` with independent pending
+inputs does not initially require any one of them: another can still fail.
+After the successful companions retire, the last actual pending input
+(including repeated handles and ConfigureAwait views) becomes a necessary
+wait edge. A closing cycle faults the join, retires its observers and
+releases both failed activation reservations for retry. The ordinary
+distinct-input path tracks two live witnesses without a per-join map;
+two canonical alias groups also require no map; a distinct-target count
+is allocated only for alias groups spanning more than two actual targets.
+No graph gate is held while publishing the error. This is not a general
+dynamic solver for arbitrary pre-existing tasks, multi-target cycles,
+blocking waits, transient-only cycles or native cross-flow cycles. The native Rust `yog-di` cache contract retains
 its own retry and shared-result behavior; the object-based Yog Script
 library is currently JVM-only.
 

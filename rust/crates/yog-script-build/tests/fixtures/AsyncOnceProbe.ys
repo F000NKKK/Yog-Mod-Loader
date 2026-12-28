@@ -38,3 +38,39 @@ public static class AsyncOnceProbe {
         return await second.GetOrInitAsync(() => first.GetOrInitAsync(() => Task.FromResult(17)));
     }
 }
+
+// A fail-fast join does not necessarily wait for the other activation
+// until its independent companion completes successfully.
+public static class DynamicJoinProbe {
+    public static async Task<i32> Join(AsyncOnce<i32> cell, Task gate, Task<i32> companion) {
+        await gate;
+        let pending = cell.GetOrInitAsync(() => Task.FromResult(13));
+        let values = await Task.WhenAll(pending, companion);
+        return values[0];
+    }
+
+    public static async Task<i32> Aliases(AsyncOnce<i32> cell, Task gate, Task<i32> companion) {
+        await gate;
+        let pending = cell.GetOrInitAsync(() => Task.FromResult(13));
+        let values = await Task.WhenAll(pending, companion, pending.ConfigureAwait(false));
+        return values[0];
+    }
+
+    public static async Task<i32> Several(AsyncOnce<i32> cell, Task gate,
+            Task<i32> first, Task<i32> second) {
+        await gate;
+        let pending = cell.GetOrInitAsync(() => Task.FromResult(13));
+        let values = await Task.WhenAll(first, second, pending, pending.ConfigureAwait(false));
+        return values[2];
+    }
+
+    public static async Task<Shared<i32>> CountAfter(Scope scope, Task gate, Task<Shared<i64>> companion) {
+        await gate;
+        let other = scope.ResolveAsync<i64>();
+        Task first = other;
+        Task extra = companion;
+        await Task.WhenAll(first, extra, first.ConfigureAwait(false));
+        let value = await other;
+        return new Shared<i32>(value.Value > 0i64 ? 31 : 32);
+    }
+}
