@@ -2313,7 +2313,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3014,7 +3014,7 @@ dependencies = [
  "tokio",
  "toml",
  "ureq",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "yog-abi",
  "yog-analysis",
  "yog-api",
@@ -3094,7 +3094,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "tokio",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
