@@ -1,7 +1,7 @@
 //! Constructor lowering takes exactly one ownership-safe assignment per field.
 //! A Rust struct literal is emitted only after all initialization is proven.
 
-use super::{method_parameters, visibility};
+use super::{method_parameter, visibility};
 use crate::native::{Result, constructor_symbol, emit};
 use std::collections::{BTreeMap, BTreeSet};
 use yog_script_analyze::{
@@ -210,11 +210,7 @@ impl<'a> Fields<'a> {
             )? {
                 params.push(rendered);
             } else {
-                params.extend(method_parameters(
-                    std::slice::from_ref(param),
-                    &constructor_scope,
-                    false,
-                )?);
+                params.push(method_parameter(param, &constructor_scope, false)?);
             }
         }
         if !constructor_scope.host_di_owned_parameters.is_empty()

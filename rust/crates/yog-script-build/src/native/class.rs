@@ -385,7 +385,8 @@ impl<'a> ClassSource<'a> {
         );
         let mut params = method_parameters(
             &method.params,
-            &method_scope,
+            &mut method_scope,
+            &self.checked.types,
             declaration.has(Modifier::Private) && !declaration.has(Modifier::Static),
         )?;
         if !declaration.has(Modifier::Static) {
@@ -583,12 +584,34 @@ fn float_constant(value: &Expr, types: &yog_script_analyze::Types) -> bool {
 
 fn method_parameters(
     params: &[Param],
-    scope: &emit::Scope<'_>,
+    scope: &mut emit::Scope<'_>,
+    types: &yog_script_analyze::Types,
     consuming_classes: bool,
 ) -> Result<Vec<String>> {
     params
         .iter()
-        .map(|param| method_parameter(param, scope, consuming_classes))
+        .map(|param| {
+            if let Some(callback) = emit::callbacks::Callback::read(&param.ty, types) {
+                if param.pass.is_some()
+                    || param.extension
+                    || param.params
+                    || param.lifetime.is_some()
+                    || param.default.is_some()
+                {
+                    return Err("native callbacks require an ordinary nonescaping parameter".into());
+                }
+                let callback = callback?;
+                let signature = callback.rust_type();
+                scope
+                    .callbacks
+                    .insert(yog_script_analyze::Types::binding_id(&param.name), callback);
+                return Ok(format!(
+                    "mut {}: {signature}",
+                    emit::ident("v", &param.name.text)?
+                ));
+            }
+            method_parameter(param, scope, consuming_classes)
+        })
         .collect()
 }
 

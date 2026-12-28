@@ -575,6 +575,10 @@ equality/search operations remain unsupported until their ownership semantics
 can be represented exactly on both backends. Tests exercise actual generated
 Rust (Debug and optimized) and JVM code across growth, mutation, insertion,
 reverse, removal and reuse.
+A synchronous sealed-class method may also accept checked nonescaping
+scalar Action/Func parameters. Its native host caller supplies a monomorphized
+FnMut rather than an allocated delegate; constructors, storage, returned
+delegates and arbitrary captured callback aliases remain unsupported.
 
 
 Exceptions aren't Yog Script's way: what fails gives a `Result` or `T?`

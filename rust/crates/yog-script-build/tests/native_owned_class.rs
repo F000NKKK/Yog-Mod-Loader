@@ -168,6 +168,11 @@ public sealed class GraphList {
     public void Replace(i32 index, i32 count) { _graphs[index].Replace(count); }
     public readonly i32 At(i32 index) => _graphs[index].Count;
     public void Reverse() { _graphs.Reverse(); }
+    public readonly void Publish(Action<i32> emit) {
+        for(let mut index=0; index<_graphs.Count; index+=1) {
+            emit(_graphs[index].Count);
+        }
+    }
     public void Remove(i32 index) { _graphs.RemoveAt(index); }
     public void Clear() { _graphs.Clear(); }
 }
@@ -213,6 +218,10 @@ fn main() {{
     list.ys_Remove(0);
     assert_eq!(list.ys_At(0), 1023);
     list.ys_Insert(1, 9000);
+    let mut published = Vec::new();
+    list.ys_Publish(|value| published.push(value));
+    assert_eq!(&published[..3], &[1023, 9000, 1022]);
+    assert_eq!(published.len(), 1025);
     assert_eq!(list.ys_At(1), 9000);
     assert_eq!(list.ys_At(2), 1022);
     list.ys_Clear();
@@ -305,6 +314,10 @@ fn owned_class_list_matches_real_jvm() {
             list.Remove(0);
             if(list.At(0)!=1023) return "remove";
             list.Insert(1,9000);
+            var published=new java.util.ArrayList<Integer>();
+            list.Publish(published::add);
+            if(published.size()!=1025 || !published.subList(0,3).equals(java.util.List.of(1023,9000,1022)))
+                return "callback";
             if(list.At(1)!=9000 || list.At(2)!=1022) return "insert";
             list.Clear();
             if(list.Count()!=0 || t.GraphListScript.GraphList.Local()!=19) return "clear/local";
@@ -315,4 +328,22 @@ fn owned_class_list_matches_real_jvm() {
         return;
     };
     assert_eq!(result, "PASS");
+}
+
+#[test]
+fn sync_class_callbacks_cannot_escape_or_be_reinterpreted() {
+    for source in [
+        "public sealed class Graph { private Action<i32> _saved; public Graph(Action<i32> emit) { _saved = emit; } }",
+        "public sealed class Graph { public Action<i32> Bad(Action<i32> emit) => emit; }",
+        "public sealed class Graph { public void Bad(Action<i32> emit) { let alias = emit; } }",
+    ] {
+        assert!(
+            lower_project(&[NativeSource {
+                name: "Graph.ys",
+                text: source
+            }])
+            .is_err(),
+            "{source}"
+        );
+    }
 }
