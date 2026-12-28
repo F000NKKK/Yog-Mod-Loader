@@ -2,12 +2,18 @@ use yog_script_build::native::{NativeSource, lower_project};
 
 const IMPORTS: &str =
     include_str!("../../yog-script-toolchain/src/script/native_tests/RustImports.ys.txt");
+const POSITION: &str =
+    include_str!("../../yog-script-toolchain/src/script/native_tests/ImportPosition.ys.txt");
 const CALLER: &str =
     include_str!("../../yog-script-toolchain/src/script/native_tests/RustImportCaller.ys.txt");
 
 #[test]
 fn native_scalar_rust_imports_use_checked_class_declarations() {
     let source = lower_project(&[
+        NativeSource {
+            name: "ImportPosition.ys",
+            text: POSITION,
+        },
         NativeSource {
             name: "Imports.ys",
             text: IMPORTS,
@@ -23,6 +29,12 @@ fn native_scalar_rust_imports_use_checked_class_declarations() {
     assert!(source.code.contains("probe"));
     assert!(source.code.contains("ys_One"));
     assert!(source.providers().is_empty());
+    assert!(source.code.contains("YogImportWireImportPosition"));
+    assert!(
+        source
+            .code
+            .contains("arg0: String, arg1: i32, arg2: i32, arg3: i32")
+    );
 }
 
 #[test]
@@ -51,6 +63,38 @@ fn native_rust_imports_reject_unproven_layouts_and_stateful_calls() {
     ] {
         assert!(
             lower_project(&[
+                NativeSource {
+                    name: "ImportPosition.ys",
+                    text: POSITION
+                },
+                NativeSource {
+                    name: "Imports.ys",
+                    text: IMPORTS
+                },
+                NativeSource {
+                    name: "Caller.ys",
+                    text: caller
+                },
+            ])
+            .is_err(),
+            "{caller}"
+        );
+    }
+}
+
+#[test]
+fn text_record_imports_do_not_enable_general_record_semantics() {
+    for caller in [
+        "mod Caller { public static i32 Read(string dim) { var p = new ImportPosition(dim, 0, 0, 0); return PipeImports.Position(p); } }",
+        "mod Caller { public static i32 Read(string dim) => PipeImports.Position(new ImportPosition(Dimension: dim, X: 0, Y: 0, Z: 0)); }",
+        "mod Caller { public static ImportPosition Read(string dim) => new ImportPosition(dim, 0, 0, 0); }",
+    ] {
+        assert!(
+            lower_project(&[
+                NativeSource {
+                    name: "ImportPosition.ys",
+                    text: POSITION
+                },
                 NativeSource {
                     name: "Imports.ys",
                     text: IMPORTS

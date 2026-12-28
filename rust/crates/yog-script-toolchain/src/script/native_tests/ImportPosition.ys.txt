@@ -1,0 +1,1 @@
+public record ImportPosition(string Dimension, i32 X, i32 Y, i32 Z);

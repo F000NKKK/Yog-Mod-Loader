@@ -7,6 +7,8 @@ public class PipeImports {
     [Import("probe:round")] public static extern f64 Round(f64 value);
     [Import("probe:check")] public static extern bool Check(bool value);
     [Import("probe:clear")] public static extern void Clear();
+    [Import("probe:position")] public static extern i32 Position(ImportPosition pos);
+    [Import("probe:channel")] public static extern u8 Channel(string capability, ImportPosition pos, u8 channel);
     [Import("probe:missing")] public static extern i32 Missing();
     [Import("probe:failed")] public static extern i32 Failed();
     [Import("probe:badwidth")] public static extern u8 BadWidth();

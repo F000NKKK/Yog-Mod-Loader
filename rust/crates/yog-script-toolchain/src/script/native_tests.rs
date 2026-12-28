@@ -1316,6 +1316,10 @@ fn native_rust_imports_call_actual_rust_exports_through_the_packed_bus() {
     fs::write(f.0.join("yog.toml"), &config).unwrap();
     for (name, body) in [
         (
+            "ImportPosition.ys",
+            include_str!("native_tests/ImportPosition.ys.txt"),
+        ),
+        (
             "RustImports.ys",
             include_str!("native_tests/RustImports.ys.txt"),
         ),

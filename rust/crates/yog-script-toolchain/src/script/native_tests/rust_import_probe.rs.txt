@@ -21,6 +21,24 @@ fn round(value: f64) -> f64 { EXPORT_CALLS.fetch_add(1, Ordering::Relaxed); valu
 fn check(value: bool) -> bool { EXPORT_CALLS.fetch_add(1, Ordering::Relaxed); !value }
 #[yog_export]
 fn clear() { CLEAR_CALLS.fetch_add(1, Ordering::Relaxed); }
+#[derive(yog_api::yog_data::Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct RustPosition { dim: String, x: i32, y: i32, z: i32 }
+#[yog_export]
+fn position(pos: RustPosition) -> i32 {
+    EXPORT_CALLS.fetch_add(1, Ordering::Relaxed);
+    assert_eq!(pos.dim, "@世界🌍");
+    assert_eq!((pos.x, pos.y, pos.z), (i32::MIN, 0, i32::MAX));
+    pos.z
+}
+#[yog_export]
+fn channel(capability: String, pos: RustPosition, channel: u8) -> u8 {
+    EXPORT_CALLS.fetch_add(1, Ordering::Relaxed);
+    assert_eq!(capability, "redstone");
+    assert_eq!(pos.dim, "");
+    assert_eq!((pos.x, pos.y, pos.z), (-5, 64, 18));
+    channel
+}
 #[yog_export]
 fn failed() -> i32 { panic!("deliberate failing Rust export") }
 #[yog_export]
@@ -58,24 +76,29 @@ fn main() {
     }
     for value in [true, false] { assert_eq!(yog_script_native::ys_ReadCheck(value), !value); }
     yog_script_native::ys_Reset();
-    assert_eq!(EXPORT_CALLS.load(Ordering::Relaxed), 13);
+    assert_eq!(yog_script_native::ys_ReadPosition("@世界🌍", i32::MIN, 0, i32::MAX), i32::MAX);
+    assert_eq!(yog_script_native::ys_ReadChannel("redstone", "", -5, 64, 18, 255), 255);
+    assert_eq!(EXPORT_CALLS.load(Ordering::Relaxed), 15);
     assert_eq!(CLEAR_CALLS.load(Ordering::Relaxed), 1);
     // Inspect the exact direct one-argument ABI; a framed record would not
     // decode as the scalar, even if a test host happened to accept it.
     let frames = IMPORT_FRAMES.lock().unwrap();
-    assert_eq!(frames.len(), 14);
+    assert_eq!(frames.len(), 16);
     for ((_, bytes), value) in frames.iter().filter(|(at, _)| *at == address("probe:one")).zip([0u8, 1, 128, 255]) {
         assert_eq!(*bytes, value.to_bytes());
     }
+    let actual = frames.iter().find(|(at, _)| *at == address("probe:position")).unwrap();
+    let expected = RustPosition { dim: "@世界🌍".into(), x: i32::MIN, y: 0, z: i32::MAX };
+    assert_eq!(actual.1, expected.to_bytes());
     drop(frames);
     assert!(std::panic::catch_unwind(yog_script_native::ys_ReadMissing).is_err());
     assert!(std::panic::catch_unwind(yog_script_native::ys_ReadFailed).is_err());
     assert!(std::panic::catch_unwind(yog_script_native::ys_ReadBadWidth).is_err());
     assert!(std::panic::catch_unwind(yog_script_native::ys_ResetBad).is_err());
     assert!(std::panic::catch_unwind(yog_script_native::ys_ReadMalformed).is_err());
-    assert_eq!(EXPORT_CALLS.load(Ordering::Relaxed), 13);
+    assert_eq!(EXPORT_CALLS.load(Ordering::Relaxed), 15);
     assert_eq!(CLEAR_CALLS.load(Ordering::Relaxed), 1);
     // Failure is not a successful zero, and it cannot poison later calls.
     assert_eq!(yog_script_native::ys_ReadOne(255), 255);
-    println!("PASS native Rust imports: actual #[yog_export] handlers, 15 successful calls, 6 explicit failures");
+    println!("PASS native Rust imports: actual #[yog_export] handlers, 17 successful calls, 6 explicit failures");
 }

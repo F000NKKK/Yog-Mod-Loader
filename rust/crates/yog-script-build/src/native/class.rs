@@ -292,7 +292,12 @@ impl<'a> ClassSource<'a> {
         tasks: &mut super::ready_task::Requirements,
     ) -> Result<String> {
         if declaration.has(Modifier::Extern) {
-            let code = super::rust_import::render(declaration, method, visibility(declaration))?;
+            let code = super::rust_import::render(
+                declaration,
+                method,
+                visibility(declaration),
+                &self.scope,
+            )?;
             if let Some(classes) = self.scope.classes {
                 classes.uses_sdk.set(true);
             }

@@ -13,6 +13,7 @@ use super::{Result, RustSource, emit};
 
 #[derive(Default)]
 pub(super) struct Records<'a> {
+    wire_shapes: BTreeMap<&'a str, &'a [Param]>,
     shapes: BTreeMap<&'a str, &'a [Param]>,
     methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     properties: BTreeMap<&'a str, BTreeSet<&'a str>>,
@@ -23,7 +24,24 @@ pub(super) struct Records<'a> {
 impl<'a> Records<'a> {
     pub(super) fn collect(units: impl IntoIterator<Item = &'a Checked>) -> Self {
         let mut pending = BTreeMap::new();
+        let mut imported = BTreeSet::new();
         for unit in units {
+            if let Some(decl) = super::single_native_type(unit)
+                && let DeclKind::Type { body, .. } = &decl.kind
+            {
+                for member in body {
+                    if super::rust_import::declared(member)
+                        && let DeclKind::Method(method) = &member.kind
+                    {
+                        imported.extend(
+                            method
+                                .params
+                                .iter()
+                                .filter_map(|p| super::rust_import::record_name(&p.ty)),
+                        );
+                    }
+                }
+            }
             if let Some(decl) = super::single_native_type(unit)
                 && let Ok((name, params, body)) = shape(decl)
             {
@@ -31,6 +49,19 @@ impl<'a> Records<'a> {
             }
         }
         let mut records = Self::default();
+        for (&name, &(params, body)) in &pending {
+            // Text records belong only to the non-escaping import ABI until
+            // general native reference/value semantics are implemented.
+            if imported.contains(name)
+                && body.is_empty()
+                && params.iter().any(|p| emit::text::written_string(&p.ty))
+                && params
+                    .iter()
+                    .all(|p| super::rust_import::scalar(&p.ty, true).is_ok())
+            {
+                records.wire_shapes.insert(name, params);
+            }
+        }
         loop {
             let previous = (records.shapes.len(), records.hashable.len());
             for (&name, &(params, body)) in &pending {
@@ -85,6 +116,7 @@ impl<'a> Records<'a> {
     }
 
     pub(super) fn bind(&self, scope: &mut emit::Scope<'a>) {
+        scope.wire_record_shapes.clone_from(&self.wire_shapes);
         scope.record_types.extend(self.shapes.keys().copied());
         scope.record_shapes.clone_from(&self.shapes);
         scope.record_hashable.clone_from(&self.hashable);
@@ -155,6 +187,9 @@ impl<'a> Records<'a> {
 
     pub(super) fn source(&self, checked: &Checked, declaration: &Decl) -> Result<RustSource> {
         let (name, components, body) = shape(declaration)?;
+        if let Some(parts) = self.wire_shapes.get(name) {
+            return super::rust_import::record_source(name, parts);
+        }
         if !self.shapes.contains_key(name) {
             return Err("native record contains unsupported or recursive components".into());
         }

@@ -206,9 +206,38 @@ parameters, and void results. A missing, failed, malformed or incompatible
 reply fails the call instead of returning a fabricated default.
 Native calls from stateful mod/class methods remain rejected until their
 synchronous cross-mod effects can be proven safe with instance locks.
-Record and `Result<T,E>` imports are not yet supported natively; this is
-the first scalar interoperability step, not a replacement for the existing
-Rust exports crate generator or a full descriptor-driven binding system.
+A plain positional record with at least one string component and the same
+supported scalar components may be passed as a freshly constructed argument.
+For example, the Rust provider can accept a position with a dimension string
+and three signed coordinates, and the Yog Script caller can declare:
+
+```csharp
+public record ImportPosition(string Dimension, i32 X, i32 Y, i32 Z);
+```
+
+```csharp
+using Yog.Native;
+
+public class PositionImports {
+    [Import("probe:position")]
+    public static extern i32 Position(ImportPosition pos);
+}
+```
+
+```csharp
+mod SignalReader {
+    public static i32 Read(string dim, i32 x, i32 y, i32 z)
+        => PositionImports.Position(new ImportPosition(dim, x, y, z));
+}
+```
+
+Field names need not match Rust; order and wire types must match.
+This record is a non-escaping wire value, not a general native Copy
+record: arbitrary local storage, nested records, custom bodies, record
+returns and `Result<T,E>` replies remain unsupported. The generated
+request owns its text for encoding and moves the record into a
+multi-argument frame without another clone. The established ABI and
+offline descriptor generator are unchanged.
 
 ## Shared memory between Rust and Java
 

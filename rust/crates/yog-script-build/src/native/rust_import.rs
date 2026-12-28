@@ -1,11 +1,15 @@
 //! Typed Rust exports use the existing packed Yog bus, not the framed service
-//! provider ABI. Keep the first subset within native's proven scalar layout.
+//! provider ABI. Native imports admit checked scalars and restricted wire records.
 use yog_script_analyze::{
     MethodUse,
     ast::{Decl, ExprKind, Method, Modifier, StrSeg, Type, TypeKind},
 };
 
 use super::{Result, emit};
+
+mod record;
+use record::wire_name;
+pub(super) use record::{record_argument, record_name, record_source};
 
 pub(super) fn declared(declaration: &Decl) -> bool {
     declaration.has(Modifier::Extern)
@@ -62,7 +66,7 @@ fn address(declaration: &Decl) -> Result<&str> {
 
 /// An import's authored widths are the wire widths. Do not silently use a
 /// larger numeric storage type or coerce a compound type into a scalar.
-fn scalar(ty: &Type, parameter: bool) -> Result<&'static str> {
+pub(super) fn scalar(ty: &Type, parameter: bool) -> Result<&'static str> {
     if parameter && emit::text::written_string(ty) {
         return Ok("String");
     }
@@ -101,18 +105,28 @@ fn validate_signature(declaration: &Decl, method: &Method) -> Result<()> {
                 || p.default.is_some()
         })
     {
-        return Err("native Rust import requires a static extern scalar method".into());
+        return Err("native Rust import requires a static extern method".into());
     }
     Ok(())
 }
 
-pub(super) fn render(declaration: &Decl, method: &Method, visibility: &str) -> Result<String> {
+pub(super) fn render(
+    declaration: &Decl,
+    method: &Method,
+    visibility: &str,
+    scope: &emit::Scope<'_>,
+) -> Result<String> {
     validate_signature(declaration, method)?;
     let address = address(declaration)?;
     let params = method
         .params
         .iter()
-        .map(|p| Ok((emit::ident("v", &p.name.text)?, scalar(&p.ty, true)?)))
+        .map(|p| {
+            Ok((
+                emit::ident("v", &p.name.text)?,
+                parameter_type(&p.ty, scope)?,
+            ))
+        })
         .collect::<Result<Vec<_>>>()?;
     let result = method
         .ret
@@ -123,7 +137,7 @@ pub(super) fn render(declaration: &Decl, method: &Method, visibility: &str) -> R
     let parameters = params
         .iter()
         .map(|(name, ty)| {
-            let ty = if *ty == "String" { "&str" } else { ty };
+            let ty = if ty == "String" { "&str" } else { ty.as_str() };
             format!("{name}: {ty}")
         })
         .collect::<Vec<_>>()
@@ -138,11 +152,11 @@ pub(super) fn render(declaration: &Decl, method: &Method, visibility: &str) -> R
     Ok(code)
 }
 
-fn render_request(code: &mut String, params: &[(String, &'static str)]) -> String {
+fn render_request(code: &mut String, params: &[(String, String)]) -> String {
     let values = params
         .iter()
         .map(|(name, ty)| {
-            if *ty == "String" {
+            if ty == "String" {
                 format!("{name}.to_owned()")
             } else {
                 name.clone()
@@ -195,4 +209,13 @@ fn render_call(code: &mut String, address: &str, result: &str, request: &str) {
     } else {
         code.push_str(&format!("{call}\n"));
     }
+}
+
+fn parameter_type(ty: &Type, scope: &emit::Scope<'_>) -> Result<String> {
+    if let Some(name) = record_name(ty)
+        && scope.wire_record_shapes.contains_key(name)
+    {
+        return wire_name(name);
+    }
+    scalar(ty, true).map(str::to_owned)
 }

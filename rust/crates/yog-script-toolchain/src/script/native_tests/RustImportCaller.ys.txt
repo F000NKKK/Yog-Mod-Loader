@@ -5,6 +5,8 @@ mod Caller {
     public static f64 ReadRound(f64 value) => PipeImports.Round(value);
     public static bool ReadCheck(bool value) => PipeImports.Check(value);
     public static void Reset() { PipeImports.Clear(); }
+    public static i32 ReadPosition(string dimension, i32 x, i32 y, i32 z) => PipeImports.Position(new ImportPosition(dimension, x, y, z));
+    public static u8 ReadChannel(string capability, string dimension, i32 x, i32 y, i32 z, u8 channel) => PipeImports.Channel(capability, new ImportPosition(dimension, x, y, z), channel);
     public static i32 ReadMissing() => PipeImports.Missing();
     public static i32 ReadFailed() => PipeImports.Failed();
     public static u8 ReadBadWidth() => PipeImports.BadWidth();

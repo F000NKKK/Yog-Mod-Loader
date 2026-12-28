@@ -119,6 +119,7 @@ pub(super) struct Scope<'a> {
     pub record_parameters: Option<BTreeSet<&'a str>>,
     pub record_types: BTreeSet<&'a str>,
     pub record_hashable: BTreeSet<&'a str>,
+    pub(super) wire_record_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
     pub record_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
     pub record_getters: BTreeMap<&'a str, BTreeSet<&'a str>>,
     pub record_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
@@ -982,6 +983,12 @@ fn call(
         .iter()
         .enumerate()
         .map(|(index, arg)| {
+            if let Some(method) = resolved
+                && super::rust_import::is_call(method, scope)
+                && let Some(value) = super::rust_import::record_argument(arg, types, scope)
+            {
+                return value;
+            }
             if let Some(argument) = super::di::argument(arg, types, scope) {
                 return argument;
             }
