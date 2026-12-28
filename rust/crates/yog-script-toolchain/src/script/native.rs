@@ -14,8 +14,8 @@ const CRATE: &str = "yog-script-native";
 const MANIFEST: &str = "Cargo.toml";
 const SOURCE: &str = "native.g.rs";
 // Release metadata, checked against workspace manifests by sync-release-docs.py.
-const RUNTIME_VERSION: &str = "0.1.3";
-const DI_VERSION: &str = "0.1.2";
+const RUNTIME_VERSION: &str = "0.1.4";
+const DI_VERSION: &str = "0.1.3";
 
 #[derive(Clone, Copy)]
 pub(crate) enum NativeUnit {

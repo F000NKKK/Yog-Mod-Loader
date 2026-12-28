@@ -2,7 +2,7 @@
 readme = "README.md"
 repository = { workspace = true }
 name = "yog-formats"
-version = "0.20.2"
+version = "0.20.3"
 edition = { workspace = true }
 rust-version = { workspace = true }
 authors = { workspace = true }
