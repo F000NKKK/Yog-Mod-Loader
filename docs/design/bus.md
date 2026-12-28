@@ -242,14 +242,32 @@ clone.
 
 A stateless native import can now return `Result<T, string>` for one of
 the supported Copy scalar successes or unit (`Void`). Use the checked
-intrinsic's `IsOk()`, `IsErr()`, `Unwrap()`, `Expect(message)` or scalar
-`UnwrapOr(fallback)` directly or on an immutable local initialized by
-the import. It reads the same canonical tagged map as the JVM and does
-not need an extra owned value tree. The result cannot be aliased, mutated,
-returned or stored in a collection. Transport failure remains a failed
-call, not an authored `Err`; optional provider absence and generic
-record/Result payloads are not yet supported natively. The existing
-export ABI and offline descriptor generator are unchanged.
+intrinsic's `IsOk()`, `IsErr()`, `Unwrap()`, `Expect(message)`, scalar
+`UnwrapOr(fallback)` or `ErrorOrNull()` directly or on an immutable local
+initialized by the import. It reads the same canonical tagged map as the
+JVM and does not need an extra owned value tree. `ErrorOrNull()` preserves
+even empty or Unicode errors; success returns null. A direct reply or terminal native return
+moves its error, while a non-consuming local access clones only an actual
+error. The checked nullable text can leave a stateless native function as
+owned text, but the Result itself cannot be aliased, mutated, returned or
+stored in a collection.
+
+For optional native providers use `[TryImport("mod:method")]` on a
+nullable `Result<T, string>?` return. A missing, failed or malformed
+transport reply is null, distinct from an authored `Err`. Narrow that
+immutable reply before invoking its methods:
+
+```ys
+let reply = OptionalProvider.Emit(...);
+if (reply == null) { return "Provider unavailable"; }
+return reply.ErrorOrNull();
+```
+
+This function returns nullable owned text: null on successful delivery,
+the original error on a business failure, or an explicit application
+message on transport failure. Compound Result payloads remain unsupported
+natively. The existing export ABI and offline descriptor generator are
+unchanged.
 
 ## Shared memory between Rust and Java
 

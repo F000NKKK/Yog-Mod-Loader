@@ -157,11 +157,43 @@ pub(in crate::native) fn local(
 
 pub(in crate::native) fn method(
     e: &Expr,
-    callee: &Expr,
-    args: &[Arg],
     types: &Types,
     scope: &emit::Scope<'_>,
 ) -> Option<Result<String>> {
+    lower_method(e, types, scope, Access::Borrow)
+}
+
+/// A terminal return may move the checked immutable Result's owned error.
+pub(in crate::native) fn returned_error(
+    e: &Expr,
+    types: &Types,
+    scope: &emit::Scope<'_>,
+) -> Option<Result<String>> {
+    if !matches!(types.of(e), Some(CheckedType::Nullable(item)) if item.as_ref() == &CheckedType::String)
+        || !types
+            .method(e)
+            .is_some_and(|method| method.name == members::ERROR_OR_NULL)
+    {
+        return None;
+    }
+    lower_method(e, types, scope, Access::Return)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Borrow,
+    Return,
+}
+
+fn lower_method(
+    e: &Expr,
+    types: &Types,
+    scope: &emit::Scope<'_>,
+    access: Access,
+) -> Option<Result<String>> {
+    let ExprKind::Call { callee, args } = &e.kind else {
+        return None;
+    };
     let ExprKind::Member {
         expr,
         name,
@@ -193,7 +225,7 @@ pub(in crate::native) fn method(
         {
             return Err("unsupported native Rust Result method".into());
         }
-        let receiver = Receiver::new(expr, reply, types, scope)?;
+        let receiver = Receiver::new(expr, reply, types, scope, access)?;
         receiver.render(method.name.as_str(), args, types, scope)
     })())
 }
@@ -201,11 +233,20 @@ pub(in crate::native) fn method(
 struct Receiver {
     value: String,
     reply: Reply,
+    owned: bool,
 }
 
 impl Receiver {
-    fn new(expr: &Expr, reply: Reply, types: &Types, scope: &emit::Scope<'_>) -> Result<Self> {
-        let value = if direct(expr, types, scope) {
+    fn new(
+        expr: &Expr,
+        reply: Reply,
+        types: &Types,
+        scope: &emit::Scope<'_>,
+        access: Access,
+    ) -> Result<Self> {
+        let direct = direct(expr, types, scope);
+        let owned = direct || access == Access::Return;
+        let value = if direct {
             emit::call_result_import(expr, types, scope)?
         } else if types
             .local_binding(expr)
@@ -219,8 +260,9 @@ impl Receiver {
             && types.of(expr) == Some(item)
             && checked(item, types) == Some(reply)
         {
+            let borrow = if owned { "" } else { ".as_ref()" };
             format!(
-                "({}).as_ref().expect(\"checked non-null Rust Result\")",
+                "({}){borrow}.expect(\"checked non-null Rust Result\")",
                 emit::ident("v", name)?
             )
         } else {
@@ -228,7 +270,11 @@ impl Receiver {
                 "native Result receiver must be a direct import or its immutable local".into(),
             );
         };
-        Ok(Self { value, reply })
+        Ok(Self {
+            value,
+            reply,
+            owned,
+        })
     }
 
     fn render(
@@ -242,6 +288,8 @@ impl Receiver {
         match (name, args) {
             (members::IS_OK, []) => Ok(format!("({receiver}).is_ok()")),
             (members::IS_ERR, []) => Ok(format!("({receiver}).is_err()")),
+            (members::ERROR_OR_NULL, []) if self.owned => Ok(format!("({receiver}).err()")),
+            (members::ERROR_OR_NULL, []) => Ok(format!("({receiver}).as_ref().err().cloned()")),
             (members::UNWRAP_OR, [fallback]) if self.reply.ok != "()" => {
                 let fallback = emit::expression(&fallback.value, types, scope)?;
                 Ok(format!(

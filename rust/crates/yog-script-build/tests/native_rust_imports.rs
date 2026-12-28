@@ -198,3 +198,54 @@ fn try_import_native_nullable_result_does_not_escape_lexical_owner() {
         );
     }
 }
+
+#[test]
+fn native_error_text_preserves_checked_result_and_owned_optional_boundary() {
+    let source = lower_project(&[
+        NativeSource {
+            name: "ImportPosition.ys",
+            text: POSITION,
+        },
+        NativeSource {
+            name: "Imports.ys",
+            text: IMPORTS,
+        },
+        NativeSource {
+            name: "Caller.ys",
+            text: CALLER,
+        },
+    ])
+    .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(source.code.contains(".err()"));
+    assert!(source.code.contains(".as_ref().err().cloned()"));
+    assert!(
+        source
+            .code
+            .contains("(v_reply).expect(\"checked non-null Rust Result\")")
+    );
+    assert!(source.code.contains("Some(String::from(\"unavailable\"))"));
+    for caller in [
+        "mod Caller { static string? Read() { let r = PipeImports.TryMissing(); return r.ErrorOrNull(); } }",
+        "mod Caller { static string? Read() { let r = PipeImports.TryMissing(); if (r == null) { return null; } let error = r.ErrorOrNull(); let alias = error; return alias; } }",
+        "mod Caller { [Provide(\"m:f\")] static string? Read() => PipeImports.BadResult().ErrorOrNull(); }",
+    ] {
+        assert!(
+            lower_project(&[
+                NativeSource {
+                    name: "ImportPosition.ys",
+                    text: POSITION
+                },
+                NativeSource {
+                    name: "Imports.ys",
+                    text: IMPORTS
+                },
+                NativeSource {
+                    name: "Caller.ys",
+                    text: caller
+                },
+            ])
+            .is_err(),
+            "{caller}"
+        );
+    }
+}

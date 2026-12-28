@@ -83,20 +83,19 @@ pub(super) fn local(
     Ok(Some((item.as_ref().clone(), code)))
 }
 
-/// The SDK decoder owns this nullable text. Accept only the checked service
-/// expression, never an arbitrary borrowed string or a provider result.
-pub(super) fn owned_sdk_text(
-    value: &Expr,
-    types: &Types,
-    scope: &Scope<'_>,
-) -> Option<Result<String>> {
+/// The checked service or import owns this nullable text. Never accept
+/// arbitrary borrowed text or an unchecked provider result.
+pub(super) fn owned_text(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<String>> {
     if !matches!(types.of(value), Some(Type::Nullable(item)) if item.as_ref() == &Type::String) {
         return None;
     }
     let ExprKind::Call { callee, args } = &value.kind else {
         return None;
     };
-    super::sdk_service::call(value, callee, args, types, scope)
+    if let Some(result) = super::sdk_service::call(value, callee, args, types, scope) {
+        return Some(result);
+    }
+    crate::native::rust_import::result::method(value, types, scope)
 }
 
 pub(super) fn owned_text_return(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
@@ -109,7 +108,15 @@ pub(super) fn owned_text_return(value: &Expr, types: &Types, scope: &Scope<'_>) 
     if let Some(result) = super::sdk_record::owned_text_return(value, types, scope) {
         return result;
     }
-    if let Some(result) = owned_sdk_text(value, types, scope) {
+    if matches!(value.kind, ExprKind::Str(_)) && types.of(value) == Some(&Type::String) {
+        return super::text::read(value, types, scope)
+            .ok_or("native nullable text literal requires a checked string")?
+            .map(|code| format!("Some(String::from({code}))"));
+    }
+    if let Some(result) = crate::native::rust_import::result::returned_error(value, types, scope) {
+        return result;
+    }
+    if let Some(result) = owned_text(value, types, scope) {
         return result;
     }
     if let Some((name, item)) = binding(value, types, scope)
@@ -182,6 +189,9 @@ pub(super) fn lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         && linq::nullable_terminal(&plan.terminal)
     {
         return linq::emit_pipeline(plan, types, scope);
+    }
+    if let Some(result) = owned_text(value, types, scope) {
+        return result;
     }
     if let ExprKind::Call { callee, args } = &value.kind
         && let Some(result) = super::sdk_service::call(value, callee, args, types, scope)

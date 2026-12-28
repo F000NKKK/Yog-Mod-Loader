@@ -73,6 +73,7 @@ pub const IS_ERR: &str = "IsErr";
 pub const UNWRAP: &str = "Unwrap";
 pub const EXPECT: &str = "Expect";
 pub const UNWRAP_OR: &str = "UnwrapOr";
+pub const ERROR_OR_NULL: &str = "ErrorOrNull";
 
 // `System.Linq.Enumerable`'s, a query's clauses become (`from … select`).
 pub const WHERE: &str = "Where";

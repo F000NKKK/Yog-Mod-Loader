@@ -49,4 +49,27 @@ mod Caller {
     public static bool TryBadUnit() => PipeImports.TryBadUnit() == null;
     public static bool TryBadText() => PipeImports.TryBadText() == null;
     public static bool TryMalformed() => PipeImports.TryMalformed() == null;
+    public static string? ReadError(string dim, u8 channel) => PipeImports.Level("redstone", new ImportPosition(dim, 1, 2, 3), channel).ErrorOrNull();
+    public static string? TryReadError(string dim, u8 channel) {
+        let reply = PipeImports.TryLevel("redstone", new ImportPosition(dim, 1, 2, 3), channel);
+        if (reply == null) { return "unavailable"; }
+        return reply.ErrorOrNull();
+    }
+    public static string? TryEmitError(string dim, u8 value) {
+        let reply = PipeImports.TryEmit(new ImportPosition(dim, 1, 2, 3), value);
+        if (reply == null) { return "unavailable"; }
+        let error = reply.ErrorOrNull();
+        if (reply.IsOk()) { return null; }
+        return error;
+    }
+    public static string? MissingError() {
+        let reply = PipeImports.TryMissing();
+        if (reply == null) { return "unavailable"; }
+        return reply.ErrorOrNull();
+    }
+    public static bool ErrorTextMatches(string dim, u8 channel) {
+        let reply = PipeImports.Level("redstone", new ImportPosition(dim, 1, 2, 3), channel);
+        let text = reply.ErrorOrNull();
+        return reply.IsErr() && text != null && text.StartsWith("@нет");
+    }
 }

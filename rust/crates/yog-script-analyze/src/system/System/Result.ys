@@ -15,4 +15,6 @@ public enum Result<T, TError> {
     public readonly T Expect(string message);
     /// The value, or `fallback` when it's an `Err`.
     public readonly T UnwrapOr(T fallback);
+    /// The error, or null when it is an Ok. Does not panic.
+    public readonly TError? ErrorOrNull();
 }

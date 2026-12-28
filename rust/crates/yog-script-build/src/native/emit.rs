@@ -956,9 +956,7 @@ fn call(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
-    if let Some(result) =
-        super::rust_import::result::method(expression_node, callee, args, types, scope)
-    {
+    if let Some(result) = super::rust_import::result::method(expression_node, types, scope) {
         return result;
     }
     if let Some(result) = sdk_service::call(expression_node, callee, args, types, scope) {

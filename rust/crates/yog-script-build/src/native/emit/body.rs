@@ -252,7 +252,7 @@ impl<'a> Body<'a> {
                         .push_str(&format!("let {} = {code};\n", ident("v", &name.text)?));
                     let binding = yog_script_analyze::Types::binding_id(name);
                     if item == Type::String
-                        && nullable::owned_sdk_text(value, self.types, &self.scope).is_some()
+                        && nullable::owned_text(value, self.types, &self.scope).is_some()
                     {
                         self.scope.owned_nullable_text.insert(binding);
                     }
@@ -565,14 +565,8 @@ impl<'a> Body<'a> {
             }
             Stmt::Expr(e)
                 if self.types.of(e) == Some(&Type::Void)
-                    && let ExprKind::Call { callee, args } = &e.kind
-                    && let Some(result) = crate::native::rust_import::result::method(
-                        e,
-                        callee,
-                        args,
-                        self.types,
-                        &self.scope,
-                    ) =>
+                    && let Some(result) =
+                        crate::native::rust_import::result::method(e, self.types, &self.scope) =>
             {
                 self.code.push_str(&format!("{};\n", result?));
             }

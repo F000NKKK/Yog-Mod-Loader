@@ -112,3 +112,26 @@ static u8 TryRead(string dim, u8 channel, u8 fallback) {
     };
     assert_eq!(value, "PASS");
 }
+
+#[test]
+fn result_error_or_null_uses_actual_generic_jvm_result() {
+    let source = r#"
+static string? Text(Result<u8, string> result) => result.ErrorOrNull();
+static i32? Number(Result<Void, i32> result) => result.ErrorOrNull();
+"#;
+    let Some(value) = support::run(
+        &[("Imports.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> {
+            if (t.ImportsScript.Text(new dev.yog.script.Result.Ok<Integer, String>(0)) != null) return "success";
+            if (!"@нет сети🌍".equals(t.ImportsScript.Text(new dev.yog.script.Result.Err<Integer, String>("@нет сети🌍")))) return "unicode";
+            if (!"".equals(t.ImportsScript.Text(new dev.yog.script.Result.Err<Integer, String>("")))) return "empty";
+            if (t.ImportsScript.Text(new dev.yog.script.Result.Err<Integer, String>(null)) != null) return "nullable error";
+            if (t.ImportsScript.Number(new dev.yog.script.Result.Ok<Void, Integer>(null)) != null) return "unit";
+            if (!Integer.valueOf(0).equals(t.ImportsScript.Number(new dev.yog.script.Result.Err<Void, Integer>(0)))) return "zero error";
+            return "PASS";
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(value, "PASS");
+}

@@ -54,6 +54,23 @@ fn enums_results_and_patterns() {
 }
 
 #[test]
+fn result_error_or_null_matches_success_and_error_values() {
+    let source = r#"
+        Result<i32, string> Make(i32 mode) => mode == 0 ? Ok(42) : Err(mode == 1 ? "" : "@нет сети🌍");
+        string? Error(i32 mode) => Make(mode).ErrorOrNull();
+        Result<i32, i32> Number() => Err(0);
+        i32? Zero() => Number().ErrorOrNull();
+    "#;
+    assert_eq!(run(source, "Error", vec![int(0)]), Ok(Value::Null));
+    assert_eq!(run(source, "Error", vec![int(1)]), Ok(Value::str("")));
+    assert_eq!(
+        run(source, "Error", vec![int(2)]),
+        Ok(Value::str("@нет сети🌍"))
+    );
+    assert_eq!(run(source, "Zero", vec![]), Ok(int(0)));
+}
+
+#[test]
 fn panics_stop_with_their_message() {
     let src = "i32 F(i32 x) { assert!(x > 0, \"positive\"); return 10 / x; }\ni32 G() => todo!();\n\
                i32 H(List<i32> xs) => xs[3];\n";

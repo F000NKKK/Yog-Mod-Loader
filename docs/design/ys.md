@@ -265,7 +265,7 @@ Rust's model, not exceptions:
 
 - **Expected failures are values**: `Result<T, E>` (`Ok(v)` / `Err(e)`,
   `E` by default `Error`), matched, mapped (`Map`, `MapErr`, `AndThen`,
-  `UnwrapOr`, `OkOr` on `T?`) or passed up by `try F()` (Rust's `F()?`) —
+  `UnwrapOr`, `ErrorOrNull`, `OkOr` on `T?`) or passed up by `try F()` (Rust's `F()?`) —
   which converts the error when the caller's `E` has a conversion from it
   (`From`). A `Result` dropped unused is a warning (`#[must_use]`).
 - **Bugs panic**: `panic!("…")`, `Unwrap()`/`Expect("…")` on an `Err` or a
@@ -821,10 +821,12 @@ static i64 Double(i64 x) => x * 2;
   These are explicit declarations, not inferred imports from offline
   export metadata yet. JVM imports support scalar `Result<T,E>` as the
   native tagged singleton map (`ok` or `err`), including unit success.
-  Numeric vectors, generic/recursive records, tuples, compound Result
-  payloads and top-level nullable Result replies remain diagnosed rather
-  than silently packed as another type. A transport failure is still an
-  exception, distinct from an authored Rust `Err`.
+  Numeric vectors, generic/recursive records, tuples and compound Result
+  payloads remain diagnosed rather than silently packed as another type.
+  A required `[Import]` transport failure is an exception, distinct from
+  an authored Rust `Err`. A nullable scalar Result with `[TryImport]`
+  instead returns null on transport failure. `ErrorOrNull()` obtains the
+  actual business error without panicking; success returns null.
   The native backend supports a narrower checked subset of scalar and
   freshly constructed flat text-record arguments, and non-escaping scalar
   `Result<T, string>` replies; see [native export calls](bus.md#calling-a-rust-export-from-native-yog-script).

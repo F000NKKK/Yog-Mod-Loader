@@ -108,4 +108,9 @@ public sealed class Result<T, TError> extends Enum permits Result.Ok, Result.Err
     public T UnwrapOr(T fallback) {
         return this instanceof Ok<T, TError> ok ? ok.Value : fallback;
     }
+
+    /** The error, or null on success. */
+    public TError ErrorOrNull() {
+        return this instanceof Err<T, TError> err ? err.Error : null;
+    }
 }

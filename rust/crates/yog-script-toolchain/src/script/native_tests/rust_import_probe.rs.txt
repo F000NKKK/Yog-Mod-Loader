@@ -50,7 +50,7 @@ fn level(capability: String, pos: RustPosition, channel: u8) -> Result<u8, Strin
     assert_eq!(capability, "redstone");
     RESULT_ORDER.lock().unwrap().push("level");
     checked_position(pos);
-    if channel == 255 { Ok(channel) } else { Err("@нет сети🌍".into()) }
+    if channel == 255 { Ok(channel) } else if channel == 8 { Err(String::new()) } else { Err("@нет сети🌍".into()) }
 }
 #[yog_export]
 fn emit_result(pos: RustPosition, value: u8) -> Result<(), String> {
@@ -192,6 +192,22 @@ fn main() {
     assert!(yog_script_native::ys_TryBadText());
     assert!(yog_script_native::ys_TryMalformed());
     assert_eq!(RESULT_CALLS.load(Ordering::Relaxed), 18);
+    let before = RESULT_CALLS.load(Ordering::Relaxed);
+    assert_eq!(yog_script_native::ys_ReadError(dim, 255), None);
+    assert_eq!(yog_script_native::ys_ReadError(dim, 9).as_deref(), Some("@нет сети🌍"));
+    assert_eq!(yog_script_native::ys_ReadError(dim, 8).as_deref(), Some(""));
+    assert_eq!(yog_script_native::ys_TryReadError(dim, 255), None);
+    assert_eq!(yog_script_native::ys_TryReadError(dim, 9).as_deref(), Some("@нет сети🌍"));
+    assert_eq!(yog_script_native::ys_TryReadError(dim, 8).as_deref(), Some(""));
+    assert_eq!(yog_script_native::ys_TryEmitError(dim, 0), None);
+    assert_eq!(yog_script_native::ys_TryEmitError(dim, 1).as_deref(), Some("@нет сети🌍"));
+    assert_eq!(yog_script_native::ys_MissingError().as_deref(), Some("unavailable"));
+    assert!(yog_script_native::ys_ErrorTextMatches(dim, 9));
+    assert!(!yog_script_native::ys_ErrorTextMatches(dim, 8));
+    assert!(!yog_script_native::ys_ErrorTextMatches(dim, 255));
+    assert_eq!(RESULT_CALLS.load(Ordering::Relaxed), before + 11);
+    println!("PASS native error extraction: 12 outcomes, exactly 11 actual handlers, empty/Unicode/no transport/success");
+
     println!("PASS native Rust imports: actual #[yog_export] handlers; scalar and record 17 successes/6 failures, Result 10 successful caller outcomes/8 explicit failures; optional Result 14 outcomes");
 
 }
