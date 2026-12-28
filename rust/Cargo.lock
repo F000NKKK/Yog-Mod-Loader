@@ -2561,7 +2561,11 @@ dependencies = [
 name = "yog-codegen-ys"
 version = "0.7.0"
 dependencies = [
+ "yog-api",
  "yog-codegen",
+ "yog-data",
+ "yog-event",
+ "yog-ids",
  "yog-script-analyze",
  "yog-script-ids",
 ]

@@ -1,0 +1,563 @@
+//! Shared declaration generator for verified Rust import contracts.
+//!
+//! The Rust layout determines authored types; the independently compiled
+//! Schema determines wire names, requiredness and representation. Both
+//! contracts must agree throughout before any declaration is returned.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use yog_codegen::{Identifiers, Literals, camel, pascal};
+use yog_data::{
+    Schema, ShapeDoc,
+    schema::{DefinitionDoc, ShapeNode},
+};
+use yog_event::bus::{
+    AddressKind, ImportContract, ImportRequestLayout, ResultImportContract, ResultImportLayout,
+    RustLayout, RustScalar,
+};
+use yog_script_analyze::words;
+use yog_script_ids::{clr, system};
+
+use super::Ys;
+
+type Result<T> = std::result::Result<T, String>;
+
+/// One checked source field and the exact wire key used by the decoder.
+#[derive(Debug, Clone, PartialEq, Schema)]
+#[data(crate = "yog_data")]
+pub struct FieldBinding {
+    pub name: String,
+    pub wire_name: String,
+    pub ty: String,
+    pub required: bool,
+    pub shape: ShapeNode,
+    pub range: Option<[f64; 2]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Schema)]
+#[data(crate = "yog_data")]
+pub struct RecordBinding {
+    pub name: String,
+    pub wire_name: String,
+    pub fields: Vec<FieldBinding>,
+}
+
+impl RecordBinding {
+    pub fn source(&self) -> String {
+        let fields = self
+            .fields
+            .iter()
+            .map(|field| format!("{} {}", field.ty, Ys::ident(&field.name)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "{}public record {}({fields});\n",
+            collection_using(&fields),
+            Ys::ident(&self.name)
+        )
+    }
+}
+
+/// One generated import and its record declarations. Wire metadata stays
+/// available to both backends; source casing is never a wire-key surrogate.
+#[derive(Debug, Clone, PartialEq, Schema)]
+#[data(crate = "yog_data")]
+pub struct ResultBinding {
+    pub address: String,
+    pub class_name: String,
+    pub method_name: String,
+    pub parameters: Vec<FieldBinding>,
+    pub success: String,
+    pub error: String,
+    pub optional_transport: bool,
+    pub records: Vec<RecordBinding>,
+}
+
+impl ResultBinding {
+    pub fn method_source(&self) -> String {
+        let params = self
+            .parameters
+            .iter()
+            .map(|p| format!("{} {}", p.ty, Ys::ident(&p.name)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let attribute = if self.optional_transport {
+            system::TRY_IMPORT
+        } else {
+            system::IMPORT
+        };
+        let optional = if self.optional_transport { "?" } else { "" };
+        format!(
+            "[{attribute}({})]\npublic static extern {}<{}, {}>{optional} {}({params});",
+            Ys::string(&self.address),
+            system::RESULT,
+            self.success,
+            self.error,
+            Ys::ident(&self.method_name)
+        )
+    }
+
+    /// One source type per file. This is a checked declaration surface,
+    /// not a claim that compound reply lowering already exists.
+    pub fn files(&self) -> BTreeMap<String, String> {
+        let mut files = self
+            .records
+            .iter()
+            .map(|record| (format!("{}.ys", record.name), record.source()))
+            .collect::<BTreeMap<_, _>>();
+        files.insert(
+            format!("{}.ys", self.class_name),
+            format!(
+                "using Yog.Native;\n{}\npublic class {} {{\n    {}\n}}\n",
+                collection_using(&self.method_source()),
+                Ys::ident(&self.class_name),
+                self.method_source().replace('\n', "\n    ")
+            ),
+        );
+        files
+    }
+}
+
+/// Generate only from matching metadata belonging to one service. Pointer
+/// widths, unsupported schemas and conflicting names are rejected rather than
+/// inferred; no output is returned for a partially checked contract.
+pub fn result_binding(
+    import: &ImportContract,
+    request: &ImportRequestLayout,
+    reply: &ResultImportContract,
+    layout: &ResultImportLayout,
+    class_name: &str,
+    optional_transport: bool,
+) -> Result<ResultBinding> {
+    let descriptor = &import.descriptor;
+    if descriptor.kind != AddressKind::Service
+        || descriptor.address != request.address
+        || descriptor.address != reply.address
+        || descriptor.address != layout.address
+        || !matches!(
+            descriptor.reply.as_ref().map(|doc| &doc.root),
+            Some(ShapeNode::Any)
+        )
+    {
+        return Err("unmatched Rust Result import contracts".into());
+    }
+    let (namespace, symbol) = descriptor
+        .address
+        .split_once(yog_ids::sep::NAMESPACE)
+        .ok_or("import address requires an explicit namespace")?;
+    if !yog_ids::valid_namespace(namespace) || !identifier(symbol) || !identifier(class_name) {
+        return Err("invalid import address or binding class name".into());
+    }
+    let class_name = pascal(class_name);
+    let method_name = pascal(symbol);
+    if !identifier(&class_name) || !identifier(&method_name) || class_name == method_name {
+        return Err("invalid generated binding name".into());
+    }
+    if import.parameters.len() != request.parameters.len()
+        || import
+            .parameters
+            .iter()
+            .zip(&request.parameters)
+            .any(|(a, b)| a != &b.name)
+    {
+        return Err("mismatched Rust request parameter order".into());
+    }
+    let mut builder = Builder::default();
+    let mut names = BTreeSet::new();
+    let mut parameters = Vec::new();
+    let schema = &descriptor.shape;
+    let request_fields = if request.parameters.len() == 1 {
+        None
+    } else {
+        let ShapeNode::Def { name } = &schema.root else {
+            return Err("expected packed request record".into());
+        };
+        let Some(DefinitionDoc::Struct { fields, .. }) = schema.definition(name) else {
+            return Err("missing packed request definition".into());
+        };
+        if fields.len() != request.parameters.len() {
+            return Err("packed request arity mismatch".into());
+        }
+        Some(fields)
+    };
+    for (index, param) in request.parameters.iter().enumerate() {
+        let name = camel(&param.name);
+        if !identifier(&param.name) || !identifier(&name) || !names.insert(name.clone()) {
+            return Err("invalid or duplicate request parameter".into());
+        }
+        let (shape, required, range) = if let Some(fields) = request_fields {
+            let field = &fields[index];
+            if field.name != param.name {
+                return Err("packed request field key mismatch".into());
+            }
+            (&field.shape, field.required, field.range)
+        } else {
+            (&schema.root, true, None)
+        };
+        parameters.push(FieldBinding {
+            name,
+            wire_name: param.name.clone(),
+            ty: builder.ty(&param.layout, schema, shape, false)?,
+            required,
+            shape: shape.clone(),
+            range,
+        });
+    }
+    let success = builder.ty(&layout.success, &reply.success, &reply.success.root, true)?;
+    let error = builder.ty(&layout.error, &reply.error, &reply.error.root, false)?;
+    if builder.records.contains_key(&class_name) {
+        return Err("binding class collides with record".into());
+    }
+    Ok(ResultBinding {
+        address: descriptor.address.clone(),
+        class_name,
+        method_name,
+        parameters,
+        success,
+        error,
+        optional_transport,
+        records: builder.records.into_values().collect(),
+    })
+}
+
+#[derive(Default)]
+struct Builder {
+    records: BTreeMap<String, RecordBinding>,
+}
+
+impl Builder {
+    fn ty(
+        &mut self,
+        layout: &RustLayout,
+        doc: &ShapeDoc,
+        node: &ShapeNode,
+        allow_unit: bool,
+    ) -> Result<String> {
+        match layout {
+            RustLayout::Scalar { scalar } => scalar_type(*scalar, node, allow_unit),
+            RustLayout::Optional { of } => {
+                let ShapeNode::Optional { of: shape } = node else {
+                    return Err("optional wire shape mismatch".into());
+                };
+                if matches!(of.as_ref(), RustLayout::Optional { .. }) {
+                    return Err("nested optional wire states are not distinguishable".into());
+                }
+                Ok(format!("{}?", self.ty(of, doc, shape, false)?))
+            }
+            RustLayout::List { of } => match node {
+                ShapeNode::List { of: shape } => Ok(format!(
+                    "{}<{}>",
+                    system::LIST,
+                    self.ty(of, doc, shape, false)?
+                )),
+                ShapeNode::Bytes
+                    if matches!(
+                        of.as_ref(),
+                        RustLayout::Scalar {
+                            scalar: RustScalar::U8
+                        }
+                    ) && Vec::<u8>::shape().describe().root == *node =>
+                {
+                    Ok(format!("{}[]", words::u8::WORD.text))
+                }
+                _ => Err("list wire shape mismatch".into()),
+            },
+            RustLayout::Record { name, fields } => {
+                let ShapeNode::Def { name: wire_name } = node else {
+                    return Err("record wire shape mismatch".into());
+                };
+                if name != wire_name || !identifier(name) {
+                    return Err("record name mismatch or unsupported name".into());
+                }
+                let name = pascal(name);
+                let Some(DefinitionDoc::Struct {
+                    fields: wire_fields,
+                    ..
+                }) = doc.definition(wire_name)
+                else {
+                    return Err("missing record definition".into());
+                };
+                if fields.len() != wire_fields.len() {
+                    return Err("record field count mismatch".into());
+                }
+                let mut names = BTreeSet::new();
+                let mut wire_keys = BTreeSet::new();
+                let mut bindings = Vec::new();
+                for (field, wire) in fields.iter().zip(wire_fields) {
+                    let name = pascal(&field.rust_name);
+                    if field.wire_name != wire.name
+                        || field.required != wire.required
+                        || !identifier(&field.rust_name)
+                        || !identifier(&name)
+                        || !names.insert(name.clone())
+                        || !wire_keys.insert(wire.name.as_str())
+                    {
+                        return Err("record field name or requiredness mismatch".into());
+                    }
+                    bindings.push(FieldBinding {
+                        name,
+                        wire_name: wire.name.clone(),
+                        ty: self.ty(&field.layout, doc, &wire.shape, false)?,
+                        required: wire.required,
+                        shape: wire.shape.clone(),
+                        range: wire.range,
+                    });
+                }
+                let record = RecordBinding {
+                    name: name.clone(),
+                    wire_name: wire_name.clone(),
+                    fields: bindings,
+                };
+                if let Some(previous) = self.records.get(&name) {
+                    if previous != &record {
+                        return Err("conflicting record definitions".into());
+                    }
+                } else {
+                    self.records.insert(name.clone(), record);
+                }
+                Ok(Ys::ident(&name))
+            }
+        }
+    }
+}
+
+fn collection_using(source: &str) -> String {
+    if source.contains(&format!("{}<", system::LIST)) {
+        format!("using {};\n", system::COLLECTIONS_GENERIC.join("."))
+    } else {
+        String::new()
+    }
+}
+
+fn identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    // Conservative cross-target identifiers; never invent names for arbitrary wire keys.
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn scalar_type(scalar: RustScalar, node: &ShapeNode, allow_unit: bool) -> Result<String> {
+    macro_rules! typed {
+        ($ty:ty,$word:expr) => {{
+            if <$ty>::shape().describe().root != *node {
+                return Err("scalar wire shape mismatch".into());
+            };
+            Ok($word.to_owned())
+        }};
+    }
+    match scalar {
+        RustScalar::Unit if allow_unit => typed!((), clr::VOID),
+        RustScalar::Unit => Err("unit is not a value field".into()),
+        RustScalar::Bool => typed!(bool, words::bool::WORD.text),
+        RustScalar::I8 => typed!(i8, words::i8::WORD.text),
+        RustScalar::I16 => typed!(i16, words::i16::WORD.text),
+        RustScalar::I32 => typed!(i32, words::i32::WORD.text),
+        RustScalar::I64 => typed!(i64, words::i64::WORD.text),
+        RustScalar::U8 => typed!(u8, words::u8::WORD.text),
+        RustScalar::U16 => typed!(u16, words::u16::WORD.text),
+        RustScalar::U32 => typed!(u32, words::u32::WORD.text),
+        RustScalar::U64 => typed!(u64, words::u64::WORD.text),
+        RustScalar::F32 => typed!(f32, words::f32::WORD.text),
+        RustScalar::F64 => typed!(f64, words::f64::WORD.text),
+        RustScalar::String => typed!(String, words::string::WORD.text),
+        RustScalar::Isize | RustScalar::Usize => {
+            Err("pointer-sized Rust type has no target-independent Yog Script width".into())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use yog_api::{import, yog_export};
+    use yog_event::bus::{RustFieldLayout, RustParameterLayout};
+    use yog_script_analyze::{Env, check_in, declarations};
+
+    #[yog_export]
+    struct WireInput {
+        dimension: String,
+        x: i32,
+    }
+
+    #[yog_export]
+    struct WireStack {
+        #[data(rename = "wire_amount")]
+        amount: u64,
+        #[data(default)]
+        hint: Option<String>,
+    }
+
+    #[yog_export]
+    struct WireReply {
+        contents: Vec<WireStack>,
+    }
+
+    import! {
+        from "test-probe" {
+            pub fn get_info(capability: String, pos: WireInput) -> ::std::result::Result<Option<WireReply>, String>;
+            pub fn indexed(index: usize) -> ::std::result::Result<u64, String>;
+            pub fn empty() -> ::std::result::Result<(), String>;
+            pub fn singleton(value: u8) -> ::std::result::Result<u8, String>;
+        }
+    }
+
+    fn contracts(
+        name: &str,
+    ) -> (
+        ImportContract,
+        ImportRequestLayout,
+        ResultImportContract,
+        ResultImportLayout,
+    ) {
+        let addr = format!("test-probe:{name}");
+        (
+            test_probe::__yog_import_contracts()
+                .into_iter()
+                .find(|c| c.descriptor.address == addr)
+                .unwrap(),
+            test_probe::__yog_import_request_layouts()
+                .into_iter()
+                .find(|c| c.address == addr)
+                .unwrap(),
+            test_probe::__yog_import_result_contracts()
+                .into_iter()
+                .find(|c| c.address == addr)
+                .unwrap(),
+            test_probe::__yog_import_result_layouts()
+                .into_iter()
+                .find(|c| c.address == addr)
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    fn exact_contracts_generate_checked_declarations_with_wire_keys() {
+        let (import, req, reply, layout) = contracts("get_info");
+        let binding = result_binding(&import, &req, &reply, &layout, "ProbeImports", true).unwrap();
+        assert_eq!(
+            binding.method_source(),
+            "[TryImport(\"test-probe:get_info\")]\npublic static extern Result<WireReply?, string>? GetInfo(string capability, WireInput pos);"
+        );
+        let stack = binding
+            .records
+            .iter()
+            .find(|r| r.name == "WireStack")
+            .unwrap();
+        assert_eq!(stack.fields[0].name, "Amount");
+        assert_eq!(stack.fields[0].wire_name, "wire_amount");
+        assert_eq!(stack.fields[0].ty, "u64");
+        assert!(!stack.fields[1].required);
+        assert!(stack.source().contains("u64 Amount, string? Hint"));
+        use yog_event::Message;
+        assert_eq!(
+            ResultBinding::from_bytes(&binding.to_bytes()),
+            Some(binding.clone())
+        );
+        let files = binding.files();
+        assert_eq!(files.len(), 4);
+        let decls = files
+            .iter()
+            .map(|(name, source)| declarations(name, source, Env::default()))
+            .collect::<Vec<_>>();
+        for (i, (name, source)) in files.iter().enumerate() {
+            let others = decls
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .map(|(_, d)| d.as_slice())
+                .collect::<Vec<_>>();
+            let checked = check_in(
+                name,
+                source,
+                Env {
+                    others: &others,
+                    ..Env::default()
+                },
+            );
+            assert!(
+                checked.problems.is_empty(),
+                "{name}: {:?}",
+                checked.problems
+            );
+        }
+    }
+
+    #[test]
+    fn shape_mismatches_and_target_dependent_types_are_rejected() {
+        let (import, req, reply, mut layout) = contracts("get_info");
+        layout.success = RustLayout::Scalar {
+            scalar: RustScalar::U64,
+        };
+        assert!(result_binding(&import, &req, &reply, &layout, "ProbeImports", true).is_err());
+        let (import, req, reply, layout) = contracts("indexed");
+        assert!(
+            result_binding(&import, &req, &reply, &layout, "ProbeImports", true)
+                .unwrap_err()
+                .contains("pointer-sized")
+        );
+        let (import, mut req, reply, layout) = contracts("get_info");
+        req.parameters.swap(0, 1);
+        assert!(result_binding(&import, &req, &reply, &layout, "ProbeImports", true).is_err());
+        let (import, req, reply, mut layout) = contracts("get_info");
+        let RustLayout::Optional { of } = &mut layout.success else {
+            panic!()
+        };
+        let RustLayout::Record { fields, .. } = of.as_mut() else {
+            panic!()
+        };
+        let RustLayout::List { of } = &mut fields[0].layout else {
+            panic!()
+        };
+        let RustLayout::Record { fields, .. } = of.as_mut() else {
+            panic!()
+        };
+        fields[0].wire_name = "invented".into();
+        assert!(result_binding(&import, &req, &reply, &layout, "ProbeImports", true).is_err());
+        let (import, req, reply, mut layout) = contracts("get_info");
+        let RustLayout::Optional { of } = &mut layout.success else {
+            panic!()
+        };
+        let RustLayout::Record { fields, .. } = of.as_mut() else {
+            panic!()
+        };
+        fields.push(RustFieldLayout {
+            rust_name: "extra".into(),
+            wire_name: "extra".into(),
+            required: true,
+            layout: RustLayout::Scalar {
+                scalar: RustScalar::Bool,
+            },
+        });
+        assert!(result_binding(&import, &req, &reply, &layout, "ProbeImports", true).is_err());
+        let (import, mut req, reply, layout) = contracts("empty");
+        req.parameters.push(RustParameterLayout {
+            name: "fake".into(),
+            layout: RustLayout::Scalar {
+                scalar: RustScalar::Bool,
+            },
+        });
+        assert!(result_binding(&import, &req, &reply, &layout, "ProbeImports", false).is_err());
+    }
+
+    #[test]
+    fn zero_and_single_request_shapes_are_not_wrapped_in_fake_records() {
+        let (import, req, reply, layout) = contracts("empty");
+        assert!(
+            result_binding(&import, &req, &reply, &layout, "ProbeImports", false)
+                .unwrap()
+                .method_source()
+                .contains("Result<Void, string> Empty()")
+        );
+        let (import, req, reply, layout) = contracts("singleton");
+        let binding =
+            result_binding(&import, &req, &reply, &layout, "ProbeImports", false).unwrap();
+        assert!(binding.records.is_empty());
+        assert!(
+            binding
+                .method_source()
+                .contains("Result<u8, string> Singleton(u8 value)")
+        );
+    }
+}

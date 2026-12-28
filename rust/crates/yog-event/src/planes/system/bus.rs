@@ -42,8 +42,9 @@ pub use result_contract::{ResultContractDescription, ResultContractProbe, Result
 
 mod result_layout;
 pub use result_layout::{
-    ExactRustLayout, LayoutContext, ResultImportLayout, ResultLayoutDescription, RustFieldLayout,
-    RustLayout, RustLayoutDescription, RustLayoutProbe, RustScalar,
+    ExactRustLayout, ImportRequestLayout, LayoutContext, ResultImportLayout,
+    ResultLayoutDescription, RustFieldLayout, RustLayout, RustLayoutDescription, RustLayoutProbe,
+    RustParameterLayout, RustScalar,
 };
 
 /// Every address under `prefix` (`pipes:`, `yog:event/player/`; empty: all).

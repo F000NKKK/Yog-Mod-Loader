@@ -15,3 +15,11 @@ yog-codegen = { workspace = true }
 yog-script-analyze = { workspace = true }
 # Yog's names (`Text`).
 yog-script-ids = { workspace = true }
+
+# Offline interop contracts and their canonical wire shapes.
+yog-event = { workspace = true }
+yog-data = { workspace = true }
+yog-ids = { workspace = true }
+
+[dev-dependencies]
+yog-api = { workspace = true }

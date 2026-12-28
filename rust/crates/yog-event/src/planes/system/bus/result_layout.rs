@@ -65,6 +65,43 @@ pub struct ResultImportLayout {
     pub error: RustLayout,
 }
 
+/// Exact declared parameter type; the enclosing import contract still owns
+/// the packed request schema and distinguishes lone from multi-argument calls.
+#[derive(Debug, Clone, PartialEq, Eq, Schema)]
+pub struct RustParameterLayout {
+    pub name: String,
+    pub layout: RustLayout,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Schema)]
+pub struct ImportRequestLayout {
+    pub address: String,
+    pub parameters: Vec<RustParameterLayout>,
+}
+
+impl ImportRequestLayout {
+    /// Preserve declaration order, refusing any unsupported parameter.
+    #[doc(hidden)]
+    pub fn from_parameters(
+        address: String,
+        parameters: Vec<(&str, Option<RustLayout>)>,
+    ) -> Option<Self> {
+        let parameters = parameters
+            .into_iter()
+            .map(|(name, layout)| {
+                Some(RustParameterLayout {
+                    name: name.to_owned(),
+                    layout: layout?,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            address,
+            parameters,
+        })
+    }
+}
+
 /// A per-description recursion guard. Unsupported cyclic records do not
 /// produce plausible but incomplete metadata or infinitely recurse.
 #[doc(hidden)]

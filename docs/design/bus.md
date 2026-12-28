@@ -310,9 +310,18 @@ and recursive layouts are not guessed. The original Result shape and live
 bus descriptor remain unchanged. The typed layout describes source types,
 not a new wire encoding.
 
-The next shared symbol/code-generation stage must consume both contracts
-for native and JVM bindings rather than invent field names or infer widths
-from ranges. Authored compound import declarations are not yet enabled.
+`__yog_import_request_layouts()` provides the same exact type information
+for request parameters in declaration order, excluding the injected registry.
+The shared `yog-codegen-ys::interop::result_binding` generator combines the
+request and Result schemas and layouts, rejects mismatches, and emits one
+Yog Script declaration per file alongside serializable wire-key metadata.
+For example, Pipes `network_info` produces `PipePos`, `NetworkInfo`, `Stack`,
+`Resource`, and a `TryImport` declaration with `Result<NetworkInfo?, string>?`.
+The generated types preserve integer widths and distinguish a missing
+transport reply from an optional successful payload. The generator does not
+change the bus transport. Native and JVM compound import lowering and
+CLI integration must consume this verified metadata before such a declaration
+can be executed; generating and analyzing it does not prove runtime support.
 
 ## Shared memory between Rust and Java
 

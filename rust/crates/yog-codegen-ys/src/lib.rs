@@ -2,6 +2,8 @@
 //! reaches its generated Rust by (content ids, `.yui` code-behind).
 //! Spelled as its reader reads it (`yog_script_analyze::spelling`).
 
+pub mod interop;
+
 use std::fmt::Write as _;
 
 use yog_codegen::{Blocks, Comments, Identifiers, Literals};

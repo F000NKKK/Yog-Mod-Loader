@@ -369,6 +369,7 @@ pub fn import(input: TokenStream) -> TokenStream {
     let mut contracts = Vec::new();
     let mut result_contracts = Vec::new();
     let mut result_layouts = Vec::new();
+    let mut request_layouts = Vec::new();
     for item in &import_block.items {
         match item {
             ImportItem::Func(func) => {
@@ -377,6 +378,7 @@ pub fn import(input: TokenStream) -> TokenStream {
                 contracts.push(generated.contract);
                 result_contracts.push(generated.result_contract);
                 result_layouts.push(generated.result_layout);
+                request_layouts.push(generated.request_layout);
             }
             ImportItem::Type(t) => {
                 let derive = schema_derive();
@@ -426,6 +428,15 @@ pub fn import(input: TokenStream) -> TokenStream {
                     ::std::vec![#(#result_layouts),*];
                 layouts.into_iter().flatten().collect()
             }
+
+            /// Exact ordered Rust request types where all parameters are supported.
+            #[doc(hidden)]
+            #[must_use]
+            pub fn __yog_import_request_layouts() -> ::std::vec::Vec<::yog_api::event::bus::ImportRequestLayout> {
+                let layouts: ::std::vec::Vec<::std::option::Option<::yog_api::event::bus::ImportRequestLayout>> =
+                    ::std::vec![#(#request_layouts),*];
+                layouts.into_iter().flatten().collect()
+            }
         }
     })
 }
@@ -442,6 +453,7 @@ struct ImportedFunction {
     contract: proc_macro2::TokenStream,
     result_contract: proc_macro2::TokenStream,
     result_layout: proc_macro2::TokenStream,
+    request_layout: proc_macro2::TokenStream,
 }
 
 fn generate_import_fn(func: &ImportFn, mod_name: &str) -> ImportedFunction {
@@ -490,11 +502,27 @@ fn generate_import_fn(func: &ImportFn, mod_name: &str) -> ImportedFunction {
         ::yog_api::event::bus::RustLayoutProbe::<#output>::default()
             .result_layout(|| ::yog_api::export_address(#mod_name, #name_str))
     }};
+    let request_fields = params.iter().map(|(name, ty)| {
+        let name = name.unraw().to_string();
+        quote! {
+            (#name, ::yog_api::event::bus::RustLayoutProbe::<#ty>::default().describe(&mut context))
+        }
+    });
+    let request_layout = quote! {{
+        #[allow(unused_imports)] use ::yog_api::event::bus::RustLayoutDescription as _;
+        #[allow(unused_mut, unused_variables)]
+        let mut context = ::yog_api::event::bus::LayoutContext::default();
+        ::yog_api::event::bus::ImportRequestLayout::from_parameters(
+            ::yog_api::export_address(#mod_name, #name_str),
+            ::std::vec![#(#request_fields),*],
+        )
+    }};
     ImportedFunction {
         item,
         contract,
         result_contract,
         result_layout,
+        request_layout,
     }
 }
 

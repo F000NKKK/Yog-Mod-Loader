@@ -533,3 +533,51 @@ fn offline_exact_result_layouts_keep_nominal_widths_and_wire_names() {
     assert!(other::__yog_import_result_layouts().is_empty());
     assert!(empty_shape_probe::__yog_import_result_layouts().is_empty());
 }
+
+#[test]
+fn offline_request_layouts_retain_ordered_types_and_names() {
+    use yog_api::event::bus::{ImportRequestLayout, RustLayout, RustScalar};
+    let scalar = |scalar| RustLayout::Scalar { scalar };
+    let layouts = other::__yog_import_request_layouts();
+    assert_eq!(layouts.len(), 6); // SignalSpec contains an unsupported enum.
+    let scale = layouts.iter().find(|l| l.address == "other:scale").unwrap();
+    assert_eq!(scale.parameters[0].name, "v");
+    assert_eq!(scale.parameters[1].name, "by");
+    assert!(
+        scale
+            .parameters
+            .iter()
+            .all(|p| p.layout == scalar(RustScalar::I32))
+    );
+    let rename = layouts
+        .iter()
+        .find(|l| l.address == "other:rename")
+        .unwrap();
+    let RustLayout::Record { name, fields } = &rename.parameters[0].layout else {
+        panic!("named record argument")
+    };
+    assert_eq!(name, "Pipe");
+    assert_eq!(fields[0].wire_name, "id");
+    assert_eq!(fields[0].layout, scalar(RustScalar::U32));
+    assert_eq!(rename.parameters[1].layout, scalar(RustScalar::String));
+    assert_eq!(
+        layouts
+            .iter()
+            .find(|l| l.address == "other:stored")
+            .unwrap()
+            .parameters,
+        []
+    );
+    let keyword = layouts
+        .iter()
+        .find(|l| l.address == "other:keyword")
+        .unwrap();
+    assert_eq!(keyword.parameters[0].name, "type");
+    assert_eq!(keyword.parameters[0].layout, scalar(RustScalar::U8));
+    assert_eq!(
+        Vec::<ImportRequestLayout>::from_bytes(&layouts.to_bytes()),
+        Some(layouts)
+    );
+    assert_eq!(layout_probe::__yog_import_request_layouts().len(), 8);
+    assert!(empty_shape_probe::__yog_import_request_layouts().is_empty());
+}
