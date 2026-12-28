@@ -417,3 +417,43 @@ static extern i32 Read(i32 value);"#;
         checked.problems
     );
 }
+
+#[test]
+fn try_import_requires_nullable_result_and_keeps_wire_option_distinct() {
+    let source = r#"
+using Yog.Native;
+[TryImport("probe:maybe")] static extern Result<u8, string>? Read(u8 channel);
+[Import("probe:wire")] static extern i32? Wire(i32 value);
+static u8 Level(u8 channel, u8 fallback) {
+    let result = Read(channel);
+    if (result == null) { return 0; }
+    return result.UnwrapOr(fallback);
+}
+"#;
+    let checked = yog_script_analyze::check("T.ys", source);
+    assert!(checked.problems.is_empty(), "{:#?}", checked.problems);
+    let java = yog_script_java::compile("T.ys", source, &checked, "p")
+        .unwrap_or_else(|p| panic!("{p:#?}"))
+        .source;
+    assert!(java.contains("YogExportCalls.tryCall"), "{java}");
+    assert!(
+        java.contains("YogExportCalls.call") && java.contains("YogExportOptional"),
+        "{java}"
+    );
+    assert!(
+        java.contains("YogExportResult<>")
+            && !java.contains("YogExportOptional(new dev.yog.api.YogExportResult"),
+        "{java}"
+    );
+    for invalid in [
+        r#"using Yog.Native; [TryImport("probe:bad")] static extern i32? Bad();"#,
+        r#"using Yog.Native; [TryImport("probe:bad")] static extern Result<u8, string> Bad();"#,
+        r#"using Yog.Native; [TryImport("probe:bad")] [Import("probe:bad")] static extern Result<u8, string>? Bad();"#,
+        r#"using Yog.Native; [TryImport("probe:bad")] static Result<u8, string>? Bad() => null;"#,
+        r#"public sealed class TryImport(string address) : Attribute {}
+[TryImport("probe:bad")] static extern Result<u8, string>? Bad();"#,
+    ] {
+        let checked = yog_script_analyze::check("T.ys", invalid);
+        assert!(checked.problems.iter().any(|p| p.is_error()), "{invalid}");
+    }
+}

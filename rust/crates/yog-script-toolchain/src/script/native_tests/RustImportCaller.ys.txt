@@ -27,4 +27,26 @@ mod Caller {
     public static u8 ReadBadWidth() => PipeImports.BadWidth();
     public static void ResetBad() => PipeImports.BadUnit();
     public static i32 ReadMalformed() => PipeImports.Malformed();
+    public static u8 TryReadLevel(string dim, u8 channel, u8 fallback) {
+        let result = PipeImports.TryLevel("redstone", new ImportPosition(dim, 1, 2, 3), channel);
+        if (result == null) { return 0; }
+        return result.UnwrapOr(fallback);
+    }
+    public static bool TryError(string dim, u8 channel) {
+        let result: Result<u8, string>? = PipeImports.TryLevel("redstone", new ImportPosition(dim, 1, 2, 3), channel);
+        if (result != null) { return result.IsErr(); }
+        return false;
+    }
+    public static bool TryEmitOk(string dim, u8 value) {
+        let result = PipeImports.TryEmit(new ImportPosition(dim, 1, 2, 3), value);
+        if (result == null) { return false; }
+        return result.IsOk();
+    }
+    public static bool TryMissing() => PipeImports.TryMissing() == null;
+    public static bool TryFailed() => PipeImports.TryFailed() == null;
+    public static bool TryBad() => PipeImports.TryBad() == null;
+    public static bool TryBadWidth() => PipeImports.TryBadWidth() == null;
+    public static bool TryBadUnit() => PipeImports.TryBadUnit() == null;
+    public static bool TryBadText() => PipeImports.TryBadText() == null;
+    public static bool TryMalformed() => PipeImports.TryMalformed() == null;
 }

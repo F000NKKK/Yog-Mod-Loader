@@ -8,7 +8,7 @@ use super::Checker;
 use super::model::Type;
 use crate::ast::{self, Attribute, TypeKind};
 use crate::source::token::Span;
-use yog_script_ids::system::{IMPORT, LOGGER_MESSAGE, SERVICE};
+use yog_script_ids::system::{IMPORT, LOGGER_MESSAGE, RESULT, SERVICE, TRY_IMPORT};
 
 /// The class every attribute class inherits.
 use yog_script_ids::system::ATTRIBUTE;
@@ -158,7 +158,7 @@ impl Checker<'_, '_, '_> {
             .filter(|a| {
                 a.path
                     .last()
-                    .is_some_and(|n| matches!(n.text.as_str(), SERVICE | IMPORT))
+                    .is_some_and(|n| matches!(n.text.as_str(), SERVICE | IMPORT | TRY_IMPORT))
             })
             .count();
         let extern_method = d.has(crate::ast::Modifier::Extern);
@@ -166,8 +166,31 @@ impl Checker<'_, '_, '_> {
             self.report.error(
                 script_problem::ATTRIBUTE,
                 m.name.span,
-                format!("an `extern` method needs exactly one `[{SERVICE}]` or `[{IMPORT}]` bus address; both attributes require `extern`"),
+                format!("an `extern` method needs exactly one `[{SERVICE}]`, `[{IMPORT}]` or `[{TRY_IMPORT}]` bus address; these attributes require `extern`"),
             );
+        }
+        if d.attributes
+            .iter()
+            .any(|a| a.path.last().is_some_and(|n| n.text == TRY_IMPORT))
+        {
+            let reply = m.ret.as_ref().map(|t| self.type_of(t));
+            if !self.own.get(TRY_IMPORT, 0).is_some_and(|ty| ty.library) {
+                self.report.error(
+                    script_problem::ATTRIBUTE,
+                    m.name.span,
+                    format!("`[{TRY_IMPORT}]` must resolve to the bundled Yog.Native attribute"),
+                );
+            }
+            if !self.types.library_result()
+                || !matches!(reply, Some(Type::Nullable(inner)) if matches!(inner.as_ref(),
+                    Type::Own(name, args) if name == RESULT && args.len() == 2))
+            {
+                self.report.error(
+                    script_problem::ATTRIBUTE,
+                    m.name.span,
+                    format!("`[{TRY_IMPORT}]` requires a nullable System.Result<T, E>? reply"),
+                );
+            }
         }
     }
 

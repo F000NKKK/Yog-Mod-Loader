@@ -3,6 +3,7 @@ package dev.yog.api;
 import dev.yog.YogBus;
 import dev.yog.YogMessage;
 import dev.yog.data.YogFrame;
+import dev.yog.data.YogData;
 import dev.yog.script.Result;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -35,7 +36,33 @@ public final class YogExportCalls {
         return value;
     }
 
+    /** Optional transport, not an optional wire value. A received Err is retained. */
+    public static <T, E> Result<T, E> tryCall(String address, YogExportType[] parameters,
+                                                Object[] values, YogExportResult<T, E> reply) {
+        return tryReadReply(request(address, parameters, values), reply);
+    }
+
+    static <T, E> Result<T, E> tryReadReply(YogMessage message, YogExportResult<T, E> reply) {
+        if (!message.ok() || message.isEmpty()) return null;
+        try {
+            YogFrame.Unpacker in = message.frame();
+            Result<T, E> value = reply.unpack(in);
+            in.finish();
+            return value;
+        } catch (YogData.DecodeException | IllegalArgumentException malformed) {
+            return null;
+        }
+    }
+
     private static YogFrame.Unpacker callFrame(String address, YogExportType[] parameters, Object[] values) {
+        YogMessage message = request(address, parameters, values);
+        if (!message.ok() || message.isEmpty()) {
+            throw new IllegalStateException("Native export " + address + " returned status " + message.status());
+        }
+        return message.frame();
+    }
+
+    private static YogMessage request(String address, YogExportType[] parameters, Object[] values) {
         int at = ADDRESSES.computeIfAbsent(address, YogBus::resolve);
         YogFrame.Packer payload = YogFrame.Packer.take();
         try {
@@ -44,11 +71,7 @@ public final class YogExportCalls {
             payload.release();
             throw failure;
         }
-        YogMessage message = YogBus.call(at, payload);
-        if (!message.ok() || message.isEmpty()) {
-            throw new IllegalStateException("Native export " + address + " returned status " + message.status());
-        }
-        return message.frame();
+        return YogBus.call(at, payload);
     }
 
     static void packRequest(YogFrame.Packer out, YogExportType[] parameters, Object[] values) {

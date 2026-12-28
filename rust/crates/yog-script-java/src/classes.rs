@@ -494,7 +494,20 @@ impl Gen<'_> {
     /// parameters) called on the bus at the service's address.
     pub(crate) fn service(&mut self, d: &Decl, m: &Method, head: &str) {
         if let Some(address) = crate::index::attribute_text(d, yog_script_ids::system::IMPORT) {
-            return self.native_import(m, head, &address);
+            return self.native_import(
+                m,
+                head,
+                &address,
+                crate::native_import::Transport::Required,
+            );
+        }
+        if let Some(address) = crate::index::attribute_text(d, yog_script_ids::system::TRY_IMPORT) {
+            return self.native_import(
+                m,
+                head,
+                &address,
+                crate::native_import::Transport::Optional,
+            );
         }
         let Some(address) = self.service_address(d) else {
             return self.not_yet(

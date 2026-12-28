@@ -174,6 +174,8 @@ pub const ARGS_SUFFIX: &str = "Args";
 pub const SERVICE: &str = "Service";
 /// An extern call to a native Rust export, with its exact frame signature.
 pub const IMPORT: &str = "Import";
+/// An explicit nullable transport result for a native Rust export.
+pub const TRY_IMPORT: &str = "TryImport";
 pub const EVENT: &str = "Event";
 pub const PROVIDE: &str = "Provide";
 

@@ -12,12 +12,21 @@ pub(super) mod result;
 use record::wire_name;
 pub(super) use record::{record_argument, record_name, record_source};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Transport {
+    Required,
+    Optional,
+}
+
 pub(super) fn declared(declaration: &Decl) -> bool {
     declaration.has(Modifier::Extern)
         && declaration.attributes.iter().any(|attr| {
-            attr.path
-                .last()
-                .is_some_and(|name| name.text == yog_script_ids::system::IMPORT)
+            attr.path.last().is_some_and(|name| {
+                matches!(
+                    name.text.as_str(),
+                    yog_script_ids::system::IMPORT | yog_script_ids::system::TRY_IMPORT
+                )
+            })
         })
 }
 
@@ -32,12 +41,14 @@ pub(super) fn is_call(method: &MethodUse, scope: &emit::Scope<'_>) -> bool {
     })
 }
 
-fn address(declaration: &Decl) -> Result<&str> {
+fn address(declaration: &Decl) -> Result<(&str, Transport)> {
     let [attr] = declaration.attributes.as_slice() else {
-        return Err("native Rust import requires exactly one [Import] attribute".into());
+        return Err(
+            "native Rust import requires exactly one [Import] or [TryImport] attribute".into(),
+        );
     };
     if !declared(declaration) {
-        return Err("native extern supports only [Import]".into());
+        return Err("native extern supports only [Import] or [TryImport]".into());
     }
     let [arg] = attr.args.as_slice() else {
         return Err("native Rust import requires one literal address".into());
@@ -62,7 +73,16 @@ fn address(declaration: &Decl) -> Result<&str> {
     {
         return Err("native Rust import address requires mod_id:symbol".into());
     }
-    Ok(address)
+    let transport = if attr
+        .path
+        .last()
+        .is_some_and(|name| name.text == yog_script_ids::system::TRY_IMPORT)
+    {
+        Transport::Optional
+    } else {
+        Transport::Required
+    };
+    Ok((address, transport))
 }
 
 /// An import's authored widths are the wire widths. Do not silently use a
@@ -119,7 +139,7 @@ pub(super) fn render(
     types: &Types,
 ) -> Result<String> {
     validate_signature(declaration, method)?;
-    let address = address(declaration)?;
+    let (address, transport) = address(declaration)?;
     let params = method
         .params
         .iter()
@@ -130,12 +150,18 @@ pub(super) fn render(
             ))
         })
         .collect::<Result<Vec<_>>>()?;
-    let reply = method
-        .ret
-        .as_ref()
-        .and_then(|ty| result::written(ty, types));
+    let reply = method.ret.as_ref().and_then(|ty| match transport {
+        Transport::Required => result::written(ty, types),
+        Transport::Optional => result::written_optional(ty, types),
+    });
     let result = if let Some(reply) = reply {
-        reply.rust_type()
+        if transport == Transport::Optional {
+            format!("::std::option::Option<{}>", reply.rust_type())
+        } else {
+            reply.rust_type()
+        }
+    } else if transport == Transport::Optional {
+        return Err("unsupported native Rust optional Result reply".into());
     } else {
         method
             .ret
@@ -160,9 +186,17 @@ pub(super) fn render(
     let request = render_request(&mut code, &params);
     if let Some(reply) = reply {
         let (mod_id, symbol) = yog_ids::split(address);
+        let required = if transport == Transport::Required {
+            format!(
+                ".expect({:?})",
+                format!("Native export {address} unavailable or invalid")
+            )
+        } else {
+            String::new()
+        };
         code.push_str(&format!(
-            "::yog_api::call_export_result::<_, {}, String>({mod_id:?}, {symbol:?}, &{request}).expect({:?})\n",
-            reply.ok, format!("Native export {address} unavailable or invalid")
+            "::yog_api::call_export_result::<_, {}, String>({mod_id:?}, {symbol:?}, &{request}){required}\n",
+            reply.ok
         ));
     } else {
         render_call(&mut code, address, &result, &request);

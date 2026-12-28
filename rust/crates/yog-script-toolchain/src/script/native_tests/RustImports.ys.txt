@@ -23,4 +23,13 @@ public class PipeImports {
     [Import("probe:badwidth")] public static extern u8 BadWidth();
     [Import("probe:badunit")] public static extern void BadUnit();
     [Import("probe:malformed")] public static extern i32 Malformed();
+    [TryImport("probe:level")] public static extern Result<u8, string>? TryLevel(string capability, ImportPosition pos, u8 channel);
+    [TryImport("probe:emit_result")] public static extern Result<Void, string>? TryEmit(ImportPosition pos, u8 value);
+    [TryImport("probe:missingresult")] public static extern Result<u8, string>? TryMissing();
+    [TryImport("probe:failed")] public static extern Result<u8, string>? TryFailed();
+    [TryImport("probe:badresult")] public static extern Result<u8, string>? TryBad();
+    [TryImport("probe:badresultwidth")] public static extern Result<u8, string>? TryBadWidth();
+    [TryImport("probe:badresultunit")] public static extern Result<Void, string>? TryBadUnit();
+    [TryImport("probe:badresulttext")] public static extern Result<u8, string>? TryBadText();
+    [TryImport("probe:malformed")] public static extern Result<u8, string>? TryMalformed();
 }

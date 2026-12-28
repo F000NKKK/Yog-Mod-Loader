@@ -76,3 +76,39 @@ using Yog.Native;
     };
     assert_eq!(value, "PASS");
 }
+
+#[test]
+fn optional_result_imports_keep_typed_jvm_signatures_and_checked_null_flow() {
+    let source = r#"
+using Yog.Native;
+[TryImport("probe:level")] static extern Result<u8, string>? Level(string capability, Position pos, u8 channel);
+[TryImport("probe:emit")] static extern Result<Void, string>? Emit(Position pos, u8 value);
+static u8 TryRead(string dim, u8 channel, u8 fallback) {
+    let result = Level("redstone", new Position(dim, 1, 2, 3), channel);
+    if (result == null) { return 0; }
+    return result.UnwrapOr(fallback);
+}
+"#;
+    let Some(value) = support::run(
+        &[
+            ("Imports.ys", source),
+            (
+                "Position.ys",
+                "public record Position(string Dim, i32 X, i32 Y, i32 Z);",
+            ),
+        ],
+        r#"((java.util.function.Supplier<String>) () -> {
+            try {
+                var type = t.ImportsScript.class;
+                var level = type.getMethod("Level", String.class, t.PositionScript.Position.class, int.class);
+                var emit = type.getMethod("Emit", t.PositionScript.Position.class, int.class);
+                if (!level.getGenericReturnType().getTypeName().equals("dev.yog.script.Result<java.lang.Integer, java.lang.String>")) return level.toString();
+                if (!emit.getGenericReturnType().getTypeName().equals("dev.yog.script.Result<java.lang.Void, java.lang.String>")) return emit.toString();
+                return "PASS";
+            } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(value, "PASS");
+}

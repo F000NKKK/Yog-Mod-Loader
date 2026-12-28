@@ -1,5 +1,7 @@
 package dev.yog.api;
 
+import dev.yog.YogBus;
+import dev.yog.YogMessage;
 import dev.yog.data.YogData;
 import dev.yog.data.YogFrame;
 import dev.yog.script.Result;
@@ -82,6 +84,7 @@ public final class ExportScalarProbe {
         checkRead(args[15], NARROW_RESULT, new Result.Err<Short, Float>(-0.0f));
         checkRead(args[16], BYTE_RESULT, new Result.Ok<Integer, String>(255));
         checkRead(args[17], UNIT_RESULT, new Result.Err<Void, String>("@нет сети🌍"));
+        optionalResultTransport(args);
         malformedResultRejected();
         malformedUnsignedRejected();
         narrowRangeRejected();
@@ -147,6 +150,42 @@ public final class ExportScalarProbe {
             YogExportCalls.readReply(new YogFrame.Unpacker(extra.finish()), PORT);
             throw new AssertionError("Extra record field accepted");
         } catch (IllegalArgumentException expected) { }
+    }
+
+    private static void optionalResultTransport(String[] args) {
+        var success = YogMessage.of(YogBus.OK, HEX.parseHex(args[10]));
+        var failure = YogMessage.of(YogBus.OK, HEX.parseHex(args[11]));
+        var unit = YogMessage.of(YogBus.OK, HEX.parseHex(args[12]));
+        var unitError = YogMessage.of(YogBus.OK, HEX.parseHex(args[17]));
+        if (!new Result.Ok<Integer, String>(255).equals(YogExportCalls.tryReadReply(success, BYTE_RESULT))
+                || !new Result.Err<Integer, String>("@ошибка🌍").equals(YogExportCalls.tryReadReply(failure, BYTE_RESULT))
+                || !new Result.Ok<Void, String>(null).equals(YogExportCalls.tryReadReply(unit, UNIT_RESULT))
+                || !new Result.Err<Void, String>("@нет сети🌍").equals(YogExportCalls.tryReadReply(unitError, UNIT_RESULT))) {
+            throw new AssertionError("Optional transport erased an actual business result");
+        }
+        for (int status : new int[]{YogBus.NO_HANDLER, YogBus.FAILED, YogBus.BAD_PAYLOAD, YogBus.CANCELLED, YogBus.OK}) {
+            if (YogExportCalls.tryReadReply(YogMessage.of(status), BYTE_RESULT) != null)
+                throw new AssertionError("Empty transport was accepted: " + status);
+            if (status != YogBus.OK
+                    && YogExportCalls.tryReadReply(YogMessage.of(status, success.bytes()), BYTE_RESULT) != null)
+                throw new AssertionError("Failed status carrying bytes was accepted: " + status);
+        }
+        for (Object bad : new Object[] {Map.of(), Map.of("unknown", 1),
+                Map.of("ok", 1, "err", "bad"), Map.of("ok", 256), Map.of("ok", -1),
+                Map.of("ok", true), Map.of("err", 42),
+                java.util.Collections.singletonMap("ok", null),
+                Map.of("err", "@item:minecraft:stone"), true}) {
+            var p = new YogFrame.Packer();
+            p.putTagged(bad);
+            if (YogExportCalls.tryReadReply(YogMessage.of(YogBus.OK, p.finish()), BYTE_RESULT) != null)
+                throw new AssertionError("Malformed optional Result accepted: " + bad);
+        }
+        var trailing = new YogFrame.Packer();
+        trailing.putTagged(Map.of("ok", 1));
+        trailing.putBool(true);
+        if (YogExportCalls.tryReadReply(YogMessage.of(YogBus.OK, trailing.finish()), BYTE_RESULT) != null
+                || YogExportCalls.tryReadReply(YogMessage.of(YogBus.OK, HEX.parseHex("ff")), BYTE_RESULT) != null)
+            throw new AssertionError("Malformed frame was accepted");
     }
 
     private static void malformedResultRejected() {

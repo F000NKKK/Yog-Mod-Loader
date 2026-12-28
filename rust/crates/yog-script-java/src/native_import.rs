@@ -10,15 +10,27 @@ use yog_script_ids::{
     java::{CLASS_LITERAL, NEW, RETURN},
     jvm::{
         EXPORT_ARRAY, EXPORT_CALL, EXPORT_OPTIONAL, EXPORT_RECORD, EXPORT_RESULT, EXPORT_SCALAR,
-        EXPORT_TYPE, OBJECT, RESULT_CLASS,
+        EXPORT_TRY_CALL, EXPORT_TYPE, OBJECT, RESULT_CLASS,
     },
 };
 
 use crate::Gen;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Transport {
+    Required,
+    Optional,
+}
+
 impl Gen<'_> {
     /// An extern [Import] call, emitted with explicit native wire types.
-    pub(crate) fn native_import(&mut self, method: &Method, head: &str, address: &str) {
+    pub(crate) fn native_import(
+        &mut self,
+        method: &Method,
+        head: &str,
+        address: &str,
+        transport: Transport,
+    ) {
         let scalar_only = method.params.iter().all(|p| scalar(&p.ty).is_some())
             && method.ret.as_ref().is_none_or(|t| scalar(t).is_some());
         let Some(parameters) = method
@@ -29,19 +41,24 @@ impl Gen<'_> {
         else {
             return self.not_yet("an unsupported Rust export import type", method.name.span);
         };
-        if method.ret.as_ref().is_some_and(|t| {
-            matches!(&t.kind,
-            TypeKind::Nullable(item) if self.export_result(item).is_some())
-        }) {
+        let nullable_result = method.ret.as_ref().and_then(|t| match &t.kind {
+            TypeKind::Nullable(item) => self.export_result(item),
+            _ => None,
+        });
+        if transport == Transport::Required && nullable_result.is_some() {
             return self.not_yet(
                 "an unsupported Rust export nullable Result reply type",
                 method.name.span,
             );
         }
-        let reply = method.ret.as_ref().map_or_else(
-            || Some(format!("{EXPORT_SCALAR}.UNIT")),
-            |t| self.export_type(t, &mut Vec::new()),
-        );
+        let reply = if transport == Transport::Optional {
+            nullable_result
+        } else {
+            method.ret.as_ref().map_or_else(
+                || Some(format!("{EXPORT_SCALAR}.UNIT")),
+                |t| self.export_type(t, &mut Vec::new()),
+            )
+        };
         let Some(reply) = reply else {
             return self.not_yet("an unsupported Rust export reply type", method.name.span);
         };
@@ -64,10 +81,11 @@ impl Gen<'_> {
         };
 
         self.code.open(head);
-        let direct_result = method
-            .ret
-            .as_ref()
-            .is_some_and(|t| self.export_result(t).is_some());
+        let direct_result = transport == Transport::Optional
+            || method
+                .ret
+                .as_ref()
+                .is_some_and(|t| self.export_result(t).is_some());
         // Result<T,E> carries its own component classes, preserving the
         // typed return without an unchecked conversion from an erased Class.
         let result_class = if direct_result {
@@ -75,8 +93,13 @@ impl Gen<'_> {
         } else {
             format!(", {class}{CLASS_LITERAL}")
         };
+        let entry = if transport == Transport::Optional {
+            EXPORT_TRY_CALL
+        } else {
+            EXPORT_CALL
+        };
         let call = format!(
-            "{EXPORT_CALL}({address}, {NEW} {wire_type}[] {{ {parameters} }}, {NEW} {OBJECT}[] {{ {arguments} }}, {reply}{result_class})"
+            "{entry}({address}, {NEW} {wire_type}[] {{ {parameters} }}, {NEW} {OBJECT}[] {{ {arguments} }}, {reply}{result_class})"
         );
         if reply == format!("{EXPORT_SCALAR}.UNIT") {
             self.code.line(format!("{call};"));

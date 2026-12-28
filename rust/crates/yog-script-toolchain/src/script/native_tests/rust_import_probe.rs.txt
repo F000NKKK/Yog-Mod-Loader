@@ -118,6 +118,7 @@ fn main() {
     // Calling before host registration must fail without installing private
     // address atoms. Real call_export guard then allows host resolution.
     assert!(std::panic::catch_unwind(yog_script_native::ys_ReadZero).is_err());
+    assert!(yog_script_native::ys_TryMissing());
     assert!(ATOMS.lock().unwrap().is_empty());
     let mut registry = unsafe { Registry::from_raw(&API) };
     for entry in yog_api::__yog_export_registry().lock().iter() {
@@ -177,5 +178,20 @@ fn main() {
     assert!(std::panic::catch_unwind(yog_script_native::ys_CheckBadResultFloat).is_err());
     assert!(std::panic::catch_unwind(yog_script_native::ys_CheckBadResultText).is_err());
     assert_eq!(RESULT_CALLS.load(Ordering::Relaxed), 12);
-    println!("PASS native Rust imports: actual #[yog_export] handlers; scalar and record 17 successes/6 failures, Result 10 successful caller outcomes/8 explicit failures");
+    assert_eq!(yog_script_native::ys_TryReadLevel(dim, 255, 7), 255);
+    assert_eq!(yog_script_native::ys_TryReadLevel(dim, 9, 7), 7);
+    assert!(yog_script_native::ys_TryError(dim, 9));
+    assert!(!yog_script_native::ys_TryError(dim, 255));
+    assert!(yog_script_native::ys_TryEmitOk(dim, 0));
+    assert!(!yog_script_native::ys_TryEmitOk(dim, 1));
+    assert!(yog_script_native::ys_TryMissing());
+    assert!(yog_script_native::ys_TryFailed());
+    assert!(yog_script_native::ys_TryBad());
+    assert!(yog_script_native::ys_TryBadWidth());
+    assert!(yog_script_native::ys_TryBadUnit());
+    assert!(yog_script_native::ys_TryBadText());
+    assert!(yog_script_native::ys_TryMalformed());
+    assert_eq!(RESULT_CALLS.load(Ordering::Relaxed), 18);
+    println!("PASS native Rust imports: actual #[yog_export] handlers; scalar and record 17 successes/6 failures, Result 10 successful caller outcomes/8 explicit failures; optional Result 14 outcomes");
+
 }

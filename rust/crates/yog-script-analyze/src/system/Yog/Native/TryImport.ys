@@ -1,0 +1,8 @@
+namespace Yog.Native;
+
+/// Calls a typed Rust export, returning null when transport fails or its
+/// reply is invalid. The nullable return must be System.Result<T, E>?:
+/// a successfully received Err remains an error result, not null.
+/// Argument encoding errors are not transport failures. Use Import for
+/// required exports or nullable values encoded inside the wire schema.
+public sealed class TryImport(string address) : Attribute {}

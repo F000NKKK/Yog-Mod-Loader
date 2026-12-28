@@ -45,6 +45,11 @@ pub(super) fn local(
     let Some(Type::Nullable(item)) = types.of(value) else {
         return Ok(None);
     };
+    if let Some(code) = crate::native::rust_import::result::optional_local(
+        item, declared, value, mutable, types, scope,
+    ) {
+        return code.map(|code| Some((item.as_ref().clone(), code)));
+    }
     if let Some(code) = super::sdk_record::local(item, declared, value, mutable, types, scope) {
         return code.map(|code| Some((item.as_ref().clone(), code)));
     }
@@ -164,6 +169,9 @@ pub(super) fn lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             return Err("native nullable value lookup requires the exact nullable binding".into());
         }
         return ident("v", name);
+    }
+    if crate::native::rust_import::result::direct_optional(value, types, scope) {
+        return super::call_result_import(value, types, scope);
     }
     if let Some(plan) = types.value_window(value)
         && linq::nullable_terminal(&plan.terminal)

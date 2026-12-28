@@ -137,15 +137,13 @@ macro_rules! bus_api {
 }
 pub const BUS_CALL: &str = concat!(bus_api!(), sep!(), "call");
 /// Typed scalar calls to Rust exports, distinct from packed service records.
-pub const EXPORT_CALL: &str = concat!(
-    java_root!(),
-    sep!(),
-    "api",
-    sep!(),
-    "YogExportCalls",
-    sep!(),
-    "call"
-);
+macro_rules! export_api {
+    () => {
+        concat!(java_root!(), sep!(), "api", sep!(), "YogExportCalls")
+    };
+}
+pub const EXPORT_CALL: &str = concat!(export_api!(), sep!(), "call");
+pub const EXPORT_TRY_CALL: &str = concat!(export_api!(), sep!(), "tryCall");
 pub const EXPORT_SCALAR: &str = concat!(java_root!(), sep!(), "api", sep!(), "YogExportScalar");
 pub const EXPORT_TYPE: &str = concat!(java_root!(), sep!(), "api", sep!(), "YogExportType");
 pub const EXPORT_RECORD: &str = concat!(java_root!(), sep!(), "api", sep!(), "YogExportRecord");

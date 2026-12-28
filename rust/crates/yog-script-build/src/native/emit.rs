@@ -417,10 +417,10 @@ impl Scope<'_> {
 }
 
 pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
-    if types
-        .of(e)
-        .is_some_and(|ty| super::rust_import::result::is_result(ty, types))
-    {
+    if types.of(e).is_some_and(|ty| {
+        super::rust_import::result::is_result(ty, types)
+            || super::rust_import::result::is_optional(ty, types)
+    }) {
         return Err(
             "native Rust Result cannot escape an import receiver or immutable local".into(),
         );
@@ -941,7 +941,9 @@ pub(super) fn call_result_import(e: &Expr, types: &Types, scope: &Scope<'_>) -> 
     let ExprKind::Call { callee, args } = &e.kind else {
         return Err("expected native Rust import call".into());
     };
-    if !super::rust_import::result::direct(e, types, scope) {
+    if !super::rust_import::result::direct(e, types, scope)
+        && !super::rust_import::result::direct_optional(e, types, scope)
+    {
         return Err("expected native Rust Result import".into());
     }
     call(e, callee, args, types, scope)

@@ -139,3 +139,62 @@ fn native_import_result_does_not_escape_its_checked_lexical_owner() {
         );
     }
 }
+
+#[test]
+fn try_import_native_nullable_result_does_not_escape_lexical_owner() {
+    let source = lower_project(&[
+        NativeSource {
+            name: "ImportPosition.ys",
+            text: POSITION,
+        },
+        NativeSource {
+            name: "Imports.ys",
+            text: IMPORTS,
+        },
+        NativeSource {
+            name: "Caller.ys",
+            text: CALLER,
+        },
+    ])
+    .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(
+        source
+            .code
+            .contains("Option<::std::result::Result<u8, String>>"),
+        "{}",
+        source.code
+    );
+    assert!(
+        source
+            .code
+            .contains(".as_ref().expect(\"checked non-null Rust Result\")"),
+        "{}",
+        source.code
+    );
+    for caller in [
+        "mod Caller { static bool Read() { let mut r = PipeImports.TryMissing(); return r == null; } }",
+        "mod Caller { static bool Read() { let r = PipeImports.TryMissing(); let alias = r; return alias == null; } }",
+        "mod Caller { static Result<u8, string>? Read() => PipeImports.TryMissing(); }",
+        "mod Caller { static bool Read() { let r = PipeImports.TryMissing(); return r.IsOk(); } }",
+        "public class Caller { public static bool Read() => PipeImports.TryMissing() == null; }",
+    ] {
+        assert!(
+            lower_project(&[
+                NativeSource {
+                    name: "ImportPosition.ys",
+                    text: POSITION
+                },
+                NativeSource {
+                    name: "Imports.ys",
+                    text: IMPORTS
+                },
+                NativeSource {
+                    name: "Caller.ys",
+                    text: caller
+                },
+            ])
+            .is_err(),
+            "{caller}"
+        );
+    }
+}

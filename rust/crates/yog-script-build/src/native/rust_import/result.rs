@@ -49,6 +49,17 @@ pub(in crate::native) fn written(ty: &Type, types: &Types) -> Option<Reply> {
     Some(Reply { ok })
 }
 
+pub(super) fn written_optional(ty: &Type, types: &Types) -> Option<Reply> {
+    let TypeKind::Nullable(item) = &ty.kind else {
+        return None;
+    };
+    written(item, types)
+}
+
+pub(in crate::native) fn is_optional(value: &CheckedType, types: &Types) -> bool {
+    matches!(value, CheckedType::Nullable(item) if is_result(item, types))
+}
+
 pub(in crate::native) fn is_result(value: &CheckedType, types: &Types) -> bool {
     types.library_result()
         && matches!(value, CheckedType::Own(name, args) if name==system::RESULT && args.len()==2)
@@ -79,6 +90,44 @@ pub(in crate::native) fn direct(value: &Expr, types: &Types, scope: &emit::Scope
             .method(value)
             .is_some_and(|m| super::is_call(m, scope))
         && types.of(value).and_then(|t| checked(t, types)).is_some()
+}
+
+pub(in crate::native) fn direct_optional(
+    value: &Expr,
+    types: &Types,
+    scope: &emit::Scope<'_>,
+) -> bool {
+    matches!(&value.kind, ExprKind::Call { .. })
+        && types
+            .method(value)
+            .is_some_and(|m| super::is_call(m, scope))
+        && matches!(types.of(value), Some(CheckedType::Nullable(item)) if checked(item, types).is_some())
+}
+
+pub(in crate::native) fn optional_local(
+    item: &CheckedType,
+    declared: Option<&Type>,
+    value: &Expr,
+    mutable: bool,
+    types: &Types,
+    scope: &emit::Scope<'_>,
+) -> Option<Result<String>> {
+    if !is_result(item, types) {
+        return None;
+    }
+    Some((|| {
+        let reply = checked(item, types).ok_or("unsupported native Rust Result payload")?;
+        if mutable
+            || !direct_optional(value, types, scope)
+            || declared.is_some_and(|ty| written_optional(ty, types) != Some(reply))
+        {
+            return Err(
+                "native optional Rust Result requires an immutable local from a direct TryImport"
+                    .into(),
+            );
+        }
+        emit::call_result_import(value, types, scope)
+    })())
 }
 
 pub(in crate::native) fn local(
@@ -164,6 +213,16 @@ impl Receiver {
             && let ExprKind::Ident(name) = &expr.kind
         {
             emit::ident("v", name)?
+        } else if let ExprKind::Ident(name) = &expr.kind
+            && let Some((binding, item)) = scope.nullable_values.get(name)
+            && types.local_binding(expr) == Some(*binding)
+            && types.of(expr) == Some(item)
+            && checked(item, types) == Some(reply)
+        {
+            format!(
+                "({}).as_ref().expect(\"checked non-null Rust Result\")",
+                emit::ident("v", name)?
+            )
         } else {
             return Err(
                 "native Result receiver must be a direct import or its immutable local".into(),
