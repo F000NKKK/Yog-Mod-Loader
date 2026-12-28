@@ -831,8 +831,8 @@ static i64 Double(i64 x) => x * 2;
   The native backend supports a narrower checked subset of scalar and
   freshly constructed flat text-record arguments, and non-escaping scalar
   `Result<T, string>` replies (including nullable Copy scalar success); see [native export calls](bus.md#calling-a-rust-export-from-native-yog-script).
-- Public static scalar methods in selected stateless `mod` files call
-  one another directly, including checked calls to another source's
+- Public static scalar and void methods in selected stateless `mod` files call
+  one another directly, including ordered void call statements and checked calls to another source's
   authored module. The existing flattened `ys_Name` symbol remains the
   native ABI; private methods are reachable only within their owner,
   and duplicate native symbols or owners are rejected. Borrowed text

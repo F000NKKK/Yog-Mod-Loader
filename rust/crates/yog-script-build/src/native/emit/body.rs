@@ -584,6 +584,11 @@ impl<'a> Body<'a> {
             {
                 self.code.push_str(&format!("{};\n", result?));
             }
+            // The authored service may invoke another selected stateless
+            // module method as a statement, preserving effect order.
+            Stmt::Expr(e) if super::stateless_mod_call(e, self.types, &self.scope) => {
+                self.code.push_str(&format!("{};\n", self.emit(e)?));
+            }
             // A checked native instance call may execute as a void statement.
             Stmt::Expr(e)
                 if (self.scope.instance_receiver

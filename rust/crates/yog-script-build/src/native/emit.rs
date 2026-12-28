@@ -960,6 +960,28 @@ pub(super) fn call_result_import(e: &Expr, types: &Types, scope: &Scope<'_>) -> 
     call(e, callee, args, types, scope)
 }
 
+/// Admit a discarded void call only to a resolved selected stateless module.
+/// The ordinary call emitter still validates receiver, arguments and scope.
+pub(super) fn stateless_mod_call(value: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
+    if scope.stateless_mod.is_none() || !matches!(value.kind, ExprKind::Call { .. }) {
+        return false;
+    }
+    types.method(value).is_some_and(|method| {
+        method.ret == Type::Void
+            && method.owner_arity == 0
+            && method.owner.as_deref().is_some_and(|owner| {
+                (scope.stateless_mod == Some(owner)
+                    && scope.static_methods.contains(method.name.as_str()))
+                    || scope.classes.is_some_and(|classes| {
+                        classes
+                            .stateless_mod_methods
+                            .get(owner)
+                            .is_some_and(|members| members.contains(method.name.as_str()))
+                    })
+            })
+    })
+}
+
 fn call(
     expression_node: &Expr,
     callee: &Expr,

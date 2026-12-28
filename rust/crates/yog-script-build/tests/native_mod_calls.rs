@@ -138,3 +138,79 @@ fn same_authored_stateless_module_calls_execute_on_the_jvm() {
     };
     assert_eq!(value, "PASS");
 }
+
+#[test]
+fn stateless_void_services_execute_in_order_without_an_instance() {
+    let source = r#"
+mod SignalService {
+    private static void RequireDivisor(i32 value) {
+        let quotient = 1 / value;
+        if (quotient == 0) { return; }
+    }
+    public static void Sequence(i32 value) {
+        RequireDivisor(value);
+        RequireDivisor(value + 1);
+    }
+}
+"#;
+    let caller = r#"
+mod CableService {
+    public static void Step(i32 value) {
+        SignalService.Sequence(value);
+        SignalService.Sequence(value + 2);
+    }
+}
+"#;
+    let output = lower_project(&[
+        NativeSource {
+            name: "SignalService.ys",
+            text: source,
+        },
+        NativeSource {
+            name: "CableService.ys",
+            text: caller,
+        },
+    ])
+    .unwrap_or_else(|e| panic!("{e:#?}"));
+    let dir = std::env::temp_dir().join(format!("yog-native-void-service-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("main.rs");
+    let exe = dir.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    fs::write(&src, format!("{}\nfn main() {{ ys_Step(40); for value in [-3,-2,-1,0] {{ assert!(std::panic::catch_unwind(|| ys_Step(value)).is_err()); }} }}", output.code)).unwrap();
+    for flags in [&[][..], &["-O"][..]] {
+        let rustc = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&src)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            rustc.status.success(),
+            "{}",
+            String::from_utf8_lossy(&rustc.stderr)
+        );
+        assert!(Command::new(&exe).status().unwrap().success());
+    }
+    fs::remove_dir_all(dir).unwrap();
+    for rejected in [
+        "mod Consumer { public static void Read(i32 value) { SignalService.RequireDivisor(value); } }",
+        "public sealed class Consumer { public static void Read(i32 value) { SignalService.Sequence(value); } }",
+    ] {
+        assert!(
+            lower_project(&[
+                NativeSource {
+                    name: "SignalService.ys",
+                    text: source
+                },
+                NativeSource {
+                    name: "Consumer.ys",
+                    text: rejected
+                },
+            ])
+            .is_err(),
+            "{rejected}"
+        );
+    }
+}
