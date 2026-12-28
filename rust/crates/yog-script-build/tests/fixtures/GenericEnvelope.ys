@@ -1,0 +1,5 @@
+public sealed class GenericEnvelope<T> {
+    private T _payload;
+    public GenericEnvelope(T payload) { _payload = payload; }
+    public T Payload => _payload;
+}

@@ -75,10 +75,22 @@ impl Gen<'_> {
         let Some(Type::Own(_, given)) = self.types.of(e) else {
             return None;
         };
-        let class = self.class_literal(given.first()?)?;
+        let array = given.first()?;
+        let class = self.class_literal(array)?;
+        // A class literal for List<Shared<T>>[] is List[].class. Java
+        // infers Task1<List[]> from the helper, which cannot directly be
+        // cast to Task1<List<Shared<T>>[]> even though the checked Yog
+        // result and materialized runtime array are exact. Bridge only
+        // erased parameterized arrays; scalar/reifiable arrays stay direct.
+        let java = self.java(array, false);
+        let bridge = if erased(&java) == java {
+            String::new()
+        } else {
+            format!("({OBJECT}) ")
+        };
         use yog_script_ids::jvm::generics::{ARRAY_TASK, GENERICS};
         Some(format!(
-            "(({}) {GENERICS}.{ARRAY_TASK}({called}, {class}))",
+            "(({}) {bridge}{GENERICS}.{ARRAY_TASK}({called}, {class}))",
             self.java(self.types.of(e)?, false)
         ))
     }

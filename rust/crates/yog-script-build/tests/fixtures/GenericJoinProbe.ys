@@ -1,0 +1,26 @@
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+public static class GenericJoinProbe {
+    public static async Task<Shared<i64>[]> Join(Task<Shared<i64>> first, Task<Shared<i64>> second) {
+        let combined = Task.WhenAll(first, second, first.ConfigureAwait(false));
+        return await combined;
+    }
+
+    public static Task<List<Shared<i64>>[]> Nested(Task<List<Shared<i64>>> first,
+            Task<List<Shared<i64>>> second) {
+        return Task.WhenAll(first, second);
+    }
+
+    public static GenericEnvelope<List<Shared<i64>>> Wrap(List<Shared<i64>> value) {
+        return new GenericEnvelope<List<Shared<i64>>>(move value);
+    }
+
+    public static async Task<GenericEnvelope<List<Shared<i64>>>[]> Custom(
+            Task<GenericEnvelope<List<Shared<i64>>>> first,
+            Task<GenericEnvelope<List<Shared<i64>>>> second) {
+        return await Task.WhenAll(first, second, first);
+    }
+
+    public static Task<Shared<i64>[]> Empty() => Task.WhenAll<Shared<i64>>();
+}

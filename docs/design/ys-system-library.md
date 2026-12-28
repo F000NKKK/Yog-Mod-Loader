@@ -1044,6 +1044,16 @@ original exception rather than leaving it pending. Completion observers
 remain outside that operation: an observer failure is propagated after
 all observers are notified, without replacing an already successful result.
 
+A typed JVM join also preserves a closed generic result such as
+`Task<List<Shared<i64>>[]>` or an authored nested generic class array.
+The checked target type remains parameterized; the reified class literal
+is the legal erased Java array class, and the compiler bridges only the
+generic cast that Java cannot express directly. The runtime materializes
+that exact component array, so the existing adapter returns it without
+another array copy. Primitive and nonparameterized reference array
+emission remains unchanged; repeated await, duplicate references,
+empty arrays, failure and cancellation retain their previous semantics.
+
 `Task.Delay(Seconds, CancellationToken)` and
 `Task.Delay(TimeSpan, CancellationToken)` accept finite nonnegative
 intervals on JVM. The same side tick queue drives expiry on a game thread;

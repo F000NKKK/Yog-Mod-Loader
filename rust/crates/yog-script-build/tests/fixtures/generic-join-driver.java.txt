@@ -1,0 +1,51 @@
+((java.util.function.Supplier<String>) () -> {
+    var first=new dev.yog.script.Shared<>(7L);
+    var second=new dev.yog.script.Shared<>(9L);
+    var left=new dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<Long>>();
+    var right=new dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<Long>>();
+    var joined=t.GenericJoinProbeScript.GenericJoinProbe.Join(left,right);
+    right.finish(second);
+    if(joined.IsCompleted()) return "arrived early";
+    left.finish(first);
+    var items=joined.Result();
+    if(items.length!=3||items[0]!=first||items[1]!=second||items[2]!=first||joined.Result()!=items)
+        return "identity or order changed";
+    if(items.getClass().getComponentType()!=dev.yog.script.Shared.class) return "erased array layout";
+    var aList=new dev.yog.script.collections.generic.List<dev.yog.script.Shared<Long>>();
+    var bList=new dev.yog.script.collections.generic.List<dev.yog.script.Shared<Long>>();
+    aList.Add(first);bList.Add(second);
+    var nested=t.GenericJoinProbeScript.GenericJoinProbe.Nested(
+        dev.yog.script.threading.tasks.Task.FromResult(aList),
+        dev.yog.script.threading.tasks.Task.FromResult(bList));
+    var rows=nested.Result();
+    if(rows.length!=2||rows[0]!=aList||rows[1]!=bList||
+        rows[1].get_Item(0).Value()!=9L||
+        rows.getClass().getComponentType()!=dev.yog.script.collections.generic.List.class)
+        return "nested generic array layout";
+    var customA=t.GenericJoinProbeScript.GenericJoinProbe.Wrap(aList);
+    var customB=t.GenericJoinProbeScript.GenericJoinProbe.Wrap(bList);
+    var custom=t.GenericJoinProbeScript.GenericJoinProbe.Custom(
+        dev.yog.script.threading.tasks.Task.FromResult(customA),
+        dev.yog.script.threading.tasks.Task.FromResult(customB)).Result();
+    if(custom.length!=3||custom[0]!=customA||custom[1]!=customB||custom[2]!=customA||
+        custom[1].Payload().get_Item(0).Value()!=9L||
+        custom.getClass().getComponentType()!=t.GenericEnvelopeScript.GenericEnvelope.class)
+        return "custom generic array layout";
+    var empty=t.GenericJoinProbeScript.GenericJoinProbe.Empty().Result();
+    if(empty.length!=0||empty.getClass().getComponentType()!=dev.yog.script.Shared.class)
+        return "empty generic array layout";
+    var failed=new dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<Long>>();
+    var companion=new dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<Long>>();
+    var rejected=t.GenericJoinProbeScript.GenericJoinProbe.Join(failed,companion);
+    var failure=new IllegalArgumentException("original");
+    failed.fail(failure);
+    if(!rejected.IsFaulted()||rejected.failureOf()!=failure||companion.IsCompleted())
+        return "failure changed";
+    var cancelled=new dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<Long>>();
+    var cancelledJoin=t.GenericJoinProbeScript.GenericJoinProbe.Join(cancelled,
+        dev.yog.script.threading.tasks.Task.FromResult(first));
+    cancelled.tryCancel();
+    if(!cancelledJoin.IsCanceled()||cancelledJoin.failureOf()!=cancelled.failureOf())
+        return "cancellation changed";
+    return "PASS";
+}).get()

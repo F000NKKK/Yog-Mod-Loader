@@ -67,10 +67,7 @@ public static class DynamicJoinProbe {
     public static async Task<Shared<i32>> CountAfter(Scope scope, Task gate, Task<Shared<i64>> companion) {
         await gate;
         let other = scope.ResolveAsync<i64>();
-        Task first = other;
-        Task extra = companion;
-        await Task.WhenAll(first, extra, first.ConfigureAwait(false));
-        let value = await other;
-        return new Shared<i32>(value.Value > 0i64 ? 31 : 32);
+        let values = await Task.WhenAll(other, companion, other.ConfigureAwait(false));
+        return new Shared<i32>(values[0].Value > 0i64 ? 31 : 32);
     }
 }
