@@ -83,6 +83,8 @@ pub(super) fn checked_type(ty: &Type) -> Result<String> {
 pub(super) struct Scope<'a> {
     pub(super) host_services: Option<&'a std::cell::Cell<bool>>,
     pub(super) borrowed_text: BTreeSet<usize>,
+    /// Exact immutable locals that own decoded nullable SDK text, not aliases.
+    pub(super) owned_nullable_text: BTreeSet<usize>,
     pub(super) native_event_parameter: Option<(usize, &'a yog_script_analyze::yog::NativeEvent)>,
     pub(super) callbacks: BTreeMap<usize, callbacks::Callback>,
     pub collections: yog_script_analyze::CollectionKinds,

@@ -14,6 +14,12 @@ pub(in crate::native) fn written_string(ty: &Written) -> bool {
     matches!(&ty.kind, TypeKind::Path { path, args } if args.is_empty() && path.len() == 1 && path[0].text == yog_script_analyze::words::string::WORD.text)
 }
 
+/// A nullable owned SDK result is allowed only at the stateless linked
+/// Rust boundary, never as an ordinary borrowed text return or provider.
+pub(in crate::native) fn written_optional_string(ty: &Written) -> bool {
+    matches!(&ty.kind, TypeKind::Nullable(item) if written_string(item))
+}
+
 /// Text comes from a proved local/parameter or a plain literal. SDK field
 /// projections are handled by the event emitter before this pass.
 pub(super) fn read(e: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<String>> {
@@ -37,7 +43,9 @@ pub(super) fn read(e: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<
                 match part {
                     StrSeg::Text(text) => value.push_str(text),
                     _ => {
-                        return Err("native text interpolation requires owned string support".into());
+                        return Err(
+                            "native text interpolation requires owned string support".into()
+                        );
                     }
                 }
             }

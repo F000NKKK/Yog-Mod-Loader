@@ -75,6 +75,44 @@ pub(super) fn local(
     Ok(Some((item.as_ref().clone(), code)))
 }
 
+/// The SDK decoder owns this nullable text. Accept only the checked service
+/// expression, never an arbitrary borrowed string or a provider result.
+pub(super) fn owned_sdk_text(
+    value: &Expr,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    if !matches!(types.of(value), Some(Type::Nullable(item)) if item.as_ref() == &Type::String) {
+        return None;
+    }
+    let ExprKind::Call { callee, args } = &value.kind else {
+        return None;
+    };
+    super::sdk_service::call(value, callee, args, types, scope)
+}
+
+pub(super) fn owned_text_return(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
+    if matches!(value.kind, ExprKind::Null) {
+        return Ok("None".into());
+    }
+    if types.conversion(value).is_some() || types.recast(value).is_some() {
+        return Err("native nullable text return requires its exact checked type".into());
+    }
+    if let Some(result) = owned_sdk_text(value, types, scope) {
+        return result;
+    }
+    if let Some((name, item)) = binding(value, types, scope)
+        && item == &Type::String
+        && matches!(types.of(value), Some(Type::Nullable(inner)) if inner.as_ref() == item)
+        && types
+            .local_binding(value)
+            .is_some_and(|id| scope.owned_nullable_text.contains(&id))
+    {
+        return ident("v", name);
+    }
+    Err("native nullable text return requires a direct SDK result or its owning local".into())
+}
+
 /// Values outside a null test/coalesce can be read only after the analyzer
 /// has narrowed the exact immutable binding to its value. No unchecked
 /// unwrapping or additional lookup is introduced.

@@ -38,6 +38,11 @@ impl<'a> Body<'a> {
     }
 
     fn return_value(&mut self, e: &Expr) -> Result<()> {
+        if self.result == "Option<String>" {
+            let code = nullable::owned_text_return(e, self.types, &self.scope)?;
+            self.code.push_str(&format!("return {code};\n"));
+            return Ok(());
+        }
         if self.scope.owner.is_some()
             && self.result.starts_with("Vec<")
             && !(matches!(e.kind, ExprKind::NewArray { .. })
@@ -230,10 +235,15 @@ impl<'a> Body<'a> {
                 {
                     self.code
                         .push_str(&format!("let {} = {code};\n", ident("v", &name.text)?));
-                    self.scope.nullable_values.insert(
-                        name.text.clone(),
-                        (yog_script_analyze::Types::binding_id(name), item),
-                    );
+                    let binding = yog_script_analyze::Types::binding_id(name);
+                    if item == Type::String
+                        && nullable::owned_sdk_text(value, self.types, &self.scope).is_some()
+                    {
+                        self.scope.owned_nullable_text.insert(binding);
+                    }
+                    self.scope
+                        .nullable_values
+                        .insert(name.text.clone(), (binding, item));
                     return Ok(());
                 }
                 if let Some(code) = self.scope.borrowed_row_local(

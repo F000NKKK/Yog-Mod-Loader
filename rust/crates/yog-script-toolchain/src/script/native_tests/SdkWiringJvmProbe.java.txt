@@ -3,6 +3,7 @@ import dev.yog.bus.YogServices.Block.RedstonePower;
 import dev.yog.bus.YogServices.Block.SetRedstoneOutput;
 import dev.yog.bus.YogServices.Block.State;
 import dev.yog.bus.YogServices.World.Time;
+import dev.yog.bus.YogServices.Entity.Nbt;
 import dev.yog.bus.YogTypes.BlockPos;
 import java.util.ArrayList;
 import java.util.List;
@@ -51,6 +52,16 @@ public class SdkWiringJvmProbe {
                 default -> null;
             };
         }),true);
+        var nbtReads = new java.util.concurrent.atomic.AtomicInteger();
+        equal(Nbt.provide(req -> {
+            nbtReads.incrementAndGet();
+            return switch (req.uuid()) {
+                case "test:live" -> "{Inventory:[{id:\"minecraft:stone\"}]}";
+                case "test:empty" -> "";
+                case "test:unicode" -> "п🌍";
+                default -> null;
+            };
+        }),true);
         new Wiring();
         for (String dim : List.of("test:live", "test:zero", "test:missing")) {
             int power = dim.equals("test:live") ? 15 : dim.equals("test:zero") ? 0 : -1;
@@ -79,8 +90,13 @@ public class SdkWiringJvmProbe {
             equal(invoke("StateMeasure",readText,dim,pos.x(),pos.y(),pos.z(),"п🌍"),
                   value == null ? 103 : 2 * value.length());
             equal(invoke("HasState",read,dim,pos.x(),pos.y(),pos.z()),value != null);
-            equal(stateReads.get()-before,5);
+            equal(invoke("StateOwned",read,dim,pos.x(),pos.y(),pos.z()),value);
+            equal(stateReads.get()-before,6);
+            String nbt = dim.equals("test:live") ? "{Inventory:[{id:\"minecraft:stone\"}]}" : value;
+            int nbtBefore = nbtReads.get();
+            equal(invoke("EntityNbt",new Class<?>[]{String.class},dim),nbt);
+            equal(nbtReads.get()-nbtBefore,1);
         }
-        System.out.println("PASS JVM SDK frames: world redstone, absent result, world time, nullable text (20 exactly-once calls)");
+        System.out.println("PASS JVM SDK frames: world redstone, absent result, world time, nullable owned text (28 exactly-once calls)");
     }
 }

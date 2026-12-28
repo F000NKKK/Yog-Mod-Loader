@@ -59,7 +59,9 @@ fn explicit_positions_and_optional_results_preserve_both_backends() {
 fn unsupported_sdk_effects_or_value_layouts_remain_compile_errors() {
     for source in [
         "mod M { static string F() => Game.Dir(); }",
-        "mod M { static string? F(string dim) => new World(dim).State(new BlockPos(0,0,0)); }",
+        "mod M { static string? F(string dim) { let state = new World(dim).State(new BlockPos(0,0,0)); let alias = state; return alias; } }",
+        "mod M { static string? F(string dim) { let state = new World(dim).State(new BlockPos(0,0,0)); { let alias = state; { let state = alias; return state; } } } }",
+        "mod M { [Provide(\"m:f\")] static string? F(string dim) => new World(dim).State(new BlockPos(0,0,0)); }",
         "mod M { static bool F(string dim) { let mut state = new World(dim).State(new BlockPos(0,0,0)); return state != null; } }",
         "mod M { static bool F(string dim) { let state = new World(dim).State(new BlockPos(0,0,0)); state = null; return state != null; } }",
         "mod M { static i32 F(string dim) => (new World(dim).State(new BlockPos(0,0,0)) ?? \"fallback\").Length; }",
@@ -115,4 +117,23 @@ fn nullable_sdk_text_can_be_read_after_checked_narrowing() {
     let java = yog_script_java::compile("M.ys", source, &checked, "yogscript.m")
         .unwrap_or_else(|e| panic!("{e:#?}"));
     assert!(java.source.contains("YogServices.Block.State"));
+}
+
+#[test]
+fn nullable_sdk_text_moves_its_owned_result_to_the_native_boundary() {
+    let source = r#"mod M {
+        public static string? Nbt(string uuid) => new Entity(uuid).Nbt();
+        public static string? State(string dim) {
+            let state = new World(dim).State(new BlockPos(0,0,0));
+            let alias = state;
+            if (alias == null) { return null; }
+            return state;
+        }
+    }"#;
+    let native = lower("M.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(native.requires_sdk());
+    assert!(native.code.contains("Option<String>"));
+    assert!(native.code.contains("::yog_api::event::entity::Nbt"));
+    assert!(native.code.contains("return v_state;"));
+    assert!(!native.code.contains("v_state.clone()"));
 }

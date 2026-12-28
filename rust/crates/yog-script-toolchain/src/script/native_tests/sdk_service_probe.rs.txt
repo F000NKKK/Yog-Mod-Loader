@@ -1,5 +1,6 @@
 use yog_api::{BlockPos, Service};
-use yog_api::event::{block::{Place, RedstonePower, SetRedstoneOutput, State}, game::ModLoaded, world::Time};
+use yog_api::event::{block::{Place, RedstonePower, SetRedstoneOutput, State}, entity::Nbt, game::ModLoaded, world::Time};
+static NBT_READS: AtomicUsize = AtomicUsize::new(0);
 static STATE_READS: AtomicUsize = AtomicUsize::new(0);
 static OUTPUTS: Mutex<Vec<(String, BlockPos, i32)>> = Mutex::new(Vec::new());
 unsafe extern "C" fn sdk_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *const YogReply) -> YogStatus {
@@ -26,6 +27,17 @@ unsafe extern "C" fn sdk_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *
             "test:bad" => vec![255],
             _ => return status::NO_HANDLER,
         }
+    } else if id == address(Nbt::ADDRESS) {
+        let Some(request) = Nbt::from_bytes(bytes) else { return status::BAD_PAYLOAD };
+        NBT_READS.fetch_add(1, Ordering::Relaxed);
+        match request.uuid.as_str() {
+            "test:live" => Some(r#"{Inventory:[{id:"minecraft:stone"}]}"#.to_string()).to_bytes(),
+            "test:empty" => Some(String::new()).to_bytes(),
+            "test:unicode" => Some("п🌍".to_string()).to_bytes(),
+            "test:missing" => None::<String>.to_bytes(),
+            "test:bad" => vec![255],
+            _ => return status::NO_HANDLER,
+        }
     } else if id == address(SetRedstoneOutput::ADDRESS) {
         let Some(request) = SetRedstoneOutput::from_bytes(bytes) else { return status::BAD_PAYLOAD };
         OUTPUTS.lock().unwrap().push((request.dim.clone(), request.pos, request.level));
@@ -44,6 +56,7 @@ unsafe extern "C" fn sdk_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *
 }
 fn main() {
     assert!(!yog_script_native::ys_Loaded("yog-pipes")); // no registered host
+    assert_eq!(yog_script_native::ys_EntityNbt("test:live"), None);
     unsafe { yog_mod_register(&API, c"native-sdk-probe".as_ptr()); }
     assert!(yog_script_native::ys_Loaded("yog-pipes"));
     assert!(!yog_script_native::ys_Loaded("other"));
@@ -78,7 +91,19 @@ fn main() {
         let size = value.map_or(103, |s| 2 * s.encode_utf16().count() as i32);
         assert_eq!(yog_script_native::ys_StateMeasure(dim,pos.x,pos.y,pos.z,"п🌍"),size);
         assert_eq!(yog_script_native::ys_HasState(dim,pos.x,pos.y,pos.z),value.is_some());
-        assert_eq!(STATE_READS.load(Ordering::Relaxed)-before,5);
+        let owned = yog_script_native::ys_StateOwned(dim,pos.x,pos.y,pos.z);
+        assert_eq!(owned.as_deref(),value);
+        assert_eq!(STATE_READS.load(Ordering::Relaxed)-before,6);
     }
-    println!("PASS native SDK frames: world redstone, absent/malformed reply, mod lookup, world time, nullable text (30 exactly-once calls)");
+    for (uuid, expected) in [
+        ("test:live", Some(r#"{Inventory:[{id:"minecraft:stone"}]}"#)),
+        ("test:empty", Some("")), ("test:unicode", Some("п🌍")),
+        ("test:missing", None), ("test:bad", None), ("test:unavailable", None)
+    ] {
+        let before = NBT_READS.load(Ordering::Relaxed);
+        let owned = yog_script_native::ys_EntityNbt(uuid);
+        assert_eq!(owned.as_deref(),expected);
+        assert_eq!(NBT_READS.load(Ordering::Relaxed)-before,1);
+    }
+    println!("PASS native SDK frames: world redstone, absent/malformed reply, mod lookup, world time, nullable owned text (42 exactly-once calls)");
 }

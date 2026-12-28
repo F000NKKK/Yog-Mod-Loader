@@ -24,5 +24,12 @@ mod Wiring {
     }
     static bool HasState(string dim, i32 x, i32 y, i32 z) =>
         new World(dim).State(new BlockPos(x,y,z)) != null;
+    static string? EntityNbt(string uuid) => new Entity(uuid).Nbt();
+    static string? StateOwned(string dim, i32 x, i32 y, i32 z) {
+        let state = new World(dim).State(new BlockPos(x,y,z));
+        let alias = state;
+        if (alias == null) { return null; }
+        return state;
+    }
     static i64 Time(string dim) => new World(dim).Time() ?? -5_000_000_000;
 }

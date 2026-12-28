@@ -381,10 +381,16 @@ fn signature<'a>(decl: &Decl, method: &'a Method) -> Result<(&'a MethodBody, Str
         ));
     }
     let body = method.body.as_ref().ok_or("native function needs a body")?;
-    let ret = method
-        .ret
-        .as_ref()
-        .map_or_else(|| Ok("()".into()), emit::decl_type)?;
+    let ret = method.ret.as_ref().map_or_else(
+        || Ok("()".into()),
+        |ty| {
+            if decl.attributes.is_empty() && emit::text::written_optional_string(ty) {
+                Ok("Option<String>".into())
+            } else {
+                emit::decl_type(ty)
+            }
+        },
+    )?;
     Ok((body, ret))
 }
 

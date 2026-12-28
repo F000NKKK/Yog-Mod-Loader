@@ -1036,6 +1036,7 @@ fn native_sdk_calls_go_through_real_generated_mod_and_packed_bus() {
 
     let mut methods = String::new();
     let mut count = 0;
+    let mut owned_text_count = 0;
     for descriptor in yog_event::services() {
         let yog_data::Shape::Struct(shape) = &descriptor.shape else {
             continue;
@@ -1115,9 +1116,15 @@ fn native_sdk_calls_go_through_real_generated_mod_and_packed_bus() {
         };
         let args = args.join(", ");
         methods.push_str(&format!("static void Call{count}(string text, bool flag, i32 number, i64 longValue, f32 floatValue, f64 doubleValue) {{ {receiver}.{}({args}); }}\n",descriptor.name));
+        if matches!(&descriptor.reply, yog_data::Shape::Optional(inner) if matches!(inner(), yog_data::Shape::Str))
+        {
+            methods.push_str(&format!("static string? Owned{owned_text_count}(string text, bool flag, i32 number, i64 longValue, f32 floatValue, f64 doubleValue) => {receiver}.{}({args});\n",descriptor.name));
+            owned_text_count += 1;
+        }
         count += 1;
     }
     assert!(count > 10);
+    assert!(owned_text_count > 1);
     fs::write(
         f.0.join("src/Wiring.ys"),
         format!("mod Catalog {{ {methods} }}"),
@@ -1139,7 +1146,9 @@ fn native_sdk_calls_go_through_real_generated_mod_and_packed_bus() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    println!("PASS {count} catalog service signatures compile against real SDK");
+    println!(
+        "PASS {count} catalog service signatures and {owned_text_count} owned nullable text returns compile against real SDK"
+    );
 }
 
 #[test]
