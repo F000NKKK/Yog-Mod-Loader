@@ -23,6 +23,8 @@ pub use domains::lang::{format_translation, tag_name, tr, tr_args, translation};
 #[doc(hidden)]
 pub use messages::interop::{__yog_export_registry, __yog_serve, YogExportEntry};
 pub use messages::interop::{call_export, export_address};
+#[doc(hidden)]
+pub use messages::interop_result::{ExportResultScalar, call_export_result};
 pub use mods::registry::{Mod, ModInfo, Registry, UiHandled, close_ui, installed_mods, open_ui};
 pub use yog_gfx::{
     GfxContext, core as gfx_core, draw2d as gfx_draw2d, gl as gfx_gl, image as gfx_image,

@@ -206,6 +206,21 @@ impl<'a> Body<'a> {
                 value: Some(value),
                 mutable,
             } => {
+                if let Some(code) = crate::native::rust_import::result::local(
+                    declared.as_ref(),
+                    value,
+                    *mutable,
+                    self.types,
+                    &self.scope,
+                ) {
+                    self.code
+                        .push_str(&format!("let {} = {};\n", ident("v", &name.text)?, code?));
+                    self.scope
+                        .import_result_locals
+                        .insert(Types::binding_id(name));
+                    self.scope.nullable_values.remove(&name.text);
+                    return Ok(());
+                }
                 if self.types.of(value) == Some(&Type::String) {
                     if declared
                         .as_ref()
@@ -547,6 +562,19 @@ impl<'a> Body<'a> {
                         super::sdk_service::call(e, callee, args, self.types, &self.scope) =>
             {
                 self.code.push_str(&format!("let _ = {};\n", result?));
+            }
+            Stmt::Expr(e)
+                if self.types.of(e) == Some(&Type::Void)
+                    && let ExprKind::Call { callee, args } = &e.kind
+                    && let Some(result) = crate::native::rust_import::result::method(
+                        e,
+                        callee,
+                        args,
+                        self.types,
+                        &self.scope,
+                    ) =>
+            {
+                self.code.push_str(&format!("{};\n", result?));
             }
             // A checked native instance call may execute as a void statement.
             Stmt::Expr(e)

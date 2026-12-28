@@ -412,6 +412,13 @@ fn check_with_editor<'d>(
                         .eq(yog_script_ids::system::THREADING_CHANNELS)
                 })
         });
+    let library_result = own
+        .get(yog_script_ids::system::RESULT, 2)
+        .is_some_and(|ty| ty.library)
+        && own
+            .namespaces
+            .get(yog_script_ids::system::RESULT)
+            .is_some_and(|ns| ns == &[yog_script_ids::system::ROOT]);
     let library_math = own
         .get(yog_script_ids::system::MATH, 0)
         .is_some_and(|ty| ty.library)
@@ -468,6 +475,7 @@ fn check_with_editor<'d>(
             types.library_cancellation_token = library_cancellation_token;
             types.library_cancellation_source = library_cancellation_source;
             types.library_math = library_math;
+            types.library_result = library_result;
             types.library_delegates = library_delegates;
             types.library_channels = library_channels;
             types.library_channel_iteration = library_channel_iteration;

@@ -84,6 +84,7 @@ pub(super) fn checked_type(ty: &Type) -> Result<String> {
 pub(super) struct Scope<'a> {
     pub(super) host_services: Option<&'a std::cell::Cell<bool>>,
     pub(super) borrowed_text: BTreeSet<usize>,
+    pub(super) import_result_locals: BTreeSet<usize>,
     /// Exact immutable locals that own decoded nullable SDK text, not aliases.
     pub(super) owned_nullable_text: BTreeSet<usize>,
     pub(super) native_event_parameter: Option<(usize, &'a yog_script_analyze::yog::NativeEvent)>,
@@ -416,6 +417,14 @@ impl Scope<'_> {
 }
 
 pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
+    if types
+        .of(e)
+        .is_some_and(|ty| super::rust_import::result::is_result(ty, types))
+    {
+        return Err(
+            "native Rust Result cannot escape an import receiver or immutable local".into(),
+        );
+    }
     if types
         .local_binding(e)
         .is_some_and(|binding| scope.callbacks.contains_key(&binding))
@@ -926,6 +935,18 @@ fn mentions_local(expr: &Expr, name: &str, types: &Types) -> bool {
 }
 
 /// Only resolved exact calls, including public static members of selected native classes.
+/// The only value-producing path for a native import Result; ordinary
+/// expression emission never exposes its owned layout as a generic value.
+pub(super) fn call_result_import(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
+    let ExprKind::Call { callee, args } = &e.kind else {
+        return Err("expected native Rust import call".into());
+    };
+    if !super::rust_import::result::direct(e, types, scope) {
+        return Err("expected native Rust Result import".into());
+    }
+    call(e, callee, args, types, scope)
+}
+
 fn call(
     expression_node: &Expr,
     callee: &Expr,
@@ -933,6 +954,11 @@ fn call(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
+    if let Some(result) =
+        super::rust_import::result::method(expression_node, callee, args, types, scope)
+    {
+        return result;
+    }
     if let Some(result) = sdk_service::call(expression_node, callee, args, types, scope) {
         return result;
     }

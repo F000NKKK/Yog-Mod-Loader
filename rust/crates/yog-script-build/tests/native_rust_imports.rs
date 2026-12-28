@@ -109,3 +109,33 @@ fn text_record_imports_do_not_enable_general_record_semantics() {
         );
     }
 }
+
+#[test]
+fn native_import_result_does_not_escape_its_checked_lexical_owner() {
+    for caller in [
+        "mod Caller { static bool Read() { let mut r = PipeImports.BadResult(); return r.IsOk(); } }",
+        "mod Caller { static bool Read() { let r = PipeImports.BadResult(); let alias = r; return alias.IsOk(); } }",
+        "mod Caller { static Result<u8, string> Read() => PipeImports.BadResult(); }",
+        "mod Caller { static bool Read() { let r = PipeImports.BadResult(); { let alias = r; { let r = alias; return r.IsOk(); } } } }",
+        "public class Caller { public static bool Read() => PipeImports.BadResult().IsOk(); }",
+    ] {
+        assert!(
+            lower_project(&[
+                NativeSource {
+                    name: "ImportPosition.ys",
+                    text: POSITION
+                },
+                NativeSource {
+                    name: "Imports.ys",
+                    text: IMPORTS
+                },
+                NativeSource {
+                    name: "Caller.ys",
+                    text: caller
+                },
+            ])
+            .is_err(),
+            "{caller}"
+        );
+    }
+}

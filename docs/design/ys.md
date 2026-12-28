@@ -826,7 +826,8 @@ static i64 Double(i64 x) => x * 2;
   than silently packed as another type. A transport failure is still an
   exception, distinct from an authored Rust `Err`.
   The native backend supports a narrower checked subset of scalar and
-  freshly constructed flat text-record arguments; see [native export calls](bus.md#calling-a-rust-export-from-native-yog-script).
+  freshly constructed flat text-record arguments, and non-escaping scalar
+  `Result<T, string>` replies; see [native export calls](bus.md#calling-a-rust-export-from-native-yog-script).
 - Native-only static mod functions can instead receive Rust callables as
   ordinary `Action` or `Func` parameters. Their checked scalar signatures
   become `impl FnMut(...)` in the generated Rust-facing API, so a Rust

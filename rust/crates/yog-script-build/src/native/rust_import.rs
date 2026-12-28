@@ -1,13 +1,14 @@
 //! Typed Rust exports use the existing packed Yog bus, not the framed service
 //! provider ABI. Native imports admit checked scalars and restricted wire records.
 use yog_script_analyze::{
-    MethodUse,
+    MethodUse, Types,
     ast::{Decl, ExprKind, Method, Modifier, StrSeg, Type, TypeKind},
 };
 
 use super::{Result, emit};
 
 mod record;
+pub(super) mod result;
 use record::wire_name;
 pub(super) use record::{record_argument, record_name, record_source};
 
@@ -115,6 +116,7 @@ pub(super) fn render(
     method: &Method,
     visibility: &str,
     scope: &emit::Scope<'_>,
+    types: &Types,
 ) -> Result<String> {
     validate_signature(declaration, method)?;
     let address = address(declaration)?;
@@ -128,12 +130,21 @@ pub(super) fn render(
             ))
         })
         .collect::<Result<Vec<_>>>()?;
-    let result = method
+    let reply = method
         .ret
         .as_ref()
-        .map(|t| scalar(t, false))
-        .transpose()?
-        .unwrap_or("()");
+        .and_then(|ty| result::written(ty, types));
+    let result = if let Some(reply) = reply {
+        reply.rust_type()
+    } else {
+        method
+            .ret
+            .as_ref()
+            .map(|t| scalar(t, false))
+            .transpose()?
+            .unwrap_or("()")
+            .to_owned()
+    };
     let parameters = params
         .iter()
         .map(|(name, ty)| {
@@ -147,7 +158,15 @@ pub(super) fn render(
         emit::ident("ys", &method.name.text)?
     );
     let request = render_request(&mut code, &params);
-    render_call(&mut code, address, result, &request);
+    if let Some(reply) = reply {
+        let (mod_id, symbol) = yog_ids::split(address);
+        code.push_str(&format!(
+            "::yog_api::call_export_result::<_, {}, String>({mod_id:?}, {symbol:?}, &{request}).expect({:?})\n",
+            reply.ok, format!("Native export {address} unavailable or invalid")
+        ));
+    } else {
+        render_call(&mut code, address, &result, &request);
+    }
     code.push_str("}\n");
     Ok(code)
 }

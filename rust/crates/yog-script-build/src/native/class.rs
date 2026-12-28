@@ -297,6 +297,7 @@ impl<'a> ClassSource<'a> {
                 method,
                 visibility(declaration),
                 &self.scope,
+                &self.checked.types,
             )?;
             if let Some(classes) = self.scope.classes {
                 classes.uses_sdk.set(true);

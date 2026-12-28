@@ -22,6 +22,7 @@ pub struct Types {
     pub(super) library_cancellation_token: bool,
     pub(super) library_cancellation_source: bool,
     pub(super) library_math: bool,
+    pub(super) library_result: bool,
     pub(super) library_delegates: Vec<(String, usize)>,
     pub(super) library_channels: bool,
     pub(super) library_channel_factory: bool,
@@ -224,6 +225,11 @@ impl Types {
     /// True only for the unshadowed bundled System.Math contract.
     pub fn library_math(&self) -> bool {
         self.library_math
+    }
+
+    /// True only for the unshadowed bundled System.Result contract.
+    pub fn library_result(&self) -> bool {
+        self.library_result
     }
 
     /// The resolved bundled Action/Func arity, not a same-named user type.

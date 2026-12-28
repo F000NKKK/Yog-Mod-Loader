@@ -39,6 +39,55 @@ fn channel(capability: String, pos: RustPosition, channel: u8) -> u8 {
     assert_eq!((pos.x, pos.y, pos.z), (-5, 64, 18));
     channel
 }
+static RESULT_ORDER: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+static RESULT_CALLS: AtomicUsize = AtomicUsize::new(0);
+fn checked_position(pos: RustPosition) {
+    assert_eq!((pos.dim.as_str(), pos.x, pos.y, pos.z), ("minecraft:overworld", 1, 2, 3));
+}
+#[yog_export]
+fn level(capability: String, pos: RustPosition, channel: u8) -> Result<u8, String> {
+    RESULT_CALLS.fetch_add(1, Ordering::Relaxed);
+    assert_eq!(capability, "redstone");
+    RESULT_ORDER.lock().unwrap().push("level");
+    checked_position(pos);
+    if channel == 255 { Ok(channel) } else { Err("@нет сети🌍".into()) }
+}
+#[yog_export]
+fn emit_result(pos: RustPosition, value: u8) -> Result<(), String> {
+    RESULT_CALLS.fetch_add(1, Ordering::Relaxed);
+    checked_position(pos);
+    if value == 0 { Ok(()) } else { Err("@нет сети🌍".into()) }
+}
+#[yog_export]
+fn fallback() -> u8 {
+    RESULT_ORDER.lock().unwrap().push("fallback");
+    7
+}
+#[yog_export]
+fn badresultfloat() -> yog_api::yog_data::Value {
+    use yog_api::yog_data::Value;
+    Value::Map([("ok".to_owned(), Value::Float(1.0))].into_iter().collect())
+}
+#[yog_export]
+fn badresulttext() -> yog_api::yog_data::Value {
+    use yog_api::yog_data::Value;
+    Value::Map([("err".to_owned(), Value::Str("@unescaped".into()))].into_iter().collect())
+}
+#[yog_export]
+fn badresult() -> yog_api::yog_data::Value {
+    use yog_api::yog_data::Value;
+    Value::Map([("ok".to_owned(), Value::Int(1)), ("err".to_owned(), Value::Str("x".into()))].into_iter().collect())
+}
+#[yog_export]
+fn badresultwidth() -> yog_api::yog_data::Value {
+    use yog_api::yog_data::Value;
+    Value::Map([("ok".to_owned(), Value::Int(256))].into_iter().collect())
+}
+#[yog_export]
+fn badresultunit() -> yog_api::yog_data::Value {
+    use yog_api::yog_data::Value;
+    Value::Map([("ok".to_owned(), Value::Bool(true))].into_iter().collect())
+}
 #[yog_export]
 fn failed() -> i32 { panic!("deliberate failing Rust export") }
 #[yog_export]
@@ -58,6 +107,12 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
     } else {
         status::NO_HANDLER
     }
+}
+fn panic_text<T: std::fmt::Debug>(call: impl FnOnce() -> T + std::panic::UnwindSafe) -> String {
+    let payload = std::panic::catch_unwind(call).expect_err("expected a panic");
+    payload.downcast_ref::<String>().cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+        .expect("panic text")
 }
 fn main() {
     // Calling before host registration must fail without installing private
@@ -100,5 +155,27 @@ fn main() {
     assert_eq!(CLEAR_CALLS.load(Ordering::Relaxed), 1);
     // Failure is not a successful zero, and it cannot poison later calls.
     assert_eq!(yog_script_native::ys_ReadOne(255), 255);
-    println!("PASS native Rust imports: actual #[yog_export] handlers, 17 successful calls, 6 explicit failures");
+    let dim = "minecraft:overworld";
+    assert_eq!(yog_script_native::ys_ReadLevel(dim, 255, 7), 255);
+    assert_eq!(yog_script_native::ys_ReadLevel(dim, 9, 7), 7);
+    assert!(yog_script_native::ys_CheckLevel(dim, 255));
+    assert!(!yog_script_native::ys_CheckLevel(dim, 9));
+    assert!(yog_script_native::ys_CheckError(dim, 9));
+    assert!(!yog_script_native::ys_CheckError(dim, 255));
+    assert_eq!(yog_script_native::ys_ExpectLevel(dim, 255, "failed"), 255);
+    assert_eq!(panic_text(|| yog_script_native::ys_ExpectLevel(dim, 9, "failed")), "failed: Err(@нет сети🌍)");
+    yog_script_native::ys_EmitLevel(dim, 0);
+    assert_eq!(panic_text(|| yog_script_native::ys_EmitLevel(dim, 1)), "`Unwrap()` on an error: Err(@нет сети🌍)");
+    assert!(std::panic::catch_unwind(yog_script_native::ys_CheckBadResult).is_err());
+    assert!(std::panic::catch_unwind(yog_script_native::ys_CheckBadResultWidth).is_err());
+    assert!(std::panic::catch_unwind(yog_script_native::ys_CheckBadResultUnit).is_err());
+    assert!(std::panic::catch_unwind(yog_script_native::ys_CheckMissingResult).is_err());
+    RESULT_ORDER.lock().unwrap().clear();
+    assert_eq!(yog_script_native::ys_EagerFallback(dim, 255), 255);
+    assert_eq!(yog_script_native::ys_EagerFallback(dim, 9), 7);
+    assert_eq!(*RESULT_ORDER.lock().unwrap(), vec!["level", "fallback", "level", "fallback"]);
+    assert!(std::panic::catch_unwind(yog_script_native::ys_CheckBadResultFloat).is_err());
+    assert!(std::panic::catch_unwind(yog_script_native::ys_CheckBadResultText).is_err());
+    assert_eq!(RESULT_CALLS.load(Ordering::Relaxed), 12);
+    println!("PASS native Rust imports: actual #[yog_export] handlers; scalar and record 17 successes/6 failures, Result 10 successful caller outcomes/8 explicit failures");
 }

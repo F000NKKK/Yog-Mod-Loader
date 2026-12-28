@@ -235,11 +235,21 @@ mod SignalReader {
 
 Field names need not match Rust; order and wire types must match.
 This record is a non-escaping wire value, not a general native Copy
-record: arbitrary local storage, nested records, custom bodies, record
-returns and `Result<T,E>` replies remain unsupported. The generated
-request owns its text for encoding and moves the record into a
-multi-argument frame without another clone. The established ABI and
-offline descriptor generator are unchanged.
+record: arbitrary local storage, nested records, custom bodies and record
+returns remain unsupported. The generated request owns its text for
+encoding and moves the record into a multi-argument frame without another
+clone.
+
+A stateless native import can now return `Result<T, string>` for one of
+the supported Copy scalar successes or unit (`Void`). Use the checked
+intrinsic's `IsOk()`, `IsErr()`, `Unwrap()`, `Expect(message)` or scalar
+`UnwrapOr(fallback)` directly or on an immutable local initialized by
+the import. It reads the same canonical tagged map as the JVM and does
+not need an extra owned value tree. The result cannot be aliased, mutated,
+returned or stored in a collection. Transport failure remains a failed
+call, not an authored `Err`; optional provider absence and generic
+record/Result payloads are not yet supported natively. The existing
+export ABI and offline descriptor generator are unchanged.
 
 ## Shared memory between Rust and Java
 

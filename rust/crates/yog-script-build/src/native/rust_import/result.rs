@@ -1,0 +1,206 @@
+//! Non-escaping scalar Result replies from checked native Rust imports.
+use yog_script_analyze::{
+    Type as CheckedType, Types,
+    ast::{Arg, Expr, ExprKind, Type, TypeKind},
+};
+use yog_script_ids::{members, system};
+
+use super::{Result, emit, scalar};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::native) struct Reply {
+    pub ok: &'static str,
+}
+
+impl Reply {
+    pub(super) fn rust_type(self) -> String {
+        format!("::std::result::Result<{}, String>", self.ok)
+    }
+}
+
+/// Restrict this stage to Copy scalar (or unit) successes and owned text
+/// errors. The checked intrinsic, not a same-named source enum, owns Result.
+pub(in crate::native) fn written(ty: &Type, types: &Types) -> Option<Reply> {
+    if !types.library_result() {
+        return None;
+    }
+    let TypeKind::Path { path, args } = &ty.kind else {
+        return None;
+    };
+    if !matches!(path.as_slice(), [name] if name.text == system::RESULT)
+        && !matches!(path.as_slice(), [root, name] if root.text == system::ROOT && name.text == system::RESULT)
+    {
+        return None;
+    }
+    let [ok, error] = args.as_slice() else {
+        return None;
+    };
+    if !emit::text::written_string(error) {
+        return None;
+    }
+    let ok = if matches!(&ok.kind, TypeKind::Path {path,args} if args.is_empty()
+        && path.len()==1 && (yog_script_analyze::builtin_type(&path[0].text)
+            .or_else(|| yog_script_analyze::system_type(&path[0].text)) == Some(CheckedType::Void)))
+    {
+        "()"
+    } else {
+        scalar(ok, false).ok()?
+    };
+    Some(Reply { ok })
+}
+
+pub(in crate::native) fn is_result(value: &CheckedType, types: &Types) -> bool {
+    types.library_result()
+        && matches!(value, CheckedType::Own(name, args) if name==system::RESULT && args.len()==2)
+}
+
+fn checked(value: &CheckedType, types: &Types) -> Option<Reply> {
+    if !is_result(value, types) {
+        return None;
+    }
+    let CheckedType::Own(_, args) = value else {
+        return None;
+    };
+    let [ok, CheckedType::String] = args.as_slice() else {
+        return None;
+    };
+    Some(Reply {
+        ok: if ok == &CheckedType::Void {
+            "()"
+        } else {
+            emit::local_scalar(ok).ok()?
+        },
+    })
+}
+
+pub(in crate::native) fn direct(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> bool {
+    matches!(&value.kind, ExprKind::Call { .. })
+        && types
+            .method(value)
+            .is_some_and(|m| super::is_call(m, scope))
+        && types.of(value).and_then(|t| checked(t, types)).is_some()
+}
+
+pub(in crate::native) fn local(
+    declared: Option<&Type>,
+    value: &Expr,
+    mutable: bool,
+    types: &Types,
+    scope: &emit::Scope<'_>,
+) -> Option<Result<String>> {
+    let kind = types.of(value)?;
+    if !is_result(kind, types) {
+        return None;
+    }
+    Some((|| {
+        let reply = checked(kind, types).ok_or("unsupported native Rust Result payload")?;
+        if mutable
+            || !direct(value, types, scope)
+            || declared.is_some_and(|ty| written(ty, types) != Some(reply))
+        {
+            return Err(
+                "native Rust Result requires an immutable local from a direct import".into(),
+            );
+        }
+        emit::call_result_import(value, types, scope)
+    })())
+}
+
+pub(in crate::native) fn method(
+    e: &Expr,
+    callee: &Expr,
+    args: &[Arg],
+    types: &Types,
+    scope: &emit::Scope<'_>,
+) -> Option<Result<String>> {
+    let ExprKind::Member {
+        expr,
+        name,
+        safe: false,
+    } = &callee.kind
+    else {
+        return None;
+    };
+    let receiver = types.of(expr)?;
+    if !is_result(receiver, types) {
+        return None;
+    }
+    Some((|| {
+        let reply = checked(receiver, types).ok_or("unsupported native Rust Result payload")?;
+        let method = types.method(e).ok_or("unchecked native Result method")?;
+        if scope.host_services.is_none()
+            || method.owner.as_deref() != Some(system::RESULT)
+            || method.owner_arity != 2
+            || method.extension
+            || method.overload != 0
+            || method.generics != 0
+            || method.name != name.text
+            || method.taken.len() != args.len()
+            || method
+                .taken
+                .iter()
+                .zip(args)
+                .any(|(t, a)| types.of(&a.value) != Some(t) || a.name.is_some() || a.pass.is_some())
+        {
+            return Err("unsupported native Rust Result method".into());
+        }
+        let receiver = Receiver::new(expr, reply, types, scope)?;
+        receiver.render(method.name.as_str(), args, types, scope)
+    })())
+}
+
+struct Receiver {
+    value: String,
+    reply: Reply,
+}
+
+impl Receiver {
+    fn new(expr: &Expr, reply: Reply, types: &Types, scope: &emit::Scope<'_>) -> Result<Self> {
+        let value = if direct(expr, types, scope) {
+            emit::call_result_import(expr, types, scope)?
+        } else if types
+            .local_binding(expr)
+            .is_some_and(|id| scope.import_result_locals.contains(&id))
+            && let ExprKind::Ident(name) = &expr.kind
+        {
+            emit::ident("v", name)?
+        } else {
+            return Err(
+                "native Result receiver must be a direct import or its immutable local".into(),
+            );
+        };
+        Ok(Self { value, reply })
+    }
+
+    fn render(
+        &self,
+        name: &str,
+        args: &[Arg],
+        types: &Types,
+        scope: &emit::Scope<'_>,
+    ) -> Result<String> {
+        let receiver = &self.value;
+        match (name, args) {
+            (members::IS_OK, []) => Ok(format!("({receiver}).is_ok()")),
+            (members::IS_ERR, []) => Ok(format!("({receiver}).is_err()")),
+            (members::UNWRAP_OR, [fallback]) if self.reply.ok != "()" => {
+                let fallback = emit::expression(&fallback.value, types, scope)?;
+                Ok(format!(
+                    "({receiver}).as_ref().copied().unwrap_or({fallback})"
+                ))
+            }
+            (members::UNWRAP, []) => Ok(format!(
+                "match &({receiver}) {{ Ok(value) => *value, Err(error) => panic!(\"`Unwrap()` on an error: Err({{}})\", error) }}"
+            )),
+            (members::EXPECT, [message])
+                if types.of(&message.value) == Some(&CheckedType::String) =>
+            {
+                let message = emit::expression(&message.value, types, scope)?;
+                Ok(format!(
+                    "{{ let ys_result = &({receiver}); let ys_message = {message}; match ys_result {{ Ok(value) => *value, Err(error) => panic!(\"{{}}: Err({{}})\", ys_message, error) }} }}"
+                ))
+            }
+            _ => Err("unsupported native Rust Result operation".into()),
+        }
+    }
+}
