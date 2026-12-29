@@ -46,7 +46,27 @@ pub(crate) fn selected(root: &Element) -> Result<bool, Diagnostic> {
     if has_class && (!selected || root.name != yog_ids::yui::SCREEN) {
         return err(root, "x:Class requires a Yog Script Screen");
     }
+    if root.attr(at::X_REGISTRATION).is_some() {
+        if !selected || root.name != yog_ids::yui::SCREEN {
+            return err(root, "x:Registration requires a Yog Script Screen");
+        }
+        automatic_registration(root)?;
+    }
     Ok(selected)
+}
+
+/// The generated mod root owns Script-backed Screen adapters by default.
+/// Manual views still have both generated artifacts, but their authored
+/// registrar chooses whether and when to register the native adapter.
+pub(crate) fn automatic_registration(root: &Element) -> Result<bool, Diagnostic> {
+    match root.attr(at::X_REGISTRATION) {
+        None | Some(v::REGISTRATION_AUTOMATIC) => Ok(true),
+        Some(v::REGISTRATION_MANUAL) => Ok(false),
+        Some(other) => err(
+            root,
+            format!("unknown x:Registration {other:?}; use Automatic or Manual"),
+        ),
+    }
 }
 
 /// The two generated sources from a single authored view.
@@ -400,7 +420,7 @@ pub(crate) fn generate(
     rewritten.attrs.retain(|(key, _)| {
         !matches!(
             key.as_str(),
-            LANGUAGE | at::X_VIEW_MODEL | at::X_CLASS | at::X_CREATE
+            LANGUAGE | at::X_VIEW_MODEL | at::X_CLASS | at::X_CREATE | at::X_REGISTRATION
         )
     });
     let mut bridge = Bridge {

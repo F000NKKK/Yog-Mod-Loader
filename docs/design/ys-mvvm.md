@@ -171,3 +171,13 @@ are not implemented yet.
 Unsupported targets fail rather than treating script syntax as Rust. The
 native Rust script compilation target is separate and not enabled by this
 feature.
+
+### Screen registration ownership
+
+Script-backed screens are automatically registered by the generated mod
+root unless their root element sets `x:Registration="Manual"`. The explicit
+`Automatic` value is equivalent to omitting the attribute. Manual ownership
+keeps both generated bindings unchanged and allows the mod to register the
+native adapter with its normal `ui_include!` and `register(registry)` flow,
+including conditional registration. It is valid only on a Yog Script Screen.
+Rust roots and legacy host-owned entry points retain their existing ownership.

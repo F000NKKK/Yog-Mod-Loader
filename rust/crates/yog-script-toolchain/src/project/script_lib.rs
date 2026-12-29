@@ -108,7 +108,8 @@ fn script_views(root: &Path) -> Vec<String> {
                 .join(format!("{name}.g.rs"));
             (adapter.is_file()
                 && element.name == yog_ids::yui::SCREEN
-                && crate::ui::vm::script::selected(&element).ok()?)
+                && crate::ui::vm::script::selected(&element).ok()?
+                && crate::ui::vm::script::automatic_registration(&element).ok()?)
             .then_some(name)
         })
         .collect()

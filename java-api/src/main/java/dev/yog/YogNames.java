@@ -2214,6 +2214,7 @@ public final class YogNames {
         public static final String X_VIEW_MODEL = "x:ViewModel";
         public static final String X_CLASS = "x:Class";
         public static final String X_CREATE = "x:Create";
+        public static final String X_REGISTRATION = "x:Registration";
         public static final String X_DATA_TYPE = "x:DataType";
         public static final String TARGET = "target";
         public static final String GRID_ROW = "Grid.Row";
@@ -2222,7 +2223,7 @@ public final class YogNames {
         public static final String GRID_COLUMNSPAN = "Grid.ColumnSpan";
 
         /** Every name of the group, in order. */
-        public static final java.util.List<String> ALL_VALUES = java.util.List.of(ID, X, Y, W, H, MIN_W, MIN_H, FLEX, DOCK, GAP, PADDING, BG, COLOR, ALIGN, HALIGN, VALIGN, MARGIN, FONT_SCALE, FONT, SHADOW, NO_WRAP, ELLIPSIS, FOCUS_STYLE, FOCUS_COLOR, ENABLED, ON_CLICK, TOOLTIP, WIDTH, HEIGHT, ANCHOR, MODAL, PAUSE, LIVE, THEME, TEXT, PLACEHOLDER, MAX_LENGTH, ON_CHANGE, ON_SUBMIT, ITEM, COUNT, INDEX, ACCEPTS, SOURCE, STRETCH, UV, TINT, KIND, RESULT, PLACES, RECIPE_LAYOUT, SLOT, BLOCK, FRAME, SIZE, BOOK_PAGE, NAME, TYPE, DEFAULT, SRC, DRAWER, DATA, STYLE, BASED_ON, ORIENTATION, ROWS, COLUMNS, ROW_SPACING, COLUMN_SPACING, MIN_HEIGHT, MAX_HEIGHT, MIN_WIDTH, MAX_WIDTH, VALUE, SELECTED, CHECKED, ITEM_HEIGHT, SCROLL_KEY, VISIBLE, X_KEY, X_NAME, X_VIEW_MODEL, X_CLASS, X_CREATE, X_DATA_TYPE, TARGET, GRID_ROW, GRID_COLUMN, GRID_ROWSPAN, GRID_COLUMNSPAN);
+        public static final java.util.List<String> ALL_VALUES = java.util.List.of(ID, X, Y, W, H, MIN_W, MIN_H, FLEX, DOCK, GAP, PADDING, BG, COLOR, ALIGN, HALIGN, VALIGN, MARGIN, FONT_SCALE, FONT, SHADOW, NO_WRAP, ELLIPSIS, FOCUS_STYLE, FOCUS_COLOR, ENABLED, ON_CLICK, TOOLTIP, WIDTH, HEIGHT, ANCHOR, MODAL, PAUSE, LIVE, THEME, TEXT, PLACEHOLDER, MAX_LENGTH, ON_CHANGE, ON_SUBMIT, ITEM, COUNT, INDEX, ACCEPTS, SOURCE, STRETCH, UV, TINT, KIND, RESULT, PLACES, RECIPE_LAYOUT, SLOT, BLOCK, FRAME, SIZE, BOOK_PAGE, NAME, TYPE, DEFAULT, SRC, DRAWER, DATA, STYLE, BASED_ON, ORIENTATION, ROWS, COLUMNS, ROW_SPACING, COLUMN_SPACING, MIN_HEIGHT, MAX_HEIGHT, MIN_WIDTH, MAX_WIDTH, VALUE, SELECTED, CHECKED, ITEM_HEIGHT, SCROLL_KEY, VISIBLE, X_KEY, X_NAME, X_VIEW_MODEL, X_CLASS, X_CREATE, X_REGISTRATION, X_DATA_TYPE, TARGET, GRID_ROW, GRID_COLUMN, GRID_ROWSPAN, GRID_COLUMNSPAN);
     }
 
     public static final class ServeRequest {
@@ -2572,6 +2573,8 @@ public final class YogNames {
     public static final class YuiVm {
         private YuiVm() {}
 
+        public static final String REGISTRATION_AUTOMATIC = "Automatic";
+        public static final String REGISTRATION_MANUAL = "Manual";
         public static final String SCREEN_RESOURCES = "Screen.Resources";
         public static final String DATA_TEMPLATE = "DataTemplate";
         public static final String ITEM_TEMPLATE = "ItemTemplate";
@@ -2591,7 +2594,7 @@ public final class YogNames {
         public static final String TWO_WAY = "TwoWay";
 
         /** Every name of the group, in order. */
-        public static final java.util.List<String> ALL_VALUES = java.util.List.of(SCREEN_RESOURCES, DATA_TEMPLATE, ITEM_TEMPLATE, CONTENT_TEMPLATE, EMPTY, COMMAND, COMMAND_PARAMETER, ITEMS, CONTENT, KEY, HORIZONTAL, MODE, BIND_BACK, FALLBACK, ONE_WAY, ONE_TIME, TWO_WAY);
+        public static final java.util.List<String> ALL_VALUES = java.util.List.of(REGISTRATION_AUTOMATIC, REGISTRATION_MANUAL, SCREEN_RESOURCES, DATA_TEMPLATE, ITEM_TEMPLATE, CONTENT_TEMPLATE, EMPTY, COMMAND, COMMAND_PARAMETER, ITEMS, CONTENT, KEY, HORIZONTAL, MODE, BIND_BACK, FALLBACK, ONE_WAY, ONE_TIME, TWO_WAY);
     }
 
     public static final class PropKind {

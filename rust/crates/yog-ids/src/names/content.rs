@@ -749,6 +749,7 @@ names! {
         X_VIEW_MODEL = "x:ViewModel",
         X_CLASS = "x:Class",
         X_CREATE = "x:Create",
+        X_REGISTRATION = "x:Registration",
         X_DATA_TYPE = "x:DataType",
         TARGET = crate::word::TARGET,
         GRID_ROW = crate::concatcp!(crate::yui::GRID, crate::sep::DOT, crate::yui::ROW),

@@ -36,6 +36,8 @@ names! {
     /// A view-model screen's markup: its item templates, the attributes of
     /// its lists and commands, a binding's options.
     yui_vm {
+        REGISTRATION_AUTOMATIC = "Automatic",
+        REGISTRATION_MANUAL = "Manual",
         SCREEN_RESOURCES = crate::concatcp!(crate::yui::SCREEN, crate::yui_markup::RESOURCES),
         DATA_TEMPLATE = "DataTemplate",
         /// A list's property elements: `<ListView.ItemTemplate>`.

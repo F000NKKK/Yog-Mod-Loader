@@ -276,6 +276,34 @@ fn project_generation_registers_script_views_and_prunes_stale_companions() {
             .unwrap()
             .contains("CodeBehind")
     );
+    // Explicit ownership does not change either generated binding. The
+    // canonical Mod.ys root must not register the manually owned adapter.
+    let rust_before = std::fs::read(output.join("Views/Workbench.g.rs")).unwrap();
+    let script_before = std::fs::read(&script_path).unwrap();
+    let manual = CODE_BEHIND_SCREEN.replacen("<Screen ", "<Screen x:Registration=\"Manual\" ", 1);
+    std::fs::write(&screen, &manual).unwrap();
+    crate::ui::yui::generate_all(&dir).unwrap();
+    assert_eq!(
+        std::fs::read(output.join("Views/Workbench.g.rs")).unwrap(),
+        rust_before
+    );
+    assert_eq!(std::fs::read(&script_path).unwrap(), script_before);
+    crate::project::script_lib::write(
+        &dir,
+        false,
+        crate::script::native::NativeUnit::ScriptRoot { registered: true },
+    )
+    .unwrap();
+    let root = std::fs::read_to_string(crate::project::script_lib::root_file(&dir)).unwrap();
+    assert!(root.contains("YsMod::ys_Register"));
+    assert!(!root.contains("Views/Workbench.g.rs"));
+    assert!(!root.contains(&format!("\n        {view}::register(registry)")));
+    let invalid = manual.replace("Manual", "Sometimes");
+    std::fs::write(&screen, invalid).unwrap();
+    assert!(crate::ui::yui::generate_all(&dir).is_err());
+    let rust_owned = r#"<Screen id="demo:native" x:Registration="Manual"/>"#;
+    std::fs::write(&screen, rust_owned).unwrap();
+    assert!(crate::ui::yui::generate_all(&dir).is_err());
     std::fs::remove_file(screen).unwrap();
     crate::ui::yui::generate_all(&dir).unwrap();
     assert!(!script_path.exists());
