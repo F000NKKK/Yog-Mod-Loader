@@ -47,6 +47,17 @@ Nested dependency pairs support any number of dependencies, e.g.
 `(dependency::<A>(), (dependency::<B>(), dependency::<C>()))`.
 `try_register` supports fallible activation; failures are not cached.
 
+### Host-owned composition lifetime
+
+For a host that supplies one application-lifetime scope to a component,
+`CompositionRoot::build(builder)` validates the graph and owns both its
+container and the scope. The component borrows `root.scope()?` for typed
+resolution; each root has independent singletons. The host awaits
+`root.dispose_async()` before releasing the component: scoped services
+finish before singletons, both phases report their failures, and interrupted
+waits resume without running completed callbacks again. This is a general
+DI primitive, not a game registry or a global service locator.
+
 ### Qualified services
 
 Register multiple implementations of the same interface using marker types

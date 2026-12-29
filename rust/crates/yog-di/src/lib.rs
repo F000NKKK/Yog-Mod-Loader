@@ -3,6 +3,7 @@
 mod async_slot;
 mod builder;
 mod caught_panic;
+mod composition;
 mod container;
 mod dependency;
 mod disposal;
@@ -15,6 +16,7 @@ mod module;
 mod scope;
 
 pub use builder::ContainerBuilder;
+pub use composition::CompositionRoot;
 pub use container::Container;
 pub use dependency::{
     Dependencies, Dependency, KeyedDependency, ResolveFuture, dependency, keyed_dependency,
