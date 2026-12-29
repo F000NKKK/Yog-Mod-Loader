@@ -1,0 +1,19 @@
+fn main() {
+    let mut builder = yog_di::ContainerBuilder::new();
+    YsDependentComposition::ys_ConfigureServices(&mut builder);
+    let root = builder.build().unwrap();
+    let first = root.scope();
+    let second = root.scope();
+    let reader = first.resolve::<YsDependentReader>().unwrap();
+    assert_eq!(reader.ys_Read(1), 43);
+    assert!(yog_di::Arc::ptr_eq(&reader, &second.resolve::<YsDependentReader>().unwrap()));
+    let keyed = first.resolve_keyed::<YsDependentReader, YsPrimary>().unwrap();
+    assert_eq!(keyed.ys_Read(1), 74);
+    assert!(!yog_di::Arc::ptr_eq(&keyed, &second.resolve_keyed::<YsDependentReader,YsPrimary>().unwrap()));
+    assert_eq!(*first.resolve::<i32>().unwrap(), 47);
+    assert!(!yog_di::Arc::ptr_eq(&first.resolve::<i32>().unwrap(), &first.resolve::<i32>().unwrap()));
+    let mut invalid = yog_di::ContainerBuilder::new();
+    YsDependentComposition::ys_ConfigureInvalid(&mut invalid);
+    assert!(invalid.build().is_err(), "captive dependencies must be rejected before activation");
+    println!("PASS");
+}

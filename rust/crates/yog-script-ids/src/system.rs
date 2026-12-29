@@ -28,6 +28,8 @@ pub const DEPENDENCY_INJECTION: [&str; 2] = [ROOT, "DependencyInjection"];
 pub const DI_SCOPE: &str = "Scope";
 pub const DI_BUILDER: &str = "ContainerBuilder";
 pub const DI_LIFETIME: &str = "Lifetime";
+pub const DI_DEPENDENCY: &str = "Dependency";
+pub const DI_DEPENDENCIES: &str = "Dependencies";
 pub const SHARED: &str = "Shared";
 
 /// The host-owned registration authority, supplied only during mod registration.

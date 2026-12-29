@@ -302,12 +302,14 @@ fn check_with_editor<'d>(
             .is_some_and(|ns| ns == &[yog_script_ids::system::ROOT]);
     let library_di_builder = library_di_scope
         && [
-            yog_script_ids::system::DI_BUILDER,
-            yog_script_ids::system::DI_LIFETIME,
+            (yog_script_ids::system::DI_BUILDER, 0),
+            (yog_script_ids::system::DI_LIFETIME, 0),
+            (yog_script_ids::system::DI_DEPENDENCIES, 0),
+            (yog_script_ids::system::DI_DEPENDENCY, 1),
         ]
         .into_iter()
-        .all(|name| {
-            own.get(name, 0).is_some_and(|ty| ty.library)
+        .all(|(name, arity)| {
+            own.get(name, arity).is_some_and(|ty| ty.library)
                 && own.namespaces.get(name).is_some_and(|ns| {
                     ns.iter()
                         .map(String::as_str)

@@ -224,7 +224,7 @@ pub(in crate::native) fn constructor_argument(
         let ExprKind::Ident(name) = &arg.value.kind else {
             return Err("native Shared constructor requires an owned local".into());
         };
-        if scope.host_di_scope.is_none()
+        if (scope.host_di_scope.is_none() && !scope.host_di_owned_locals.contains(name.as_str()))
             || !types.library_di_scope()
             || owner != SHARED
             || !named_type(written, authored_name(service)?)

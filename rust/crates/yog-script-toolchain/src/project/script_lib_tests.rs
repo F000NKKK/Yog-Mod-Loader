@@ -281,7 +281,7 @@ fn authored_entrypoint_is_discovered_and_uses_the_real_sdk() {
         .unwrap();
     let abi = api.join("../yog-abi").canonicalize().unwrap();
     let config = format!(
-        "[mod]\nid='authoredroot'\n[script.files]\n'src/lifecycle/Lifecycle.ys'='rust'\n'src/Hooks.ys'='rust'\n[dev]\nyog_api_path={:?}\n[dependencies]\nyog-abi={{path={:?}}}\n",
+        "[mod]\nid='authoredroot'\n[script.files]\n'src/lifecycle/Lifecycle.ys'='rust'\n'src/Hooks.ys'='rust'\n'src/SeedKey.ys'='rust'\n[dev]\nyog_api_path={:?}\n[dependencies]\nyog-abi={{path={:?}}}\n",
         api.to_string_lossy(),
         abi.to_string_lossy()
     );
@@ -294,6 +294,7 @@ fn authored_entrypoint_is_discovered_and_uses_the_real_sdk() {
         "src/lifecycle/Lifecycle.ys",
         include_str!("script_lib_tests/authored-lifecycle.ys.txt"),
     );
+    f.put("src/SeedKey.ys", "public sealed class SeedKey {}");
     f.put("src/Hooks.ys", "mod Hooks { Hooks() { Server.Tick += OnTick; } public static void OnTick(Server.TickArgs args) {} }");
     f.put("src/native/mod.rs", "#[cfg(test)] mod probe;");
     f.put(

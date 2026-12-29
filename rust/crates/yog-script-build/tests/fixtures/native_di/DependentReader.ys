@@ -1,0 +1,11 @@
+using System.DependencyInjection;
+
+public sealed class DependentReader {
+    private readonly Shared<Clock> _clock;
+
+    public DependentReader(Shared<Clock> clock) {
+        _clock = move clock;
+    }
+
+    public readonly i32 Read(i32 delta) => _clock.Value.Read(delta);
+}

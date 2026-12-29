@@ -1,0 +1,16 @@
+using System.DependencyInjection;
+
+public sealed class DependentComposition {
+    public static void ConfigureServices(ref ContainerBuilder builder) {
+        builder.Register<DependentReader, Shared<Clock>>(Lifetime.Singleton, Dependencies.Of<Clock>(), clock => new Shared<DependentReader>(new DependentReader(move clock)));
+        builder.RegisterKeyed<DependentReader, Primary, Shared<Clock>>(Lifetime.Scoped, Dependencies.Keyed<Clock, Primary>(), clock => new Shared<DependentReader>(new DependentReader(move clock)));
+        builder.Register<i32, Shared<Clock>>(Lifetime.Transient, Dependencies.Of<Clock>(), clock => new Shared<i32>(clock.Value.Ticks + 5));
+        builder.Register<Clock>(Lifetime.Singleton, () => new Shared<Clock>(new Clock(42)));
+        builder.RegisterKeyed<Clock, Primary>(Lifetime.Scoped, () => new Shared<Clock>(new Clock(73)));
+    }
+
+    public static void ConfigureInvalid(ref ContainerBuilder builder) {
+        builder.Register<DependentReader, Shared<Clock>>(Lifetime.Singleton, Dependencies.Of<Clock>(), clock => new Shared<DependentReader>(new DependentReader(move clock)));
+        builder.Register<Clock>(Lifetime.Scoped, () => new Shared<Clock>(new Clock(9)));
+    }
+}

@@ -1,0 +1,22 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        var builder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+        t.DependentCompositionScript.DependentComposition.ConfigureServices(new dev.yog.script.Ref<>(builder));
+        var readerType=dev.yog.script.Type.Of(t.DependentReaderScript.DependentReader.class);
+        var primaryType=dev.yog.script.Type.Of(t.PrimaryScript.Primary.class);
+        var countType=dev.yog.script.Type.Of(dev.yog.script.host.Int32.class);
+        var root=builder.Build();
+        var first=root.CreateScope();
+        var second=root.CreateScope();
+        var reader=first.<t.DependentReaderScript.DependentReader>Resolve(readerType);
+        if(reader.Value().Read(1)!=43 || !dev.yog.script.Shared.Same(reader,second.Resolve(readerType)))return "singleton";
+        var keyed=first.<t.DependentReaderScript.DependentReader,t.PrimaryScript.Primary>ResolveKeyed(readerType,primaryType);
+        if(keyed.Value().Read(1)!=74 || dev.yog.script.Shared.Same(keyed,second.ResolveKeyed(readerType,primaryType)))return "scoped";
+        if(first.<Integer>Resolve(countType).Value()!=47 || dev.yog.script.Shared.Same(first.Resolve(countType), first.Resolve(countType)))return "transient";
+        first.Dispose(); second.Dispose(); root.Dispose();
+        var invalid=new dev.yog.script.dependencyinjection.ContainerBuilder();
+        t.DependentCompositionScript.DependentComposition.ConfigureInvalid(new dev.yog.script.Ref<>(invalid));
+        try { invalid.Build(); return "captive"; } catch (RuntimeException expected) { }
+        return "PASS";
+    } catch (Throwable ex) { return ex.toString(); }
+}).get()

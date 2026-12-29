@@ -78,3 +78,73 @@ fn native_composition_rejects_builder_escape_and_nonfactory_operations() {
         assert!(lower_project_with_runtime(&sources).is_err(), "{source}");
     }
 }
+
+const DEPENDENT_READER: &str = include_str!("../fixtures/native_di/DependentReader.ys");
+const DEPENDENT_COMPOSITION: &str = include_str!("../fixtures/native_di/DependentComposition.ys");
+const DEPENDENT_SOURCES: &[NativeSource<'_>] = &[
+    SOURCES[0],
+    SOURCES[1],
+    NativeSource {
+        name: "DependentReader.ys",
+        text: DEPENDENT_READER,
+    },
+    NativeSource {
+        name: "DependentComposition.ys",
+        text: DEPENDENT_COMPOSITION,
+    },
+];
+
+#[test]
+fn authored_typed_dependency_factories_use_the_host_graph() {
+    let code = lower_project_with_runtime(DEPENDENT_SOURCES)
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(code.contains("::yog_di::dependency::<YsClock>()"), "{code}");
+    assert!(
+        code.contains("::yog_di::keyed_dependency::<YsClock, YsPrimary>()"),
+        "{code}"
+    );
+    let probe = NativeProbe::new(
+        &code,
+        include_str!("../fixtures/native_di/dependency-builder-driver.rs.txt"),
+        "dependency-builder",
+    );
+    for flags in [&[][..], &["--release"][..]] {
+        assert_eq!(probe.run(flags).trim(), "PASS");
+    }
+}
+
+#[test]
+fn authored_typed_dependency_factories_match_real_jvm() {
+    let sources = DEPENDENT_SOURCES
+        .iter()
+        .map(|source| (source.name, source.text))
+        .collect::<Vec<_>>();
+    let Some(result) = support::run(
+        &sources,
+        include_str!("../fixtures/native_di/dependency-builder-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn authored_dependency_factories_reject_an_unchecked_descriptor() {
+    for source in [
+        DEPENDENT_COMPOSITION.replace("Dependencies.Of<Clock>()", "Dependencies.Of<i32>()"),
+        DEPENDENT_COMPOSITION.replace("Dependencies.Of<Clock>()", "DependencyProvider.Get()"),
+        DEPENDENT_COMPOSITION.replace("move clock", "clock"),
+    ] {
+        let sources = [
+            DEPENDENT_SOURCES[0],
+            DEPENDENT_SOURCES[1],
+            DEPENDENT_SOURCES[2],
+            NativeSource {
+                name: "DependentComposition.ys",
+                text: &source,
+            },
+        ];
+        assert!(lower_project_with_runtime(&sources).is_err(), "{source}");
+    }
+}

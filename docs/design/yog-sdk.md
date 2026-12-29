@@ -125,6 +125,25 @@ forward their borrowed parameters to checked static native Script helpers
 files. Generated providers, event subscriptions and Script-backed views
 are registered once before the authored Register phase.
 
+The native composition phase supports the same explicit typed dependency
+descriptors as the JVM DI API. For example, a service with a constructor
+that accepts an owned `Shared<Clock>` can be registered before its dependency:
+
+```ys
+builder.Register<Reader, Shared<Clock>>(Lifetime.Singleton,
+    Dependencies.Of<Clock>(),
+    clock => new Shared<Reader>(new Reader(move clock)));
+builder.Register<Clock>(Lifetime.Singleton, () => new Shared<Clock>(new Clock(42)));
+```
+
+`Dependencies.Keyed<T, TKey>()` selects an exact qualified dependency.
+The factory receives the host's resolved shared handle, not a scope or a
+service locator; missing, cyclic and captive dependencies are rejected by
+the existing graph validation before the mod registers with the game.
+Native lowering currently accepts one typed leaf descriptor per synchronous
+factory; nested pairs and asynchronous factory declarations still require
+additional native lowering.
+
 Rust mods retain `src/lib.rs` with the equivalent
 `Mod::configure_services(&mut ContainerBuilder)` and
 `Mod::register_with_services(&mut Registry, &Scope)` hooks. Existing
