@@ -16,6 +16,7 @@ pub(super) struct Records<'a> {
     wire_shapes: BTreeMap<&'a str, &'a [Param]>,
     shapes: BTreeMap<&'a str, &'a [Param]>,
     methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    public_static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     properties: BTreeMap<&'a str, BTreeSet<&'a str>>,
     public_properties: BTreeMap<&'a str, BTreeSet<&'a str>>,
     hashable: BTreeSet<&'a str>,
@@ -73,6 +74,21 @@ impl<'a> Records<'a> {
                             .filter_map(|member| {
                                 if let DeclKind::Method(method) = &member.kind
                                     && member.has(Modifier::Readonly)
+                                {
+                                    Some(method.name.text.as_str())
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect(),
+                    );
+                    records.public_static_methods.insert(
+                        name,
+                        body.iter()
+                            .filter_map(|member| {
+                                if let DeclKind::Method(method) = &member.kind
+                                    && member.has(Modifier::Static)
+                                    && member.has(Modifier::Public)
                                 {
                                     Some(method.name.text.as_str())
                                 } else {
@@ -139,6 +155,9 @@ impl<'a> Records<'a> {
                 )
             }));
         scope.record_methods.clone_from(&self.methods);
+        scope
+            .record_static_methods
+            .clone_from(&self.public_static_methods);
     }
 
     /// The generated JVM record contract must not be overridden by an
@@ -185,6 +204,25 @@ impl<'a> Records<'a> {
         }
     }
 
+    fn method_type(&self, ty: &ast::Type) -> Result<String> {
+        if let Some(scalar) = emit::local_only_type(ty) {
+            return Ok(scalar.into());
+        }
+        if matches!(&ty.kind, TypeKind::Path { path, args }
+            if path.len() == 1 && path[0].text == "f64" && args.is_empty())
+        {
+            return Ok("f64".into());
+        }
+        self.declared_type(ty)
+    }
+
+    fn checked_method_type(&self, ty: &Type) -> Result<String> {
+        if let Ok(scalar) = emit::local_scalar(ty) {
+            return Ok(scalar.into());
+        }
+        self.checked_type(ty)
+    }
+
     pub(super) fn source(&self, checked: &Checked, declaration: &Decl) -> Result<RustSource> {
         let (name, components, body) = shape(declaration)?;
         if let Some(parts) = self.wire_shapes.get(name) {
@@ -225,7 +263,19 @@ impl<'a> Records<'a> {
                 "pub fn {getter}(&self) -> {kind} {{ self.{field} }}\n"
             ));
         }
+        scope
+            .static_methods
+            .extend(body.iter().filter_map(|member| {
+                if let DeclKind::Method(method) = &member.kind
+                    && member.has(Modifier::Static)
+                {
+                    Some(method.name.text.as_str())
+                } else {
+                    None
+                }
+            }));
         for member in body {
+            let mut scope = scope.clone();
             if matches!(member.kind, DeclKind::Property { .. }) {
                 let (property, ty, value) = computed_property(member)?;
                 if !names.insert(property) {
@@ -242,14 +292,21 @@ impl<'a> Records<'a> {
             }
             let DeclKind::Method(method) = &member.kind else {
                 return Err(
-                    "native positional records support only readonly methods and computed getters"
+                    "native positional records support only readonly or static value methods and computed getters"
                         .into(),
                 );
             };
-            if !member.has(Modifier::Readonly)
+            let is_static = member.has(Modifier::Static);
+            if is_static == member.has(Modifier::Readonly)
                 || !member.attributes.is_empty()
                 || member.modifiers.iter().any(|m| {
-                    !matches!(m, Modifier::Readonly | Modifier::Public | Modifier::Private)
+                    !matches!(
+                        m,
+                        Modifier::Static
+                            | Modifier::Readonly
+                            | Modifier::Public
+                            | Modifier::Private
+                    )
                 })
                 || method.explicit.is_some()
                 || !method.generics.is_empty()
@@ -259,7 +316,7 @@ impl<'a> Records<'a> {
             {
                 return Err("unsupported native record method signature".into());
             }
-            let ret = self.declared_type(
+            let ret = self.method_type(
                 method
                     .ret
                     .as_ref()
@@ -268,18 +325,29 @@ impl<'a> Records<'a> {
             let Some(MethodBody::Expr(value)) = &method.body else {
                 return Err("native record method requires an expression body".into());
             };
-            let mut params = vec!["&self".to_string()];
             scope.record_parameters =
                 Some(method.params.iter().map(|p| p.name.text.as_str()).collect());
+            let mut params = if is_static {
+                if instance_access(value, &scope) {
+                    return Err("native static record method cannot read an instance".into());
+                }
+                scope.instance_receiver = false;
+                scope.readonly_receiver = false;
+                scope.fields.clear();
+                scope.properties.clear();
+                Vec::new()
+            } else {
+                vec!["&self".to_string()]
+            };
             for param in &method.params {
                 check_param(param)?;
                 params.push(format!(
                     "{}: {}",
                     emit::ident("v", &param.name.text)?,
-                    self.declared_type(&param.ty)?
+                    self.method_type(&param.ty)?
                 ));
             }
-            if self.checked_type(
+            if self.checked_method_type(
                 checked
                     .types
                     .of(value)
@@ -288,7 +356,11 @@ impl<'a> Records<'a> {
             {
                 return Err("native record method requires an exact result type".into());
             }
-            let inline = super::inline_policy::hint(member, method, &checked.types, &scope);
+            let inline = if is_static {
+                super::inline_policy::getter_hint(member, value, &checked.types, &scope)
+            } else {
+                super::inline_policy::hint(member, method, &checked.types, &scope)
+            };
             let value = self.expression(value, checked, &scope)?;
             let visibility = if member.has(Modifier::Public) {
                 "pub "
@@ -429,7 +501,7 @@ impl<'a> Records<'a> {
                     .types
                     .of(expr)
                     .ok_or("unchecked native record expression")?;
-                let scalar = matches!(kind, Type::I32 | Type::I64 | Type::F32 | Type::Bool);
+                let scalar = emit::local_scalar(kind).is_ok();
                 let projection =
                     matches!(expr.kind, ExprKind::Member { .. } | ExprKind::Call { .. })
                         && scope.record_name(kind).is_some();
@@ -440,6 +512,24 @@ impl<'a> Records<'a> {
             }
         }
     }
+}
+
+/// The primary constructor's components must never become implicit static
+/// arguments, even if the checker has retained a component binding.
+fn instance_access(expr: &Expr, scope: &emit::Scope<'_>) -> bool {
+    let mut found = match &expr.kind {
+        ExprKind::This => true,
+        ExprKind::Ident(name) => {
+            (scope.fields.contains(name.as_str()) || scope.properties.contains(name.as_str()))
+                && !scope
+                    .record_parameters
+                    .as_ref()
+                    .is_some_and(|p| p.contains(name.as_str()))
+        }
+        _ => false,
+    };
+    expr.each_child(|child| found |= instance_access(child, scope));
+    found
 }
 
 // A computed accessor must not add hidden state to the positional layout.

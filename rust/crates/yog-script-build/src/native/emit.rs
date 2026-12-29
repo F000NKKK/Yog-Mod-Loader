@@ -146,6 +146,7 @@ pub(super) struct Scope<'a> {
     pub record_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
     pub record_getters: BTreeMap<&'a str, BTreeSet<&'a str>>,
     pub record_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub record_static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
 }
 
 impl Scope<'_> {
@@ -1312,6 +1313,18 @@ fn call(
                             .get(owner.as_str())
                             .is_some_and(|members| members.contains(name))
                     }) =>
+            {
+                format!("Ys{owner}::")
+            }
+            ExprKind::Ident(owner)
+                if !types.is_local(expr)
+                    && method.owner_arity == 0
+                    && method.owner.as_deref() == Some(owner.as_str())
+                    && matches!(types.of(expr), Some(Type::Static(name, args)) if name == owner && args.is_empty())
+                    && scope
+                        .record_static_methods
+                        .get(owner.as_str())
+                        .is_some_and(|members| members.contains(name)) =>
             {
                 format!("Ys{owner}::")
             }
