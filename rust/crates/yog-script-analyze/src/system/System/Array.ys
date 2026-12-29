@@ -30,6 +30,8 @@ public abstract class Array {
     public static void Clear<T>(ref T[] array);
     /// `length` items from `sourceArray`'s start into `destinationArray`'s.
     public static void Copy<T>(in T[] sourceArray, ref T[] destinationArray, i32 length);
+    /// Copy a range between existing arrays without resizing either array.
+    public static void Copy<T>(in T[] sourceArray, i32 sourceIndex, ref T[] destinationArray, i32 destinationIndex, i32 length);
     /// `array` made `newSize` long, its items kept as far as they go.
     public static void Resize<T>(ref T[]? array, i32 newSize);
     public static bool Exists<T>(in T[] array, Predicate<T> match);

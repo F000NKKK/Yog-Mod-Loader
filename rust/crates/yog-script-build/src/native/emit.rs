@@ -1,5 +1,6 @@
 mod binary_plan;
 mod body;
+mod array_copy;
 mod borrowed;
 pub(in crate::native) mod callbacks;
 mod collection_scalar;
@@ -1177,6 +1178,9 @@ fn call(
         })
         .collect::<Result<Vec<_>>>()?;
     let result_type = ty(types, expression_node)?;
+    if let Some(result) = array_copy::call(expression_node, args, &arguments, types) {
+        return result;
+    }
     if receiver
         .is_some_and(|expr| types.native_static_receiver(expr, yog_script_ids::system::RGB332))
         && args.iter().all(|arg| arg.pass.is_none())

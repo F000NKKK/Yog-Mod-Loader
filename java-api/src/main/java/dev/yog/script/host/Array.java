@@ -485,7 +485,11 @@ public final class Array {
     }
 
     public static int[] Copy(int[] sourceArray, int[] destinationArray, int length) {
-        System.arraycopy(sourceArray, 0, destinationArray, 0, length);
+        return Copy(sourceArray, 0, destinationArray, 0, length);
+    }
+
+    public static int[] Copy(int[] sourceArray, int sourceIndex, int[] destinationArray, int destinationIndex, int length) {
+        System.arraycopy(sourceArray, sourceIndex, destinationArray, destinationIndex, length);
         return destinationArray;
     }
 
@@ -507,7 +511,11 @@ public final class Array {
     }
 
     public static long[] Copy(long[] sourceArray, long[] destinationArray, int length) {
-        System.arraycopy(sourceArray, 0, destinationArray, 0, length);
+        return Copy(sourceArray, 0, destinationArray, 0, length);
+    }
+
+    public static long[] Copy(long[] sourceArray, int sourceIndex, long[] destinationArray, int destinationIndex, int length) {
+        System.arraycopy(sourceArray, sourceIndex, destinationArray, destinationIndex, length);
         return destinationArray;
     }
 
@@ -529,7 +537,11 @@ public final class Array {
     }
 
     public static short[] Copy(short[] sourceArray, short[] destinationArray, int length) {
-        System.arraycopy(sourceArray, 0, destinationArray, 0, length);
+        return Copy(sourceArray, 0, destinationArray, 0, length);
+    }
+
+    public static short[] Copy(short[] sourceArray, int sourceIndex, short[] destinationArray, int destinationIndex, int length) {
+        System.arraycopy(sourceArray, sourceIndex, destinationArray, destinationIndex, length);
         return destinationArray;
     }
 
@@ -551,7 +563,11 @@ public final class Array {
     }
 
     public static byte[] Copy(byte[] sourceArray, byte[] destinationArray, int length) {
-        System.arraycopy(sourceArray, 0, destinationArray, 0, length);
+        return Copy(sourceArray, 0, destinationArray, 0, length);
+    }
+
+    public static byte[] Copy(byte[] sourceArray, int sourceIndex, byte[] destinationArray, int destinationIndex, int length) {
+        System.arraycopy(sourceArray, sourceIndex, destinationArray, destinationIndex, length);
         return destinationArray;
     }
 
@@ -573,7 +589,11 @@ public final class Array {
     }
 
     public static char[] Copy(char[] sourceArray, char[] destinationArray, int length) {
-        System.arraycopy(sourceArray, 0, destinationArray, 0, length);
+        return Copy(sourceArray, 0, destinationArray, 0, length);
+    }
+
+    public static char[] Copy(char[] sourceArray, int sourceIndex, char[] destinationArray, int destinationIndex, int length) {
+        System.arraycopy(sourceArray, sourceIndex, destinationArray, destinationIndex, length);
         return destinationArray;
     }
 
@@ -595,7 +615,11 @@ public final class Array {
     }
 
     public static float[] Copy(float[] sourceArray, float[] destinationArray, int length) {
-        System.arraycopy(sourceArray, 0, destinationArray, 0, length);
+        return Copy(sourceArray, 0, destinationArray, 0, length);
+    }
+
+    public static float[] Copy(float[] sourceArray, int sourceIndex, float[] destinationArray, int destinationIndex, int length) {
+        System.arraycopy(sourceArray, sourceIndex, destinationArray, destinationIndex, length);
         return destinationArray;
     }
 
@@ -617,7 +641,11 @@ public final class Array {
     }
 
     public static double[] Copy(double[] sourceArray, double[] destinationArray, int length) {
-        System.arraycopy(sourceArray, 0, destinationArray, 0, length);
+        return Copy(sourceArray, 0, destinationArray, 0, length);
+    }
+
+    public static double[] Copy(double[] sourceArray, int sourceIndex, double[] destinationArray, int destinationIndex, int length) {
+        System.arraycopy(sourceArray, sourceIndex, destinationArray, destinationIndex, length);
         return destinationArray;
     }
 
@@ -639,7 +667,11 @@ public final class Array {
     }
 
     public static boolean[] Copy(boolean[] sourceArray, boolean[] destinationArray, int length) {
-        System.arraycopy(sourceArray, 0, destinationArray, 0, length);
+        return Copy(sourceArray, 0, destinationArray, 0, length);
+    }
+
+    public static boolean[] Copy(boolean[] sourceArray, int sourceIndex, boolean[] destinationArray, int destinationIndex, int length) {
+        System.arraycopy(sourceArray, sourceIndex, destinationArray, destinationIndex, length);
         return destinationArray;
     }
 
@@ -661,7 +693,11 @@ public final class Array {
     }
 
     public static <T> T[] Copy(T[] sourceArray, T[] destinationArray, int length) {
-        System.arraycopy(sourceArray, 0, destinationArray, 0, length);
+        return Copy(sourceArray, 0, destinationArray, 0, length);
+    }
+
+    public static <T> T[] Copy(T[] sourceArray, int sourceIndex, T[] destinationArray, int destinationIndex, int length) {
+        System.arraycopy(sourceArray, sourceIndex, destinationArray, destinationIndex, length);
         return destinationArray;
     }
 
