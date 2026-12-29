@@ -374,10 +374,35 @@ using Yog.Native;
 }
 
 #[test]
+fn rust_export_arrays_use_exact_primitive_carriers() {
+    let source = r#"
+using Yog.Native;
+[Import("probe:numeric")] static extern u64[] Read(u64[] value);
+[Import("probe:narrow")] static extern i8[] Narrow(u16[] value);
+[Import("probe:float")] static extern f32[] Float(f64[] value);
+[Import("probe:bool")] static extern bool[] Bool(bool[] value);
+"#;
+    let checked = yog_script_analyze::check("T.ys", source);
+    assert!(checked.problems.is_empty(), "{:#?}", checked.problems);
+    let java = yog_script_java::compile("T.ys", source, &checked, "p")
+        .unwrap_or_else(|p| panic!("{p:#?}"))
+        .source;
+    for (class, kind) in [
+        ("long", "U64"),
+        ("byte", "I8"),
+        ("int", "U16"),
+        ("float", "F32"),
+        ("double", "F64"),
+        ("boolean", "BOOL"),
+    ] {
+        let want = format!("YogExportArray({class}.class, dev.yog.api.YogExportScalar.{kind})");
+        assert!(java.contains(&want), "missing {want}: {java}");
+    }
+}
+
+#[test]
 fn an_import_does_not_silently_erase_unsupported_types() {
     for source in [
-        r#"using Yog.Native;
-[Import("probe:numeric")] static extern u64[] Read(u64[] value);"#,
         r#"using Yog.Native;
 record Model(i32 X) { public string Extra = "x"; }
 [Import("probe:record")] static extern Model Read(Model value);"#,

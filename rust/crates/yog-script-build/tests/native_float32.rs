@@ -75,7 +75,6 @@ fn float32_jvm_has_the_same_scalar_and_depth_semantics() {
 #[test]
 fn local_float32_does_not_enable_unchecked_features() {
     for source in [
-        "mod M { [Provide(\"test:f32\")] static f32[] F(f32[] n) => n; }",
         "public sealed class C { public f32 F(f32 n, f64 m) => n + m; }",
         "public sealed class C { public f32 F() => 1e40f32; }",
         "public sealed class C { public f32 F() => 1e-1000f32; }",

@@ -195,16 +195,25 @@ fn scalar_provider_layout_preserves_every_numeric_width() {
         assert_eq!(provider.reply, WireType::Scalar(scalar));
         assert_eq!(provider.reply.to_string(), name);
     }
-    for source in [
-        "using Yog.Native; mod M { [Provide(\"test:array\")] public static u16[] Echo(u16[] value) => value; }",
-        "using Yog.Native; mod M { [Provide(\"test:mixed\")] public static u16 Echo(u16 value, i32[] other) => value; }",
-    ] {
-        assert!(
-            lower_project(&[NativeSource {
-                name: "M.ys",
-                text: source
-            }])
-            .is_err()
+    for (name, scalar) in cases {
+        let source = format!(
+            "using Yog.Native; mod M {{ [Provide(\"test:array\")] public static {name}[] Echo({name}[] value) => value; }}"
         );
+        let output = lower_project(&[NativeSource {
+            name: "M.ys",
+            text: &source,
+        }])
+        .unwrap_or_else(|e| panic!("{name}[]: {e:#?}"));
+        let provider = &output.providers()["test:array"];
+        assert_eq!(provider.parameters[0].ty, WireType::Array(scalar));
+        assert_eq!(provider.reply, WireType::Array(scalar));
     }
+    let mixed = lower_project(&[NativeSource {
+        name: "M.ys",
+        text: "using Yog.Native; mod M { [Provide(\"test:mixed\")] public static u16 Echo(u16 value, i32[] other) => value; }",
+    }]).unwrap();
+    assert_eq!(
+        mixed.providers()["test:mixed"].reply,
+        WireType::Scalar(Scalar::U16)
+    );
 }

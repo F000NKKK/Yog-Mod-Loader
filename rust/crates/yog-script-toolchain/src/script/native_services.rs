@@ -2,7 +2,7 @@
 //! real SDK decodes each request or event once before calling authored code.
 
 use std::{collections::BTreeMap, fmt::Write};
-use yog_script_build::native::{Provider, Scalar, Subscription, WireType};
+use yog_script_build::native::{Provider, Subscription};
 
 pub(super) fn render(
     providers: &BTreeMap<String, Provider>,
@@ -17,17 +17,6 @@ pub(super) fn render(
             .split_once(':')
             .filter(|_| yog_ids::valid_id(address))
             .ok_or_else(|| format!("invalid native service address {address:?}"))?;
-        if provider
-            .parameters
-            .iter()
-            .map(|p| p.ty)
-            .chain([provider.reply])
-            .any(|ty| ty == WireType::Array(Scalar::Bool))
-        {
-            return Err(format!(
-                "{address}: boolean arrays do not yet have a shared JVM/native service frame"
-            ));
-        }
         let request = format!("__YogNativeRequest{index}");
         let handler = format!("__yog_native_handler_{index}");
         let reply = provider.reply;

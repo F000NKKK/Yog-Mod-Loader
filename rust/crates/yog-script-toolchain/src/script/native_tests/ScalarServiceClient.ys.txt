@@ -11,4 +11,15 @@ public static class ScalarServiceClient {
     [Service("stateful:f32")] public static extern f32 EchoF32(f32 value);
     [Service("stateful:f64")] public static extern f64 EchoF64(f64 value);
     [Service("stateful:bool")] public static extern bool EchoBool(bool value);
+    [Service("stateful:array-i8")] public static extern i8[] EchoArrayI8(i8[] value);
+    [Service("stateful:array-i16")] public static extern i16[] EchoArrayI16(i16[] value);
+    [Service("stateful:array-i32")] public static extern i32[] EchoArrayI32(i32[] value);
+    [Service("stateful:array-i64")] public static extern i64[] EchoArrayI64(i64[] value);
+    [Service("stateful:array-u8")] public static extern u8[] EchoArrayU8(u8[] value);
+    [Service("stateful:array-u16")] public static extern u16[] EchoArrayU16(u16[] value);
+    [Service("stateful:array-u32")] public static extern u32[] EchoArrayU32(u32[] value);
+    [Service("stateful:array-u64")] public static extern u64[] EchoArrayU64(u64[] value);
+    [Service("stateful:array-f32")] public static extern f32[] EchoArrayF32(f32[] value);
+    [Service("stateful:array-f64")] public static extern f64[] EchoArrayF64(f64[] value);
+    [Service("stateful:array-bool")] public static extern bool[] EchoArrayBool(bool[] value);
 }

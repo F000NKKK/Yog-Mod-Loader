@@ -5,8 +5,8 @@ import dev.yog.data.YogFrame;
 /**
  * An explicitly typed scalar in a Rust export's packed frame. Java's boxed
  * types alone can't distinguish signed and unsigned Yog Script numbers.
- * Native scalar integers all use zigzag over their i64 bits; unsigned
- * lists have a different packed representation and are intentionally absent.
+ * Native scalar integers all use zigzag over their i64 bits; arrays use
+ * their separate exact packed layout ({@link YogExportArray}).
  */
 public enum YogExportScalar implements YogExportType {
     I8, I16, I32, I64, U8, U16, U32, U64, F32, F64, BOOL, STRING, UNIT;

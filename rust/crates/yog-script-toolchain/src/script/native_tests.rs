@@ -278,12 +278,11 @@ fn mixed_project_jar_executes_only_the_jvm_partition() {
 }
 
 #[test]
-fn unsupported_boolean_array_service_is_rejected_before_publication() {
+fn boolean_array_service_uses_the_generated_shared_frame() {
     let f = Fixture::new();
     fs::write(f.0.join("src/CellState.ys"), "using Yog.Native; mod CellState { [Provide(\"test:flags\")] public static bool[] Run() => new bool[0]; }").unwrap();
-    let error = f.generate(CONFIG).err().expect("unsupported frame");
-    assert!(error.contains("boolean arrays"), "{error}");
-    assert!(!f.0.join(yog_ids::project::OBJ).join(CRATE).exists());
+    let unit = f.generate(CONFIG).expect("typed bool[] provider");
+    assert!(matches!(unit, NativeUnit::Registered));
 }
 
 #[test]

@@ -228,8 +228,10 @@ public final class YogFrame {
         /**
          * {@code n} numbers ({@code at} the k-th) bit-packed: as many bits each
          * as the biggest needs (one at least), in blocks then one after another.
+         * The supplier must return stable values for repeated calls to the same index.
          */
-        private void putPacked(int n, java.util.function.IntToLongFunction at, boolean signed) {
+        public void putPacked(int n, java.util.function.IntToLongFunction at, boolean signed) {
+            if (n < 0) throw new IllegalArgumentException("Negative packed array size");
             putU(n);
             long max = 0;
             for (int k = 0; k < n; k++) {
@@ -509,14 +511,15 @@ public final class YogFrame {
 
         /** Where unpacked numbers go: the k-th is {@code v}. */
         @FunctionalInterface
-        private interface Sink {
+        public interface Sink {
             void set(int k, long v);
         }
 
-        private void getPacked(java.util.function.IntConsumer size, Sink sink, boolean signed) {
+        /** Decode directly into a caller-selected numeric carrier without an intermediate array. */
+        public void getPacked(java.util.function.IntConsumer size, Sink sink, boolean signed) {
             long count = getU();
             int bits = u8(bodyEnd);
-            if (bits < 1 || bits > LONG_BITS || count < 0 || count > (long) (bodyEnd - i) * BYTE_BITS / bits) {
+            if (bits < 1 || bits > LONG_BITS || count < 0 || count > Integer.MAX_VALUE || count > (long) (bodyEnd - i) * BYTE_BITS / bits) {
                 throw new YogData.DecodeException("packed numbers past the end", i);
             }
             int n = (int) count;

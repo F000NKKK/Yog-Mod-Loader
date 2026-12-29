@@ -45,6 +45,38 @@ public class StatefulJvmProbe {
         if (rejected.status() != dev.yog.YogBus.BAD_PAYLOAD)
             throw new AssertionError("out-of-range u8 accepted: " + rejected.status());
         System.out.println("PASS JVM typed scalar services and range rejection");
+        var bytes = new byte[] { Byte.MIN_VALUE, 0, Byte.MAX_VALUE };
+        var shorts = new short[] { Short.MIN_VALUE, Short.MAX_VALUE };
+        var ints = new int[] { Integer.MIN_VALUE, Integer.MAX_VALUE };
+        var longs = new long[] { Long.MIN_VALUE, Long.MAX_VALUE };
+        var u8s = new int[] { 0, 128, 255 };
+        var u16s = new int[] { 0, 32768, 65535 };
+        var u32s = new long[] { 0, 0x80000000L, 0xffffffffL };
+        var u64s = new long[] { 0, Long.MIN_VALUE, -1L };
+        var f32s = new float[] { -0.0f, Float.POSITIVE_INFINITY, Float.intBitsToFloat(0x7fc00001) };
+        var f64s = new double[] { -0.0, Double.POSITIVE_INFINITY, Double.longBitsToDouble(0x7ff8000000000001L) };
+        var flags = new boolean[] { true, false };
+        if (!java.util.Arrays.equals(bytes, ScalarServiceClient.EchoArrayI8(bytes))
+                || !java.util.Arrays.equals(shorts, ScalarServiceClient.EchoArrayI16(shorts))
+                || !java.util.Arrays.equals(ints, ScalarServiceClient.EchoArrayI32(ints))
+                || !java.util.Arrays.equals(longs, ScalarServiceClient.EchoArrayI64(longs))
+                || !java.util.Arrays.equals(u8s, ScalarServiceClient.EchoArrayU8(u8s))
+                || !java.util.Arrays.equals(u16s, ScalarServiceClient.EchoArrayU16(u16s))
+                || !java.util.Arrays.equals(u32s, ScalarServiceClient.EchoArrayU32(u32s))
+                || !java.util.Arrays.equals(u64s, ScalarServiceClient.EchoArrayU64(u64s))
+                || !java.util.Arrays.equals(f32s, ScalarServiceClient.EchoArrayF32(f32s))
+                || !java.util.Arrays.equals(f64s, ScalarServiceClient.EchoArrayF64(f64s))
+                || !java.util.Arrays.equals(flags, ScalarServiceClient.EchoArrayBool(flags)))
+            throw new AssertionError("array service changed type or value");
+        var badArray = new dev.yog.data.YogFrame.Packer();
+        int arrayAt = badArray.begin();
+        badArray.putInts(new int[] {255, 256}, false);
+        badArray.end(arrayAt);
+        if (dev.yog.YogBus.call(dev.yog.YogBus.resolve("stateful:array-u8"), badArray).status()
+                != dev.yog.YogBus.BAD_PAYLOAD)
+            throw new AssertionError("out-of-range array element accepted");
+        System.out.println("PASS JVM typed array services and range rejection");
+
         var first = new StatefulLifecycle();
         var second = new IndependentLifecycle();
         equal(first._ticks, 10);

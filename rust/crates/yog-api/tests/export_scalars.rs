@@ -202,6 +202,73 @@ pub fn scalar_service(value: ScalarService) -> ScalarService {
     value
 }
 
+#[derive(Debug, Schema)]
+pub struct ScalarArrays {
+    a: Vec<i8>,
+    b: Vec<i16>,
+    c: Vec<i32>,
+    d: Vec<i64>,
+    e: Vec<u8>,
+    f: Vec<u16>,
+    g: Vec<u32>,
+    h: Vec<u64>,
+    i: Vec<f32>,
+    j: Vec<f64>,
+    k: Vec<bool>,
+}
+
+#[yog_export]
+pub fn scalar_arrays(value: ScalarArrays) -> ScalarArrays {
+    let n = value.a.len();
+    assert!([0, 1, 127, 128, 129, 300].contains(&n));
+    assert_eq!(
+        [
+            value.b.len(),
+            value.c.len(),
+            value.d.len(),
+            value.e.len(),
+            value.f.len(),
+            value.g.len(),
+            value.h.len(),
+            value.i.len(),
+            value.j.len(),
+            value.k.len()
+        ],
+        [n; 10]
+    );
+    for x in 0..n {
+        let even = x % 2 == 0;
+        assert_eq!(value.a[x], if even { i8::MIN } else { i8::MAX });
+        assert_eq!(value.b[x], if even { i16::MIN } else { i16::MAX });
+        assert_eq!(value.c[x], if even { i32::MIN } else { i32::MAX });
+        assert_eq!(value.d[x], if even { i64::MIN } else { i64::MAX });
+        assert_eq!(value.e[x], if even { u8::MAX } else { 0 });
+        assert_eq!(value.f[x], if even { u16::MAX } else { 0 });
+        assert_eq!(value.g[x], if even { u32::MAX } else { 0 });
+        assert_eq!(value.h[x], if even { u64::MAX } else { 0 });
+        assert_eq!(
+            value.i[x].to_bits(),
+            if even {
+                (-0.0_f32).to_bits()
+            } else {
+                0x7fc00001
+            }
+        );
+        assert_eq!(
+            value.j[x].to_bits(),
+            if even {
+                (-0.0_f64).to_bits()
+            } else if n == 127 {
+                1.5_f64.to_bits()
+            } else {
+                0x7ff8000000000001
+            }
+        );
+        assert_eq!(value.k[x], even);
+    }
+    value
+}
+
 fn serve(name: &str, payload: &[u8]) -> Vec<u8> {
     let registry = yog_api::__yog_export_registry().lock();
     let entry = registry
@@ -320,13 +387,25 @@ fn java_typed_frames_round_trip_through_actual_native_exports() {
         "result_optional",
         "result_optional_both",
         "scalar_service",
+        "scalar_arrays",
+        "scalar_arrays",
+        "scalar_arrays",
+        "scalar_arrays",
+        "scalar_arrays",
+        "scalar_arrays",
     ];
     let requests: Vec<_> = frames.lines().collect();
     assert_eq!(requests.len(), names.len());
     let replies: Vec<_> = names
         .into_iter()
         .zip(requests)
-        .map(|(name, frame)| hex_encode(&serve(name, &hex_decode(frame))))
+        .map(|(name, frame)| {
+            let reply = hex_encode(&serve(name, &hex_decode(frame)));
+            if name == "scalar_arrays" {
+                assert_eq!(reply, frame, "canonical array frame");
+            }
+            reply
+        })
         .collect();
     let checked = run(&replies);
     assert!(

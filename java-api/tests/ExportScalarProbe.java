@@ -27,6 +27,46 @@ public final class ExportScalarProbe {
             Byte.MIN_VALUE, Short.MAX_VALUE, Integer.MIN_VALUE, Long.MAX_VALUE,
             255, 65535, 4294967295L, -1L, -0.0f, Double.POSITIVE_INFINITY, true);
 
+    record ScalarArrays(byte[] a, short[] b, int[] c, long[] d,
+                        int[] e, int[] f, long[] g, long[] h,
+                        float[] i, double[] j, boolean[] k) {}
+    private static final YogExportRecord ARRAYS = new YogExportRecord(ScalarArrays.class,
+            new YogExportArray(byte.class, YogExportScalar.I8),
+            new YogExportArray(short.class, YogExportScalar.I16),
+            new YogExportArray(int.class, YogExportScalar.I32),
+            new YogExportArray(long.class, YogExportScalar.I64),
+            new YogExportArray(int.class, YogExportScalar.U8),
+            new YogExportArray(int.class, YogExportScalar.U16),
+            new YogExportArray(long.class, YogExportScalar.U32),
+            new YogExportArray(long.class, YogExportScalar.U64),
+            new YogExportArray(float.class, YogExportScalar.F32),
+            new YogExportArray(double.class, YogExportScalar.F64),
+            new YogExportArray(boolean.class, YogExportScalar.BOOL));
+    private static final int[] LENGTHS = {0, 1, 127, 128, 129, 300};
+    private static ScalarArrays sample(int n) {
+        byte[] a = new byte[n];
+        short[] b = new short[n];
+        int[] c = new int[n], e = new int[n], f = new int[n];
+        long[] d = new long[n], g = new long[n], h = new long[n];
+        float[] i = new float[n];
+        double[] j = new double[n];
+        boolean[] k = new boolean[n];
+        for (int x = 0; x < n; x++) {
+            a[x] = (byte) (x % 2 == 0 ? Byte.MIN_VALUE : Byte.MAX_VALUE);
+            b[x] = (short) (x % 2 == 0 ? Short.MIN_VALUE : Short.MAX_VALUE);
+            c[x] = x % 2 == 0 ? Integer.MIN_VALUE : Integer.MAX_VALUE;
+            d[x] = x % 2 == 0 ? Long.MIN_VALUE : Long.MAX_VALUE;
+            e[x] = x % 2 == 0 ? 255 : 0;
+            f[x] = x % 2 == 0 ? 65535 : 0;
+            g[x] = x % 2 == 0 ? 0xffffffffL : 0;
+            h[x] = x % 2 == 0 ? -1L : 0;
+            i[x] = x % 2 == 0 ? -0.0f : Float.intBitsToFloat(0x7fc00001);
+            j[x] = x % 2 == 0 ? -0.0 : (n == 127 ? 1.5 : Double.longBitsToDouble(0x7ff8000000000001L));
+            k[x] = x % 2 == 0;
+        }
+        return new ScalarArrays(a, b, c, d, e, f, g, h, i, j, k);
+    }
+
     private static final YogExportRecord PORT = new YogExportRecord(Port.class,
             YogExportScalar.STRING, YogExportScalar.U64);
     private static final YogExportRecord META = new YogExportRecord(Metadata.class,
@@ -88,6 +128,7 @@ public final class ExportScalarProbe {
             request(new YogExportType[]{OPTIONAL_BYTE_RESULT}, new Result.Err<Integer, String>("@ошибка🌍"));
             request(new YogExportType[]{OPTIONAL_BOTH_RESULT}, new Result.Err<Integer, String>(null));
             request(new YogExportType[]{SERVICE}, BOUNDARIES);
+            for (int n : LENGTHS) request(new YogExportType[]{ARRAYS}, sample(n));
             return;
         }
         checkRead(args[0], YogExportScalar.U64, -1L);
@@ -112,6 +153,28 @@ public final class ExportScalarProbe {
         checkRead(args[21], OPTIONAL_BYTE_RESULT, new Result.Err<Integer, String>("@ошибка🌍"));
         checkRead(args[22], OPTIONAL_BOTH_RESULT, new Result.Err<Integer, String>(null));
         checkRead(args[23], SERVICE, BOUNDARIES);
+        for (int x = 0; x < LENGTHS.length; x++) {
+            // Both native and JVM writers produce the same canonical bytes.
+            var p = new YogFrame.Packer();
+            ARRAYS.pack(p, sample(LENGTHS[x]));
+            if (!HEX.formatHex(p.finish()).equals(args[24 + x]))
+                throw new AssertionError("Native array wire mismatch: " + LENGTHS[x]);
+            var in = new YogFrame.Unpacker(HEX.parseHex(args[24 + x]));
+            var decoded = (ScalarArrays) ARRAYS.unpack(in);
+            in.finish();
+            p = new YogFrame.Packer();
+            ARRAYS.pack(p, decoded);
+            if (!HEX.formatHex(p.finish()).equals(args[24 + x]))
+                throw new AssertionError("JVM decoded array wire mismatch: " + LENGTHS[x]);
+        }
+        var invalid = new YogFrame.Packer();
+        invalid.putInts(new int[] {0, 256}, false);
+        try {
+            new YogExportArray(int.class, YogExportScalar.U8)
+                    .unpack(new YogFrame.Unpacker(invalid.finish()));
+            throw new AssertionError("Invalid u8 array accepted");
+        } catch (IllegalArgumentException expected) { }
+
         if (!new Result.Ok<Integer, String>(null).equals(YogExportCalls.tryReadReply(
                     YogMessage.of(YogBus.OK, HEX.parseHex(args[18])), OPTIONAL_BYTE_RESULT))
                 || YogExportCalls.tryReadReply(YogMessage.of(YogBus.NO_HANDLER), OPTIONAL_BYTE_RESULT) != null)

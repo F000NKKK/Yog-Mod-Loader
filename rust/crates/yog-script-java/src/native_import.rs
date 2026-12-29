@@ -110,9 +110,9 @@ impl Gen<'_> {
     }
 
     /// Build a wire description from the declared positional record fields,
-    /// not from erased Java types. Recursive records and numeric arrays need
-    /// separate native layouts, so reject them rather than inventing bytes.
-    fn export_type(&self, t: &Written, visiting: &mut Vec<String>) -> Option<String> {
+    /// not from erased Java types. Recursive records need separate native layouts,
+    /// so reject them rather than inventing bytes.
+    pub(crate) fn export_type(&self, t: &Written, visiting: &mut Vec<String>) -> Option<String> {
         if let Some(kind) = scalar(t) {
             return Some(format!("{EXPORT_SCALAR}.{kind}"));
         }
@@ -131,10 +131,10 @@ impl Gen<'_> {
                 let record = matches!(&item.kind, TypeKind::Path { path, args }
                     if path.len() == 1 && args.is_empty()
                         && self.index.kind(&(path[0].text.clone(), 0)) == Some(crate::index::Kind::Record));
-                if scalar(item) != Some("STRING") && !record {
+                if scalar(item).is_none_or(|kind| kind == "UNIT") && !record {
                     return None;
                 }
-                let class = self.written(item, true);
+                let class = self.written(item, false);
                 Some(format!(
                     "{NEW} {EXPORT_ARRAY}({class}{CLASS_LITERAL}, {layout})"
                 ))

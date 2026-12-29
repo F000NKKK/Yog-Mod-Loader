@@ -23,12 +23,6 @@ pub enum Scalar {
 }
 
 impl Scalar {
-    // These are the original reflective JVM service carriers. Wider
-    // service signatures require an explicit codec on the JVM.
-    fn legacy(self) -> bool {
-        matches!(self, Self::I32 | Self::I64 | Self::F64 | Self::Bool)
-    }
-
     pub(super) fn parse(ty: &Type) -> Result<Self> {
         let TypeKind::Path { path, args } = &ty.kind else {
             return Err("unsupported native type".into());
@@ -86,9 +80,6 @@ impl WireType {
                     return Err("nested native arrays are not supported".into());
                 }
                 let scalar = Scalar::parse(item)?;
-                if !scalar.legacy() {
-                    return Err("native service array requires an exact shared wire codec".into());
-                }
                 Ok(Self::Array(scalar))
             }
             _ => Ok(Self::Scalar(Scalar::parse(ty)?)),
@@ -137,16 +128,6 @@ impl Provider {
             })
             .collect::<Result<Vec<_>>>()?;
         let reply = WireType::parse(reply)?;
-        let types = parameters.iter().map(|p| p.ty).chain([reply]);
-        if types.clone().any(|t| matches!(t, WireType::Array(_)))
-            && types
-                .clone()
-                .any(|t| matches!(t, WireType::Scalar(s) if !s.legacy()))
-        {
-            return Err(
-                "mixed-width native service arrays require an exact shared wire codec".into(),
-            );
-        }
         Ok(Self {
             symbol,
             parameters,

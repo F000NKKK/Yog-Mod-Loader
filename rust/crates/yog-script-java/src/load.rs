@@ -4,14 +4,12 @@
 //! does), its `[Provide("…")]` methods answering the bus (their request a
 //! record of their parameters, as a `[Service]`'s).
 
-use yog_script_analyze::ast::{Decl, Method};
+use yog_script_analyze::ast::{Decl, Method, TypeKind};
 use yog_script_ids::java::METHOD_REF;
 use yog_script_ids::java::{
     CLASS, CLASS_LITERAL, FINAL, IMPLEMENTS, NEW, NULL, PRIVATE, PUBLIC, RECORD, RETURN, STATIC,
 };
-use yog_script_ids::jvm::{
-    BUS_PROVIDE, EXPORT_RECORD, EXPORT_SCALAR, LOAD, OBJECTS_REGISTER, REQUEST,
-};
+use yog_script_ids::jvm::{BUS_PROVIDE, EXPORT_RECORD, LOAD, OBJECTS_REGISTER, REQUEST};
 use yog_script_ids::system::PROVIDE;
 
 use crate::Gen;
@@ -64,24 +62,28 @@ impl Gen<'_> {
         method: &Method,
         request: &str,
     ) -> Option<(String, String)> {
-        let reply = crate::native_import::scalar(method.ret.as_ref()?)?;
+        let exact = |ty: &yog_script_analyze::ast::Type| {
+            let item = match &ty.kind {
+                TypeKind::Array { item, rank: 1 } => item.as_ref(),
+                _ => ty,
+            };
+            crate::native_import::scalar(item)?;
+            self.export_type(ty, &mut Vec::new())
+        };
+        let reply = exact(method.ret.as_ref()?)?;
         let fields = method
             .params
             .iter()
-            .map(|p| crate::native_import::scalar(&p.ty))
+            .map(|p| exact(&p.ty))
             .collect::<Option<Vec<_>>>()?;
         let wire = format!("{request}$Wire");
         let mut args = vec![format!("{request}{CLASS_LITERAL}")];
-        args.extend(
-            fields
-                .iter()
-                .map(|field| format!("{EXPORT_SCALAR}.{field}")),
-        );
+        args.extend(fields);
         self.code.line(format!(
             "{PRIVATE} {STATIC} {FINAL} {EXPORT_RECORD} {wire} = {NEW} {EXPORT_RECORD}({});",
             args.join(", ")
         ));
-        Some((wire, format!("{EXPORT_SCALAR}.{reply}")))
+        Some((wire, reply))
     }
 
     /// The file's `$Load`, when it has something to do when the mods load.
