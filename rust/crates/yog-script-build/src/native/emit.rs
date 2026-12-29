@@ -539,6 +539,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
     if let Some(result) = collections::property(e, types, scope) {
         return result;
     }
+    if let Some(result) = typed_numeric_literal(e, types) {
+        return result;
+    }
     let emit = |e| expression(e, types, scope);
     match &e.kind {
         ExprKind::Int(n) if ty(types, e)? == &Type::I32 && i32::try_from(*n).is_ok() => {
@@ -553,39 +556,6 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         }
         ExprKind::Int(n) if ty(types, e)? == &Type::U64 && u64::try_from(*n).is_ok() => {
             Ok(format!("{n}u64"))
-        }
-        ExprKind::Unit { value, unit } if unit == "u32" && ty(types, e)? == &Type::U32 => {
-            let integer = value
-                .parse::<u32>()
-                .map_err(|_| "native u32 literal requires an exact decimal u32")?;
-            Ok(format!("{integer}u32"))
-        }
-        ExprKind::Unit { value, unit } if unit == "u64" && ty(types, e)? == &Type::U64 => {
-            let integer = value
-                .parse::<u64>()
-                .map_err(|_| "native u64 literal requires an exact decimal u64")?;
-            Ok(format!("{integer}u64"))
-        }
-        ExprKind::Unit { value, unit } if unit == "i32" && ty(types, e)? == &Type::I32 => {
-            let integer = value
-                .parse::<i32>()
-                .map_err(|_| "native i32 literal requires an exact decimal i32")?;
-            Ok(format!("{integer}i32"))
-        }
-        ExprKind::Unit { value, unit } if unit == "i64" && ty(types, e)? == &Type::I64 => {
-            let integer = value
-                .parse::<i64>()
-                .map_err(|_| "native i64 literal requires an exact decimal i64")?;
-            Ok(format!("{integer}i64"))
-        }
-        ExprKind::Unit { value, unit } if unit == "u8" && ty(types, e)? == &Type::U8 => {
-            let byte = value
-                .parse::<u8>()
-                .map_err(|_| "native byte literal requires an exact decimal u8")?;
-            Ok(format!("{byte}u8"))
-        }
-        ExprKind::Unit { value, unit } if unit == "f32" && ty(types, e)? == &Type::F32 => {
-            float32_literal(value)
         }
         ExprKind::Float(n) if ty(types, e)? == &Type::F32 => {
             // Match the JVM emitter's decimal spelling, not a second cast
@@ -906,6 +876,41 @@ fn class_index(
         ident("ys", &getter.name)?,
         expression(index, types, scope)?
     ))
+}
+
+/// Recognize only exact checked numeric suffixes, never arbitrary units or
+/// conversions. Constructor proofs use the same literal rules as emission.
+pub(super) fn typed_numeric_literal(e: &Expr, types: &Types) -> Option<Result<String>> {
+    let ExprKind::Unit { value, unit } = &e.kind else {
+        return None;
+    };
+    if types.operator(e).is_some() || types.conversion(e).is_some() {
+        return None;
+    }
+    Some(match (unit.as_str(), types.of(e)?) {
+        ("u32", Type::U32) => value
+            .parse::<u32>()
+            .map(|n| format!("{n}u32"))
+            .map_err(|_| "native u32 literal requires an exact decimal u32".into()),
+        ("u64", Type::U64) => value
+            .parse::<u64>()
+            .map(|n| format!("{n}u64"))
+            .map_err(|_| "native u64 literal requires an exact decimal u64".into()),
+        ("i32", Type::I32) => value
+            .parse::<i32>()
+            .map(|n| format!("{n}i32"))
+            .map_err(|_| "native i32 literal requires an exact decimal i32".into()),
+        ("i64", Type::I64) => value
+            .parse::<i64>()
+            .map(|n| format!("{n}i64"))
+            .map_err(|_| "native i64 literal requires an exact decimal i64".into()),
+        ("u8", Type::U8) => value
+            .parse::<u8>()
+            .map(|n| format!("{n}u8"))
+            .map_err(|_| "native byte literal requires an exact decimal u8".into()),
+        ("f32", Type::F32) => float32_literal(value),
+        _ => return None,
+    })
 }
 
 /// Parse explicit binary32 decimal literals directly to their exact bits.

@@ -342,7 +342,8 @@ fn literal(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> bool {
     matches!(
         value.kind,
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_)
-    ) || constant_i32(value, types, scope)
+    ) || emit::typed_numeric_literal(value, types).is_some()
+        || constant_i32(value, types, scope)
         || matches!(&value.kind, ExprKind::NewArray { sizes, .. } if sizes.iter().all(|size| constant_i32(size, types, scope)))
 }
 
