@@ -422,13 +422,14 @@ fn check_with_editor<'d>(
             .namespaces
             .get(yog_script_ids::system::RESULT)
             .is_some_and(|ns| ns == &[yog_script_ids::system::ROOT]);
-    let library_math = own
-        .get(yog_script_ids::system::MATH, 0)
-        .is_some_and(|ty| ty.library)
-        && own
-            .namespaces
-            .get(yog_script_ids::system::MATH)
-            .is_some_and(|ns| ns == &[yog_script_ids::system::ROOT]);
+    let library_native_statics = yog_script_ids::system::NATIVE_STATICS.map(|(name, namespace)| {
+        (own.get(name, 0).is_some_and(|ty| ty.library)
+            && own
+                .namespaces
+                .get(name)
+                .is_some_and(|ns| ns.iter().map(String::as_str).eq(namespace.iter().copied())))
+        .then_some(name)
+    });
     let library_delegates = own
         .all()
         .filter(|(key, ty)| {
@@ -477,7 +478,7 @@ fn check_with_editor<'d>(
             types.library_time_span = library_time_span;
             types.library_cancellation_token = library_cancellation_token;
             types.library_cancellation_source = library_cancellation_source;
-            types.library_math = library_math;
+            types.library_native_statics = library_native_statics;
             types.library_result = library_result;
             types.library_delegates = library_delegates;
             types.library_channels = library_channels;

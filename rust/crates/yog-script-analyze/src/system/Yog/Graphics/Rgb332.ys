@@ -1,0 +1,10 @@
+namespace Yog.Graphics;
+
+/// A packed RGB332 byte (3 red bits, 3 green bits, 2 blue bits).
+/// Each accessor expands a channel to 0..=255 without rounding to bytes.
+[Intrinsic]
+public static class Rgb332 {
+    public static f32 Red(u8 packed);
+    public static f32 Green(u8 packed);
+    public static f32 Blue(u8 packed);
+}

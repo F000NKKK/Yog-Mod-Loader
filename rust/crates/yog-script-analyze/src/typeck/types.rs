@@ -21,7 +21,8 @@ pub struct Types {
     pub(super) library_time_span: bool,
     pub(super) library_cancellation_token: bool,
     pub(super) library_cancellation_source: bool,
-    pub(super) library_math: bool,
+    pub(super) library_native_statics:
+        [Option<&'static str>; yog_script_ids::system::NATIVE_STATICS.len()],
     pub(super) library_result: bool,
     pub(super) library_delegates: Vec<(String, usize)>,
     pub(super) library_channels: bool,
@@ -230,7 +231,19 @@ impl Types {
 
     /// True only for the unshadowed bundled System.Math contract.
     pub fn library_math(&self) -> bool {
-        self.library_math
+        self.library_native_static(yog_script_ids::system::MATH)
+    }
+
+    /// A resolved bundled static contract eligible for native value lowering.
+    pub fn library_native_static(&self, name: &str) -> bool {
+        self.library_native_statics.contains(&Some(name))
+    }
+
+    /// Ignore authored types and local variables that shadow SDK names.
+    pub fn native_static_receiver(&self, expr: &Expr, name: &str) -> bool {
+        self.library_native_static(name)
+            && !self.is_local(expr)
+            && matches!(self.of(expr), Some(Type::Static(owner, args)) if owner == name && args.is_empty())
     }
 
     /// True only for the unshadowed bundled System.Result contract.

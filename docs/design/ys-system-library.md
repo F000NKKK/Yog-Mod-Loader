@@ -797,6 +797,18 @@ compare 12 operations over boundary values and 65,536 deterministic
 pairs with Rust primitives and an independent BigInteger oracle.
 This contract covers compiled native and JVM code.
 
+### Packed graphics colors
+
+`Yog.Graphics.Rgb332.Red/Green/Blue(u8)` expand channels to binary32
+intensity in 0..=255, retaining fractional channels for lighting rather
+than quantizing them to RGBA bytes. Import `Yog.Graphics` as an ordinary
+namespace. Rust mods use the same codec via
+`yog_api::graphics::Rgb332(packed)` or directly from `yog-graphics`.
+Native Yog Script calls that Rust primitive directly (no host transport);
+the JVM lowers to the primitive runtime class with a generated reflection
+companion. An authored type with the same name is not treated as an SDK
+intrinsic. The compiled targets preserve the multiply/divide order.
+
 ### Native binary32 arithmetic
 
 Ordinary native methods and sealed-class scalar fields can now use

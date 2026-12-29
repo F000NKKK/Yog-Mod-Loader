@@ -184,6 +184,7 @@ fn is_native_import(decl: &Decl) -> bool {
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING_CHANNELS)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::DEPENDENCY_INJECTION)
+            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::GRAPHICS)
             || path.iter().map(|n| n.text.as_str()).eq(["Yog", "Native"]))
 }
 

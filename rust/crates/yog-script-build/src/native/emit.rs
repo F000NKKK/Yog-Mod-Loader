@@ -1162,6 +1162,26 @@ fn call(
         })
         .collect::<Result<Vec<_>>>()?;
     let result_type = ty(types, expression_node)?;
+    if receiver
+        .is_some_and(|expr| types.native_static_receiver(expr, yog_script_ids::system::RGB332))
+        && args.iter().all(|arg| arg.pass.is_none())
+    {
+        use yog_script_ids::members::{BLUE, GREEN, RED};
+        return match (name, args, arguments.as_slice(), result_type) {
+            (RED | GREEN | BLUE, [arg], [value], Type::F32)
+                if ty(types, &arg.value)? == &Type::U8 =>
+            {
+                let accessor = match name {
+                    RED => "red",
+                    GREEN => "green",
+                    BLUE => "blue",
+                    _ => unreachable!(),
+                };
+                Ok(format!("::yog_api::graphics::Rgb332({value}).{accessor}()"))
+            }
+            _ => Err("unsupported native RGB332 intrinsic".into()),
+        };
+    }
     if receiver.is_some_and(|expr| is_math_receiver(expr, types))
         && args.iter().all(|arg| arg.pass.is_none())
     {

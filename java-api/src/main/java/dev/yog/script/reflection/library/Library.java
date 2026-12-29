@@ -152,6 +152,7 @@ public final class Library {
             java.util.Map.entry(dev.yog.script.yog.EntityObject.class, () -> EntityObjectCompanion.TYPE),
             java.util.Map.entry(dev.yog.script.yog.GameLog.class, () -> GameLogCompanion.TYPE),
             java.util.Map.entry(dev.yog.script.yog.GameTime.class, () -> GameTimeCompanion.TYPE),
+            java.util.Map.entry(dev.yog.script.yog.graphics.Rgb332.class, () -> Rgb332Companion.TYPE),
             java.util.Map.entry(dev.yog.script.yog.ItemObject.class, () -> ItemObjectCompanion.TYPE),
             java.util.Map.entry(dev.yog.script.yog.Sender.class, () -> SenderCompanion.TYPE),
             java.util.Map.entry(dev.yog.script.yog.TagId.class, () -> TagIdCompanion.TYPE),

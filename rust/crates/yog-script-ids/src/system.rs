@@ -35,6 +35,13 @@ pub const BOUNDED_CHANNEL_FULL_MODE: &str = "BoundedChannelFullMode";
 pub const CHANNEL_READER: &str = "ChannelReader";
 pub const CHANNEL_WRITER: &str = "ChannelWriter";
 
+/// Shared graphics primitives, available to both authored and native mods.
+pub const GRAPHICS: [&str; 2] = ["Yog", "Graphics"];
+pub const RGB332: &str = "Rgb332";
+
+/// Bundled pure, non-generic static contracts with native value lowering.
+pub const NATIVE_STATICS: [(&str, &[&str]); 2] = [(MATH, &[ROOT]), (RGB332, &GRAPHICS)];
+
 /// What a namespace's names are joined with (`System.Collections`).
 pub const NAMESPACE_SEP: &str = ".";
 

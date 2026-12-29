@@ -12,6 +12,29 @@ const RGB_BITS: u32 = 0x00ff_ffff;
 /// A channel's top, as a fraction's 1.
 const CHANNEL_MAX: f32 = u8::MAX as f32;
 
+/// Packed RGB332 color: three red bits, three green bits, two blue bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Rgb332(pub u8);
+
+impl Rgb332 {
+    /// Expand a channel to 0..=255 without rounding to bytes. Preserve
+    /// fractional intensity for later lighting and compositing.
+    #[inline]
+    pub fn red(self) -> f32 {
+        f32::from(self.0 >> 5) * CHANNEL_MAX / 7.0
+    }
+
+    #[inline]
+    pub fn green(self) -> f32 {
+        f32::from((self.0 >> 2) & 7) * CHANNEL_MAX / 7.0
+    }
+
+    #[inline]
+    pub fn blue(self) -> f32 {
+        f32::from(self.0 & 3) * CHANNEL_MAX / 3.0
+    }
+}
+
 impl Color {
     pub const TRANSPARENT: Color = Color(0);
     pub const WHITE: Color = Color(0xffff_ffff);
@@ -113,5 +136,26 @@ impl yog_data::Schema for Color {
     }
     fn write(&self) -> yog_data::Value {
         yog_data::Color::Argb(self.0).write()
+    }
+}
+
+#[cfg(test)]
+mod rgb332_tests {
+    use super::Rgb332;
+
+    #[test]
+    fn all_packed_channels_expand_without_quantization() {
+        for packed in u8::MIN..=u8::MAX {
+            let color = Rgb332(packed);
+            let expected = [
+                (packed / 32) as f32 * 255.0 / 7.0,
+                (packed / 4 % 8) as f32 * 255.0 / 7.0,
+                (packed % 4) as f32 * 255.0 / 3.0,
+            ];
+            assert_eq!(
+                [color.red(), color.green(), color.blue()].map(f32::to_bits),
+                expected.map(f32::to_bits)
+            );
+        }
     }
 }

@@ -29,7 +29,7 @@ pub use messages::interop_result::{
 };
 pub use mods::registry::{Mod, ModInfo, Registry, UiHandled, close_ui, installed_mods, open_ui};
 pub use yog_gfx::{
-    GfxContext, core as gfx_core, draw2d as gfx_draw2d, gl as gfx_gl, image as gfx_image,
+    GfxContext, core as gfx_core, draw2d as gfx_draw2d, gl as gfx_gl, graphics, image as gfx_image,
 };
 
 /// Stable C ABI — re-exported so mods don't need a direct `yog-abi` dependency.

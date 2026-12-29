@@ -58,6 +58,11 @@ pub const SQRT: &str = "Sqrt";
 pub const FLOOR: &str = "Floor";
 pub const ROUND: &str = "Round";
 
+// Packed RGB332 channels.
+pub const RED: &str = "Red";
+pub const GREEN: &str = "Green";
+pub const BLUE: &str = "Blue";
+
 // `string`.
 pub const LENGTH: &str = "Length";
 /// A content id's parts (`ContentId<TSelf>`'s): its whole id, its namespace, its path.

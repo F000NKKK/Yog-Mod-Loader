@@ -137,6 +137,7 @@ fn value_expression(expr: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
                             || (types.library_math()
                                 && matches!(&expr.kind, ExprKind::Ident(owner) if owner == yog_script_ids::system::MATH)
                                 && !types.is_local(expr))
+                            || types.native_static_receiver(expr, yog_script_ids::system::RGB332)
                     }
                     _ => false,
                 }
