@@ -664,3 +664,64 @@ fn task_run_uses_entered_pool_without_eager_caller_execution() {
     assert!(wait(failed.observe()).is_err());
     assert!(failed.is_faulted());
 }
+
+#[test]
+fn host_lifecycle_drives_timers_and_joins_pending_and_blocking_work() {
+    let mut scheduler = scheduler(1);
+    // Real timer and one worker, driven by the host rather than a busy loop.
+    let result = scheduler
+        .block_on(async {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            42
+        })
+        .unwrap();
+    assert_eq!(result, 42);
+    // A nested block attempt reports a recoverable error and leaves the pool alive.
+    assert!(
+        scheduler
+            .with_context(|| scheduler.block_on(async { 1 }))
+            .is_err()
+    );
+    let pending = scheduler.spawn(pending::<()>()).task();
+
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let finished = Arc::new(AtomicUsize::new(0));
+    scheduler.with_context(|| {
+        let marker = finished.clone();
+        tokio::task::spawn_blocking(move || {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            marker.fetch_add(1, Ordering::SeqCst);
+        });
+    });
+    started_rx.recv_timeout(Duration::from_secs(8)).unwrap();
+    let release = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(10));
+        release_tx.send(()).unwrap();
+    });
+    scheduler.shutdown_join().unwrap();
+    release.join().unwrap();
+    assert_eq!(finished.load(Ordering::SeqCst), 1);
+    assert_eq!(wait(pending.observe()), Err(TaskError::Cancelled));
+    assert!(scheduler.block_on(async { 2 }).is_err());
+    scheduler.shutdown_join().unwrap();
+}
+
+#[test]
+fn nested_join_refuses_without_taking_target_pool() {
+    let caller = scheduler(1);
+    let mut target = scheduler(1);
+    caller.with_context(|| {
+        assert!(target.shutdown_join().is_err());
+    });
+    assert_eq!(target.block_on(async { 7 }).unwrap(), 7);
+    assert!(
+        target
+            .block_on(async { panic!("lifecycle failure") })
+            .is_err()
+    );
+    assert_eq!(target.block_on(async { 8 }).unwrap(), 8);
+    target.shutdown_join().unwrap();
+    target.shutdown_join().unwrap();
+}

@@ -25,6 +25,7 @@ pub struct Scheduler {
     runtime: Option<Runtime>,
     drivers: DriverPlan,
     workers: NonZeroUsize,
+    join_failed: bool,
 }
 
 impl Scheduler {
@@ -62,6 +63,7 @@ impl Scheduler {
             runtime: Some(runtime),
             drivers: plan.drivers,
             workers: plan.workers,
+            join_failed: false,
         })
     }
 
@@ -137,6 +139,52 @@ impl Scheduler {
         F: Future<Output = T> + Send + 'static,
     {
         self.spawn_fallible(async move { token.race(async move { Ok(future.await) }).await })
+    }
+
+    /// Drive a lifecycle future on this scheduler from the synchronous
+    /// host boundary. A call inside another executor is rejected rather
+    /// than nesting a blocking runtime and panicking.
+    ///
+    /// # Errors
+    /// The scheduler is stopped, a runtime is entered, or the future panics.
+    pub fn block_on<F: Future>(&self, future: F) -> Result<F::Output, TaskError> {
+        if Handle::try_current().is_ok() {
+            return Err(TaskError::fault(
+                "cannot block a scheduler worker on host lifecycle",
+            ));
+        }
+        let runtime = self
+            .runtime
+            .as_ref()
+            .ok_or_else(|| TaskError::fault("scheduler has stopped"))?;
+        catch_unwind(AssertUnwindSafe(|| runtime.block_on(future))).map_err(TaskError::from_panic)
+    }
+
+    /// Cancel pending tasks and join every worker, including blocking jobs.
+    /// Unlike timeout/background shutdown, a successful return certifies
+    /// that this scheduler cannot execute more native code. This is for
+    /// library retirement; uncooperative work must be stopped by its owner.
+    /// Independent threads and other executors are not covered by this join.
+    ///
+    /// # Errors
+    /// Called within an executor, or worker shutdown panicked.
+    /// A worker calling this boundary is rejected without taking the runtime.
+    pub fn shutdown_join(&mut self) -> Result<(), TaskError> {
+        if Handle::try_current().is_ok() {
+            return Err(TaskError::fault(
+                "cannot join a scheduler from an executor worker",
+            ));
+        }
+        if self.join_failed {
+            return Err(TaskError::fault("previous scheduler join failed"));
+        }
+        if let Some(runtime) = self.runtime.take()
+            && let Err(panic) = catch_unwind(AssertUnwindSafe(|| drop(runtime)))
+        {
+            self.join_failed = true;
+            return Err(TaskError::from_panic(panic));
+        }
+        Ok(())
     }
 
     /// Cancel pending work and wait for worker shutdown up to the supplied
