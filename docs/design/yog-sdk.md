@@ -140,9 +140,19 @@ builder.Register<Clock>(Lifetime.Singleton, () => new Shared<Clock>(new Clock(42
 The factory receives the host's resolved shared handle, not a scope or a
 service locator; missing, cyclic and captive dependencies are rejected by
 the existing graph validation before the mod registers with the game.
-Native lowering currently accepts one typed leaf descriptor per synchronous
-factory; nested pairs and asynchronous factory declarations still require
-additional native lowering.
+`Dependencies.Pair(a, b)` composes descriptors recursively, including keyed
+leaves; the typed input mirrors the pair tree. For example:
+
+```csharp
+builder.Register<Reader, (Shared<Clock>, Shared<Settings>)>(
+    Lifetime.Scoped,
+    Dependencies.Pair(Dependencies.Of<Clock>(), Dependencies.Of<Settings>()),
+    values => new Shared<Reader>(new Reader(move values.Item1, move values.Item2)));
+```
+
+The native factory receives the same owned handles as the Rust graph, with
+no intermediate service locator or clones. Asynchronous factory declarations
+still require additional native lowering.
 
 Rust mods retain `src/lib.rs` with the equivalent
 `Mod::configure_services(&mut ContainerBuilder)` and

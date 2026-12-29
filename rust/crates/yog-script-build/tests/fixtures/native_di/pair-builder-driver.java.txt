@@ -1,0 +1,17 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        var builder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+        t.PairCompositionScript.PairComposition.ConfigureServices(new dev.yog.script.Ref<>(builder));
+        var readerType=dev.yog.script.Type.Of(t.PairReaderScript.PairReader.class);
+        var countType=dev.yog.script.Type.Of(dev.yog.script.host.Int64.class);
+        var root=builder.Build();
+        var first=root.CreateScope();
+        var second=root.CreateScope();
+        var leftReader=first.<t.PairReaderScript.PairReader>Resolve(readerType);
+        var rightReader=second.<t.PairReaderScript.PairReader>Resolve(readerType);
+        if(leftReader.Value().Read()!=4278 || rightReader.Value().Read()!=4278 || dev.yog.script.Shared.Same(leftReader,rightReader) || !dev.yog.script.Shared.Same(leftReader, first.Resolve(readerType)))return "scoped";
+        if(first.<Long>Resolve(countType).Value()!=115L)return "sum";
+        first.Dispose(); second.Dispose(); root.Dispose();
+        return "PASS";
+    } catch (Throwable ex) { return ex.toString(); }
+}).get()

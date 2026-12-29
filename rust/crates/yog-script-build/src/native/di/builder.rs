@@ -5,11 +5,15 @@ use yog_script_analyze::{
     Type, Types,
     ast::{Arg, Decl, Expr, ExprKind, LambdaBody, Method, MethodBody, Modifier, Pass, Stmt},
 };
-use yog_script_ids::system::{DI_BUILDER, DI_DEPENDENCIES, DI_DEPENDENCY, DI_LIFETIME, SHARED};
+use yog_script_ids::system::{DI_BUILDER, DI_LIFETIME, SHARED};
 
 use super::{
     Result, authored_name, emit, named_type, native_type, shared_item, validate_signature,
 };
+
+mod dependency;
+
+use dependency::{dependency, input_type};
 
 pub(super) fn render(
     declaration: &Decl,
@@ -207,87 +211,6 @@ fn registration(
     ))
 }
 
-/// A leaf dependency preserves its exact bundled Shared identity and qualifier.
-fn input_type(written: &yog_script_analyze::ast::Type, ty: &Type) -> bool {
-    if let Type::Own(name, items) = ty
-        && name == SHARED
-        && let [service] = items.as_slice()
-    {
-        return shared_item(written)
-            .is_some_and(|item| authored_name(service).is_ok_and(|name| named_type(item, name)));
-    }
-    authored_name(ty).is_ok_and(|name| named_type(written, name))
-}
-
-fn dependency(arg: &Arg, input: &Type, types: &Types, scope: &emit::Scope<'_>) -> Result<String> {
-    let ExprKind::Call { callee, args } = &arg.value.kind else {
-        return Err("native DI requires a declared typed dependency".into());
-    };
-    let ExprKind::TypeArgs {
-        expr: callee,
-        args: written,
-    } = &callee.kind
-    else {
-        return Err("native DI requires written dependency types".into());
-    };
-    let ExprKind::Member {
-        expr,
-        name,
-        safe: false,
-    } = &callee.kind
-    else {
-        return Err("native DI requires a bundled Dependencies declaration".into());
-    };
-    let method = types
-        .method(&arg.value)
-        .ok_or("native DI requires a checked dependency")?;
-    let (service, key) = match (name.text.as_str(), method.type_args.as_slice()) {
-        ("Of", [service]) => (service, None),
-        ("Keyed", [service, key]) => (service, Some(key)),
-        _ => return Err("unsupported native DI dependency declaration".into()),
-    };
-    let shared = Type::Own(SHARED.to_owned(), vec![service.clone()]);
-    let result = Type::Own(DI_DEPENDENCY.to_owned(), vec![shared.clone()]);
-    if input != &shared
-        || types.of(expr) != Some(&Type::Static(DI_DEPENDENCIES.to_owned(), vec![]))
-        || method.owner.as_deref() != Some(DI_DEPENDENCIES)
-        || method.owner_arity != 0
-        || method.name != name.text
-        || method.overload != 0
-        || method.generics != method.type_args.len()
-        || method.extension
-        || method.rest_from.is_some()
-        || !method.params.is_empty()
-        || !args.is_empty()
-        || method.ret
-            != Type::Own(
-                DI_DEPENDENCY.to_owned(),
-                vec![Type::Own(
-                    SHARED.to_owned(),
-                    vec![Type::Param("T".to_owned())],
-                )],
-            )
-        || types.of(&arg.value) != Some(&result)
-        || types.conversion(&arg.value).is_some()
-        || types.recast(&arg.value).is_some()
-        || written.len() != method.type_args.len()
-        || !written
-            .iter()
-            .zip(&method.type_args)
-            .all(|(written, ty)| input_type(written, ty))
-    {
-        return Err("native DI requires the exact bundled dependency type".into());
-    }
-    let service = native_type(service, scope)?;
-    Ok(match key {
-        Some(key) => format!(
-            "::yog_di::keyed_dependency::<{service}, {}>()",
-            native_type(key, scope)?
-        ),
-        None => format!("::yog_di::dependency::<{service}>()"),
-    })
-}
-
 fn lifetime_value<'a>(expression: &'a Expr, types: &Types) -> Result<&'a str> {
     let ExprKind::Member {
         expr,
@@ -334,7 +257,9 @@ fn factory_value(
     let binding = match (input, params.as_slice()) {
         (None, []) => "()".to_owned(),
         (Some(input), [param]) if param.ty.as_ref().is_none_or(|ty| input_type(ty, input)) => {
-            factory_scope.host_di_owned_locals.insert(&param.name.text);
+            factory_scope
+                .host_di_factory_inputs
+                .insert(Types::binding_id(&param.name), input.clone());
             emit::ident("v", &param.name.text)?
         }
         _ => return Err("native DI requires the declared factory input".into()),

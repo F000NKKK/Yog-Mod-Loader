@@ -3,8 +3,11 @@ using System.DependencyInjection;
 
 public sealed class Lifecycle {
     public static void ConfigureServices(ref ContainerBuilder builder) {
-        builder.Register<i32, Shared<i32>>(Lifetime.Singleton, Dependencies.Keyed<i32, SeedKey>(), seed => new Shared<i32>(seed.Value + 2));
+        builder.Register<i32, (Shared<i32>, Shared<i64>)>(Lifetime.Singleton,
+            Dependencies.Pair(Dependencies.Keyed<i32, SeedKey>(), Dependencies.Of<i64>()),
+            values => new Shared<i32>(values.Item1.Value + (i32)values.Item2.Value));
         builder.RegisterKeyed<i32, SeedKey>(Lifetime.Singleton, () => new Shared<i32>(40));
+        builder.Register<i64>(Lifetime.Singleton, () => new Shared<i64>(2i64));
     }
 
     public static void Register(ref Registry registry, in Scope services) {

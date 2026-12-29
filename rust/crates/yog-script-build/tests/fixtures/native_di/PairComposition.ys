@@ -1,0 +1,17 @@
+using System.DependencyInjection;
+
+public sealed class PairComposition {
+    public static void ConfigureServices(ref ContainerBuilder builder) {
+        builder.Register<PairReader, (Shared<Clock>, (Shared<Clock>, Shared<i32>))>(
+            Lifetime.Scoped,
+            Dependencies.Pair(Dependencies.Of<Clock>(), Dependencies.Pair(Dependencies.Keyed<Clock, Primary>(), Dependencies.Of<i32>())),
+            values => new Shared<PairReader>(new PairReader(move values.Item1, move values.Item2.Item1, move values.Item2.Item2)));
+        builder.Register<i64, (Shared<Clock>, Shared<Clock>)>(
+            Lifetime.Transient,
+            Dependencies.Pair(Dependencies.Of<Clock>(), Dependencies.Keyed<Clock, Primary>()),
+            values => new Shared<i64>((i64)values.Item1.Value.Ticks + values.Item2.Value.Ticks));
+        builder.Register<Clock>(Lifetime.Singleton, () => new Shared<Clock>(new Clock(42)));
+        builder.RegisterKeyed<Clock, Primary>(Lifetime.Scoped, () => new Shared<Clock>(new Clock(73)));
+        builder.Register<i32>(Lifetime.Singleton, () => new Shared<i32>(5));
+    }
+}

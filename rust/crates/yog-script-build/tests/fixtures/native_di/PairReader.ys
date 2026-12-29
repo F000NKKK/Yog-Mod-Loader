@@ -1,0 +1,15 @@
+using System.DependencyInjection;
+
+public sealed class PairReader {
+    private readonly Shared<Clock> _first;
+    private readonly Shared<Clock> _second;
+    private readonly Shared<i32> _count;
+
+    public PairReader(Shared<Clock> first, Shared<Clock> second, Shared<i32> count) {
+        _first = move first;
+        _second = move second;
+        _count = move count;
+    }
+
+    public readonly i32 Read() => _first.Value.Ticks * 100 + _second.Value.Ticks + _count.Value;
+}

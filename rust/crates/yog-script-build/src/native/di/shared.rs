@@ -3,7 +3,7 @@ use yog_script_analyze::{
     Type, Types,
     ast::{Arg, Binding, Expr, ExprKind, Param, Pass, Stmt, TypeKind},
 };
-use yog_script_ids::{members::VALUE, system::SHARED};
+use yog_script_ids::{clr::TUPLE_ITEM, members::VALUE, system::SHARED};
 
 use super::{Resolution, Result, authored_name, emit, named_type};
 
@@ -135,6 +135,7 @@ pub(in crate::native) fn shared_place(
 fn enabled(scope: &emit::Scope<'_>) -> bool {
     scope.host_di_scope.is_some()
         || !scope.host_di_shared_parameters.is_empty()
+        || !scope.host_di_factory_inputs.is_empty()
         || !scope.host_di_owned_locals.is_empty()
         || !scope.host_di_optional_locals.is_empty()
         || (scope.instance_receiver && !scope.host_di_shared_fields.is_empty())
@@ -146,7 +147,53 @@ fn borrowed_parameter(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> b
             || scope.host_di_optional_locals.contains(name.as_str())) && types.is_local(value))
 }
 
+/// The checked factory input is owned by this invocation. Only exact
+/// tuple projections can select a dependency handle, never an arbitrary
+/// getter or a local with a matching spelling.
+fn factory_place(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> Option<String> {
+    if types.conversion(value).is_some() || types.recast(value).is_some() {
+        return None;
+    }
+    match &value.kind {
+        ExprKind::Ident(name) => {
+            let input = scope
+                .host_di_factory_inputs
+                .get(&types.local_binding(value)?)?;
+            (types.of(value)? == input)
+                .then(|| emit::ident("v", name).ok())
+                .flatten()
+        }
+        ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } => {
+            let Type::Tuple(items, names) = types.of(expr)? else {
+                return None;
+            };
+            let index = names
+                .iter()
+                .position(|n| n.as_deref() == Some(&name.text))
+                .or_else(|| {
+                    name.text
+                        .strip_prefix(TUPLE_ITEM)?
+                        .parse::<usize>()
+                        .ok()?
+                        .checked_sub(1)
+                })?;
+            if items.get(index)? != types.of(value)? {
+                return None;
+            }
+            Some(format!("{}.{}", factory_place(expr, types, scope)?, index))
+        }
+        _ => None,
+    }
+}
+
 fn handle(receiver: &Expr, types: &Types, scope: &emit::Scope<'_>) -> Result<String> {
+    if let Some(place) = factory_place(receiver, types, scope) {
+        return Ok(place);
+    }
     if scope.instance_receiver
         && let Some(field) = scope.instance_field(receiver, types)
         && scope.host_di_shared_fields.contains(field)
@@ -221,10 +268,18 @@ pub(in crate::native) fn constructor_argument(
         let [service] = items.as_slice() else {
             return Err("native Shared constructor needs one concrete service".into());
         };
-        let ExprKind::Ident(name) = &arg.value.kind else {
-            return Err("native Shared constructor requires an owned local".into());
+        let place = factory_place(&arg.value, types, scope);
+        let local = match &arg.value.kind {
+            ExprKind::Ident(name)
+                if types.is_local(&arg.value)
+                    && (scope.host_di_scope.is_some()
+                        || scope.host_di_owned_locals.contains(name.as_str())) =>
+            {
+                Some(name)
+            }
+            _ => None,
         };
-        if (scope.host_di_scope.is_none() && !scope.host_di_owned_locals.contains(name.as_str()))
+        if (place.is_none() && local.is_none())
             || !types.library_di_scope()
             || owner != SHARED
             || !named_type(written, authored_name(service)?)
@@ -233,7 +288,6 @@ pub(in crate::native) fn constructor_argument(
             || arg.name.is_some()
             || param.params
             || param.default.is_some()
-            || !types.is_local(&arg.value)
             || borrowed_parameter(&arg.value, types, scope)
             || types.conversion(&arg.value).is_some()
             || types.recast(&arg.value).is_some()
@@ -245,6 +299,9 @@ pub(in crate::native) fn constructor_argument(
         }
         super::injection::field_type(&param.ty, types, scope)?
             .ok_or("native Shared constructor requires explicit runtime linking")?;
-        emit::ident("v", name)
+        match place {
+            Some(place) => Ok(place),
+            None => emit::ident("v", local.expect("checked owned local")),
+        }
     })())
 }

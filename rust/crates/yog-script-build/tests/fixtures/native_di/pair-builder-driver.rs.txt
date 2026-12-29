@@ -1,0 +1,15 @@
+fn main() {
+    let mut builder = yog_di::ContainerBuilder::new();
+    YsPairComposition::ys_ConfigureServices(&mut builder);
+    let root = builder.build().unwrap();
+    let first = root.scope();
+    let second = root.scope();
+    let a = first.resolve::<YsPairReader>().unwrap();
+    let b = second.resolve::<YsPairReader>().unwrap();
+    assert_eq!(a.ys_Read(), 4278);
+    assert_eq!(b.ys_Read(), 4278);
+    assert!(!yog_di::Arc::ptr_eq(&a, &b));
+    assert!(yog_di::Arc::ptr_eq(&a, &first.resolve::<YsPairReader>().unwrap()));
+    assert_eq!(*first.resolve::<i64>().unwrap(), 115);
+    println!("PASS");
+}

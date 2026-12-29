@@ -128,6 +128,7 @@ pub(super) struct Scope<'a> {
     pub host_di_shared_parameters: BTreeSet<&'a str>,
     pub host_di_shared_fields: BTreeSet<&'a str>,
     pub host_di_owned_parameters: BTreeSet<&'a str>,
+    pub host_di_factory_inputs: BTreeMap<usize, Type>,
     pub host_di_owned_locals: BTreeSet<&'a str>,
     pub host_di_optional_locals: BTreeSet<String>,
     pub(super) nullable_values: BTreeMap<String, (usize, Type)>,
