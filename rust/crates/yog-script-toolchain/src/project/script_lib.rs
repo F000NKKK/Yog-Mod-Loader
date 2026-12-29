@@ -17,6 +17,10 @@ const FILE: &str = "mod.g.rs";
 /// preserves Rust's normal nested module resolution under `#[path]`.
 const NATIVE_HOST: &str = "native/mod.rs";
 
+/// An explicit host-owned registration adapter for complex native
+/// lifecycles or manually managed screen ownership. Not a crate root.
+const NATIVE_ENTRYPOINT: &str = "native/entrypoint.rs";
+
 /// The mod's crate root, as the generated `Cargo.toml` (in `obj/`) names
 /// it: its own `src/lib.rs`, or the generated one.
 pub fn lib_path(root: &Path) -> String {
@@ -54,11 +58,17 @@ pub(crate) fn write(
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
+    let sources = root.join(SOURCES_DIR);
+    let registration = if sources.join(NATIVE_ENTRYPOINT).is_file() {
+        Registration::HostOwned
+    } else {
+        Registration::Automatic(script_views(root))
+    };
     let modules = RootModules {
         content,
         resources: root.join(crate::yres::GENERATED_FILE).is_file(),
-        host: root.join(SOURCES_DIR).join(NATIVE_HOST).is_file(),
-        views: script_views(root),
+        host: sources.join(NATIVE_HOST).is_file(),
+        registration,
     };
     crate::write_if_changed(&file, source(&modules, native))
 }
@@ -92,11 +102,16 @@ fn script_views(root: &Path) -> Vec<String> {
         .collect()
 }
 
+enum Registration {
+    Automatic(Vec<String>),
+    HostOwned,
+}
+
 struct RootModules {
     content: bool,
     resources: bool,
     host: bool,
-    views: Vec<String>,
+    registration: Registration,
 }
 
 fn source(modules: &RootModules, native: crate::script::native::NativeUnit) -> String {
@@ -110,9 +125,34 @@ fn source(modules: &RootModules, native: crate::script::native::NativeUnit) -> S
     }
     if modules.host {
         let path = format!("../../{SOURCES_DIR}/{NATIVE_HOST}");
-        let _ = writeln!(code, "#[path = {path:?}]\nmod native;\n");
+        let _ = writeln!(code, "#[path = {path:?}]\nmod native;");
+        // Only deliberately visible names leave the adapter module. A
+        // host may have no public exports, so the generated glob alone
+        // is exempt from that otherwise useful diagnostic.
+        code.push_str("#[allow(unused_imports, reason = \"the native adapter may export no names\")]\npub use native::*;\n\n");
     }
-    for view in &modules.views {
+    match &modules.registration {
+        Registration::Automatic(views) => automatic(&mut code, views, modules.host, native),
+        Registration::HostOwned => host_owned(&mut code, native),
+    }
+    code.push_str("    }\n}\n\nyog_api::export_mod!(ScriptMod);\n");
+    code
+}
+
+fn register_header(code: &mut String, registry: &str) {
+    let _ = writeln!(
+        code,
+        "pub struct ScriptMod;\n\nimpl yog_api::Mod for ScriptMod {{\n    fn register({registry}: &mut yog_api::Registry) {{"
+    );
+}
+
+fn automatic(
+    code: &mut String,
+    views: &[String],
+    host: bool,
+    native: crate::script::native::NativeUnit,
+) {
+    for view in views {
         let module = crate::ui::vm::script::module_name(view).to_ascii_lowercase();
         let _ = writeln!(
             code,
@@ -120,27 +160,45 @@ fn source(modules: &RootModules, native: crate::script::native::NativeUnit) -> S
             format!("{view}.g.rs")
         );
     }
-    let registry = if modules.views.is_empty() && native.registration().is_none() && !modules.host {
+    let registry = if views.is_empty() && native.registration().is_none() && !host {
         "_registry"
     } else {
         "registry"
     };
-    let _ = writeln!(
-        code,
-        "pub struct ScriptMod;\n\nimpl yog_api::Mod for ScriptMod {{\n    fn register({registry}: &mut yog_api::Registry) {{"
-    );
+    register_header(code, registry);
     if let Some(statement) = native.registration() {
         let _ = writeln!(code, "        {statement}");
     }
-    if modules.host {
+    if host {
         code.push_str("        native::register(registry);\n");
     }
-    for view in &modules.views {
+    for view in views {
         let module = crate::ui::vm::script::module_name(view).to_ascii_lowercase();
         let _ = writeln!(code, "        {module}::register(registry);");
     }
-    code.push_str("    }\n}\n\nyog_api::export_mod!(ScriptMod);\n");
-    code
+}
+
+/// The adapter receives the generated Script registration, not a second
+/// copy of the root. It controls ordering and owns all screen adapters.
+/// The generated callback is guarded against duplicate or missing calls.
+fn host_owned(code: &mut String, native: crate::script::native::NativeUnit) {
+    let path = format!("../../{SOURCES_DIR}/{NATIVE_ENTRYPOINT}");
+    let _ = writeln!(code, "#[path = {path:?}]\nmod native_entrypoint;\n");
+    register_header(code, "registry");
+    if let Some(statement) = native.registration() {
+        code.push_str("        let mut script_registered = false;\n");
+        code.push_str(
+            "        native_entrypoint::register(registry, |registry: &mut yog_api::Registry| {\n",
+        );
+        code.push_str("            assert!(!std::mem::replace(&mut script_registered, true), \"generated Script registration called twice\");\n");
+        let _ = writeln!(code, "            {statement}");
+        code.push_str("        });\n");
+        code.push_str("        assert!(script_registered, \"native entrypoint did not register generated Script providers\");\n");
+    } else {
+        code.push_str(
+            "        native_entrypoint::register(registry, |_: &mut yog_api::Registry| {});\n",
+        );
+    }
 }
 
 #[cfg(test)]

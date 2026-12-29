@@ -1,0 +1,20 @@
+use yog_api::{
+    Registry,
+    event::{client::input::Key, server::life::Saving},
+};
+
+pub(super) fn register(registry: &mut Registry, mut script: impl FnMut(&mut Registry)) {
+    assert_eq!(crate::vm::value(), crate::service::OFFSET);
+    registry.on::<Key, _>(|_, _| {});
+    // The host chooses the order, but the root owns the single generated
+    // Script callback and checks that it is actually called once.
+    crate::adapter::register(registry);
+    let mode = std::env::var("YOG_ROOT_PROBE_MODE").unwrap();
+    if mode != "omit" {
+        script(registry);
+    }
+    if mode == "duplicate" {
+        script(registry);
+    }
+    registry.on::<Saving, _>(|_, _| {});
+}

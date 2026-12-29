@@ -118,10 +118,45 @@ then generated Script-backed screens. Automatic content registration
 continues to run through the SDK after `Mod::register`. This is a staged
 host boundary, not a way to invoke arbitrary Rust code directly from YS.
 The native hook must not independently register one of the Script-backed
-screens already owned by the generated root. Mods with manually managed
-or conditional Script-view registration keep their authored root until
-that ownership is migrated; otherwise a second adapter would register the
-same screen ID.
+screens already owned by the generated root.
+
+The generated root also re-exports visible names of the native module.
+A `pub(crate) mod board;` can therefore retain `crate::board` references,
+and an explicitly `pub mod vm;` remains accessible as the mod crate's
+`vm` API to existing Rust consumers. Private implementation modules
+are not exposed.
+
+#### Custom registration order
+
+A mod with conditional screen ownership or an authored Script lifecycle
+can additionally provide **`src/native/entrypoint.rs`**. This optional
+adapter replaces the automatic native/view registration phase, not
+the generated crate root. It receives the generated Script registration
+as a typed callback:
+
+```rust
+pub(super) fn register(
+    registry: &mut yog_api::Registry,
+    mut register_script: impl FnMut(&mut yog_api::Registry),
+) {
+    // Invoke the generated provider registration at the required point.
+    register_script(registry);
+    // Register the remaining game-SDK adapters and owned screens here.
+}
+```
+
+With a native Script registration unit, the generator checks that this
+callback runs exactly once; skipping it or calling it twice fails the
+mod's registration. With no generated registration it is a no-op.
+The entrypoint is discovered by its reserved file path, not by inspecting
+uncompiled Rust for guessed calls. It owns view registration: normal
+YUI source generation still runs, but the root itself does not include
+or register a second copy of the Script adapters. The entrypoint can
+use the usual `yog_api::ui_include!` inside native screen modules, for
+example to retain an existing conditional registration policy. Do not
+also declare the entrypoint as a child of `native/mod.rs`; it is included
+by the generated root. The root still owns the content/resource
+bindings, SDK export and automatic content-registration phase.
 
 Pure Script mods need no native module. Existing mods with an authored
 `src/lib.rs` retain their exact crate root and own all registration;

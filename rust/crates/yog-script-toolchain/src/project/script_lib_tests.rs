@@ -85,6 +85,26 @@ fn native_host_discovery_is_optional_and_respects_an_authored_root() {
     assert!(linked.contains("native::register(registry);"));
     assert!(!linked.contains("yog_script_native::register(registry);"));
 
+    f.put("src/native/entrypoint.rs", "pub(super) fn register(_: &mut yog_api::Registry, _: impl FnMut(&mut yog_api::Registry)) {}");
+    let owned = f.generated(NativeUnit::Registered);
+    assert!(owned.contains("#[path = \"../../src/native/entrypoint.rs\"]"));
+    assert!(owned.contains("native_entrypoint::register(registry,"));
+    assert!(owned.contains("pub use native::*;"));
+    assert!(!owned.contains("\n        native::register(registry);"));
+    assert_eq!(
+        owned
+            .matches("yog_script_native::register(registry);")
+            .count(),
+        1
+    );
+    let no_script = f.generated(NativeUnit::Absent);
+    assert!(!no_script.contains("yog_script_native::"));
+    assert!(
+        no_script.contains("native_entrypoint::register(registry, |_: &mut yog_api::Registry| {})")
+    );
+    fs::remove_file(f.0.join("src/native/entrypoint.rs")).unwrap();
+    assert_eq!(f.generated(NativeUnit::Linked), linked);
+
     fs::remove_file(f.0.join("src/native/mod.rs")).unwrap();
     assert_eq!(f.generated(NativeUnit::Absent), pure);
 }
@@ -146,6 +166,33 @@ fn generated_root_links_native_host_with_actual_script_and_content() {
         f.0.join("obj/Cargo.lock"),
     )
     .unwrap();
+    run_probe(&f, "automatic");
+    // In host-owned mode the native module is a module graph rather than
+    // the implicit registration hook. A public API and crate-private
+    // aliases survive without an authored lib.rs.
+    f.put(
+        "src/native/mod.rs",
+        "pub mod vm; pub(crate) mod service; pub(crate) mod adapter; #[cfg(test)] mod probe;",
+    );
+    f.put(
+        "src/native/vm.rs",
+        "pub fn value() -> i64 { crate::service::OFFSET }",
+    );
+    f.put(
+        "src/native/service.rs",
+        "pub(crate) const OFFSET: i64 = 23;",
+    );
+    f.put(
+        "src/native/entrypoint.rs",
+        include_str!("script_lib_tests/entrypoint.rs.txt"),
+    );
+    write(&f.0, built_content.source.is_some(), unit).unwrap();
+    for mode in ["owned", "omit", "duplicate"] {
+        run_probe(&f, mode);
+    }
+}
+
+fn run_probe(f: &Fixture, mode: &str) {
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| f.0.join("target"))
@@ -153,12 +200,14 @@ fn generated_root_links_native_host_with_actual_script_and_content() {
     let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         .current_dir(f.0.join("obj"))
         .env("CARGO_TARGET_DIR", target)
+        .env("YOG_ROOT_PROBE_MODE", mode)
         .args(["test", "--offline", "--quiet", "--lib", "--", "--nocapture"])
         .output()
         .unwrap();
     assert!(
         output.status.success(),
-        "{}\n{}",
+        "{}\n{}\n{}",
+        mode,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );

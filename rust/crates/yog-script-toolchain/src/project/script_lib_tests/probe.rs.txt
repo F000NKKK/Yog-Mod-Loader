@@ -53,20 +53,43 @@ fn probe() {
         .iter()
         .filter(|(id, _, _, _)| *id == tick)
         .count();
-    // The SDK itself installs one Tick handler, as in event_probe.rs.
-    assert_eq!(
-        callbacks, 3,
-        "SDK plus one Script and one host registration"
-    );
+    let mode = std::env::var("YOG_ROOT_PROBE_MODE").unwrap();
     let ids = HANDLERS
         .lock()
         .unwrap()
         .iter()
         .map(|(id, _, _, _)| *id)
         .collect::<Vec<_>>();
+    let key = address(Key::ADDRESS);
+    let saving = address(Saving::ADDRESS);
     assert!(ids.contains(&address(Started::ADDRESS)));
-    assert!(ids.contains(&address(Saving::ADDRESS)));
-    assert!(!ids.contains(&address(Key::ADDRESS)));
+    // A bad custom entrypoint must not silently finish registration or
+    // install duplicate Script events. SDK content runs only after a
+    // successful Mod::register.
+    if mode == "omit" || mode == "duplicate" {
+        assert_eq!(PANICS.load(Ordering::Relaxed), 1);
+        assert!(CONTENT.lock().unwrap().is_empty());
+        // Before SDK's post-registration handlers, omit has just the
+        // native adapter's Tick; duplicate also has one Script Tick.
+        assert_eq!(callbacks, if mode == "omit" { 1 } else { 2 });
+        assert!(ids.contains(&key));
+        println!("PASS mixed generated root: {mode} rejected");
+        return;
+    }
+    // The SDK itself installs one Tick handler.
+    assert_eq!(
+        callbacks, 3,
+        "SDK plus one Script and one host registration"
+    );
+    assert!(ids.contains(&saving));
+    if mode == "owned" {
+        assert!(
+            ids.windows(4).any(|s| s == [key, tick, tick, saving]),
+            "{ids:?}"
+        );
+    } else {
+        assert!(!ids.contains(&key));
+    }
     assert_eq!(super::adapter::OBSERVED.load(Ordering::Relaxed), 0);
     assert_eq!(
         dispatch(tick, &Tick {}.to_bytes()),

@@ -248,6 +248,20 @@ fn project_generation_registers_script_views_and_prunes_stale_companions() {
                 .find(&format!("\n        {view}::register(registry);"))
                 .unwrap()
     );
+    std::fs::write(
+        dir.join("src/native/entrypoint.rs"),
+        "pub(super) fn register(_: &mut yog_api::Registry, _: impl FnMut(&mut yog_api::Registry)) {}",
+    ).unwrap();
+    crate::project::script_lib::write(&dir, false, crate::script::native::NativeUnit::Registered)
+        .unwrap();
+    let owned = std::fs::read_to_string(crate::project::script_lib::root_file(&dir)).unwrap();
+    // A custom host owns the view registration; its adapter still exists
+    // for the ordinary ui_include! mechanism, but must not be duplicated.
+    assert!(output.join("Views/Workbench.g.rs").is_file());
+    assert!(!owned.contains("Views/Workbench.g.rs"));
+    assert!(!owned.contains(&format!("{view}::register(registry)")));
+    assert!(owned.contains("native_entrypoint::register(registry,"));
+    std::fs::remove_file(dir.join("src/native/entrypoint.rs")).unwrap();
     std::fs::remove_file(dir.join("src/native/mod.rs")).unwrap();
     // x:Class alone selects Yog Script in both code generation and the
     // registration of a script-only native crate.
