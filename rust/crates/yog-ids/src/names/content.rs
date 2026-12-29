@@ -91,6 +91,10 @@ names! {
         SRC = crate::word::SRC,
         /// The authored native Yog Script entry point, relative to the project.
         SCRIPT_ROOT = crate::concatcp!(crate::project::SRC, crate::sep::PATH, "Mod.ys"),
+        /// Authored local Rust service implementations exposed to the Script root.
+        SCRIPT_LOCAL_EXPORTS = crate::concatcp!(crate::project::SRC, crate::sep::PATH, "native/exports.rs"),
+        /// The generated class for checked local Rust calls.
+        SCRIPT_LOCAL_CLASS = "NativeExports",
         /// What `yog build` makes on the way (as .NET's `obj/`): the generated
         /// crate, generated code, exports crates, cargo's `target/`.
         OBJ = "obj",

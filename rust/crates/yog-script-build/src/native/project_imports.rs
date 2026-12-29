@@ -125,6 +125,7 @@ impl DependencyImportSnapshot {
 #[derive(Default)]
 pub struct ProjectImports {
     plans: Vec<NativeImportPlan>,
+    local: super::LocalBindings,
     declarations: BTreeMap<String, String>,
     unsupported: BTreeMap<String, String>,
 }
@@ -132,8 +133,14 @@ pub struct ProjectImports {
 impl ProjectImports {
     pub fn read(root: &Path, settings: &[ScriptImport]) -> Result<Self, String> {
         let mut plans = Vec::new();
+        let local = super::LocalBindings::read(root)?;
         if settings.is_empty() {
-            return Ok(Self::default());
+            let declarations = local.declaration().into_iter().collect();
+            return Ok(Self {
+                local,
+                declarations,
+                ..Self::default()
+            });
         }
         let root = root.canonicalize().map_err(|error| error.to_string())?;
         for entry in settings {
@@ -151,9 +158,15 @@ impl ProjectImports {
                 .map_err(|error| format!("script.imports: {}: {error}", entry.address))?,
             );
         }
-        let declarations = import_declarations(&plans)?;
+        let mut declarations = import_declarations(&plans)?;
+        if let Some((name, source)) = local.declaration()
+            && declarations.insert(name, source).is_some()
+        {
+            return Err("local native exports collide with a dependency import".into());
+        }
         Ok(Self {
             plans,
+            local,
             declarations,
             unsupported: BTreeMap::new(),
         })
@@ -219,7 +232,14 @@ impl ProjectImports {
         });
         let old_len = self.plans.len();
         self.plans.extend(next);
-        match import_declarations(&self.plans) {
+        match import_declarations(&self.plans).and_then(|mut declarations| {
+            if let Some((name, source)) = self.local.declaration()
+                && declarations.insert(name, source).is_some()
+            {
+                return Err("local native exports collide with a dependency import".into());
+            }
+            Ok(declarations)
+        }) {
             Ok(declarations) => {
                 self.declarations = declarations;
                 self.unsupported.extend(unsupported);
@@ -261,7 +281,7 @@ impl ProjectImports {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.plans.is_empty()
+        self.plans.is_empty() && self.local.is_empty()
     }
 
     pub fn declarations(&self) -> BTreeMap<&str, &str> {
@@ -287,7 +307,7 @@ impl ProjectImports {
     }
 
     pub fn lower(&self, files: &[NativeSource<'_>]) -> Result<RustSource, Vec<Diagnostic>> {
-        lower_project_inner(files, None, &self.plans)
+        lower_project_inner(files, None, &self.plans, &self.local)
     }
 }
 

@@ -25,6 +25,7 @@ substrate-data = { workspace = true }
 yog-home = { workspace = true }
 yog-ids = { workspace = true }
 zip = { workspace = true }
+syn = { workspace = true }
 
 [dev-dependencies]
 yog-api = { workspace = true }

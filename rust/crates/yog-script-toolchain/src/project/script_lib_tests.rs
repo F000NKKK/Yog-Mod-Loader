@@ -296,6 +296,10 @@ fn authored_entrypoint_is_discovered_and_uses_the_real_sdk() {
     );
     f.put("src/SeedKey.ys", "public sealed class SeedKey {}");
     f.put("src/Hooks.ys", "mod Hooks { Hooks() { Server.Tick += OnTick; } public static void OnTick(Server.TickArgs args) {} }");
+    f.put(
+        yog_ids::project::SCRIPT_LOCAL_EXPORTS,
+        include_str!("script_lib_tests/authored-native.rs.txt"),
+    );
     f.put("src/native/mod.rs", "#[cfg(test)] mod probe;");
     f.put(
         "src/native/probe.rs",
@@ -320,6 +324,16 @@ fn authored_entrypoint_is_discovered_and_uses_the_real_sdk() {
     assert!(matches!(unit, NativeUnit::ScriptRoot { registered: true }));
     let root = f.generated(unit);
     assert!(root.contains("YsMod::ys_ConfigureServices(builder);"));
+    assert!(root.contains("configure_native: native_exports::configure_native"));
+    assert!(
+        root.find("bind_native_exports").unwrap()
+            < root.find("YsMod::ys_ConfigureServices").unwrap()
+    );
+    assert!(
+        f.0.join(yog_ids::project::SCRIPT_IMPORTS)
+            .join("NativeExports.g.ys")
+            .is_file()
+    );
     assert!(root.contains("YsMod::ys_Register(registry, services);"));
     assert_eq!(
         root.matches("yog_script_native::register(registry);")

@@ -640,6 +640,12 @@ impl<'a> Body<'a> {
                     || super::owned::is_owned_class_call(e, self.types, &self.scope)
                     || self.types.method(e).is_some_and(|method| {
                         crate::native::rust_import::is_call(method, &self.scope)
+                            || (self
+                                .scope
+                                .classes
+                                .is_some_and(|classes| classes.local_bindings)
+                                && method.owner.as_deref()
+                                    == Some(yog_ids::project::SCRIPT_LOCAL_CLASS))
                     }))
                     && matches!(e.kind, ExprKind::Call { .. })
                     && self

@@ -188,6 +188,38 @@ mod tests {
     }
 
     #[test]
+    fn local_native_exports_regenerate_the_editor_contract_after_source_changes() {
+        let root = std::env::temp_dir().join(format!("yog-local-editor-{}", std::process::id()));
+        fs::create_dir_all(root.join("src/native")).unwrap();
+        fs::write(
+            root.join(yog_ids::file::MANIFEST),
+            "[mod]\nid='localeditor'\n",
+        )
+        .unwrap();
+        let script = "using Yog; using System.DependencyInjection; public sealed class Mod { public static void ConfigureServices(ref ContainerBuilder builder) {} public static void Register(ref Registry registry, in Scope services) {} }";
+        fs::write(root.join(yog_ids::project::SCRIPT_ROOT), script).unwrap();
+        let exports = root.join(yog_ids::project::SCRIPT_LOCAL_EXPORTS);
+        fs::write(&exports, "pub(crate) fn read_value() -> i32 { 3 }").unwrap();
+        let cache = ProjectCache::default();
+        let first = cache.snapshot(&root, &[], None);
+        let contract = |snapshot: &ProjectSnapshot| {
+            snapshot
+                .sources
+                .iter()
+                .find(|(name, _)| name.ends_with("NativeExports.g.ys"))
+                .map(|(_, text)| text.clone())
+        };
+        assert!(contract(&first).unwrap().contains("i32 ReadValue()"));
+        fs::write(&exports, "pub(crate) fn read_value() -> i64 { 3 }").unwrap();
+        let second = cache.snapshot(&root, &[], None);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert!(contract(&second).unwrap().contains("i64 ReadValue()"));
+        fs::remove_file(exports).unwrap();
+        assert!(contract(&cache.snapshot(&root, &[], None)).is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn included_file_contents_and_unsaved_overlays_invalidate_cache() {
         let root =
             std::env::temp_dir().join(format!("yog-project-includes-{}", std::process::id()));

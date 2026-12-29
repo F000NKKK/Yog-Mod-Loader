@@ -70,11 +70,17 @@ pub(crate) fn write(
     } else {
         Registration::Automatic(script_views(root))
     };
+    let local_binding = if matches!(registration, Registration::ScriptRoot(_)) {
+        yog_script_build::native::LocalBindings::read(root)?.root_binding()
+    } else {
+        String::new()
+    };
     let modules = RootModules {
         content,
         resources: root.join(crate::yres::GENERATED_FILE).is_file(),
         host: sources.join(NATIVE_HOST).is_file(),
         registration,
+        local_binding,
     };
     crate::write_if_changed(&file, source(&modules, native))
 }
@@ -119,6 +125,7 @@ struct RootModules {
     resources: bool,
     host: bool,
     registration: Registration,
+    local_binding: String,
 }
 
 fn source(modules: &RootModules, native: crate::script::native::NativeUnit) -> String {
@@ -138,9 +145,15 @@ fn source(modules: &RootModules, native: crate::script::native::NativeUnit) -> S
         // is exempt from that otherwise useful diagnostic.
         code.push_str("#[allow(unused_imports, reason = \"the native adapter may export no names\")]\npub use native::*;\n\n");
     }
+    if !modules.local_binding.is_empty() {
+        let path = format!("../../{}", yog_ids::project::SCRIPT_LOCAL_EXPORTS);
+        let _ = writeln!(code, "#[path = {path:?}]\nmod native_exports;\n");
+    }
     match &modules.registration {
         Registration::Automatic(views) => automatic(&mut code, views, modules.host, native),
-        Registration::ScriptRoot(views) => script_root(&mut code, views, native),
+        Registration::ScriptRoot(views) => {
+            script_root(&mut code, views, native, &modules.local_binding)
+        }
         Registration::HostOwned => host_owned(&mut code, native),
     }
     code.push_str("    }\n}\n\nyog_api::export_mod!(ScriptMod);\n");
@@ -200,11 +213,19 @@ fn register_generated(
 }
 
 /// The SDK builds and validates the same composition root as for a Rust mod.
-fn script_root(code: &mut String, views: &[String], native: crate::script::native::NativeUnit) {
+fn script_root(
+    code: &mut String,
+    views: &[String],
+    native: crate::script::native::NativeUnit,
+    local_binding: &str,
+) {
     view_modules(code, views);
     code.push_str(concat!(
         "pub struct ScriptMod;\n\nimpl yog_api::Mod for ScriptMod {\n",
         "    fn configure_services(builder: &mut yog_api::di::ContainerBuilder) -> Result<(), yog_api::di::Error> {\n",
+    ));
+    code.push_str(local_binding);
+    code.push_str(concat!(
         "        yog_script_native::YsMod::ys_ConfigureServices(builder);\n        Ok(())\n    }\n",
         "    fn register_with_services(registry: &mut yog_api::Registry, services: &yog_api::di::Scope) -> Result<(), yog_api::di::Error> {\n",
     ));

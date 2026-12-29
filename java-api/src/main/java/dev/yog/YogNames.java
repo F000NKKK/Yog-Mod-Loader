@@ -1594,6 +1594,8 @@ public final class YogNames {
         public static final String FONT_COPIES = "font";
         public static final String SRC = "src";
         public static final String SCRIPT_ROOT = "src/Mod.ys";
+        public static final String SCRIPT_LOCAL_EXPORTS = "src/native/exports.rs";
+        public static final String SCRIPT_LOCAL_CLASS = "NativeExports";
         public static final String OBJ = "obj";
         public static final String TARGET = "obj/target";
         public static final String GENERATED = "obj/generated";
@@ -1605,7 +1607,7 @@ public final class YogNames {
         public static final String BIN = "bin";
 
         /** Every name of the group, in order. */
-        public static final java.util.List<String> ALL_VALUES = java.util.List.of(RESOURCES, CONTENT, FONT_COPIES, SRC, SCRIPT_ROOT, OBJ, TARGET, GENERATED, SCRIPT_GENERATED, SCRIPT_IMPORTS, SCRIPT_IMPORT_CACHE, SCRIPT_EXPORT_PROBES, SCRIPT_NATIVE, BIN);
+        public static final java.util.List<String> ALL_VALUES = java.util.List.of(RESOURCES, CONTENT, FONT_COPIES, SRC, SCRIPT_ROOT, SCRIPT_LOCAL_EXPORTS, SCRIPT_LOCAL_CLASS, OBJ, TARGET, GENERATED, SCRIPT_GENERATED, SCRIPT_IMPORTS, SCRIPT_IMPORT_CACHE, SCRIPT_EXPORT_PROBES, SCRIPT_NATIVE, BIN);
     }
 
     public static final class ScriptTarget {

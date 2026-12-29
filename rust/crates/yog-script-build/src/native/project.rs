@@ -28,7 +28,7 @@ pub struct NativeSource<'a> {
 /// unsupported lowering is reported with the original file and no partial
 /// Rust source is returned.
 pub fn lower_project(files: &[NativeSource<'_>]) -> Result<RustSource, Vec<Diagnostic>> {
-    lower_project_inner(files, None, &[])
+    lower_project_inner(files, None, &[], &super::LocalBindings::default())
 }
 
 /// Explicitly use the runtime-backed task ABI for a host that needs it.
@@ -36,7 +36,7 @@ pub fn lower_project(files: &[NativeSource<'_>]) -> Result<RustSource, Vec<Diagn
 pub fn lower_project_with_runtime(
     files: &[NativeSource<'_>],
 ) -> Result<RustSource, Vec<Diagnostic>> {
-    lower_project_inner(files, Some(true), &[])
+    lower_project_inner(files, Some(true), &[], &super::LocalBindings::default())
 }
 
 /// Select an exact compiled Rust import contract. Generated declaration
@@ -64,7 +64,7 @@ pub fn lower_project_with_imports(
             .map_err(|detail| native_error("<imports>", detail))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    lower_project_inner(files, None, &plans)
+    lower_project_inner(files, None, &plans, &super::LocalBindings::default())
 }
 
 /// One class per dependency, with all selected methods in deterministic order.
@@ -118,6 +118,7 @@ pub(super) fn lower_project_inner(
     files: &[NativeSource<'_>],
     force_runtime: Option<bool>,
     plans: &[NativeImportPlan],
+    local: &super::LocalBindings,
 ) -> Result<RustSource, Vec<Diagnostic>> {
     if files.is_empty() {
         return Err(native_error(
@@ -126,8 +127,16 @@ pub(super) fn lower_project_inner(
         ));
     }
     let mut files = files.to_vec();
-    let generated =
+    let mut generated =
         import_declarations(plans).map_err(|detail| native_error("<imports>", detail))?;
+    if let Some((name, source)) = local.declaration()
+        && generated.insert(name, source).is_some()
+    {
+        return Err(native_error(
+            "<imports>",
+            "local native exports collide with a dependency import",
+        ));
+    }
     if files.iter().any(|file| generated.contains_key(file.name)) {
         return Err(native_error(
             "<imports>",
@@ -181,10 +190,10 @@ pub(super) fn lower_project_inner(
         return Err(problems);
     }
     match force_runtime {
-        Some(runtime) => lower_checked(&checked, runtime, plans, &generated),
-        None => match lower_checked(&checked, false, plans, &generated) {
+        Some(runtime) => lower_checked(&checked, runtime, plans, &generated, local),
+        None => match lower_checked(&checked, false, plans, &generated, local) {
             Ok(ready) => Ok(ready),
-            Err(_) => lower_checked(&checked, true, plans, &generated),
+            Err(_) => lower_checked(&checked, true, plans, &generated, local),
         },
     }
 }
@@ -225,6 +234,7 @@ fn lower_checked(
     pending_tasks: bool,
     plans: &[NativeImportPlan],
     generated: &BTreeMap<String, String>,
+    local: &super::LocalBindings,
 ) -> Result<RustSource, Vec<Diagnostic>> {
     let mut code = String::new();
     let mut tasks = super::ready_task::Requirements::default();
@@ -249,6 +259,7 @@ fn lower_checked(
     let mut classes = PublicClassMembers {
         pending_tasks,
         verified_imports: plans,
+        local_bindings: !local.is_empty(),
         ..Default::default()
     };
     for (_, unit) in checked {
@@ -296,7 +307,7 @@ fn lower_checked(
         // only calls actually selected by native lowering produce wire
         // adapters. Keep them in the shared prelude used by both flat and
         // split compilation units, shifting authored fragment offsets.
-        let mut prelude = String::new();
+        let mut prelude = local.native_source();
         for &index in classes.used_verified_imports.borrow().iter() {
             prelude.push_str(&format!(
                 "mod yog_verified_import_{index} {{\n{}\n}}\n",
@@ -317,8 +328,9 @@ fn lower_checked(
         output.script_entrypoint = checked.iter().any(|(file, unit)| {
             file.name == yog_ids::project::SCRIPT_ROOT && super::entrypoint::checked(unit)
         });
-        output.requires_sdk =
-            classes.uses_sdk.get() || !classes.used_verified_imports.borrow().is_empty();
+        output.requires_sdk = classes.uses_sdk.get()
+            || !classes.used_verified_imports.borrow().is_empty()
+            || !local.is_empty();
         Ok(output.finish())
     } else {
         Err(problems)

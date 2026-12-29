@@ -48,6 +48,9 @@ fn probe() {
     assert_eq!(*MENUS.lock().unwrap(), [MenuEntry {
         label: "demo.menu".into(),
         ui_id: "authoredroot:screen".into(),
+    }, MenuEntry {
+        label: "native.menu".into(),
+        ui_id: "authoredroot:native".into(),
     }]);
     let content = CONTENT.lock().unwrap();
     assert_eq!(content.iter().filter(|v| v.id == "authoredroot:ore").count(), 1);

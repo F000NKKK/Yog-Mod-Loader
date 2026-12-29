@@ -2929,6 +2929,7 @@ dependencies = [
  "criterion",
  "substrate-data",
  "substrate-process",
+ "syn 3.0.10",
  "yog-api",
  "yog-codegen-ys",
  "yog-data",

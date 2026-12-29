@@ -125,6 +125,42 @@ forward their borrowed parameters to checked static native Script helpers
 files. Generated providers, event subscriptions and Script-backed views
 are registered once before the authored Register phase.
 
+#### Calling local Rust services
+
+A mixed-language mod may expose its remaining native implementations from
+`src/native/exports.rs`. Public and crate-public free functions in that
+file are the explicit local export surface; private helpers remain private.
+The build and editor derive `NativeExports.g.ys` from the saved Rust
+signatures. Do not copy those signatures into Yog Script or add a
+`script.imports` entry for the same project.
+
+For example, the Rust implementation can register a service in the actual
+composition root and supply a game-SDK operation:
+
+```rust
+use yog_api::{Registry, di::{Arc, ContainerBuilder, Lifetime, Scope}};
+
+pub(crate) fn configure_native(builder: &mut ContainerBuilder) {
+    builder.register::<u64, _, _>(Lifetime::Singleton, (), |()| Arc::new(73)).unwrap();
+}
+
+pub(crate) fn register_native(registry: &mut Registry, services: &Scope) {
+    assert_eq!(*services.resolve::<u64>().unwrap(), 73);
+    registry.register_menu_entry("demo.menu", "demo:screen");
+}
+```
+
+The authored entry point then calls `NativeExports.ConfigureNative(ref builder)`
+during configuration and `NativeExports.RegisterNative(ref registry, in services)`
+during registration. Exact Rust function pointer types are bound by the
+generated root before configuration. No serialization, service-bus dispatch,
+dynamic symbol lookup, or extra DI graph is involved. The first supported
+contracts are synchronous safe free functions, scalar values, borrowed
+strings and the exact SDK Registry/ContainerBuilder/Scope borrows. Returned
+references, generics, conditional signatures and unsafe functions are not
+supported. This is native-only and is distinct from imports of other mods'
+public wire contracts.
+
 The native composition phase supports the same explicit typed dependency
 descriptors as the JVM DI API. For example, a service with a constructor
 that accepts an owned `Shared<Clock>` can be registered before its dependency:

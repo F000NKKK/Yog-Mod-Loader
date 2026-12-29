@@ -9,6 +9,7 @@ mod event;
 mod files;
 mod import_plan;
 mod inline_policy;
+mod local_bindings;
 mod project;
 mod project_imports;
 mod provider;
@@ -20,6 +21,7 @@ mod verified_import;
 pub use event::Subscription;
 pub use files::{lower_paths, lower_paths_with_runtime};
 pub use import_plan::NativeImportPlan;
+pub use local_bindings::LocalBindings;
 pub use project::{
     NativeImportSpec, NativeSource, lower_project, lower_project_with_imports,
     lower_project_with_runtime,
@@ -41,6 +43,7 @@ type PublicConstants<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
 #[derive(Default)]
 struct PublicClassMembers<'a> {
     pending_tasks: bool,
+    local_bindings: bool,
     uses_di: std::cell::Cell<bool>,
     uses_sdk: std::cell::Cell<bool>,
     async_di: std::cell::Cell<bool>,

@@ -1,0 +1,14 @@
+use yog_api::{Registry, di::{ContainerBuilder, Lifetime, Arc, Scope}};
+
+pub(crate) fn configure_native(builder: &mut ContainerBuilder) {
+    builder.register::<u64, _, _>(Lifetime::Singleton, (), |()| Arc::new(73)).unwrap();
+}
+
+pub(crate) fn native_value(services: &Scope) -> u64 {
+    *services.resolve::<u64>().unwrap()
+}
+
+pub(crate) fn register_native(registry: &mut Registry, services: &Scope, label: &str) {
+    assert_eq!(*services.resolve::<i32>().unwrap(), 42);
+    registry.register_menu_entry(label, "authoredroot:native");
+}
