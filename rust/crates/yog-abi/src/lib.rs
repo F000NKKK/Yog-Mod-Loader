@@ -30,7 +30,7 @@ mod tests;
 // ── Version ──────────────────────────────────────────────────────────────────
 
 pub const ABI_MAJOR: u32 = 6;
-pub const ABI_MINOR: u32 = 0;
+pub const ABI_MINOR: u32 = 1;
 /// `ABI_MAJOR * 10_000 + ABI_MINOR`.  Checked at mod load time.
 pub const ABI_VERSION: u32 = ABI_MAJOR * 10_000 + ABI_MINOR;
 
@@ -39,3 +39,13 @@ pub const ABI_VERSION: u32 = ABI_MAJOR * 10_000 + ABI_MINOR;
 pub const fn compatible(version: u32) -> bool {
     version / 10_000 == ABI_MAJOR && version <= ABI_VERSION
 }
+
+// ── Optional native lifecycle export ─────────────────────────────────────────
+
+/// Optional generation teardown, run after host dispatch has quiesced and the
+/// host has purged its references, while the mod's library is still mapped.
+/// A true result certifies that mod-owned resources and background execution
+/// have stopped. False instructs the runtime to keep the retired code mapped.
+/// Mods from ABI 6.0 may omit this export.
+pub type ModTeardownFn = unsafe extern "C" fn() -> bool;
+pub const MOD_TEARDOWN_SYMBOL: &[u8] = b"yog_mod_teardown";

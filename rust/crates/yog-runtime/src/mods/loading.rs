@@ -9,8 +9,8 @@ use std::path::Path;
 use std::path::PathBuf;
 use substrate_lock::Locked;
 use substrate_lock::ReadWrite;
-use yog_abi::ABI_VERSION;
 use yog_abi::YogApi;
+use yog_abi::{ABI_VERSION, MOD_TEARDOWN_SYMBOL, ModTeardownFn};
 use yog_formats::manifest::Built;
 use yog_hot_reload::LoadedModule;
 
@@ -165,6 +165,25 @@ pub(crate) fn invoke_mod_register(
                 .map_err(|_| "missing yog_mod_register".to_string())?;
             let mod_id_c = std::ffi::CString::new(mod_id)
                 .map_err(|_| format!("mod id {mod_id:?} holds a NUL"))?;
+            // Capture the function pointer only while the generation is
+            // alive. The retirement callback holds exclusive ownership of
+            // the mapped library when it eventually invokes this pointer.
+            if let Ok(teardown) = lib.get::<ModTeardownFn>(MOD_TEARDOWN_SYMBOL) {
+                let teardown = *teardown;
+                let id = mod_id.to_owned();
+                if !module.set_teardown(move |_| {
+                    let stopped = teardown();
+                    if !stopped {
+                        yog_logging::error!(
+                            "{}: native teardown failed; retired library remains mapped",
+                            id
+                        );
+                    }
+                    stopped
+                }) {
+                    return Err("module already retiring or has a teardown hook".into());
+                }
+            }
             *CURRENT_REGISTRATION.locked() = Some(module.clone());
             register(api as *const YogApi, mod_id_c.as_ptr());
             *CURRENT_REGISTRATION.locked() = None;

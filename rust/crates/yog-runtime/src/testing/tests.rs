@@ -643,3 +643,6 @@ fn a_dimensions_terrain_is_generated_here_and_the_host_gets_the_rest() {
     assert_eq!(column[8], (8, "minecraft:dirt".to_string()));
     assert_eq!(column[0], (0, "minecraft:stone".to_string()));
 }
+
+#[path = "mod_lifecycle.rs"]
+mod mod_lifecycle;

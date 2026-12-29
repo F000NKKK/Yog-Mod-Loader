@@ -10,6 +10,18 @@ Requires Rust 1.100.0.
 
 Internal loader/tooling component. For an ordinary Rust mod, use [yog-api](https://crates.io/crates/yog-api).
 
+## Native module lifecycle
+
+The 6.1 ABI recognizes the optional `yog_mod_teardown() -> bool` export.
+A retiring native generation first refuses new routed calls, waits for admitted
+calls, and purges the host's generation-tagged references. Teardown runs with
+its library still mapped. Returning false keeps that retired library mapped
+and inaccessible rather than unloading code that might still be executing.
+The 6.0 registration export remains supported without a teardown symbol.
+The ABI hook is a runtime boundary; the SDK remains responsible for draining
+its own background work and destroying its owned resources before returning
+true.
+
 ## Source and verification
 
 From the repository’s rust/ directory:
