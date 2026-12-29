@@ -1,4 +1,4 @@
-//! Owned Rust wire adapters for verified import metadata. The packed request
+//! Borrowed requests and owned replies for verified Rust import metadata. The packed request
 //! and tagged Result retain the provider's actual Schema keys and types.
 use std::fmt::Write as _;
 use yog_codegen_ys::interop::{
@@ -30,6 +30,33 @@ impl NativeImportPlan {
 
 struct Renderer<'a>(&'a ResultBinding);
 
+#[derive(Clone, Copy)]
+enum TextStorage {
+    Generic,
+    Borrowed,
+    Owned,
+}
+
+fn contains_text(layout: &RustLayout) -> bool {
+    match layout {
+        RustLayout::Scalar { scalar } => *scalar == RustScalar::String,
+        RustLayout::Optional { of } | RustLayout::List { of } => contains_text(of),
+        RustLayout::Record { fields, .. } => {
+            fields.iter().any(|field| contains_text(&field.layout))
+        }
+    }
+}
+
+impl TextStorage {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Generic => "Text",
+            Self::Borrowed => "::std::borrow::Cow<'_, str>",
+            Self::Owned => "::std::string::String",
+        }
+    }
+}
+
 impl Renderer<'_> {
     fn render(&self) -> Result<String> {
         let binding = self.0;
@@ -47,8 +74,8 @@ impl Renderer<'_> {
             RustLayout::Scalar { .. } => "call_export_result",
             _ => return Err("native compound Result root must be a named record".into()),
         };
-        let success = self.ty(&binding.success_layout)?;
-        let error = self.ty(&binding.error_layout)?;
+        let success = self.ty(&binding.success_layout, TextStorage::Owned)?;
+        let error = self.ty(&binding.error_layout, TextStorage::Owned)?;
         let mut source = String::new();
         for record in &binding.records {
             self.record(
@@ -64,7 +91,12 @@ impl Renderer<'_> {
             .parameters
             .iter()
             .enumerate()
-            .map(|(i, field)| Ok(format!("part_{i}: {}", self.ty(&field.layout)?)))
+            .map(|(i, field)| {
+                Ok(format!(
+                    "part_{i}: {}",
+                    self.ty(&field.layout, TextStorage::Borrowed)?
+                ))
+            })
             .collect::<Result<Vec<_>>>()?
             .join(", ");
         let request = if binding.parameters.len() == 1 {
@@ -94,7 +126,12 @@ impl Renderer<'_> {
     }
 
     fn record(&self, source: &mut String, name: &str, fields: &[FieldBinding]) -> Result<()> {
-        writeln!(source, "#[derive(::yog_api::yog_data::Schema)]\n#[data(crate = \"::yog_api::yog_data\")]\npub struct {name} {{").unwrap();
+        let generic = if fields.iter().any(|field| contains_text(&field.layout)) {
+            "<Text: ::yog_api::yog_data::Schema>"
+        } else {
+            ""
+        };
+        writeln!(source, "#[derive(::yog_api::yog_data::Schema)]\n#[data(crate = \"::yog_api::yog_data\")]\npub struct {name}{generic} {{").unwrap();
         for (i, field) in fields.iter().enumerate() {
             // Do not guess provider defaults or numeric ranges not yet
             // represented by the native schema emitter.
@@ -103,7 +140,7 @@ impl Renderer<'_> {
                 return Err("native wire field has unsupported provider constraints".into());
             }
             let default = if field.required { "" } else { ", default" };
-            let ty = self.ty(&field.layout)?;
+            let ty = self.ty(&field.layout, TextStorage::Generic)?;
             writeln!(
                 source,
                 "    #[data(rename = {:?}{default})]\n    pub part_{i}: {ty},",
@@ -131,11 +168,20 @@ impl Renderer<'_> {
         Ok(format!("YogImportWire{index}"))
     }
 
-    fn ty(&self, layout: &RustLayout) -> Result<String> {
+    fn ty(&self, layout: &RustLayout, text: TextStorage) -> Result<String> {
         match layout {
-            RustLayout::Optional { of } => Ok(format!("::std::option::Option<{}>", self.ty(of)?)),
-            RustLayout::List { of } => Ok(format!("::std::vec::Vec<{}>", self.ty(of)?)),
-            RustLayout::Record { name, .. } => self.record_name(name),
+            RustLayout::Optional { of } => {
+                Ok(format!("::std::option::Option<{}>", self.ty(of, text)?))
+            }
+            RustLayout::List { of } => Ok(format!("::std::vec::Vec<{}>", self.ty(of, text)?)),
+            RustLayout::Record { name, .. } => {
+                let name = self.record_name(name)?;
+                Ok(if contains_text(layout) {
+                    format!("{name}<{}>", text.name())
+                } else {
+                    name
+                })
+            }
             RustLayout::Scalar { scalar } => Ok(match scalar {
                 RustScalar::Unit => "()",
                 RustScalar::Bool => "bool",
@@ -149,7 +195,7 @@ impl Renderer<'_> {
                 RustScalar::U64 => "u64",
                 RustScalar::F32 => "f32",
                 RustScalar::F64 => "f64",
-                RustScalar::String => "::std::string::String",
+                RustScalar::String => text.name(),
                 RustScalar::Usize | RustScalar::Isize => {
                     return Err("target-dependent native wire scalar".into());
                 }

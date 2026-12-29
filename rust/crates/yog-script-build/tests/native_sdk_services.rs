@@ -235,3 +235,43 @@ mod Logger {
         .unwrap_or_else(|error| panic!("{error:#?}"));
     assert!(java.source.contains("GameLog"), "{}", java.source);
 }
+
+#[test]
+fn nullable_sdk_point_projects_from_decoded_owner() {
+    let source = r#"mod Probe {
+        static f64 Distance(string uuid) {
+            let position = new Entity(uuid).Position();
+            if (position == null) { return -1.0; }
+            return position.X * position.X + position.Y * position.Y + position.Z * position.Z;
+        }
+    }"#;
+    let native = lower("Probe.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(
+        native
+            .code
+            .matches("::yog_api::event::entity::Position")
+            .count(),
+        1
+    );
+    assert_eq!(
+        native
+            .code
+            .matches(".as_ref().expect(\"checked non-null SDK record\")")
+            .count(),
+        6
+    );
+    assert!(!native.code.contains(".clone()"));
+    assert!(
+        lower(
+            "Probe.ys",
+            r#"mod Probe {
+        static Point Escape(string uuid) {
+            let position = new Entity(uuid).Position();
+            if (position == null) { return new Point(0.0,0.0,0.0); }
+            return position;
+        }
+    }"#
+        )
+        .is_err()
+    );
+}

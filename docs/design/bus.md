@@ -337,9 +337,11 @@ compound calls remains separate.
 
 The checked binding also retains the exact Rust layouts, rather than asking
 backends to parse the authored type strings. The native compiler's
-`NativeImportPlan::from_metadata` renders an owned adapter with generated
-Schema wire records (canonical field renames, nested records, vectors and
-exact scalar widths). Its `invoke` calls the existing checked Result
+`NativeImportPlan::from_metadata` renders an adapter with generated Schema
+wire records (canonical field renames, nested records, vectors and exact
+scalar widths). Text-bearing shapes share a generic storage type: requests
+borrow text via `Cow<str>`, while decoded replies own `String` values. Wire
+bytes are identical to the provider’s original owned records. Its `invoke` calls the existing checked Result
 transport, including the record decoder for optional named successes.
 Unsupported provider defaults, range constraints and non-scalar error
 payloads are rejected rather than inferred. This is a compiler backend

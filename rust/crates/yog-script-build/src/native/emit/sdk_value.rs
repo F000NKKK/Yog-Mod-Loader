@@ -75,22 +75,30 @@ pub(super) fn read(e: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<
             expr,
             name,
             safe: false,
-        } if types.of(expr).and_then(layout).is_some() => Some((|| {
-            let (carrier, coordinate_type) =
-                coordinates(types.of(expr).ok_or("unchecked SDK value")?)
-                    .ok_or("unsupported SDK coordinates")?;
-            let (field, _, field_type) = yog::native_record_field(carrier, &name.text)
-                .ok_or("unknown native SDK coordinate field")?;
-            if types.of(e) != Some(&field_type)
-                || field_type != coordinate_type
-                || types.conversion(e).is_some()
-                || types.recast(e).is_some()
-            {
-                return Err("native SDK field requires its exact checked coordinate type".into());
-            }
-            scope.require_sdk_dependency()?;
-            Ok(format!("({}).{field}", expression(expr, types, scope)?))
-        })()),
+            // A narrowed decoded Option still owns its reply. Let sdk_record
+            // project directly from that owner instead of moving it as a value.
+        } if types.of(expr).and_then(layout).is_some()
+            && super::nullable::binding(expr, types, scope).is_none() =>
+        {
+            Some((|| {
+                let (carrier, coordinate_type) =
+                    coordinates(types.of(expr).ok_or("unchecked SDK value")?)
+                        .ok_or("unsupported SDK coordinates")?;
+                let (field, _, field_type) = yog::native_record_field(carrier, &name.text)
+                    .ok_or("unknown native SDK coordinate field")?;
+                if types.of(e) != Some(&field_type)
+                    || field_type != coordinate_type
+                    || types.conversion(e).is_some()
+                    || types.recast(e).is_some()
+                {
+                    return Err(
+                        "native SDK field requires its exact checked coordinate type".into(),
+                    );
+                }
+                scope.require_sdk_dependency()?;
+                Ok(format!("({}).{field}", expression(expr, types, scope)?))
+            })())
+        }
         _ => None,
     }
 }

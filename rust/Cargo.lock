@@ -1813,9 +1813,9 @@ dependencies = [
 
 [[package]]
 name = "substrate-data"
-version = "0.4.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14895c45697c0f2ee016873a64a15d874bc3ee05a5951eddd7790fc83e7234d7"
+checksum = "10f1b24dbed52fd22b8396a82a4f2505337c8288e59f596c63522ed8d0294d74"
 dependencies = [
  "base64",
  "bumpalo",
@@ -1829,9 +1829,9 @@ dependencies = [
 
 [[package]]
 name = "substrate-data-derive"
-version = "0.4.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "292106cec0bbb795c0302f481aeafa0a9b0589836a5664daf55aac722eba4cfd"
+checksum = "d89d9a6d5ca33b450362f80ca1de484753a96764f583203bd41885eacab34747"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",

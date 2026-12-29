@@ -1,0 +1,60 @@
+use yog_api::{Registry, yog_export, yog_data::Schema};
+static FRAMES: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct BorrowedPoint {
+    #[data(rename = "world-id")]
+    world: String,
+    x: i32,
+}
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct BorrowedEnvelope { point: BorrowedPoint, sequence: u64 }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct OwnedRequest { value: BorrowedEnvelope, marker: String, mode: u8 }
+#[yog_export]
+fn nested(value: BorrowedEnvelope, marker: String, mode: u8) -> Result<Option<BorrowedEnvelope>, String> {
+    assert_eq!(marker, value.point.world);
+    match mode {
+        0 => Ok(Some(value)),
+        1 => Ok(None),
+        2 => Err(marker),
+        3 => Ok(Some(BorrowedEnvelope { sequence: value.sequence ^ 1, ..value })),
+        _ => panic!("provider should not have been called"),
+    }
+}
+unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *const YogReply) -> YogStatus {
+    let entry = PROVIDERS.lock().unwrap().iter().find(|(at, _, _)| *at == id).copied();
+    if let Some((_, ctx, handler)) = entry {
+        let bytes = unsafe { bytes.as_slice() };
+        let request = OwnedRequest::from_bytes(bytes).expect("owned provider request");
+        // Missing transport is distinct from a successful None or provider error.
+        FRAMES.lock().unwrap().push(bytes.to_vec());
+        if request.mode == 4 { return status::NO_HANDLER; }
+        assert_eq!(request.to_bytes(), bytes);
+        unsafe { handler(ctx as *mut c_void, YogBytes::new(bytes), reply) }
+    } else { status::NO_HANDLER }
+}
+fn main() {
+    let mut registry = unsafe { Registry::from_raw(&API) };
+    for entry in yog_api::__yog_export_registry().lock().iter() {
+        registry.provide_export("borrow-probe", entry);
+    }
+    let strings = ["", "hello", "@texture:foo", "@@literal", "世界🌍", "a\0b"];
+    let mut count=0;
+    for world in strings {
+        for (x,seq) in [(i32::MIN,0),(-1,1),(0,u64::MAX),(1,1<<63),(i32::MAX,u64::MAX-1)] {
+            for mode in 0..5u8 {
+                let expected = match mode { 0=>0, 1=>1, 2=>2, 3=>3, _=>4 };
+                assert_eq!(ys_Read(world,x,seq,mode),expected);
+                let expected_frame=OwnedRequest { value: BorrowedEnvelope { point:BorrowedPoint {world:world.into(),x},sequence:seq }, marker:world.into(), mode }.to_bytes();
+                assert_eq!(FRAMES.lock().unwrap().pop().unwrap(), expected_frame);
+                count+=1;
+            }
+        }
+    }
+    assert!(FRAMES.lock().unwrap().is_empty());
+    assert_eq!(count,150);
+    println!("PASS 150 exact native borrowed request and owned reply cases");
+}

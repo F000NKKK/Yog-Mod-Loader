@@ -32,12 +32,26 @@ struct NestedReply {
     stacks: Vec<NestedStack>,
 }
 
+#[yog_export]
+struct BorrowedPoint {
+    #[data(rename = "world-id")]
+    world: String,
+    x: i32,
+}
+
+#[yog_export]
+struct BorrowedEnvelope {
+    point: BorrowedPoint,
+    sequence: u64,
+}
+
 import! {
     from "native-probe" {
         pub fn info(key: String) -> std::result::Result<Option<Reply>, String>;
         pub fn guessed() -> std::result::Result<Defaulted, String>;
         pub fn scalar() -> std::result::Result<u64, String>;
         pub fn network() -> std::result::Result<Option<NestedReply>, String>;
+        pub fn nested(value: BorrowedEnvelope, marker: String) -> std::result::Result<Option<BorrowedEnvelope>, String>;
     }
 }
 
@@ -51,7 +65,8 @@ fn exact_native_wire_keys_widths_and_transport() {
             .contains("#[data(rename = \"amount-count\")]\n    pub part_0: u64")
     );
     assert!(plan.rust.contains("#[data(rename = \"note\", default)]"));
-    assert!(plan.rust.contains("call_export_record_result::<_, ::std::option::Option<YogImportWire0>, ::std::string::String>"));
+    assert!(plan.rust.contains("call_export_record_result::<_, ::std::option::Option<YogImportWire0<::std::string::String>>, ::std::string::String>"));
+    assert!(plan.rust.contains("part_0: ::std::borrow::Cow<'_, str>"));
     assert!(plan.rust.contains("&part_0)"));
     let required =
         NativeImportPlan::from_metadata(&metadata, "native-probe:info", "Imports", false).unwrap();
@@ -458,4 +473,46 @@ mod Caller {
         .unwrap();
     assert!(!unused.code.contains("mod yog_verified_import_"));
     assert!(!unused.requires_sdk());
+}
+
+#[test]
+fn verified_nested_request_borrows_text_but_reply_owns_it() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let plan =
+        NativeImportPlan::from_metadata(&metadata, "native-probe:nested", "Imports", true).unwrap();
+    assert!(plan.rust.contains("<Text: ::yog_api::yog_data::Schema>"));
+    assert!(plan.rust.contains("#[data(rename = \"world-id\")]"));
+    assert!(plan.rust.contains("::std::borrow::Cow<'_, str>"));
+    assert!(plan.rust.contains("<::std::string::String>"));
+    let source = NativeSource {
+        name: "Caller.ys",
+        text: r#"
+mod Caller {
+    public static bool Match(string world, i32 x, u64 sequence, string marker) {
+        let reply = Imports.Nested(new BorrowedEnvelope(new BorrowedPoint(world, x), sequence), marker);
+        if (reply == null || reply.IsErr()) { return false; }
+        let entry = reply.Unwrap();
+        if (entry == null) { return false; }
+        return entry.Point.World == world && entry.Point.X == x && entry.Sequence == sequence;
+    }
+}
+"#,
+    };
+    let output = lower_project_with_imports(
+        &[source],
+        &[NativeImportSpec {
+            metadata: &metadata,
+            address: "native-probe:nested",
+            class_name: "Imports",
+            optional_transport: true,
+        }],
+    )
+    .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(
+        output.code.matches("::std::borrow::Cow::Borrowed(").count(),
+        2
+    );
+    assert!(!output.code.contains(".to_owned()"));
+    assert!(!output.code.contains(".clone()"));
 }

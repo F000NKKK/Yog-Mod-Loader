@@ -1537,3 +1537,101 @@ mod Caller {
     }
     assert!(metadata.exists());
 }
+
+#[yog_api::yog_export]
+struct BorrowedPoint {
+    #[data(rename = "world-id")]
+    world: String,
+    x: i32,
+}
+#[yog_api::yog_export]
+struct BorrowedEnvelope {
+    point: BorrowedPoint,
+    sequence: u64,
+}
+yog_api::import! {
+    from "borrow-probe" {
+        pub fn nested(value: BorrowedEnvelope, marker: String, mode: u8) -> std::result::Result<Option<BorrowedEnvelope>, String>;
+    }
+}
+
+#[test]
+fn verified_import_borrows_request_text_and_owns_nested_reply() {
+    use yog_script_build::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = borrow_probe::__yog_import_metadata();
+    let program = r#"mod Caller {
+        public static i32 Read(string world, i32 x, u64 sequence, u8 mode) {
+            let reply = Imports.Nested(new BorrowedEnvelope(new BorrowedPoint(world, x), sequence), world, mode);
+            if (reply == null) { return 4; }
+            if (reply.IsErr()) { return 2; }
+            let entry = reply.Unwrap();
+            if (entry == null) { return 1; }
+            if (entry.Point.World != world || entry.Point.X != x || entry.Sequence != sequence) { return 3; }
+            return 0;
+        }
+    }"#;
+    let output = lower_project_with_imports(
+        &[NativeSource {
+            name: "Caller.ys",
+            text: program,
+        }],
+        &[NativeImportSpec {
+            metadata: &metadata,
+            address: "borrow-probe:nested",
+            class_name: "Imports",
+            optional_transport: true,
+        }],
+    )
+    .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(
+        output.code.matches("::std::borrow::Cow::Borrowed(").count(),
+        2
+    );
+    assert!(!output.code.contains(".to_owned()"));
+    assert!(!output.code.contains(".clone()"));
+    let f = Fixture::new();
+    let api = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../yog-api")
+        .canonicalize()
+        .unwrap();
+    let abi = api.join("../yog-abi").canonicalize().unwrap();
+    let host = include_str!("native_tests/event_probe_host.rs.txt")
+        .replace("    call,\n", "    call: import_call,\n");
+    fs::write(
+        f.0.join("src/main.rs"),
+        format!(
+            "{}\n{host}\n{}",
+            output.code,
+            include_str!("native_tests/verified_borrow_probe.rs.txt")
+        ),
+    )
+    .unwrap();
+    fs::write(f.0.join(MANIFEST), format!("[package]\nname='verified-borrow-probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nyog-api={{path={:?}}}\nyog-abi={{path={:?}}}\n", api.to_string_lossy(), abi.to_string_lossy())).unwrap();
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"),
+        f.0.join("Cargo.lock"),
+    )
+    .unwrap();
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| f.0.join("target"))
+        .join("native-event-probe");
+    for profile in [&[][..], &["--release"][..]] {
+        let result = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .current_dir(&f.0)
+            .env("CARGO_TARGET_DIR", &target)
+            .args(["run", "--quiet"])
+            .args(profile)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let report = String::from_utf8_lossy(&result.stdout);
+        assert!(report.contains("PASS 150 exact native borrowed request and owned reply cases"));
+        println!("{profile:?}: {report}");
+    }
+}

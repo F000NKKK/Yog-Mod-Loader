@@ -126,7 +126,7 @@ impl Arguments<'_, '_> {
                 }
                 let value = emit::expression(&arg.value, self.types, self.scope)?;
                 Ok(if expected == Type::String {
-                    format!("({value}).to_owned()")
+                    format!("::std::borrow::Cow::Borrowed({value})")
                 } else {
                     value
                 })

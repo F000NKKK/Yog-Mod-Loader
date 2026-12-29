@@ -114,7 +114,7 @@ yog-codegen-ys = { version = "0.7.1", path = "crates/yog-codegen-ys" }
 yog-command = { version = "0.9.0", path = "crates/yog-command" }
 yog-config = { version = "0.7.0", path = "crates/yog-config" }
 yog-core = { version = "0.15.0", path = "crates/yog-core" }
-substrate-data = "0.4.0"
+substrate-data = "0.4.1"
 substrate-framing = "0.1.0"
 substrate-lock = "0.1.1"
 substrate-process = "0.1.0"
