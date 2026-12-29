@@ -690,6 +690,7 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                     | (Type::U8 | Type::U32 | Type::I32 | Type::I64, Type::U64)
                     | (Type::I32 | Type::I64, Type::U8)
                     | (Type::I32 | Type::I64 | Type::F64, Type::F32)
+                    | (Type::I32 | Type::I64, Type::F64)
                     | (Type::F32, Type::I32 | Type::I64 | Type::F64)
             ) =>
         {
