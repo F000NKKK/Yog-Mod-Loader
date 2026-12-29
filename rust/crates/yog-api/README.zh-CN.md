@@ -17,7 +17,7 @@ cargo add yog-api@0.110.7
 ## 第一个模组
 
 ```sh
-cargo install --locked yog-cli --version 0.64.5
+cargo install --locked yog-cli --version 0.64.6
 yog new my-mod
 cd my-mod
 yog build

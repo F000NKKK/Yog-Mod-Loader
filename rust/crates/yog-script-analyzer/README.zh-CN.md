@@ -9,7 +9,7 @@
 ## 安装
 
 ```sh
-cargo install --locked yog-script-analyzer --version 0.2.5
+cargo install --locked yog-script-analyzer --version 0.2.6
 yog-script-analyzer --version
 ```
 
