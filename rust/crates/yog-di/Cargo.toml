@@ -1,6 +1,6 @@
 [package]
 name = "yog-di"
-version = "0.1.3"
+version = "0.1.4"
 description = "Typed, scope-owned dependency injection for Rust composition roots."
 readme = "README.md"
 repository = { workspace = true }

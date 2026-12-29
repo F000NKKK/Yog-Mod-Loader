@@ -2,7 +2,7 @@
 readme = "README.md"
 repository = { workspace = true }
 name = "yog-runtime"
-version = "0.117.4"
+version = "0.117.5"
 edition = { workspace = true }
 rust-version = { workspace = true }
 license = { workspace = true }
