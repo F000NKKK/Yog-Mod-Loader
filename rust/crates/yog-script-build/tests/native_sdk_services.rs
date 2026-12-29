@@ -37,6 +37,10 @@ fn explicit_positions_and_optional_results_preserve_both_backends() {
             .contains("::yog_api::BlockPos::new(v_x, v_y, v_z)")
     );
     assert!(native.code.contains(".map(i32::from)"));
+    assert!(native.code.contains("mut v_pos: ::yog_api::BlockPos"));
+    assert!(native.code.contains("-> ::yog_api::BlockPos"));
+    assert!(native.code.contains("(v_pos).x"));
+
     assert!(native.code.contains("::yog_api::event::world::Time"));
     let checked = yog_script_analyze::check("Wiring.ys", source);
     let java = yog_script_java::compile("Wiring.ys", source, &checked, "yogscript.wiring")
@@ -73,6 +77,17 @@ fn unsupported_sdk_effects_or_value_layouts_remain_compile_errors() {
     }
     let no_sdk = lower("Pure.ys", "mod Pure { static i32 Twice(i32 n) => n * 2; }").unwrap();
     assert!(!no_sdk.requires_sdk());
+}
+
+#[test]
+fn block_position_does_not_invent_a_provider_wire_layout() {
+    for source in [
+        "mod M { [Provide(\"m:f\")] static i32 F(BlockPos pos) => pos.X; }",
+        "mod M { [Provide(\"m:f\")] static BlockPos F(i32 x) => new BlockPos(x, 0, 0); }",
+        "mod M { static i32 F() { let mut pos = new BlockPos(0,0,0); pos = new BlockPos(1,2,3); return pos.X; } }",
+    ] {
+        assert!(lower("M.ys", source).is_err(), "{source}");
+    }
 }
 
 #[test]

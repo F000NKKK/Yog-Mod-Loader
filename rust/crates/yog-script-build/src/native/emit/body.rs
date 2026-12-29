@@ -283,6 +283,23 @@ impl<'a> Body<'a> {
                     return Ok(());
                 }
                 let t = ty(self.types, value)?;
+                if let Some(layout) = super::sdk_value::layout(t) {
+                    if *mutable
+                        || declared.as_ref().is_some_and(|ty| {
+                            super::sdk_value::declared(ty, self.types) != Some(layout)
+                        })
+                    {
+                        return Err(
+                            "native SDK value locals require immutable exact storage".into()
+                        );
+                    }
+                    self.scope.require_sdk_dependency()?;
+                    let value = self.emit(value)?;
+                    self.code
+                        .push_str(&format!("let {} = {value};\n", ident("v", &name.text)?));
+                    self.scope.nullable_values.remove(&name.text);
+                    return Ok(());
+                }
                 if super::vector::is_value(t, self.types) {
                     if *mutable || declared.is_some() {
                         return Err(

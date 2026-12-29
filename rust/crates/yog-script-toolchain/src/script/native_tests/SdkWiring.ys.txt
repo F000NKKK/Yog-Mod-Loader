@@ -9,6 +9,13 @@ mod Wiring {
         let value = new World(dim).RedstonePower(new BlockPos(x, y, z));
         return value ?? -1;
     }
+    static BlockPos Offset(BlockPos pos, i32 dx, i32 dy, i32 dz) =>
+        new BlockPos(pos.X + dx, pos.Y + dy, pos.Z + dz);
+    static i32 ReadPosition(string dim, BlockPos pos) {
+        let shifted = Offset(pos, 1, 0, -1);
+        let again: BlockPos = shifted;
+        return new World(dim).RedstonePower(again) ?? -1;
+    }
     static bool Write(string dim, i32 x, i32 y, i32 z, i32 level) =>
         new World(dim).SetRedstoneOutput(new BlockPos(x, y, z), level);
     static bool IsPort(string dim, i32 x, i32 y, i32 z, string prefix) {

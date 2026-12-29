@@ -31,7 +31,7 @@ pub struct Types {
     pub(super) library_channel_factory: bool,
     pub(super) library_channel_iteration: bool,
     types: HashMap<usize, Type>,
-    /// Checked SDK payload names for qualified written types.
+    /// Checked SDK payload names for written types.
     written_yog: HashMap<usize, String>,
     /// Only requested by an editor, never allocated during normal builds.
     semantic: Option<crate::semantic::Marks>,

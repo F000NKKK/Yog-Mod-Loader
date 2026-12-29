@@ -132,27 +132,7 @@ fn argument(
             "({}).to_owned()",
             expression(&arg.value, types, scope)?
         )),
-        Shape::Struct(s) if s.name == "BlockPos" => {
-            if matches!(arg.value.kind, ExprKind::New { .. }) {
-                let args = positional_constructor(&arg.value, 3)?;
-                let fields = args
-                    .iter()
-                    .map(|a| {
-                        if types.of(&a.value) != Some(&Type::I32) {
-                            return Err(
-                                "native block position requires exact i32 coordinates".into()
-                            );
-                        }
-                        expression(&a.value, types, scope)
-                    })
-                    .collect::<Result<Vec<_>>>()?
-                    .join(", ");
-                Ok(format!("::yog_api::BlockPos::new({fields})"))
-            } else {
-                // Only checked event projections currently supply this SDK type.
-                expression(&arg.value, types, scope)
-            }
-        }
+        Shape::Struct(s) if s.name == "BlockPos" => expression(&arg.value, types, scope),
         Shape::Bool | Shape::Float { .. } => expression(&arg.value, types, scope),
         Shape::Int { min, max }
             if (*min, *max) == (i64::from(i32::MIN), i64::from(i32::MAX))

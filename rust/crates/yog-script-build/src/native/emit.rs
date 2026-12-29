@@ -14,6 +14,7 @@ mod owned;
 mod registry;
 mod sdk_record;
 mod sdk_service;
+pub(super) mod sdk_value;
 pub(in crate::native) mod slots;
 pub(in crate::native) mod text;
 mod vector;
@@ -133,6 +134,9 @@ fn ty<'a>(types: &'a Types, expr: &Expr) -> Result<&'a Type> {
 }
 
 pub(super) fn checked_type(ty: &Type) -> Result<String> {
+    if let Some(layout) = sdk_value::layout(ty) {
+        return Ok(layout.into());
+    }
     match ty {
         Type::Array(item, 1) => Ok(format!("Vec<{}>", local_scalar(item)?)),
         _ => Ok(local_scalar(ty)?.into()),
@@ -528,6 +532,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         return Err("native Registry cannot escape or be stored".into());
     }
     if let Some(result) = vector::expression(e, types, scope) {
+        return result;
+    }
+    if let Some(result) = sdk_value::read(e, types, scope) {
         return result;
     }
     if types.operator(e).is_some() || types.conversion(e).is_some() {

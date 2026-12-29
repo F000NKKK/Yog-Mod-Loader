@@ -329,8 +329,15 @@ fn source<'a>(
                 method.name.text
             ));
         }
-        let (body, ret) = signature(decl, method)?;
+        let (body, ret) = signature(decl, method, &checked.types)?;
         let mut method_scope = scope.clone();
+        if method
+            .ret
+            .as_ref()
+            .is_some_and(|ty| emit::sdk_value::declared(ty, &checked.types).is_some())
+        {
+            method_scope.require_sdk_dependency()?;
+        }
         let params = if let Some(event) = events.handler(&method.name.text) {
             if method.params.len() != 1 || ret != "()" || !decl.attributes.is_empty() {
                 return Err(
@@ -367,7 +374,22 @@ fn source<'a>(
                             }
                             None => match emit::optional_scalar_parameter(p, &mut method_scope) {
                                 Some(layout) => layout,
-                                None => emit::decl_type(&p.ty)?,
+                                None => {
+                                    if let Some(layout) =
+                                        emit::sdk_value::declared(&p.ty, &checked.types)
+                                    {
+                                        if !decl.attributes.is_empty() {
+                                            return Err(
+                                                "native provider parameters require a wire layout"
+                                                    .into(),
+                                            );
+                                        }
+                                        method_scope.require_sdk_dependency()?;
+                                        layout.into()
+                                    } else {
+                                        emit::decl_type(&p.ty)?
+                                    }
+                                }
                             },
                         };
                     Ok(format!("mut {}: {ty}", emit::ident("v", &p.name.text)?))
@@ -421,14 +443,16 @@ fn stateless_callable<'a>(decl: &'a Decl, types: &yog_script_analyze::Types) -> 
         return None;
     };
     if !decl.attributes.is_empty()
-        || signature(decl, method).is_err()
+        || signature(decl, method, types).is_err()
         || method.ret.as_ref().is_some_and(|ty| {
             !stateless_scalar(ty)
+                && emit::sdk_value::declared(ty, types).is_none()
                 && !emit::text::written_optional_string(ty)
                 && emit::optional_scalar_type(ty).is_none()
         })
         || method.params.iter().any(|p| {
             !stateless_scalar(&p.ty)
+                && emit::sdk_value::declared(&p.ty, types).is_none()
                 && !emit::text::written_string(&p.ty)
                 && !emit::callbacks::Callback::read(&p.ty, types, &emit::Scope::default())
                     .is_some_and(|signature| signature.is_ok())
@@ -443,7 +467,11 @@ fn stateless_scalar(ty: &yog_script_analyze::ast::Type) -> bool {
     emit::local_only_type(ty).is_some() || matches!(WireType::parse(ty), Ok(WireType::Scalar(_)))
 }
 
-fn signature<'a>(decl: &Decl, method: &'a Method) -> Result<(&'a MethodBody, String)> {
+fn signature<'a>(
+    decl: &Decl,
+    method: &'a Method,
+    types: &yog_script_analyze::Types,
+) -> Result<(&'a MethodBody, String)> {
     if !decl.has(Modifier::Static)
         || decl
             .modifiers
@@ -475,6 +503,11 @@ fn signature<'a>(decl: &Decl, method: &'a Method) -> Result<(&'a MethodBody, Str
             }
             if let Some(result) = emit::optional_scalar_type(ty) {
                 return Ok(result);
+            }
+            if decl.attributes.is_empty()
+                && let Some(layout) = emit::sdk_value::declared(ty, types)
+            {
+                return Ok(layout.into());
             }
             emit::decl_type(ty)
         },

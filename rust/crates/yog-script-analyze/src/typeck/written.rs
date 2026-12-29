@@ -69,9 +69,7 @@ impl Checker<'_, '_, '_> {
                             .mark_symbol_definition(name.span, target, origin, kind);
                     }
                 }
-                if path.len() > 1
-                    && let Type::Yog(name) = &typed
-                {
+                if let Type::Yog(name) = &typed {
                     self.types.set_written_yog(t, name);
                 }
                 self.type_meets(&typed, t.span);

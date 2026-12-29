@@ -78,6 +78,10 @@ fn main() {
     assert_eq!(yog_script_native::ys_Time("test:live"), 9_000_000_000);
     assert_eq!(yog_script_native::ys_Time("test:missing"), -5_000_000_000);
     let pos = BlockPos::new(-16,95,31);
+    assert_eq!(yog_script_native::ys_Offset(BlockPos::new(i32::MAX,0,i32::MIN),1,0,-1),
+        BlockPos::new(i32::MIN,0,i32::MAX));
+    assert_eq!(yog_script_native::ys_ReadPosition("test:live", BlockPos::new(-17,95,32)),15);
+
     for (dim, power, coalesced) in [
         ("test:live",15,15), ("test:zero",0,0), ("test:missing",-1,0),
         ("test:bad",-1,0), ("test:unavailable",-1,0)
