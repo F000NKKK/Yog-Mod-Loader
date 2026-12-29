@@ -1056,6 +1056,17 @@ text replies, escaping text ownership, arbitrary SDK records, stored handles
 and unsupported conversion layouts
 remain outside this native subset.
 
+The pure native value boundary also accepts the existing SDK `BlockPos`
+(integer block coordinates) and `Point` (three binary64 world coordinates)
+as ordinary parameters and results of synchronous authored class methods.
+They use the canonical `yog_api` carriers, with immutable local construction
+and field reads and no boxing, allocation, or conversion to binary32 vectors.
+Both may be components of authored immutable records. A `Point` component
+alone does not establish a cross-backend `Eq` or `Hash` proof: Rust IEEE
+comparison differs from Java record floating-point comparison. This value
+support does not grant access to new service/event/provider wire layouts or
+license escaping host handles.
+
 A linked synchronous authored native method may return a nullable scalar
 (`i32?`, `i64?`, `u8?`, `u32?`, `u64?`, `bool?`, `f32?` or `f64?`).
 It returns `Option<T>` in Rust, without a sentinel: `null` lowers to

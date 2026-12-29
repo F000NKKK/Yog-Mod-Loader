@@ -380,7 +380,13 @@ impl<'a> ClassSource<'a> {
         let result = method
             .ret
             .as_ref()
-            .map(|t| emit::optional_scalar_type(t).map_or_else(|| self.scope.decl_type(t), Ok))
+            .map(|t| {
+                if let Some(layout) = emit::sdk_value::declared(t, &self.checked.types) {
+                    self.scope.require_sdk_dependency()?;
+                    return Ok(layout.into());
+                }
+                emit::optional_scalar_type(t).map_or_else(|| self.scope.decl_type(t), Ok)
+            })
             .transpose()?
             .unwrap_or_else(|| "()".into());
         let body = method.body.as_ref().ok_or("native method needs a body")?;
@@ -707,6 +713,21 @@ fn method_parameters(
                 && param.default.is_none()
                 && let Some(layout) = emit::optional_scalar_parameter(param, scope)
             {
+                return Ok(format!(
+                    "mut {}: {layout}",
+                    emit::ident("v", &param.name.text)?
+                ));
+            }
+            if let Some(layout) = emit::sdk_value::declared(&param.ty, types) {
+                if param.pass.is_some()
+                    || param.extension
+                    || param.params
+                    || param.lifetime.is_some()
+                    || param.default.is_some()
+                {
+                    return Err("native SDK value requires an ordinary value parameter".into());
+                }
+                scope.require_sdk_dependency()?;
                 return Ok(format!(
                     "mut {}: {layout}",
                     emit::ident("v", &param.name.text)?

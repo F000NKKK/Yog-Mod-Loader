@@ -202,7 +202,7 @@ impl<'a> Records<'a> {
         };
         params.iter().all(|part| {
             if equality_hook(&part.name.text) { return false; }
-            if emit::sdk_value::declared(&part.ty, types).is_some() { return !hash; }
+            if emit::sdk_value::declared(&part.ty, types).is_some() { return !hash && emit::sdk_value::record_equality(&part.ty, types); }
             matches!(&part.ty.kind, TypeKind::Path { path, args }
                 if path.len() == 1 && args.is_empty()
                 && (yog_script_analyze::builtin_type(&path[0].text).is_some_and(|ty| emit::local_scalar(&ty).is_ok())
@@ -429,7 +429,10 @@ impl<'a> Records<'a> {
             args.join(", "),
             fields.join(", "),
         );
-        let mut code = format!("{code}{}", self.equality(name, components, &checked.types)?);
+        let mut code = code;
+        if self.equatable.contains(name) {
+            code.push_str(&self.equality(name, components, &checked.types)?);
+        }
         if self.hashable.contains(name) {
             code.push_str(&self.hashing(name, components, &checked.types)?);
         }
