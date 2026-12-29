@@ -8,6 +8,8 @@ public sealed class UnsignedMath {
     public static u64 Add(u64 a, u64 b) => a + b;
     public static u64 Subtract(u64 a, u64 b) => a - b;
     public static u64 Multiply(u64 a, u64 b) => a * b;
+    public static u64 Divide(u64 a, u64 b) => a / b;
+    public static u64 Remainder(u64 a, u64 b) => a % b;
     public static u64 Compound(u64 a, u64 b) {
         let mut value = a;
         value += b;
@@ -43,6 +45,10 @@ fn compare(a: u64,b: u64) {{
     assert_eq!(YsUnsignedMath::ys_Add(a,b),a.wrapping_add(b));
     assert_eq!(YsUnsignedMath::ys_Subtract(a,b),a.wrapping_sub(b));
     assert_eq!(YsUnsignedMath::ys_Multiply(a,b),a.wrapping_mul(b));
+    if b != 0 {{
+        assert_eq!(YsUnsignedMath::ys_Divide(a,b),a/b);
+        assert_eq!(YsUnsignedMath::ys_Remainder(a,b),a%b);
+    }}
     assert_eq!(YsUnsignedMath::ys_Compound(a,b),a.wrapping_add(b).wrapping_mul(b).wrapping_sub(a));
     assert_eq!(YsUnsignedMath::ys_Widen(a as u32),u64::from(a as u32));
     assert_eq!(YsUnsignedMath::ys_FromByte(a as u8),u64::from(a as u8));
@@ -51,6 +57,8 @@ fn compare(a: u64,b: u64) {{
     assert_eq!(YsUnsignedMath::ys_Saturate(a,b),a.saturating_add(b));
 }}
 fn main() {{
+    assert!(std::panic::catch_unwind(|| YsUnsignedMath::ys_Divide(1,0)).is_err());
+    assert!(std::panic::catch_unwind(|| YsUnsignedMath::ys_Remainder(1,0)).is_err());
     let limits=[0,1,0x7fff_ffff,0x8000_0000,0xffff_ffff,0x1_0000_0000,
         i64::MAX as u64,1u64<<63,u64::MAX-1,u64::MAX];
     for a in limits {{for b in limits {{compare(a,b);}}}}
@@ -105,6 +113,8 @@ fn unsigned_math_real_jvm_matches_native_bits() {
                     return t.UnsignedMathScript.UnsignedMath.Add(a,b)==a+b
                         && t.UnsignedMathScript.UnsignedMath.Subtract(a,b)==a-b
                         && t.UnsignedMathScript.UnsignedMath.Multiply(a,b)==a*b
+                        && (b==0 || (t.UnsignedMathScript.UnsignedMath.Divide(a,b)==Long.divideUnsigned(a,b)
+                                 && t.UnsignedMathScript.UnsignedMath.Remainder(a,b)==Long.remainderUnsigned(a,b)))
                         && t.UnsignedMathScript.UnsignedMath.Compound(a,b)==(a+b)*b-a
                         && t.UnsignedMathScript.UnsignedMath.Widen(a&0xffffffffL)==(a&0xffffffffL)
                         && t.UnsignedMathScript.UnsignedMath.FromByte((int)(a&255))==(a&255)
@@ -113,6 +123,10 @@ fn unsigned_math_real_jvm_matches_native_bits() {
                         && t.UnsignedMathScript.UnsignedMath.Saturate(a,b)==expected;
                 }
             }
+            try { t.UnsignedMathScript.UnsignedMath.Divide(1,0); return "zero divide"; }
+            catch (ArithmeticException expected) {}
+            try { t.UnsignedMathScript.UnsignedMath.Remainder(1,0); return "zero remainder"; }
+            catch (ArithmeticException expected) {}
             var probe=new Probe();
             long[] limits={0,1,0x7fffffffL,0x80000000L,0xffffffffL,0x100000000L,
                 Long.MAX_VALUE,Long.MIN_VALUE,-2,-1};
@@ -132,10 +146,11 @@ fn unsigned_math_real_jvm_matches_native_bits() {
 }
 
 #[test]
-fn unsupported_checked_and_unsigned_division_remain_rejected() {
+fn unsupported_checked_and_unsigned_u32_arithmetic_remain_rejected() {
     for source in [
         "public sealed class Bad { public static u64 Add(u64 a,u64 b) => checked(a+b); }",
-        "public sealed class Bad { public static u64 Divide(u64 a,u64 b) => a/b; }",
+        "public sealed class Bad { public static u64 Divide(u64 a,u64 b) { let mut value = a; value /= b; return value; } }",
+        "public sealed class Bad { public static u64 Remainder(u64 a,u64 b) { let mut value = a; value %= b; return value; } }",
         "public sealed class Bad { public static u32 Add(u32 a,u32 b) => a+b; }",
     ] {
         assert!(lower("Bad.ys", source).is_err(), "{source}");

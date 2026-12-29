@@ -9,7 +9,8 @@ use yog_script_ids::java::{
     BOOLEAN, CHAR, DOUBLE, FALSE, FLOAT, INT, LONG, NULL, RETURN, ZERO, ZERO_CHAR,
 };
 use yog_script_ids::jvm::{
-    COMPARE_UNSIGNED, COPY, EQUALS, LONG_CLASS, OBJECT, OBJECTS, REF_VALUE, REQUIRE_NON_NULL_ELSE,
+    COMPARE_UNSIGNED, COPY, DIVIDE_UNSIGNED, EQUALS, LONG_CLASS, OBJECT, OBJECTS, REF_VALUE,
+    REMAINDER_UNSIGNED, REQUIRE_NON_NULL_ELSE,
 };
 use yog_script_ids::members::TO_STRING;
 use yog_script_ids::units::SECOND_SUFFIXES;
@@ -434,6 +435,19 @@ impl Gen<'_> {
                 "({LONG_CLASS}.{COMPARE_UNSIGNED}({l}, {r}) {} 0)",
                 op_text(op)
             );
+        }
+        // A u64 uses a signed long carrier, but division/remainder must
+        // interpret both operands as unsigned (including the high bit).
+        if matches!(op, BinOp::Div | BinOp::Rem)
+            && self.types.of(left) == Some(&Type::U64)
+            && self.types.of(right) == Some(&Type::U64)
+        {
+            let method = if op == BinOp::Div {
+                DIVIDE_UNSIGNED
+            } else {
+                REMAINDER_UNSIGNED
+            };
+            return format!("{LONG_CLASS}.{method}({l}, {r})");
         }
         let objects =
             !matches!(self.types.of(left).map(|t| t.non_null()), Some(t) if primitive(t).is_some());

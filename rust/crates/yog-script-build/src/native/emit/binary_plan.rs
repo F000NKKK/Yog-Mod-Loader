@@ -19,6 +19,18 @@ pub(in crate::native) fn checked_binary(
         }
         return Err("native shifts require a signed operand and checked i32 count".into());
     }
+    // Only the exact scalar expression is added here. Compound writes and
+    // ready tasks keep their existing validation and evaluation contracts.
+    if left == &Type::U64 && right == &Type::U64 && result == &Type::U64 {
+        let method = match op {
+            BinOp::Div => Some("wrapping_div"),
+            BinOp::Rem => Some("wrapping_rem"),
+            _ => None,
+        };
+        if let Some(method) = method {
+            return Ok(format!("({l}).{method}({r})"));
+        }
+    }
     if left == right {
         return binary(op, left, l, r);
     }

@@ -18,6 +18,8 @@ mod Widths {
     public static u64 Add(u64 a, u64 b) => a + b;
     public static u64 Subtract(u64 a, u64 b) => a - b;
     public static u64 Multiply(u64 a, u64 b) => a * b;
+    public static u64 Divide(u64 a, u64 b) => a / b;
+    public static u64 Remainder(u64 a, u64 b) => a % b;
 }
 "#;
     let generated = lower("Widths.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
@@ -56,6 +58,10 @@ fn main() {
             assert_eq!(ys_Add(a, b), a.wrapping_add(b));
             assert_eq!(ys_Subtract(a, b), a.wrapping_sub(b));
             assert_eq!(ys_Multiply(a, b), a.wrapping_mul(b));
+            if b != 0 {
+                assert_eq!(ys_Divide(a,b), a/b);
+                assert_eq!(ys_Remainder(a,b), a%b);
+            }
         }
     }
     let counts = [0u32, 1, i32::MAX as u32, 1u32 << 31, u32::MAX];
@@ -112,8 +118,8 @@ fn main() {
 fn unsigned_local_storage_does_not_change_the_provider_wire_or_admit_unproven_arithmetic() {
     for source in [
         "mod M { [Provide(\"m:bad\")] public static u64 Bad(u64 x) => x; }",
-        "mod M { public static u64 Bad(u64 x, u64 y) => x / y; }",
-        "mod M { public static u64 Bad(u64 x, u64 y) => x % y; }",
+        "mod M { public static u64 Bad(u64 x, u64 y) { let mut n = x; n /= y; return n; } }",
+        "mod M { public static u64 Bad(u64 x, u64 y) { let mut n = x; n %= y; return n; } }",
         "mod M { public static u64 Bad(u64 x, u64 y) => checked(x + y); }",
         "mod M { public static u32 Bad(u32 x, u32 y) => x + y; }",
         "mod M { public static u32 Bad(u32 x, u32 y) => x / y; }",
