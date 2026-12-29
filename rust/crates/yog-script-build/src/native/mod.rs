@@ -285,7 +285,7 @@ fn source<'a>(
     scope.stateless_mod = Some(&name.text);
     scope.static_methods.extend(
         body.iter()
-            .filter_map(|decl| stateless_callable(decl, &checked.types))
+            .filter_map(|decl| stateless_callable(decl, &checked.types, records))
             .map(|method| method.name.text.as_str()),
     );
 
@@ -329,7 +329,7 @@ fn source<'a>(
                 method.name.text
             ));
         }
-        let (body, ret) = signature(decl, method, &checked.types)?;
+        let (body, ret) = signature(decl, method, &checked.types, records)?;
         let mut method_scope = scope.clone();
         if method
             .ret
@@ -386,6 +386,14 @@ fn source<'a>(
                                         }
                                         method_scope.require_sdk_dependency()?;
                                         layout.into()
+                                    } else if let Some(layout) = records.local_value(&p.ty) {
+                                        if !decl.attributes.is_empty() {
+                                            return Err(
+                                                "native provider parameters require a wire layout"
+                                                    .into(),
+                                            );
+                                        }
+                                        layout
                                     } else {
                                         emit::decl_type(&p.ty)?
                                     }
@@ -435,24 +443,30 @@ fn source<'a>(
     Ok(output)
 }
 
-/// A direct mod-to-mod call has the stateless scalar ABI, with borrowed
+/// Direct mod-to-mod calls use scalar and immutable Copy values, borrowed
 /// text parameters and owned optional text results; callbacks may only be
 /// borrowed by another checked synchronous native function and never escape.
-fn stateless_callable<'a>(decl: &'a Decl, types: &yog_script_analyze::Types) -> Option<&'a Method> {
+fn stateless_callable<'a>(
+    decl: &'a Decl,
+    types: &yog_script_analyze::Types,
+    records: &record::Records<'_>,
+) -> Option<&'a Method> {
     let DeclKind::Method(method) = &decl.kind else {
         return None;
     };
     if !decl.attributes.is_empty()
-        || signature(decl, method, types).is_err()
+        || signature(decl, method, types, records).is_err()
         || method.ret.as_ref().is_some_and(|ty| {
             !stateless_scalar(ty)
                 && emit::sdk_value::declared(ty, types).is_none()
+                && records.local_value(ty).is_none()
                 && !emit::text::written_optional_string(ty)
                 && emit::optional_scalar_type(ty).is_none()
         })
         || method.params.iter().any(|p| {
             !stateless_scalar(&p.ty)
                 && emit::sdk_value::declared(&p.ty, types).is_none()
+                && records.local_value(&p.ty).is_none()
                 && !emit::text::written_string(&p.ty)
                 && !emit::callbacks::Callback::read(&p.ty, types, &emit::Scope::default())
                     .is_some_and(|signature| signature.is_ok())
@@ -471,6 +485,7 @@ fn signature<'a>(
     decl: &Decl,
     method: &'a Method,
     types: &yog_script_analyze::Types,
+    records: &record::Records<'_>,
 ) -> Result<(&'a MethodBody, String)> {
     if !decl.has(Modifier::Static)
         || decl
@@ -508,6 +523,11 @@ fn signature<'a>(
                 && let Some(layout) = emit::sdk_value::declared(ty, types)
             {
                 return Ok(layout.into());
+            }
+            if decl.attributes.is_empty()
+                && let Some(layout) = records.local_value(ty)
+            {
+                return Ok(layout);
             }
             emit::decl_type(ty)
         },

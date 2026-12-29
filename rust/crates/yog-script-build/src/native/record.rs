@@ -174,6 +174,16 @@ impl<'a> Records<'a> {
         })
     }
 
+    /// Authored positional records already have an exact Copy carrier. Do not
+    /// use this for wire-only imports or arbitrary classes.
+    pub(super) fn local_value(&self, ty: &ast::Type) -> Option<String> {
+        let TypeKind::Path { path, args } = &ty.kind else {
+            return None;
+        };
+        (path.len() == 1 && args.is_empty() && self.shapes.contains_key(path[0].text.as_str()))
+            .then(|| format!("Ys{}", path[0].text))
+    }
+
     fn declared_type(&self, ty: &ast::Type) -> Result<String> {
         match &ty.kind {
             TypeKind::Path { path, args } if path.len() == 1 && args.is_empty() => {

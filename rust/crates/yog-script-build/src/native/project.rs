@@ -263,7 +263,7 @@ fn lower_checked(
         ..Default::default()
     };
     for (_, unit) in checked {
-        classes.collect(unit);
+        classes.collect(unit, &records);
     }
     if let Err(detail) = classes.validate_owned_layouts() {
         return Err(native_error("<project>", detail));
@@ -367,7 +367,7 @@ fn class_constants(checked: &Checked) -> Vec<(&str, &str)> {
 impl<'a> PublicClassMembers<'a> {
     /// Public members of authored classes; aliases must never cross out of
     /// the selected native partition.
-    fn collect(&mut self, checked: &'a Checked) {
+    fn collect(&mut self, checked: &'a Checked, records: &Records<'a>) {
         for decl in &checked.file.decls {
             if let DeclKind::Mod { name, body } = &decl.kind
                 && !super::stateful_mod(body)
@@ -377,7 +377,7 @@ impl<'a> PublicClassMembers<'a> {
                 let public = body
                     .iter()
                     .filter(|member| member.has(Modifier::Public))
-                    .filter_map(|decl| super::stateless_callable(decl, &checked.types))
+                    .filter_map(|decl| super::stateless_callable(decl, &checked.types, records))
                     .map(|method| method.name.text.as_str())
                     .collect();
                 self.stateless_mod_methods
