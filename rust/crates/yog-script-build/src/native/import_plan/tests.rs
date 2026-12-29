@@ -52,6 +52,7 @@ import! {
         pub fn scalar() -> std::result::Result<u64, String>;
         pub fn network() -> std::result::Result<Option<NestedReply>, String>;
         pub fn nested(value: BorrowedEnvelope, marker: String) -> std::result::Result<Option<BorrowedEnvelope>, String>;
+        pub fn forward(value: BorrowedEnvelope) -> std::result::Result<Option<BorrowedEnvelope>, String>;
     }
 }
 
@@ -515,4 +516,241 @@ mod Caller {
     );
     assert!(!output.code.contains(".to_owned()"));
     assert!(!output.code.contains(".clone()"));
+}
+
+#[test]
+fn project_uses_one_native_carrier_for_shared_nested_record_contracts() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let imports = ["native-probe:nested", "native-probe:forward"].map(|address| NativeImportSpec {
+        metadata: &metadata,
+        address,
+        class_name: "NativeProbe",
+        optional_transport: true,
+    });
+    let files = [NativeSource {
+        name: "Caller.ys",
+        text: r#"
+mod Caller {
+    public static u64 Read(string world, i32 x, u64 sequence) {
+        let a = NativeProbe.Nested(new BorrowedEnvelope(new BorrowedPoint(world, x), sequence), world);
+        let b = NativeProbe.Forward(new BorrowedEnvelope(new BorrowedPoint(world, x), sequence));
+        if (a == null || a.IsErr() || b == null || b.IsErr()) { return 0u64; }
+        let first = a.Unwrap();
+        let second = b.Unwrap();
+        if (first == null || second == null) { return 0u64; }
+        return first.Sequence + second.Sequence;
+    }
+}
+"#,
+    }];
+    let output = lower_project_with_imports(&files, &imports).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        output
+            .prelude()
+            .matches("pub struct YogImportWireBorrowedPoint<")
+            .count(),
+        1
+    );
+    assert_eq!(
+        output
+            .prelude()
+            .matches("pub struct YogImportWireBorrowedEnvelope<")
+            .count(),
+        1
+    );
+    assert_eq!(
+        output
+            .prelude()
+            .matches("pub struct YogImportRequest<")
+            .count(),
+        1
+    );
+    assert_eq!(
+        output
+            .code
+            .matches("yog_verified_records::YogImportWireBorrowedEnvelope {")
+            .count(),
+        2
+    );
+    assert!(output.code.contains("yog_verified_import_0::invoke"));
+    assert!(output.code.contains("yog_verified_import_1::invoke"));
+    assert!(!output.code.contains(".clone()") && !output.code.contains(".to_owned()"));
+}
+
+#[test]
+fn one_constructed_record_local_is_reused_by_two_verified_imports() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let imports = ["native-probe:nested", "native-probe:forward"].map(|address| NativeImportSpec {
+        metadata: &metadata,
+        address,
+        class_name: "NativeProbe",
+        optional_transport: true,
+    });
+    let text = r#"
+mod Caller {
+    public static u64 Read(string world, i32 x, u64 sequence) {
+        let point = new BorrowedPoint(world, x);
+        let value: BorrowedEnvelope = new BorrowedEnvelope(point, sequence);
+        let a = NativeProbe.Nested(value, world);
+        let b = NativeProbe.Forward(value);
+        if (a == null || a.IsErr() || b == null || b.IsErr()) { return 0u64; }
+        let first = a.Unwrap();
+        let second = b.Unwrap();
+        if (first == null || second == null || value.Point.World != world || point.X != x) { return 0u64; }
+        return first.Sequence + second.Sequence + value.Sequence;
+    }
+}
+"#;
+    let compile = |text| {
+        lower_project_with_imports(
+            &[NativeSource {
+                name: "Caller.ys",
+                text,
+            }],
+            &imports,
+        )
+    };
+    let output = compile(text).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(
+        output
+            .prelude()
+            .matches("pub struct YogImportWireBorrowedPoint<")
+            .count(),
+        1
+    );
+    assert_eq!(
+        output
+            .prelude()
+            .matches("pub struct YogImportWireBorrowedEnvelope<")
+            .count(),
+        1
+    );
+    assert!(
+        output
+            .code
+            .contains("let v_point = yog_verified_records::YogImportWireBorrowedPoint")
+    );
+    assert!(
+        output
+            .code
+            .contains("let v_value = yog_verified_records::YogImportWireBorrowedEnvelope")
+    );
+    assert!(output.code.contains("::std::convert::AsRef::<str>::as_ref"));
+    assert!(output.code.contains("yog_verified_import_0::invoke"));
+    assert!(output.code.contains("yog_verified_import_1::invoke"));
+    assert!(!output.code.contains(".clone()") && !output.code.contains(".to_owned()"));
+    let mutable = text.replace("let point =", "let mut point =");
+    let alias = text.replace(
+        "let b = NativeProbe.Forward(value);",
+        "let alias = value; let b = NativeProbe.Forward(alias);",
+    );
+    assert!(compile(&mutable).is_err());
+    assert!(compile(&alias).is_err());
+}
+
+#[test]
+fn constructed_record_without_provider_call_does_not_emit_unused_adapter() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let imports = [NativeImportSpec {
+        metadata: &metadata,
+        address: "native-probe:nested",
+        class_name: "NativeProbe",
+        optional_transport: true,
+    }];
+    let output = lower_project_with_imports(
+        &[NativeSource {
+            name: "Caller.ys",
+            text: r#"
+mod Caller {
+    public static bool Match(string world, i32 x, u64 sequence) {
+        let value = new BorrowedEnvelope(new BorrowedPoint(world, x), sequence);
+        return value.Point.World == world && value.Point.X == x && value.Sequence == sequence;
+    }
+}
+"#,
+        }],
+        &imports,
+    )
+    .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(output.requires_sdk());
+    assert!(
+        output
+            .code
+            .contains("pub struct YogImportWireBorrowedEnvelope")
+    );
+    assert!(
+        output
+            .code
+            .contains("pub struct YogImportWireBorrowedPoint")
+    );
+    assert!(!output.code.contains("mod yog_verified_import_"));
+    assert!(!output.code.contains("call_export_record_result"));
+}
+
+#[test]
+fn imported_record_loans_cross_authored_domains_without_copy_or_escape() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let imports = ["native-probe:nested", "native-probe:forward"].map(|address| NativeImportSpec {
+        metadata: &metadata,
+        address,
+        class_name: "NativeProbe",
+        optional_transport: true,
+    });
+    let caller = r#"mod Caller {
+        public static u64 Execute(string world, i32 x, u64 sequence) {
+            let value = new BorrowedEnvelope(new BorrowedPoint(world,x),sequence);
+            let a = Domain.Read(value, world);
+            let b = Domain.Read(in value, world);
+            let c = Domain.Read(new BorrowedEnvelope(new BorrowedPoint(world,x),sequence), world);
+            return a + b + c;
+        }
+    }"#;
+    let domain = r#"mod Domain {
+        public static u64 Read(in BorrowedEnvelope value, string world) {
+            if (value.Point.World != world) { return 0u64; }
+            return ReadCore(in value, world);
+        }
+        private static u64 ReadCore(in BorrowedEnvelope value, string world) {
+            let a = NativeProbe.Nested(value, world);
+            let b = NativeProbe.Forward(value);
+            if (a == null || b == null || a.IsErr() || b.IsErr()) { return 0u64; }
+            return value.Sequence;
+        }
+    }"#;
+    let compile = |domain| {
+        lower_project_with_imports(
+            &[
+                NativeSource {
+                    name: "Caller.ys",
+                    text: caller,
+                },
+                NativeSource {
+                    name: "Domain.ys",
+                    text: domain,
+                },
+            ],
+            &imports,
+        )
+    };
+    let output = compile(domain).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(output.code.contains(
+        "v_value: &yog_verified_records::YogImportWireBorrowedEnvelope<::std::borrow::Cow<'_, str>>"
+    ));
+    assert!(output.code.contains("ys_ReadCore(v_value, v_world)"));
+    assert_eq!(output.code.matches("ys_Read(&v_value, v_world)").count(), 2);
+    assert!(!output.code.contains(".clone()") && !output.code.contains(".to_owned()"));
+    let escape = domain.replace(
+        "return value.Sequence;",
+        "let alias = value; return alias.Sequence;",
+    );
+    let mutation = domain.replace(
+        "return value.Sequence;",
+        "value = new BorrowedEnvelope(new BorrowedPoint(world, 0), 0u64); return value.Sequence;",
+    );
+    assert!(compile(&escape).is_err());
+    assert!(compile(&mutation).is_err());
 }

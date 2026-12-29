@@ -52,6 +52,7 @@ struct PublicClassMembers<'a> {
     stateless_value_borrows: BTreeMap<(&'a str, &'a str), BTreeSet<usize>>,
     verified_imports: &'a [NativeImportPlan],
     used_verified_imports: std::cell::RefCell<BTreeSet<usize>>,
+    used_verified_records: std::cell::RefCell<BTreeSet<(usize, String)>>,
     rust_imports: BTreeMap<&'a str, BTreeSet<&'a str>>,
     async_static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     readonly_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
@@ -286,7 +287,9 @@ fn source<'a>(
     scope.stateless_mod = Some(&name.text);
     scope.static_methods.extend(
         body.iter()
-            .filter_map(|decl| stateless_callable(decl, &checked.types, records))
+            .filter_map(|decl| {
+                stateless_callable(decl, &checked.types, records, classes.verified_imports)
+            })
             .map(|method| method.name.text.as_str()),
     );
 
@@ -330,7 +333,13 @@ fn source<'a>(
                 method.name.text
             ));
         }
-        let (body, ret) = signature(decl, method, &checked.types, records)?;
+        let (body, ret) = signature(
+            decl,
+            method,
+            &checked.types,
+            records,
+            classes.verified_imports,
+        )?;
         let mut method_scope = scope.clone();
         if method
             .ret
@@ -356,6 +365,20 @@ fn source<'a>(
                 .iter()
                 .map(|p| {
                     if p.pass == Some(Pass::In) {
+                        if let Some((index, record)) =
+                            verified_import::readonly_parameter(p, classes.verified_imports)
+                        {
+                            method_scope.require_sdk_dependency()?;
+                            classes
+                                .used_verified_records
+                                .borrow_mut()
+                                .insert((index, record.name.clone()));
+                            let id = yog_script_analyze::Types::binding_id(&p.name);
+                            method_scope.verified_record_locals.insert(id);
+                            method_scope.borrowed_values.insert(id);
+                            let layout = import_plan::borrowed_record_type(record);
+                            return Ok(format!("{}: &{layout}", emit::ident("v", &p.name.text)?));
+                        }
                         let layout = readonly_value_parameter(p, &checked.types, records)
                             .ok_or("native in parameter requires a checked immutable value")?;
                         if emit::sdk_value::declared(&p.ty, &checked.types).is_some() {
@@ -462,12 +485,13 @@ fn stateless_callable<'a>(
     decl: &'a Decl,
     types: &yog_script_analyze::Types,
     records: &record::Records<'_>,
+    plans: &[NativeImportPlan],
 ) -> Option<&'a Method> {
     let DeclKind::Method(method) = &decl.kind else {
         return None;
     };
     if !decl.attributes.is_empty()
-        || signature(decl, method, types, records).is_err()
+        || signature(decl, method, types, records, plans).is_err()
         || method.ret.as_ref().is_some_and(|ty| {
             !stateless_scalar(ty)
                 && emit::sdk_value::declared(ty, types).is_none()
@@ -479,6 +503,7 @@ fn stateless_callable<'a>(
             !stateless_scalar(&p.ty)
                 && emit::sdk_value::declared(&p.ty, types).is_none()
                 && records.local_value(&p.ty).is_none()
+                && verified_import::readonly_parameter(p, plans).is_none()
                 && !emit::text::written_string(&p.ty)
                 && !emit::callbacks::Callback::read(&p.ty, types, &emit::Scope::default())
                     .is_some_and(|signature| signature.is_ok())
@@ -510,6 +535,7 @@ fn signature<'a>(
     method: &'a Method,
     types: &yog_script_analyze::Types,
     records: &record::Records<'_>,
+    plans: &[NativeImportPlan],
 ) -> Result<(&'a MethodBody, String)> {
     if !decl.has(Modifier::Static)
         || decl
@@ -526,7 +552,8 @@ fn signature<'a>(
                 || (p.pass.is_some()
                     && (p.pass != Some(Pass::In)
                         || !decl.attributes.is_empty()
-                        || readonly_value_parameter(p, types, records).is_none()))
+                        || (readonly_value_parameter(p, types, records).is_none()
+                            && verified_import::readonly_parameter(p, plans).is_none())))
                 || p.lifetime.is_some()
                 || p.default.is_some()
         })

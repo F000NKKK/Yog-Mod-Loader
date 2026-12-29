@@ -271,6 +271,21 @@ impl<'a> Body<'a> {
                         .insert(name.text.clone(), (binding, item));
                     return Ok(());
                 }
+                if let Some(code) = crate::native::verified_import::constructed_local(
+                    declared.as_ref(),
+                    value,
+                    *mutable,
+                    self.types,
+                    &self.scope,
+                ) {
+                    self.code
+                        .push_str(&format!("let {} = {};\n", ident("v", &name.text)?, code?));
+                    self.scope
+                        .verified_record_locals
+                        .insert(Types::binding_id(name));
+                    self.scope.nullable_values.remove(&name.text);
+                    return Ok(());
+                }
                 if let Some(code) = self.scope.borrowed_row_local(
                     name,
                     declared.as_ref(),

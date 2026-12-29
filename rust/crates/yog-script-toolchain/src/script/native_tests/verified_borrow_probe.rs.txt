@@ -1,5 +1,5 @@
 use yog_api::{Registry, yog_export, yog_data::Schema};
-static FRAMES: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+static FRAMES: Mutex<Vec<(u32, Vec<u8>)>> = Mutex::new(Vec::new());
 #[derive(Schema)]
 #[data(crate = "::yog_api::yog_data")]
 struct BorrowedPoint {
@@ -24,15 +24,25 @@ fn nested(value: BorrowedEnvelope, marker: String, mode: u8) -> Result<Option<Bo
         _ => panic!("provider should not have been called"),
     }
 }
+#[yog_export]
+fn forward(value: BorrowedEnvelope) -> Result<Option<BorrowedEnvelope>, String> {
+    Ok(Some(value))
+}
 unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *const YogReply) -> YogStatus {
     let entry = PROVIDERS.lock().unwrap().iter().find(|(at, _, _)| *at == id).copied();
     if let Some((_, ctx, handler)) = entry {
         let bytes = unsafe { bytes.as_slice() };
-        let request = OwnedRequest::from_bytes(bytes).expect("owned provider request");
-        // Missing transport is distinct from a successful None or provider error.
-        FRAMES.lock().unwrap().push(bytes.to_vec());
-        if request.mode == 4 { return status::NO_HANDLER; }
-        assert_eq!(request.to_bytes(), bytes);
+        FRAMES.lock().unwrap().push((id, bytes.to_vec()));
+        if id == address("borrow-probe:forward") {
+            let request = BorrowedEnvelope::from_bytes(bytes).expect("direct owned record request");
+            assert_eq!(request.to_bytes(), bytes);
+        } else {
+            assert_eq!(id, address("borrow-probe:nested"));
+            let request = OwnedRequest::from_bytes(bytes).expect("packed owned provider request");
+            // Missing transport is distinct from a successful None or provider error.
+            if request.mode == 4 { return status::NO_HANDLER; }
+            assert_eq!(request.to_bytes(), bytes);
+        }
         unsafe { handler(ctx as *mut c_void, YogBytes::new(bytes), reply) }
     } else { status::NO_HANDLER }
 }
@@ -49,12 +59,15 @@ fn main() {
                 let expected = match mode { 0=>0, 1=>1, 2=>2, 3=>3, _=>4 };
                 assert_eq!(ys_Read(world,x,seq,mode),expected);
                 let expected_frame=OwnedRequest { value: BorrowedEnvelope { point:BorrowedPoint {world:world.into(),x},sequence:seq }, marker:world.into(), mode }.to_bytes();
-                assert_eq!(FRAMES.lock().unwrap().pop().unwrap(), expected_frame);
+                let direct_frame = BorrowedEnvelope { point: BorrowedPoint {world: world.into(),x}, sequence:seq }.to_bytes();
+                let mut frames = FRAMES.lock().unwrap();
+                assert_eq!(frames.as_slice(), &[(address("borrow-probe:nested"), expected_frame), (address("borrow-probe:forward"), direct_frame)]);
+                frames.clear();
                 count+=1;
             }
         }
     }
     assert!(FRAMES.lock().unwrap().is_empty());
     assert_eq!(count,150);
-    println!("PASS 150 exact native borrowed request and owned reply cases");
+    println!("PASS 150 paired exact native borrowed requests and owned replies");
 }

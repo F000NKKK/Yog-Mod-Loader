@@ -308,12 +308,14 @@ fn lower_checked(
         // adapters. Keep them in the shared prelude used by both flat and
         // split compilation units, shifting authored fragment offsets.
         let mut prelude = local.native_source();
-        for &index in classes.used_verified_imports.borrow().iter() {
-            prelude.push_str(&format!(
-                "mod yog_verified_import_{index} {{\n{}\n}}\n",
-                plans[index].rust
-            ));
-        }
+        prelude.push_str(
+            &super::import_plan::project_adapters(
+                plans,
+                &classes.used_verified_imports.borrow(),
+                &classes.used_verified_records.borrow(),
+            )
+            .map_err(|detail| native_error("<imports>", detail))?,
+        );
         for range in fragments.values_mut() {
             range.start += prelude.len();
             range.end += prelude.len();
@@ -377,15 +379,21 @@ impl<'a> PublicClassMembers<'a> {
                 let public = body
                     .iter()
                     .filter(|member| member.has(Modifier::Public))
-                    .filter_map(|decl| super::stateless_callable(decl, &checked.types, records))
+                    .filter_map(|decl| {
+                        super::stateless_callable(
+                            decl,
+                            &checked.types,
+                            records,
+                            self.verified_imports,
+                        )
+                    })
                     .map(|method| method.name.text.as_str())
                     .collect();
                 self.stateless_mod_methods
                     .insert(name.text.as_str(), public);
-                for method in body
-                    .iter()
-                    .filter_map(|decl| super::stateless_callable(decl, &checked.types, records))
-                {
+                for method in body.iter().filter_map(|decl| {
+                    super::stateless_callable(decl, &checked.types, records, self.verified_imports)
+                }) {
                     let borrows: BTreeSet<_> = method
                         .params
                         .iter()

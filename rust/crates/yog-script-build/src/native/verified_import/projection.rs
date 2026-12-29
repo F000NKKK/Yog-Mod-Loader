@@ -1,4 +1,4 @@
-//! Borrowed paths through a verified Rust reply. A collection or record is
+//! Borrowed paths through a verified Rust record owner. A collection or record is
 //! only a place in its immutable owner; it never becomes a movable YS value.
 use super::{Result, Scope, emit, record, scalar_type};
 use yog_codegen_ys::interop::{RecordBinding, RustLayout, RustScalar};
@@ -114,11 +114,16 @@ impl<'a> Kind<'a> {
 struct Projection<'a> {
     place: String,
     kind: Kind<'a>,
+    borrowed_text: bool,
 }
 
 impl Projection<'_> {
     fn terminal(self) -> Result<String> {
         match self.kind {
+            Kind::Scalar(RustScalar::String) if self.borrowed_text => Ok(format!(
+                "::std::convert::AsRef::<str>::as_ref(&({}))",
+                self.place
+            )),
             Kind::Scalar(RustScalar::String) => Ok(format!("({}).as_str()", self.place)),
             Kind::Scalar(_) | Kind::Count => Ok(self.place),
             Kind::Record(_) | Kind::Sequence { .. } => {
@@ -131,6 +136,30 @@ impl Projection<'_> {
 fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Projection<'a>>> {
     match &e.kind {
         ExprKind::Ident(owner) => {
+            if types
+                .local_binding(e)
+                .is_some_and(|id| scope.verified_record_locals.contains(&id))
+            {
+                let Type::Own(name, args) = types.of(e)? else {
+                    return None;
+                };
+                if !args.is_empty() {
+                    return None;
+                }
+                let record = record(name, scope)?;
+                return Some(emit::ident("v", owner).and_then(|place| {
+                    checked(
+                        e,
+                        Projection {
+                            place,
+                            kind: Kind::Record(record),
+                            borrowed_text: true,
+                        },
+                        types,
+                        scope,
+                    )
+                }));
+            }
             let (binding, item) = scope.nullable_values.get(owner)?;
             let Type::Own(name, args) = item else {
                 return None;
@@ -152,6 +181,7 @@ fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Proj
                     Projection {
                         place,
                         kind: Kind::Record(record),
+                        borrowed_text: false,
                     },
                     types,
                     scope,
@@ -205,7 +235,16 @@ fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Proj
                 // Text and numeric operations use the existing typed emitters.
                 Kind::Scalar(_) | Kind::Count => return None,
             };
-            Some(checked(e, Projection { kind, place }, types, scope))
+            Some(checked(
+                e,
+                Projection {
+                    kind,
+                    place,
+                    borrowed_text: previous.borrowed_text,
+                },
+                types,
+                scope,
+            ))
         }
         ExprKind::Index {
             expr,
@@ -235,7 +274,16 @@ fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Proj
                     previous.place
                 );
                 let kind = Kind::layout(element, shape, scope)?;
-                checked(e, Projection { kind, place }, types, scope)
+                checked(
+                    e,
+                    Projection {
+                        kind,
+                        place,
+                        borrowed_text: previous.borrowed_text,
+                    },
+                    types,
+                    scope,
+                )
             })())
         }
         _ => None,

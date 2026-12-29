@@ -1,8 +1,9 @@
 //! Borrowed requests and owned replies for verified Rust import metadata. The packed request
 //! and tagged Result retain the provider's actual Schema keys and types.
-use std::fmt::Write as _;
+use std::{collections::BTreeSet, fmt::Write as _};
 use yog_codegen_ys::interop::{
-    FieldBinding, GeneratedImport, ImportMetadata, ResultBinding, RustLayout, RustScalar,
+    FieldBinding, GeneratedImport, ImportMetadata, RecordBinding, ResultBinding, RustLayout,
+    RustScalar,
 };
 
 use super::Result;
@@ -23,12 +24,83 @@ impl NativeImportPlan {
     ) -> Result<Self> {
         let generated =
             GeneratedImport::from_metadata(metadata, address, class, optional_transport)?;
-        let rust = Renderer(&generated.binding).render()?;
+        let rust = Renderer(&generated.binding, RecordPlacement::Standalone).render()?;
         Ok(Self { generated, rust })
     }
 }
 
-struct Renderer<'a>(&'a ResultBinding);
+/// Project declarations have already verified exact equality of every
+/// occurrence of an authored record name. Keep one native carrier for that
+/// contract while retaining each provider's distinct request envelope.
+pub(super) fn project_adapters(
+    plans: &[NativeImportPlan],
+    used: &BTreeSet<usize>,
+    local_records: &BTreeSet<(usize, String)>,
+) -> Result<String> {
+    let mut records = String::new();
+    let mut seen = BTreeSet::new();
+    let mut adapters = String::new();
+    for &index in used {
+        let binding = &plans[index].generated.binding;
+        let renderer = Renderer(binding, RecordPlacement::Project);
+        for record in &binding.records {
+            if seen.insert(record.name.clone()) {
+                renderer.record(&mut records, &shared_record_name(record), &record.fields)?;
+            }
+        }
+        let adapter = renderer.render()?;
+        writeln!(
+            adapters,
+            "mod yog_verified_import_{index} {{\n{adapter}\n}}"
+        )
+        .unwrap();
+    }
+    for (index, name) in local_records {
+        let binding = &plans[*index].generated.binding;
+        let renderer = Renderer(binding, RecordPlacement::Project);
+        let record = binding
+            .records
+            .iter()
+            .find(|r| &r.name == name)
+            .ok_or("missing verified local record")?;
+        renderer.record_tree(&mut records, &mut seen, record)?;
+    }
+    if records.is_empty() {
+        Ok(adapters)
+    } else {
+        Ok(format!(
+            "mod yog_verified_records {{\n{records}}}\n{adapters}"
+        ))
+    }
+}
+
+pub(super) fn shared_record_name(record: &RecordBinding) -> String {
+    format!("YogImportWire{}", record.name)
+}
+
+/// The project carrier instantiated with borrowed request text. The same
+/// layout is used for constructed locals and synchronous readonly parameters.
+pub(super) fn borrowed_record_type(record: &RecordBinding) -> String {
+    let name = shared_record_name(record);
+    let text = if record
+        .fields
+        .iter()
+        .any(|field| contains_text(&field.layout))
+    {
+        "<::std::borrow::Cow<'_, str>>"
+    } else {
+        ""
+    };
+    format!("yog_verified_records::{name}{text}")
+}
+
+#[derive(Clone, Copy)]
+enum RecordPlacement {
+    Standalone,
+    Project,
+}
+
+struct Renderer<'a>(&'a ResultBinding, RecordPlacement);
 
 #[derive(Clone, Copy)]
 enum TextStorage {
@@ -77,12 +149,14 @@ impl Renderer<'_> {
         let success = self.ty(&binding.success_layout, TextStorage::Owned)?;
         let error = self.ty(&binding.error_layout, TextStorage::Owned)?;
         let mut source = String::new();
-        for record in &binding.records {
-            self.record(
-                &mut source,
-                &self.record_name(&record.wire_name)?,
-                &record.fields,
-            )?;
+        if matches!(self.1, RecordPlacement::Standalone) {
+            for record in &binding.records {
+                self.record(
+                    &mut source,
+                    &self.record_name(&record.wire_name)?,
+                    &record.fields,
+                )?;
+            }
         }
         if binding.parameters.len() != 1 {
             self.record(&mut source, "YogImportRequest", &binding.parameters)?;
@@ -125,6 +199,45 @@ impl Renderer<'_> {
         Ok(source)
     }
 
+    fn record_tree(
+        &self,
+        source: &mut String,
+        seen: &mut BTreeSet<String>,
+        record: &RecordBinding,
+    ) -> Result<()> {
+        if !seen.insert(record.name.clone()) {
+            return Ok(());
+        }
+        self.record(source, &shared_record_name(record), &record.fields)?;
+        for field in &record.fields {
+            self.record_dependencies(source, seen, &field.layout)?;
+        }
+        Ok(())
+    }
+
+    fn record_dependencies(
+        &self,
+        source: &mut String,
+        seen: &mut BTreeSet<String>,
+        layout: &RustLayout,
+    ) -> Result<()> {
+        match layout {
+            RustLayout::Record { name, .. } => {
+                let record = self
+                    .0
+                    .records
+                    .iter()
+                    .find(|r| &r.wire_name == name)
+                    .ok_or("missing verified nested record")?;
+                self.record_tree(source, seen, record)
+            }
+            RustLayout::Optional { of } | RustLayout::List { of } => {
+                self.record_dependencies(source, seen, of)
+            }
+            RustLayout::Scalar { .. } => Ok(()),
+        }
+    }
+
     fn record(&self, source: &mut String, name: &str, fields: &[FieldBinding]) -> Result<()> {
         let generic = if fields.iter().any(|field| contains_text(&field.layout)) {
             "<Text: ::yog_api::yog_data::Schema>"
@@ -159,13 +272,19 @@ impl Renderer<'_> {
             .iter()
             .enumerate()
             .filter(|(_, record)| record.wire_name == wire_name);
-        let (index, _) = records
+        let (index, record) = records
             .next()
             .ok_or("missing verified native wire record")?;
         if records.next().is_some() {
             return Err("ambiguous verified native wire record".into());
         }
-        Ok(format!("YogImportWire{index}"))
+        Ok(match self.1 {
+            RecordPlacement::Standalone => format!("YogImportWire{index}"),
+            RecordPlacement::Project => format!(
+                "super::yog_verified_records::{}",
+                shared_record_name(record)
+            ),
+        })
     }
 
     fn ty(&self, layout: &RustLayout, text: TextStorage) -> Result<String> {

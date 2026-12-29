@@ -150,6 +150,8 @@ pub(super) struct Scope<'a> {
     pub(super) borrowed_text: BTreeSet<usize>,
     pub(super) vector_locals: BTreeSet<usize>,
     pub(super) import_result_locals: BTreeSet<usize>,
+    /// Immutable constructed imported records, keyed by checked local binding.
+    pub(super) verified_record_locals: BTreeSet<usize>,
     /// Exact immutable locals that own decoded nullable SDK text, not aliases.
     pub(super) owned_nullable_text: BTreeSet<usize>,
     pub(super) native_event_parameter: Option<(usize, &'a yog_script_analyze::yog::NativeEvent)>,
@@ -1281,6 +1283,12 @@ fn call(
                         .is_some_and(|indices| indices.contains(&index))
                 })
             {
+                if let Some(wanted) = method.taken.get(index)
+                    && let Some(loan) =
+                        super::verified_import::loan_argument(arg, wanted, types, scope)
+                {
+                    return loan;
+                }
                 let actual = ty(types, &arg.value)?;
                 if !matches!(arg.pass, None | Some(Pass::In))
                     || method.taken.get(index) != Some(actual)

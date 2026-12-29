@@ -1552,6 +1552,7 @@ struct BorrowedEnvelope {
 yog_api::import! {
     from "borrow-probe" {
         pub fn nested(value: BorrowedEnvelope, marker: String, mode: u8) -> std::result::Result<Option<BorrowedEnvelope>, String>;
+        pub fn forward(value: BorrowedEnvelope) -> std::result::Result<Option<BorrowedEnvelope>, String>;
     }
 }
 
@@ -1561,31 +1562,53 @@ fn verified_import_borrows_request_text_and_owns_nested_reply() {
     let metadata = borrow_probe::__yog_import_metadata();
     let program = r#"mod Caller {
         public static i32 Read(string world, i32 x, u64 sequence, u8 mode) {
-            let reply = Imports.Nested(new BorrowedEnvelope(new BorrowedPoint(world, x), sequence), world, mode);
+            let point = new BorrowedPoint(world, x);
+            let value = new BorrowedEnvelope(point, sequence);
+            if (value.Point.World != world || point.X != x) { return 5; }
+            return Boundary.Check(value, mode);
+        }
+    }"#;
+    let boundary = r#"mod Boundary {
+        public static i32 Check(in BorrowedEnvelope value, u8 mode) {
+            return CheckCore(in value, mode);
+        }
+        private static i32 CheckCore(in BorrowedEnvelope value, u8 mode) {
+            let reply = Imports.Nested(value, value.Point.World, mode);
+            let forwarded = Imports.Forward(value);
+            if (forwarded == null || forwarded.IsErr()) { return 5; }
+            let copy = forwarded.Unwrap();
+            if (copy == null || copy.Point.World != value.Point.World || copy.Point.X != value.Point.X || copy.Sequence != value.Sequence) { return 5; }
             if (reply == null) { return 4; }
             if (reply.IsErr()) { return 2; }
             let entry = reply.Unwrap();
             if (entry == null) { return 1; }
-            if (entry.Point.World != world || entry.Point.X != x || entry.Sequence != sequence) { return 3; }
+            if (entry.Point.World != value.Point.World || entry.Point.X != value.Point.X || entry.Sequence != value.Sequence) { return 3; }
             return 0;
         }
     }"#;
+
     let output = lower_project_with_imports(
-        &[NativeSource {
-            name: "Caller.ys",
-            text: program,
-        }],
-        &[NativeImportSpec {
+        &[
+            NativeSource {
+                name: "Caller.ys",
+                text: program,
+            },
+            NativeSource {
+                name: "Boundary.ys",
+                text: boundary,
+            },
+        ],
+        &["borrow-probe:nested", "borrow-probe:forward"].map(|address| NativeImportSpec {
             metadata: &metadata,
-            address: "borrow-probe:nested",
+            address,
             class_name: "Imports",
             optional_transport: true,
-        }],
+        }),
     )
     .unwrap_or_else(|e| panic!("{e:#?}"));
     assert_eq!(
         output.code.matches("::std::borrow::Cow::Borrowed(").count(),
-        2
+        5
     );
     assert!(!output.code.contains(".to_owned()"));
     assert!(!output.code.contains(".clone()"));
@@ -1631,7 +1654,9 @@ fn verified_import_borrows_request_text_and_owns_nested_reply() {
             String::from_utf8_lossy(&result.stderr)
         );
         let report = String::from_utf8_lossy(&result.stdout);
-        assert!(report.contains("PASS 150 exact native borrowed request and owned reply cases"));
+        assert!(
+            report.contains("PASS 150 paired exact native borrowed requests and owned replies")
+        );
         println!("{profile:?}: {report}");
     }
 }

@@ -1,5 +1,5 @@
 //! Checked authored call sites for an offline-verified Rust import adapter.
-//! Each adapter has its own wire types, and result records stay lexical.
+//! Contracts share native record carriers; decoded and constructed locals stay lexical.
 use super::{
     NativeImportPlan, Result,
     emit::{self, Scope},
@@ -7,7 +7,7 @@ use super::{
 use yog_codegen_ys::interop::{RecordBinding, RustLayout};
 use yog_script_analyze::{
     MethodUse, Type, Types,
-    ast::{Arg, Expr, ExprKind, TypeKind},
+    ast::{Arg, Expr, ExprKind, Param, Pass, TypeKind},
 };
 
 pub(super) fn selected<'a>(
@@ -33,6 +33,93 @@ pub(super) fn record<'a>(name: &str, scope: &Scope<'a>) -> Option<&'a RecordBind
         .iter()
         .flat_map(|plan| &plan.generated.binding.records)
         .find(|record| record.name == name)
+}
+
+/// Only exact dependency records with a nonescaping scalar/record layout
+/// are admitted here. Optional and collection ownership remains explicit.
+fn loanable(layout: &RustLayout) -> bool {
+    match layout {
+        RustLayout::Scalar { scalar } => scalar_type(*scalar).is_some(),
+        RustLayout::Record { fields, .. } => fields.iter().all(|field| loanable(&field.layout)),
+        RustLayout::Optional { .. } | RustLayout::List { .. } => false,
+    }
+}
+
+fn find_record<'a>(
+    name: &str,
+    plans: &'a [NativeImportPlan],
+) -> Option<(usize, &'a NativeImportPlan, &'a RecordBinding)> {
+    plans.iter().enumerate().find_map(|(i, plan)| {
+        plan.generated
+            .binding
+            .records
+            .iter()
+            .find(|r| r.name == name)
+            .map(|record| (i, plan, record))
+    })
+}
+
+pub(super) fn readonly_parameter<'a>(
+    param: &Param,
+    plans: &'a [NativeImportPlan],
+) -> Option<(usize, &'a RecordBinding)> {
+    let TypeKind::Path { path, args } = &param.ty.kind else {
+        return None;
+    };
+    let [name] = path.as_slice() else {
+        return None;
+    };
+    if param.pass != Some(Pass::In) || !args.is_empty() {
+        return None;
+    }
+    let (index, _, record) = find_record(&name.text, plans)?;
+    record
+        .fields
+        .iter()
+        .all(|field| loanable(&field.layout))
+        .then_some((index, record))
+}
+
+/// Borrow a checked dependency record at an authored synchronous call.
+/// A forwarded loan stays a reference; an owned lexical local is borrowed
+/// in place. No generated DTO conversion, clone or heap allocation.
+pub(super) fn loan_argument(
+    arg: &Arg,
+    wanted: &Type,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    let Type::Own(name, generic) = wanted else {
+        return None;
+    };
+    if !generic.is_empty() {
+        return None;
+    }
+    let (_, plan, record) = find_record(name, scope.classes?.verified_imports)?;
+    Some((|| {
+        if arg.name.is_some()
+            || !matches!(arg.pass, None | Some(Pass::In))
+            || types.of(&arg.value) != Some(wanted)
+            || types.conversion(&arg.value).is_some()
+            || types.recast(&arg.value).is_some()
+            || !record.fields.iter().all(|field| loanable(&field.layout))
+        {
+            return Err("verified record loan requires its exact immutable stateless type".into());
+        }
+        if let ExprKind::Ident(owner) = &arg.value.kind
+            && let Some(id) = types.local_binding(&arg.value)
+            && scope.verified_record_locals.contains(&id)
+        {
+            let place = emit::ident("v", owner)?;
+            return Ok(if scope.borrowed_values.contains(&id) {
+                place
+            } else {
+                format!("&{place}")
+            });
+        }
+        let generator = Arguments { plan, types, scope };
+        Ok(format!("&({})", generator.construct(record, &arg.value)?))
+    })())
 }
 
 pub(super) fn call(
@@ -67,12 +154,7 @@ pub(super) fn call(
         {
             return Err("verified Rust import requires its exact stateless signature".into());
         }
-        let generator = Arguments {
-            index,
-            plan,
-            types,
-            scope,
-        };
+        let generator = Arguments { plan, types, scope };
         let values = args
             .iter()
             .zip(&binding.parameters)
@@ -102,7 +184,6 @@ pub(super) fn call(
 }
 
 struct Arguments<'a, 's> {
-    index: usize,
     plan: &'a NativeImportPlan,
     types: &'s Types,
     scope: &'s Scope<'a>,
@@ -132,48 +213,24 @@ impl Arguments<'_, '_> {
                 })
             }
             RustLayout::Record { name, .. } => {
-                let (record_index, record) = self
+                let record = self
                     .plan
                     .generated
                     .binding
                     .records
                     .iter()
-                    .enumerate()
-                    .find(|(_, r)| &r.wire_name == name)
+                    .find(|r| &r.wire_name == name)
                     .ok_or("missing verified request record")?;
-                let ExprKind::New {
-                    ty: Some(declared),
-                    args: Some(args),
-                    init,
-                    items,
-                } = &arg.value.kind
-                else {
-                    return Err(
-                        "verified request record requires direct positional construction".into(),
-                    );
-                };
-                if !matches!(&declared.kind, TypeKind::Path {path,args} if path.len()==1 && args.is_empty() && path[0].text==record.name)
-                    || !matches!(self.types.of(&arg.value), Some(Type::Own(name, generic)) if name==&record.name && generic.is_empty())
-                    || !init.is_empty()
-                    || !items.is_empty()
-                    || self.types.constructor_rest(&arg.value).is_some()
-                    || args.len() != record.fields.len()
+                if let ExprKind::Ident(owner) = &arg.value.kind
+                    && self
+                        .types
+                        .local_binding(&arg.value)
+                        .is_some_and(|id| self.scope.verified_record_locals.contains(&id))
+                    && matches!(self.types.of(&arg.value), Some(Type::Own(name,args)) if name == &record.name && args.is_empty())
                 {
-                    return Err("verified request record layout mismatch".into());
+                    return self.borrow_record(record, &emit::ident("v", owner)?);
                 }
-                let fields = args
-                    .iter()
-                    .zip(&record.fields)
-                    .enumerate()
-                    .map(|(i, (arg, field))| {
-                        Ok(format!("part_{i}: {}", self.value(arg, &field.layout)?))
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                Ok(format!(
-                    "yog_verified_import_{}::YogImportWire{record_index} {{ {} }}",
-                    self.index,
-                    fields.join(", ")
-                ))
+                self.construct(record, &arg.value)
             }
             _ => Err(
                 "verified native request currently requires exact scalars or constructed records"
@@ -181,6 +238,135 @@ impl Arguments<'_, '_> {
             ),
         }
     }
+    fn construct(&self, record: &RecordBinding, value: &Expr) -> Result<String> {
+        let ExprKind::New {
+            ty: Some(declared),
+            args: Some(args),
+            init,
+            items,
+        } = &value.kind
+        else {
+            return Err(
+                "verified request record requires direct construction or immutable checked local"
+                    .into(),
+            );
+        };
+        if !matches!(&declared.kind, TypeKind::Path {path,args} if path.len()==1 && args.is_empty() && path[0].text==record.name)
+            || !matches!(self.types.of(value), Some(Type::Own(name, generic)) if name==&record.name && generic.is_empty())
+            || !init.is_empty()
+            || !items.is_empty()
+            || self.types.conversion(value).is_some()
+            || self.types.recast(value).is_some()
+            || self.types.constructor_rest(value).is_some()
+            || args.len() != record.fields.len()
+        {
+            return Err("verified request record layout mismatch".into());
+        }
+        let fields = args
+            .iter()
+            .zip(&record.fields)
+            .map(|(arg, field)| self.value(arg, &field.layout))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(record_literal(record, fields))
+    }
+
+    fn borrow_record(&self, record: &RecordBinding, owner: &str) -> Result<String> {
+        let fields = record
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(i, field)| self.borrow_field(&field.layout, &format!("({owner}).part_{i}")))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(record_literal(record, fields))
+    }
+
+    fn borrow_field(&self, layout: &RustLayout, place: &str) -> Result<String> {
+        match layout {
+            RustLayout::Scalar { scalar } => {
+                let expected = scalar_type(*scalar).ok_or("unsupported verified record scalar")?;
+                Ok(if expected == Type::String {
+                    format!("::std::borrow::Cow::Borrowed(({place}).as_ref())")
+                } else {
+                    place.to_owned()
+                })
+            }
+            RustLayout::Record { name, .. } => {
+                let record = self
+                    .plan
+                    .generated
+                    .binding
+                    .records
+                    .iter()
+                    .find(|r| &r.wire_name == name)
+                    .ok_or("missing verified nested record")?;
+                self.borrow_record(record, place)
+            }
+            _ => Err(
+                "verified constructed record currently requires scalar or nested record fields"
+                    .into(),
+            ),
+        }
+    }
+}
+
+fn record_literal(record: &RecordBinding, values: Vec<String>) -> String {
+    let fields = values
+        .into_iter()
+        .enumerate()
+        .map(|(i, value)| format!("part_{i}: {value}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "yog_verified_records::{} {{ {fields} }}",
+        super::import_plan::shared_record_name(record)
+    )
+}
+
+/// Construct an exact dependency record once. Its immutable lexical owner
+/// can be reborrowed into later calls, without copying owned string data.
+pub(super) fn constructed_local(
+    declared: Option<&yog_script_analyze::ast::Type>,
+    value: &Expr,
+    mutable: bool,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    let Type::Own(name, args) = types.of(value)? else {
+        return None;
+    };
+    if !args.is_empty() {
+        return None;
+    }
+    let classes = scope.classes?;
+    let (index, plan, record) =
+        classes
+            .verified_imports
+            .iter()
+            .enumerate()
+            .find_map(|(i, plan)| {
+                plan.generated
+                    .binding
+                    .records
+                    .iter()
+                    .find(|r| &r.name == name)
+                    .map(|r| (i, plan, r))
+            })?;
+    Some((|| {
+        if mutable || scope.stateless_mod.is_none() ||
+            declared.is_some_and(|declared| !matches!(&declared.kind,
+                TypeKind::Path {path,args} if path.len()==1 && args.is_empty() && path[0].text==record.name))
+        {
+            return Err("verified constructed record requires an immutable exact stateless local".into());
+        }
+        let generator = Arguments { plan, types, scope };
+        let code = generator.construct(record, value)?;
+        scope.require_sdk_dependency()?;
+        classes
+            .used_verified_records
+            .borrow_mut()
+            .insert((index, record.name.clone()));
+        Ok(code)
+    })())
 }
 
 fn scalar_type(scalar: yog_codegen_ys::interop::RustScalar) -> Option<Type> {
