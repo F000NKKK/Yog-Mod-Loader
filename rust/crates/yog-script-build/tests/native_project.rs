@@ -208,6 +208,19 @@ fn scalar_provider_layout_preserves_every_numeric_width() {
         assert_eq!(provider.parameters[0].ty, WireType::Array(scalar));
         assert_eq!(provider.reply, WireType::Array(scalar));
     }
+    for (name, scalar) in cases {
+        let source = format!(
+            "using Yog.Native; mod M {{ [Provide(\"test:optional\")] public static {name}? Echo({name}? value) => value; }}"
+        );
+        let output = lower_project(&[NativeSource {
+            name: "M.ys",
+            text: &source,
+        }])
+        .unwrap_or_else(|e| panic!("{name}?: {e:#?}"));
+        let provider = &output.providers()["test:optional"];
+        assert_eq!(provider.parameters[0].ty, WireType::OptionalScalar(scalar));
+        assert_eq!(provider.reply, WireType::OptionalScalar(scalar));
+    }
     let mixed = lower_project(&[NativeSource {
         name: "M.ys",
         text: "using Yog.Native; mod M { [Provide(\"test:mixed\")] public static u16 Echo(u16 value, i32[] other) => value; }",

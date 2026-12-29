@@ -70,6 +70,7 @@ impl fmt::Display for Scalar {
 pub enum WireType {
     Scalar(Scalar),
     Array(Scalar),
+    OptionalScalar(Scalar),
 }
 
 impl WireType {
@@ -82,6 +83,7 @@ impl WireType {
                 let scalar = Scalar::parse(item)?;
                 Ok(Self::Array(scalar))
             }
+            TypeKind::Nullable(item) => Ok(Self::OptionalScalar(Scalar::parse(item)?)),
             _ => Ok(Self::Scalar(Scalar::parse(ty)?)),
         }
     }
@@ -92,6 +94,7 @@ impl fmt::Display for WireType {
         match self {
             Self::Scalar(ty) => fmt::Display::fmt(ty, f),
             Self::Array(ty) => write!(f, "Vec<{ty}>"),
+            Self::OptionalScalar(ty) => write!(f, "Option<{ty}>"),
         }
     }
 }

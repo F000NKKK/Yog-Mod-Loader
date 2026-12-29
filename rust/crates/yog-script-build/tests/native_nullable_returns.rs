@@ -118,19 +118,40 @@ public sealed class OptionalQueries {
 }
 
 #[test]
-fn nullable_scalar_returns_do_not_extend_provider_or_parameter_abi() {
-    for source in [
-        "using Yog.Native; mod Bad { [Provide(\"test:nullable\")] public static i32? Run() => null; }",
-        "mod Bad { public static i32 Run(i32? value) => value ?? 1; }",
-        "public sealed class Bad { public i32? Value; }",
-    ] {
-        assert!(
-            lower_project(&[NativeSource {
-                name: "Bad.ys",
-                text: source
-            }])
-            .is_err(),
-            "{source}"
-        );
+fn nullable_scalar_parameters_are_checked_lexically() {
+    let source = r#"
+using Yog.Native;
+mod Maybe {
+    [Provide("test:nullable")] public static i32? Echo(i32? value) => value;
+    public static i32 Coalesce(i32? value) => value ?? 1;
+    public static i32 Narrow(i32? value) {
+        if (value != null) { return value; }
+        return 7;
     }
+}"#;
+    let code = lower_project(&[NativeSource {
+        name: "Maybe.ys",
+        text: source,
+    }])
+    .unwrap()
+    .code;
+    run_native(
+        &code,
+        r#"fn main() {
+        assert_eq!(ys_Echo(None), None);
+        assert_eq!(ys_Echo(Some(0)), Some(0));
+        assert_eq!(ys_Coalesce(None), 1);
+        assert_eq!(ys_Coalesce(Some(0)), 0);
+        assert_eq!(ys_Narrow(None), 7);
+        assert_eq!(ys_Narrow(Some(-1)), -1);
+    }"#,
+        "parameter",
+    );
+    assert!(
+        lower_project(&[NativeSource {
+            name: "Bad.ys",
+            text: "public sealed class Bad { public i32? Value; }"
+        }])
+        .is_err()
+    );
 }

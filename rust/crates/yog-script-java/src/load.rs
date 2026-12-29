@@ -64,7 +64,7 @@ impl Gen<'_> {
     ) -> Option<(String, String)> {
         let exact = |ty: &yog_script_analyze::ast::Type| {
             let item = match &ty.kind {
-                TypeKind::Array { item, rank: 1 } => item.as_ref(),
+                TypeKind::Array { item, rank: 1 } | TypeKind::Nullable(item) => item.as_ref(),
                 _ => ty,
             };
             crate::native_import::scalar(item)?;

@@ -45,6 +45,59 @@ public class StatefulJvmProbe {
         if (rejected.status() != dev.yog.YogBus.BAD_PAYLOAD)
             throw new AssertionError("out-of-range u8 accepted: " + rejected.status());
         System.out.println("PASS JVM typed scalar services and range rejection");
+        if (ScalarServiceClient.EchoOptionalI8(null) != null || !java.util.Objects.equals(ScalarServiceClient.EchoOptionalI8(Byte.MIN_VALUE), Byte.MIN_VALUE))
+            throw new AssertionError("optional i8 changed value");
+        if (ScalarServiceClient.EchoOptionalI16(null) != null || !java.util.Objects.equals(ScalarServiceClient.EchoOptionalI16(Short.MIN_VALUE), Short.MIN_VALUE))
+            throw new AssertionError("optional i16 changed value");
+        if (ScalarServiceClient.EchoOptionalI32(null) != null || !java.util.Objects.equals(ScalarServiceClient.EchoOptionalI32(Integer.MIN_VALUE), Integer.MIN_VALUE))
+            throw new AssertionError("optional i32 changed value");
+        if (ScalarServiceClient.EchoOptionalI64(null) != null || !java.util.Objects.equals(ScalarServiceClient.EchoOptionalI64(Long.MIN_VALUE), Long.MIN_VALUE))
+            throw new AssertionError("optional i64 changed value");
+        if (ScalarServiceClient.EchoOptionalU8(null) != null || !java.util.Objects.equals(ScalarServiceClient.EchoOptionalU8(255), 255))
+            throw new AssertionError("optional u8 changed value");
+        if (ScalarServiceClient.EchoOptionalU16(null) != null || !java.util.Objects.equals(ScalarServiceClient.EchoOptionalU16(65535), 65535))
+            throw new AssertionError("optional u16 changed value");
+        if (ScalarServiceClient.EchoOptionalU32(null) != null || !java.util.Objects.equals(ScalarServiceClient.EchoOptionalU32(0xffffffffL), 0xffffffffL))
+            throw new AssertionError("optional u32 changed value");
+        if (ScalarServiceClient.EchoOptionalU64(null) != null || !java.util.Objects.equals(ScalarServiceClient.EchoOptionalU64(-1L), -1L))
+            throw new AssertionError("optional u64 changed value");
+        if (ScalarServiceClient.EchoOptionalF32(null) != null || !java.util.Objects.equals(ScalarServiceClient.EchoOptionalF32(-0.0f), -0.0f))
+            throw new AssertionError("optional f32 changed value");
+        if (ScalarServiceClient.EchoOptionalF64(null) != null || !java.util.Objects.equals(ScalarServiceClient.EchoOptionalF64(-0.0), -0.0))
+            throw new AssertionError("optional f64 changed value");
+        if (ScalarServiceClient.EchoOptionalBool(null) != null || !java.util.Objects.equals(ScalarServiceClient.EchoOptionalBool(false), false))
+            throw new AssertionError("optional bool changed value");
+        if (ScalarServiceClient.EchoOptionalI8((byte) 0) != (byte) 0
+                || ScalarServiceClient.EchoOptionalI16((short) 0) != (short) 0
+                || ScalarServiceClient.EchoOptionalI32(0) != 0
+                || ScalarServiceClient.EchoOptionalI64(0L) != 0L
+                || ScalarServiceClient.EchoOptionalU8(0) != 0
+                || ScalarServiceClient.EchoOptionalU16(0) != 0
+                || ScalarServiceClient.EchoOptionalU32(0L) != 0L
+                || ScalarServiceClient.EchoOptionalU64(0L) != 0L
+                || !ScalarServiceClient.EchoOptionalBool(true))
+            throw new AssertionError("present zero/true confused with null");
+        float optionalNan32 = Float.intBitsToFloat(0x7fc00001);
+        double optionalNan64 = Double.longBitsToDouble(0x7ff8000000000001L);
+        if (Float.floatToRawIntBits(ScalarServiceClient.EchoOptionalF32(optionalNan32)) != 0x7fc00001
+                || Double.doubleToRawLongBits(ScalarServiceClient.EchoOptionalF64(optionalNan64)) != 0x7ff8000000000001L)
+            throw new AssertionError("optional NaN payload changed");
+        var absent = new dev.yog.data.YogFrame.Packer();
+        int absentAt = absent.begin();
+        absent.putBool(false);
+        absent.end(absentAt);
+        var absentReply = dev.yog.YogBus.call(dev.yog.YogBus.resolve("stateful:optional-u8"), absent);
+        if (absentReply.status() != dev.yog.YogBus.OK || absentReply.frame().getBool())
+            throw new AssertionError("optional null lost its presence marker");
+        var badOptional = new dev.yog.data.YogFrame.Packer();
+        int optionalAt = badOptional.begin();
+        badOptional.putBool(true);
+        badOptional.putI(256);
+        badOptional.end(optionalAt);
+        if (dev.yog.YogBus.call(dev.yog.YogBus.resolve("stateful:optional-u8"), badOptional).status()
+                != dev.yog.YogBus.BAD_PAYLOAD)
+            throw new AssertionError("out-of-range optional u8 accepted");
+        System.out.println("PASS JVM typed optional scalar services and range rejection");
         var bytes = new byte[] { Byte.MIN_VALUE, 0, Byte.MAX_VALUE };
         var shorts = new short[] { Short.MIN_VALUE, Short.MAX_VALUE };
         var ints = new int[] { Integer.MIN_VALUE, Integer.MAX_VALUE };

@@ -365,7 +365,10 @@ fn source<'a>(
                                     .insert(yog_script_analyze::Types::binding_id(&p.name));
                                 "&str".into()
                             }
-                            None => emit::decl_type(&p.ty)?,
+                            None => match emit::optional_scalar_parameter(p, &mut method_scope) {
+                                Some(layout) => layout,
+                                None => emit::decl_type(&p.ty)?,
+                            },
                         };
                     Ok(format!("mut {}: {ty}", emit::ident("v", &p.name.text)?))
                 })
@@ -467,13 +470,11 @@ fn signature<'a>(decl: &Decl, method: &'a Method) -> Result<(&'a MethodBody, Str
     let ret = method.ret.as_ref().map_or_else(
         || Ok("()".into()),
         |ty| {
-            if decl.attributes.is_empty() {
-                if emit::text::written_optional_string(ty) {
-                    return Ok("Option<String>".into());
-                }
-                if let Some(result) = emit::optional_scalar_type(ty) {
-                    return Ok(result);
-                }
+            if decl.attributes.is_empty() && emit::text::written_optional_string(ty) {
+                return Ok("Option<String>".into());
+            }
+            if let Some(result) = emit::optional_scalar_type(ty) {
+                return Ok(result);
             }
             emit::decl_type(ty)
         },

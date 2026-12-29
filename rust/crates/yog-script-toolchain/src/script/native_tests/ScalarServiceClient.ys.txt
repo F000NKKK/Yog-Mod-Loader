@@ -22,4 +22,15 @@ public static class ScalarServiceClient {
     [Service("stateful:array-f32")] public static extern f32[] EchoArrayF32(f32[] value);
     [Service("stateful:array-f64")] public static extern f64[] EchoArrayF64(f64[] value);
     [Service("stateful:array-bool")] public static extern bool[] EchoArrayBool(bool[] value);
+    [Service("stateful:optional-i8")] public static extern i8? EchoOptionalI8(i8? value);
+    [Service("stateful:optional-i16")] public static extern i16? EchoOptionalI16(i16? value);
+    [Service("stateful:optional-i32")] public static extern i32? EchoOptionalI32(i32? value);
+    [Service("stateful:optional-i64")] public static extern i64? EchoOptionalI64(i64? value);
+    [Service("stateful:optional-u8")] public static extern u8? EchoOptionalU8(u8? value);
+    [Service("stateful:optional-u16")] public static extern u16? EchoOptionalU16(u16? value);
+    [Service("stateful:optional-u32")] public static extern u32? EchoOptionalU32(u32? value);
+    [Service("stateful:optional-u64")] public static extern u64? EchoOptionalU64(u64? value);
+    [Service("stateful:optional-f32")] public static extern f32? EchoOptionalF32(f32? value);
+    [Service("stateful:optional-f64")] public static extern f64? EchoOptionalF64(f64? value);
+    [Service("stateful:optional-bool")] public static extern bool? EchoOptionalBool(bool? value);
 }

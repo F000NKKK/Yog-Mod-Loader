@@ -124,7 +124,7 @@ public final class YogBus {
                 return dev.yog.YogBus.BAD_PAYLOAD;
             }
             R reply = provider.answer(request);
-            if (reply != null) replyLayout.pack(out.frame(), reply);
+            replyLayout.pack(out.frame(), reply);
             return dev.yog.YogBus.OK;
         });
     }

@@ -701,6 +701,17 @@ fn method_parameters(
                     .insert(yog_script_analyze::Types::binding_id(&param.name));
                 return Ok(format!("mut {}: &str", emit::ident("v", &param.name.text)?));
             }
+            if !param.extension
+                && !param.params
+                && param.lifetime.is_none()
+                && param.default.is_none()
+                && let Some(layout) = emit::optional_scalar_parameter(param, scope)
+            {
+                return Ok(format!(
+                    "mut {}: {layout}",
+                    emit::ident("v", &param.name.text)?
+                ));
+            }
             method_parameter(param, scope, consuming_classes)
         })
         .collect()

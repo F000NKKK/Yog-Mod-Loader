@@ -59,8 +59,7 @@ pub(super) fn local_only_type(ty: &ast::Type) -> Option<&'static str> {
     }
 }
 
-/// A nullable scalar is an owned Rust Option at a linked method's return
-/// boundary. This does not change fields, parameters or service wire types.
+/// A nullable scalar is an owned Rust Option at a checked method boundary.
 pub(super) fn optional_scalar_type(ty: &ast::Type) -> Option<String> {
     let TypeKind::Nullable(item) = &ty.kind else {
         return None;
@@ -73,6 +72,30 @@ pub(super) fn optional_scalar_type(ty: &ast::Type) -> Option<String> {
     Some(format!("Option<{inner}>"))
 }
 
+/// Bind an ordinary immutable nullable scalar parameter to its checked lexical
+/// Option. Field and mutable storage remain outside this subset.
+pub(super) fn optional_scalar_parameter(
+    param: &ast::Param,
+    scope: &mut Scope<'_>,
+) -> Option<String> {
+    let layout = optional_scalar_type(&param.ty)?;
+    let TypeKind::Nullable(item) = &param.ty.kind else {
+        return None;
+    };
+    let TypeKind::Path { path, args } = &item.kind else {
+        return None;
+    };
+    if path.len() != 1 || !args.is_empty() || param.pass.is_some() {
+        return None;
+    }
+    let item = yog_script_analyze::builtin_type(&path[0].text)?;
+    scope.nullable_values.insert(
+        param.name.text.clone(),
+        (Types::binding_id(&param.name), item),
+    );
+    Some(layout)
+}
+
 pub(super) fn decl_type(ty: &ast::Type) -> Result<String> {
     if let Some(scalar) = local_only_type(ty) {
         return Ok(scalar.into());
@@ -82,7 +105,12 @@ pub(super) fn decl_type(ty: &ast::Type) -> Result<String> {
     {
         return Ok(format!("Vec<{scalar}>"));
     }
-    Ok(super::WireType::parse(ty)?.to_string())
+    match super::WireType::parse(ty)? {
+        super::WireType::OptionalScalar(_) => {
+            Err("native nullable scalar storage requires a checked binding".into())
+        }
+        layout => Ok(layout.to_string()),
+    }
 }
 
 pub(super) fn local_scalar(ty: &Type) -> Result<&'static str> {
