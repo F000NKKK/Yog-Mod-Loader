@@ -14,7 +14,7 @@ use crate::api::fns::register_blob;
 use crate::globals::CURRENT_REGISTRATION;
 use crate::mods::handlers::RuntimeHandlers;
 
-/// `CURRENT_REGISTRATION` is global: one registering test at a time.
+/// Serialize tests that touch the shared router and registrations.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 fn module() -> LoadedModule {
@@ -27,9 +27,9 @@ fn module() -> LoadedModule {
 fn registering(f: impl FnOnce(*mut c_void)) -> Box<RwLock<RuntimeHandlers>> {
     let _serial = SERIAL.locked();
     let handlers = Box::new(RwLock::new(RuntimeHandlers::default()));
-    *CURRENT_REGISTRATION.locked() = Some(module());
+    CURRENT_REGISTRATION.with(|current| current.replace(Some(module())));
     f(&*handlers as *const RwLock<RuntimeHandlers> as *mut c_void);
-    *CURRENT_REGISTRATION.locked() = None;
+    CURRENT_REGISTRATION.with(|current| current.replace(None));
     handlers
 }
 

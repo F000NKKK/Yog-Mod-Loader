@@ -22,14 +22,12 @@ pub(super) static JAVA_VM: OnceLock<JavaVM> = OnceLock::new();
 /// retire the previous one.
 pub(super) static HOT_RELOADER: LazyLock<HotReloader<RuntimeModuleRegistry>> =
     LazyLock::new(|| HotReloader::new(RuntimeModuleRegistry));
-/// The mod currently inside its own `yog_mod_register` call. Every `api_*`
-/// registration function reads this to tag what it stores with a
-/// `LoadedModule` handle, instead of requiring mods to pass a mod id
-/// through the stable C ABI (an ABI break, and edits to every mod's
-/// source). Valid because a mod's entire registration always happens
-/// synchronously inside one `yog_mod_register` call — see `load_mod_lib`
-/// and, in dev builds, `trigger_hot_reload`.
-pub(super) static CURRENT_REGISTRATION: Mutex<Option<LoadedModule>> = Mutex::new(None);
+std::thread_local! {
+    /// Synchronous registration context: only the thread actually calling
+    /// the mod may tag registrations as belonging to that generation.
+    pub(super) static CURRENT_REGISTRATION: std::cell::RefCell<Option<LoadedModule>> =
+        const { std::cell::RefCell::new(None) };
+}
 /// What the loaded `.yog`s say about their mods.
 pub(super) static MOD_INFOS: Mutex<Vec<yog_formats::manifest::Built>> = Mutex::new(Vec::new());
 /// Stable api table. Mods capture this pointer at registration (yog-api's

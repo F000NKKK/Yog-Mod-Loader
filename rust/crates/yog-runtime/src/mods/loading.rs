@@ -10,7 +10,9 @@ use std::path::PathBuf;
 use substrate_lock::Locked;
 use substrate_lock::ReadWrite;
 use yog_abi::YogApi;
-use yog_abi::{ABI_VERSION, MOD_TEARDOWN_SYMBOL, ModTeardownFn};
+use yog_abi::{
+    ABI_VERSION, MOD_REGISTER_SYMBOL, MOD_TEARDOWN_SYMBOL, ModRegisterFn, ModTeardownFn,
+};
 use yog_formats::manifest::Built;
 use yog_hot_reload::LoadedModule;
 
@@ -106,9 +108,8 @@ pub(crate) fn load_mods(dir: &Path, api: &YogApi) -> Result<(), String> {
 /// `HotReloader`, validates its ABI, and calls its `yog_mod_register` —
 /// tagging every handler it registers with the returned `LoadedModule` (see
 /// `current_registration()`). On any failure the module (if it got as far
-/// as being tracked by the `HotReloader`) is retired immediately: nothing
-/// can be executing inside a library that never successfully registered,
-/// so this always hard-unloads right away rather than lingering.
+/// as being tracked by the `HotReloader`) is rejected: admitted calls drain,
+/// then its host callbacks are purged and its optional teardown runs.
 pub(crate) fn load_mod_lib(path: &Path, api: &YogApi, mod_id: &str) -> Option<LoadedModule> {
     let module = match unsafe { hot_reloader().load_initial(mod_id, path) } {
         Ok(m) => m,
@@ -131,19 +132,19 @@ pub(crate) fn load_mod_lib(path: &Path, api: &YogApi, mod_id: &str) -> Option<Lo
                 v,
                 ABI_VERSION
             );
-            module.retire(|| {});
+            hot_reloader().reject(mod_id, &module);
             return None;
         }
         None => {
             yog_logging::error!("{} is not a Yog mod (no yog_abi_version)", path.display());
-            module.retire(|| {});
+            hot_reloader().reject(mod_id, &module);
             return None;
         }
     }
 
     if let Err(e) = invoke_mod_register(&module, api, mod_id) {
         yog_logging::error!("{}: {}", path.display(), e);
-        module.retire(|| {});
+        hot_reloader().reject(mod_id, &module);
         return None;
     }
 
@@ -160,15 +161,25 @@ pub(crate) fn invoke_mod_register(
 ) -> Result<(), String> {
     module
         .with_library(|lib| unsafe {
-            let register: Symbol<RegisterFn> = lib
-                .get(b"yog_mod_register")
-                .map_err(|_| "missing yog_mod_register".to_string())?;
+            let checked = lib.get::<ModRegisterFn>(MOD_REGISTER_SYMBOL).ok();
+            let legacy = if checked.is_none() {
+                Some(
+                    lib.get::<RegisterFn>(b"yog_mod_register")
+                        .map_err(|_| "missing yog_mod_register".to_string())?,
+                )
+            } else {
+                None
+            };
             let mod_id_c = std::ffi::CString::new(mod_id)
                 .map_err(|_| format!("mod id {mod_id:?} holds a NUL"))?;
             // Capture the function pointer only while the generation is
             // alive. The retirement callback holds exclusive ownership of
             // the mapped library when it eventually invokes this pointer.
-            if let Ok(teardown) = lib.get::<ModTeardownFn>(MOD_TEARDOWN_SYMBOL) {
+            let teardown = lib.get::<ModTeardownFn>(MOD_TEARDOWN_SYMBOL).ok();
+            if checked.is_some() && teardown.is_none() {
+                return Err("checked registration requires yog_mod_teardown".into());
+            }
+            if let Some(teardown) = teardown {
                 let teardown = *teardown;
                 let id = mod_id.to_owned();
                 if !module.set_teardown(move |_| {
@@ -184,10 +195,24 @@ pub(crate) fn invoke_mod_register(
                     return Err("module already retiring or has a teardown hook".into());
                 }
             }
-            *CURRENT_REGISTRATION.locked() = Some(module.clone());
-            register(api as *const YogApi, mod_id_c.as_ptr());
-            *CURRENT_REGISTRATION.locked() = None;
-            Ok(())
+            // The context belongs to the calling thread, not to unrelated
+            // concurrent registrations. Restore any outer context on return.
+            let previous =
+                CURRENT_REGISTRATION.with(|current| current.replace(Some(module.clone())));
+            let accepted = if let Some(register) = checked {
+                register(api as *const YogApi, mod_id_c.as_ptr())
+            } else if let Some(register) = legacy {
+                register(api as *const YogApi, mod_id_c.as_ptr());
+                true
+            } else {
+                false
+            };
+            CURRENT_REGISTRATION.with(|current| current.replace(previous));
+            if accepted {
+                Ok(())
+            } else {
+                Err("native registration rejected".into())
+            }
         })
         .unwrap_or_else(|| Err("module was unloaded before registration could run".to_string()))
 }

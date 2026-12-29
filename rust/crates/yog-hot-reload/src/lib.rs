@@ -340,6 +340,29 @@ impl<R: ModuleRegistry + Send + Sync + 'static> HotReloader<R> {
         Ok(new_module)
     }
 
+    /// Reject a specific tracked generation and purge its host references.
+    /// A delayed failure must never remove a newer replacement. Repeated
+    /// rejection is harmless; a superseded generation already has a purge.
+    pub fn reject(&self, mod_id: &str, module: &LoadedModule) -> bool {
+        let removed = {
+            let mut loaded = self.loaded.locked();
+            if !loaded
+                .get(mod_id)
+                .is_some_and(|active| Arc::ptr_eq(&active.0, &module.0))
+            {
+                return false;
+            }
+            loaded.remove(mod_id)
+        };
+        let Some(removed) = removed else {
+            return false;
+        };
+        let generation = removed.generation();
+        let registry = self.registry.clone();
+        removed.retire(move || registry.purge(generation));
+        true
+    }
+
     /// The currently-active module for `mod_id`, if any.
     pub fn active(&self, mod_id: &str) -> Option<LoadedModule> {
         self.loaded.locked().get(mod_id).cloned()

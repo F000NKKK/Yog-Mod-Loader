@@ -18,6 +18,11 @@ calls, and purges the host's generation-tagged references. Teardown runs with
 its library still mapped. Returning false keeps that retired library mapped
 and inaccessible rather than unloading code that might still be executing.
 The 6.0 registration export remains supported without a teardown symbol.
+ABI 6.2 adds `yog_mod_register_v2(api, mod_id) -> bool`: the host prefers
+it when present and requires a teardown export. A false result removes
+the failed generation from active dispatch and purges its tagged callbacks
+before teardown. Minecraft content definitions are not rolled back; a failed
+hot reload does not restore the superseded generation.
 The ABI hook is a runtime boundary; the SDK remains responsible for draining
 its own background work and destroying its owned resources before returning
 true.

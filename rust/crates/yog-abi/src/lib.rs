@@ -30,7 +30,7 @@ mod tests;
 // ── Version ──────────────────────────────────────────────────────────────────
 
 pub const ABI_MAJOR: u32 = 6;
-pub const ABI_MINOR: u32 = 1;
+pub const ABI_MINOR: u32 = 2;
 /// `ABI_MAJOR * 10_000 + ABI_MINOR`.  Checked at mod load time.
 pub const ABI_VERSION: u32 = ABI_MAJOR * 10_000 + ABI_MINOR;
 
@@ -49,3 +49,10 @@ pub const fn compatible(version: u32) -> bool {
 /// Mods from ABI 6.0 may omit this export.
 pub type ModTeardownFn = unsafe extern "C" fn() -> bool;
 pub const MOD_TEARDOWN_SYMBOL: &[u8] = b"yog_mod_teardown";
+
+/// Checked registration (ABI 6.2). True admits the generation; false rejects
+/// it and retires its generation-tagged callbacks. This export requires
+/// `yog_mod_teardown`, even when registration itself fails. Older mods use
+/// the original void `yog_mod_register` export.
+pub type ModRegisterFn = unsafe extern "C" fn(*const YogApi, *const std::ffi::c_char) -> bool;
+pub const MOD_REGISTER_SYMBOL: &[u8] = b"yog_mod_register_v2";

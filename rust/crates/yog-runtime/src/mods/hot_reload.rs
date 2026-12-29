@@ -58,12 +58,14 @@ pub(crate) fn trigger_hot_reload(mod_id: &str, new_yog_path: &Path) -> bool {
                 other,
                 ABI_VERSION
             );
+            hot_reloader().reject(mod_id, &module);
             return false;
         }
     }
 
     if let Err(e) = invoke_mod_register(&module, api, mod_id) {
         yog_logging::error!("hot-reload {}: {}", mod_id, e);
+        hot_reloader().reject(mod_id, &module);
         return false;
     }
 

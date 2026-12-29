@@ -234,3 +234,27 @@ impl TestRegistryAccess for HotReloader<RecordingRegistry> {
         self.registry().purges.locked().clone()
     }
 }
+
+#[test]
+fn rejected_generation_is_purged_without_removing_a_replacement() {
+    let v1 = build_fixture("reject-v1");
+    let v2 = build_fixture("reject-v2");
+    let reloader = HotReloader::new(RecordingRegistry::default());
+    let old = unsafe { reloader.load_initial("mod", &v1) }.unwrap();
+    let guard = old.enter().unwrap();
+    let replacement = unsafe { reloader.reload("mod", &v2) }.unwrap();
+    assert!(!reloader.reject("mod", &old));
+    assert_eq!(
+        reloader.active("mod").unwrap().generation(),
+        replacement.generation()
+    );
+    assert!(reloader.reject("mod", &replacement));
+    assert!(!reloader.reject("mod", &replacement));
+    assert!(reloader.all_active().is_empty());
+    assert_eq!(reloader.registry_purges(), vec![replacement.generation()]);
+    drop(guard);
+    assert_eq!(
+        reloader.registry_purges(),
+        vec![replacement.generation(), old.generation()]
+    );
+}
