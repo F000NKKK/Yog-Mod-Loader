@@ -55,3 +55,40 @@ Documentation: [docs.rs](https://docs.rs/yog-api), [Yog](../../../README.md), [d
 ## License
 
 **MIT OR Apache-2.0**. [LICENSING.md](../../../LICENSING.md).
+
+### Dependency injection at the native mod boundary
+
+The SDK constructs and validates a private `yog_api::di` composition root
+for each loaded generation. Declare services before registering game handlers:
+
+```rust
+use yog_api::{Mod, Registry, di::{Arc, ContainerBuilder, Error, Lifetime, Scope}};
+
+struct MyMod;
+struct Settings { interval: u32 }
+
+impl Mod for MyMod {
+    fn configure_services(builder: &mut ContainerBuilder) -> Result<(), Error> {
+        builder.register::<Settings, _, _>(Lifetime::Singleton, (), |()| {
+            Arc::new(Settings { interval: 20 })
+        })?;
+        Ok(())
+    }
+
+    fn register_with_services(_registry: &mut Registry, services: &Scope) -> Result<(), Error> {
+        let settings = services.resolve::<Settings>()?;
+        yog_api::info!("interval = {}", settings.interval);
+        Ok(())
+    }
+}
+
+yog_api::export_mod!(MyMod);
+```
+
+Existing `Mod::register(&mut Registry)` implementations continue to work.
+The host purges callback pointers first, then the SDK releases captured service
+handles and runs scoped and singleton disposers in dependency order. A failed
+registration still retains the activated graph until host retirement; disposal
+failure pins the generation. The disposal scheduler is created only for a
+nonempty graph, not for individual services. Independent background work must
+still be stopped and joined by the mod's `shutdown` hook.

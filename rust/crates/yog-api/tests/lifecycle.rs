@@ -101,8 +101,95 @@ static API: YogApi = YogApi {
     gfx,
 };
 
+struct TestClock;
+struct Application(yog_api::di::Arc<TestClock>);
+static DI_ORDER: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
 struct Demo;
 impl Mod for Demo {
+    fn configure_services(
+        builder: &mut yog_api::di::ContainerBuilder,
+    ) -> Result<(), yog_api::di::Error> {
+        use yog_api::di::{Arc, Error, Lifetime, dependency};
+        let case = std::env::var("YOG_SDK_LIFECYCLE_CASE").unwrap_or_default();
+        if !case.starts_with("di-") {
+            return Ok(());
+        }
+        if case != "di-invalid" {
+            builder
+                .register::<TestClock, _, _>(Lifetime::Singleton, (), |()| Arc::new(TestClock))?;
+            builder.on_dispose_async::<TestClock, _, _>(|_| async {
+                assert_eq!(
+                    *DI_ORDER.lock().unwrap(),
+                    ["configured", "registered", "scoped"]
+                );
+                DI_ORDER.lock().unwrap().push("singleton");
+                Ok(())
+            })?;
+        }
+        builder.register::<Application, _, _>(
+            Lifetime::Scoped,
+            dependency::<TestClock>(),
+            |clock| Arc::new(Application(clock)),
+        )?;
+        builder.on_dispose_async::<Application, _, _>(|application| async move {
+            use yog_script_runtime::Task;
+            // Captures were released before the disposer runs. This
+            // disposer now holds the sole scoped-service handle.
+            assert_eq!(Arc::strong_count(&application), 1);
+            assert!(PROVIDERS.lock().unwrap().is_none());
+            assert!(EVENTS.lock().unwrap().is_empty());
+            Task::start_delay(std::time::Duration::from_millis(5))
+                .observe()
+                .await
+                .map_err(|e| Error::disposer::<Application>(e.to_string()))?;
+            DI_ORDER.lock().unwrap().push("scoped");
+            if std::env::var("YOG_SDK_LIFECYCLE_CASE").as_deref() == Ok("di-dispose-error") {
+                return Err(Error::disposer::<Application>(
+                    "intentional disposer failure",
+                ));
+            }
+            Ok(())
+        })?;
+        DI_ORDER.lock().unwrap().push("configured");
+        Ok(())
+    }
+
+    fn register_with_services(
+        registry: &mut Registry,
+        services: &yog_api::di::Scope,
+    ) -> Result<(), yog_api::di::Error> {
+        use yog_api::di::{Arc, Error};
+        let case = std::env::var("YOG_SDK_LIFECYCLE_CASE").unwrap_or_default();
+        if !case.starts_with("di-") {
+            Self::register(registry);
+            return Ok(());
+        }
+        let application = services.resolve::<Application>()?;
+        assert!(Arc::ptr_eq(
+            &application.0,
+            &services.resolve::<TestClock>()?
+        ));
+        assert!(Arc::ptr_eq(
+            &application,
+            &services.resolve::<Application>()?
+        ));
+        registry.after::<Tick, _>(move |_, _| {
+            std::hint::black_box(&application);
+            CALLED.fetch_add(1, Ordering::SeqCst);
+        });
+        DI_ORDER.lock().unwrap().push("registered");
+        if case == "di-register-panic" {
+            panic!("intentional partial registration");
+        }
+        if case == "di-register-error" {
+            return Err(Error::factory::<Application>(
+                "intentional registration failure",
+            ));
+        }
+        Ok(())
+    }
+
     fn register(registry: &mut Registry) {
         let captured = Capture;
         registry.after::<Tick, _>(move |_, _| captured.use_it());
@@ -146,6 +233,15 @@ impl Mod for Demo {
     }
 
     fn shutdown() -> bool {
+        if std::env::var("YOG_SDK_LIFECYCLE_CASE")
+            .unwrap_or_default()
+            .starts_with("di-")
+        {
+            assert!(PROVIDERS.lock().unwrap().is_none());
+            assert!(EVENTS.lock().unwrap().is_empty());
+            STOPPED.fetch_add(1, Ordering::SeqCst);
+            return true;
+        }
         assert!(PROVIDERS.lock().unwrap().is_none());
         assert!(EVENTS.lock().unwrap().is_empty());
         assert_eq!(DROPPED.load(Ordering::SeqCst), 4);
@@ -160,7 +256,16 @@ fn generation_lifecycle() {
     // Separate process per test case; the real macro's generation cannot be
     // reopened once closed, just like a loaded .so/.dll.
     let Ok(case) = std::env::var("YOG_SDK_LIFECYCLE_CASE") else {
-        for case in ["success", "panic", "pin"] {
+        for case in [
+            "success",
+            "panic",
+            "pin",
+            "di-success",
+            "di-invalid",
+            "di-register-panic",
+            "di-register-error",
+            "di-dispose-error",
+        ] {
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "generation_lifecycle", "--nocapture"])
                 .env("YOG_SDK_LIFECYCLE_CASE", case)
@@ -170,6 +275,48 @@ fn generation_lifecycle() {
         }
         return;
     };
+    if case.starts_with("di-") {
+        assert_eq!(
+            unsafe { yog_mod_register_v2(&API, c"test".as_ptr()) },
+            matches!(case.as_str(), "di-success" | "di-dispose-error")
+        );
+        if case == "di-invalid" {
+            assert!(EVENTS.lock().unwrap().is_empty());
+            assert!(PROVIDERS.lock().unwrap().is_none());
+        } else {
+            assert_eq!(*DI_ORDER.lock().unwrap(), ["configured", "registered"]);
+            let tick = Tick {}.to_bytes();
+            for &(address, (ud, handler)) in EVENTS.lock().unwrap().iter() {
+                if address == local::intern(Tick::ADDRESS) {
+                    assert_eq!(
+                        unsafe {
+                            handler(
+                                ud as *mut c_void,
+                                YogBytes::new(&tick),
+                                &YogReply::discard(),
+                            )
+                        },
+                        status::OK
+                    );
+                }
+            }
+            assert_eq!(CALLED.load(Ordering::SeqCst), 1);
+        }
+        PROVIDERS.lock().unwrap().take();
+        EVENTS.lock().unwrap().clear();
+        assert_eq!(unsafe { yog_mod_teardown() }, case != "di-dispose-error");
+        assert_eq!(STOPPED.load(Ordering::SeqCst), 1);
+        if case == "di-invalid" {
+            assert_eq!(*DI_ORDER.lock().unwrap(), ["configured"]);
+        } else {
+            assert_eq!(
+                *DI_ORDER.lock().unwrap(),
+                ["configured", "registered", "scoped", "singleton"]
+            );
+        }
+        assert!(!unsafe { yog_mod_teardown() });
+        return;
+    }
     assert_eq!(
         unsafe { yog_mod_register_v2(&API, c"test".as_ptr()) },
         case != "panic"

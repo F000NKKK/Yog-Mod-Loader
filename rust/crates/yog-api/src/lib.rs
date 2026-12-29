@@ -28,7 +28,7 @@ pub use messages::interop_result::{
     ExportResultScalar, call_export_record_result, call_export_result,
 };
 #[doc(hidden)]
-pub use mods::lifecycle::{__begin_registration, __teardown};
+pub use mods::lifecycle::{__begin_registration, __register_services, __teardown};
 pub use mods::registry::{Mod, ModInfo, Registry, UiHandled, close_ui, installed_mods, open_ui};
 pub use yog_gfx::{
     GfxContext, core as gfx_core, draw2d as gfx_draw2d, gl as gfx_gl, graphics, image as gfx_image,
@@ -44,6 +44,8 @@ pub use yog_abi::{YogBytes, YogReply, YogStatus};
 pub use yog_data;
 /// `#[derive(Schema)]`: a type read and written as Yog Data (stores, packets, frames).
 pub use yog_data::Schema;
+/// Typed dependency injection shared by native mods and Yog Script.
+pub use yog_di as di;
 /// The names Yog shares — kinds, namespaces, lang keys — for a mod to use as the loader does.
 pub use yog_ids;
 /// The sync primitives Yog code uses (locks that outlive a panic) — a mod's too.
@@ -139,9 +141,15 @@ macro_rules! export_mod {
                 // SAFETY: the runtime passes a valid YogApi pointer, verified via
                 // yog_abi_version() and abi_version/size checks before this call.
                 let mut registry = unsafe { $crate::Registry::from_raw(api) };
-                // The world's folder known before the mod's own handlers run.
-                $crate::storage::__know_world(&mut registry);
-                <$mod_ty as $crate::Mod>::register(&mut registry);
+                // Validate the DI graph before publishing mod callbacks.
+                if let Err(error) = $crate::__register_services::<$mod_ty>(&mut registry) {
+                    $crate::error!(
+                        "mod {} registration failed: {}",
+                        ::core::stringify!($mod_ty),
+                        error
+                    );
+                    return false;
+                }
 
                 // Blocks and items of `content/**/*.yblock|*.yitem`
                 // (`yog_api::content!()`, self-registered by `ctor`).
@@ -164,6 +172,7 @@ macro_rules! export_mod {
                 $crate::storage::__save_with_world(&mut registry);
                 // Its Yog Script objects' records, kept in its stores.
                 $crate::storage::__provide_records(&mut registry);
+                true
             }));
             if outcome.is_err() {
                 $crate::error!(
@@ -171,7 +180,7 @@ macro_rules! export_mod {
                     ::core::stringify!($mod_ty)
                 );
             }
-            outcome.is_ok()
+            matches!(outcome, Ok(true))
         }
 
         #[unsafe(no_mangle)]

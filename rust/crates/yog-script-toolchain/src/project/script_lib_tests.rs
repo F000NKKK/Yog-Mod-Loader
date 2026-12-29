@@ -213,3 +213,57 @@ fn run_probe(f: &Fixture, mode: &str) {
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("PASS mixed generated root"));
 }
+
+#[test]
+fn rust_root_and_generated_script_share_the_sdk_scope() {
+    let f = Fixture::new();
+    let api = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../yog-api")
+        .canonicalize()
+        .unwrap();
+    let abi = api.join("../yog-abi").canonicalize().unwrap();
+    let config = format!(
+        "[mod]\nid='sharedscope'\n[script]\ntarget='rust'\n[dev]\nyog_api_path={:?}\n[dependencies]\nyog-abi={{path={:?}}}\n",
+        api.to_string_lossy(),
+        abi.to_string_lossy()
+    );
+    f.put("yog.toml", &config);
+    f.put(
+        "src/ScopeReader.ys",
+        r#"
+using System.DependencyInjection;
+public sealed class ScopeReader {
+    public static i32 Read(in Scope scope) => scope.Resolve<i32>().Value;
+}
+"#,
+    );
+    f.put(
+        "src/lib.rs",
+        include_str!("script_lib_tests/scope-root.rs.txt"),
+    );
+    f.put(
+        "src/probe.rs",
+        &format!(
+            "{}\n{}",
+            include_str!("../script/native_tests/event_probe_host.rs.txt"),
+            include_str!("script_lib_tests/scope-probe.rs.txt")
+        ),
+    );
+    let meta = parse_yog_toml(&config).unwrap();
+    let targets = TargetPlan::read(&f.0, &meta).unwrap();
+    let resources = yres::compile(&f.0, &meta.id).unwrap();
+    let built_content = content::compile(&f.0, &meta.id, &resources.refs).unwrap();
+    crate::script::check_project(&f.0, &built_content.ids, &targets).unwrap();
+    let unit = native::generate(&f.0, &meta, &targets).unwrap();
+    assert!(matches!(unit, NativeUnit::Linked));
+    assert_eq!(lib_path(&f.0), "../src/lib.rs");
+    let manifest = generate_cargo_toml(&meta, &[], &lib_path(&f.0), unit);
+    assert!(manifest.contains("yog-di = { path = "));
+    f.put("obj/Cargo.toml", &manifest);
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"),
+        f.0.join("obj/Cargo.lock"),
+    )
+    .unwrap();
+    run_probe(&f, "shared-scope");
+}

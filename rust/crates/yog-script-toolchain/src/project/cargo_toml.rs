@@ -83,7 +83,7 @@ fn authors_line(meta: &YogToml) -> String {
 /// dependencies (yog-kit, ...), and yog-api for them.
 fn local_patch(meta: &YogToml) -> String {
     let env_path = std::env::var(yog_ids::env::API_PATH).ok();
-    let Some(api_path) = meta.yog_api_path.as_deref().or(env_path.as_deref()) else {
+    let Some(api_path) = env_path.as_deref().or(meta.yog_api_path.as_deref()) else {
         return String::new();
     };
     let mut extra: Vec<&str> = meta

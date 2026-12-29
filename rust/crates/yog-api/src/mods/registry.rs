@@ -748,7 +748,26 @@ impl Registry {
 
 /// Implemented by every Yog mod. Called once at startup to register handlers.
 pub trait Mod {
-    fn register(registry: &mut Registry);
+    /// Legacy entry point. New mods may instead implement
+    /// `register_with_services` with the validated composition scope.
+    fn register(_registry: &mut Registry) {}
+
+    /// Declare typed dependencies before the mod registers its handlers.
+    /// The SDK validates the complete graph and owns its lifetime.
+    fn configure_services(_builder: &mut yog_di::ContainerBuilder) -> Result<(), yog_di::Error> {
+        Ok(())
+    }
+
+    /// Register the mod using its application-lifetime scope. The scope
+    /// is borrowed; captured service handles belong to the generation or
+    /// work explicitly joined by the mod during shutdown.
+    fn register_with_services(
+        registry: &mut Registry,
+        _services: &yog_di::Scope,
+    ) -> Result<(), yog_di::Error> {
+        Self::register(registry);
+        Ok(())
+    }
 
     /// Stop mod-owned background work before the library is retired. The SDK
     /// drains its own callbacks and tick tasks after this hook. Mods that

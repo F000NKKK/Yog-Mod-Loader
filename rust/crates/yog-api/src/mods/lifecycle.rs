@@ -55,6 +55,14 @@ pub fn __begin_registration() -> bool {
     is_open() && !STARTED.swap(true, Ordering::AcqRel)
 }
 
+/// Run mod registration after validating its private DI graph.
+#[doc(hidden)]
+pub fn __register_services<M: super::registry::Mod>(
+    registry: &mut super::registry::Registry,
+) -> Result<(), yog_di::Error> {
+    super::generation_services::register::<M>(registry)
+}
+
 pub(crate) fn is_open() -> bool {
     !STOPPED.load(Ordering::Acquire) && CAPTURES.is_open()
 }
@@ -89,7 +97,7 @@ pub unsafe fn __teardown<M: super::registry::Mod>() -> bool {
         CAPTURES.close();
         super::scheduler::clear();
         crate::loot::clear();
-        true
+        super::generation_services::dispose()
     }));
     matches!(outcome, Ok(true))
 }

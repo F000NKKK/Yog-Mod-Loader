@@ -20,6 +20,12 @@ impl ContainerBuilder {
         Self::default()
     }
 
+    /// Whether this builder has any service registrations.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     /// Registers an infallible typed factory for the service type `T`.
     ///
     /// The declaration determines the factory's inputs, including trait

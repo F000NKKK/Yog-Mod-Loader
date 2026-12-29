@@ -93,6 +93,7 @@ license = "AGPL-3.0-only"
 [workspace.dependencies]
 yog-script-toolchain = { version = "=0.64.3", path = "crates/yog-script-toolchain" }
 yog-script-runtime = { version = "0.1.4", path = "crates/yog-script-runtime" }
+yog-di = { version = "0.1.3", path = "crates/yog-di" }
 const_format = "0.2.37"
 # Names composed in macros (`actions!`'s functions: `GiveItem` → `give_item`).
 pastey = "0.2.3"

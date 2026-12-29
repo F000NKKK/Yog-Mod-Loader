@@ -1,0 +1,30 @@
+use std::sync::atomic::{AtomicI32, Ordering};
+use yog_api::{Mod, Registry, di::{Arc, ContainerBuilder, Error, Lifetime, Scope}};
+use yog_api::event::server::game::Tick;
+use yog_script_native::YsScopeReader;
+
+static OBSERVED: AtomicI32 = AtomicI32::new(0);
+static DISPOSED: AtomicI32 = AtomicI32::new(0);
+
+struct Example;
+impl Mod for Example {
+    fn configure_services(builder: &mut ContainerBuilder) -> Result<(), Error> {
+        builder.register::<i32, _, _>(Lifetime::Scoped, (), |()| Arc::new(42))?;
+        builder.on_dispose_async::<i32, _, _>(|value| async move {
+            assert_eq!(Arc::strong_count(&value), 1);
+            DISPOSED.store(*value, Ordering::Relaxed);
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    fn register_with_services(registry: &mut Registry, services: &Scope) -> Result<(), Error> {
+        let value = YsScopeReader::ys_Read(services);
+        assert_eq!(value, *services.resolve::<i32>()?);
+        registry.on::<Tick, _>(move |_, _| { OBSERVED.store(value, Ordering::Relaxed); });
+        Ok(())
+    }
+}
+yog_api::export_mod!(Example);
+
+#[cfg(test)] mod probe;

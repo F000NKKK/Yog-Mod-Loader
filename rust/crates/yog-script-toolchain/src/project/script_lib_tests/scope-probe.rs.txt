@@ -1,0 +1,13 @@
+#[test]
+fn probe() {
+    assert!(unsafe { crate::yog_mod_register_v2(&API, c"sharedscope".as_ptr()) });
+    assert_eq!(crate::OBSERVED.load(Ordering::Relaxed), 0);
+    let tick = address(Tick::ADDRESS);
+    assert_eq!(dispatch(tick, &Tick {}.to_bytes()), [status::OK, status::OK]);
+    assert_eq!(crate::OBSERVED.load(Ordering::Relaxed), 42);
+    HANDLERS.lock().unwrap().clear();
+    PROVIDERS.lock().unwrap().clear();
+    assert!(unsafe { crate::yog_mod_teardown() });
+    assert_eq!(crate::DISPOSED.load(Ordering::Relaxed), 42);
+    println!("PASS mixed generated root: Rust and Script share SDK scope");
+}

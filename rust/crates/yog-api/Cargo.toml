@@ -19,6 +19,8 @@ to-server = []
 
 [dependencies]
 yog-ids = { workspace = true }
+yog-di = { workspace = true }
+yog-script-runtime = { workspace = true }
 # Content crosses the ABI as Yog Data blobs (`register_content`).
 yog-data = { workspace = true, features = ["json"] }
 # What `#[derive(Schema)]` expands to.
