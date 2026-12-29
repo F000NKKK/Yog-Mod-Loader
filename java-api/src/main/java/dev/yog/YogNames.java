@@ -1534,10 +1534,11 @@ public final class YogNames {
         private File() {}
 
         public static final String MANIFEST = "yog.toml";
+        public static final String EXPORT_CONTRACTS = "exports.ydata";
         public static final String LOCK = "yog.lock";
 
         /** Every name of the group, in order. */
-        public static final java.util.List<String> ALL_VALUES = java.util.List.of(MANIFEST, LOCK);
+        public static final java.util.List<String> ALL_VALUES = java.util.List.of(MANIFEST, EXPORT_CONTRACTS, LOCK);
     }
 
     public static final class Archive {
@@ -1592,16 +1593,19 @@ public final class YogNames {
         public static final String CONTENT = "content";
         public static final String FONT_COPIES = "font";
         public static final String SRC = "src";
+        public static final String SCRIPT_ROOT = "src/Mod.ys";
         public static final String OBJ = "obj";
         public static final String TARGET = "obj/target";
         public static final String GENERATED = "obj/generated";
         public static final String SCRIPT_GENERATED = "obj/script-generated";
         public static final String SCRIPT_IMPORTS = "obj/script-generated/imports";
+        public static final String SCRIPT_IMPORT_CACHE = "obj/script-generated/export-contracts.ydata";
+        public static final String SCRIPT_EXPORT_PROBES = "obj/script-generated/export-probes";
         public static final String SCRIPT_NATIVE = "obj/yog-script-native";
         public static final String BIN = "bin";
 
         /** Every name of the group, in order. */
-        public static final java.util.List<String> ALL_VALUES = java.util.List.of(RESOURCES, CONTENT, FONT_COPIES, SRC, OBJ, TARGET, GENERATED, SCRIPT_GENERATED, SCRIPT_IMPORTS, SCRIPT_NATIVE, BIN);
+        public static final java.util.List<String> ALL_VALUES = java.util.List.of(RESOURCES, CONTENT, FONT_COPIES, SRC, SCRIPT_ROOT, OBJ, TARGET, GENERATED, SCRIPT_GENERATED, SCRIPT_IMPORTS, SCRIPT_IMPORT_CACHE, SCRIPT_EXPORT_PROBES, SCRIPT_NATIVE, BIN);
     }
 
     public static final class ScriptTarget {

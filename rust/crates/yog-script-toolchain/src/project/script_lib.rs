@@ -36,6 +36,10 @@ pub fn has_rust(root: &Path) -> bool {
     root.join(SOURCES_DIR).join(RUST_LIB).is_file()
 }
 
+pub(crate) fn has_native_entrypoint(root: &Path) -> bool {
+    root.join(SOURCES_DIR).join(NATIVE_ENTRYPOINT).is_file()
+}
+
 /// The generated root's file in the mod at `root` (what cleaning up
 /// generated code leaves alone).
 pub fn root_file(root: &Path) -> std::path::PathBuf {
@@ -59,7 +63,9 @@ pub(crate) fn write(
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let sources = root.join(SOURCES_DIR);
-    let registration = if sources.join(NATIVE_ENTRYPOINT).is_file() {
+    let registration = if matches!(native, crate::script::native::NativeUnit::ScriptRoot { .. }) {
+        Registration::ScriptRoot(script_views(root))
+    } else if has_native_entrypoint(root) {
         Registration::HostOwned
     } else {
         Registration::Automatic(script_views(root))
@@ -105,6 +111,7 @@ fn script_views(root: &Path) -> Vec<String> {
 enum Registration {
     Automatic(Vec<String>),
     HostOwned,
+    ScriptRoot(Vec<String>),
 }
 
 struct RootModules {
@@ -133,6 +140,7 @@ fn source(modules: &RootModules, native: crate::script::native::NativeUnit) -> S
     }
     match &modules.registration {
         Registration::Automatic(views) => automatic(&mut code, views, modules.host, native),
+        Registration::ScriptRoot(views) => script_root(&mut code, views, native),
         Registration::HostOwned => host_owned(&mut code, native),
     }
     code.push_str("    }\n}\n\nyog_api::export_mod!(ScriptMod);\n");
@@ -152,6 +160,17 @@ fn automatic(
     host: bool,
     native: crate::script::native::NativeUnit,
 ) {
+    view_modules(code, views);
+    let registry = if views.is_empty() && native.registration().is_none() && !host {
+        "_registry"
+    } else {
+        "registry"
+    };
+    register_header(code, registry);
+    register_generated(code, views, native, host);
+}
+
+fn view_modules(code: &mut String, views: &[String]) {
     for view in views {
         let module = crate::ui::vm::script::module_name(view).to_ascii_lowercase();
         let _ = writeln!(
@@ -160,12 +179,14 @@ fn automatic(
             format!("{view}.g.rs")
         );
     }
-    let registry = if views.is_empty() && native.registration().is_none() && !host {
-        "_registry"
-    } else {
-        "registry"
-    };
-    register_header(code, registry);
+}
+
+fn register_generated(
+    code: &mut String,
+    views: &[String],
+    native: crate::script::native::NativeUnit,
+    host: bool,
+) {
     if let Some(statement) = native.registration() {
         let _ = writeln!(code, "        {statement}");
     }
@@ -176,6 +197,21 @@ fn automatic(
         let module = crate::ui::vm::script::module_name(view).to_ascii_lowercase();
         let _ = writeln!(code, "        {module}::register(registry);");
     }
+}
+
+/// The SDK builds and validates the same composition root as for a Rust mod.
+fn script_root(code: &mut String, views: &[String], native: crate::script::native::NativeUnit) {
+    view_modules(code, views);
+    code.push_str(concat!(
+        "pub struct ScriptMod;\n\nimpl yog_api::Mod for ScriptMod {\n",
+        "    fn configure_services(builder: &mut yog_api::di::ContainerBuilder) -> Result<(), yog_api::di::Error> {\n",
+        "        yog_script_native::YsMod::ys_ConfigureServices(builder);\n        Ok(())\n    }\n",
+        "    fn register_with_services(registry: &mut yog_api::Registry, services: &yog_api::di::Scope) -> Result<(), yog_api::di::Error> {\n",
+    ));
+    register_generated(code, views, native, false);
+    code.push_str(
+        "        yog_script_native::YsMod::ys_Register(registry, services);\n        Ok(())\n",
+    );
 }
 
 /// The adapter receives the generated Script registration, not a second

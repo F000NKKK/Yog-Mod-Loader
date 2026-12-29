@@ -271,3 +271,106 @@ public sealed class ScopeReader {
     .unwrap();
     run_probe(&f, "shared-scope");
 }
+
+#[test]
+fn authored_entrypoint_is_discovered_and_uses_the_real_sdk() {
+    let f = Fixture::new();
+    let api = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../yog-api")
+        .canonicalize()
+        .unwrap();
+    let abi = api.join("../yog-abi").canonicalize().unwrap();
+    let config = format!(
+        "[mod]\nid='authoredroot'\n[script.files]\n'src/lifecycle/Lifecycle.ys'='rust'\n'src/Hooks.ys'='rust'\n[dev]\nyog_api_path={:?}\n[dependencies]\nyog-abi={{path={:?}}}\n",
+        api.to_string_lossy(),
+        abi.to_string_lossy()
+    );
+    f.put("yog.toml", &config);
+    f.put(
+        yog_ids::project::SCRIPT_ROOT,
+        include_str!("script_lib_tests/authored-mod.ys.txt"),
+    );
+    f.put(
+        "src/lifecycle/Lifecycle.ys",
+        include_str!("script_lib_tests/authored-lifecycle.ys.txt"),
+    );
+    f.put("src/Hooks.ys", "mod Hooks { Hooks() { Server.Tick += OnTick; } public static void OnTick(Server.TickArgs args) {} }");
+    f.put("src/native/mod.rs", "#[cfg(test)] mod probe;");
+    f.put(
+        "src/native/probe.rs",
+        &format!(
+            "{}\n{}",
+            include_str!("../script/native_tests/event_probe_host.rs.txt"),
+            include_str!("script_lib_tests/authored-probe.rs.txt")
+        ),
+    );
+    let meta = parse_yog_toml(&config).unwrap();
+    let targets = TargetPlan::read(&f.0, &meta).unwrap();
+    assert!(targets.script_entrypoint);
+    assert!(
+        targets
+            .rust_sources()
+            .any(|source| source.name == yog_ids::project::SCRIPT_ROOT)
+    );
+    let resources = yres::compile(&f.0, &meta.id).unwrap();
+    let built_content = content::compile(&f.0, &meta.id, &resources.refs).unwrap();
+    crate::script::check_project(&f.0, &built_content.ids, &targets).unwrap();
+    let unit = native::generate(&f.0, &meta, &targets).unwrap();
+    assert!(matches!(unit, NativeUnit::ScriptRoot { registered: true }));
+    let root = f.generated(unit);
+    assert!(root.contains("YsMod::ys_ConfigureServices(builder);"));
+    assert!(root.contains("YsMod::ys_Register(registry, services);"));
+    assert_eq!(
+        root.matches("yog_script_native::register(registry);")
+            .count(),
+        1
+    );
+    assert!(!root.contains("\n        native::register(registry);"));
+    assert!(!f.0.join("src/lib.rs").exists());
+    let manifest = generate_cargo_toml(&meta, &[], &lib_path(&f.0), unit);
+    f.put("obj/Cargo.toml", &manifest);
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"),
+        f.0.join("obj/Cargo.lock"),
+    )
+    .unwrap();
+    run_probe(&f, "authored-root");
+}
+
+#[test]
+fn root_routing_rejects_duplicate_and_non_native_entrypoints() {
+    let f = Fixture::new();
+    f.put(yog_ids::project::SCRIPT_ROOT, "public sealed class Mod {}");
+    let config = "[mod]\nid='demo'\n";
+    let meta = parse_yog_toml(config).unwrap();
+    let targets = TargetPlan::read(&f.0, &meta).unwrap();
+    assert!(targets.script_entrypoint);
+    assert!(
+        targets
+            .rust_sources()
+            .any(|source| source.name == yog_ids::project::SCRIPT_ROOT)
+    );
+    let shared = parse_yog_toml(&format!("{config}[script]\ntarget='shared'\n")).unwrap();
+    assert!(TargetPlan::read(&f.0, &shared).unwrap().script_entrypoint);
+    let error = native::generate(&f.0, &meta, &targets).err().unwrap();
+    assert!(error.contains("ConfigureServices"), "{error}");
+    let nonnative =
+        parse_yog_toml(&format!("{config}[script.files]\n'src/Mod.ys'='jvm'\n")).unwrap();
+    assert!(
+        TargetPlan::read(&f.0, &nonnative)
+            .err()
+            .unwrap()
+            .contains("must target Rust")
+    );
+    f.put("src/lib.rs", "");
+    assert!(
+        TargetPlan::read(&f.0, &meta)
+            .err()
+            .unwrap()
+            .contains("cannot both")
+    );
+    fs::remove_file(f.0.join("src/lib.rs")).unwrap();
+    // The existing explicit host-owned transition is left unchanged.
+    f.put("src/native/entrypoint.rs", "");
+    assert!(!TargetPlan::read(&f.0, &meta).unwrap().script_entrypoint);
+}

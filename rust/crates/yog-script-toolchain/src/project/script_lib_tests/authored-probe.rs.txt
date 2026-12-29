@@ -1,0 +1,60 @@
+use yog_api::{Service, event::{content::Register, menu::MenuEntry}};
+
+static MENUS: Mutex<Vec<MenuEntry>> = Mutex::new(Vec::new());
+static CONTENT: Mutex<Vec<Register>> = Mutex::new(Vec::new());
+
+unsafe extern "C" fn capture_call(
+    ctx: *mut c_void, id: u32, payload: YogBytes, reply: *const YogReply,
+) -> YogStatus {
+    if id == address(MenuEntry::ADDRESS) {
+        let Some(value) = MenuEntry::from_bytes(unsafe { payload.as_slice() }) else {
+            return status::BAD_PAYLOAD;
+        };
+        MENUS.lock().unwrap().push(value);
+    } else if id == address(Register::ADDRESS) {
+        let Some(value) = Register::from_bytes(unsafe { payload.as_slice() }) else {
+            return status::BAD_PAYLOAD;
+        };
+        CONTENT.lock().unwrap().push(value);
+    } else {
+        return unsafe { call(ctx, id, payload, reply) };
+    }
+    unsafe { YogReply::send(reply, &true.to_bytes()) };
+    status::OK
+}
+static HOST_BUS: YogBus = YogBus {
+    abi_version: BUS.abi_version,
+    size: BUS.size,
+    ctx: BUS.ctx,
+    resolve: BUS.resolve,
+    call: capture_call,
+    emit: BUS.emit,
+    on: BUS.on,
+    provide: BUS.provide,
+    provided: BUS.provided,
+    atom: BUS.atom,
+    atom_name: BUS.atom_name,
+};
+static HOST_API: YogApi = YogApi {
+    abi_version: API.abi_version,
+    size: API.size,
+    bus: &HOST_BUS,
+    gfx: API.gfx,
+};
+
+#[test]
+fn probe() {
+    assert!(unsafe { crate::yog_mod_register_v2(&HOST_API, c"authoredroot".as_ptr()) });
+    assert_eq!(*MENUS.lock().unwrap(), [MenuEntry {
+        label: "demo.menu".into(),
+        ui_id: "authoredroot:screen".into(),
+    }]);
+    let content = CONTENT.lock().unwrap();
+    assert_eq!(content.iter().filter(|v| v.id == "authoredroot:ore").count(), 1);
+    drop(content);
+    assert_eq!(dispatch(address(Tick::ADDRESS), &Tick {}.to_bytes()), [status::OK, status::OK]);
+    HANDLERS.lock().unwrap().clear();
+    PROVIDERS.lock().unwrap().clear();
+    assert!(unsafe { crate::yog_mod_teardown() });
+    println!("PASS mixed generated root: canonical Mod.ys with the real Registry and DI scope");
+}

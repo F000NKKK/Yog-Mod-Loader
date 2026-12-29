@@ -4,7 +4,7 @@ use yog_script_analyze::{
     Type, Types,
     ast::{Decl, Expr, ExprKind, Method, MethodBody, Modifier, Param, Pass, Stmt, TypeKind},
 };
-use yog_script_ids::system::{DI_SCOPE, SHARED};
+use yog_script_ids::system::{DI_SCOPE, REGISTRY, SHARED};
 
 use super::{Result, emit};
 
@@ -27,7 +27,16 @@ pub(super) fn render(
     if let Some(code) = builder::render(declaration, method, types, scope, visibility)? {
         return Ok(Some(code));
     }
-    if !types.library_di_scope() {
+    let registry = types
+        .library_registry()
+        .then(|| {
+            method
+                .params
+                .iter()
+                .find(|parameter| named_type(&parameter.ty, REGISTRY))
+        })
+        .flatten();
+    if !types.library_di_scope() && registry.is_none() {
         return Ok(None);
     }
     if let Some(code) = async_resolution::render(declaration, method, types, scope, visibility)? {
@@ -37,12 +46,29 @@ pub(super) fn render(
         .params
         .iter()
         .find(|parameter| named_type(&parameter.ty, DI_SCOPE));
-    if parameter.is_none() && !method.params.iter().any(|p| shared_item(&p.ty).is_some()) {
+    if parameter.is_some() && !types.library_di_scope() {
+        return Err("native host Scope must be the bundled DI scope".into());
+    }
+    if registry.is_none()
+        && parameter.is_none()
+        && !method.params.iter().any(|p| shared_item(&p.ty).is_some())
+    {
         return Ok(None);
     }
     validate_signature(declaration, method, scope)?;
     let mut method_scope = scope.clone();
     method_scope.host_di_scope = parameter.map(|parameter| parameter.name.text.as_str());
+    method_scope.host_scope_binding = parameter.map(|p| Types::binding_id(&p.name));
+    if let Some(registry) = registry {
+        if !declaration.has(Modifier::Static) || registry.pass != Some(Pass::Ref) {
+            return Err("native registration requires static method with ref Registry".into());
+        }
+        method_scope.host_registry = Some((
+            Types::binding_id(&registry.name),
+            registry.name.text.as_str(),
+        ));
+        scope.require_sdk_dependency()?;
+    }
     method_scope.instance_receiver = !declaration.has(Modifier::Static);
     method_scope.readonly_receiver = declaration.has(Modifier::Readonly);
     method_scope.host_di_shared_parameters.extend(
@@ -52,7 +78,7 @@ pub(super) fn render(
             .filter(|p| shared_item(&p.ty).is_some())
             .map(|p| p.name.text.as_str()),
     );
-    let params = parameters(declaration, method, parameter, &method_scope)?;
+    let params = parameters(declaration, method, parameter, registry, &method_scope)?;
     let method_name = emit::ident("ys", &method.name.text)?;
     optional::bind_locals(method, types, &mut method_scope)?;
     let returns_handle = method
@@ -110,12 +136,11 @@ fn scalar_body(
     types: &Types,
     scope: &emit::Scope<'_>,
 ) -> Result<(String, String)> {
-    let result = scalar_decl(
-        method
-            .ret
-            .as_ref()
-            .ok_or("native DI consumer must return a scalar")?,
-    )?;
+    let result = match method.ret.as_ref() {
+        None => "()".to_owned(),
+        Some(ty) if named_type(ty, "void") => "()".to_owned(),
+        Some(ty) => scalar_decl(ty)?,
+    };
     let mut body = emit::Body::new(types, scope, &result);
     match method.body.as_ref() {
         Some(MethodBody::Expr(value)) => body.return_expr(value)?,
@@ -160,6 +185,7 @@ fn parameters(
     declaration: &Decl,
     method: &Method,
     host: Option<&Param>,
+    registry: Option<&Param>,
     scope: &emit::Scope<'_>,
 ) -> Result<String> {
     let mut params = Vec::new();
@@ -171,7 +197,9 @@ fn parameters(
             return Err("native DI requires ordinary parameters".into());
         }
         let name = emit::ident("v", &param.name.text)?;
-        if host.is_some_and(|host| std::ptr::eq(param, host)) {
+        if registry.is_some_and(|host| std::ptr::eq(param, host)) {
+            params.push(format!("{name}: &mut ::yog_api::Registry"));
+        } else if host.is_some_and(|host| std::ptr::eq(param, host)) {
             if param.pass != Some(Pass::In) {
                 return Err("native DI requires a borrowed in Scope".into());
             }

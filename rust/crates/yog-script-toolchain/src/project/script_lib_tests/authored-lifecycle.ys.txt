@@ -1,0 +1,16 @@
+using Yog;
+using System.DependencyInjection;
+
+public sealed class Lifecycle {
+    public static void ConfigureServices(ref ContainerBuilder builder) {
+        builder.Register<i32>(Lifetime.Singleton, () => new Shared<i32>(42));
+    }
+
+    public static void Register(ref Registry registry, in Scope services) {
+        let value = services.Resolve<i32>().Value;
+        if (value == 42) {
+            registry.RegisterMenuEntry("demo.menu", "authoredroot:screen");
+            registry.AddBiomeFeature("authoredroot:ore", "minecraft:is_overworld", "underground_ores");
+        }
+    }
+}

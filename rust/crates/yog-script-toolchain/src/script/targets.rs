@@ -18,11 +18,14 @@ pub(crate) struct TargetPlan {
     targets: BTreeMap<String, ScriptTarget>,
     sources: Vec<(String, String)>,
     pub(crate) imports: ProjectImports,
+    pub(crate) script_entrypoint: bool,
 }
 
 impl TargetPlan {
     pub(crate) fn read(root: &Path, meta: &YogToml) -> Result<Self, String> {
-        let mut plan = Self::resolve(meta.script.as_ref(), authored_sources(root)?)?;
+        let sources = authored_sources(root)?;
+        let script_entrypoint = Self::select_entrypoint(root, meta.script.as_ref(), &sources)?;
+        let mut plan = Self::resolve(meta.script.as_ref(), sources, script_entrypoint)?;
         plan.imports = ProjectImports::read(
             root,
             meta.script
@@ -38,6 +41,7 @@ impl TargetPlan {
     fn resolve(
         settings: Option<&ScriptSection>,
         sources: Vec<(String, String)>,
+        script_entrypoint: bool,
     ) -> Result<Self, String> {
         let default = settings.map_or(ScriptTarget::Jvm, |settings| settings.target);
         let mut resolved: BTreeMap<_, _> = sources
@@ -57,6 +61,9 @@ impl TargetPlan {
             };
             *current = *target;
         }
+        if script_entrypoint {
+            resolved.insert(yog_ids::project::SCRIPT_ROOT.to_owned(), ScriptTarget::Rust);
+        }
         for (name, text) in &sources {
             if resolved.get(name) == Some(&ScriptTarget::Shared) {
                 validate_shared_model(name, text)?;
@@ -66,7 +73,39 @@ impl TargetPlan {
             targets: resolved,
             sources,
             imports: ProjectImports::default(),
+            script_entrypoint,
         })
+    }
+
+    fn select_entrypoint(
+        root: &Path,
+        settings: Option<&ScriptSection>,
+        sources: &[(String, String)],
+    ) -> Result<bool, String> {
+        let path = yog_ids::project::SCRIPT_ROOT;
+        if !sources.iter().any(|(name, _)| name == path) {
+            return Ok(false);
+        }
+        if crate::project::script_lib::has_rust(root) {
+            return Err(format!(
+                "{path} and src/lib.rs cannot both own the mod entry point"
+            ));
+        }
+        // Existing explicit native adapters keep their legacy contract until
+        // their authored mod migrates to the independent entry point.
+        if crate::project::script_lib::has_native_entrypoint(root) {
+            return Ok(false);
+        }
+        if settings
+            .into_iter()
+            .flat_map(|s| &s.files.0)
+            .any(|(name, target)| name == path && *target != ScriptTarget::Rust)
+        {
+            return Err(format!(
+                "{path} is the native entry point and must target Rust"
+            ));
+        }
+        Ok(true)
     }
 
     pub(crate) fn rust_sources(&self) -> impl Iterator<Item = NativeSource<'_>> {
@@ -143,19 +182,23 @@ mod tests {
     fn exact_file_target_overrides_project_default() {
         let config = config("[script]\ntarget = 'rust'\n[script.files]\n'src/Ui.ys' = 'jvm'\n");
         assert!(
-            TargetPlan::resolve(Some(&config), two_files())
+            TargetPlan::resolve(Some(&config), two_files(), false)
                 .unwrap()
                 .rust_sources()
                 .map(|source| source.name)
                 .eq(["src/cost/Quote.ys"])
         );
         assert!(
-            TargetPlan::resolve(Some(&config), two_files().into_iter().take(1).collect())
-                .unwrap()
-                .rust_sources()
-                .map(|source| source.name)
-                .next()
-                .is_none()
+            TargetPlan::resolve(
+                Some(&config),
+                two_files().into_iter().take(1).collect(),
+                false
+            )
+            .unwrap()
+            .rust_sources()
+            .map(|source| source.name)
+            .next()
+            .is_none()
         );
     }
 
@@ -164,7 +207,7 @@ mod tests {
         let config = config("[script.files]\n'src/cost/Quote.ys' = 'rust'\n");
         assert_eq!(config.target, ScriptTarget::Jvm);
         assert!(
-            TargetPlan::resolve(Some(&config), two_files())
+            TargetPlan::resolve(Some(&config), two_files(), false)
                 .unwrap()
                 .rust_sources()
                 .map(|source| source.name)
@@ -182,7 +225,7 @@ mod tests {
                 "public record Quote(i32 Cost);".into(),
             ),
         ];
-        let plan = TargetPlan::resolve(Some(&config), files).unwrap();
+        let plan = TargetPlan::resolve(Some(&config), files, false).unwrap();
         assert!(
             plan.rust_sources()
                 .map(|source| source.name)
@@ -204,6 +247,7 @@ mod tests {
             let error = TargetPlan::resolve(
                 Some(&config),
                 vec![("src/cost/Quote.ys".into(), text.into())],
+                false,
             )
             .err()
             .expect("invalid shared entry");
@@ -224,7 +268,7 @@ mod tests {
             "obj/generated/content.ys",
         ] {
             let config = config(&format!("[script.files]\n'{name}' = 'jvm'\n"));
-            let error = TargetPlan::resolve(Some(&config), two_files())
+            let error = TargetPlan::resolve(Some(&config), two_files(), false)
                 .err()
                 .expect("invalid override");
             assert!(error.starts_with("script.files:"), "{name}: {error}");

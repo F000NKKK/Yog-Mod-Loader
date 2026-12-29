@@ -4,6 +4,7 @@
 mod class;
 mod di;
 mod emit;
+mod entrypoint;
 mod event;
 mod files;
 mod import_plan;
@@ -78,6 +79,7 @@ pub struct RustSource {
     runtime_plan: bool,
     requires_di: bool,
     requires_sdk: bool,
+    script_entrypoint: bool,
     fragments: BTreeMap<String, std::ops::Range<usize>>,
 }
 
@@ -96,6 +98,7 @@ impl RustSource {
             runtime_plan: false,
             requires_di: false,
             requires_sdk: false,
+            script_entrypoint: false,
             fragments: BTreeMap::new(),
         }
     }
@@ -131,6 +134,11 @@ impl RustSource {
     /// Native functions call the actual SDK, even without subscriptions.
     pub fn requires_sdk(&self) -> bool {
         self.requires_sdk
+    }
+
+    /// The canonical authored entry point has the checked SDK lifecycle contract.
+    pub fn script_entrypoint(&self) -> bool {
+        self.script_entrypoint
     }
 
     /// Shared code preceding the first authored fragment of a project.
@@ -186,6 +194,7 @@ fn is_native_import(decl: &Decl) -> bool {
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::DEPENDENCY_INJECTION)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::GRAPHICS)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::NUMERICS)
+            || path.iter().map(|n| n.text.as_str()).eq([yog_script_ids::system::YOG_ROOT])
             || path.iter().map(|n| n.text.as_str()).eq(["Yog", "Native"]))
 }
 

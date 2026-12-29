@@ -89,6 +89,8 @@ names! {
         FONT_COPIES = crate::kind::FONT,
         /// Its code and screens.
         SRC = crate::word::SRC,
+        /// The authored native Yog Script entry point, relative to the project.
+        SCRIPT_ROOT = crate::concatcp!(crate::project::SRC, crate::sep::PATH, "Mod.ys"),
         /// What `yog build` makes on the way (as .NET's `obj/`): the generated
         /// crate, generated code, exports crates, cargo's `target/`.
         OBJ = "obj",

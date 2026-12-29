@@ -314,6 +314,9 @@ fn lower_checked(
         output.runtime_plan = tasks.runtime || classes.async_di.get();
         output.tasks = tasks;
         output.requires_di = classes.uses_di.get();
+        output.script_entrypoint = checked.iter().any(|(file, unit)| {
+            file.name == yog_ids::project::SCRIPT_ROOT && super::entrypoint::checked(unit)
+        });
         output.requires_sdk =
             classes.uses_sdk.get() || !classes.used_verified_imports.borrow().is_empty();
         Ok(output.finish())

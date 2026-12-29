@@ -50,12 +50,14 @@ fn the_exports_name_every_group() {
 
 #[test]
 fn the_generated_script_paths_are_shared_by_compiler_and_ide() {
+    assert_eq!(project::SCRIPT_ROOT, "src/Mod.ys");
     assert_eq!(project::SCRIPT_GENERATED, "obj/script-generated");
     assert_eq!(project::SCRIPT_NATIVE, "obj/yog-script-native");
     assert_eq!(project::SCRIPT_IMPORTS, "obj/script-generated/imports");
     let ts = export::typescript();
     let java = export::java(export::JAVA_PACKAGE, export::JAVA_CLASS);
     for (name, value) in [
+        ("SCRIPT_ROOT", project::SCRIPT_ROOT),
         ("SCRIPT_GENERATED", project::SCRIPT_GENERATED),
         ("SCRIPT_NATIVE", project::SCRIPT_NATIVE),
         ("SCRIPT_IMPORTS", project::SCRIPT_IMPORTS),

@@ -87,6 +87,55 @@ them automatically. When the project has its own `src/lib.rs`, call
 cross-target calls without a service declaration and boolean-array service
 frames are still unsupported.
 
+### Authored native entry point: `src/Mod.ys`
+
+A new native Yog Script mod can replace the authored Rust crate root with
+the reserved project file `src/Mod.ys`. The toolchain discovers it by the
+shared project symbol, selects its native compilation target, and generates
+the SDK crate root. Both the build and IDE workspace preparation use this
+same discovery. Do not also author `src/lib.rs`.
+
+```ys
+using Yog;
+using System.DependencyInjection;
+
+public sealed class Mod {
+    public static void ConfigureServices(ref ContainerBuilder builder) {
+        builder.Register<i32>(Lifetime.Singleton, () => new Shared<i32>(42));
+    }
+
+    public static void Register(ref Registry registry, in Scope services) {
+        if (services.Resolve<i32>().Value == 42) {
+            registry.RegisterMenuEntry("demo.menu", "demo:screen");
+        }
+    }
+}
+```
+
+The two methods are mandatory public static void methods with these exact
+borrowed parameter types. The SDK supplies a fresh native DI builder and
+validates its graph before registration. The read-only scope used in
+`Register` is the actual SDK scope, not a second Script service table; Rust
+and native Yog Script resolve the same registrations. Registry is a
+separate, exclusive host borrow. The native lowering currently supports
+`RegisterMenuEntry` and `AddBiomeFeature` through the real SDK Registry.
+It rejects escaping, aliasing or retaining host borrows. Both phases can
+forward their borrowed parameters to checked static native Script helpers
+(for example a lifecycle class); select the Rust target for those helper
+files. Generated providers, event subscriptions and Script-backed views
+are registered once before the authored Register phase.
+
+Rust mods retain `src/lib.rs` with the equivalent
+`Mod::configure_services(&mut ContainerBuilder)` and
+`Mod::register_with_services(&mut Registry, &Scope)` hooks. Existing
+`Mod::register` implementations are compatible through defaults.
+The SDK owns teardown of the DI composition after admitted callbacks
+finish. An optional private Rust module may still supply implementation
+facilities while migrating, but does not independently register anything
+in the authored Script-root convention. The legacy explicit
+`src/native/entrypoint.rs` path below remains available to projects
+transitioning from the previous host-owned registration order.
+
 ### A generated root with native adapters
 
 A Yog Script mod need not author a Rust crate root merely because one

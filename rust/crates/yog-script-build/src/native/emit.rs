@@ -10,6 +10,7 @@ mod exchange;
 mod linq;
 mod nullable;
 mod owned;
+mod registry;
 mod sdk_record;
 mod sdk_service;
 pub(in crate::native) mod slots;
@@ -122,6 +123,8 @@ pub(super) struct Scope<'a> {
     pub readonly_receiver: bool,
     pub own_indexer: bool,
     pub host_di_scope: Option<&'a str>,
+    pub host_scope_binding: Option<usize>,
+    pub host_registry: Option<(usize, &'a str)>,
     pub host_di_shared_parameters: BTreeSet<&'a str>,
     pub host_di_shared_fields: BTreeSet<&'a str>,
     pub host_di_owned_parameters: BTreeSet<&'a str>,
@@ -481,6 +484,12 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         .is_some_and(|binding| scope.callbacks.contains_key(&binding))
     {
         return Err("native callback parameters cannot escape or be stored".into());
+    }
+    if scope
+        .host_registry
+        .is_some_and(|(binding, _)| types.local_binding(e) == Some(binding))
+    {
+        return Err("native Registry cannot escape or be stored".into());
     }
     if let Some(result) = vector::expression(e, types, scope) {
         return result;
@@ -1088,6 +1097,9 @@ fn call(
     if let Some(result) = super::rust_import::result::method(expression_node, types, scope) {
         return result;
     }
+    if let Some(result) = registry::call(expression_node, callee, args, types, scope) {
+        return result;
+    }
     if let Some(result) = sdk_service::call(expression_node, callee, args, types, scope) {
         return result;
     }
@@ -1150,6 +1162,9 @@ fn call(
                 && let Some(value) = super::rust_import::record_argument(arg, types, scope)
             {
                 return value;
+            }
+            if let Some(argument) = registry::forward(arg, types, scope) {
+                return argument;
             }
             if let Some(argument) = super::di::argument(arg, types, scope) {
                 return argument;

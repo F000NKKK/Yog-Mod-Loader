@@ -30,6 +30,10 @@ pub const DI_BUILDER: &str = "ContainerBuilder";
 pub const DI_LIFETIME: &str = "Lifetime";
 pub const SHARED: &str = "Shared";
 
+/// The host-owned registration authority, supplied only during mod registration.
+pub const REGISTRY: &str = "Registry";
+pub const YOG_ROOT: &str = "Yog";
+
 /// The bundled channels and their shared endpoints.
 pub const THREADING_CHANNELS: [&str; 3] = [ROOT, "Threading", "Channels"];
 pub const CHANNEL: &str = "Channel";

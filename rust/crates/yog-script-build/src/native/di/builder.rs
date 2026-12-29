@@ -54,11 +54,78 @@ pub(super) fn render(
         let Stmt::Expr(call) = statement else {
             return Err("native DI composition currently requires direct registrations".into());
         };
-        let registration = registration(call, Types::binding_id(&parameter.name), types, scope)?;
-        writeln!(code, "    {receiver}.{registration};").expect("write string");
+        let binding = Types::binding_id(&parameter.name);
+        if let Some(forwarded) = forward(call, binding, types, scope, &receiver)? {
+            writeln!(code, "    {forwarded};").expect("write string");
+        } else {
+            let registration = registration(call, binding, types, scope)?;
+            writeln!(code, "    {receiver}.{registration};").expect("write string");
+        }
     }
     code.push_str("}\n");
     Ok(Some(code))
+}
+
+/// A composition method may delegate the same borrowed builder to an authored
+/// project method. It cannot capture the builder in a factory or alias it.
+fn forward(
+    value: &Expr,
+    binding: usize,
+    types: &Types,
+    scope: &emit::Scope<'_>,
+    receiver: &str,
+) -> Result<Option<String>> {
+    let ExprKind::Call { callee, args } = &value.kind else {
+        return Ok(None);
+    };
+    let ExprKind::Member {
+        expr,
+        name,
+        safe: false,
+    } = &callee.kind
+    else {
+        return Ok(None);
+    };
+    let ExprKind::Ident(owner) = &expr.kind else {
+        return Ok(None);
+    };
+    if types.is_local(expr) {
+        return Ok(None);
+    }
+    let method = types
+        .method(value)
+        .ok_or("native DI composition requires a checked helper")?;
+    let [arg] = args.as_slice() else {
+        return Err("native DI helper requires one borrowed builder".into());
+    };
+    if types.of(expr) != Some(&Type::Static(owner.clone(), vec![]))
+        || method.owner.as_deref() != Some(owner)
+        || method.owner_arity != 0
+        || method.name != name.text
+        || method.overload != 0
+        || method.generics != 0
+        || method.extension
+        || method.rest_from.is_some()
+        || method.params != vec![Type::own(DI_BUILDER)]
+        || method.ret != Type::Void
+        || types.of(value) != Some(&Type::Void)
+        || arg.name.is_some()
+        || arg.pass != Some(Pass::Ref)
+        || types.local_binding(&arg.value) != Some(binding)
+        || types.of(&arg.value) != Some(&Type::own(DI_BUILDER))
+        || !scope.classes.is_some_and(|classes| {
+            classes
+                .static_methods
+                .get(owner.as_str())
+                .is_some_and(|methods| methods.contains(name.text.as_str()))
+        })
+    {
+        return Err("native DI helper requires an exact checked project builder reborrow".into());
+    }
+    Ok(Some(format!(
+        "Ys{owner}::{}(&mut *{receiver})",
+        emit::ident("ys", &name.text)?
+    )))
 }
 
 fn registration(

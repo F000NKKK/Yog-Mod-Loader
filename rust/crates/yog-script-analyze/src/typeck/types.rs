@@ -17,6 +17,7 @@ pub struct Types {
     pub(super) library_semaphore: bool,
     pub(super) library_di_scope: bool,
     pub(super) library_di_builder: bool,
+    pub(super) library_registry: bool,
     pub(super) library_completion_sources: bool,
     pub(super) library_error: bool,
     pub(super) library_time_span: bool,
@@ -164,6 +165,11 @@ impl Types {
     /// True only for the bundled builder, lifetime and Shared<T> contract.
     pub fn library_di_builder(&self) -> bool {
         self.library_di_builder
+    }
+
+    /// True only for the bundled Yog registration authority.
+    pub fn library_registry(&self) -> bool {
+        self.library_registry
     }
 
     /// True only when both arities of the bundled Task contract are unshadowed.

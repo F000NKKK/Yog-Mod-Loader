@@ -314,6 +314,13 @@ fn check_with_editor<'d>(
                         .eq(yog_script_ids::system::DEPENDENCY_INJECTION)
                 })
         });
+    let library_registry = own
+        .get(yog_script_ids::system::REGISTRY, 0)
+        .is_some_and(|ty| ty.library)
+        && own
+            .namespaces
+            .get(yog_script_ids::system::REGISTRY)
+            .is_some_and(|ns| ns == &[yog_script_ids::system::YOG_ROOT]);
     let library_tasks = [0, 1].into_iter().all(|arity| {
         own.get(yog_script_ids::system::TASK, arity)
             .is_some_and(|ty| ty.library)
@@ -488,6 +495,7 @@ fn check_with_editor<'d>(
             types.library_semaphore = library_semaphore;
             types.library_di_scope = library_di_scope;
             types.library_di_builder = library_di_builder;
+            types.library_registry = library_registry;
             types.library_completion_sources = library_completion_sources;
             types.library_error = library_error;
             types.library_time_span = library_time_span;

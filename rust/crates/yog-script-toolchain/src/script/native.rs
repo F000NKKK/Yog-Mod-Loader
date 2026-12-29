@@ -21,20 +21,25 @@ pub(crate) enum NativeUnit {
     Absent,
     Linked,
     Registered,
+    ScriptRoot { registered: bool },
 }
 
 impl NativeUnit {
     pub(crate) fn dependency(self) -> String {
         match self {
             Self::Absent => String::new(),
-            Self::Linked | Self::Registered => format!("{CRATE} = {{ path = {CRATE:?} }}\n"),
+            Self::Linked | Self::Registered | Self::ScriptRoot { .. } => {
+                format!("{CRATE} = {{ path = {CRATE:?} }}\n")
+            }
         }
     }
 
     pub(crate) fn registration(self) -> Option<&'static str> {
         match self {
-            Self::Registered => Some("yog_script_native::register(registry);"),
-            Self::Absent | Self::Linked => None,
+            Self::Registered | Self::ScriptRoot { registered: true } => {
+                Some("yog_script_native::register(registry);")
+            }
+            Self::Absent | Self::Linked | Self::ScriptRoot { registered: false } => None,
         }
     }
 }
@@ -77,6 +82,12 @@ pub(crate) fn generate(
             .collect::<Vec<_>>()
             .join("\n")
     })?;
+    if targets.script_entrypoint && !output.script_entrypoint() {
+        return Err(format!(
+            "{} must declare public class Mod with static void ConfigureServices(ref ContainerBuilder) and static void Register(ref Registry, in Scope)",
+            yog_ids::project::SCRIPT_ROOT
+        ));
+    }
     let registration = if output.providers().is_empty() && output.subscriptions().is_empty() {
         None
     } else {
@@ -121,6 +132,7 @@ pub(crate) fn generate(
         manifest.push_str(&meta.api_line());
         manifest.push('\n');
     }
+    let registered = registration.is_some();
     let unit = match registration {
         Some(registration) => {
             code.push_str(&registration);
@@ -128,6 +140,11 @@ pub(crate) fn generate(
             NativeUnit::Registered
         }
         None => NativeUnit::Linked,
+    };
+    let unit = if targets.script_entrypoint {
+        NativeUnit::ScriptRoot { registered }
+    } else {
+        unit
     };
     verify_file(&directory.join(SOURCE))?;
     verify_file(&directory.join(MANIFEST))?;

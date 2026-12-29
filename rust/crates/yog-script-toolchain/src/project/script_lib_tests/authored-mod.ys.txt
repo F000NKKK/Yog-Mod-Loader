@@ -1,0 +1,12 @@
+using Yog;
+using System.DependencyInjection;
+
+public sealed class Mod {
+    public static void ConfigureServices(ref ContainerBuilder builder) {
+        Lifecycle.ConfigureServices(ref builder);
+    }
+
+    public static void Register(ref Registry registry, in Scope services) {
+        Lifecycle.Register(ref registry, in services);
+    }
+}
