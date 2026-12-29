@@ -22,6 +22,9 @@ A private, fixed-length field declared as an explicitly nullable sealed-class ar
 
 Explicit unchecked `u32`/`u64` to `i32`/`i64` casts use the same integer semantics as the JVM: widening u32 to i64 preserves its unsigned magnitude, narrowing retains the low 32 bits, and u64 to i64 retains the entire 64-bit word. Generated Rust uses primitive casts without allocation or a wire ABI change. Checked casts and the remaining signed-to-unsigned or unsigned arithmetic paths are not widened by this support.
 
+`System.Math.Min`, `Max` and `Clamp` accept exact `u8`, `u32` and `u64` overloads in both native and JVM compilation. Bounds compare as unsigned magnitudes, and reversed clamp bounds fail on both backends. JVM calls use the existing normalized primitive carriers; native calls use integer `min`, `max` and `clamp` without allocation. This does not add native storage for other widths.
+
+
 ## Source and verification
 
 From the repository’s rust/ directory:

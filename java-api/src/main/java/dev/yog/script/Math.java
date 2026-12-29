@@ -152,6 +152,25 @@ public final class Math {
         return java.lang.Math.min(java.lang.Math.max(value, min), max);
     }
 
+    // Unsigned overloads use the compiler's normalized primitive carriers:
+    // u8 in int, u32 in long and u64 as the full long bit pattern.
+    public static int Max$1(int a, int b) { return java.lang.Math.max(a, b); }
+    public static long Max$1(long a, long b) { return java.lang.Math.max(a, b); }
+    public static long Max$2(long a, long b) { return Long.compareUnsigned(a, b) >= 0 ? a : b; }
+
+    public static int Min$1(int a, int b) { return java.lang.Math.min(a, b); }
+    public static long Min$1(long a, long b) { return java.lang.Math.min(a, b); }
+    public static long Min$2(long a, long b) { return Long.compareUnsigned(a, b) <= 0 ? a : b; }
+
+    public static int Clamp$1(int value, int min, int max) { return Clamp(value, min, max); }
+    public static long Clamp$1(long value, long min, long max) { return Clamp(value, min, max); }
+    public static long Clamp$2(long value, long min, long max) {
+        if (Long.compareUnsigned(min, max) > 0) {
+            throw new IllegalArgumentException("`min` " + Long.toUnsignedString(min) + " is above `max` " + Long.toUnsignedString(max));
+        }
+        return Min$2(Max$2(value, min), max);
+    }
+
     public static int Sign(int value) {
         return Integer.signum(value);
     }

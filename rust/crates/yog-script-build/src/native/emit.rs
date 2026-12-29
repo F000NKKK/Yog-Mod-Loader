@@ -1215,9 +1215,12 @@ fn call(
                 };
                 Ok(format!("({x}).{operation}({y})"))
             }
-            ("Min" | "Max", [a, b], [x, y], kind @ (Type::I32 | Type::I64))
-                if ty(types, &a.value)? == kind && ty(types, &b.value)? == kind =>
-            {
+            (
+                "Min" | "Max",
+                [a, b],
+                [x, y],
+                kind @ (Type::I32 | Type::I64 | Type::U8 | Type::U32 | Type::U64),
+            ) if ty(types, &a.value)? == kind && ty(types, &b.value)? == kind => {
                 let operation = if name == "Min" { "min" } else { "max" };
                 Ok(format!("std::cmp::{operation}({x}, {y})"))
             }
@@ -1232,10 +1235,14 @@ fn call(
             {
                 Ok(format!("(({value}).signum() as i32)"))
             }
-            ("Clamp", [a, b, c], [value, min, max], kind @ (Type::I32 | Type::I64))
-                if [a, b, c]
-                    .iter()
-                    .all(|arg| types.of(&arg.value) == Some(kind)) =>
+            (
+                "Clamp",
+                [a, b, c],
+                [value, min, max],
+                kind @ (Type::I32 | Type::I64 | Type::U8 | Type::U32 | Type::U64),
+            ) if [a, b, c]
+                .iter()
+                .all(|arg| types.of(&arg.value) == Some(kind)) =>
             {
                 if kind == &Type::I32
                     && let Some(narrowed) = narrow_saturating_clamp(a, b, c, types, scope)

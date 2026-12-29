@@ -31,10 +31,16 @@ public static class Math {
     public static i64 Max(i64 a, i64 b);
     public static f32 Max(f32 a, f32 b);
     public static f64 Max(f64 a, f64 b);
+    public static u8 Max(u8 a, u8 b);
+    public static u32 Max(u32 a, u32 b);
+    public static u64 Max(u64 a, u64 b);
     public static i32 Min(i32 a, i32 b);
     public static i64 Min(i64 a, i64 b);
     public static f32 Min(f32 a, f32 b);
     public static f64 Min(f64 a, f64 b);
+    public static u8 Min(u8 a, u8 b);
+    public static u32 Min(u32 a, u32 b);
+    public static u64 Min(u64 a, u64 b);
     public static i32 Abs(i32 value);
     public static i64 Abs(i64 value);
     public static f32 Abs(f32 value);
@@ -43,6 +49,9 @@ public static class Math {
     public static i64 Clamp(i64 value, i64 min, i64 max);
     public static f32 Clamp(f32 value, f32 min, f32 max);
     public static f64 Clamp(f64 value, f64 min, f64 max);
+    public static u8 Clamp(u8 value, u8 min, u8 max);
+    public static u32 Clamp(u32 value, u32 min, u32 max);
+    public static u64 Clamp(u64 value, u64 min, u64 max);
     public static i32 Sign(i32 value);
     public static i32 Sign(i64 value);
     public static i32 Sign(f32 value);
