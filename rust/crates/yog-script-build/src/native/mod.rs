@@ -40,6 +40,12 @@ use yog_script_analyze::{
 
 type Result<T> = std::result::Result<T, String>;
 type PublicConstants<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum FlatSymbolKind {
+    Method,
+    Constant,
+}
+
 #[derive(Default)]
 struct PublicClassMembers<'a> {
     pending_tasks: bool,
@@ -49,6 +55,7 @@ struct PublicClassMembers<'a> {
     async_di: std::cell::Cell<bool>,
     static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     stateless_mod_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    flat_symbol_conflicts: BTreeSet<(FlatSymbolKind, &'a str)>,
     stateless_value_borrows: BTreeMap<(&'a str, &'a str), BTreeSet<usize>>,
     verified_imports: &'a [NativeImportPlan],
     used_verified_imports: std::cell::RefCell<BTreeSet<usize>>,
@@ -62,6 +69,30 @@ struct PublicClassMembers<'a> {
     properties: BTreeMap<&'a str, BTreeSet<&'a str>>,
     public_indexers: BTreeSet<&'a str>,
     sealed: BTreeSet<&'a str>,
+}
+
+impl PublicClassMembers<'_> {
+    /// Preserve the existing flat host ABI when unambiguous. Distinct owners
+    /// with the same authored member name previously failed native lowering;
+    /// give those members separate internal symbols, not an arbitrary winner.
+    fn flat_symbol(&self, prefix: &str, owner: &str, name: &str) -> Result<String> {
+        let kind = if prefix == "k" {
+            FlatSymbolKind::Constant
+        } else {
+            FlatSymbolKind::Method
+        };
+        let original = emit::ident(prefix, name)?;
+        if !self.flat_symbol_conflicts.contains(&(kind, name)) {
+            return Ok(original);
+        }
+        // Length delimiting avoids collisions between, e.g., A_B.C and A.B_C.
+        // The reserved prefix cannot collide with an ordinary ys_/k_ symbol.
+        let owner = emit::ident("owner", owner)?;
+        Ok(format!(
+            "__yog_flat_{prefix}_{}_{owner}_{name}",
+            owner.len()
+        ))
+    }
 }
 
 /// Preserve the existing first-constructor API, with distinct symbols for
@@ -310,7 +341,7 @@ fn source<'a>(
             scope.constants.insert(field.name.text.as_str());
             code.push_str(&format!(
                 "#[allow(non_upper_case_globals)]\nconst {}: i32 = {};\n",
-                emit::ident("k", &field.name.text)?,
+                classes.flat_symbol("k", &name.text, &field.name.text)?,
                 emit::expression(value, &checked.types, &scope)?
             ));
         }
@@ -326,7 +357,7 @@ fn source<'a>(
                 "native lowering supports only constants and static numeric functions".into(),
             );
         };
-        let symbol = emit::ident("ys", &method.name.text)?;
+        let symbol = classes.flat_symbol("ys", &name.text, &method.name.text)?;
         if !functions.insert(symbol.clone()) {
             return Err(format!(
                 "native lowering does not yet support overloads: {}",
@@ -475,6 +506,13 @@ fn source<'a>(
     }
     let mut output = RustSource::new(code, providers);
     output.subscriptions = events.finish();
+    for subscription in &mut output.subscriptions {
+        let method = subscription
+            .symbol
+            .strip_prefix("ys_")
+            .ok_or("invalid stateless event symbol")?;
+        subscription.symbol = classes.flat_symbol("ys", &name.text, method)?;
+    }
     Ok(output)
 }
 

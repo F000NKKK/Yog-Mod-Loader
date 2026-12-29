@@ -647,7 +647,11 @@ pub(super) fn callback_method(
             arguments.push(local);
         }
     }
-    let symbol = emit::ident("__yog_callback", &method.name.text)?;
+    let symbol_for = |prefix| match (scope.stateless_mod, scope.classes) {
+        (Some(owner), Some(classes)) => classes.flat_symbol(prefix, owner, &method.name.text),
+        _ => emit::ident(prefix, &method.name.text),
+    };
+    let symbol = symbol_for("__yog_callback")?;
     let (receiver, wrapper_visibility, helper_hint) = if scope.stateless_mod.is_some() {
         ("", "pub ", hint)
     } else if scope.instance_receiver {
@@ -657,7 +661,7 @@ pub(super) fn callback_method(
     };
     Ok(format!(
         "{hint}{wrapper_visibility}fn {}({}) -> {result} {{\n{receiver}{symbol}({})\n}}\n{helper_hint}fn {symbol}<{}>({}) -> {result} {{\n{body}}}\n",
-        emit::ident("ys", &method.name.text)?,
+        symbol_for("ys")?,
         params.join(", "),
         arguments.join(", "),
         generics.join(", "),

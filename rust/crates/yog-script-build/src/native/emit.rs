@@ -509,7 +509,11 @@ impl Scope<'_> {
     }
 
     fn constant(&self, name: &str) -> Result<String> {
-        let symbol = ident("k", name)?;
+        let symbol = if let (Some(owner), Some(classes)) = (self.stateless_mod, self.classes) {
+            classes.flat_symbol("k", owner, name)?
+        } else {
+            ident("k", name)?
+        };
         Ok(if self.owner.is_some() {
             format!("Self::{symbol}")
         } else {
@@ -1593,15 +1597,20 @@ fn call(
     {
         return Err("unsupported native resolved call".into());
     }
-    Ok(format!(
-        "{receiver}{}({})",
-        if forwards_callback {
-            ident("__yog_callback", name)?
-        } else {
-            ident("ys", name)?
-        },
-        arguments.join(", ")
-    ))
+    let prefix = if forwards_callback {
+        "__yog_callback"
+    } else {
+        "ys"
+    };
+    let symbol = if receiver.is_empty() {
+        match (scope.classes, method.owner.as_deref()) {
+            (Some(classes), Some(owner)) => classes.flat_symbol(prefix, owner, name)?,
+            _ => ident(prefix, name)?,
+        }
+    } else {
+        ident(prefix, name)?
+    };
+    Ok(format!("{receiver}{symbol}({})", arguments.join(", ")))
 }
 
 fn is_math_receiver(expr: &Expr, types: &Types) -> bool {

@@ -98,7 +98,6 @@ fn stateless_calls_do_not_grant_private_or_locked_class_access() {
         "public sealed class Consumer { public static string? Read() => Signal.Error(true); }",
         "public sealed class Consumer { public static u8 Read(u8 n) => Signal.Clamp(n); }",
         "mod Consumer { public static i32 Read() => Missing.Other(1); }",
-        "mod Consumer { public static u8 Clamp(u8 n) => n; }",
         "mod Signal { public static i32 Other(i32 n) => n; }",
     ] {
         assert!(
@@ -213,4 +212,45 @@ mod CableService {
             "{rejected}"
         );
     }
+}
+
+#[test]
+fn same_member_names_in_independent_domains_preserve_jvm_dispatch() {
+    let Some(value) = support::run(
+        &[
+            (
+                "First.ys",
+                r#"mod First {
+                    const i32 Bias = 3;
+                    private static i32 Adjust(i32 n) => n + Bias;
+                    public static i32 Read(i32 n) => Adjust(n);
+                }"#,
+            ),
+            (
+                "Second.ys",
+                r#"mod Second {
+                    const i32 Bias = 7;
+                    private static i32 Adjust(i32 n) => n - Bias;
+                    public static i32 Read(i32 n) => Adjust(n);
+                }"#,
+            ),
+            (
+                "Caller.ys",
+                r#"mod Caller {
+                    public static i32 Total(i32 n) => First.Read(n) + Second.Read(n);
+                }"#,
+            ),
+        ],
+        r#"((java.util.function.Supplier<String>) () -> {
+            for (int n=-2000;n<=2000;n++) {
+                if (t.FirstScript.First.Read(n)!=n+3 ||
+                    t.SecondScript.Second.Read(n)!=n-7 ||
+                    t.CallerScript.Caller.Total(n)!=2*n-4) return "dispatch";
+            }
+            return "PASS";
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(value, "PASS");
 }

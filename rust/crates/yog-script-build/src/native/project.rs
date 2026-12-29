@@ -12,8 +12,8 @@ use yog_script_analyze::{
 };
 
 use super::{
-    NativeImportPlan, PublicClassMembers, PublicConstants, RustSource, native_error,
-    record::Records, source,
+    FlatSymbolKind, NativeImportPlan, PublicClassMembers, PublicConstants, RustSource,
+    native_error, record::Records, source,
 };
 
 /// One authored source file in a native compilation unit.
@@ -198,28 +198,13 @@ pub(super) fn lower_project_inner(
     }
 }
 
-/// The current standalone numeric emitter flattens mod functions into the
-/// Rust unit. Reject collisions conservatively until namespace lowering is
-/// implemented; real class names are also unique within this unit.
+/// Native type/owner names must remain unique. Flat member names can repeat
+/// across distinct checked owners and are disambiguated before emission.
 fn global_names(checked: &Checked) -> Vec<(u8, &str)> {
     let mut names = Vec::new();
     for decl in &checked.file.decls {
         match &decl.kind {
-            DeclKind::Mod { name, body } if super::stateful_mod(body) => {
-                names.push((3, name.text.as_str()));
-            }
-            DeclKind::Mod { name, body } => {
-                // A stateless owner can be reached from another selected
-                // source now, so its checked name must also be unique.
-                names.push((3, name.text.as_str()));
-                for member in body {
-                    match &member.kind {
-                        DeclKind::Method(method) => names.push((0, method.name.text.as_str())),
-                        DeclKind::Field(field) => names.push((1, field.name.text.as_str())),
-                        _ => {}
-                    }
-                }
-            }
+            DeclKind::Mod { name, .. } => names.push((3, name.text.as_str())),
             DeclKind::Type { name, .. } | DeclKind::Enum { name, .. } => {
                 names.push((2, name.text.as_str()));
             }
@@ -227,6 +212,42 @@ fn global_names(checked: &Checked) -> Vec<(u8, &str)> {
         }
     }
     names
+}
+
+fn flat_symbol_conflicts<'a>(
+    checked: &'a [(NativeSource<'_>, Checked)],
+    generated: &BTreeMap<String, String>,
+) -> BTreeSet<(FlatSymbolKind, &'a str)> {
+    let mut owners = BTreeMap::new();
+    let mut conflicts = BTreeSet::new();
+    for (file, unit) in checked {
+        // Imported declaration-only files emit no flat Rust member symbols.
+        if generated.contains_key(file.name) {
+            continue;
+        }
+        for decl in &unit.file.decls {
+            let DeclKind::Mod { name, body } = &decl.kind else {
+                continue;
+            };
+            if super::stateful_mod(body) {
+                continue;
+            }
+            for member in body {
+                let key = match &member.kind {
+                    DeclKind::Method(method) => (FlatSymbolKind::Method, method.name.text.as_str()),
+                    DeclKind::Field(field) => (FlatSymbolKind::Constant, field.name.text.as_str()),
+                    _ => continue,
+                };
+                if owners
+                    .insert(key, name.text.as_str())
+                    .is_some_and(|previous| previous != name.text)
+                {
+                    conflicts.insert(key);
+                }
+            }
+        }
+    }
+    conflicts
 }
 
 fn lower_checked(
@@ -258,6 +279,7 @@ fn lower_checked(
     }
     let mut classes = PublicClassMembers {
         pending_tasks,
+        flat_symbol_conflicts: flat_symbol_conflicts(checked, generated),
         verified_imports: plans,
         local_bindings: local.owners(),
         ..Default::default()

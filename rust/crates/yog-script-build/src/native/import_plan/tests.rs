@@ -701,7 +701,7 @@ fn imported_record_loans_cross_authored_domains_without_copy_or_escape() {
         optional_transport: true,
     });
     let caller = r#"mod Caller {
-        public static u64 Execute(string world, i32 x, u64 sequence) {
+        public static u64 Read(string world, i32 x, u64 sequence) {
             let value = new BorrowedEnvelope(new BorrowedPoint(world,x),sequence);
             let a = Domain.Read(value, world);
             let b = Domain.Read(in value, world);
@@ -741,7 +741,13 @@ fn imported_record_loans_cross_authored_domains_without_copy_or_escape() {
         "v_value: &yog_verified_records::YogImportWireBorrowedEnvelope<::std::borrow::Cow<'_, str>>"
     ));
     assert!(output.code.contains("ys_ReadCore(v_value, v_world)"));
-    assert_eq!(output.code.matches("ys_Read(&v_value, v_world)").count(), 2);
+    assert_eq!(
+        output
+            .code
+            .matches("__yog_flat_ys_12_owner_Domain_Read(&v_value, v_world)")
+            .count(),
+        2
+    );
     assert!(!output.code.contains(".clone()") && !output.code.contains(".to_owned()"));
     let escape = domain.replace(
         "return value.Sequence;",

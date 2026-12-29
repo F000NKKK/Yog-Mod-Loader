@@ -55,23 +55,101 @@ fn emits_deterministic_multi_file_rust_and_runs_the_compiled_result() {
 }
 
 #[test]
-fn refuses_global_symbol_collisions_instead_of_emitting_invalid_rust() {
+fn same_member_names_use_checked_owners_and_keep_unique_host_symbols() {
+    let a = NativeSource {
+        name: "First.ys",
+        text: r#"using Yog.Native;
+mod First {
+    const i32 Bias = 3;
+    private static i32 Adjust(i32 n) => n + Bias;
+    public static i32 Read(i32 n) => Adjust(n);
+    [Provide("test:first")] public static i32 Export(i32 n) => Read(n);
+    public static void Signal(i32 n, Action<i32> phase) { phase(Read(n)); }
+}"#,
+    };
+    let b = NativeSource {
+        name: "Second.ys",
+        text: r#"using Yog.Native;
+mod Second {
+    const i32 Bias = 7;
+    private static i32 Adjust(i32 n) => n - Bias;
+    public static i32 Read(i32 n) => Adjust(n);
+    [Provide("test:second")] public static i32 Export(i32 n) => Read(n);
+    public static void Signal(i32 n, Action<i32> phase) { phase(Read(n)); First.Signal(n, phase); }
+}"#,
+    };
+    let c = NativeSource {
+        name: "Caller.ys",
+        text: r#"mod Caller {
+    public static i32 Total(i32 n) => First.Read(n) + Second.Read(n);
+    public static void Trace(i32 n, Action<i32> phase) { First.Signal(n, phase); Second.Signal(n, phase); }
+}"#,
+    };
+    let output = lower_project(&[b, c, a]).unwrap_or_else(|e| panic!("{e:#?}"));
+    let ordered = lower_project(&[a, b, c]).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(output.code, ordered.code);
+    assert_eq!(output.exports, ordered.exports);
+    let first = &output.providers()["test:first"].symbol;
+    let second = &output.providers()["test:second"].symbol;
+    assert_ne!(first, second);
+    assert_ne!(first, "ys_Export");
+    assert_ne!(second, "ys_Export");
+    assert!(output.code.contains("pub fn ys_Total("));
+    assert!(output.code.contains("pub fn ys_Trace("));
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("yog-native-owner-{}-{nonce}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("main.rs");
+    std::fs::write(
+        &path,
+        format!(
+            r#"{}
+fn main() {{
+    for n in -2000..=2000 {{
+        assert_eq!({first}(n), n + 3);
+        assert_eq!({second}(n), n - 7);
+        assert_eq!(ys_Total(n), 2*n - 4);
+        let mut trace = Vec::new();
+        ys_Trace(n, |v| trace.push(v));
+        assert_eq!(trace, [n + 3, n - 7, n + 3]);
+    }}
+}}"#,
+            output.code
+        ),
+    )
+    .unwrap();
+    let exe = dir.join(format!("project{}", std::env::consts::EXE_SUFFIX));
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for flags in [&[][..], &["-O"][..]] {
+        let out = Command::new(&rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&path)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(Command::new(&exe).status().unwrap().success());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn refuses_duplicate_owners_and_source_names() {
     let collision = NativeSource {
         name: "Collision.ys",
-        text: "mod Collision { public static i32 Add(i32 n) => n - 1; }",
+        text: "mod Alpha { public static i32 Sub(i32 n) => n - 1; }",
     };
-    let errors = lower_project(&[collision, A]).err().expect("collision");
-    let report = errors
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        report.contains("native symbol")
-            && report.contains("Alpha.ys")
-            && report.contains("Collision.ys"),
-        "{report}"
-    );
+    assert!(lower_project(&[collision, A]).is_err());
     let duplicated = lower_project(&[A, A]).err().expect("duplicate source");
     assert!(
         duplicated

@@ -142,3 +142,24 @@ fn unsafe_or_unreachable_instance_state_is_rejected() {
         assert!(lower("M.ys", source).is_err(), "{source}");
     }
 }
+
+#[test]
+fn independent_stateless_event_handlers_with_equal_names_have_distinct_symbols() {
+    use yog_script_build::native::{NativeSource, lower_project};
+    let a = NativeSource {
+        name: "First.ys",
+        text: "mod First { First() { Server.Tick += Handle; } public static void Handle(Server.TickArgs args) { } }",
+    };
+    let b = NativeSource {
+        name: "Second.ys",
+        text: "mod Second { Second() { Server.Started += Handle; } public static void Handle(Server.StartedArgs args) { } }",
+    };
+    let output = lower_project(&[a, b]).unwrap_or_else(|e| panic!("{e:#?}"));
+    let events = output.subscriptions();
+    assert_eq!(events.len(), 2);
+    assert_ne!(events[0].symbol, events[1].symbol);
+    for event in events {
+        assert!(output.code.contains(&format!("pub fn {}(", event.symbol)));
+        assert!(event.state.is_none());
+    }
+}
