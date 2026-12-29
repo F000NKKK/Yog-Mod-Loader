@@ -686,6 +686,20 @@ fn method_parameters(
                     emit::ident("v", &param.name.text)?
                 ));
             }
+            if emit::text::written_string(&param.ty) {
+                if param.pass.is_some()
+                    || param.extension
+                    || param.params
+                    || param.lifetime.is_some()
+                    || param.default.is_some()
+                {
+                    return Err("native text requires an ordinary nonescaping parameter".into());
+                }
+                scope
+                    .borrowed_text
+                    .insert(yog_script_analyze::Types::binding_id(&param.name));
+                return Ok(format!("mut {}: &str", emit::ident("v", &param.name.text)?));
+            }
             method_parameter(param, scope, consuming_classes)
         })
         .collect()
