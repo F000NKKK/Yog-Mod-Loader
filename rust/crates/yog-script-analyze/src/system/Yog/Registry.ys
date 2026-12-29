@@ -2,7 +2,7 @@ namespace Yog;
 
 /// Registration authority supplied by the Yog host during the native mod's
 /// startup. Borrow it; it cannot be created or retained by authored mods.
-public interface Registry {
-    void RegisterMenuEntry(string label, string uiId);
-    void AddBiomeFeature(string feature, string biomes, string step);
+public abstract class Registry {
+    public abstract void RegisterMenuEntry(string label, string uiId);
+    public abstract void AddBiomeFeature(string feature, string biomes, string step);
 }

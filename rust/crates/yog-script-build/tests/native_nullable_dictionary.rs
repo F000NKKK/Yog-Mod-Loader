@@ -14,6 +14,7 @@ fn nullable_dictionary_is_lazy_on_jvm() {
             if (model.Lookup(1) != Long.MIN_VALUE || model.Reads() != 1 || model.Defaults() != 0) return "present";
             if (model.Lookup(2) != 9_000_000_000L || model.Reads() != 2 || model.Defaults() != 1) return "missing";
             if (!model.Missing(2) || model.Missing(1) || !model.Present(1) || model.Present(2) || model.Reads() != 6) return "null checks";
+            if (t.NullableDictionaryScript.NullableDictionary.Coalesce(null) != 1 || t.NullableDictionaryScript.NullableDictionary.Coalesce(0) != 0) return "nullable parameter";
             if (t.NullableDictionaryScript.NullableDictionary.Flag(true) || !t.NullableDictionaryScript.NullableDictionary.Flag(false)) return "boolean";
             if (Double.doubleToRawLongBits(t.NullableDictionaryScript.NullableDictionary.SignedZero()) != Long.MIN_VALUE) return "zero";
             return "PASS";
@@ -44,6 +45,8 @@ fn main() {{
     assert!(model.ys_Missing(2) && !model.ys_Missing(1));
     assert!(model.ys_Present(1) && !model.ys_Present(2));
     assert_eq!(model.ys_Reads(), 6);
+    assert_eq!(YsNullableDictionary::ys_Coalesce(None), 1);
+    assert_eq!(YsNullableDictionary::ys_Coalesce(Some(0)), 0);
     assert!(!YsNullableDictionary::ys_Flag(true));
     assert!(YsNullableDictionary::ys_Flag(false));
     assert_eq!(YsNullableDictionary::ys_SignedZero().to_bits(), (-0.0f64).to_bits());
@@ -74,8 +77,8 @@ fn main() {{
 }
 
 #[test]
-fn nullable_values_do_not_escape_the_supported_native_contract() {
-    let source = "public sealed class Bad { public static i32 Run(i32? value) => value ?? 1; }";
+fn nullable_scalars_do_not_enable_borrowed_mutable_parameters() {
+    let source = "public sealed class Bad { public static i32 Run(ref i32? value) => value ?? 1; }";
     assert!(lower("Bad.ys", source).is_err(), "{source}");
 }
 

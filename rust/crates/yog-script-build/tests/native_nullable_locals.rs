@@ -146,14 +146,34 @@ fn native_nullable_copy_locals_and_dictionary_values_can_return_by_value() {
 }
 
 #[test]
-fn native_nullable_scalars_do_not_extend_mutable_storage_or_abi() {
+fn native_nullable_scalars_do_not_extend_mutable_storage_or_borrowed_abi() {
     for body in [
         "public readonly i32 Run(in i32[] a) { let mut value = a.FirstOrDefault(); return value ?? 1; }",
         "public readonly i32 Run(in i32[] a) { let value = a.FirstOrDefault(); return value; }",
-        "public readonly i32 Run(i32? value) => value ?? 0;",
+        "public readonly i32 Run(ref i32? value) => value ?? 0;",
         "public readonly i32 Run(in i32[] a) { let value = a.FirstOrDefault(x => x / 0 > 0); return value ?? 1; }",
     ] {
         let source = format!("using System.Linq; public sealed class Bad {{ {body} }}");
         assert!(lower("Bad.ys", &source).is_err(), "{source}");
     }
+}
+
+#[test]
+fn readonly_instance_methods_accept_owned_nullable_scalar_parameters() {
+    let source =
+        "public sealed class OptionalValue { public readonly i32 Run(i32? value) => value ?? 7; }";
+    let code = lower("OptionalValue.ys", source).unwrap().code;
+    run_native(
+        &code,
+        "fn main() { let m=YsOptionalValue::new(); assert_eq!(m.ys_Run(None),7); assert_eq!(m.ys_Run(Some(0)),0); assert_eq!(m.ys_Run(Some(i32::MIN)),i32::MIN); }",
+        "instance-parameter",
+        false,
+    );
+    let Some(result) = support::run(
+        &[("OptionalValue.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> { var m = new t.OptionalValueScript.OptionalValue(); return m.Run(null) == 7 && m.Run(0) == 0 && m.Run(Integer.MIN_VALUE) == Integer.MIN_VALUE ? "PASS" : "FAIL"; }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
 }

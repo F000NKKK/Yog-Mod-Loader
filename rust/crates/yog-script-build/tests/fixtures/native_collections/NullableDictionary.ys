@@ -14,6 +14,8 @@ public sealed class NullableDictionary {
     public bool Missing(i32 key) => _values.TryGetValue(Read(key)) == null;
     public bool Present(i32 key) => null != _values.TryGetValue(Read(key));
 
+    public static i32 Coalesce(i32? value) => value ?? 1;
+
     public static bool Flag(bool found) {
         let mut map = new Dictionary<i32, bool>();
         if (found) { map.Add(4, false); }

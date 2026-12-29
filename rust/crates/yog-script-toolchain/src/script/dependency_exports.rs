@@ -420,27 +420,65 @@ yog-api = {{ path = {:?} }}
             "fixture must be the legacy package"
         );
         let snapshot = packages[0].snapshot(&root).unwrap();
-        let previous = fs::read(vlsi.join("imports/pipes.ydata")).unwrap();
-        let old = decode_import_metadata(&previous).unwrap();
-        use yog_codegen_ys::interop::GeneratedImport;
-        let old_binding =
-            GeneratedImport::from_metadata(&old, "yog-pipes:network_info", "YogPipes", true)
-                .unwrap();
-        let new_binding = GeneratedImport::from_metadata(
-            &snapshot.metadata,
-            "yog-pipes:network_info",
-            "YogPipes",
-            true,
-        )
-        .unwrap();
-        assert_eq!(old_binding, new_binding);
+        // The current VLSI checkout deliberately has no authored snapshot.
+        // Assert signatures against the published dependency itself rather
+        // than the removed imports/pipes.ydata or old PascalCase paths.
+        for (symbol, method, success, parameters) in [
+            ("level", "Level", "u8", &["string", "PipePos", "u8"][..]),
+            (
+                "emit",
+                "Emit",
+                "Void",
+                &["string", "PipePos", "u8", "u8"][..],
+            ),
+            (
+                "network_info",
+                "NetworkInfo",
+                "NetworkInfo?",
+                &["string", "PipePos"][..],
+            ),
+            ("refresh", "Refresh", "Void", &["PipePos"][..]),
+            (
+                "set_color",
+                "SetColor",
+                "Void",
+                &["string", "PipePos", "u8"][..],
+            ),
+            (
+                "unregister_endpoint",
+                "UnregisterEndpoint",
+                "Void",
+                &["string", "PipePos"][..],
+            ),
+            ("wake", "Wake", "Void", &["PipePos"][..]),
+        ] {
+            let generated = GeneratedImport::from_metadata(
+                &snapshot.metadata,
+                &format!("yog-pipes:{symbol}"),
+                "YogPipes",
+                true,
+            )
+            .unwrap();
+            assert_eq!(generated.binding.method_name, method);
+            assert_eq!(generated.binding.success, success);
+            assert_eq!(generated.binding.error, "string");
+            assert!(generated.binding.optional_transport);
+            assert_eq!(
+                generated
+                    .binding
+                    .parameters
+                    .iter()
+                    .map(|parameter| parameter.ty.as_str())
+                    .collect::<Vec<_>>(),
+                parameters
+            );
+        }
         let mut imports = ProjectImports::default();
         imports
             .add_dependency("yog-pipes", &snapshot.metadata)
             .unwrap();
-        let source = fs::read_to_string(vlsi.join("src/Cables/Services/CableNetworkService.ys"))
-            .unwrap()
-            .replace("PipeNetworkImports", "YogPipes");
+        let source =
+            fs::read_to_string(vlsi.join("src/cables/services/CableNetworkService.ys")).unwrap();
         let output = imports
             .lower(&[NativeSource {
                 name: "CableNetworkService.ys",
@@ -460,7 +498,17 @@ yog-api = {{ path = {:?} }}
                 .editor_sources()
                 .iter()
                 .any(|(name, source)| name.ends_with("YogPipes.g.ys")
-                    && source.contains("NetworkInfo("))
+                    && [
+                        "NetworkInfo(",
+                        "Level(",
+                        "Emit(",
+                        "Refresh(",
+                        "SetColor(",
+                        "UnregisterEndpoint(",
+                        "Wake("
+                    ]
+                    .iter()
+                    .all(|method| source.contains(method)))
         );
         eprintln!(
             "Actual legacy Yog Pipes: {} unsupported contracts reported, typed network service and editor cache verified",

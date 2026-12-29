@@ -94,7 +94,11 @@ public sealed class Mod {
                 .unwrap()
                 .script_entrypoint()
         );
-        for body in ["let copy = registry;", "registry = registry;"] {
+        for body in [
+            "let copy = registry;",
+            "registry = registry;",
+            "let forged = new Registry();",
+        ] {
             let invalid = SOURCE.replace(
                 "registry.RegisterMenuEntry(\"demo\", \"demo:screen\");",
                 body,
