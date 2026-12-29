@@ -224,6 +224,31 @@ fn project_generation_registers_script_views_and_prunes_stale_companions() {
     let native = std::fs::read_to_string(crate::project::script_lib::root_file(&dir)).unwrap();
     assert!(native.contains("Views/Workbench.g.rs"));
     assert!(native.contains("::register(registry)"));
+    // The optional native host runs before the Script-backed view without
+    // suppressing the adapter or duplicating Script registration.
+    std::fs::create_dir_all(dir.join("src/native")).unwrap();
+    std::fs::write(
+        dir.join("src/native/mod.rs"),
+        "pub(super) fn register(_: &mut yog_api::Registry) {}",
+    )
+    .unwrap();
+    crate::project::script_lib::write(&dir, false, crate::script::native::NativeUnit::Registered)
+        .unwrap();
+    let mixed = std::fs::read_to_string(crate::project::script_lib::root_file(&dir)).unwrap();
+    let view = module_name("Views/Workbench").to_ascii_lowercase();
+    assert!(
+        mixed
+            .find("\n        yog_script_native::register(registry);")
+            .unwrap()
+            < mixed.find("\n        native::register(registry);").unwrap()
+    );
+    assert!(
+        mixed.find("\n        native::register(registry);").unwrap()
+            < mixed
+                .find(&format!("\n        {view}::register(registry);"))
+                .unwrap()
+    );
+    std::fs::remove_file(dir.join("src/native/mod.rs")).unwrap();
     // x:Class alone selects Yog Script in both code generation and the
     // registration of a script-only native crate.
     std::fs::write(&screen, CODE_BEHIND_SCREEN).unwrap();

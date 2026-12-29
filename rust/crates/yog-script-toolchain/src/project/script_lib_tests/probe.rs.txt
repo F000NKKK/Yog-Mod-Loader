@@ -1,0 +1,88 @@
+use yog_api::{Service, event::content::Register};
+
+static CONTENT: Mutex<Vec<Register>> = Mutex::new(Vec::new());
+
+unsafe extern "C" fn content_call(
+    ctx: *mut c_void,
+    id: u32,
+    payload: YogBytes,
+    reply: *const YogReply,
+) -> YogStatus {
+    if id != address(Register::ADDRESS) {
+        return unsafe { call(ctx, id, payload, reply) };
+    }
+    let Some(value) = Register::from_bytes(unsafe { payload.as_slice() }) else {
+        return status::BAD_PAYLOAD;
+    };
+    CONTENT.lock().unwrap().push(value);
+    unsafe { YogReply::send(reply, &true.to_bytes()) };
+    status::OK
+}
+
+static CONTENT_BUS: YogBus = YogBus {
+    abi_version: BUS.abi_version,
+    size: BUS.size,
+    ctx: BUS.ctx,
+    resolve: BUS.resolve,
+    call: content_call,
+    emit: BUS.emit,
+    on: BUS.on,
+    provide: BUS.provide,
+    provided: BUS.provided,
+    atom: BUS.atom,
+    atom_name: BUS.atom_name,
+};
+static CONTENT_API: YogApi = YogApi {
+    abi_version: API.abi_version,
+    size: API.size,
+    bus: &CONTENT_BUS,
+    gfx: API.gfx,
+};
+
+#[test]
+fn probe() {
+    std::panic::set_hook(Box::new(|p| {
+        eprintln!("{p}");
+        PANICS.fetch_add(1, Ordering::Relaxed);
+    }));
+    unsafe { crate::yog_mod_register(&CONTENT_API, c"mixedroot".as_ptr()) };
+    let tick = address(Tick::ADDRESS);
+    let callbacks = HANDLERS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(id, _, _, _)| *id == tick)
+        .count();
+    // The SDK itself installs one Tick handler, as in event_probe.rs.
+    assert_eq!(
+        callbacks, 3,
+        "SDK plus one Script and one host registration"
+    );
+    let ids = HANDLERS
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(id, _, _, _)| *id)
+        .collect::<Vec<_>>();
+    assert!(ids.contains(&address(Started::ADDRESS)));
+    assert!(ids.contains(&address(Saving::ADDRESS)));
+    assert!(!ids.contains(&address(Key::ADDRESS)));
+    assert_eq!(super::adapter::OBSERVED.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        dispatch(tick, &Tick {}.to_bytes()),
+        [status::OK, status::OK, status::OK]
+    );
+    assert_eq!(super::adapter::OBSERVED.load(Ordering::Relaxed), 42);
+    assert_eq!(PANICS.load(Ordering::Relaxed), 0);
+    let content = CONTENT.lock().unwrap();
+    assert_eq!(
+        content
+            .iter()
+            .filter(|entry| entry.kind == "item"
+                && entry.id == "mixedroot:ruby"
+                && !entry.data.is_empty())
+            .count(),
+        1
+    );
+    println!("PASS mixed generated root: Script + host + resource + auto content");
+}

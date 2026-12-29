@@ -1,0 +1,18 @@
+use std::sync::atomic::{AtomicI64, Ordering};
+use yog_api::{Registry, event::server::game::Tick};
+use yog_script_native::YsKernel;
+
+pub(crate) static OBSERVED: AtomicI64 = AtomicI64::new(0);
+
+pub(crate) fn register(registry: &mut Registry) {
+    // The Rust adapter consumes authored Script and the normal resource and
+    // content bindings, without owning the mod's entry point.
+    let factor = YsKernel::new(19).ys_Value() as i64;
+    let limit = crate::res::Numbers::LIMIT;
+    let item = crate::content::Items::RUBY;
+    registry.on::<Tick, _>(move |_, _| {
+        if item == "mixedroot:ruby" {
+            OBSERVED.store(factor + limit, Ordering::Relaxed);
+        }
+    });
+}

@@ -11,7 +11,7 @@ pub use yog_ids::file::MANIFEST;
 /// Where `yog build` generates the cargo project, under the project root.
 /// Where a mod's code is: its Rust and its Yog Script.
 pub use yog_script_analyzer::script::SOURCES as SOURCES_DIR;
-/// Its Rust's root file: a mod without one is Yog Script alone.
+/// Its optional authored Rust crate root; otherwise the toolchain generates it.
 pub const RUST_LIB: &str = "lib.rs";
 /// Plain crates.io dependencies.
 pub const DEPS_SECTION: &str = "[dependencies]";

@@ -87,6 +87,50 @@ them automatically. When the project has its own `src/lib.rs`, call
 cross-target calls without a service declaration and boolean-array service
 frames are still unsupported.
 
+### A generated root with native adapters
+
+A Yog Script mod need not author a Rust crate root merely because one
+adapter still needs the native game SDK. With no `src/lib.rs`, the toolchain
+automatically includes an optional **`src/native/mod.rs`** as the private
+`crate::native` module, using Rust's ordinary directory-module resolution
+for its children. No manifest flag or dependency-import declaration is
+needed. The source module exposes the remaining native registration hook:
+
+```rust
+// src/native/mod.rs
+mod adapter;
+pub(super) use adapter::register;
+```
+
+```rust
+// src/native/adapter.rs
+pub(crate) fn register(_registry: &mut yog_api::Registry) {
+    // Bridge only the facilities that still require the native host.
+}
+```
+
+The hook needs visibility to the crate root, as above. Its
+implementation can call the generated `yog_script_native` dependency, use
+`crate::res` from the generated resource index and `crate::content` from
+the generated content definitions. `obj/generated/mod.g.rs` owns the
+entry point: generated Script registrations, then the native hook (once),
+then generated Script-backed screens. Automatic content registration
+continues to run through the SDK after `Mod::register`. This is a staged
+host boundary, not a way to invoke arbitrary Rust code directly from YS.
+The native hook must not independently register one of the Script-backed
+screens already owned by the generated root. Mods with manually managed
+or conditional Script-view registration keep their authored root until
+that ownership is migrated; otherwise a second adapter would register the
+same screen ID.
+
+Pure Script mods need no native module. Existing mods with an authored
+`src/lib.rs` retain their exact crate root and own all registration;
+the optional convention does not apply to them. Both build and IDE
+workspace preparation use the same generator. A loose `src/native.rs`
+does not opt into the convention: keeping the adapter in the directory
+preserves ordinary Rust child-module lookup when the crate root is
+generated in another directory.
+
 For a real local mixed service check, build `yog-script-compiler` and
 `yog-runtime` from this checkout, build the Java API, then run
 
