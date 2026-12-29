@@ -15,20 +15,29 @@ pub(in crate::native) struct Callback {
     output: Output,
 }
 
-/// A flat primitive array returned by a native host callable is transferred
-/// as an owned Vec. It cannot borrow or alias the input's Rust storage.
+/// Callback results are scalar values, proven immutable native records, or
+/// flat primitive arrays transferred as owned Vec storage. None borrow the
+/// host's input storage.
 #[derive(Clone)]
 enum Output {
     Void,
     Scalar(String),
+    ValueRecord(String),
     OwnedArray(String),
 }
 
 impl Output {
-    fn read(item: Option<&Written>) -> Result<Self> {
+    fn read(item: Option<&Written>, scope: &Scope<'_>) -> Result<Self> {
         let Some(item) = item else {
             return Ok(Self::Void);
         };
+        if let TypeKind::Path { path, args } = &item.kind
+            && path.len() == 1
+            && args.is_empty()
+            && scope.record_types.contains(path[0].text.as_str())
+        {
+            return Ok(Self::ValueRecord(scope.decl_type(item)?));
+        }
         let ty = super::decl_type(item)?;
         if matches!(item.kind, TypeKind::Array { rank: 1, .. }) {
             Ok(Self::OwnedArray(ty))
@@ -40,15 +49,19 @@ impl Output {
     fn rust_type(&self) -> &str {
         match self {
             Self::Void => "()",
-            Self::Scalar(ty) | Self::OwnedArray(ty) => ty,
+            Self::Scalar(ty) | Self::ValueRecord(ty) | Self::OwnedArray(ty) => ty,
         }
     }
 }
 
 impl Callback {
-    /// Nonescaping scalar/text inputs and owned array results
+    /// Nonescaping scalar/text inputs and owned value results
     /// use the selected backend ABI. Arity follows the checked System delegate.
-    pub(in crate::native) fn read(ty: &Written, types: &Types) -> Option<Result<Self>> {
+    pub(in crate::native) fn read(
+        ty: &Written,
+        types: &Types,
+        scope: &Scope<'_>,
+    ) -> Option<Result<Self>> {
         let TypeKind::Path { path, args } = &ty.kind else {
             return None;
         };
@@ -83,7 +96,7 @@ impl Callback {
                         }
                     })
                     .collect::<Result<Vec<_>>>()?,
-                output: Output::read(output)?,
+                output: Output::read(output, scope)?,
             })
         })())
     }
@@ -129,6 +142,7 @@ pub(super) fn call(
         };
         let output = match types.of(expression_node) {
             Some(Type::Void) => "()".into(),
+            Some(t) if scope.record_name(t).is_some() => scope.checked_type(t)?,
             Some(t) => checked_type(t)?,
             None => return Err("native callback result needs a checked type".into()),
         };

@@ -331,23 +331,26 @@ fn source<'a>(
                 .params
                 .iter()
                 .map(|p| {
-                    let ty = match emit::callbacks::Callback::read(&p.ty, &checked.types) {
-                        Some(callback) => {
-                            let callback = callback?;
-                            let ty = callback.rust_type();
-                            method_scope
-                                .callbacks
-                                .insert(yog_script_analyze::Types::binding_id(&p.name), callback);
-                            ty
-                        }
-                        None if emit::text::written_string(&p.ty) => {
-                            method_scope
-                                .borrowed_text
-                                .insert(yog_script_analyze::Types::binding_id(&p.name));
-                            "&str".into()
-                        }
-                        None => emit::decl_type(&p.ty)?,
-                    };
+                    let ty =
+                        match emit::callbacks::Callback::read(&p.ty, &checked.types, &method_scope)
+                        {
+                            Some(callback) => {
+                                let callback = callback?;
+                                let ty = callback.rust_type();
+                                method_scope.callbacks.insert(
+                                    yog_script_analyze::Types::binding_id(&p.name),
+                                    callback,
+                                );
+                                ty
+                            }
+                            None if emit::text::written_string(&p.ty) => {
+                                method_scope
+                                    .borrowed_text
+                                    .insert(yog_script_analyze::Types::binding_id(&p.name));
+                                "&str".into()
+                            }
+                            None => emit::decl_type(&p.ty)?,
+                        };
                     Ok(format!("mut {}: {ty}", emit::ident("v", &p.name.text)?))
                 })
                 .collect::<Result<Vec<_>>>()?

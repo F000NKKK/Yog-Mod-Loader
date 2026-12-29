@@ -666,7 +666,7 @@ fn method_parameters(
     params
         .iter()
         .map(|param| {
-            if let Some(callback) = emit::callbacks::Callback::read(&param.ty, types) {
+            if let Some(callback) = emit::callbacks::Callback::read(&param.ty, types, scope) {
                 if param.pass.is_some()
                     || param.extension
                     || param.params

@@ -877,6 +877,14 @@ static i64 Double(i64 x) => x * 2;
   allocation. The JVM host should return a detached result as it would
   at the native ownership boundary. Collection inputs, nested arrays,
   escaping callbacks and wire provider signatures remain unsupported.
+  A callback may also return an exact emitted immutable positional record
+  (including nested scalar value records): `Func<CircuitFingerprint>`
+  lowers to `impl FnMut() -> YsCircuitFingerprint`. Rust passes the
+  generated Copy value directly; no record boxing or wire serialization
+  is introduced. This also applies to sealed-class methods and forwarding
+  the same checked callback. Record inputs, nullable records, record arrays,
+  arbitrary reference classes and import-only text records are not enabled
+  by this result contract.
 - The attributes are `Yog.Native`'s (`Service`, `Import`, `Event`,
   `Provide`): `using Yog.Native;`.
 - Run by the interpreter (`yog test`), an `extern` call panics unless the
