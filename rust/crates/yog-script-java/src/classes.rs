@@ -519,6 +519,9 @@ impl Gen<'_> {
         let fields = self.params(&m.params);
         self.code
             .line(format!("{PUBLIC} {RECORD} {request}({fields}) {{}}"));
+        let codec = self
+            .service_layout(m, &request)
+            .map_or_else(String::new, |(wire, reply)| format!(", {wire}, {reply}"));
         let reply = m
             .ret
             .as_ref()
@@ -530,7 +533,7 @@ impl Gen<'_> {
             .collect();
         self.code.open(head);
         let call = format!(
-            "{BUS_CALL}({address}, {NEW} {request}({}), {reply}{CLASS_LITERAL})",
+            "{BUS_CALL}({address}, {NEW} {request}({}), {reply}{CLASS_LITERAL}{codec})",
             args.join(", ")
         );
         if m.ret.is_some() {

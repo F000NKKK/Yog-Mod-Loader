@@ -164,3 +164,47 @@ fn native_provider_contract_matches_named_jvm_request_record() {
     assert_eq!(provider.reply, WireType::Array(Scalar::F64));
     assert_eq!(provider.reply.to_string(), "Vec<f64>");
 }
+
+#[test]
+fn scalar_provider_layout_preserves_every_numeric_width() {
+    use yog_script_build::native::{Scalar, WireType};
+    let cases = [
+        ("i8", Scalar::I8),
+        ("i16", Scalar::I16),
+        ("i32", Scalar::I32),
+        ("i64", Scalar::I64),
+        ("u8", Scalar::U8),
+        ("u16", Scalar::U16),
+        ("u32", Scalar::U32),
+        ("u64", Scalar::U64),
+        ("f32", Scalar::F32),
+        ("f64", Scalar::F64),
+        ("bool", Scalar::Bool),
+    ];
+    for (name, scalar) in cases {
+        let source = format!(
+            "using Yog.Native; mod M {{ [Provide(\"test:echo\")] public static {name} Echo({name} value) => value; }}"
+        );
+        let output = lower_project(&[NativeSource {
+            name: "M.ys",
+            text: &source,
+        }])
+        .unwrap_or_else(|e| panic!("{name}: {e:#?}"));
+        let provider = &output.providers()["test:echo"];
+        assert_eq!(provider.parameters[0].ty, WireType::Scalar(scalar));
+        assert_eq!(provider.reply, WireType::Scalar(scalar));
+        assert_eq!(provider.reply.to_string(), name);
+    }
+    for source in [
+        "using Yog.Native; mod M { [Provide(\"test:array\")] public static u16[] Echo(u16[] value) => value; }",
+        "using Yog.Native; mod M { [Provide(\"test:mixed\")] public static u16 Echo(u16 value, i32[] other) => value; }",
+    ] {
+        assert!(
+            lower_project(&[NativeSource {
+                name: "M.ys",
+                text: source
+            }])
+            .is_err()
+        );
+    }
+}

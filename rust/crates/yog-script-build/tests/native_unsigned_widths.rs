@@ -115,9 +115,8 @@ fn main() {
 }
 
 #[test]
-fn unsigned_local_storage_does_not_change_the_provider_wire_or_admit_unproven_arithmetic() {
+fn unsigned_local_storage_does_not_admit_unproven_arithmetic() {
     for source in [
-        "mod M { [Provide(\"m:bad\")] public static u64 Bad(u64 x) => x; }",
         "mod M { public static u64 Bad(u64 x, u64 y) { let mut n = x; n /= y; return n; } }",
         "mod M { public static u64 Bad(u64 x, u64 y) { let mut n = x; n %= y; return n; } }",
         "mod M { public static u64 Bad(u64 x, u64 y) => checked(x + y); }",

@@ -10,6 +10,17 @@ mod StatefulLifecycle {
         Client.Key += OnKey;
     }
     [Provide("stateful:double")] public static i32 Double(i32 value) => value * 2;
+    [Provide("stateful:i8")] public static i8 EchoI8(i8 value) => value;
+    [Provide("stateful:i16")] public static i16 EchoI16(i16 value) => value;
+    [Provide("stateful:i32")] public static i32 EchoI32(i32 value) => value;
+    [Provide("stateful:i64")] public static i64 EchoI64(i64 value) => value;
+    [Provide("stateful:u8")] public static u8 EchoU8(u8 value) => value;
+    [Provide("stateful:u16")] public static u16 EchoU16(u16 value) => value;
+    [Provide("stateful:u32")] public static u32 EchoU32(u32 value) => value;
+    [Provide("stateful:u64")] public static u64 EchoU64(u64 value) => value;
+    [Provide("stateful:f32")] public static f32 EchoF32(f32 value) => value;
+    [Provide("stateful:f64")] public static f64 EchoF64(f64 value) => value;
+    [Provide("stateful:bool")] public static bool EchoBool(bool value) => value;
     private void OnStart(Server.StartedArgs args) {
         if (args.WorldDir.StartsWith("reset")) { _ticks = 0; _samples.Clear(); _counts.Clear(); }
     }

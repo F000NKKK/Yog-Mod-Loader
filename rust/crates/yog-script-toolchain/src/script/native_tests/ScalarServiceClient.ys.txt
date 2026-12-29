@@ -1,0 +1,14 @@
+using Yog.Native;
+public static class ScalarServiceClient {
+    [Service("stateful:i8")] public static extern i8 EchoI8(i8 value);
+    [Service("stateful:i16")] public static extern i16 EchoI16(i16 value);
+    [Service("stateful:i32")] public static extern i32 EchoI32(i32 value);
+    [Service("stateful:i64")] public static extern i64 EchoI64(i64 value);
+    [Service("stateful:u8")] public static extern u8 EchoU8(u8 value);
+    [Service("stateful:u16")] public static extern u16 EchoU16(u16 value);
+    [Service("stateful:u32")] public static extern u32 EchoU32(u32 value);
+    [Service("stateful:u64")] public static extern u64 EchoU64(u64 value);
+    [Service("stateful:f32")] public static extern f32 EchoF32(f32 value);
+    [Service("stateful:f64")] public static extern f64 EchoF64(f64 value);
+    [Service("stateful:bool")] public static extern bool EchoBool(bool value);
+}

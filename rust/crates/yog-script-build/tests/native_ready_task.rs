@@ -291,10 +291,11 @@ fn ready_binary32_tasks_match_jvm_ieee_semantics() {
 fn async_payload_subset_does_not_inherit_other_local_or_provider_types() {
     let unsupported = "using System.Threading.Tasks; public sealed class Work { public static async Task<string> Run(string value) => await Task.FromResult(value); }";
     assert!(lower("Work.ys", unsupported).is_err());
-    let byte_provider = "mod Work { [Provide(\"test:byte\")] static u8 Run(u8 value) => value; }";
-    assert!(lower("Work.ys", byte_provider).is_err());
-    let provider = "mod Work { [Provide(\"test:f32\")] static f32 Run(f32 value) => value; }";
-    assert!(lower("Work.ys", provider).is_err());
+    let byte_provider =
+        "using Yog.Native; mod Work { [Provide(\"test:byte\")] static u8 Run(u8 value) => value; }";
+    assert!(lower("Work.ys", byte_provider).is_ok());
+    let provider = "using Yog.Native; mod Work { [Provide(\"test:f32\")] static f32 Run(f32 value) => value; }";
+    assert!(lower("Work.ys", provider).is_ok());
     let division = "using System.Threading.Tasks; public sealed class Work { public static async Task<i32> Run(i32 value, i32 divisor) => await Task.FromResult(value / divisor); }";
     assert!(lower("Work.ys", division).is_err());
 }

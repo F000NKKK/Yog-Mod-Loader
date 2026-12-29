@@ -16,6 +16,17 @@ public final class ExportScalarProbe {
     record PipePosition(String Dim, int X, int Y, int Z) {}
     record Metadata(long Count, Port[] Ports, String[] Labels, Short Code) {}
 
+    // A service request is a record even when it contains one argument.
+    record ScalarService(byte a, short b, int c, long d, int e, int f,
+                         long g, long h, float i, double j, boolean k) {}
+    private static final YogExportRecord SERVICE = new YogExportRecord(ScalarService.class,
+            YogExportScalar.I8, YogExportScalar.I16, YogExportScalar.I32, YogExportScalar.I64,
+            YogExportScalar.U8, YogExportScalar.U16, YogExportScalar.U32, YogExportScalar.U64,
+            YogExportScalar.F32, YogExportScalar.F64, YogExportScalar.BOOL);
+    private static final ScalarService BOUNDARIES = new ScalarService(
+            Byte.MIN_VALUE, Short.MAX_VALUE, Integer.MIN_VALUE, Long.MAX_VALUE,
+            255, 65535, 4294967295L, -1L, -0.0f, Double.POSITIVE_INFINITY, true);
+
     private static final YogExportRecord PORT = new YogExportRecord(Port.class,
             YogExportScalar.STRING, YogExportScalar.U64);
     private static final YogExportRecord META = new YogExportRecord(Metadata.class,
@@ -76,6 +87,7 @@ public final class ExportScalarProbe {
             request(new YogExportType[]{OPTIONAL_BYTE_RESULT}, new Result.Ok<Integer, String>(255));
             request(new YogExportType[]{OPTIONAL_BYTE_RESULT}, new Result.Err<Integer, String>("@ошибка🌍"));
             request(new YogExportType[]{OPTIONAL_BOTH_RESULT}, new Result.Err<Integer, String>(null));
+            request(new YogExportType[]{SERVICE}, BOUNDARIES);
             return;
         }
         checkRead(args[0], YogExportScalar.U64, -1L);
@@ -99,6 +111,7 @@ public final class ExportScalarProbe {
         checkRead(args[20], OPTIONAL_BYTE_RESULT, new Result.Ok<Integer, String>(255));
         checkRead(args[21], OPTIONAL_BYTE_RESULT, new Result.Err<Integer, String>("@ошибка🌍"));
         checkRead(args[22], OPTIONAL_BOTH_RESULT, new Result.Err<Integer, String>(null));
+        checkRead(args[23], SERVICE, BOUNDARIES);
         if (!new Result.Ok<Integer, String>(null).equals(YogExportCalls.tryReadReply(
                     YogMessage.of(YogBus.OK, HEX.parseHex(args[18])), OPTIONAL_BYTE_RESULT))
                 || YogExportCalls.tryReadReply(YogMessage.of(YogBus.NO_HANDLER), OPTIONAL_BYTE_RESULT) != null)

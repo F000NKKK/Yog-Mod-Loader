@@ -171,6 +171,37 @@ pub fn pipe_emit(
     Err("@нет сети🌍".into())
 }
 
+#[derive(Debug, PartialEq, Schema)]
+pub struct ScalarService {
+    a: i8,
+    b: i16,
+    c: i32,
+    d: i64,
+    e: u8,
+    f: u16,
+    g: u32,
+    h: u64,
+    i: f32,
+    j: f64,
+    k: bool,
+}
+
+#[yog_export]
+pub fn scalar_service(value: ScalarService) -> ScalarService {
+    assert_eq!(value.a, i8::MIN);
+    assert_eq!(value.b, i16::MAX);
+    assert_eq!(value.c, i32::MIN);
+    assert_eq!(value.d, i64::MAX);
+    assert_eq!(value.e, u8::MAX);
+    assert_eq!(value.f, u16::MAX);
+    assert_eq!(value.g, u32::MAX);
+    assert_eq!(value.h, u64::MAX);
+    assert_eq!(value.i.to_bits(), (-0.0f32).to_bits());
+    assert_eq!(value.j, f64::INFINITY);
+    assert!(value.k);
+    value
+}
+
 fn serve(name: &str, payload: &[u8]) -> Vec<u8> {
     let registry = yog_api::__yog_export_registry().lock();
     let entry = registry
@@ -288,6 +319,7 @@ fn java_typed_frames_round_trip_through_actual_native_exports() {
         "result_optional",
         "result_optional",
         "result_optional_both",
+        "scalar_service",
     ];
     let requests: Vec<_> = frames.lines().collect();
     assert_eq!(requests.len(), names.len());

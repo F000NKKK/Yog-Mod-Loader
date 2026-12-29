@@ -211,7 +211,7 @@ fn result_scalar(written: &Written) -> Option<(&'static str, bool)> {
 }
 
 /// Scalars use the original source widths, not erased Java classes.
-fn scalar(written: &Written) -> Option<&'static str> {
+pub(crate) fn scalar(written: &Written) -> Option<&'static str> {
     let TypeKind::Path { path, args } = &written.kind else {
         return None;
     };

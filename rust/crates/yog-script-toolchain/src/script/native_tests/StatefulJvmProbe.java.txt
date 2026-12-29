@@ -4,6 +4,8 @@ import dev.yog.bus.YogEvents.Server.Life.Saving;
 import dev.yog.bus.YogEvents.Client.Input.Key;
 import yogscript.mixed_probe.StatefulLifecycleScript.StatefulLifecycle;
 import yogscript.mixed_probe.IndependentLifecycleScript.IndependentLifecycle;
+import yogscript.mixed_probe.ScalarServiceClientScript.ScalarServiceClient;
+import yogscript.mixed_probe.StatefulLifecycleScript;
 
 public class StatefulJvmProbe {
     private static void equal(int value, int expected) {
@@ -18,6 +20,31 @@ public class StatefulJvmProbe {
         // Minimal test-host bootstrap; the bus and record codecs are the real SDK/runtime.
         System.load(args[0]);
         dev.yog.NativeBridge.nativeInit(args[1]);
+        new StatefulLifecycleScript.$Load();
+        if (ScalarServiceClient.EchoI8(Byte.MIN_VALUE) != Byte.MIN_VALUE
+            || ScalarServiceClient.EchoI8(Byte.MAX_VALUE) != Byte.MAX_VALUE
+            || ScalarServiceClient.EchoI16(Short.MIN_VALUE) != Short.MIN_VALUE
+            || ScalarServiceClient.EchoI16(Short.MAX_VALUE) != Short.MAX_VALUE
+            || ScalarServiceClient.EchoI32(Integer.MIN_VALUE) != Integer.MIN_VALUE
+            || ScalarServiceClient.EchoI64(Long.MIN_VALUE) != Long.MIN_VALUE
+            || ScalarServiceClient.EchoU8(255) != 255
+            || ScalarServiceClient.EchoU16(65535) != 65535
+            || ScalarServiceClient.EchoU32(0xffffffffL) != 0xffffffffL
+            || ScalarServiceClient.EchoU64(-1L) != -1L
+            || Float.floatToRawIntBits(ScalarServiceClient.EchoF32(-0.0f)) != 0x80000000
+            || Double.doubleToRawLongBits(ScalarServiceClient.EchoF64(-0.0)) != Long.MIN_VALUE
+            || !Float.isNaN(ScalarServiceClient.EchoF32(Float.NaN))
+            || !Double.isNaN(ScalarServiceClient.EchoF64(Double.NaN))
+            || !ScalarServiceClient.EchoBool(true) || ScalarServiceClient.EchoBool(false))
+            throw new AssertionError("scalar service changed a typed value");
+        var bad = new dev.yog.data.YogFrame.Packer();
+        int at = bad.begin();
+        bad.putI(256);
+        bad.end(at);
+        var rejected = dev.yog.YogBus.call(dev.yog.YogBus.resolve("stateful:u8"), bad);
+        if (rejected.status() != dev.yog.YogBus.BAD_PAYLOAD)
+            throw new AssertionError("out-of-range u8 accepted: " + rejected.status());
+        System.out.println("PASS JVM typed scalar services and range rejection");
         var first = new StatefulLifecycle();
         var second = new IndependentLifecycle();
         equal(first._ticks, 10);

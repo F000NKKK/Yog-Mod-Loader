@@ -880,17 +880,21 @@ fn stateful_mod_event_signatures_compile_and_dispatch_on_jvm() {
         include_str!("native_tests/IndependentLifecycle.ys.txt"),
     )
     .unwrap();
+    fs::write(
+        f.0.join("src/ScalarServiceClient.ys"),
+        include_str!("native_tests/ScalarServiceClient.ys.txt"),
+    )
+    .unwrap();
     let meta = parse_yog_toml("[mod]\nid='mixed-probe'\n[script]\ntarget='jvm'\n").unwrap();
     let plan = TargetPlan::read(&f.0, &meta).unwrap();
     crate::script::check_project(&f.0, &[], &plan).unwrap();
     let java = crate::script::jvm::generate(&f.0, &meta, &[], &plan).unwrap();
-    let published: Vec<_> = ["IndependentLifecycle", "StatefulLifecycle"]
+    let published = java
+        .files()
         .iter()
-        .map(|name| {
-            f.0.join(yog_ids::project::SCRIPT_GENERATED)
-                .join(format!("jvm/src/{name}.g.java"))
-        })
-        .collect();
+        .map(|file| artifacts::published_input(&f.0, Backend::Java, &file.source_path))
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
     let jar = f.0.join("stateful.jar");
     let work = f.0.join("jvm");
     let build = yog_script_build::JvmCompile {

@@ -2,6 +2,7 @@ package dev.yog.api;
 
 import dev.yog.YogMessage;
 import dev.yog.data.YogFrame;
+import dev.yog.data.YogData;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -60,6 +61,21 @@ public final class YogBus {
         return read(r, reply);
     }
 
+    /** Calls a generated service with its exact wire layout, rather than erased Java scalar types. */
+    public static <R> R call(String address, Object request, Class<R> reply,
+                            YogExportRecord requestLayout, YogExportType replyLayout) {
+        YogFrame.Packer p = YogFrame.Packer.take();
+        try {
+            requestLayout.pack(p, request);
+        } catch (RuntimeException | Error failure) {
+            p.release();
+            throw failure;
+        }
+        YogMessage r = dev.yog.YogBus.call(at(address), p);
+        if (!r.ok() || r.isEmpty()) return null;
+        return read(r, reply, replyLayout);
+    }
+
     /** Emits {@code event} (a {@code type}) at {@code address}: what the listeners made of it (itself when none changed it). */
     public static <E> E emit(String address, Class<E> type, E event) {
         YogMessage r = dev.yog.YogBus.emit(at(address), packed(event));
@@ -94,6 +110,30 @@ public final class YogBus {
             if (reply != null) YogRecordFrames.pack(out.frame(), reply, reply.getClass());
             return dev.yog.YogBus.OK;
         });
+    }
+
+    /** Registers a generated service with its exact request and reply codecs. */
+    public static <Q, R> boolean provide(String address, Class<Q> type,
+                                         YogExportRecord requestLayout, YogExportType replyLayout,
+                                         Provider<Q, R> provider) {
+        return dev.yog.YogBus.provide(at(address), (in, out) -> {
+            Q request;
+            try {
+                request = read(in, type, requestLayout);
+            } catch (YogData.DecodeException | IllegalArgumentException malformed) {
+                return dev.yog.YogBus.BAD_PAYLOAD;
+            }
+            R reply = provider.answer(request);
+            if (reply != null) replyLayout.pack(out.frame(), reply);
+            return dev.yog.YogBus.OK;
+        });
+    }
+
+    private static <T> T read(YogMessage m, Class<T> type, YogExportType layout) {
+        YogFrame.Unpacker in = m.frame();
+        Object value = layout.unpack(in);
+        in.finish();
+        return type.cast(value);
     }
 
     /** {@code value} (a record) as a frame's bytes: what a packet carries. */

@@ -7,9 +7,11 @@
 use yog_script_analyze::ast::{Decl, Method};
 use yog_script_ids::java::METHOD_REF;
 use yog_script_ids::java::{
-    CLASS, CLASS_LITERAL, FINAL, IMPLEMENTS, NEW, NULL, PUBLIC, RECORD, RETURN, STATIC,
+    CLASS, CLASS_LITERAL, FINAL, IMPLEMENTS, NEW, NULL, PRIVATE, PUBLIC, RECORD, RETURN, STATIC,
 };
-use yog_script_ids::jvm::{BUS_PROVIDE, LOAD, OBJECTS_REGISTER, REQUEST};
+use yog_script_ids::jvm::{
+    BUS_PROVIDE, EXPORT_RECORD, EXPORT_SCALAR, LOAD, OBJECTS_REGISTER, REQUEST,
+};
 use yog_script_ids::system::PROVIDE;
 
 use crate::Gen;
@@ -28,6 +30,7 @@ impl Gen<'_> {
         let fields = self.params(&m.params);
         self.code
             .line(format!("{PUBLIC} {RECORD} {request}({fields}) {{}}"));
+        let layout = self.service_layout(m, &request);
         let owner = match &self.owner {
             Some((o, arity)) => self.index.place(o, *arity),
             None => self.class_name.clone(),
@@ -44,10 +47,41 @@ impl Gen<'_> {
         } else {
             format!("{q} -> {{ {call}; {RETURN} {NULL}; }}")
         };
+        let codec = layout.map_or_else(String::new, |(wire, reply)| {
+            format!("{owner}.{wire}, {reply}, ")
+        });
         self.on_load.push(format!(
-            "{BUS_PROVIDE}({}, {owner}.{request}{CLASS_LITERAL}, {answer});",
+            "{BUS_PROVIDE}({}, {owner}.{request}{CLASS_LITERAL}, {codec}{answer});",
             self.code.str(&address)
         ));
+    }
+
+    /// Keep a typed layout once per authored scalar service. Both generated
+    /// ends use the same schema; the existing reflective API remains for
+    /// older composite signatures until their exact layouts are supported.
+    pub(crate) fn service_layout(
+        &mut self,
+        method: &Method,
+        request: &str,
+    ) -> Option<(String, String)> {
+        let reply = crate::native_import::scalar(method.ret.as_ref()?)?;
+        let fields = method
+            .params
+            .iter()
+            .map(|p| crate::native_import::scalar(&p.ty))
+            .collect::<Option<Vec<_>>>()?;
+        let wire = format!("{request}$Wire");
+        let mut args = vec![format!("{request}{CLASS_LITERAL}")];
+        args.extend(
+            fields
+                .iter()
+                .map(|field| format!("{EXPORT_SCALAR}.{field}")),
+        );
+        self.code.line(format!(
+            "{PRIVATE} {STATIC} {FINAL} {EXPORT_RECORD} {wire} = {NEW} {EXPORT_RECORD}({});",
+            args.join(", ")
+        ));
+        Some((wire, format!("{EXPORT_SCALAR}.{reply}")))
     }
 
     /// The file's `$Load`, when it has something to do when the mods load.
