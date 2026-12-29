@@ -196,7 +196,7 @@ pub(super) fn detached_array(value: &Expr, types: &Types, scope: &Scope<'_>) -> 
 }
 
 /// Forward only the exact parameter, by a fresh borrow that cannot escape
-/// the selected native synchronous class method. All other scalar arguments
+/// the selected native synchronous method. All other scalar arguments
 /// are evaluated before the reborrows, so they cannot alias a live borrow.
 pub(super) fn check_forwarded_arguments(
     args: &[Arg],
@@ -234,7 +234,7 @@ pub(super) fn forward(
         let owner = method
             .owner
             .as_deref()
-            .ok_or("native callback forwarding requires a class")?;
+            .ok_or("native callback forwarding requires an authored owner")?;
         let native_class_method = scope.classes.is_some_and(|classes| {
             classes.sealed.contains(owner)
                 && (classes
@@ -246,8 +246,16 @@ pub(super) fn forward(
                         .get(owner)
                         .is_some_and(|methods| methods.contains(method.name.as_str())))
         });
-        if scope.owner.is_none()
-            || !native_class_method
+        let native_stateless_method = scope.stateless_mod.is_some()
+            && (scope.stateless_mod == Some(owner)
+                && scope.static_methods.contains(method.name.as_str())
+                || scope.classes.is_some_and(|classes| {
+                    classes
+                        .stateless_mod_methods
+                        .get(owner)
+                        .is_some_and(|methods| methods.contains(method.name.as_str()))
+                }));
+        if !(scope.owner.is_some() && native_class_method || native_stateless_method)
             || method.owner_arity != 0
             || method.overload != 0
             || method.generics != 0
@@ -259,9 +267,7 @@ pub(super) fn forward(
             || types.recast(&arg.value).is_some()
             || types.of(&arg.value) != method.taken.get(index)
         {
-            return Err(
-                "native callback must forward to its exact nonescaping class parameter".into(),
-            );
+            return Err("native callback must forward to its exact nonescaping parameter".into());
         }
         Ok(format!("&mut *{}", ident("v", name)?))
     })())

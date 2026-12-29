@@ -614,7 +614,7 @@ fn float_constant(value: &Expr, types: &yog_script_analyze::Types) -> bool {
 /// The host-facing signature stays stable. Within the selected native
 /// project, forwarding borrows the same generic FnMut type: recursive calls
 /// cannot grow a chain of increasingly nested &mut callback types.
-fn callback_method(
+pub(super) fn callback_method(
     declaration: &Decl,
     method: &Method,
     scope: &emit::Scope<'_>,
@@ -642,14 +642,15 @@ fn callback_method(
         }
     }
     let symbol = emit::ident("__yog_callback", &method.name.text)?;
-    let receiver = if scope.instance_receiver {
-        "self."
+    let (receiver, wrapper_visibility, helper_hint) = if scope.stateless_mod.is_some() {
+        ("", "pub ", hint)
+    } else if scope.instance_receiver {
+        ("self.", visibility(declaration), "")
     } else {
-        "Self::"
+        ("Self::", visibility(declaration), "")
     };
     Ok(format!(
-        "{hint}{}fn {}({}) -> {result} {{\n{receiver}{symbol}({})\n}}\nfn {symbol}<{}>({}) -> {result} {{\n{body}}}\n",
-        visibility(declaration),
+        "{hint}{wrapper_visibility}fn {}({}) -> {result} {{\n{receiver}{symbol}({})\n}}\n{helper_hint}fn {symbol}<{}>({}) -> {result} {{\n{body}}}\n",
         emit::ident("ys", &method.name.text)?,
         params.join(", "),
         arguments.join(", "),

@@ -362,7 +362,7 @@ impl<'a> PublicClassMembers<'a> {
                 let public = body
                     .iter()
                     .filter(|member| member.has(Modifier::Public))
-                    .filter_map(super::stateless_callable)
+                    .filter_map(|decl| super::stateless_callable(decl, &checked.types))
                     .map(|method| method.name.text.as_str())
                     .collect();
                 self.stateless_mod_methods

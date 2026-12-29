@@ -272,7 +272,7 @@ fn source<'a>(
     scope.stateless_mod = Some(&name.text);
     scope.static_methods.extend(
         body.iter()
-            .filter_map(stateless_callable)
+            .filter_map(|decl| stateless_callable(decl, &checked.types))
             .map(|method| method.name.text.as_str()),
     );
 
@@ -328,7 +328,7 @@ fn source<'a>(
                 yog_script_analyze::Types::binding_id(&method.params[0].name),
                 event,
             ));
-            event::projected_parameters(event)?.join(", ")
+            event::projected_parameters(event)?
         } else {
             method
                 .params
@@ -357,7 +357,6 @@ fn source<'a>(
                     Ok(format!("mut {}: {ty}", emit::ident("v", &p.name.text)?))
                 })
                 .collect::<Result<Vec<_>>>()?
-                .join(", ")
         };
         if let Some(address) = address(decl)?
             && providers
@@ -371,10 +370,24 @@ fn source<'a>(
             MethodBody::Block(block) => emitter.block(block)?,
             MethodBody::Expr(expr) => emitter.return_expr(expr)?,
         }
-        code.push_str(&format!(
-            "#[allow(non_snake_case, unused_mut, unused_parens, unused_labels)]\npub fn {symbol}({params}) -> {ret} {{\n{}}}\n",
-            emitter.code
-        ));
+        let hint = "#[allow(non_snake_case, unused_mut, unused_parens, unused_labels)]\n";
+        if method_scope.callbacks.is_empty() {
+            code.push_str(&format!(
+                "{hint}pub fn {symbol}({}) -> {ret} {{\n{}}}\n",
+                params.join(", "),
+                emitter.code
+            ));
+        } else {
+            code.push_str(&class::callback_method(
+                decl,
+                method,
+                &method_scope,
+                params,
+                &ret,
+                &emitter.code,
+                hint,
+            )?);
+        }
     }
     if functions.is_empty() {
         return Err("native lowering needs at least one numeric function".into());
@@ -385,9 +398,9 @@ fn source<'a>(
 }
 
 /// A direct mod-to-mod call has the stateless scalar ABI, with borrowed
-/// text parameters and owned optional text results; no escaping callback,
-/// array or service frame.
-fn stateless_callable(decl: &Decl) -> Option<&Method> {
+/// text parameters and owned optional text results; callbacks may only be
+/// borrowed by another checked synchronous native function and never escape.
+fn stateless_callable<'a>(decl: &'a Decl, types: &yog_script_analyze::Types) -> Option<&'a Method> {
     let DeclKind::Method(method) = &decl.kind else {
         return None;
     };
@@ -398,10 +411,12 @@ fn stateless_callable(decl: &Decl) -> Option<&Method> {
                 && !emit::text::written_optional_string(ty)
                 && emit::optional_scalar_type(ty).is_none()
         })
-        || method
-            .params
-            .iter()
-            .any(|p| !stateless_scalar(&p.ty) && !emit::text::written_string(&p.ty))
+        || method.params.iter().any(|p| {
+            !stateless_scalar(&p.ty)
+                && !emit::text::written_string(&p.ty)
+                && !emit::callbacks::Callback::read(&p.ty, types, &emit::Scope::default())
+                    .is_some_and(|signature| signature.is_ok())
+        })
     {
         return None;
     }
