@@ -1,11 +1,11 @@
-//! Native positional records with transitively immutable scalar payloads.
+//! Native positional records with transitively immutable Copy payloads.
 //! No object identity, escaping references, mutable components or implicit
 //! cloning are introduced into this subset. Equality follows the JVM record
 //! contract, including canonical NaNs and distinct signed zero.
 use std::collections::{BTreeMap, BTreeSet};
 
 use yog_script_analyze::{
-    Checked, Type,
+    Checked, Type, Types,
     ast::{self, Decl, DeclKind, Expr, ExprKind, MethodBody, Modifier, Param, TypeKind},
 };
 
@@ -20,6 +20,8 @@ pub(super) struct Records<'a> {
     properties: BTreeMap<&'a str, BTreeSet<&'a str>>,
     public_properties: BTreeMap<&'a str, BTreeSet<&'a str>>,
     hashable: BTreeSet<&'a str>,
+    equatable: BTreeSet<&'a str>,
+    component_layouts: BTreeMap<&'a str, Vec<String>>,
 }
 
 impl<'a> Records<'a> {
@@ -46,11 +48,11 @@ impl<'a> Records<'a> {
             if let Some(decl) = super::single_native_type(unit)
                 && let Ok((name, params, body)) = shape(decl)
             {
-                pending.insert(name, (params, body));
+                pending.insert(name, (params, body, &unit.types));
             }
         }
         let mut records = Self::default();
-        for (&name, &(params, body)) in &pending {
+        for (&name, &(params, body, _)) in &pending {
             // Text records belong only to the non-escaping import ABI until
             // general native reference/value semantics are implemented.
             if imported.contains(name)
@@ -64,10 +66,28 @@ impl<'a> Records<'a> {
             }
         }
         loop {
-            let previous = (records.shapes.len(), records.hashable.len());
-            for (&name, &(params, body)) in &pending {
-                if params.iter().all(|p| records.declared_type(&p.ty).is_ok()) {
+            let previous = (
+                records.shapes.len(),
+                records.hashable.len(),
+                records.equatable.len(),
+            );
+            for (&name, &(params, body, types)) in &pending {
+                if params
+                    .iter()
+                    .all(|p| records.declared_type(&p.ty, types).is_ok())
+                {
                     records.shapes.insert(name, params);
+                    records.component_layouts.insert(
+                        name,
+                        params
+                            .iter()
+                            .map(|p| {
+                                records
+                                    .declared_type(&p.ty, types)
+                                    .expect("validated component")
+                            })
+                            .collect(),
+                    );
                     records.methods.insert(
                         name,
                         body.iter()
@@ -114,18 +134,26 @@ impl<'a> Records<'a> {
                             })
                             .collect(),
                     );
-                    if records.hashable_components(params)
-                        && !body.iter().any(|member| {
+                    let no_hooks = !body.iter().any(|member| {
                             matches!(&member.kind, DeclKind::Method(method)
                                 if equality_hook(&method.name.text))
                                 || matches!(&member.kind, DeclKind::Property { name, .. } if equality_hook(&name.text))
-                        })
-                    {
+                        });
+                    if no_hooks && records.proven_components(params, types, false) {
+                        records.equatable.insert(name);
+                    }
+                    if no_hooks && records.proven_components(params, types, true) {
                         records.hashable.insert(name);
                     }
                 }
             }
-            if previous == (records.shapes.len(), records.hashable.len()) {
+            if previous
+                == (
+                    records.shapes.len(),
+                    records.hashable.len(),
+                    records.equatable.len(),
+                )
+            {
                 return records;
             }
         }
@@ -136,6 +164,10 @@ impl<'a> Records<'a> {
         scope.record_types.extend(self.shapes.keys().copied());
         scope.record_shapes.clone_from(&self.shapes);
         scope.record_hashable.clone_from(&self.hashable);
+        scope.record_equatable.clone_from(&self.equatable);
+        scope
+            .record_component_layouts
+            .clone_from(&self.component_layouts);
         scope
             .record_getters
             .extend(self.shapes.iter().map(|(&name, params)| {
@@ -162,15 +194,19 @@ impl<'a> Records<'a> {
 
     /// The generated JVM record contract must not be overridden by an
     /// authored equality or hash hook, including inside nested payloads.
-    fn hashable_components(&self, params: &[Param]) -> bool {
+    fn proven_components(&self, params: &[Param], types: &Types, hash: bool) -> bool {
+        let proven = if hash {
+            &self.hashable
+        } else {
+            &self.equatable
+        };
         params.iter().all(|part| {
-            if equality_hook(&part.name.text) {
-                return false;
-            }
+            if equality_hook(&part.name.text) { return false; }
+            if emit::sdk_value::declared(&part.ty, types).is_some() { return !hash; }
             matches!(&part.ty.kind, TypeKind::Path { path, args }
                 if path.len() == 1 && args.is_empty()
                 && (yog_script_analyze::builtin_type(&path[0].text).is_some_and(|ty| emit::local_scalar(&ty).is_ok())
-                    || self.hashable.contains(path[0].text.as_str())))
+                    || proven.contains(path[0].text.as_str())))
         })
     }
 
@@ -184,7 +220,10 @@ impl<'a> Records<'a> {
             .then(|| format!("Ys{}", path[0].text))
     }
 
-    fn declared_type(&self, ty: &ast::Type) -> Result<String> {
+    fn declared_type(&self, ty: &ast::Type, types: &Types) -> Result<String> {
+        if let Some(layout) = emit::sdk_value::declared(ty, types) {
+            return Ok(layout.into());
+        }
         match &ty.kind {
             TypeKind::Path { path, args } if path.len() == 1 && args.is_empty() => {
                 let name = path[0].text.as_str();
@@ -203,7 +242,22 @@ impl<'a> Records<'a> {
         }
     }
 
+    fn emitted_type(
+        &self,
+        ty: &ast::Type,
+        types: &Types,
+        scope: &emit::Scope<'_>,
+    ) -> Result<String> {
+        if emit::sdk_value::declared(ty, types).is_some() {
+            scope.require_sdk_dependency()?;
+        }
+        self.declared_type(ty, types)
+    }
+
     fn checked_type(&self, ty: &Type) -> Result<String> {
+        if let Some(layout) = emit::sdk_value::layout(ty) {
+            return Ok(layout.into());
+        }
         match ty {
             Type::Own(name, args) if args.is_empty() && self.shapes.contains_key(name.as_str()) => {
                 Ok(format!("Ys{name}"))
@@ -246,7 +300,7 @@ impl<'a> Records<'a> {
             let field = emit::ident("f", member)?;
             let arg = emit::ident("v", member)?;
             let getter = emit::ident("ys", member)?;
-            let kind = self.declared_type(&part.ty)?;
+            let kind = self.emitted_type(&part.ty, &checked.types, &scope)?;
             if !names.insert(member) {
                 return Err("duplicate native record member".into());
             }
@@ -311,11 +365,13 @@ impl<'a> Records<'a> {
             {
                 return Err("unsupported native record method signature".into());
             }
-            let ret = self.declared_type(
+            let ret = self.emitted_type(
                 method
                     .ret
                     .as_ref()
                     .ok_or("native record method requires a result")?,
+                &checked.types,
+                &scope,
             )?;
             let Some(MethodBody::Expr(value)) = &method.body else {
                 return Err("native record method requires an expression body".into());
@@ -339,7 +395,7 @@ impl<'a> Records<'a> {
                 params.push(format!(
                     "{}: {}",
                     emit::ident("v", &param.name.text)?,
-                    self.declared_type(&param.ty)?
+                    self.emitted_type(&param.ty, &checked.types, &scope)?
                 ));
             }
             if self.checked_type(
@@ -373,9 +429,9 @@ impl<'a> Records<'a> {
             args.join(", "),
             fields.join(", "),
         );
-        let mut code = format!("{code}{}", self.equality(name, components)?);
+        let mut code = format!("{code}{}", self.equality(name, components, &checked.types)?);
         if self.hashable.contains(name) {
-            code.push_str(&self.hashing(name, components)?);
+            code.push_str(&self.hashing(name, components, &checked.types)?);
         }
         Ok(RustSource::new(code, BTreeMap::new()))
     }
@@ -387,7 +443,7 @@ impl<'a> Records<'a> {
         checked: &Checked,
         scope: &emit::Scope<'_>,
     ) -> Result<String> {
-        let ret = self.declared_type(ty)?;
+        let ret = self.emitted_type(ty, &checked.types, scope)?;
         if self.checked_type(
             checked
                 .types
@@ -413,13 +469,13 @@ impl<'a> Records<'a> {
     /// The positional components are the complete immutable record state.
     /// Java record equality compares floats by canonical NaN/zero encoding;
     /// the identical relation is reflexive and transitive in the Rust ABI.
-    fn equality(&self, name: &str, components: &[Param]) -> Result<String> {
+    fn equality(&self, name: &str, components: &[Param], types: &Types) -> Result<String> {
         let mut comparisons = Vec::with_capacity(components.len());
         for part in components {
             let field = emit::ident("f", &part.name.text)?;
             let left = format!("self.{field}");
             let right = format!("other.{field}");
-            let equal = if matches!(self.declared_type(&part.ty)?.as_str(), "f32" | "f64") {
+            let equal = if matches!(self.declared_type(&part.ty, types)?.as_str(), "f32" | "f64") {
                 format!("({})", emit::float_equality(&left, &right))
             } else {
                 format!("{left} == {right}")
@@ -439,12 +495,12 @@ impl<'a> Records<'a> {
     /// Hash precisely the same value equivalence classes as Eq, retaining
     /// signed zero and collapsing all NaNs. Bucket hashes are internal;
     /// this is not an implementation of the public JVM GetHashCode result.
-    fn hashing(&self, name: &str, components: &[Param]) -> Result<String> {
+    fn hashing(&self, name: &str, components: &[Param], types: &Types) -> Result<String> {
         let mut body = String::new();
         for part in components {
             let field = emit::ident("f", &part.name.text)?;
             let mut value = format!("self.{field}");
-            match self.declared_type(&part.ty)?.as_str() {
+            match self.declared_type(&part.ty, types)?.as_str() {
                 "f32" => value = emit::key_expression(&Type::F32, &value),
                 "f64" => value = emit::key_expression(&Type::F64, &value),
                 _ => {}
@@ -484,10 +540,9 @@ impl<'a> Records<'a> {
                 emit::expression(expr, &checked.types, scope)
             }
             ExprKind::New { .. }
-                if checked
-                    .types
-                    .of(expr)
-                    .is_some_and(|ty| scope.record_name(ty).is_some()) =>
+                if checked.types.of(expr).is_some_and(|ty| {
+                    scope.record_name(ty).is_some() || emit::sdk_value::layout(ty).is_some()
+                }) =>
             {
                 emit::expression(expr, &checked.types, scope)
             }
@@ -501,7 +556,8 @@ impl<'a> Records<'a> {
                 let scalar = emit::local_scalar(kind).is_ok();
                 let projection =
                     matches!(expr.kind, ExprKind::Member { .. } | ExprKind::Call { .. })
-                        && scope.record_name(kind).is_some();
+                        && (scope.record_name(kind).is_some()
+                            || emit::sdk_value::layout(kind).is_some());
                 if !(scalar || projection) {
                     return Err("unsupported native record expression".into());
                 }

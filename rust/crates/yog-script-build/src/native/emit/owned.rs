@@ -293,16 +293,20 @@ pub(in crate::native) fn new_record_with(
         .record_shapes
         .get(name.text.as_str())
         .ok_or("unknown native record shape")?;
-    if parts.len() != args.len() {
+    let layouts = scope
+        .record_component_layouts
+        .get(name.text.as_str())
+        .ok_or("missing checked native component layouts")?;
+    if parts.len() != args.len() || layouts.len() != args.len() {
         return Err("native record construction needs every positional component".into());
     }
     let mut values = Vec::with_capacity(args.len());
-    for (arg, part) in args.iter().zip(*parts) {
+    for (arg, layout) in args.iter().zip(layouts) {
         if arg.name.is_some()
             || arg.pass.is_some()
             || types.conversion(&arg.value).is_some()
             || types.recast(&arg.value).is_some()
-            || scope.checked_type(ty(types, &arg.value)?)? != scope.decl_type(&part.ty)?
+            || scope.checked_type(ty(types, &arg.value)?)? != *layout
         {
             return Err("native record construction requires exact positional values".into());
         }

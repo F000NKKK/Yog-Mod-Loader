@@ -189,6 +189,8 @@ pub(super) struct Scope<'a> {
     pub record_parameters: Option<BTreeSet<&'a str>>,
     pub record_types: BTreeSet<&'a str>,
     pub record_hashable: BTreeSet<&'a str>,
+    pub record_equatable: BTreeSet<&'a str>,
+    pub record_component_layouts: BTreeMap<&'a str, Vec<String>>,
     pub(super) wire_record_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
     pub record_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
     pub record_getters: BTreeMap<&'a str, BTreeSet<&'a str>>,
@@ -786,6 +788,21 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             }
             if let Some(result) = nullable_binary(*op, left, right, types, scope) {
                 return result;
+            }
+            let left_type = ty(types, left)?;
+            if matches!(op, BinOp::Eq | BinOp::NotEq)
+                && left_type == ty(types, right)?
+                && ty(types, e)? == &Type::Bool
+                && scope
+                    .record_name(left_type)
+                    .is_some_and(|name| scope.record_equatable.contains(name))
+                && types.conversion(left).is_none()
+                && types.conversion(right).is_none()
+                && types.recast(left).is_none()
+                && types.recast(right).is_none()
+            {
+                let operator = if *op == BinOp::Eq { "==" } else { "!=" };
+                return Ok(format!("({} {operator} {})", emit(left)?, emit(right)?));
             }
             checked_binary(
                 *op,

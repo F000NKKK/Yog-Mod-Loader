@@ -7,7 +7,7 @@ use yog_script_analyze::{
 
 use super::{Result, Scope, expression};
 
-pub(super) fn layout(ty: &Type) -> Option<&'static str> {
+pub(in crate::native) fn layout(ty: &Type) -> Option<&'static str> {
     match ty {
         Type::Yog(name) if name == "BlockPos" => Some("::yog_api::BlockPos"),
         _ => None,
