@@ -32,6 +32,7 @@ fn native_rgb332_links_the_shared_graphics_api() {
         3
     );
     assert!(generated.providers().is_empty());
+    assert!(generated.requires_sdk());
     let white = yog_api::graphics::Rgb332(255);
     assert_eq!([white.red(), white.green(), white.blue()], [255.0; 3]);
 }

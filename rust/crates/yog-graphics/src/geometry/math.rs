@@ -1,7 +1,7 @@
 //! Vectors and 4×4 matrices (column-major, as JOML and the hosts'
 //! `PoseStack` keep them).
 
-use std::ops::{Add, Mul, Neg, Sub};
+use std::ops::{Add, Div, Mul, Neg, Sub};
 
 /// A point or a direction in a plane.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -84,6 +84,7 @@ impl Vec3 {
     pub const ZERO: Self = Self::new(0.0, 0.0, 0.0);
     pub const ONE: Self = Self::new(1.0, 1.0, 1.0);
 
+    #[inline]
     pub const fn new(x: f32, y: f32, z: f32) -> Self {
         Self { x, y, z }
     }
@@ -96,10 +97,12 @@ impl Vec3 {
         [self.x, self.y, self.z]
     }
 
+    #[inline]
     pub fn dot(self, o: Self) -> f32 {
         self.x * o.x + self.y * o.y + self.z * o.z
     }
 
+    #[inline]
     pub fn cross(self, o: Self) -> Self {
         Self::new(
             self.y * o.z - self.z * o.y,
@@ -108,8 +111,14 @@ impl Vec3 {
         )
     }
 
+    #[inline]
+    pub fn length_squared(self) -> f32 {
+        self.dot(self)
+    }
+
+    #[inline]
     pub fn length(self) -> f32 {
-        self.dot(self).sqrt()
+        self.length_squared().sqrt()
     }
 
     /// This one scaled to length 1 (zero stays zero).
@@ -130,6 +139,7 @@ impl Vec3 {
 
 impl Add for Vec3 {
     type Output = Self;
+    #[inline]
     fn add(self, o: Self) -> Self {
         Self::new(self.x + o.x, self.y + o.y, self.z + o.z)
     }
@@ -137,6 +147,7 @@ impl Add for Vec3 {
 
 impl Sub for Vec3 {
     type Output = Self;
+    #[inline]
     fn sub(self, o: Self) -> Self {
         Self::new(self.x - o.x, self.y - o.y, self.z - o.z)
     }
@@ -144,13 +155,23 @@ impl Sub for Vec3 {
 
 impl Mul<f32> for Vec3 {
     type Output = Self;
+    #[inline]
     fn mul(self, k: f32) -> Self {
         Self::new(self.x * k, self.y * k, self.z * k)
     }
 }
 
+impl Div<f32> for Vec3 {
+    type Output = Self;
+    #[inline]
+    fn div(self, divisor: f32) -> Self {
+        Self::new(self.x / divisor, self.y / divisor, self.z / divisor)
+    }
+}
+
 impl Neg for Vec3 {
     type Output = Self;
+    #[inline]
     fn neg(self) -> Self {
         Self::new(-self.x, -self.y, -self.z)
     }

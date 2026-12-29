@@ -185,6 +185,7 @@ fn is_native_import(decl: &Decl) -> bool {
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::DEPENDENCY_INJECTION)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::GRAPHICS)
+            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::NUMERICS)
             || path.iter().map(|n| n.text.as_str()).eq(["Yog", "Native"]))
 }
 
@@ -220,7 +221,7 @@ fn source<'a>(
 ) -> Result<RustSource> {
     if let Some(decl) = single_native_type(checked) {
         if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "record") {
-            return records.source(checked, decl);
+            return records.source(checked, decl, &classes.uses_sdk);
         }
         return class::source(checked, decl, records, public_constants, classes);
     }
@@ -233,6 +234,7 @@ fn source<'a>(
     records.bind(&mut scope);
     scope.public_constants = Some(public_constants);
     scope.classes = Some(classes);
+    scope.sdk_dependency = Some(&classes.uses_sdk);
     let mut code = String::new();
     let mut providers = BTreeMap::new();
     let mut mods = checked

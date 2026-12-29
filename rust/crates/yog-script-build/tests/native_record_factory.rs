@@ -159,6 +159,7 @@ public record Channels(f32 Red, f32 Green, f32 Blue) {
     }])
     .unwrap();
     assert!(generated.code.contains("pub fn ys_Decode(v_packed: u8)"));
+    assert!(generated.requires_sdk());
     assert_eq!(
         generated
             .code

@@ -223,7 +223,12 @@ impl<'a> Records<'a> {
         self.checked_type(ty)
     }
 
-    pub(super) fn source(&self, checked: &Checked, declaration: &Decl) -> Result<RustSource> {
+    pub(super) fn source(
+        &self,
+        checked: &Checked,
+        declaration: &Decl,
+        uses_sdk: &std::cell::Cell<bool>,
+    ) -> Result<RustSource> {
         let (name, components, body) = shape(declaration)?;
         if let Some(parts) = self.wire_shapes.get(name) {
             return super::rust_import::record_source(name, parts);
@@ -238,6 +243,7 @@ impl<'a> Records<'a> {
         let mut names = BTreeSet::new();
         let mut scope = emit::Scope {
             owner: Some(name),
+            sdk_dependency: Some(uses_sdk),
             instance_receiver: true,
             readonly_receiver: true,
             ..Default::default()

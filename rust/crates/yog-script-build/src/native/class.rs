@@ -54,6 +54,7 @@ pub(super) fn source<'a>(
     records.bind(&mut emitter.scope);
     emitter.scope.public_constants = Some(public_constants);
     emitter.scope.classes = Some(classes);
+    emitter.scope.sdk_dependency = Some(&classes.uses_sdk);
     emitter.collect(body)?;
     if !declaration.has(Modifier::Sealed) && emitter.has_instance_members(body) {
         return Err("native instance classes must be sealed".into());

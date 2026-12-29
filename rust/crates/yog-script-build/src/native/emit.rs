@@ -13,6 +13,7 @@ mod sdk_record;
 mod sdk_service;
 pub(in crate::native) mod slots;
 pub(in crate::native) mod text;
+mod vector;
 pub(super) use binary_plan::checked_binary;
 pub(super) use body::Body;
 pub(super) use collection_scalar::{float_equality, key_expression};
@@ -104,7 +105,9 @@ pub(super) fn checked_type(ty: &Type) -> Result<String> {
 #[derive(Clone, Default)]
 pub(super) struct Scope<'a> {
     pub(super) host_services: Option<&'a std::cell::Cell<bool>>,
+    pub(super) sdk_dependency: Option<&'a std::cell::Cell<bool>>,
     pub(super) borrowed_text: BTreeSet<usize>,
+    pub(super) vector_locals: BTreeSet<usize>,
     pub(super) import_result_locals: BTreeSet<usize>,
     /// Exact immutable locals that own decoded nullable SDK text, not aliases.
     pub(super) owned_nullable_text: BTreeSet<usize>,
@@ -150,6 +153,14 @@ pub(super) struct Scope<'a> {
 }
 
 impl Scope<'_> {
+    /// Pure SDK values link the facade but do not grant host service access.
+    pub(super) fn require_sdk_dependency(&self) -> Result<()> {
+        self.sdk_dependency
+            .ok_or("native SDK value requires a project dependency context")?
+            .set(true);
+        Ok(())
+    }
+
     /// A positional value record emitted in this native project, not a class.
     pub(super) fn record_name<'t>(&self, ty: &'t Type) -> Option<&'t str> {
         let Type::Own(name, args) = ty else {
@@ -469,6 +480,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         .is_some_and(|binding| scope.callbacks.contains_key(&binding))
     {
         return Err("native callback parameters cannot escape or be stored".into());
+    }
+    if let Some(result) = vector::expression(e, types, scope) {
+        return result;
     }
     if types.operator(e).is_some() || types.conversion(e).is_some() {
         return Err(
@@ -1172,6 +1186,7 @@ fn call(
             (RED | GREEN | BLUE, [arg], [value], Type::F32)
                 if ty(types, &arg.value)? == &Type::U8 =>
             {
+                scope.require_sdk_dependency()?;
                 let accessor = match name {
                     RED => "red",
                     GREEN => "green",

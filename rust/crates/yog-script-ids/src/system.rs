@@ -39,8 +39,13 @@ pub const CHANNEL_WRITER: &str = "ChannelWriter";
 pub const GRAPHICS: [&str; 2] = ["Yog", "Graphics"];
 pub const RGB332: &str = "Rgb332";
 
-/// Bundled pure, non-generic static contracts with native value lowering.
-pub const NATIVE_STATICS: [(&str, &[&str]); 2] = [(MATH, &[ROOT]), (RGB332, &GRAPHICS)];
+/// Shared numerical value types.
+pub const NUMERICS: [&str; 2] = [ROOT, "Numerics"];
+pub const VECTOR3: &str = "Vector3";
+
+/// Bundled pure, non-generic contracts with native value lowering.
+pub const NATIVE_STATICS: [(&str, &[&str]); 3] =
+    [(MATH, &[ROOT]), (RGB332, &GRAPHICS), (VECTOR3, &NUMERICS)];
 
 /// What a namespace's names are joined with (`System.Collections`).
 pub const NAMESPACE_SEP: &str = ".";

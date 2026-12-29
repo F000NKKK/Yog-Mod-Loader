@@ -26,6 +26,7 @@ pub(in crate::native) fn source<'a>(
     records.bind(&mut emitter.scope);
     emitter.scope.public_constants = Some(public_constants);
     emitter.scope.classes = Some(classes);
+    emitter.scope.sdk_dependency = Some(&classes.uses_sdk);
     emitter.collect(body)?;
     let mut code = format!(
         "#[allow(non_snake_case, non_camel_case_types)]\nstruct {state_type} {{\n{}}}\n#[allow(non_snake_case, non_upper_case_globals, unused_mut, unused_parens, unused_labels)]\nimpl {state_type} {{\n{}\nfn new() -> Self {{ {} }}\n",

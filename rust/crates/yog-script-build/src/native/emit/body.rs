@@ -283,6 +283,19 @@ impl<'a> Body<'a> {
                     return Ok(());
                 }
                 let t = ty(self.types, value)?;
+                if super::vector::is_value(t, self.types) {
+                    if *mutable || declared.is_some() {
+                        return Err(
+                            "native Vector3 locals require an inferred immutable value".into()
+                        );
+                    }
+                    let value = self.emit(value)?;
+                    self.code
+                        .push_str(&format!("let {} = {value};\n", ident("v", &name.text)?));
+                    self.scope.vector_locals.insert(Types::binding_id(name));
+                    self.scope.nullable_values.remove(&name.text);
+                    return Ok(());
+                }
                 if matches!(t, Type::Array(_, 1))
                     && !matches!(value.kind, ExprKind::NewArray { .. })
                     && !self.scope.detached_array_call(value, self.types)
