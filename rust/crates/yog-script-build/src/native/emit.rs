@@ -24,6 +24,7 @@ use yog_script_analyze::{
     Type, Types,
     ast::{self, BinOp, Expr, ExprKind, Pass, TypeKind, UnOp},
 };
+use yog_script_ids::members::{SATURATING_ADD, SATURATING_MULTIPLY, SATURATING_SUBTRACT};
 
 use super::{PublicClassMembers, PublicConstants, Result, numeric_type};
 
@@ -1178,6 +1179,20 @@ fn call(
                 if ty(types, &a.value)? == &Type::F32 && ty(types, &b.value)? == &Type::F32 =>
             {
                 Ok(float32_extreme(name, x, y))
+            }
+            (
+                SATURATING_ADD | SATURATING_SUBTRACT | SATURATING_MULTIPLY,
+                [a, b],
+                [x, y],
+                kind @ (Type::I32 | Type::I64 | Type::U32 | Type::U64),
+            ) if ty(types, &a.value)? == kind && ty(types, &b.value)? == kind => {
+                let operation = match name {
+                    SATURATING_ADD => "saturating_add",
+                    SATURATING_SUBTRACT => "saturating_sub",
+                    SATURATING_MULTIPLY => "saturating_mul",
+                    _ => unreachable!(),
+                };
+                Ok(format!("({x}).{operation}({y})"))
             }
             ("Min" | "Max", [a, b], [x, y], kind @ (Type::I32 | Type::I64))
                 if ty(types, &a.value)? == kind && ty(types, &b.value)? == kind =>

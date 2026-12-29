@@ -11,6 +11,22 @@ public static class Math {
     /// A full turn in radians: `2 * PI`.
     public const f64 Tau = 6.283185307179586;
 
+    /// The sum, clamped to the range of its integer type instead of wrapping.
+    public static i32 SaturatingAdd(i32 a, i32 b);
+    public static i64 SaturatingAdd(i64 a, i64 b);
+    public static u32 SaturatingAdd(u32 a, u32 b);
+    public static u64 SaturatingAdd(u64 a, u64 b);
+    /// The difference, clamped to the range of its integer type instead of wrapping.
+    public static i32 SaturatingSubtract(i32 a, i32 b);
+    public static i64 SaturatingSubtract(i64 a, i64 b);
+    public static u32 SaturatingSubtract(u32 a, u32 b);
+    public static u64 SaturatingSubtract(u64 a, u64 b);
+    /// The product, clamped to the range of its integer type instead of wrapping.
+    public static i32 SaturatingMultiply(i32 a, i32 b);
+    public static i64 SaturatingMultiply(i64 a, i64 b);
+    public static u32 SaturatingMultiply(u32 a, u32 b);
+    public static u64 SaturatingMultiply(u64 a, u64 b);
+
     public static i32 Max(i32 a, i32 b);
     public static i64 Max(i64 a, i64 b);
     public static f32 Max(f32 a, f32 b);

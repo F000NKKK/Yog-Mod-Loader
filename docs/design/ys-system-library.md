@@ -774,6 +774,29 @@ same_authored_primitive_queries_match_jvm_and_reference`, compile
 generated classes and Java API jar, then run with
 `java -Xbatch -Xms256m -Xmx512m ... MixedSignedBench`.
 
+### Saturating integer arithmetic
+
+`System.Math.SaturatingAdd`, `SaturatingSubtract` and
+`SaturatingMultiply` accept two operands of the same type (`i32`,
+`i64`, `u32` or `u64`) and return that type. An out-of-range
+result clamps to the type's minimum or maximum (zero on unsigned
+underflow); normal in-range results are unchanged. Rust mods can use
+the corresponding standard primitive `saturating_add`, `saturating_sub`
+and `saturating_mul` methods. Native Yog Script lowers directly to
+those operations, with no conversion buffer, JNI call or allocation.
+The JVM implementation uses primitive arithmetic and unsigned overflow
+checks, including a high-half multiplication for `u64`.
+
+The JVM emitter distinguishes overloads by their actual primitive
+carrier: `i64`, `u32` and `u64` all have a Java `long` signature,
+so colliding overloads receive distinct generated names. Authored
+Yog Script uses the same method names on both targets.
+
+The generated native debug/optimized probes and actual JVM fixtures
+compare 12 operations over boundary values and 65,536 deterministic
+pairs with Rust primitives and an independent BigInteger oracle.
+This contract covers compiled native and JVM code.
+
 ### Native binary32 arithmetic
 
 Ordinary native methods and sealed-class scalar fields can now use

@@ -13,7 +13,7 @@ use yog_script_analyze::ast::{Decl, DeclKind, Method, Type, TypeHeader, TypeKind
 use yog_script_ids::jvm::{MEMBER_SEP, OBJECT};
 use yog_script_ids::system::REIFIED;
 
-use yog_script_analyze::builtin_type;
+use yog_script_analyze::{builtin_type, system_type};
 
 use crate::index::Index;
 use crate::types::primitive;
@@ -280,9 +280,21 @@ fn erase(t: &Type, params: &[&str]) -> String {
         TypeKind::Path { path, args } => {
             let name = path.last().map(|n| n.text.as_str()).unwrap_or_default();
             // `object` is Java's `Object`, as a type parameter erases to.
-            let object = builtin_type(name) == Some(yog_script_analyze::Type::Object);
+            let builtin = if path.len() <= 1 || path[0].text == yog_script_ids::system::ROOT {
+                builtin_type(name).or_else(|| system_type(name))
+            } else {
+                None
+            };
+            let object = builtin == Some(yog_script_analyze::Type::Object);
             if args.is_empty() && (params.contains(&name) || object) {
                 OBJECT.to_string()
+            } else if args.is_empty()
+                && let Some(carrier) = builtin.as_ref().and_then(primitive)
+            {
+                // Signed and unsigned Yog values can have the same JVM
+                // carrier (i64/u32/u64 are long). A Java overload must be
+                // named from that carrier, not its source spelling.
+                format!("primitive:{carrier}")
             } else {
                 format!("{name}{}", args.len())
             }
@@ -290,9 +302,10 @@ fn erase(t: &Type, params: &[&str]) -> String {
         // A number's `?` boxes it in Java; anything else is as it is.
         TypeKind::Nullable(inner) => {
             let erased = erase(inner, params);
-            match builtin_type(&erased).as_ref().and_then(primitive) {
-                Some(_) => format!("{erased}?"),
-                None => erased,
+            if let Some(carrier) = erased.strip_prefix("primitive:") {
+                format!("boxed:{carrier}")
+            } else {
+                erased
             }
         }
         TypeKind::Array { item, rank } => format!("{}[{}]", erase(item, params), rank),

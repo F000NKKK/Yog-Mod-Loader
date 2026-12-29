@@ -12,6 +12,70 @@ public final class Math {
 
     private Math() {}
 
+    // Signed overloads retain the familiar JVM name. U32 and U64 share
+    // long's erased signature; the symbol generator assigns $1 and $2.
+    private static int clampInt(long value) {
+        return (int) java.lang.Math.max(Integer.MIN_VALUE, java.lang.Math.min(Integer.MAX_VALUE, value));
+    }
+
+    private static final long U32_MAX = 0xffff_ffffL;
+
+    public static int SaturatingAdd(int a, int b) {
+        return clampInt((long) a + b);
+    }
+
+    public static long SaturatingAdd(long a, long b) {
+        long sum = a + b;
+        return ((a ^ sum) & (b ^ sum)) < 0 ? (a < 0 ? Long.MIN_VALUE : Long.MAX_VALUE) : sum;
+    }
+
+    public static long SaturatingAdd$1(long a, long b) {
+        return java.lang.Math.min(U32_MAX, a + b);
+    }
+
+    public static long SaturatingAdd$2(long a, long b) {
+        long sum = a + b;
+        return Long.compareUnsigned(sum, a) < 0 ? -1L : sum;
+    }
+
+    public static int SaturatingSubtract(int a, int b) {
+        return clampInt((long) a - b);
+    }
+
+    public static long SaturatingSubtract(long a, long b) {
+        long difference = a - b;
+        return ((a ^ b) & (a ^ difference)) < 0
+            ? (a < 0 ? Long.MIN_VALUE : Long.MAX_VALUE) : difference;
+    }
+
+    public static long SaturatingSubtract$1(long a, long b) {
+        return java.lang.Math.max(0L, a - b);
+    }
+
+    public static long SaturatingSubtract$2(long a, long b) {
+        return Long.compareUnsigned(a, b) < 0 ? 0L : a - b;
+    }
+
+    public static int SaturatingMultiply(int a, int b) {
+        return clampInt((long) a * b);
+    }
+
+    public static long SaturatingMultiply(long a, long b) {
+        long lower = a * b;
+        long upper = java.lang.Math.multiplyHigh(a, b);
+        return upper == (lower >> 63) ? lower
+            : ((a ^ b) < 0 ? Long.MIN_VALUE : Long.MAX_VALUE);
+    }
+
+    public static long SaturatingMultiply$1(long a, long b) {
+        return a != 0 && b > U32_MAX / a ? U32_MAX : a * b;
+    }
+
+    public static long SaturatingMultiply$2(long a, long b) {
+        long upper = java.lang.Math.multiplyHigh(a, b) + ((a >> 63) & b) + ((b >> 63) & a);
+        return upper != 0 ? -1L : a * b;
+    }
+
     public static int Max(int a, int b) {
         return java.lang.Math.max(a, b);
     }
