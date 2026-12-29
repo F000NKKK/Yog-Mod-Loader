@@ -25,7 +25,7 @@ pub use messages::interop::{__yog_export_registry, __yog_serve, YogExportEntry};
 pub use messages::interop::{call_export, export_address};
 #[doc(hidden)]
 pub use messages::interop_result::{
-    ExportResultScalar, call_export_record_result, call_export_result,
+    ExportResultScalar, call_export_list_result, call_export_record_result, call_export_result,
 };
 #[doc(hidden)]
 pub use mods::lifecycle::{__begin_registration, __register_services, __teardown};

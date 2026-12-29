@@ -50,6 +50,8 @@ import! {
         pub fn info(key: String) -> std::result::Result<Option<Reply>, String>;
         pub fn guessed() -> std::result::Result<Defaulted, String>;
         pub fn scalar() -> std::result::Result<u64, String>;
+        pub fn values() -> std::result::Result<Vec<u16>, String>;
+        pub fn optional_values() -> std::result::Result<Option<Vec<Vec<NestedStack>>>, String>;
         pub fn network() -> std::result::Result<Option<NestedReply>, String>;
         pub fn nested(value: BorrowedEnvelope, marker: String) -> std::result::Result<Option<BorrowedEnvelope>, String>;
         pub fn forward(value: BorrowedEnvelope) -> std::result::Result<Option<BorrowedEnvelope>, String>;
@@ -759,4 +761,117 @@ fn imported_record_loans_cross_authored_domains_without_copy_or_escape() {
     );
     assert!(compile(&escape).is_err());
     assert!(compile(&mutation).is_err());
+}
+
+#[test]
+fn verified_root_list_is_a_borrowed_exact_local() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let values =
+        NativeImportPlan::from_metadata(&metadata, "native-probe:values", "Imports", false)
+            .unwrap();
+    assert!(
+        values
+            .rust
+            .contains("call_export_list_result::<_, ::std::vec::Vec<u16>, ::std::string::String>")
+    );
+    let files = [NativeSource {
+        name: "Caller.ys",
+        text: r#"
+using System.Collections.Generic;
+mod Caller {
+    public static u16 Read(i32 index) {
+        let result = Imports.Values();
+        if (result.IsErr()) { return 0u16; }
+        let items: List<u16> = result.Unwrap();
+        if (items.Count <= index) { return 1u16; }
+        return items[index];
+    }
+    public static u64 Nested(i32 index) {
+        let result = Imports.OptionalValues();
+        if (result == null || result.IsErr()) { return 0u64; }
+        let items: List<List<NestedStack>>? = result.Unwrap();
+        if (items == null || items.Count == 0) { return 1u64; }
+        return items[0][index].Amount;
+    }
+}
+"#,
+    }];
+    let specs = [
+        NativeImportSpec {
+            metadata: &metadata,
+            address: "native-probe:values",
+            class_name: "Imports",
+            optional_transport: false,
+        },
+        NativeImportSpec {
+            metadata: &metadata,
+            address: "native-probe:optional_values",
+            class_name: "Imports",
+            optional_transport: true,
+        },
+    ];
+    let code = lower_project_with_imports(&files, &specs)
+        .unwrap_or_else(|e| panic!("{e:?}"))
+        .code;
+    assert!(code.contains("call_export_list_result"));
+    assert!(code.contains(".len()"));
+    assert!(code.contains(".part_1"));
+    assert!(!code.contains(".clone()"));
+}
+
+#[test]
+fn verified_root_list_cannot_escape_or_mutate() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let specs = [NativeImportSpec {
+        metadata: &metadata,
+        address: "native-probe:values",
+        class_name: "Imports",
+        optional_transport: false,
+    }];
+    let plans =
+        [
+            NativeImportPlan::from_metadata(&metadata, "native-probe:values", "Imports", false)
+                .unwrap(),
+        ];
+    let generated = crate::native::project::import_declarations(&plans).unwrap();
+    let declarations: Vec<_> = generated
+        .iter()
+        .map(|(name, source)| {
+            yog_script_analyze::declarations(name, source, yog_script_analyze::Env::default())
+        })
+        .collect();
+    let others: Vec<_> = declarations.iter().map(Vec::as_slice).collect();
+    for source in [
+        "let items = Imports.Values().Unwrap(); return items[0];",
+        "let result = Imports.Values(); let mut items = result.Unwrap(); items[0] = 2u16; return items[0];",
+        "let result = Imports.Values(); let items = result.Unwrap(); let alias = move items; return alias[0];",
+        "let result = Imports.Values(); let mut items = result.Unwrap(); items.Add(2u16); return items[0];",
+    ] {
+        let text = format!(
+            "using System.Collections.Generic; mod Caller {{ public static u16 Read() {{ {source} }} }}"
+        );
+        let checked = yog_script_analyze::check_in(
+            "Caller.ys",
+            &text,
+            yog_script_analyze::Env {
+                others: &others,
+                ..Default::default()
+            },
+        );
+        assert!(
+            !checked.problems.iter().any(yog_data::Diagnostic::is_error),
+            "test source must be valid in the analyzer: {source}: {:?}",
+            checked.problems
+        );
+        let files = [NativeSource {
+            name: "Caller.ys",
+            text: &text,
+        }];
+        assert!(
+            lower_project_with_imports(&files, &specs).is_err(),
+            "{source}"
+        );
+    }
 }

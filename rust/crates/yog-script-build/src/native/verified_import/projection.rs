@@ -5,7 +5,7 @@ use yog_codegen_ys::interop::{RecordBinding, RustLayout, RustScalar};
 use yog_data::schema::ShapeNode;
 use yog_script_analyze::{
     CollectionKind, Type, Types,
-    ast::{Expr, ExprKind},
+    ast::{Expr, ExprKind, Type as AstType, TypeKind},
 };
 use yog_script_ids::members;
 
@@ -79,6 +79,39 @@ impl<'a> Kind<'a> {
         }
     }
 
+    fn written(self, value: &AstType, scope: &Scope<'a>) -> bool {
+        match self {
+            Self::Record(record) => {
+                matches!(&value.kind, TypeKind::Path{path,args} if path.len()==1 && args.is_empty() && path[0].text==record.name)
+            }
+            Self::Scalar(scalar) => {
+                matches!(&value.kind, TypeKind::Path{path,args} if path.len()==1 && args.is_empty() && scalar_type(scalar).is_some_and(|ty| yog_script_analyze::builtin_type(&path[0].text).or_else(|| yog_script_analyze::system_type(&path[0].text)) == Some(ty)))
+            }
+            Self::Sequence {
+                element,
+                shape,
+                bytes,
+            } => {
+                let item = if bytes {
+                    match &value.kind {
+                        TypeKind::Array { item, rank: 1 } => Some(item.as_ref()),
+                        _ => None,
+                    }
+                } else {
+                    match scope.collections.written(value) {
+                        Some((CollectionKind::List, item)) => Some(item),
+                        _ => None,
+                    }
+                };
+                match (item, Self::layout(element, shape, scope)) {
+                    (Some(item), Ok(kind)) => kind.written(item, scope),
+                    _ => false,
+                }
+            }
+            Self::Count => false,
+        }
+    }
+
     fn checked(self, value: &Type, scope: &Scope<'a>) -> bool {
         match self {
             Self::Record(record) => {
@@ -111,6 +144,47 @@ impl<'a> Kind<'a> {
     }
 }
 
+/// Every admitted root list comes from the same checked metadata used by its
+/// adapter. Match the exact checked collection kind and nested element types.
+fn root_lists<'a, 's>(
+    scope: &'s Scope<'a>,
+) -> impl Iterator<Item = (&'a str, Kind<'a>)> + use<'a, 's> {
+    scope
+        .classes
+        .into_iter()
+        .flat_map(|classes| classes.verified_imports)
+        .filter_map(move |plan| {
+            let binding = &plan.generated.binding;
+            let (layout, shape) = match (&binding.success_layout, &plan.success_shape) {
+                (RustLayout::Optional { of }, ShapeNode::Optional { of: shape }) => {
+                    (of.as_ref(), shape.as_ref())
+                }
+                (layout, shape) => (layout, shape),
+            };
+            if !matches!(
+                (layout, shape),
+                (RustLayout::List { .. }, ShapeNode::List { .. })
+            ) {
+                return None;
+            }
+            Some((
+                binding.success.trim_end_matches('?'),
+                Kind::layout(layout, Some(shape), scope).ok()?,
+            ))
+        })
+}
+
+pub(in crate::native) fn root_list<'a>(value: &Type, scope: &Scope<'a>) -> Option<&'a str> {
+    root_lists(scope).find_map(|(name, kind)| kind.checked(value, scope).then_some(name))
+}
+
+pub(in crate::native) fn written_root_list<'a>(
+    value: &AstType,
+    scope: &Scope<'a>,
+) -> Option<&'a str> {
+    root_lists(scope).find_map(|(name, kind)| kind.written(value, scope).then_some(name))
+}
+
 struct Projection<'a> {
     place: String,
     kind: Kind<'a>,
@@ -138,6 +212,25 @@ fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Proj
         ExprKind::Ident(owner) => {
             if types
                 .local_binding(e)
+                .is_some_and(|id| scope.verified_list_locals.contains(&id))
+            {
+                let value = types.of(e)?;
+                let (_, kind) = root_lists(scope).find(|(_, kind)| kind.checked(value, scope))?;
+                return Some(emit::ident("v", owner).and_then(|place| {
+                    checked(
+                        e,
+                        Projection {
+                            place,
+                            kind,
+                            borrowed_text: false,
+                        },
+                        types,
+                        scope,
+                    )
+                }));
+            }
+            if types
+                .local_binding(e)
                 .is_some_and(|id| scope.verified_record_locals.contains(&id))
             {
                 let Type::Own(name, args) = types.of(e)? else {
@@ -161,6 +254,25 @@ fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Proj
                 }));
             }
             let (binding, item) = scope.nullable_values.get(owner)?;
+            if types.local_binding(e) == Some(*binding)
+                && let Some((_, kind)) =
+                    root_lists(scope).find(|(_, kind)| kind.checked(item, scope))
+            {
+                return Some(emit::ident("v", owner).and_then(|place| {
+                    checked(
+                        e,
+                        Projection {
+                            place: format!(
+                                "({place}).as_ref().expect(\"checked non-null Rust import list\")"
+                            ),
+                            kind,
+                            borrowed_text: false,
+                        },
+                        types,
+                        scope,
+                    )
+                }));
+            }
             let Type::Own(name, args) = item else {
                 return None;
             };

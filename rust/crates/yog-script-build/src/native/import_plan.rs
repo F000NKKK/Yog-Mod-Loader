@@ -7,12 +7,14 @@ use yog_codegen_ys::interop::{
 };
 
 use super::Result;
+use yog_data::schema::ShapeNode;
 
 /// One generated adapter; the checked declaration and native wire code share
 /// the same metadata. A later source lowering step binds calls to this module.
 pub struct NativeImportPlan {
     pub generated: GeneratedImport,
     pub rust: String,
+    pub(super) success_shape: ShapeNode,
 }
 
 impl NativeImportPlan {
@@ -24,8 +26,22 @@ impl NativeImportPlan {
     ) -> Result<Self> {
         let generated =
             GeneratedImport::from_metadata(metadata, address, class, optional_transport)?;
-        let rust = Renderer(&generated.binding, RecordPlacement::Standalone).render()?;
-        Ok(Self { generated, rust })
+        // `from_metadata` already verifies that this exact contract is unique.
+        let success_shape = metadata
+            .result_contracts
+            .iter()
+            .find(|contract| contract.address == address)
+            .ok_or("missing verified reply schema")?
+            .success
+            .root
+            .clone();
+        let rust =
+            Renderer(&generated.binding, RecordPlacement::Standalone).render(&success_shape)?;
+        Ok(Self {
+            generated,
+            rust,
+            success_shape,
+        })
     }
 }
 
@@ -48,7 +64,7 @@ pub(super) fn project_adapters(
                 renderer.record(&mut records, &shared_record_name(record), &record.fields)?;
             }
         }
-        let adapter = renderer.render()?;
+        let adapter = renderer.render(&plans[index].success_shape)?;
         writeln!(
             adapters,
             "mod yog_verified_import_{index} {{\n{adapter}\n}}"
@@ -130,10 +146,10 @@ impl TextStorage {
 }
 
 impl Renderer<'_> {
-    fn render(&self) -> Result<String> {
+    fn render(&self, success_shape: &ShapeNode) -> Result<String> {
         let binding = self.0;
-        // The current strict record Result decoder supports an owned named
-        // record (optionally absent) or scalar success, and a scalar error.
+        // Compound replies retain their generated record/list Schema,
+        // while errors still use the checked scalar decoder.
         if !matches!(binding.error_layout, RustLayout::Scalar { .. }) {
             return Err("native compound Result error is not supported".into());
         }
@@ -141,10 +157,17 @@ impl Renderer<'_> {
             RustLayout::Optional { of } => of.as_ref(),
             value => value,
         };
+        let shape = match success_shape {
+            ShapeNode::Optional { of } => of.as_ref(),
+            value => value,
+        };
         let call = match payload {
             RustLayout::Record { .. } => "call_export_record_result",
             RustLayout::Scalar { .. } => "call_export_result",
-            _ => return Err("native compound Result root must be a named record".into()),
+            RustLayout::List { .. } if matches!(shape, ShapeNode::List { .. }) => {
+                "call_export_list_result"
+            }
+            _ => return Err("native compound Result root must be a named record or list".into()),
         };
         let success = self.ty(&binding.success_layout, TextStorage::Owned)?;
         let error = self.ty(&binding.error_layout, TextStorage::Owned)?;

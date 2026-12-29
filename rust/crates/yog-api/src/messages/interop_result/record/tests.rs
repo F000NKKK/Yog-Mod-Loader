@@ -207,3 +207,115 @@ fn duplicate_field_and_non_record_payload_are_not_canonical() {
         decoded::<Option<Option<Item>>>(&Ok::<_, String>(Some(None::<Item>)).to_bytes()).is_none()
     );
 }
+
+fn decoded_list<T: Schema>(frame: &[u8]) -> Option<Result<T, String>> {
+    WireResult::<ListPayload<T>, String>::from_bytes(frame).map(|w| w.0.map(|v| v.0))
+}
+
+#[test]
+fn root_lists_preserve_empty_null_unsigned_and_nested_records() {
+    let sample = vec![vec![sample()], vec![]];
+    assert_eq!(
+        decoded_list::<Vec<Vec<Network>>>(&Ok::<_, String>(sample.clone()).to_bytes()),
+        Some(Ok(sample))
+    );
+    assert_eq!(
+        decoded_list::<Option<Vec<u64>>>(
+            &Ok::<_, String>(Some(vec![0, 1 << 63, u64::MAX])).to_bytes()
+        ),
+        Some(Ok(Some(vec![0, 1 << 63, u64::MAX])))
+    );
+    assert_eq!(
+        decoded_list::<Option<Vec<u64>>>(&Ok::<_, String>(Some(Vec::<u64>::new())).to_bytes()),
+        Some(Ok(Some(vec![])))
+    );
+    assert_eq!(
+        decoded_list::<Option<Vec<u64>>>(&Ok::<_, String>(None::<Vec<u64>>).to_bytes()),
+        Some(Ok(None))
+    );
+    assert_eq!(
+        decoded_list::<Vec<u16>>(&Err::<Vec<u16>, _>("missing".to_owned()).to_bytes()),
+        Some(Err("missing".to_owned()))
+    );
+    assert_eq!(decoded_list::<Vec<u16>>(&[255]), None);
+    assert_eq!(
+        decoded_list::<Vec<String>>(
+            &Ok::<_, String>(vec!["@资源🌍".to_owned(), String::new()]).to_bytes()
+        ),
+        Some(Ok(vec!["@资源🌍".to_owned(), String::new()]))
+    );
+}
+
+#[test]
+fn root_lists_reject_coercion_wrong_width_wrong_shape_and_root_type() {
+    for value in [
+        Value::Int(-1),
+        Value::Int(65536),
+        Value::Float(1.0),
+        Value::Bool(true),
+        Value::Str("1".into()),
+        Value::Null,
+    ] {
+        assert_eq!(
+            decoded_list::<Vec<u16>>(&success(Value::List(vec![value]))),
+            None
+        );
+    }
+    for value in [
+        Value::Bytes(vec![1]),
+        Value::Map(Default::default()),
+        Value::Null,
+    ] {
+        assert_eq!(decoded_list::<Vec<u8>>(&success(value)), None);
+    }
+    assert_eq!(decoded_list::<u16>(&Ok::<_, String>(1u16).to_bytes()), None);
+    assert_eq!(
+        decoded_list::<Option<Option<Vec<u16>>>>(
+            &Ok::<_, String>(Some(None::<Vec<u16>>)).to_bytes()
+        ),
+        None
+    );
+    assert_eq!(
+        decoded::<Vec<u16>>(&Ok::<_, String>(vec![1u16]).to_bytes()),
+        None
+    );
+    assert_eq!(
+        decoded_list::<Network>(&Ok::<_, String>(sample()).to_bytes()),
+        None
+    );
+    assert_eq!(
+        decoded_list::<Vec<Network>>(&success(Value::List(vec![Value::Map(Default::default())]))),
+        None
+    );
+}
+
+#[test]
+fn root_lists_preserve_each_primitive_width() {
+    macro_rules! exact {
+        ($($ty:ty => $values:expr),+ $(,)?) => {$(
+            let values: Vec<$ty> = $values;
+            assert_eq!(decoded_list::<Vec<$ty>>(&Ok::<_, String>(values.clone()).to_bytes()),Some(Ok(values)));
+        )+};
+    }
+    exact!(
+        bool => vec![true,false,true],
+        i8 => vec![i8::MIN,0,i8::MAX],
+        i16 => vec![i16::MIN,0,i16::MAX],
+        i32 => vec![i32::MIN,0,i32::MAX],
+        i64 => vec![i64::MIN,0,i64::MAX],
+        u8 => vec![0,128,u8::MAX],
+        u16 => vec![0,256,u16::MAX],
+        u32 => vec![0,1<<31,u32::MAX],
+        u64 => vec![0,1<<63,u64::MAX],
+        f32 => vec![f32::MIN,-0.0,0.5,f32::MAX],
+        f64 => vec![f64::MIN,-0.0,0.5,f64::MAX],
+    );
+    let input = vec![-0.0f32, 0.0, f32::INFINITY, f32::NEG_INFINITY];
+    let decoded = decoded_list::<Vec<f32>>(&Ok::<_, String>(input.clone()).to_bytes())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        input.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+        decoded.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+    );
+}

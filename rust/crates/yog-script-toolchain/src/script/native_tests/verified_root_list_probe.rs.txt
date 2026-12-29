@@ -1,0 +1,57 @@
+use yog_api::{Registry, yog_export, yog_data::Schema};
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct RootListEntry { label: String, amount: u64 }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct EntriesRequest { mode: u8, value: u64, label: String }
+#[yog_export]
+fn levels(mode: u8) -> Result<Vec<u16>,String> {
+    match mode { 0=>Ok(vec![0,256,u16::MAX]), 1=>Ok(vec![]), _=>Err("error".into()) }
+}
+#[yog_export]
+fn entries(mode: u8, value: u64, label: String) -> Result<Option<Vec<Vec<RootListEntry>>>,String> {
+    match mode {
+        0=>Ok(Some(vec![vec![RootListEntry{ label:String::new(), amount:0 },RootListEntry{label,amount:value}]])),
+        1=>Ok(Some(vec![])),
+        2=>Ok(None),
+        3=>Err("provider error".into()),
+        _=>panic!("missing transport must not reach provider"),
+    }
+}
+unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *const YogReply) -> YogStatus {
+    let entry = PROVIDERS.lock().unwrap().iter().find(|(at, _, _)| *at == id).copied();
+    if let Some((_, ctx, handler)) = entry {
+        let frame=unsafe { bytes.as_slice() };
+        if id==address("root-list-probe:entries") {
+            let request=EntriesRequest::from_bytes(frame).expect("exact provider request");
+            assert_eq!(request.to_bytes(),frame);
+            if request.mode==4 { return status::NO_HANDLER; }
+        } else {
+            assert_eq!(id,address("root-list-probe:levels"));
+            assert_eq!(u8::from_bytes(frame).unwrap().to_bytes(),frame);
+        }
+        unsafe { handler(ctx as *mut c_void, YogBytes::new(frame), reply) }
+    } else { status::NO_HANDLER }
+}
+fn main() {
+    let mut registry=unsafe { Registry::from_raw(&API) };
+    for entry in yog_api::__yog_export_registry().lock().iter() { registry.provide_export("root-list-probe",entry); }
+    let mut calls=0;
+    for mode in 0..3u8 {
+        for (index,expected) in [0u16,256,u16::MAX,8].into_iter().enumerate() {
+            assert_eq!(ys_Levels(mode,index as i32), match mode {0=>expected,1=>8,_=>7});
+            calls+=1;
+        }
+    }
+    for label in ["","@texture:foo","@@literal","世界🌍","a\0b","abc"] {
+        for value in [0u64, 1<<63, u64::MAX] {
+            for mode in 0..5u8 {
+                assert_eq!(ys_Entries(mode,value,label),match mode {0=>value,1=>1,2=>2,3=>3,_=>4});
+                calls+=1;
+            }
+        }
+    }
+    assert_eq!(calls,102);
+    println!("PASS 102 exact root collection provider calls");
+}

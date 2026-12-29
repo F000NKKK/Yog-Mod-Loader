@@ -11,6 +11,7 @@ use super::{Result, emit, scalar};
 enum Payload {
     Scalar(&'static str),
     Record(String),
+    List(String),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -34,8 +35,15 @@ impl Reply {
         }
     }
 
-    fn is_record(&self) -> bool {
-        matches!(self.payload, Payload::Record(_))
+    fn list(name: &str, nullable: bool) -> Self {
+        Self {
+            payload: Payload::List(name.into()),
+            nullable,
+        }
+    }
+
+    fn is_compound(&self) -> bool {
+        !matches!(self.payload, Payload::Scalar(_))
     }
 
     pub(super) fn payload_type(&self) -> Result<String> {
@@ -108,6 +116,9 @@ fn written_scoped(ty: &Type, types: &Types, scope: &emit::Scope<'_>) -> Option<R
         return Some(reply);
     }
     let (ok, nullable) = written_payload(ty, types)?;
+    if let Some(name) = crate::native::verified_import::written_root_list(ok, scope) {
+        return Some(Reply::list(name, nullable));
+    }
     let name = super::record_name(ok)?;
     crate::native::verified_import::record(name, scope)?;
     Some(Reply::record(name, nullable))
@@ -143,6 +154,9 @@ fn checked(value: &CheckedType, types: &Types, scope: &emit::Scope<'_>) -> Optio
         CheckedType::Nullable(item) => (item.as_ref(), true),
         _ => (ok, false),
     };
+    if let Some(name) = crate::native::verified_import::root_list(ok, scope) {
+        return Some(Reply::list(name, nullable));
+    }
     if let CheckedType::Own(name, args) = ok
         && args.is_empty()
         && crate::native::verified_import::record(name, scope).is_some()
@@ -166,7 +180,7 @@ pub(in crate::native) fn direct(value: &Expr, types: &Types, scope: &emit::Scope
             .of(value)
             .and_then(|t| checked(t, types, scope))
             .is_some_and(|reply| {
-                !reply.is_record()
+                !reply.is_compound()
                     || types.method(value).is_some_and(|m| {
                         crate::native::verified_import::selected(m, scope).is_some()
                     })
@@ -182,7 +196,7 @@ pub(in crate::native) fn direct_optional(
         && types
             .method(value)
             .is_some_and(|m| super::is_call(m, scope))
-        && matches!(types.of(value), Some(CheckedType::Nullable(item)) if checked(item, types, scope).is_some_and(|reply| !reply.is_record() || types.method(value).is_some_and(|m| crate::native::verified_import::selected(m,scope).is_some())))
+        && matches!(types.of(value), Some(CheckedType::Nullable(item)) if checked(item, types, scope).is_some_and(|reply| !reply.is_compound() || types.method(value).is_some_and(|m| crate::native::verified_import::selected(m,scope).is_some())))
 }
 
 pub(in crate::native) fn optional_local(
@@ -385,7 +399,22 @@ impl Receiver {
                     "({receiver}).as_ref().copied().unwrap_or({fallback})"
                 ))
             }
-            (members::UNWRAP, []) if self.reply.is_record() => {
+            (members::UNWRAP, []) if matches!(self.reply.payload, Payload::List(_)) => {
+                if self.owned {
+                    return Err(
+                        "verified native list unwrap requires a borrowed immutable Result".into(),
+                    );
+                }
+                let value = if self.reply.nullable {
+                    "value.as_ref()"
+                } else {
+                    "value"
+                };
+                Ok(format!(
+                    "match ({receiver}).as_ref() {{ Ok(value) => {value}, Err(error) => panic!(\"`Unwrap()` on an error: Err({{}})\", error) }}"
+                ))
+            }
+            (members::UNWRAP, []) if self.reply.is_compound() => {
                 if self.owned || !self.reply.nullable {
                     return Err("verified native record unwrap requires a borrowed immutable Result with nullable payload".into());
                 }
@@ -397,7 +426,7 @@ impl Receiver {
                 "match &({receiver}) {{ Ok(value) => *value, Err(error) => panic!(\"`Unwrap()` on an error: Err({{}})\", error) }}"
             )),
             (members::EXPECT, [message])
-                if !self.reply.is_record()
+                if !self.reply.is_compound()
                     && types.of(&message.value) == Some(&CheckedType::String) =>
             {
                 let message = emit::expression(&message.value, types, scope)?;

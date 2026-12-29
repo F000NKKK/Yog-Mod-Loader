@@ -1,13 +1,16 @@
-//! Strict tagged record replies use the actual Schema generated for the
+//! Strict tagged compound replies use the actual Schema generated for the
 //! exported Rust type. The field names, optional fields and nested shapes are
 //! not repeated in a second transport schema.
 use yog_data::{Reader, Schema, Shape, Value, ValueRef, schema::StructShape};
 
 use super::{ExportResultScalar, WireResult};
 
-pub(super) struct RecordPayload<T>(pub(super) T);
+pub(super) struct CompoundPayload<T, const LIST: bool>(pub(super) T);
 
-impl<T: Schema> Schema for RecordPayload<T> {
+pub(super) type RecordPayload<T> = CompoundPayload<T, false>;
+pub(super) type ListPayload<T> = CompoundPayload<T, true>;
+
+impl<T: Schema, const LIST: bool> Schema for CompoundPayload<T, LIST> {
     fn shape() -> Shape {
         T::shape()
     }
@@ -21,17 +24,22 @@ impl<T: Schema> Schema for RecordPayload<T> {
     }
 }
 
-impl<T: Schema> ExportResultScalar for RecordPayload<T> {
+impl<T: Schema, const LIST: bool> ExportResultScalar for CompoundPayload<T, LIST> {
     fn canonical(value: &ValueRef<'_>) -> bool {
-        match T::shape() {
-            Shape::Struct(record) => record_value(&record, value),
-            Shape::Optional(item) => {
-                let Shape::Struct(record) = item() else {
-                    return false;
-                };
-                value.is_null() || record_value(&record, value)
+        let allowed = |shape: &Shape| {
+            if LIST {
+                matches!(shape, Shape::List(_))
+            } else {
+                matches!(shape, Shape::Struct(_))
             }
-            _ => false,
+        };
+        let shape = T::shape();
+        match &shape {
+            Shape::Optional(item) => {
+                let item = item();
+                allowed(&item) && (value.is_null() || canonical_value(&item, value))
+            }
+            shape => allowed(shape) && canonical_value(shape, value),
         }
     }
 }
@@ -99,6 +107,20 @@ pub fn call_export_record_result<A: Schema, T: Schema, E: ExportResultScalar>(
     args: &A,
 ) -> Option<Result<T, E>> {
     super::super::interop::call_export::<A, WireResult<RecordPayload<T>, E>>(mod_id, name, args)
+        .map(|wire| wire.0.map(|payload| payload.0))
+}
+
+/// Read a verified tagged Result with a list or optional list success. The
+/// generated list element Schema is validated recursively before decoding.
+/// A null list, empty list, provider error and transport failure are distinct.
+/// Packed byte arrays and dynamic/tuple descriptors are not list contracts.
+#[doc(hidden)]
+pub fn call_export_list_result<A: Schema, T: Schema, E: ExportResultScalar>(
+    mod_id: &str,
+    name: &str,
+    args: &A,
+) -> Option<Result<T, E>> {
+    super::super::interop::call_export::<A, WireResult<ListPayload<T>, E>>(mod_id, name, args)
         .map(|wire| wire.0.map(|payload| payload.0))
 }
 

@@ -1660,3 +1660,109 @@ fn verified_import_borrows_request_text_and_owns_nested_reply() {
         println!("{profile:?}: {report}");
     }
 }
+
+#[yog_api::yog_export]
+struct RootListEntry {
+    label: String,
+    amount: u64,
+}
+yog_api::import! {
+    from "root-list-probe" {
+        pub fn levels(mode: u8) -> std::result::Result<Vec<u16>, String>;
+        pub fn entries(mode: u8, value: u64, label: String) -> std::result::Result<Option<Vec<Vec<RootListEntry>>>, String>;
+    }
+}
+
+#[test]
+fn verified_root_list_provider_roundtrip() {
+    use yog_script_build::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = root_list_probe::__yog_import_metadata();
+    let program = r#"using System.Collections.Generic;
+mod Caller {
+    public static u16 Levels(u8 mode, i32 index) {
+        let reply = Imports.Levels(mode);
+        if (reply.IsErr()) { return 7u16; }
+        let levels: List<u16> = reply.Unwrap();
+        if (index >= levels.Count) { return 8u16; }
+        return levels[index];
+    }
+    public static u64 Entries(u8 mode, u64 value, string label) {
+        let reply = Imports.Entries(mode,value,label);
+        if (reply == null) { return 4u64; }
+        if (reply.IsErr()) { return 3u64; }
+        let entries: List<List<RootListEntry>>? = reply.Unwrap();
+        if (entries == null) { return 2u64; }
+        if (entries.Count == 0) { return 1u64; }
+        if (entries[0].Count != 2 || entries[0][1].Label != label) { return 5u64; }
+        return entries[0][1].Amount;
+    }
+}"#;
+    let output = lower_project_with_imports(
+        &[NativeSource {
+            name: "Caller.ys",
+            text: program,
+        }],
+        &[
+            NativeImportSpec {
+                metadata: &metadata,
+                address: "root-list-probe:levels",
+                class_name: "Imports",
+                optional_transport: false,
+            },
+            NativeImportSpec {
+                metadata: &metadata,
+                address: "root-list-probe:entries",
+                class_name: "Imports",
+                optional_transport: true,
+            },
+        ],
+    )
+    .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(output.code.matches("call_export_list_result").count(), 2);
+    assert!(!output.code.contains(".clone()"));
+    let f = Fixture::new();
+    let api = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../yog-api")
+        .canonicalize()
+        .unwrap();
+    let abi = api.join("../yog-abi").canonicalize().unwrap();
+    let host = include_str!("native_tests/event_probe_host.rs.txt")
+        .replace("    call,\n", "    call: import_call,\n");
+    fs::write(
+        f.0.join("src/main.rs"),
+        format!(
+            "{}\n{host}\n{}",
+            output.code,
+            include_str!("native_tests/verified_root_list_probe.rs.txt")
+        ),
+    )
+    .unwrap();
+    fs::write(f.0.join(MANIFEST),format!("[package]\nname='verified-root-list-probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nyog-api={{path={:?}}}\nyog-abi={{path={:?}}}\n", api.to_string_lossy(),abi.to_string_lossy())).unwrap();
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"),
+        f.0.join("Cargo.lock"),
+    )
+    .unwrap();
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| f.0.join("target"))
+        .join("native-event-probe");
+    for profile in [&[][..], &["--release"][..]] {
+        let result = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .current_dir(&f.0)
+            .env("CARGO_TARGET_DIR", &target)
+            .args(["run", "--quiet"])
+            .args(profile)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let report = String::from_utf8_lossy(&result.stdout);
+        assert!(report.contains("PASS 102 exact root collection provider calls"));
+        println!("{profile:?}: {report}");
+    }
+}
