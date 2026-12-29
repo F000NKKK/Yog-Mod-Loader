@@ -11,7 +11,7 @@ Requires Rust 1.100.0.
 ## Dependency
 
 ```sh
-cargo add yog-kit@0.21.0
+cargo add yog-kit@0.21.1
 ```
 
 Ordinary mods usually only need the [yog-api](https://crates.io/crates/yog-api) facade.
