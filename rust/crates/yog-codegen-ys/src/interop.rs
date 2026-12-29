@@ -47,6 +47,30 @@ pub struct FieldBinding {
     pub range: Option<[f64; 2]>,
 }
 
+impl FieldBinding {
+    /// Elements of a nonnullable, ordinary list request; packed bytes are
+    /// a distinct contract and must not be inferred from the Rust layout.
+    pub fn list_element(&self) -> Option<(&RustLayout, &ShapeNode)> {
+        match (&self.layout, &self.shape) {
+            (RustLayout::List { of }, ShapeNode::List { of: shape }) => Some((of, shape)),
+            _ => None,
+        }
+    }
+
+    fn parameter_source(&self) -> String {
+        if self.list_element().is_some() {
+            format!(
+                "{} {} {}",
+                words::r#in::WORD.text,
+                self.ty,
+                Ys::ident(&self.name)
+            )
+        } else {
+            format!("{} {}", self.ty, Ys::ident(&self.name))
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Schema)]
 #[data(crate = "yog_data")]
 pub struct RecordBinding {
@@ -93,7 +117,7 @@ impl ResultBinding {
         let params = self
             .parameters
             .iter()
-            .map(|p| format!("{} {}", p.ty, Ys::ident(&p.name)))
+            .map(FieldBinding::parameter_source)
             .collect::<Vec<_>>()
             .join(", ");
         let attribute = if self.optional_transport {

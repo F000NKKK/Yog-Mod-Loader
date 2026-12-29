@@ -1,10 +1,28 @@
 use yog_api::{Registry, yog_export, yog_data::Schema};
+static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 #[derive(Schema)]
 #[data(crate = "::yog_api::yog_data")]
 struct RootListEntry { label: String, amount: u64 }
 #[derive(Schema)]
 #[data(crate = "::yog_api::yog_data")]
 struct EntriesRequest { mode: u8, value: u64, label: String }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct ForwardEntriesRequest { entries: Vec<Vec<RootListEntry>>, label: String }
+#[yog_export]
+fn forward_levels(levels: Vec<u16>) -> Result<u64,String> {
+    Ok(levels.into_iter().map(u64::from).sum())
+}
+#[yog_export]
+fn forward_entries(entries: Vec<Vec<RootListEntry>>, label: String) -> Result<u64,String> {
+    if entries.is_empty() { return Ok(0); }
+    assert_eq!(entries.len(),1);
+    assert_eq!(entries[0].len(),2);
+    assert_eq!(entries[0][0].label,"");
+    assert_eq!(entries[0][0].amount,0);
+    assert_eq!(entries[0][1].label,label);
+    Ok(entries[0][1].amount)
+}
 #[yog_export]
 fn levels(mode: u8) -> Result<Vec<u16>,String> {
     match mode { 0=>Ok(vec![0,256,u16::MAX]), 1=>Ok(vec![]), _=>Err("error".into()) }
@@ -20,6 +38,7 @@ fn entries(mode: u8, value: u64, label: String) -> Result<Option<Vec<Vec<RootLis
     }
 }
 unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *const YogReply) -> YogStatus {
+    CALLS.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
     let entry = PROVIDERS.lock().unwrap().iter().find(|(at, _, _)| *at == id).copied();
     if let Some((_, ctx, handler)) = entry {
         let frame=unsafe { bytes.as_slice() };
@@ -27,6 +46,10 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
             let request=EntriesRequest::from_bytes(frame).expect("exact provider request");
             assert_eq!(request.to_bytes(),frame);
             if request.mode==4 { return status::NO_HANDLER; }
+        } else if id==address("root-list-probe:forward_levels") {
+            assert_eq!(Vec::<u16>::from_bytes(frame).unwrap().to_bytes(),frame);
+        } else if id==address("root-list-probe:forward_entries") {
+            assert_eq!(ForwardEntriesRequest::from_bytes(frame).unwrap().to_bytes(),frame);
         } else {
             assert_eq!(id,address("root-list-probe:levels"));
             assert_eq!(u8::from_bytes(frame).unwrap().to_bytes(),frame);
@@ -37,12 +60,18 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
 fn main() {
     let mut registry=unsafe { Registry::from_raw(&API) };
     for entry in yog_api::__yog_export_registry().lock().iter() { registry.provide_export("root-list-probe",entry); }
+    // Registration publishes four service descriptors; count only runtime requests below.
+    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),4);
     let mut calls=0;
     for mode in 0..3u8 {
         for (index,expected) in [0u16,256,u16::MAX,8].into_iter().enumerate() {
             assert_eq!(ys_Levels(mode,index as i32), match mode {0=>expected,1=>8,_=>7});
             calls+=1;
         }
+    }
+    for mode in 0..3u8 {
+        assert_eq!(ys_Forward(mode), match mode {0=>65791,1=>0,_=>7});
+        calls+=1;
     }
     for label in ["","@texture:foo","@@literal","世界🌍","a\0b","abc"] {
         for value in [0u64, 1<<63, u64::MAX] {
@@ -52,6 +81,7 @@ fn main() {
             }
         }
     }
-    assert_eq!(calls,102);
-    println!("PASS 102 exact root collection provider calls");
+    assert_eq!(calls,105);
+    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),143);
+    println!("PASS 143 exact collection provider calls");
 }

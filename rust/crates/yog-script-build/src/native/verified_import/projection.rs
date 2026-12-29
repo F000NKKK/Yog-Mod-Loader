@@ -17,6 +17,28 @@ pub(in crate::native) fn read(
     project(e, types, scope).map(|p| p.and_then(Projection::terminal))
 }
 
+/// A decoded list can be lent directly to another exact provider contract.
+/// The owned reply storage remains alive for the synchronous request.
+pub(super) fn borrow_list(
+    e: &Expr,
+    element: &RustLayout,
+    shape: &ShapeNode,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    let projection = project(e, types, scope)
+        .ok_or("verified list request requires a checked readonly projection")??;
+    if projection.borrowed_text
+        || !matches!(projection.kind, Kind::Sequence { element: actual, shape: Some(actual_shape), bytes: false } if actual == element && actual_shape == shape)
+    {
+        return Err("verified list request requires its exact owned decoded element layout".into());
+    }
+    Ok(format!(
+        "::std::borrow::Cow::Borrowed(({}).as_slice())",
+        projection.place
+    ))
+}
+
 /// The verified decoded storage corresponding to one checked path.
 #[derive(Clone, Copy)]
 enum Kind<'a> {

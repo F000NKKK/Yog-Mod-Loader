@@ -1669,6 +1669,8 @@ struct RootListEntry {
 yog_api::import! {
     from "root-list-probe" {
         pub fn levels(mode: u8) -> std::result::Result<Vec<u16>, String>;
+        pub fn forward_levels(levels: Vec<u16>) -> std::result::Result<u64, String>;
+        pub fn forward_entries(entries: Vec<Vec<RootListEntry>>, label: String) -> std::result::Result<u64, String>;
         pub fn entries(mode: u8, value: u64, label: String) -> std::result::Result<Option<Vec<Vec<RootListEntry>>>, String>;
     }
 }
@@ -1686,15 +1688,26 @@ mod Caller {
         if (index >= levels.Count) { return 8u16; }
         return levels[index];
     }
+    public static u64 Forward(u8 mode) {
+        let reply = Imports.Levels(mode);
+        if (reply.IsErr()) { return 7u64; }
+        let levels: List<u16> = reply.Unwrap();
+        let forwarded = Imports.ForwardLevels(in levels);
+        if (forwarded.IsErr()) { return 9u64; }
+        return forwarded.Unwrap();
+    }
     public static u64 Entries(u8 mode, u64 value, string label) {
         let reply = Imports.Entries(mode,value,label);
         if (reply == null) { return 4u64; }
         if (reply.IsErr()) { return 3u64; }
         let entries: List<List<RootListEntry>>? = reply.Unwrap();
         if (entries == null) { return 2u64; }
-        if (entries.Count == 0) { return 1u64; }
+        let forwarded = Imports.ForwardEntries(in entries, label);
+        if (forwarded.IsErr()) { return 6u64; }
+        let forwardedAmount = forwarded.Unwrap();
+        if (entries.Count == 0) { return forwardedAmount == 0u64 ? 1u64 : 6u64; }
         if (entries[0].Count != 2 || entries[0][1].Label != label) { return 5u64; }
-        return entries[0][1].Amount;
+        return entries[0][1].Amount == forwardedAmount ? forwardedAmount : 6u64;
     }
 }"#;
     let output = lower_project_with_imports(
@@ -1714,6 +1727,18 @@ mod Caller {
                 address: "root-list-probe:entries",
                 class_name: "Imports",
                 optional_transport: true,
+            },
+            NativeImportSpec {
+                metadata: &metadata,
+                address: "root-list-probe:forward_levels",
+                class_name: "Imports",
+                optional_transport: false,
+            },
+            NativeImportSpec {
+                metadata: &metadata,
+                address: "root-list-probe:forward_entries",
+                class_name: "Imports",
+                optional_transport: false,
             },
         ],
     )
@@ -1762,7 +1787,7 @@ mod Caller {
             String::from_utf8_lossy(&result.stderr)
         );
         let report = String::from_utf8_lossy(&result.stdout);
-        assert!(report.contains("PASS 102 exact root collection provider calls"));
+        assert!(report.contains("PASS 143 exact collection provider calls"));
         println!("{profile:?}: {report}");
     }
 }

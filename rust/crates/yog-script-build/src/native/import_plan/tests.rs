@@ -51,6 +51,8 @@ import! {
         pub fn guessed() -> std::result::Result<Defaulted, String>;
         pub fn scalar() -> std::result::Result<u64, String>;
         pub fn values() -> std::result::Result<Vec<u16>, String>;
+        pub fn consume_values(values: Vec<u16>) -> std::result::Result<u64, String>;
+        pub fn consume_nested(values: Vec<Vec<NestedStack>>, marker: String) -> std::result::Result<u64, String>;
         pub fn optional_values() -> std::result::Result<Option<Vec<Vec<NestedStack>>>, String>;
         pub fn network() -> std::result::Result<Option<NestedReply>, String>;
         pub fn nested(value: BorrowedEnvelope, marker: String) -> std::result::Result<Option<BorrowedEnvelope>, String>;
@@ -874,4 +876,55 @@ fn verified_root_list_cannot_escape_or_mutate() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn decoded_lists_are_lent_to_exact_provider_requests() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let specs = [
+        "native-probe:values",
+        "native-probe:consume_values",
+        "native-probe:optional_values",
+        "native-probe:consume_nested",
+    ]
+    .map(|address| NativeImportSpec {
+        metadata: &metadata,
+        address,
+        class_name: "Imports",
+        optional_transport: false,
+    });
+    let files = [NativeSource {
+        name: "Caller.ys",
+        text: r#"
+using System.Collections.Generic;
+mod Caller {
+    public static u64 Run(string marker) {
+        let result = Imports.Values();
+        if (result.IsErr()) { return 0u64; }
+        let values = result.Unwrap();
+        let forwarded = Imports.ConsumeValues(in values);
+        if (forwarded.IsErr()) { return 1u64; }
+        let nested = Imports.OptionalValues();
+        if (nested.IsErr()) { return 2u64; }
+        let rows: List<List<NestedStack>>? = nested.Unwrap();
+        if (rows == null) { return 3u64; }
+        let consumed = Imports.ConsumeNested(in rows, marker);
+        if (consumed.IsErr()) { return 4u64; }
+        return consumed.Unwrap() + forwarded.Unwrap();
+    }
+}
+"#,
+    }];
+    let output = lower_project_with_imports(&files, &specs).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(output.code.contains("Cow::Borrowed((v_values).as_slice())"));
+    assert!(output.code.contains("checked non-null Rust import list"));
+    assert!(output.prelude().contains("Cow<'_, [u16]>"));
+    assert!(
+        output
+            .prelude()
+            .contains("List0: ::yog_api::yog_data::Schema")
+    );
+    assert!(output.prelude().contains("Cow<'_, [::std::vec::Vec<"));
+    assert!(!output.code.contains(".clone()") && !output.code.contains(".to_owned()"));
 }

@@ -4,7 +4,7 @@ use super::{
     NativeImportPlan, Result,
     emit::{self, Scope},
 };
-use yog_codegen_ys::interop::{RecordBinding, RustLayout};
+use yog_codegen_ys::interop::{FieldBinding, RecordBinding, RustLayout};
 use yog_script_analyze::{
     MethodUse, Type, Types,
     ast::{Arg, Expr, ExprKind, Param, Pass, TypeKind},
@@ -163,7 +163,7 @@ pub(super) fn call(
                 if types.of(&arg.value) != Some(wanted) {
                     return Err("verified Rust import argument type mismatch".into());
                 }
-                generator.value(arg, &field.layout)
+                generator.request_value(arg, field)
             })
             .collect::<Result<Vec<_>>>()?;
         scope
@@ -190,6 +190,20 @@ struct Arguments<'a, 's> {
 }
 
 impl Arguments<'_, '_> {
+    fn request_value(&self, arg: &Arg, field: &FieldBinding) -> Result<String> {
+        if let Some((element, shape)) = field.list_element() {
+            if arg.name.is_some()
+                || !matches!(arg.pass, None | Some(Pass::In))
+                || self.types.conversion(&arg.value).is_some()
+                || self.types.recast(&arg.value).is_some()
+            {
+                return Err("verified Rust list import requires an exact readonly argument".into());
+            }
+            return projection::borrow_list(&arg.value, element, shape, self.types, self.scope);
+        }
+        self.value(arg, &field.layout)
+    }
+
     fn value(&self, arg: &Arg, layout: &RustLayout) -> Result<String> {
         if arg.name.is_some()
             || arg.pass.is_some()

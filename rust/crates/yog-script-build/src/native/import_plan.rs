@@ -116,6 +116,34 @@ enum RecordPlacement {
     Project,
 }
 
+#[derive(Clone, Copy)]
+enum RecordStorage {
+    Carrier,
+    Request,
+}
+
+fn record_generics(fields: &[FieldBinding], storage: RecordStorage) -> String {
+    let mut generics = Vec::new();
+    if fields.iter().any(|field| {
+        contains_text(&field.layout)
+            && !(matches!(storage, RecordStorage::Request) && field.list_element().is_some())
+    }) {
+        generics.push("Text: ::yog_api::yog_data::Schema".to_owned());
+    }
+    if matches!(storage, RecordStorage::Request) {
+        for (i, field) in fields.iter().enumerate() {
+            if field.list_element().is_some() {
+                generics.push(format!("List{i}: ::yog_api::yog_data::Schema"));
+            }
+        }
+    }
+    if generics.is_empty() {
+        String::new()
+    } else {
+        format!("<{}>", generics.join(", "))
+    }
+}
+
 struct Renderer<'a>(&'a ResultBinding, RecordPlacement);
 
 #[derive(Clone, Copy)]
@@ -182,18 +210,13 @@ impl Renderer<'_> {
             }
         }
         if binding.parameters.len() != 1 {
-            self.record(&mut source, "YogImportRequest", &binding.parameters)?;
+            self.request_record(&mut source, &binding.parameters)?;
         }
         let parameters = binding
             .parameters
             .iter()
             .enumerate()
-            .map(|(i, field)| {
-                Ok(format!(
-                    "part_{i}: {}",
-                    self.ty(&field.layout, TextStorage::Borrowed)?
-                ))
-            })
+            .map(|(i, field)| Ok(format!("part_{i}: {}", self.request_type(field)?)))
             .collect::<Result<Vec<_>>>()?
             .join(", ");
         let request = if binding.parameters.len() == 1 {
@@ -261,13 +284,37 @@ impl Renderer<'_> {
         }
     }
 
+    fn request_type(&self, field: &FieldBinding) -> Result<String> {
+        if let Some((element, _)) = field.list_element() {
+            return Ok(format!(
+                "::std::borrow::Cow<'_, [{}]>",
+                self.ty(element, TextStorage::Owned)?
+            ));
+        }
+        self.ty(&field.layout, TextStorage::Borrowed)
+    }
+
+    fn request_record(&self, source: &mut String, fields: &[FieldBinding]) -> Result<()> {
+        self.render_record(source, "YogImportRequest", fields, RecordStorage::Request)
+    }
+
     fn record(&self, source: &mut String, name: &str, fields: &[FieldBinding]) -> Result<()> {
-        let generic = if fields.iter().any(|field| contains_text(&field.layout)) {
-            "<Text: ::yog_api::yog_data::Schema>"
-        } else {
-            ""
+        self.render_record(source, name, fields, RecordStorage::Carrier)
+    }
+
+    fn render_record(
+        &self,
+        source: &mut String,
+        name: &str,
+        fields: &[FieldBinding],
+        storage: RecordStorage,
+    ) -> Result<()> {
+        let generic = record_generics(fields, storage);
+        let clone = match storage {
+            RecordStorage::Carrier => ", Clone",
+            RecordStorage::Request => "",
         };
-        writeln!(source, "#[derive(::yog_api::yog_data::Schema)]\n#[data(crate = \"::yog_api::yog_data\")]\npub struct {name}{generic} {{").unwrap();
+        writeln!(source, "#[derive(::yog_api::yog_data::Schema{clone})]\n#[data(crate = \"::yog_api::yog_data\")]\npub struct {name}{generic} {{").unwrap();
         for (i, field) in fields.iter().enumerate() {
             // Do not guess provider defaults or numeric ranges not yet
             // represented by the native schema emitter.
@@ -276,7 +323,12 @@ impl Renderer<'_> {
                 return Err("native wire field has unsupported provider constraints".into());
             }
             let default = if field.required { "" } else { ", default" };
-            let ty = self.ty(&field.layout, TextStorage::Generic)?;
+            let ty = if matches!(storage, RecordStorage::Request) && field.list_element().is_some()
+            {
+                format!("List{i}")
+            } else {
+                self.ty(&field.layout, TextStorage::Generic)?
+            };
             writeln!(
                 source,
                 "    #[data(rename = {:?}{default})]\n    pub part_{i}: {ty},",
