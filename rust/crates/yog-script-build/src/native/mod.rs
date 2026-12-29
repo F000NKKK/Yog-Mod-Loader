@@ -35,7 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use yog_data::{Atom, Diagnostic};
 use yog_script_analyze::{
     Checked, Type,
-    ast::{Decl, DeclKind, ExprKind, Method, MethodBody, Modifier, Param, StrSeg},
+    ast::{Decl, DeclKind, ExprKind, Method, MethodBody, Modifier, Param, Pass, StrSeg},
 };
 
 type Result<T> = std::result::Result<T, String>;
@@ -49,6 +49,7 @@ struct PublicClassMembers<'a> {
     async_di: std::cell::Cell<bool>,
     static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     stateless_mod_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    stateless_value_borrows: BTreeMap<(&'a str, &'a str), BTreeSet<usize>>,
     verified_imports: &'a [NativeImportPlan],
     used_verified_imports: std::cell::RefCell<BTreeSet<usize>>,
     rust_imports: BTreeMap<&'a str, BTreeSet<&'a str>>,
@@ -354,6 +355,17 @@ fn source<'a>(
                 .params
                 .iter()
                 .map(|p| {
+                    if p.pass == Some(Pass::In) {
+                        let layout = readonly_value_parameter(p, &checked.types, records)
+                            .ok_or("native in parameter requires a checked immutable value")?;
+                        if emit::sdk_value::declared(&p.ty, &checked.types).is_some() {
+                            method_scope.require_sdk_dependency()?;
+                        }
+                        method_scope
+                            .borrowed_values
+                            .insert(yog_script_analyze::Types::binding_id(&p.name));
+                        return Ok(format!("{}: &{layout}", emit::ident("v", &p.name.text)?));
+                    }
                     let ty =
                         match emit::callbacks::Callback::read(&p.ty, &checked.types, &method_scope)
                         {
@@ -481,6 +493,18 @@ fn stateless_scalar(ty: &yog_script_analyze::ast::Type) -> bool {
     emit::local_only_type(ty).is_some() || matches!(WireType::parse(ty), Ok(WireType::Scalar(_)))
 }
 
+/// A stateless readonly parameter loans only a proven Copy carrier. It
+/// cannot be a mutable/reference-bearing object or a provider wire argument.
+fn readonly_value_parameter(
+    param: &Param,
+    types: &yog_script_analyze::Types,
+    records: &record::Records<'_>,
+) -> Option<String> {
+    emit::sdk_value::declared(&param.ty, types)
+        .map(str::to_owned)
+        .or_else(|| records.local_value(&param.ty))
+}
+
 fn signature<'a>(
     decl: &Decl,
     method: &'a Method,
@@ -499,7 +523,10 @@ fn signature<'a>(
         || method.params.iter().any(|p| {
             p.extension
                 || p.params
-                || p.pass.is_some()
+                || (p.pass.is_some()
+                    && (p.pass != Some(Pass::In)
+                        || !decl.attributes.is_empty()
+                        || readonly_value_parameter(p, types, records).is_none()))
                 || p.lifetime.is_some()
                 || p.default.is_some()
         })

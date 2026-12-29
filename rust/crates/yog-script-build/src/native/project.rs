@@ -8,7 +8,7 @@ use yog_codegen_ys::interop::ImportMetadata;
 use yog_data::Diagnostic;
 use yog_script_analyze::{
     Checked, Env,
-    ast::{DeclKind, Modifier, TypeKind},
+    ast::{DeclKind, Modifier, Pass, TypeKind},
 };
 
 use super::{
@@ -382,6 +382,23 @@ impl<'a> PublicClassMembers<'a> {
                     .collect();
                 self.stateless_mod_methods
                     .insert(name.text.as_str(), public);
+                for method in body
+                    .iter()
+                    .filter_map(|decl| super::stateless_callable(decl, &checked.types, records))
+                {
+                    let borrows: BTreeSet<_> = method
+                        .params
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, param)| {
+                            (param.pass == Some(Pass::In)).then_some(index)
+                        })
+                        .collect();
+                    if !borrows.is_empty() {
+                        self.stateless_value_borrows
+                            .insert((name.text.as_str(), method.name.text.as_str()), borrows);
+                    }
+                }
             }
         }
         let Some(decl) = super::single_native_type(checked) else {

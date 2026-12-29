@@ -180,6 +180,7 @@ pub(super) struct Scope<'a> {
     pub readonly_instance_methods: BTreeSet<&'a str>,
     pub properties: BTreeSet<&'a str>,
     pub borrowed_parameters: BTreeSet<usize>,
+    pub(super) borrowed_values: BTreeSet<usize>,
     pub mutable_borrowed_parameters: BTreeSet<usize>,
     // Checker binding IDs are unique in a method, even after a nested
     // scope ends; stale names cannot grant a borrow to a shadowing local.
@@ -441,6 +442,9 @@ impl Scope<'_> {
             return false;
         }
         self.borrowed_place(place, types)
+            || types
+                .local_binding(place)
+                .is_some_and(|id| self.borrowed_values.contains(&id))
     }
 
     /// Resolve exactly the same declared field for explicit and implicit
@@ -635,6 +639,13 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             }) =>
         {
             Ok(format!("self.{}", ident("f", name)?))
+        }
+        ExprKind::Ident(name)
+            if types
+                .local_binding(e)
+                .is_some_and(|id| scope.borrowed_values.contains(&id)) =>
+        {
+            Ok(format!("(*{})", ident("v", name)?))
         }
         ExprKind::Ident(name) if types.is_local(e) => ident("v", name),
         ExprKind::Ident(_) | ExprKind::Member { .. }
@@ -1256,6 +1267,39 @@ fn call(
             }
             if arg.pass == Some(Pass::Ref) {
                 return ref_argument(index, args, types, scope);
+            }
+            // The checked call resolver allows implicit or explicit in.
+            // Consult the selected native declaration rather than guessing
+            // from the call syntax or an identically named class.
+            if let Some(method) = resolved
+                && method.owner_arity == 0
+                && let Some(owner) = method.owner.as_deref()
+                && scope.classes.is_some_and(|classes| {
+                    classes
+                        .stateless_value_borrows
+                        .get(&(owner, method.name.as_str()))
+                        .is_some_and(|indices| indices.contains(&index))
+                })
+            {
+                let actual = ty(types, &arg.value)?;
+                if !matches!(arg.pass, None | Some(Pass::In))
+                    || method.taken.get(index) != Some(actual)
+                    || (scope.record_name(actual).is_none() && sdk_value::layout(actual).is_none())
+                    || types.conversion(&arg.value).is_some()
+                    || types.recast(&arg.value).is_some()
+                {
+                    return Err(
+                        "native readonly value loan requires an exact checked argument".into(),
+                    );
+                }
+                if let ExprKind::Ident(name) = &arg.value.kind
+                    && types
+                        .local_binding(&arg.value)
+                        .is_some_and(|id| scope.borrowed_values.contains(&id))
+                {
+                    return ident("v", name);
+                }
+                return Ok(format!("&({})", expression(&arg.value, types, scope)?));
             }
             if let Some(wanted) = resolved.and_then(|m| m.taken.get(index))
                 && let Some(view) = collections::borrowed_view(arg, wanted, types, scope)
