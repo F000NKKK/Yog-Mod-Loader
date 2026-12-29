@@ -1,4 +1,4 @@
-//! Checked in-place operations on flat scalar arrays.
+//! Checked operations on flat scalar arrays.
 use super::{Result, Scope, expression, local_scalar, ref_argument, ty};
 use yog_script_analyze::{
     Type, Types,
@@ -18,16 +18,21 @@ fn operation<'e>(node: &'e Expr, types: &Types) -> Option<&'e str> {
     else {
         return None;
     };
-    (matches!(name.text.as_str(), "Copy" | "Fill" | "Clear")
-        && types.native_static_receiver(expr, ARRAY)
+    (types.native_static_receiver(expr, ARRAY)
         && types.method(node).is_some_and(|method| {
-            method.owner.as_deref() == Some(ARRAY) && method.ret == Type::Void && !method.extension
+            method.owner.as_deref() == Some(ARRAY)
+                && !method.extension
+                && match name.text.as_str() {
+                    "Copy" | "Fill" | "Clear" => method.ret == Type::Void,
+                    "BinarySearch" => method.ret == Type::I32,
+                    _ => false,
+                }
         }))
     .then_some(name.text.as_str())
 }
 
 pub(super) fn is_call(node: &Expr, types: &Types) -> bool {
-    operation(node, types).is_some()
+    matches!(operation(node, types), Some("Copy" | "Fill" | "Clear"))
 }
 
 /// The array place is evaluated before the value, just like the library call.
@@ -40,7 +45,7 @@ pub(super) fn fill(
     scope: &Scope<'_>,
 ) -> Option<Result<String>> {
     let op = operation(node, types)?;
-    if op == "Copy" {
+    if !matches!(op, "Fill" | "Clear") {
         return None;
     }
     Some((|| {
@@ -110,6 +115,66 @@ fn scalar_read(value: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
         | ExprKind::Cast { expr, .. } => scalar_read(expr, types, scope),
         _ => false,
     }
+}
+
+/// Preserve the existing JVM midpoint choice, including duplicate matches.
+/// Rust's slice::binary_search does not promise that same duplicate index.
+pub(super) fn search(
+    node: &Expr,
+    args: &[Arg],
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    if operation(node, types) != Some("BinarySearch") {
+        return None;
+    }
+    Some((|| {
+        let [source, value] = args else {
+            return Err("unsupported native Array.BinarySearch overload".into());
+        };
+        let Type::Array(item, 1) = ty(types, &source.value)? else {
+            return Err("native Array.BinarySearch requires a flat array".into());
+        };
+        let exact = |arg: &Arg| {
+            arg.name.is_none()
+                && types.conversion(&arg.value).is_none()
+                && types.recast(&arg.value).is_none()
+        };
+        if !exact(source)
+            || !exact(value)
+            || source.pass != Some(Pass::In)
+            || value.pass.is_some()
+            || ty(types, &value.value)? != item.as_ref()
+            || !matches!(item.as_ref(), Type::I32 | Type::I64 | Type::U8)
+        {
+            return Err("native Array.BinarySearch requires exact ordered integral values".into());
+        }
+        let field = scope.instance_field(&source.value, types).is_some();
+        if !types.is_local(&source.value) && !field {
+            return Err("native Array.BinarySearch requires a local array or own field".into());
+        }
+        if field && !scalar_read(&value.value, types, scope) {
+            return Err("native field search requires a scalar value without side effects".into());
+        }
+        let scalar = local_scalar(item)?;
+        let source = expression(&source.value, types, scope)?;
+        let value = expression(&value.value, types, scope)?;
+        // A half-open interval with floor midpoint of the inclusive bounds
+        // is exactly the JVM algorithm; no overflow, mutation or allocation.
+        Ok(format!(
+            "{{ let array: &[{scalar}] = &{source}; let value: {scalar} = {value}; \
+                 let mut low = 0usize; let mut high = array.len(); \
+                 let _ = i32::try_from(high).expect(\"array length exceeds i32\"); \
+                 loop {{ if low == high {{ break !i32::try_from(low).expect(\"array index exceeds i32\"); }} \
+                     let mid = low + (high - low - 1) / 2; \
+                     match array[mid].cmp(&value) {{ \
+                         std::cmp::Ordering::Less => low = mid + 1, \
+                         std::cmp::Ordering::Greater => high = mid, \
+                         std::cmp::Ordering::Equal => break i32::try_from(mid).expect(\"array index exceeds i32\"), \
+                     }} \
+                 }} }}"
+        ))
+    })())
 }
 
 pub(super) fn copy(

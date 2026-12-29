@@ -378,7 +378,7 @@ public final class Array {
     }
 
     public static int BinarySearch(int[] array, int value) {
-        return ArrayView.binarySearch(AsList(array), value, Order.natural());
+        return java.util.Arrays.binarySearch(array, value);
     }
     public static int IndexOf(long[] array, long value) {
         return AsList(array).IndexOf(value);
@@ -389,7 +389,7 @@ public final class Array {
     }
 
     public static int BinarySearch(long[] array, long value) {
-        return ArrayView.binarySearch(AsList(array), value, Order.natural());
+        return java.util.Arrays.binarySearch(array, value);
     }
     public static int IndexOf(short[] array, short value) {
         return AsList(array).IndexOf(value);

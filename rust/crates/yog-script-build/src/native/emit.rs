@@ -1070,6 +1070,9 @@ fn call(
     if let Some(result) = array::fill(expression_node, args, types, scope) {
         return result;
     }
+    if let Some(result) = array::search(expression_node, args, types, scope) {
+        return result;
+    }
     if types.ownership_exchange(expression_node) {
         return exchange::replace(args, types, scope);
     }
