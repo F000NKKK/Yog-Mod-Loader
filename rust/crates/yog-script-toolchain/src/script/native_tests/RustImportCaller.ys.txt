@@ -1,6 +1,9 @@
 mod Caller {
     public static i32 ReadZero() => PipeImports.Zero();
     public static u8 ReadOne(u8 value) => PipeImports.One(value);
+    public static i8 ReadSigned8(i8 value) => PipeImports.Signed8(value);
+    public static i16 ReadSigned16(i16 value) => PipeImports.Signed16(value);
+    public static u16 ReadUnsigned16(u16 value) => PipeImports.Unsigned16(value);
     public static u32 ReadWidth32(u32 value) => PipeImports.Width32(value);
     public static u64 ReadWidth64(u64 value) => PipeImports.Width64(value);
     public static u64 ReadUnsignedResult(u64 value) {

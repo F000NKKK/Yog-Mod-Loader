@@ -4,13 +4,16 @@ using System.DependencyInjection;
 public sealed class Mod {
     public static void ConfigureServices(ref ContainerBuilder builder) {
         Lifecycle.ConfigureServices(ref builder);
-        NativeExports.ConfigureNative(ref builder);
+        NativeServices.ConfigureNative(ref builder);
     }
 
     public static void Register(ref Registry registry, in Scope services) {
         Lifecycle.Register(ref registry, in services);
-        if (NativeExports.NativeValue(in services) == 73u64) {
-            NativeExports.RegisterNative(ref registry, in services, "native.menu");
+        if (NativeServices.NativeValue(in services) == 73u64
+            && (i32)NativeServices.EchoSignedByte((i8)(-128)) == -128
+            && (i32)NativeServices.EchoSignedWord((i16)(-32768)) == -32768
+            && (i32)NativeServices.EchoUnsignedWord((u16)65535) == 65535) {
+            NativeRegistration.RegisterNative(ref registry, in services, "native.menu");
         }
     }
 }

@@ -150,13 +150,28 @@ impl Gen<'_> {
                     let types = (self.types.of(expr), self.types.of(e));
                     match self.checked_cast(types, &v, e.span) {
                         Some(checked) => checked,
-                        // The JVM stores u8 in an int. An unchecked cast
-                        // must retain only the low eight bits, not all 32.
-                        None if types == (Some(&Type::I32), Some(&Type::U8)) => {
-                            format!("(({INT}) ({v}) & {})", u8::MAX)
-                        }
-                        None if types == (Some(&Type::I64), Some(&Type::U8)) => {
-                            format!("(({INT}) ({LONG}) ({v}) & {})", u8::MAX)
+                        // The JVM stores u8 and u16 in an int. Truncate
+                        // unchecked integral casts to their authored width.
+                        None if matches!(
+                            types.0,
+                            Some(
+                                Type::I8
+                                    | Type::I16
+                                    | Type::I32
+                                    | Type::I64
+                                    | Type::U8
+                                    | Type::U16
+                                    | Type::U32
+                                    | Type::U64
+                            )
+                        ) && matches!(types.1, Some(Type::U8 | Type::U16)) =>
+                        {
+                            let mask = if types.1 == Some(&Type::U8) {
+                                u32::from(u8::MAX)
+                            } else {
+                                u32::from(u16::MAX)
+                            };
+                            format!("(({INT}) ({v}) & {mask})")
                         }
                         None => format!("(({}) {v})", self.written(ty, false)),
                     }

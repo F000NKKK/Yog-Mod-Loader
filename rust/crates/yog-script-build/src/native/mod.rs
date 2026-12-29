@@ -43,7 +43,7 @@ type PublicConstants<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
 #[derive(Default)]
 struct PublicClassMembers<'a> {
     pending_tasks: bool,
-    local_bindings: bool,
+    local_bindings: BTreeSet<&'a str>,
     uses_di: std::cell::Cell<bool>,
     uses_sdk: std::cell::Cell<bool>,
     async_di: std::cell::Cell<bool>,
@@ -194,6 +194,7 @@ fn is_native_import(decl: &Decl) -> bool {
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING_TASKS)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING_CHANNELS)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING)
+            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::LOGGING)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::DEPENDENCY_INJECTION)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::GRAPHICS)
             || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::NUMERICS)

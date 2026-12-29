@@ -58,6 +58,8 @@ fn the_generated_script_paths_are_shared_by_compiler_and_ide() {
     let java = export::java(export::JAVA_PACKAGE, export::JAVA_CLASS);
     for (name, value) in [
         ("SCRIPT_ROOT", project::SCRIPT_ROOT),
+        ("SCRIPT_NATIVE_HOST", project::SCRIPT_NATIVE_HOST),
+        ("SCRIPT_EXPORT_ATTRIBUTE", project::SCRIPT_EXPORT_ATTRIBUTE),
         ("SCRIPT_GENERATED", project::SCRIPT_GENERATED),
         ("SCRIPT_NATIVE", project::SCRIPT_NATIVE),
         ("SCRIPT_IMPORTS", project::SCRIPT_IMPORTS),

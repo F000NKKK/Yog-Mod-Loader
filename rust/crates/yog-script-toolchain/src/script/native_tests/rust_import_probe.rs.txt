@@ -8,6 +8,12 @@ fn zero() -> i32 { EXPORT_CALLS.fetch_add(1, Ordering::Relaxed); i32::MIN }
 #[yog_export]
 fn one(value: u8) -> u8 { EXPORT_CALLS.fetch_add(1, Ordering::Relaxed); value }
 #[yog_export]
+fn signed8(value: i8) -> i8 { value }
+#[yog_export]
+fn signed16(value: i16) -> i16 { value }
+#[yog_export]
+fn unsigned16(value: u16) -> u16 { value }
+#[yog_export]
 fn width32(value: u32) -> u32 { value }
 #[yog_export]
 fn width64(value: u64) -> u64 { value }
@@ -224,6 +230,18 @@ fn main() {
     assert_eq!(RESULT_CALLS.load(Ordering::Relaxed), before + 11);
     println!("PASS native error extraction: 12 outcomes, exactly 11 actual handlers, empty/Unicode/no transport/success");
 
+    for value in [i8::MIN, -1, 0, 1, i8::MAX] {
+        assert_eq!(yog_script_native::ys_ReadSigned8(value), value);
+        assert_eq!(IMPORT_FRAMES.lock().unwrap().last().unwrap().1, value.to_bytes());
+    }
+    for value in [i16::MIN, -1, 0, 1, i16::MAX] {
+        assert_eq!(yog_script_native::ys_ReadSigned16(value), value);
+        assert_eq!(IMPORT_FRAMES.lock().unwrap().last().unwrap().1, value.to_bytes());
+    }
+    for value in [0u16, 1, 32767, 32768, u16::MAX] {
+        assert_eq!(yog_script_native::ys_ReadUnsigned16(value), value);
+        assert_eq!(IMPORT_FRAMES.lock().unwrap().last().unwrap().1, value.to_bytes());
+    }
     println!("PASS native Rust imports: actual #[yog_export] handlers; scalar and record 17 successes/6 failures, Result 10 successful caller outcomes/8 explicit failures; optional Result 14 outcomes");
 
     for (mode, expected) in [(0, 0), (1, -1), (2, -2), (128, 128), (255, 255)] {

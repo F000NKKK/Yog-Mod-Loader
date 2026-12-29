@@ -3,6 +3,9 @@ using Yog.Native;
 public class PipeImports {
     [Import("probe:zero")] public static extern i32 Zero();
     [Import("probe:one")] public static extern u8 One(u8 value);
+    [Import("probe:signed8")] public static extern i8 Signed8(i8 value);
+    [Import("probe:signed16")] public static extern i16 Signed16(i16 value);
+    [Import("probe:unsigned16")] public static extern u16 Unsigned16(u16 value);
     [Import("probe:width32")] public static extern u32 Width32(u32 value);
     [Import("probe:width64")] public static extern u64 Width64(u64 value);
     [Import("probe:unsigned_result")] public static extern Result<u64, string> UnsignedResult(u64 value);

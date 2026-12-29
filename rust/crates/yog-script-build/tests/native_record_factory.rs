@@ -95,7 +95,7 @@ fn main() {{
 #[test]
 fn record_factory_rejects_out_of_subset_layouts() {
     for source in [
-        "public record R(u8 Value);",
+        "public record R(string Value);",
         "public record R(i32 Value) { public static R Create(ref i32 x) => new R(x); }",
         "public record R(i32 Value) { public static R Create(i32 x) => new R(Value); }",
         "public record R(i32 Value) { public static R Create(i32 x) { return new R(x); } }",

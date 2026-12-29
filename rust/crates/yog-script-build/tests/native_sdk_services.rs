@@ -200,3 +200,23 @@ fn native_sdk_record_owner_cannot_alias_escape_or_use_unchecked_fields() {
         assert!(lower("M.ys", source).is_err(), "{source}");
     }
 }
+
+#[test]
+fn native_game_logging_uses_shared_sdk_not_local_adapter() {
+    let source = r#"using Yog;
+using System.Logging;
+mod Logger {
+    public static bool Enabled(string category) => GameLog.IsEnabled(LogLevel.Warning, category);
+    public static void Report(string category, string message) {
+        GameLog.Write(LogLevel.Information, category, message, null);
+    }
+}"#;
+    let native = lower("Logger.ys", source).unwrap_or_else(|error| panic!("{error:#?}"));
+    assert!(native.requires_sdk());
+    assert!(native.code.contains("::yog_api::logging::game_log_write"));
+    assert!(native.code.contains("::yog_api::logging::game_log_enabled"));
+    let checked = yog_script_analyze::check("Logger.ys", source);
+    let java = yog_script_java::compile("Logger.ys", source, &checked, "yogscript.logger")
+        .unwrap_or_else(|error| panic!("{error:#?}"));
+    assert!(java.source.contains("GameLog"), "{}", java.source);
+}

@@ -52,11 +52,15 @@ pub const NUMERICS: [&str; 2] = [ROOT, "Numerics"];
 pub const VECTOR3: &str = "Vector3";
 
 /// Bundled contracts with checked native lowering.
-pub const NATIVE_STATICS: [(&str, &[&str]); 4] = [
+pub const GAME_LOG: &str = "GameLog";
+pub const LOGGING: [&str; 2] = [ROOT, "Logging"];
+pub const NATIVE_STATICS: [(&str, &[&str]); 6] = [
     (MATH, &[ROOT]),
     (ARRAY, &[ROOT]),
     (RGB332, &GRAPHICS),
     (VECTOR3, &NUMERICS),
+    (GAME_LOG, &[YOG_ROOT]),
+    (LOG_LEVEL, &LOGGING),
 ];
 
 /// What a namespace's names are joined with (`System.Collections`).

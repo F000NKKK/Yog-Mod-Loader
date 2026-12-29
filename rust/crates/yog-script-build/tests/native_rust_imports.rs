@@ -48,7 +48,6 @@ fn native_scalar_rust_imports_use_checked_class_declarations() {
 #[test]
 fn native_rust_imports_reject_unproven_layouts_and_stateful_calls() {
     for imports in [
-        r#"using Yog.Native; public class PipeImports { [Import("probe:bad")] public static extern u16 Bad(u16 x); }"#,
         r#"using Yog.Native; public class PipeImports { [Import("probe:bad")] public static extern i32[] Bad(i32[] x); }"#,
         r#"using Yog.Native; public class PipeImports { [Import("probe:bad")] public static extern string Bad(); }"#,
         r#"using Yog.Native; public class PipeImports { [Import("probe:bad")] public static extern i32? Bad(); }"#,
@@ -318,4 +317,36 @@ mod Caller {
         ])
         .is_err()
     );
+}
+
+#[test]
+fn narrow_native_rust_import_signatures_preserve_exact_wire_widths() {
+    for ty in ["i8", "i16", "u16"] {
+        let imports = format!(
+            r#"using Yog.Native; public class PipeImports {{ [Import("probe:echo")] public static extern {ty} Echo({ty} x); }}"#
+        );
+        let caller =
+            format!("mod Caller {{ public static {ty} Echo({ty} x) => PipeImports.Echo(x); }}");
+        let result = lower_project(&[
+            NativeSource {
+                name: "Imports.ys",
+                text: &imports,
+            },
+            NativeSource {
+                name: "Caller.ys",
+                text: &caller,
+            },
+        ])
+        .unwrap_or_else(|error| panic!("{error:#?}"));
+        assert!(
+            result.code.contains(&format!("v_x: {ty}")),
+            "{}",
+            result.code
+        );
+        assert!(
+            result.code.contains(&format!("call_export::<_, {ty}>")),
+            "{}",
+            result.code
+        );
+    }
 }

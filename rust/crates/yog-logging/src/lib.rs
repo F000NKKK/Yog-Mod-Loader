@@ -10,6 +10,7 @@
 //! yog_logging::error!("failed: {}", "boom");
 //! ```
 
+pub mod game;
 mod global;
 pub mod queued;
 pub use global::{ProcessLog, ProcessLogError, install_current, set_forwarder};

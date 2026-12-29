@@ -91,7 +91,11 @@ names! {
         SRC = crate::word::SRC,
         /// The authored native Yog Script entry point, relative to the project.
         SCRIPT_ROOT = crate::concatcp!(crate::project::SRC, crate::sep::PATH, "Mod.ys"),
-        /// Authored local Rust service implementations exposed to the Script root.
+        /// Root of the authored Rust module graph linked from Mod.ys.
+        SCRIPT_NATIVE_HOST = crate::concatcp!(crate::project::SRC, crate::sep::PATH, "native/mod.rs"),
+        /// Marks an authored Rust function for direct Script linkage.
+        SCRIPT_EXPORT_ATTRIBUTE = "script_export",
+        /// Legacy local Rust service implementations exposed to the Script root.
         SCRIPT_LOCAL_EXPORTS = crate::concatcp!(crate::project::SRC, crate::sep::PATH, "native/exports.rs"),
         /// The generated class for checked local Rust calls.
         SCRIPT_LOCAL_CLASS = "NativeExports",

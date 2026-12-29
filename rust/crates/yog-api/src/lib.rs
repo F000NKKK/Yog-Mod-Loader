@@ -56,7 +56,7 @@ pub use java::mod_loaded;
 /// Inter-mod communication proc-macros.
 pub use yog_interop::{
     add_method, bench, import, inject, modify_arg, modify_constant, modify_return, modify_variable,
-    nanite, overwrite, redirect, wrap, yog_export, yog_mirror,
+    nanite, overwrite, redirect, script_export, wrap, yog_export, yog_mirror,
 };
 
 /// Re-exported so `#[yog_export]`-generated code can emit `#[::yog_api::ctor::ctor(unsafe)]`
@@ -324,6 +324,8 @@ pub use yog_ui::{
     Align, Dock, FlexDir, FocusStyle, LayoutNode, Rect, Stretch, UiRoot, Units, widget,
 };
 
+/// The same asynchronous host log used by Yog Script's GameLog provider.
+pub use yog_logging::game as logging;
 /// Logging macros (`yog_api::info!`, `warn!`, `error!`).
 pub use yog_logging::{error, info, warn};
 

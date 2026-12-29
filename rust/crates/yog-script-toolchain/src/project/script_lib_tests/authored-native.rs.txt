@@ -1,14 +1,26 @@
 use yog_api::{Registry, di::{ContainerBuilder, Lifetime, Arc, Scope}};
 
+#[yog_api::script_export(NativeServices)]
 pub(crate) fn configure_native(builder: &mut ContainerBuilder) {
     builder.register::<u64, _, _>(Lifetime::Singleton, (), |()| Arc::new(73)).unwrap();
 }
 
+#[yog_api::script_export(NativeServices)]
 pub(crate) fn native_value(services: &Scope) -> u64 {
     *services.resolve::<u64>().unwrap()
 }
 
+#[yog_api::script_export(NativeRegistration)]
 pub(crate) fn register_native(registry: &mut Registry, services: &Scope, label: &str) {
     assert_eq!(*services.resolve::<i32>().unwrap(), 42);
     registry.register_menu_entry(label, "authoredroot:native");
 }
+
+#[yog_api::script_export(NativeServices)]
+pub(crate) fn echo_signed_byte(value: i8) -> i8 { value }
+
+#[yog_api::script_export(NativeServices)]
+pub(crate) fn echo_signed_word(value: i16) -> i16 { value }
+
+#[yog_api::script_export(NativeServices)]
+pub(crate) fn echo_unsigned_word(value: u16) -> u16 { value }

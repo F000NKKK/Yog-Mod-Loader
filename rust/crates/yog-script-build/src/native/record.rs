@@ -169,7 +169,7 @@ impl<'a> Records<'a> {
             }
             matches!(&part.ty.kind, TypeKind::Path { path, args }
                 if path.len() == 1 && args.is_empty()
-                && (matches!(path[0].text.as_str(), "i32" | "i64" | "f32" | "bool")
+                && (yog_script_analyze::builtin_type(&path[0].text).is_some_and(|ty| emit::local_scalar(&ty).is_ok())
                     || self.hashable.contains(path[0].text.as_str())))
         })
     }
@@ -178,13 +178,15 @@ impl<'a> Records<'a> {
         match &ty.kind {
             TypeKind::Path { path, args } if path.len() == 1 && args.is_empty() => {
                 let name = path[0].text.as_str();
-                match name {
-                    "i32" | "i64" | "f32" | "bool" => Ok(name.into()),
-                    _ if self.shapes.contains_key(name) => {
-                        emit::ident("Ys", name)?;
-                        Ok(format!("Ys{name}"))
-                    }
-                    _ => Err(format!("unsupported native record component: {name}")),
+                if let Some(scalar) = yog_script_analyze::builtin_type(name)
+                    .and_then(|ty| emit::local_scalar(&ty).ok())
+                {
+                    Ok(scalar.into())
+                } else if self.shapes.contains_key(name) {
+                    emit::ident("Ys", name)?;
+                    Ok(format!("Ys{name}"))
+                } else {
+                    Err(format!("unsupported native record component: {name}"))
                 }
             }
             _ => Err("native records require immutable scalar or value-record components".into()),
@@ -193,34 +195,11 @@ impl<'a> Records<'a> {
 
     fn checked_type(&self, ty: &Type) -> Result<String> {
         match ty {
-            Type::I32 => Ok("i32".into()),
-            Type::I64 => Ok("i64".into()),
-            Type::F32 => Ok("f32".into()),
-            Type::Bool => Ok("bool".into()),
             Type::Own(name, args) if args.is_empty() && self.shapes.contains_key(name.as_str()) => {
                 Ok(format!("Ys{name}"))
             }
-            _ => Err("unsupported native record expression type".into()),
+            _ => emit::local_scalar(ty).map(str::to_owned),
         }
-    }
-
-    fn method_type(&self, ty: &ast::Type) -> Result<String> {
-        if let Some(scalar) = emit::local_only_type(ty) {
-            return Ok(scalar.into());
-        }
-        if matches!(&ty.kind, TypeKind::Path { path, args }
-            if path.len() == 1 && path[0].text == "f64" && args.is_empty())
-        {
-            return Ok("f64".into());
-        }
-        self.declared_type(ty)
-    }
-
-    fn checked_method_type(&self, ty: &Type) -> Result<String> {
-        if let Ok(scalar) = emit::local_scalar(ty) {
-            return Ok(scalar.into());
-        }
-        self.checked_type(ty)
     }
 
     pub(super) fn source(
@@ -322,7 +301,7 @@ impl<'a> Records<'a> {
             {
                 return Err("unsupported native record method signature".into());
             }
-            let ret = self.method_type(
+            let ret = self.declared_type(
                 method
                     .ret
                     .as_ref()
@@ -350,10 +329,10 @@ impl<'a> Records<'a> {
                 params.push(format!(
                     "{}: {}",
                     emit::ident("v", &param.name.text)?,
-                    self.method_type(&param.ty)?
+                    self.declared_type(&param.ty)?
                 ));
             }
-            if self.checked_method_type(
+            if self.checked_type(
                 checked
                     .types
                     .of(value)
@@ -430,7 +409,7 @@ impl<'a> Records<'a> {
             let field = emit::ident("f", &part.name.text)?;
             let left = format!("self.{field}");
             let right = format!("other.{field}");
-            let equal = if self.declared_type(&part.ty)? == "f32" {
+            let equal = if matches!(self.declared_type(&part.ty)?.as_str(), "f32" | "f64") {
                 format!("({})", emit::float_equality(&left, &right))
             } else {
                 format!("{left} == {right}")
@@ -455,8 +434,10 @@ impl<'a> Records<'a> {
         for part in components {
             let field = emit::ident("f", &part.name.text)?;
             let mut value = format!("self.{field}");
-            if self.declared_type(&part.ty)? == "f32" {
-                value = emit::key_expression(&Type::F32, &value);
+            match self.declared_type(&part.ty)?.as_str() {
+                "f32" => value = emit::key_expression(&Type::F32, &value),
+                "f64" => value = emit::key_expression(&Type::F64, &value),
+                _ => {}
             }
             body.push_str(&format!("::std::hash::Hash::hash(&{value}, state);"));
         }

@@ -602,6 +602,13 @@ impl<'a> Body<'a> {
             Stmt::Expr(e)
                 if let ExprKind::Call { callee, args } = &e.kind
                     && let Some(result) =
+                        super::game_log::call(e, callee, args, self.types, &self.scope) =>
+            {
+                self.code.push_str(&format!("let _ = {};\n", result?));
+            }
+            Stmt::Expr(e)
+                if let ExprKind::Call { callee, args } = &e.kind
+                    && let Some(result) =
                         super::sdk_service::call(e, callee, args, self.types, &self.scope) =>
             {
                 self.code.push_str(&format!("let _ = {};\n", result?));
@@ -640,12 +647,12 @@ impl<'a> Body<'a> {
                     || super::owned::is_owned_class_call(e, self.types, &self.scope)
                     || self.types.method(e).is_some_and(|method| {
                         crate::native::rust_import::is_call(method, &self.scope)
-                            || (self
-                                .scope
-                                .classes
-                                .is_some_and(|classes| classes.local_bindings)
-                                && method.owner.as_deref()
-                                    == Some(yog_ids::project::SCRIPT_LOCAL_CLASS))
+                            || self.scope.classes.is_some_and(|classes| {
+                                method
+                                    .owner
+                                    .as_deref()
+                                    .is_some_and(|owner| classes.local_bindings.contains(owner))
+                            })
                     }))
                     && matches!(e.kind, ExprKind::Call { .. })
                     && self

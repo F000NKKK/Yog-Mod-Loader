@@ -135,7 +135,7 @@ impl ProjectImports {
         let mut plans = Vec::new();
         let local = super::LocalBindings::read(root)?;
         if settings.is_empty() {
-            let declarations = local.declaration().into_iter().collect();
+            let declarations = local.declarations();
             return Ok(Self {
                 local,
                 declarations,
@@ -159,10 +159,10 @@ impl ProjectImports {
             );
         }
         let mut declarations = import_declarations(&plans)?;
-        if let Some((name, source)) = local.declaration()
-            && declarations.insert(name, source).is_some()
-        {
-            return Err("local native exports collide with a dependency import".into());
+        for (name, source) in local.declarations() {
+            if declarations.insert(name, source).is_some() {
+                return Err("local native exports collide with a dependency import".into());
+            }
         }
         Ok(Self {
             plans,
@@ -233,10 +233,10 @@ impl ProjectImports {
         let old_len = self.plans.len();
         self.plans.extend(next);
         match import_declarations(&self.plans).and_then(|mut declarations| {
-            if let Some((name, source)) = self.local.declaration()
-                && declarations.insert(name, source).is_some()
-            {
-                return Err("local native exports collide with a dependency import".into());
+            for (name, source) in self.local.declarations() {
+                if declarations.insert(name, source).is_some() {
+                    return Err("local native exports collide with a dependency import".into());
+                }
             }
             Ok(declarations)
         }) {

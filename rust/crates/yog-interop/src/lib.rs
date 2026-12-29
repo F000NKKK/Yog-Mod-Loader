@@ -14,6 +14,16 @@ mod layout;
 mod mirror;
 mod nanite;
 
+/// Expose a native function to Yog Script within the same mod. The compiler
+/// reads the actual Rust signature and binds its pointer at the composition
+/// root; this marker does not create an inter-mod service or wrapper.
+#[proc_macro_attribute]
+pub fn script_export(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let _owner = syn::parse_macro_input!(attr as syn::Ident);
+    let function = syn::parse_macro_input!(item as syn::ItemFn);
+    quote!(#function).into()
+}
+
 // ── #[yog_export] ─────────────────────────────────────────────────────────
 
 /// The derives an exported type carries: its Yog Data schema, through

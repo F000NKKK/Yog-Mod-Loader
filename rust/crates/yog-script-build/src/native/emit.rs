@@ -7,6 +7,7 @@ mod collection_scalar;
 mod collections;
 pub(super) mod dictionary;
 mod exchange;
+mod game_log;
 mod linq;
 mod nullable;
 mod owned;
@@ -47,6 +48,9 @@ pub(super) fn local_only_type(ty: &ast::Type) -> Option<&'static str> {
         return None;
     }
     match path[0].text.as_str() {
+        "i8" => Some("i8"),
+        "i16" => Some("i16"),
+        "u16" => Some("u16"),
         "u8" => Some("u8"),
         "u32" => Some("u32"),
         "u64" => Some("u64"),
@@ -83,6 +87,9 @@ pub(super) fn decl_type(ty: &ast::Type) -> Result<String> {
 
 pub(super) fn local_scalar(ty: &Type) -> Result<&'static str> {
     match ty {
+        Type::I8 => Ok("i8"),
+        Type::I16 => Ok("i16"),
+        Type::U16 => Ok("u16"),
         Type::U8 => Ok("u8"),
         Type::U32 => Ok("u32"),
         Type::U64 => Ok("u64"),
@@ -558,6 +565,15 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             Ok(format!("{n}i32"))
         }
         ExprKind::Int(n) if ty(types, e)? == &Type::I64 => Ok(format!("{n}i64")),
+        ExprKind::Int(n) if ty(types, e)? == &Type::I8 && i8::try_from(*n).is_ok() => {
+            Ok(format!("{n}i8"))
+        }
+        ExprKind::Int(n) if ty(types, e)? == &Type::I16 && i16::try_from(*n).is_ok() => {
+            Ok(format!("{n}i16"))
+        }
+        ExprKind::Int(n) if ty(types, e)? == &Type::U16 && u16::try_from(*n).is_ok() => {
+            Ok(format!("{n}u16"))
+        }
         ExprKind::Int(n) if ty(types, e)? == &Type::U8 && u8::try_from(*n).is_ok() => {
             Ok(format!("{n}u8"))
         }
@@ -689,6 +705,12 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                     | (Type::U8 | Type::U32 | Type::U64, Type::I32 | Type::I64)
                     | (Type::U8 | Type::U32 | Type::I32 | Type::I64, Type::U64)
                     | (Type::I32 | Type::I64, Type::U8)
+                    | (Type::I8 | Type::I16 | Type::U16, Type::I32 | Type::I64)
+                    | (Type::I32 | Type::I64, Type::I8 | Type::I16 | Type::U16)
+                    | (
+                        Type::I8 | Type::I16 | Type::U16,
+                        Type::I8 | Type::I16 | Type::U16
+                    )
                     | (Type::I32 | Type::I64 | Type::F64, Type::F32)
                     | (Type::I32 | Type::I64, Type::F64)
                     | (Type::F32, Type::I32 | Type::I64 | Type::F64)
@@ -802,17 +824,11 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                     "native value-record arrays cannot yet contain uninitialized elements".into(),
                 );
             }
-            let zero = if kind == "u8" {
-                "0u8"
-            } else if kind == "f32" {
-                "0.0f32"
-            } else {
-                match super::Scalar::parse(elem)? {
-                    super::Scalar::I32 => "0i32",
-                    super::Scalar::I64 => "0i64",
-                    super::Scalar::F64 => "0.0f64",
-                    super::Scalar::Bool => "false",
-                }
+            let zero = match kind.as_str() {
+                "bool" => "false".to_owned(),
+                "f32" | "f64" => format!("0.0{kind}"),
+                "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => format!("0{kind}"),
+                _ => return Err(format!("unsupported native array element: {kind}")),
             };
             Ok(format!(
                 "vec![{zero}; usize::try_from({}).expect(\"negative Yog array length\")]",
@@ -899,6 +915,18 @@ pub(super) fn typed_numeric_literal(e: &Expr, types: &Types) -> Option<Result<St
         return None;
     }
     Some(match (unit.as_str(), types.of(e)?) {
+        ("i8", Type::I8) => value
+            .parse::<i8>()
+            .map(|n| format!("{n}i8"))
+            .map_err(|_| "native i8 literal requires exact width".into()),
+        ("i16", Type::I16) => value
+            .parse::<i16>()
+            .map(|n| format!("{n}i16"))
+            .map_err(|_| "native i16 literal requires exact width".into()),
+        ("u16", Type::U16) => value
+            .parse::<u16>()
+            .map(|n| format!("{n}u16"))
+            .map_err(|_| "native u16 literal requires exact width".into()),
         ("u32", Type::U32) => value
             .parse::<u32>()
             .map(|n| format!("{n}u32"))
@@ -1100,6 +1128,9 @@ fn call(
         return result;
     }
     if let Some(result) = registry::call(expression_node, callee, args, types, scope) {
+        return result;
+    }
+    if let Some(result) = game_log::call(expression_node, callee, args, types, scope) {
         return result;
     }
     if let Some(result) = sdk_service::call(expression_node, callee, args, types, scope) {

@@ -129,13 +129,13 @@ pub(super) fn lower_project_inner(
     let mut files = files.to_vec();
     let mut generated =
         import_declarations(plans).map_err(|detail| native_error("<imports>", detail))?;
-    if let Some((name, source)) = local.declaration()
-        && generated.insert(name, source).is_some()
-    {
-        return Err(native_error(
-            "<imports>",
-            "local native exports collide with a dependency import",
-        ));
+    for (name, source) in local.declarations() {
+        if generated.insert(name, source).is_some() {
+            return Err(native_error(
+                "<imports>",
+                "local native exports collide with a dependency import",
+            ));
+        }
     }
     if files.iter().any(|file| generated.contains_key(file.name)) {
         return Err(native_error(
@@ -259,7 +259,7 @@ fn lower_checked(
     let mut classes = PublicClassMembers {
         pending_tasks,
         verified_imports: plans,
-        local_bindings: !local.is_empty(),
+        local_bindings: local.owners(),
         ..Default::default()
     };
     for (_, unit) in checked {

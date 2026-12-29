@@ -1,18 +1,28 @@
 //! Local Rust source contracts. They never cross the service wire or grant
 //! new host authority: the generated native unit receives ordinary Rust
 //! function pointers from the mod crate, with exact SDK borrow types.
-use std::{collections::BTreeSet, fmt::Write as _, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+    fs,
+    path::Path,
+};
 use syn::{FnArg, Item, Pat, ReturnType, Type, Visibility};
-use yog_ids::project::{SCRIPT_LOCAL_CLASS, SCRIPT_LOCAL_EXPORTS, SCRIPT_ROOT};
+use yog_ids::project::{
+    SCRIPT_EXPORT_ATTRIBUTE, SCRIPT_LOCAL_CLASS, SCRIPT_LOCAL_EXPORTS, SCRIPT_NATIVE_HOST,
+    SCRIPT_ROOT,
+};
 
 #[derive(Default, Debug)]
 pub struct LocalBindings {
-    methods: Vec<Method>,
+    contracts: BTreeMap<String, Vec<Method>>,
+    legacy: bool,
 }
 
 #[derive(Debug)]
 struct Method {
     rust: String,
+    path: String,
     script: String,
     parameters: Vec<(String, Value)>,
     result: Value,
@@ -34,21 +44,158 @@ impl LocalBindings {
         {
             return Ok(Self::default());
         }
-        let path = root.join(SCRIPT_LOCAL_EXPORTS);
-        let canonical = match path.canonicalize() {
-            Ok(path) => path,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self::default());
-            }
-            Err(error) => return Err(format!("{}: {error}", path.display())),
-        };
         let project = root.canonicalize().map_err(|error| error.to_string())?;
-        if !canonical.starts_with(&project) {
-            return Err(format!("{SCRIPT_LOCAL_EXPORTS} is outside the mod project"));
+        let mut bindings = Self::default();
+        let host = project.join(SCRIPT_NATIVE_HOST);
+        if host.is_file() {
+            bindings.discover(&project, &host, "native", true, &mut BTreeSet::new())?;
         }
-        let source = fs::read_to_string(&canonical)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-        Self::parse(&source).map_err(|error| format!("{SCRIPT_LOCAL_EXPORTS}: {error}"))
+        let legacy = project.join(SCRIPT_LOCAL_EXPORTS);
+        if legacy.is_file() {
+            if !bindings.is_empty() {
+                return Err(
+                    "legacy native exports and direct script exports cannot be mixed".into(),
+                );
+            }
+            let source = read_inside(&project, &legacy)?;
+            bindings =
+                Self::parse(&source).map_err(|error| format!("{SCRIPT_LOCAL_EXPORTS}: {error}"))?;
+        }
+        Ok(bindings)
+    }
+
+    /// Follow the actual authored Rust module graph, including #[path].
+    /// A declaration in a loose, uncompiled file never becomes a contract.
+    fn discover(
+        &mut self,
+        project: &Path,
+        file: &Path,
+        module: &str,
+        explicit_path: bool,
+        visiting: &mut BTreeSet<std::path::PathBuf>,
+    ) -> Result<(), String> {
+        let canonical = file
+            .canonicalize()
+            .map_err(|error| format!("{}: {error}", file.display()))?;
+        if !visiting.insert(canonical.clone()) {
+            return Err(format!("recursive Rust module: {}", file.display()));
+        }
+        let source = read_inside(project, &canonical)?;
+        let parsed =
+            syn::parse_file(&source).map_err(|error| format!("{}: {error}", file.display()))?;
+        let base = file.parent().ok_or("Rust module has no parent")?;
+        let directory =
+            if explicit_path || file.file_name().and_then(|name| name.to_str()) == Some("mod.rs") {
+                base.to_owned()
+            } else {
+                base.join(file.file_stem().ok_or("Rust module has no stem")?)
+            };
+        self.discover_items(project, &parsed.items, module, base, &directory, visiting)?;
+        visiting.remove(&canonical);
+        Ok(())
+    }
+
+    fn discover_items(
+        &mut self,
+        project: &Path,
+        items: &[Item],
+        module: &str,
+        base: &Path,
+        directory: &Path,
+        visiting: &mut BTreeSet<std::path::PathBuf>,
+    ) -> Result<(), String> {
+        for item in items {
+            match item {
+                Item::Fn(function) => {
+                    let markers = function
+                        .attrs
+                        .iter()
+                        .filter(|attr| {
+                            let segments = &attr.path().segments;
+                            (segments.len() == 1
+                                || (segments.len() == 2 && segments[0].ident == "yog_api"))
+                                && segments
+                                    .last()
+                                    .is_some_and(|part| part.ident == SCRIPT_EXPORT_ATTRIBUTE)
+                        })
+                        .collect::<Vec<_>>();
+                    if markers.is_empty() {
+                        continue;
+                    }
+                    if markers.len() != 1 {
+                        return Err("duplicate script_export attribute".into());
+                    }
+                    let owner = markers[0]
+                        .parse_args::<syn::Ident>()
+                        .map_err(|error| error.to_string())?
+                        .to_string();
+                    if !owner.as_bytes()[0].is_ascii_uppercase()
+                        || !owner.bytes().all(|b| b.is_ascii_alphanumeric())
+                    {
+                        return Err("script_export owner must be a PascalCase identifier".into());
+                    }
+                    if owner == SCRIPT_LOCAL_CLASS {
+                        return Err("script_export must name a component, not NativeExports".into());
+                    }
+                    let method = Self::method(function, module, true)?;
+                    let methods = self.contracts.entry(owner.clone()).or_default();
+                    if methods
+                        .iter()
+                        .any(|existing| existing.script == method.script)
+                    {
+                        return Err(format!("duplicate local export {owner}.{}", method.script));
+                    }
+                    methods.push(method);
+                    methods.sort_unstable_by(|a, b| a.rust.cmp(&b.rust));
+                }
+                Item::Mod(child) => {
+                    // Only unconditional modules may expose a portable local
+                    // contract; cfg-specific implementations remain Rust-only.
+                    if child
+                        .attrs
+                        .iter()
+                        .any(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
+                    {
+                        continue;
+                    }
+                    let name = child.ident.to_string();
+                    let nested = format!("{module}::{name}");
+                    if let Some((_, items)) = &child.content {
+                        let dir = directory.join(&name);
+                        self.discover_items(project, items, &nested, &dir, &dir, visiting)?;
+                        continue;
+                    }
+                    let explicit = child.attrs.iter().find(|attr| attr.path().is_ident("path"));
+                    let path = if let Some(attr) = explicit {
+                        if let syn::Meta::NameValue(meta) = &attr.meta
+                            && let syn::Expr::Lit(expr) = &meta.value
+                            && let syn::Lit::Str(value) = &expr.lit
+                        {
+                            base.join(value.value())
+                        } else {
+                            return Err("unsupported Rust module path".into());
+                        }
+                    } else {
+                        let flat = directory.join(format!("{name}.rs"));
+                        let nested = directory.join(&name).join("mod.rs");
+                        match (flat.is_file(), nested.is_file()) {
+                            (true, false) => flat,
+                            (false, true) => nested,
+                            (true, true) => return Err(format!("ambiguous Rust module {name}")),
+                            (false, false) => {
+                                return Err(format!(
+                                    "missing Rust module {name} in {}",
+                                    directory.display()
+                                ));
+                            }
+                        }
+                    };
+                    self.discover(project, &path, &nested, explicit.is_some(), visiting)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     fn parse(source: &str) -> Result<Self, String> {
@@ -63,160 +210,209 @@ impl LocalBindings {
             if matches!(function.vis, Visibility::Inherited) {
                 continue;
             }
-            let sig = &function.sig;
-            // Do not infer cfg-selected signatures, unsafe calls, or generic
-            // substitutions. Rust verifies the complete pointer type again.
-            if !(matches!(&function.vis, Visibility::Public(_))
-                || matches!(&function.vis, Visibility::Restricted(restricted) if restricted.path.is_ident("crate")))
-                || function
-                    .attrs
-                    .iter()
-                    .any(|attr| !attr.path().is_ident("doc"))
-                || sig.constness.is_some()
-                || sig.asyncness.is_some()
-                || !matches!(sig.safety, syn::Safety::Default)
-                || sig.abi.is_some()
-                || sig.variadic.is_some()
-                || !sig.generics.params.is_empty()
-                || sig.generics.where_clause.is_some()
-            {
-                return Err(format!("unsupported local export {}", sig.ident));
+            let method = Self::method(&function, "native_exports", false)?;
+            if !names.insert(method.script.clone()) {
+                return Err(format!("duplicate local export {}", method.script));
             }
-            let rust = sig.ident.to_string();
-            let script = script_name(&rust)?;
-            if !names.insert(script.clone()) {
-                return Err(format!("duplicate local export {script}"));
-            }
-            let parameters = sig
-                .inputs
-                .iter()
-                .map(|arg| {
-                    let FnArg::Typed(item) = arg else {
-                        return Err("local exports require named parameters".into());
-                    };
-                    let Pat::Ident(name) = item.pat.as_ref() else {
-                        return Err("local exports require named parameters".into());
-                    };
-                    if !item.attrs.is_empty() || name.by_ref.is_some() || name.subpat.is_some() {
-                        return Err("local exports require plain parameters".into());
-                    }
-                    Ok((name.ident.to_string(), value(&item.ty, true)?))
-                })
-                .collect::<Result<Vec<_>, String>>()?;
-            let result = match &sig.output {
-                ReturnType::Default => Value {
-                    rust: "()",
-                    script: "void",
-                },
-                ReturnType::Type(_, ty) => value(ty, false)?,
-            };
-            methods.push(Method {
-                rust,
-                script,
-                parameters,
-                result,
-            });
+            methods.push(method);
         }
         methods.sort_unstable_by(|a, b| a.rust.cmp(&b.rust));
-        Ok(Self { methods })
+        let contracts = if methods.is_empty() {
+            BTreeMap::new()
+        } else {
+            BTreeMap::from([(SCRIPT_LOCAL_CLASS.to_owned(), methods)])
+        };
+        Ok(Self {
+            contracts,
+            legacy: true,
+        })
+    }
+
+    fn method(function: &syn::ItemFn, module: &str, direct: bool) -> Result<Method, String> {
+        let sig = &function.sig;
+        if !(matches!(&function.vis, Visibility::Public(_))
+            || matches!(&function.vis, Visibility::Restricted(restricted) if restricted.path.is_ident("crate")))
+            || function.attrs.iter().any(|attr| {
+                !attr.path().is_ident("doc")
+                    && !(direct
+                        && attr
+                            .path()
+                            .segments
+                            .last()
+                            .is_some_and(|part| part.ident == "script_export"))
+            })
+            || sig.constness.is_some()
+            || sig.asyncness.is_some()
+            || !matches!(sig.safety, syn::Safety::Default)
+            || sig.abi.is_some()
+            || sig.variadic.is_some()
+            || !sig.generics.params.is_empty()
+            || sig.generics.where_clause.is_some()
+        {
+            return Err(format!("unsupported local export {}", sig.ident));
+        }
+        let rust = sig.ident.to_string();
+        let script = script_name(&rust)?;
+        let parameters = sig
+            .inputs
+            .iter()
+            .map(|arg| {
+                let FnArg::Typed(item) = arg else {
+                    return Err("local exports require named parameters".into());
+                };
+                let Pat::Ident(name) = item.pat.as_ref() else {
+                    return Err("local exports require named parameters".into());
+                };
+                if !item.attrs.is_empty() || name.by_ref.is_some() || name.subpat.is_some() {
+                    return Err("local exports require plain parameters".into());
+                }
+                Ok((name.ident.to_string(), value(&item.ty, true)?))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let result = match &sig.output {
+            ReturnType::Default => Value {
+                rust: "()",
+                script: "void",
+            },
+            ReturnType::Type(_, ty) => value(ty, false)?,
+        };
+        let path = format!("{module}::{rust}");
+        Ok(Method {
+            rust,
+            path,
+            script,
+            parameters,
+            result,
+        })
     }
 
     pub fn is_empty(&self) -> bool {
-        self.methods.is_empty()
+        self.contracts.is_empty()
+    }
+    pub fn legacy(&self) -> bool {
+        self.legacy && !self.is_empty()
+    }
+    pub(super) fn owners(&self) -> BTreeSet<&str> {
+        self.contracts.keys().map(String::as_str).collect()
     }
 
-    pub fn declaration(&self) -> Option<(String, String)> {
-        if self.is_empty() {
-            return None;
-        }
-        let mut source = format!(
-            "// Generated from {SCRIPT_LOCAL_EXPORTS}. Native target only.\nusing Yog;\nusing System.DependencyInjection;\n[Intrinsic]\npublic static class {SCRIPT_LOCAL_CLASS} {{\n"
-        );
-        for method in &self.methods {
-            let parameters = method
-                .parameters
-                .iter()
-                .map(|(name, ty)| format!("{} {name}", ty.script))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let _ = writeln!(
-                source,
-                "    public static {} {}({parameters});",
-                method.result.script, method.script
+    pub fn declarations(&self) -> BTreeMap<String, String> {
+        self.contracts.iter().map(|(owner, methods)| {
+            let mut source = format!(
+                "// Automatically generated from authored Rust signatures. Native target only.\nusing Yog;\nusing System.DependencyInjection;\n[Intrinsic]\npublic static class {owner} {{\n"
             );
-        }
-        source.push_str("}\n");
-        Some((format!("{SCRIPT_LOCAL_CLASS}.ys"), source))
+            for method in methods {
+                let parameters = method.parameters.iter().map(|(name, ty)| format!("{} {name}", ty.script)).collect::<Vec<_>>().join(", ");
+                let _ = writeln!(source, "    public static {} {}({parameters});", method.result.script, method.script);
+            }
+            source.push_str("}\n");
+            (format!("{owner}.ys"), source)
+        }).collect()
+    }
+
+    #[cfg(test)]
+    fn declaration(&self) -> Option<(String, String)> {
+        self.declarations().into_iter().next()
     }
 
     pub(super) fn native_source(&self) -> String {
-        if self.is_empty() {
-            return String::new();
-        }
-        let mut out = String::from(
-            "// Typed, process-local Rust exports. No service wire.\npub struct NativeExportBindings {\n",
-        );
-        for method in &self.methods {
-            let parameters = method
-                .parameters
-                .iter()
-                .map(|(_, ty)| ty.rust)
-                .collect::<Vec<_>>()
-                .join(", ");
+        let mut out = String::new();
+        for (owner, methods) in &self.contracts {
+            let (bindings, storage, bind) = binding_names(owner);
             let _ = writeln!(
                 out,
-                "    pub {}: fn({parameters}) -> {},",
-                method.rust, method.result.rust
+                "// Typed local Rust methods for {owner}. No service wire.\npub struct {bindings} {{"
             );
-        }
-        out.push_str("}\nstatic NATIVE_EXPORTS: ::std::sync::OnceLock<NativeExportBindings> = ::std::sync::OnceLock::new();\npub fn bind_native_exports(bindings: NativeExportBindings) {\n    assert!(NATIVE_EXPORTS.set(bindings).is_ok(), \"local native exports already bound\");\n}\n");
-        let _ = writeln!(
-            out,
-            "pub struct Ys{SCRIPT_LOCAL_CLASS};\nimpl Ys{SCRIPT_LOCAL_CLASS} {{"
-        );
-        for method in &self.methods {
-            let parameters = method
-                .parameters
-                .iter()
-                .map(|(name, ty)| format!("v_{name}: {}", ty.rust))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let args = method
-                .parameters
-                .iter()
-                .map(|(name, _)| format!("v_{name}"))
-                .collect::<Vec<_>>()
-                .join(", ");
+            for method in methods {
+                let parameters = method
+                    .parameters
+                    .iter()
+                    .map(|(_, ty)| ty.rust)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let _ = writeln!(
+                    out,
+                    "    pub {}: fn({parameters}) -> {},",
+                    method.rust, method.result.rust
+                );
+            }
             let _ = writeln!(
                 out,
-                "    #[allow(non_snake_case)]\n    pub fn ys_{}({parameters}) -> {} {{\n        (NATIVE_EXPORTS.get().expect(\"local native exports not bound\").{})({args})\n    }}",
-                method.script, method.result.rust, method.rust
+                "}}\n#[allow(non_upper_case_globals)]\nstatic {storage}: ::std::sync::OnceLock<{bindings}> = ::std::sync::OnceLock::new();\n#[allow(non_snake_case, non_upper_case_globals)]\npub fn {bind}(bindings: {bindings}) {{\n    assert!({storage}.set(bindings).is_ok(), \"local native methods already bound\");\n}}\npub struct Ys{owner};\nimpl Ys{owner} {{"
             );
+            for method in methods {
+                let parameters = method
+                    .parameters
+                    .iter()
+                    .map(|(name, ty)| format!("v_{name}: {}", ty.rust))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let args = method
+                    .parameters
+                    .iter()
+                    .map(|(name, _)| format!("v_{name}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let _ = writeln!(
+                    out,
+                    "    #[allow(non_snake_case)]\n    pub fn ys_{}({parameters}) -> {} {{\n        ({storage}.get().expect(\"local native methods not bound\").{})({args})\n    }}",
+                    method.script, method.result.rust, method.rust
+                );
+            }
+            out.push_str("}\n");
         }
-        out.push_str("}\n");
         out
     }
 
-    /// The generated crate root binds the authored Rust functions at compile
-    /// time. No dynamic symbol search or casts; a signature mismatch is a
-    /// compiler error. The host can register repeatedly without rebinding.
+    /// Exact Rust function pointers to the original implementations, not wrappers.
     pub fn root_binding(&self) -> String {
         if self.is_empty() {
             return String::new();
         }
         let mut out = String::from(
-            "        static BIND_NATIVE_EXPORTS: ::std::sync::Once = ::std::sync::Once::new();\n        BIND_NATIVE_EXPORTS.call_once(|| {\n            yog_script_native::bind_native_exports(yog_script_native::NativeExportBindings {\n",
+            "        static BIND_NATIVE_EXPORTS: ::std::sync::Once = ::std::sync::Once::new();\n        BIND_NATIVE_EXPORTS.call_once(|| {\n",
         );
-        for method in &self.methods {
+        for (owner, methods) in &self.contracts {
+            let (bindings, _, bind) = binding_names(owner);
             let _ = writeln!(
                 out,
-                "                {}: native_exports::{},",
-                method.rust, method.rust
+                "            yog_script_native::{bind}(yog_script_native::{bindings} {{"
             );
+            for method in methods {
+                let _ = writeln!(out, "                {}: {},", method.rust, method.path);
+            }
+            out.push_str("            });\n");
         }
-        out.push_str("            });\n        });\n");
+        out.push_str("        });\n");
         out
     }
+}
+
+fn binding_names(owner: &str) -> (String, String, String) {
+    if owner == SCRIPT_LOCAL_CLASS {
+        (
+            "NativeExportBindings".into(),
+            "NATIVE_EXPORTS".into(),
+            "bind_native_exports".into(),
+        )
+    } else {
+        (
+            format!("{owner}Bindings"),
+            format!("LOCAL_BINDINGS_{owner}"),
+            format!("bind_{owner}"),
+        )
+    }
+}
+
+fn read_inside(project: &Path, path: &Path) -> Result<String, String> {
+    let path = path.canonicalize().map_err(|error| error.to_string())?;
+    if !path.starts_with(project) {
+        return Err(format!(
+            "Rust module outside mod project: {}",
+            path.display()
+        ));
+    }
+    fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn script_name(rust: &str) -> Result<String, String> {
@@ -281,6 +477,9 @@ fn value(ty: &Type, parameter: bool) -> Result<Value, String> {
         Type::Tuple(tuple) if !parameter && tuple.elems.is_empty() => ("()", "void"),
         _ => match path_name(ty).as_deref() {
             Some("bool") => ("bool", "bool"),
+            Some("i8") => ("i8", "i8"),
+            Some("i16") => ("i16", "i16"),
+            Some("u16") => ("u16", "u16"),
             Some("i32") => ("i32", "i32"),
             Some("i64") => ("i64", "i64"),
             Some("u8") => ("u8", "u8"),
@@ -396,6 +595,46 @@ pub fn read_seed(services: &yog_api::di::Scope) -> i32 { 42 }
         assert!(ProjectImports::read(&root, &[]).unwrap().is_empty());
         fs::remove_file(root.join(SCRIPT_ROOT)).unwrap();
         assert!(ProjectImports::read(&root, &[]).unwrap().is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn direct_contract_uses_only_the_actual_module_graph_and_refreshes() {
+        let root = std::env::temp_dir().join(format!("yog-direct-graph-{}", std::process::id()));
+        fs::create_dir_all(root.join("src/native/feature")).unwrap();
+        fs::write(root.join(SCRIPT_ROOT), "").unwrap();
+        fs::write(root.join(SCRIPT_NATIVE_HOST), r#"#[path="feature/entry.rs"] pub mod actual; pub mod inline { #[yog_api::script_export(InlineHost)] pub fn read() -> i16 {0} }"#).unwrap();
+        fs::write(root.join("src/native/feature/entry.rs"), "pub mod child;").unwrap();
+        fs::write(
+            root.join("src/native/feature/child.rs"),
+            "#[yog_api::script_export(FeatureHost)] pub fn touch(value: u16) -> u16 {value}",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/native/loose.rs"),
+            "#[yog_api::script_export(LooseHost)] pub fn ignored() {}",
+        )
+        .unwrap();
+        let first = LocalBindings::read(&root).unwrap();
+        assert_eq!(first.owners().len(), 2);
+        assert!(
+            first
+                .root_binding()
+                .contains("native::actual::child::touch")
+        );
+        assert!(first.root_binding().contains("native::inline::read"));
+        assert!(!first.root_binding().contains("ignored"));
+        fs::write(
+            root.join("src/native/feature/child.rs"),
+            "#[yog_api::script_export(FeatureHost)] pub fn renamed(value: i8) -> i8 {value}",
+        )
+        .unwrap();
+        let next = LocalBindings::read(&root).unwrap();
+        assert!(
+            next.root_binding()
+                .contains("native::actual::child::renamed")
+        );
+        assert!(!next.root_binding().contains("touch"));
         fs::remove_dir_all(root).unwrap();
     }
 

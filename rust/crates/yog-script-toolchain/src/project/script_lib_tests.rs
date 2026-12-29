@@ -297,10 +297,13 @@ fn authored_entrypoint_is_discovered_and_uses_the_real_sdk() {
     f.put("src/SeedKey.ys", "public sealed class SeedKey {}");
     f.put("src/Hooks.ys", "mod Hooks { Hooks() { Server.Tick += OnTick; } public static void OnTick(Server.TickArgs args) {} }");
     f.put(
-        yog_ids::project::SCRIPT_LOCAL_EXPORTS,
+        "src/native/services.rs",
         include_str!("script_lib_tests/authored-native.rs.txt"),
     );
-    f.put("src/native/mod.rs", "#[cfg(test)] mod probe;");
+    f.put(
+        "src/native/mod.rs",
+        "pub(crate) mod services; #[cfg(test)] mod probe;",
+    );
     f.put(
         "src/native/probe.rs",
         &format!(
@@ -324,14 +327,17 @@ fn authored_entrypoint_is_discovered_and_uses_the_real_sdk() {
     assert!(matches!(unit, NativeUnit::ScriptRoot { registered: true }));
     let root = f.generated(unit);
     assert!(root.contains("YsMod::ys_ConfigureServices(builder);"));
-    assert!(root.contains("configure_native: native_exports::configure_native"));
+    assert!(root.contains("configure_native: native::services::configure_native"));
+    assert!(root.contains("register_native: native::services::register_native"));
+    assert!(!root.contains("mod native_exports;"));
+    assert!(root.contains("bind_NativeRegistration"));
     assert!(
-        root.find("bind_native_exports").unwrap()
+        root.find("bind_NativeServices").unwrap()
             < root.find("YsMod::ys_ConfigureServices").unwrap()
     );
     assert!(
         f.0.join(yog_ids::project::SCRIPT_IMPORTS)
-            .join("NativeExports.g.ys")
+            .join("NativeServices.g.ys")
             .is_file()
     );
     assert!(root.contains("YsMod::ys_Register(registry, services);"));

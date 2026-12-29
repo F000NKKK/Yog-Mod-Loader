@@ -15,7 +15,7 @@ const FILE: &str = "mod.g.rs";
 
 /// The optional native game-SDK adapter module. A directory module
 /// preserves Rust's normal nested module resolution under `#[path]`.
-const NATIVE_HOST: &str = "native/mod.rs";
+const NATIVE_HOST: &str = yog_ids::project::SCRIPT_NATIVE_HOST;
 
 /// An explicit host-owned registration adapter for complex native
 /// lifecycles or manually managed screen ownership. Not a crate root.
@@ -62,7 +62,6 @@ pub(crate) fn write(
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let sources = root.join(SOURCES_DIR);
     let registration = if matches!(native, crate::script::native::NativeUnit::ScriptRoot { .. }) {
         Registration::ScriptRoot(script_views(root))
     } else if has_native_entrypoint(root) {
@@ -70,17 +69,19 @@ pub(crate) fn write(
     } else {
         Registration::Automatic(script_views(root))
     };
-    let local_binding = if matches!(registration, Registration::ScriptRoot(_)) {
-        yog_script_build::native::LocalBindings::read(root)?.root_binding()
+    let (local_binding, legacy_local) = if matches!(registration, Registration::ScriptRoot(_)) {
+        let local = yog_script_build::native::LocalBindings::read(root)?;
+        (local.root_binding(), local.legacy())
     } else {
-        String::new()
+        (String::new(), false)
     };
     let modules = RootModules {
         content,
         resources: root.join(crate::yres::GENERATED_FILE).is_file(),
-        host: sources.join(NATIVE_HOST).is_file(),
+        host: root.join(NATIVE_HOST).is_file(),
         registration,
         local_binding,
+        legacy_local,
     };
     crate::write_if_changed(&file, source(&modules, native))
 }
@@ -127,6 +128,7 @@ struct RootModules {
     host: bool,
     registration: Registration,
     local_binding: String,
+    legacy_local: bool,
 }
 
 fn source(modules: &RootModules, native: crate::script::native::NativeUnit) -> String {
@@ -139,14 +141,14 @@ fn source(modules: &RootModules, native: crate::script::native::NativeUnit) -> S
         code.push_str("yog_api::content!();\n\n");
     }
     if modules.host {
-        let path = format!("../../{SOURCES_DIR}/{NATIVE_HOST}");
+        let path = format!("../../{NATIVE_HOST}");
         let _ = writeln!(code, "#[path = {path:?}]\nmod native;");
         // Only deliberately visible names leave the adapter module. A
         // host may have no public exports, so the generated glob alone
         // is exempt from that otherwise useful diagnostic.
         code.push_str("#[allow(unused_imports, reason = \"the native adapter may export no names\")]\npub use native::*;\n\n");
     }
-    if !modules.local_binding.is_empty() {
+    if modules.legacy_local {
         let path = format!("../../{}", yog_ids::project::SCRIPT_LOCAL_EXPORTS);
         let _ = writeln!(code, "#[path = {path:?}]\nmod native_exports;\n");
     }
