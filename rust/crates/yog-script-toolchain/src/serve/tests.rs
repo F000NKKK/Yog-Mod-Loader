@@ -272,6 +272,73 @@ fn textures_and_advancements_take_references_as_written() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Reproduce the texture editor's two binary requests on an actual mod checkout.
+#[test]
+#[ignore = "requires a mod project supplied in YOG_TEST_TEXTURE_PROJECT"]
+fn project_textures_open_through_binary_service() {
+    fn collect(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect(&path, files);
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("ytexture") {
+                files.push(path);
+            }
+        }
+    }
+    let project = std::path::PathBuf::from(
+        std::env::var_os("YOG_TEST_TEXTURE_PROJECT").expect("texture project required"),
+    );
+    let mut files = Vec::new();
+    collect(&project.join("resources"), &mut files);
+    files.sort();
+    assert!(!files.is_empty(), "the project has no texture files");
+    let roundtrip = |method: &str, params: Vec<(&str, Value)>| {
+        let request = Request {
+            method: method.into(),
+            params: Value::Map(params.into_iter().collect()),
+        };
+        let request = yog_data::read_bytes::<Request>(&yog_data::to_bytes(&request)).unwrap();
+        let reply = answer(&request).unwrap_or_else(|error| panic!("{method}: {error:?}"));
+        yog_data::read_bytes::<Value>(&yog_data::to_bytes(&reply)).unwrap()
+    };
+    for file in &files {
+        let original = std::fs::read(file).unwrap();
+        let path = Value::from(file.to_string_lossy().as_ref());
+        let id = roundtrip("texture_file_id", vec![("path", path.clone())]);
+        assert!(
+            id.as_str().is_some_and(|id| id.starts_with("@texture:")),
+            "{}: {id:?}",
+            file.display()
+        );
+        // The TS client represents a reference as its spelled string and
+        // rewrites that string into a binary Value::Str, not a Value::Ref.
+        let spelled = Value::from(id.as_str().unwrap());
+        let loaded = roundtrip(
+            "content_texture",
+            vec![("path", path.clone()), ("texture", spelled)],
+        );
+        let typed = roundtrip("content_texture", vec![("path", path), ("texture", id)]);
+        assert_eq!(loaded.get("url"), typed.get("url"));
+        let url = loaded.get("url").and_then(Value::as_str).unwrap();
+        let png = url.strip_prefix("data:image/png;base64,").unwrap();
+        use base64::Engine as _;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(png)
+            .unwrap();
+        assert!(
+            bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "{}",
+            file.display()
+        );
+        assert_eq!(std::fs::read(file).unwrap(), original);
+    }
+    println!(
+        "Opened {} project textures through binary service",
+        files.len()
+    );
+}
+
 #[test]
 fn a_source_being_edited_is_checked_where_it_goes_wrong() {
     let check = |text: &str| {
