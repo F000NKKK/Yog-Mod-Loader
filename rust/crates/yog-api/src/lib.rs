@@ -27,6 +27,8 @@ pub use messages::interop::{call_export, export_address};
 pub use messages::interop_result::{
     ExportResultScalar, call_export_record_result, call_export_result,
 };
+#[doc(hidden)]
+pub use mods::lifecycle::{__begin_registration, __teardown};
 pub use mods::registry::{Mod, ModInfo, Registry, UiHandled, close_ui, installed_mods, open_ui};
 pub use yog_gfx::{
     GfxContext, core as gfx_core, draw2d as gfx_draw2d, gl as gfx_gl, graphics, image as gfx_image,
@@ -68,10 +70,12 @@ pub use yog_abi::{YogGfxApi as __YogGfxApi, YogStr as __YogStr};
 
 /// Export a [`Mod`] as a dynamically loadable Yog mod.
 ///
-/// Generates the two C-ABI entry points the runtime looks up:
+/// Generates the native lifecycle exports the runtime looks up:
 /// - `yog_abi_version() -> u32`  — version check before loading
 /// - `yog_mod_register(*const YogApi, *const c_char)` — registration entry point,
-///   receives the mod's `id` from its manifest
+///   receives the mod's `id` from its manifest (legacy)
+/// - `yog_mod_register_v2` — checked registration
+/// - `yog_mod_teardown` — generation retirement after host purge
 ///
 /// Put this once at the crate root of a `cdylib` mod:
 ///
@@ -100,27 +104,38 @@ macro_rules! export_mod {
             api: *const $crate::YogApi,
             mod_id_ptr: *const ::std::os::raw::c_char,
         ) {
-            // Parse mod_id from the C string passed by the runtime.
-            let mod_id: &str = if mod_id_ptr.is_null() {
-                "unknown"
-            } else {
-                // SAFETY: a non-null id is a NUL-terminated string from the runtime.
-                match unsafe { ::std::ffi::CStr::from_ptr(mod_id_ptr) }.to_str() {
-                    Ok(s) => s,
-                    Err(_) => "unknown",
-                }
-            };
-            // Store for interop use (yog_api::interop::current_mod_id()).
-            $crate::__set_current_mod_id(mod_id);
-            // Every mod is handed the same global `YogApi` table, so any
-            // mod's own pointer works for reconstructing a `Registry` inside
-            // an exported function later — even when called from a thread
-            // that never ran `yog_mod_register` itself.
-            $crate::__set_current_api_ptr(api as usize);
+            let _ = unsafe { yog_mod_register_v2(api, mod_id_ptr) };
+        }
 
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn yog_mod_register_v2(
+            api: *const $crate::YogApi,
+            mod_id_ptr: *const ::std::os::raw::c_char,
+        ) -> bool {
+            if api.is_null() || !$crate::__begin_registration() {
+                return false;
+            }
             // Catch panics so they never unwind across this `extern "C"` boundary
             // back into the runtime (which would be undefined behaviour).
             let outcome = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {
+                // Parse mod_id from the C string passed by the runtime.
+                let mod_id: &str = if mod_id_ptr.is_null() {
+                    "unknown"
+                } else {
+                    // SAFETY: a non-null id is a NUL-terminated string from the runtime.
+                    match unsafe { ::std::ffi::CStr::from_ptr(mod_id_ptr) }.to_str() {
+                        Ok(s) => s,
+                        Err(_) => "unknown",
+                    }
+                };
+                // Store for interop use (yog_api::interop::current_mod_id()).
+                $crate::__set_current_mod_id(mod_id);
+                // Every mod is handed the same global `YogApi` table, so any
+                // mod's own pointer works for reconstructing a `Registry` inside
+                // an exported function later — even when called from a thread
+                // that never ran `yog_mod_register` itself.
+                $crate::__set_current_api_ptr(api as usize);
+
                 // SAFETY: the runtime passes a valid YogApi pointer, verified via
                 // yog_abi_version() and abi_version/size checks before this call.
                 let mut registry = unsafe { $crate::Registry::from_raw(api) };
@@ -156,6 +171,12 @@ macro_rules! export_mod {
                     ::core::stringify!($mod_ty)
                 );
             }
+            outcome.is_ok()
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn yog_mod_teardown() -> bool {
+            unsafe { $crate::__teardown::<$mod_ty>() }
         }
 
         /// Yog-IDLE's screen designer: the version of the protocol below.

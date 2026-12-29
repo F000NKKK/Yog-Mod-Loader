@@ -1,11 +1,8 @@
 //! Registration hub and mod entry-point trait.
 //!
 //! [`Registry`] wraps the [`YogApi`] C table passed to `yog_mod_register` and
-//! provides an ergonomic Rust API over it.  All closures registered here are
-//! boxed on the heap and their raw pointers handed to the runtime; the runtime
-//! then drives them via C function-pointer calls.  Closures are intentionally
-//! leaked (never freed) — they live for the entire process lifetime, which is
-//! correct for a game server.
+//! provides an ergonomic Rust API over it. Native callback captures stay
+//! owned by the generation until the runtime drains and purges its routes.
 
 use yog_abi::YogApi;
 use yog_command::CommandContext;
@@ -32,24 +29,9 @@ pub(crate) fn guard<R>(fallback: R, call: impl FnOnce() -> R) -> R {
         fallback
     })
 }
-//
-// Each trampoline is a `unsafe extern "C" fn` that:
-//   1. Casts `ud` back to the original boxed closure.
-//   2. Converts ABI C structs to Rust event types.
-//   4. Calls the closure.
-//
-// Closures are Box::into_raw'd in Registry methods — they are INTENTIONALLY
-// leaked and live for the process lifetime.
-
-// ── ABI minor 10 — client-side trampolines ────────────────────────────────────
 
 // ── Registry ─────────────────────────────────────────────────────────────────
 
-/// Wraps the [`YogApi`] table and provides an ergonomic registration API.
-///
-/// Obtained inside `yog_mod_register` via `export_mod!`.  Closures registered
-/// here are boxed and leaked — they live as long as the process (which is the
-/// correct lifetime for a server mod).
 /// Pointer to the runtime's `YogApi` table (a process-lifetime static in the
 /// runtime), captured when the mod registers. Lets free functions like
 /// [`installed_mods`] work outside of `register()` — e.g. in UI handlers.
@@ -112,8 +94,12 @@ impl UiHandled for bool {
     }
 }
 
+/// The runtime's table and, only during synchronous registration, the
+/// authority to publish native handlers. Export calls may use the table
+/// but must not publish unowned callbacks.
 pub struct Registry {
     api: *const YogApi,
+    registration_thread: Option<std::thread::ThreadId>,
 }
 
 // SAFETY: `api` is a static provided by the runtime, valid for process lifetime.
@@ -135,7 +121,8 @@ impl Registry {
     /// # Safety
     ///
     /// `api` must point to the runtime's `YogApi` table, valid for the rest of
-    /// the process.
+    /// the process. This constructor grants registration authority only to
+    /// the calling thread: use it only in the host's synchronous registration.
     pub unsafe fn from_raw(api: *const YogApi) -> Self {
         GLOBAL_API.store(api as *mut YogApi, yog_sync::atomic::Ordering::Release);
         // Install the runtime's atom table before anything can touch the bus.
@@ -151,7 +138,35 @@ impl Registry {
                 "atoms were made before the mod was registered: their numbers are this mod's own"
             );
         }
-        Self { api }
+        Self {
+            api,
+            registration_thread: Some(std::thread::current().id()),
+        }
+    }
+
+    /// Reconstructs the call context of an already registered export. It
+    /// does not grant registration authority or reinstall the global API.
+    ///
+    /// # Safety
+    /// `api` must be the live table captured during registration.
+    #[doc(hidden)]
+    pub unsafe fn __from_export(api: *const YogApi) -> Self {
+        Self {
+            api,
+            registration_thread: None,
+        }
+    }
+
+    pub(crate) fn can_register(&self) -> bool {
+        self.registration_thread == Some(std::thread::current().id()) && super::lifecycle::is_open()
+    }
+
+    pub(crate) fn require_registration(&self) -> bool {
+        if !self.can_register() {
+            crate::error!("native handlers must be registered synchronously during Mod::register");
+            return false;
+        }
+        true
     }
 
     /// The runtime's table.
@@ -734,4 +749,12 @@ impl Registry {
 /// Implemented by every Yog mod. Called once at startup to register handlers.
 pub trait Mod {
     fn register(registry: &mut Registry);
+
+    /// Stop mod-owned background work before the library is retired. The SDK
+    /// drains its own callbacks and tick tasks after this hook. Mods that
+    /// start independent threads must join them before returning true.
+    /// Returning false keeps the retired library mapped and inaccessible.
+    fn shutdown() -> bool {
+        true
+    }
 }

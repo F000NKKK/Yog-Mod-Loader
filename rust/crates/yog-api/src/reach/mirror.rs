@@ -11,7 +11,6 @@ use yog_data::Diagnostic;
 use yog_event::Message;
 use yog_event::mirror::{Declare, Key, Keys, Provide, Release, Write};
 use yog_mirror::{Bits, ColumnRef, ColumnWriter, KeySpaceRef};
-use yog_sync::Arc;
 
 pub use yog_mirror::{Cell, Clock, FieldSpec, Kind, MirrorSpec, Rate};
 
@@ -277,22 +276,29 @@ impl Registry {
         spec: &MirrorSpec,
         write: impl Fn(&mut Writer) + Send + Sync + 'static,
     ) -> bool {
-        self.providing_mirror(spec, false, Arc::new(write))
+        self.providing_mirror(spec, false, write)
     }
 
     pub(crate) fn providing_mirror<F: Fn(&mut Writer) + Send + Sync + 'static>(
         &mut self,
         spec: &MirrorSpec,
         family: bool,
-        write: Arc<F>,
+        write: F,
     ) -> bool {
+        if !self.require_registration() {
+            return false;
+        }
         let bus = unsafe { &*self.api().bus };
-        let ud = Arc::into_raw(write).cast_mut().cast::<c_void>();
+        let Some((capture, write)) = crate::mods::lifecycle::keep(write) else {
+            return false;
+        };
+        let ud = write.cast::<c_void>();
         let st = unsafe {
             let at = (bus.resolve)(bus.ctx, YogStr::from_str(&spec.name));
             (bus.provide)(bus.ctx, at, ud, on_write::<F>)
         };
         if st != status::OK {
+            crate::mods::lifecycle::discard(capture);
             crate::error!("{}: someone provides it already", spec.name);
             return false;
         }

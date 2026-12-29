@@ -6,7 +6,6 @@ use std::marker::PhantomData;
 
 use yog_data::{Diagnostic, Schema};
 use yog_ids::{sep, service_mirror};
-use yog_sync::Arc;
 
 use super::{Cell, Clock, Declared, FieldSpec, MirrorSpec, Rate, Writer};
 use crate::mods::registry::Registry;
@@ -247,12 +246,12 @@ impl Registry {
         &mut self,
         write: impl Fn(&mut MirrorWriter<'_, M>) + Send + Sync + 'static,
     ) -> bool {
-        let write = Arc::new(move |w: &mut Writer| {
+        let write = move |w: &mut Writer| {
             write(&mut MirrorWriter {
                 writer: w,
                 _mirror: PhantomData,
             })
-        });
+        };
         self.providing_mirror(&M::spec(), M::FAMILY, write)
     }
 }

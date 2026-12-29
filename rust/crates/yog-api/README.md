@@ -25,6 +25,21 @@ yog build
 
 Check the installed loader ABI before running the mod.
 
+## Native generation lifetime
+
+`export_mod!(MyMod)` publishes the checked ABI 6.2 entry point and the
+generation teardown entry point. Register subscriptions, providers and
+mirrors synchronously in `Mod::register`; an exported service's Registry
+can call the host but cannot create a new unowned callback. The SDK owns
+the published captures and drops a rejected provider's capture immediately.
+
+When the runtime has drained and purged the native generation, it calls
+`Mod::shutdown` (default: true), then releases SDK-owned callbacks, tick
+tasks and loot functions. A mod that starts its own background threads
+must stop and join them in `shutdown`. False or a panic keeps the retired
+library mapped; this is not a forced shutdown of arbitrary Rust work.
+The legacy entry point remains available for existing tooling.
+
 ## Source and verification
 
 From the repository’s rust/ directory:

@@ -56,12 +56,20 @@ impl<T: Clone> Tasks<T> {
 static TASKS: Mutex<Tasks<Task>> = Mutex::new(Tasks::new());
 static TICKING: Once = Once::new();
 
+pub(crate) fn clear() {
+    let owned = std::mem::replace(&mut *TASKS.lock(), Tasks::new());
+    drop(owned);
+}
+
 impl Registry {
     /// Runs `handler` once, `delay_ticks` server ticks from now.
     pub fn schedule_once<F>(&self, delay_ticks: u64, handler: F)
     where
         F: Fn() + Send + Sync + 'static,
     {
+        if !self.can_schedule() {
+            return;
+        }
         TASKS.lock().once.push((delay_ticks, Arc::new(handler)));
         self.tick_tasks();
     }
@@ -71,11 +79,25 @@ impl Registry {
     where
         F: Fn() + Send + Sync + 'static,
     {
+        if !self.can_schedule() {
+            return;
+        }
         TASKS
             .lock()
             .repeating
             .push((period_ticks, period_ticks.max(1), Arc::new(handler)));
         self.tick_tasks();
+    }
+
+    fn can_schedule(&self) -> bool {
+        if !super::lifecycle::is_open() {
+            return false;
+        }
+        if TICKING.is_completed() || self.can_register() {
+            return true;
+        }
+        crate::error!("schedule the initial tick task during Mod::register");
+        false
     }
 
     /// Subscribes the tasks to the server's tick, once.

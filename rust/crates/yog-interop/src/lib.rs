@@ -230,7 +230,7 @@ pub fn yog_export(attr: TokenStream, item: TokenStream) -> TokenStream {
     // The exporting mod's own `Registry`, from the API it captured at load.
     let (setup, registry_arg) = if registry {
         (
-            quote! { let mut __yog_registry = unsafe { ::yog_api::Registry::from_raw(::yog_api::__current_api_ptr() as *const ::yog_api::YogApi) }; },
+            quote! { let mut __yog_registry = unsafe { ::yog_api::Registry::__from_export(::yog_api::__current_api_ptr() as *const ::yog_api::YogApi) }; },
             quote! { &mut __yog_registry, },
         )
     } else {

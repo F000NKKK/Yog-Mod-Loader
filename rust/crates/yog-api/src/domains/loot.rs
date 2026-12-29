@@ -19,6 +19,11 @@ pub(crate) fn functions() -> &'static RwLock<HashMap<String, LootFunction>> {
     FUNCTIONS.get_or_init(Default::default)
 }
 
+pub(crate) fn clear() {
+    let owned = std::mem::take(&mut *functions().write());
+    drop(owned);
+}
+
 thread_local! {
     static SEED: Cell<u64> = Cell::new({
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);

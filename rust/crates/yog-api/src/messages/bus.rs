@@ -8,7 +8,10 @@ use yog_sync::Arc;
 use yog_abi::{YogBytes, YogHandlerFn, YogReply, YogStatus, YogStr, priority, status};
 use yog_event::{Event, EventPhase, keyed};
 
-use crate::mods::registry::{Registry, guard};
+use crate::mods::{
+    lifecycle,
+    registry::{Registry, guard},
+};
 
 /// What a handler decides about an event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -292,9 +295,14 @@ impl Registry {
         handler: Arc<F>,
         run: YogHandlerFn,
     ) {
+        if !self.require_registration() {
+            return;
+        }
         let api = self.api();
         let bus = unsafe { &*api.bus };
-        let sub = Box::into_raw(Box::new(Subscription::<E, F>::new(handler, phase)));
+        let Some((_, sub)) = lifecycle::keep(Subscription::<E, F>::new(handler, phase)) else {
+            return;
+        };
         unsafe {
             let at = (bus.resolve)(bus.ctx, YogStr::from_str(address));
             (bus.on)(bus.ctx, at, priority, sub.cast::<c_void>(), run);

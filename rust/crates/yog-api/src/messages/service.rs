@@ -9,7 +9,10 @@ use yog_data::Schema;
 use yog_event::{EventPhase, Message, Service, keyed};
 
 use crate::messages::bus::{EventCx, Subscription};
-use crate::mods::registry::{Registry, global_api, guard};
+use crate::mods::{
+    lifecycle,
+    registry::{Registry, global_api, guard},
+};
 
 /// The bus's handler for provider `ud`: the request read as `S`, the
 /// mod's answer written as the reply.
@@ -54,6 +57,9 @@ impl Registry {
 
     /// Provides `address` with a raw bus handler (a `#[yog_export]`'s).
     pub(crate) fn provide_raw(&mut self, address: &str, handler: yog_abi::YogHandlerFn) -> bool {
+        if !self.require_registration() {
+            return false;
+        }
         let bus = unsafe { &*self.api().bus };
         let st = unsafe {
             let at = (bus.resolve)(bus.ctx, YogStr::from_str(address));
@@ -91,17 +97,22 @@ impl Registry {
     where
         F: Fn(&S, &EventCx) -> S::Reply + Send + Sync + 'static,
     {
+        if !self.require_registration() {
+            return false;
+        }
         let api = self.api();
         let bus = unsafe { &*api.bus };
-        let sub = Box::into_raw(Box::new(Subscription::<S, F>::new(
-            handler,
-            EventPhase::Post,
-        )));
+        let Some((capture, sub)) =
+            lifecycle::keep(Subscription::<S, F>::new(handler, EventPhase::Post))
+        else {
+            return false;
+        };
         let st = unsafe {
             let at = (bus.resolve)(bus.ctx, YogStr::from_str(address));
             (bus.provide)(bus.ctx, at, sub.cast::<c_void>(), on_call::<S, F>)
         };
         if st != status::OK {
+            lifecycle::discard(capture);
             crate::error!("{address}: someone provides it already");
             return false;
         }
