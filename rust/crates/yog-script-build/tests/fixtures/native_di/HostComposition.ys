@@ -1,0 +1,9 @@
+using System.DependencyInjection;
+
+public sealed class HostComposition {
+    public static void ConfigureServices(ref ContainerBuilder builder) {
+        builder.Register<Clock>(Lifetime.Singleton, () => new Shared<Clock>(new Clock(42)));
+        builder.RegisterKeyed<Clock, Primary>(Lifetime.Scoped, () => new Shared<Clock>(new Clock(73)));
+        builder.Register<i32>(Lifetime.Transient, () => new Shared<i32>(17));
+    }
+}

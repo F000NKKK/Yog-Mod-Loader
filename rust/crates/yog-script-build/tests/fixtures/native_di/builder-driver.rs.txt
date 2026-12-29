@@ -1,0 +1,22 @@
+fn main() {
+    use yog_di::{Arc, ContainerBuilder, Lifetime};
+    let mut builder = ContainerBuilder::new();
+    YsHostComposition::ys_ConfigureServices(&mut builder);
+    builder.register::<i64, _, _>(Lifetime::Singleton, (), |()| Arc::new(19)).unwrap();
+    let container = builder.build().unwrap();
+    let first = container.scope();
+    let second = container.scope();
+    let clock = first.resolve::<YsClock>().unwrap();
+    assert_eq!(clock.ys_Ticks(), 42);
+    assert!(Arc::ptr_eq(&clock, &second.resolve::<YsClock>().unwrap()));
+    let keyed = first.resolve_keyed::<YsClock, YsPrimary>().unwrap();
+    assert_eq!(keyed.ys_Ticks(), 73);
+    assert!(Arc::ptr_eq(&keyed, &first.resolve_keyed::<YsClock,YsPrimary>().unwrap()));
+    assert!(!Arc::ptr_eq(&keyed, &second.resolve_keyed::<YsClock,YsPrimary>().unwrap()));
+    let n1 = first.resolve::<i32>().unwrap();
+    let n2 = first.resolve::<i32>().unwrap();
+    assert_eq!((*n1,*n2), (17,17));
+    assert!(!Arc::ptr_eq(&n1,&n2));
+    assert_eq!(*first.resolve::<i64>().unwrap(),19);
+    println!("PASS");
+}

@@ -288,3 +288,6 @@ fn native_optional_shared_rejects_unproven_binding_and_aliasing() {
         );
     }
 }
+
+#[path = "native_di/builder.rs"]
+mod builder;

@@ -233,7 +233,11 @@ fn rust_root_and_generated_script_share_the_sdk_scope() {
         r#"
 using System.DependencyInjection;
 public sealed class ScopeReader {
+    public static void ConfigureServices(ref ContainerBuilder builder) {
+        builder.Register<i64>(Lifetime.Singleton, () => new Shared<i64>(71i64));
+    }
     public static i32 Read(in Scope scope) => scope.Resolve<i32>().Value;
+    public static i64 ReadScriptService(in Scope scope) => scope.Resolve<i64>().Value;
 }
 "#,
     );

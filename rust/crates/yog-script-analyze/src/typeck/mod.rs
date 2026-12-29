@@ -300,6 +300,20 @@ fn check_with_editor<'d>(
             .namespaces
             .get(yog_script_ids::system::SHARED)
             .is_some_and(|ns| ns == &[yog_script_ids::system::ROOT]);
+    let library_di_builder = library_di_scope
+        && [
+            yog_script_ids::system::DI_BUILDER,
+            yog_script_ids::system::DI_LIFETIME,
+        ]
+        .into_iter()
+        .all(|name| {
+            own.get(name, 0).is_some_and(|ty| ty.library)
+                && own.namespaces.get(name).is_some_and(|ns| {
+                    ns.iter()
+                        .map(String::as_str)
+                        .eq(yog_script_ids::system::DEPENDENCY_INJECTION)
+                })
+        });
     let library_tasks = [0, 1].into_iter().all(|arity| {
         own.get(yog_script_ids::system::TASK, arity)
             .is_some_and(|ty| ty.library)
@@ -473,6 +487,7 @@ fn check_with_editor<'d>(
             types.library_tasks = library_tasks;
             types.library_semaphore = library_semaphore;
             types.library_di_scope = library_di_scope;
+            types.library_di_builder = library_di_builder;
             types.library_completion_sources = library_completion_sources;
             types.library_error = library_error;
             types.library_time_span = library_time_span;

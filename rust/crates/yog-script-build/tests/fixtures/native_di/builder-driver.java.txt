@@ -1,0 +1,21 @@
+((java.util.function.Supplier<String>) () -> {
+    try {
+        var builder = new dev.yog.script.dependencyinjection.ContainerBuilder();
+        t.HostCompositionScript.HostComposition.ConfigureServices(new dev.yog.script.Ref<>(builder));
+        var clockType=dev.yog.script.Type.Of(t.ClockScript.Clock.class);
+        var primaryType=dev.yog.script.Type.Of(t.PrimaryScript.Primary.class);
+        var countType=dev.yog.script.Type.Of(dev.yog.script.host.Int32.class);
+        var root=builder.Build();
+        var first=root.CreateScope();
+        var second=root.CreateScope();
+        var clock=first.<t.ClockScript.Clock>Resolve(clockType);
+        if(clock.Value().Ticks()!=42 || !dev.yog.script.Shared.Same(clock,second.Resolve(clockType)))return "singleton";
+        var keyed=first.<t.ClockScript.Clock,t.PrimaryScript.Primary>ResolveKeyed(clockType,primaryType);
+        if(keyed.Value().Ticks()!=73 || !dev.yog.script.Shared.Same(keyed,first.ResolveKeyed(clockType,primaryType)) || dev.yog.script.Shared.Same(keyed,second.ResolveKeyed(clockType,primaryType)))return "scoped";
+        var n1=first.<Integer>Resolve(countType);
+        var n2=first.<Integer>Resolve(countType);
+        if(n1.Value()!=17 || n2.Value()!=17 || dev.yog.script.Shared.Same(n1,n2))return "transient";
+        first.Dispose(); second.Dispose(); root.Dispose();
+        return "PASS";
+    } catch (Throwable ex) { return ex.toString(); }
+}).get()

@@ -9,6 +9,7 @@ static DISPOSED: AtomicI32 = AtomicI32::new(0);
 struct Example;
 impl Mod for Example {
     fn configure_services(builder: &mut ContainerBuilder) -> Result<(), Error> {
+        YsScopeReader::ys_ConfigureServices(builder);
         builder.register::<i32, _, _>(Lifetime::Scoped, (), |()| Arc::new(42))?;
         builder.on_dispose_async::<i32, _, _>(|value| async move {
             assert_eq!(Arc::strong_count(&value), 1);
@@ -21,6 +22,8 @@ impl Mod for Example {
     fn register_with_services(registry: &mut Registry, services: &Scope) -> Result<(), Error> {
         let value = YsScopeReader::ys_Read(services);
         assert_eq!(value, *services.resolve::<i32>()?);
+        assert_eq!(YsScopeReader::ys_ReadScriptService(services), 71);
+        assert_eq!(*services.resolve::<i64>()?, 71);
         registry.on::<Tick, _>(move |_, _| { OBSERVED.store(value, Ordering::Relaxed); });
         Ok(())
     }

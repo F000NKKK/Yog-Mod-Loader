@@ -9,6 +9,7 @@ use yog_script_ids::system::{DI_SCOPE, SHARED};
 use super::{Result, emit};
 
 mod async_resolution;
+mod builder;
 pub(in crate::native) mod injection;
 mod optional;
 mod shared;
@@ -23,6 +24,9 @@ pub(super) fn render(
     scope: &emit::Scope<'_>,
     visibility: &str,
 ) -> Result<Option<String>> {
+    if let Some(code) = builder::render(declaration, method, types, scope, visibility)? {
+        return Ok(Some(code));
+    }
     if !types.library_di_scope() {
         return Ok(None);
     }

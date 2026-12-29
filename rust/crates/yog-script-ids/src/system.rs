@@ -26,6 +26,8 @@ pub const THREADING_TASKS: [&str; 3] = [ROOT, "Threading", "Tasks"];
 /// The checked native host DI boundary.
 pub const DEPENDENCY_INJECTION: [&str; 2] = [ROOT, "DependencyInjection"];
 pub const DI_SCOPE: &str = "Scope";
+pub const DI_BUILDER: &str = "ContainerBuilder";
+pub const DI_LIFETIME: &str = "Lifetime";
 pub const SHARED: &str = "Shared";
 
 /// The bundled channels and their shared endpoints.
