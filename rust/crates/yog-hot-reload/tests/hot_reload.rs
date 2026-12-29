@@ -1,9 +1,11 @@
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use substrate_lock::Locked;
 
-use yog_hot_reload::{HotReloader, ModuleGeneration, ModuleRegistry};
+use yog_hot_reload::{
+    GenerationAllocator, HotReloader, LoadedModule, ModuleGeneration, ModuleRegistry,
+};
 
 fn cdylib_ext() -> &'static str {
     if cfg!(target_os = "windows") {
@@ -109,6 +111,110 @@ fn hard_unloads_immediately_when_nothing_is_in_flight() {
         "with nothing in flight, unload should happen right away"
     );
     assert_eq!(reloader.registry_purges(), vec![old_generation]);
+}
+
+#[test]
+fn teardown_runs_once_after_purge_with_the_actual_library_mapped() {
+    let path = build_fixture("teardown");
+    let module = unsafe { LoadedModule::load(&path, GenerationAllocator::new().next()) }.unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    let retired = module.clone();
+    assert!(module.set_teardown(move |library| {
+        // The library is no longer available to new callers, but its own
+        // shutdown entry point is callable through this exclusive owner.
+        assert!(retired.enter().is_none());
+        assert!(retired.with_library(|_| ()).is_none());
+        assert!(!retired.is_loaded());
+        let close = unsafe {
+            library
+                .get::<unsafe extern "C" fn() -> usize>(b"fixture_close")
+                .unwrap()
+        };
+        assert_eq!(unsafe { close() }, 1);
+        observed.locked().push("teardown");
+        true
+    }));
+    assert!(!module.set_teardown(|_| panic!("duplicate teardown")));
+    let in_flight = module.enter().unwrap();
+    let purged = calls.clone();
+    module.retire(move || purged.locked().push("purge"));
+    module.retire(|| panic!("must not replace the first purge"));
+    assert!(module.is_loaded());
+    assert!(module.enter().is_none());
+    assert!(module.with_library(|_| ()).is_none());
+    assert!(calls.locked().is_empty());
+    drop(in_flight);
+    assert_eq!(*calls.locked(), ["purge", "teardown"]);
+    assert!(!module.is_loaded());
+    assert!(!module.is_pinned());
+    assert!(!module.set_teardown(|_| false));
+}
+
+#[test]
+fn retirement_from_a_symbol_callback_completes_after_it_returns() {
+    let path = build_fixture("reentrant-retire");
+    let module = unsafe { LoadedModule::load(&path, GenerationAllocator::new().next()) }.unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    assert!(module.set_teardown(move |_| {
+        observed.locked().push("teardown");
+        true
+    }));
+    module
+        .with_library(|library| {
+            let purged = calls.clone();
+            module.retire(move || purged.locked().push("purge"));
+            assert!(module.enter().is_none());
+            let version = unsafe {
+                library
+                    .get::<unsafe extern "C" fn() -> i64>(b"fixture_version")
+                    .unwrap()
+            };
+            assert_eq!(unsafe { version() }, 1);
+            assert!(calls.locked().is_empty());
+            calls.locked().push("returned");
+        })
+        .unwrap();
+    assert_eq!(*calls.locked(), ["returned", "purge", "teardown"]);
+    assert!(!module.is_loaded());
+    assert!(!module.is_pinned());
+}
+
+#[test]
+fn failed_teardown_pins_retired_code_without_admitting_calls() {
+    let path = build_fixture("failed-teardown");
+    let module = unsafe { LoadedModule::load(&path, GenerationAllocator::new().next()) }.unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    assert!(module.set_teardown(move |_| {
+        observed.locked().push("teardown failed");
+        false
+    }));
+    let purged = calls.clone();
+    module.retire(move || purged.locked().push("purge"));
+    assert_eq!(*calls.locked(), ["purge", "teardown failed"]);
+    assert!(!module.is_loaded());
+    assert!(module.is_pinned());
+    assert!(module.enter().is_none());
+    assert!(module.with_library(|_| ()).is_none());
+}
+
+#[test]
+fn panicking_purge_never_executes_teardown_or_unmaps_code() {
+    let path = build_fixture("panicking-purge");
+    let module = unsafe { LoadedModule::load(&path, GenerationAllocator::new().next()) }.unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    assert!(module.set_teardown(move |_| {
+        observed.locked().push("teardown");
+        true
+    }));
+    module.retire(|| panic!("host purge failed"));
+    assert!(calls.locked().is_empty());
+    assert!(module.is_pinned());
+    assert!(!module.is_loaded());
+    assert!(module.enter().is_none());
 }
 
 // Small accessors so the test can inspect the fake registry through the

@@ -22,6 +22,9 @@
 //! 4. Right before the actual `dlclose`, [`ModuleRegistry::purge`] runs as a
 //!    final safety net, dropping anything still tagged with the retired
 //!    generation even though `retarget` should already have moved it all.
+//! 5. The host may install a generation-local teardown callback. It runs
+//!    after the purge and before releasing the library, with new calls
+//!    refused. Failed teardown leaves the library mapped but inaccessible.
 //!
 //! [`control`] is how a launcher asks a running game for a reload.
 
@@ -62,44 +65,53 @@ impl GenerationAllocator {
     }
 }
 
+type Teardown = Box<dyn FnOnce(&Library) -> bool + Send>;
+
 struct Inner {
     generation: ModuleGeneration,
     library: Mutex<Option<Library>>,
     active: AtomicUsize,
     retiring: AtomicBool,
-    /// Set (under the `library` lock) right before the library is dropped —
-    /// what [`LoadedModule::enter`] checks, lock-free, on every call.
-    unloaded: AtomicBool,
     on_retire: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    teardown: Mutex<Option<Teardown>>,
+    pinned: AtomicBool,
 }
 
-/// Runs `on_retire` (if any) exactly once, then drops the library — the
-/// actual `dlclose` — but only once retiring has been requested and nothing
-/// is currently executing inside it. Safe to call redundantly: holding the
-/// `library` lock across the active-count check serializes concurrent
-/// callers (a `CallGuard` drop racing `LoadedModule::retire`) so only one
-/// of them ever performs the unload.
+/// Claim a quiescent retired generation once. Taking the library out of
+/// its lock makes it inaccessible to dispatch immediately, but the local
+/// owner keeps the code mapped throughout purge and teardown. No library
+/// lock is held while running either callback.
 fn try_unload(inner: &Inner) {
-    if !inner.retiring.load(Ordering::SeqCst) {
+    if !inner.retiring.load(Ordering::SeqCst) || inner.active.load(Ordering::SeqCst) != 0 {
         return;
     }
-    let mut library = inner.library.locked();
-    if library.is_none() {
-        return;
+    let library = {
+        let mut slot = inner.library.locked();
+        // Retirement is monotonic. A racing enter either counted itself
+        // before observing retirement, or refuses the call and backs out.
+        if inner.active.load(Ordering::SeqCst) != 0 {
+            return;
+        }
+        let Some(library) = slot.take() else {
+            return;
+        };
+        library
+    };
+    let purge = inner.on_retire.locked().take();
+    let teardown = inner.teardown.locked().take();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Some(purge) = purge {
+            purge();
+        }
+        teardown.is_none_or(|teardown| teardown(&library))
+    }));
+    if !matches!(result, Ok(true)) {
+        // A failed shutdown cannot prove that no asynchronous service still
+        // references native code. Fail closed: refuse dispatch forever, but
+        // do not unmap its code. The host can report the pinned generation.
+        inner.pinned.store(true, Ordering::SeqCst);
+        std::mem::forget(library);
     }
-    // Claim the unload first, then look for calls in flight: an `enter`
-    // that increments `active` after this sees `unloaded` and backs out;
-    // one that incremented before is seen here, and the unload waits for
-    // its guard (SeqCst orders the two pairs of operations).
-    inner.unloaded.store(true, Ordering::SeqCst);
-    if inner.active.load(Ordering::SeqCst) != 0 {
-        inner.unloaded.store(false, Ordering::SeqCst);
-        return;
-    }
-    if let Some(on_retire) = inner.on_retire.locked().take() {
-        on_retire();
-    }
-    *library = None;
 }
 
 /// A loaded native, tracking how many calls are currently executing inside
@@ -126,8 +138,9 @@ impl LoadedModule {
             library: Mutex::new(Some(library)),
             active: AtomicUsize::new(0),
             retiring: AtomicBool::new(false),
-            unloaded: AtomicBool::new(false),
             on_retire: Mutex::new(None),
+            teardown: Mutex::new(None),
+            pinned: AtomicBool::new(false),
         })))
     }
 
@@ -144,8 +157,9 @@ impl LoadedModule {
             library: Mutex::new(Some(library)),
             active: AtomicUsize::new(0),
             retiring: AtomicBool::new(false),
-            unloaded: AtomicBool::new(false),
             on_retire: Mutex::new(None),
+            teardown: Mutex::new(None),
+            pinned: AtomicBool::new(false),
         })))
     }
 
@@ -153,45 +167,63 @@ impl LoadedModule {
         self.0.generation
     }
 
-    /// Whether the underlying native is still `dlopen`'d — `false` once it's
-    /// been hard-unloaded (immediately or after a deferred retirement).
+    /// Whether the library is still available to the loader. During
+    /// retirement it becomes unavailable when teardown takes ownership,
+    /// even though its code remains mapped until the callback completes.
     pub fn is_loaded(&self) -> bool {
         self.0.library.locked().is_some()
+    }
+
+    /// Whether failed teardown intentionally prevented physical unloading.
+    /// No new calls or symbol access may reach a pinned generation.
+    pub fn is_pinned(&self) -> bool {
+        self.0.pinned.load(Ordering::SeqCst)
+    }
+
+    /// Install one generation-local shutdown callback before retirement.
+    /// It runs after registry purge and while the library is still mapped.
+    /// Returning false keeps the retired code mapped and prevents dispatch.
+    /// Returns false if already installed or retirement was requested.
+    pub fn set_teardown(&self, teardown: impl FnOnce(&Library) -> bool + Send + 'static) -> bool {
+        let mut slot = self.0.teardown.locked();
+        if self.is_retiring() || slot.is_some() {
+            return false;
+        }
+        *slot = Some(Box::new(teardown));
+        true
     }
 
     /// Whether this generation has been superseded by a newer one — `true`
     /// from the moment `retire` is called, even if the physical `dlclose`
     /// is still deferred (a call may be in flight). Callers dispatching a
-    /// *new* call should check this first and skip modules for which it's
-    /// `true`, rather than only relying on [`is_loaded`](Self::is_loaded):
-    /// a retiring-but-still-loaded module is exactly the state where
-    /// starting a fresh call would work today but is no longer correct
-    /// policy — the whole point of retiring is to stop starting new calls.
+    /// *new* call may check this first; [`enter`](Self::enter) also refuses
+    /// retired generations so a stale router lookup cannot refill them.
     pub fn is_retiring(&self) -> bool {
         self.0.retiring.load(Ordering::SeqCst)
     }
 
-    /// Looks up a symbol while the module is still loaded. Returns `None`
-    /// once it has been unloaded, instead of the dangling-pointer crash
-    /// calling into a `dlclose`'d library would otherwise cause.
+    /// Looks up a symbol while the module accepts calls. A guard also
+    /// protects the callback itself, including if it requests retirement.
     pub fn with_library<T>(&self, f: impl FnOnce(&Library) -> T) -> Option<T> {
-        self.0.library.locked().as_ref().map(f)
+        let _guard = self.enter()?;
+        let library = self.0.library.locked();
+        library.as_ref().map(f)
     }
 
     /// Marks the start of a call into this module's code. Returns `None` if
-    /// the module has already been unloaded — callers must not proceed with
-    /// the call in that case. Every JNI entry point that dispatches into a
+    /// retirement has started. Callers must not proceed in that case.
+    /// Every JNI entry point that dispatches into a
     /// mod's registered callback should wrap that call in one of these (the
     /// integration point with `yog-runtime`'s existing `catch_unwind`-based
     /// `guard()` helper).
     pub fn enter(&self) -> Option<CallGuard<'_>> {
-        // Lock-free: count the call in, then check the module is still
-        // there (see `try_unload` for the ordering that makes this safe).
+        // Count before checking retirement. SeqCst ensures an admitted
+        // call cannot be missed by the retirement-side active count.
         self.0.active.fetch_add(1, Ordering::SeqCst);
-        if self.0.unloaded.load(Ordering::SeqCst) {
-            self.0.active.fetch_sub(1, Ordering::SeqCst);
-            // An unload that backed off because of this call can go now.
-            try_unload(&self.0);
+        if self.is_retiring() {
+            if self.0.active.fetch_sub(1, Ordering::SeqCst) == 1 {
+                try_unload(&self.0);
+            }
             return None;
         }
         Some(CallGuard(&self.0))
@@ -199,12 +231,18 @@ impl LoadedModule {
 
     /// Marks this module retiring: no new [`enter`](Self::enter) calls will
     /// find it loaded going forward from the host's perspective once its
-    /// callbacks are retargeted, and it will be `dlclose`'d — running
-    /// `on_hard_unload` immediately beforehand — the moment nothing is
-    /// executing inside it (immediately, if that's already true).
+    /// callbacks are retargeted. Once no call is executing inside it,
+    /// `on_hard_unload` purges host references, then the optional teardown
+    /// drains native resources before the library is released.
     pub fn retire(&self, on_hard_unload: impl FnOnce() + Send + 'static) {
-        *self.0.on_retire.locked() = Some(Box::new(on_hard_unload));
-        self.0.retiring.store(true, Ordering::SeqCst);
+        {
+            let mut slot = self.0.on_retire.locked();
+            if self.is_retiring() {
+                return;
+            }
+            *slot = Some(Box::new(on_hard_unload));
+            self.0.retiring.store(true, Ordering::SeqCst);
+        }
         try_unload(&self.0);
     }
 }
@@ -217,8 +255,9 @@ pub struct CallGuard<'a>(&'a Inner);
 
 impl Drop for CallGuard<'_> {
     fn drop(&mut self) {
-        self.0.active.fetch_sub(1, Ordering::SeqCst);
-        try_unload(self.0);
+        if self.0.active.fetch_sub(1, Ordering::SeqCst) == 1 {
+            try_unload(self.0);
+        }
     }
 }
 
@@ -354,7 +393,7 @@ mod lifecycle_tests {
         });
         assert_eq!(unloads.load(Ordering::SeqCst), 0, "a call is still inside");
         let second = m.enter();
-        assert!(second.is_some(), "still loaded while a call runs");
+        assert!(second.is_none(), "retirement refuses additional calls");
         drop(second);
         drop(guard);
         assert_eq!(

@@ -10,12 +10,18 @@ Requires Rust 1.100.0.
 
 Internal loader/tooling component. For an ordinary Rust mod, use [yog-api](https://crates.io/crates/yog-api).
 
+A retiring generation refuses new dispatch and symbol lookups. Its
+optional host-installed teardown runs once, after the last in-flight call
+and registry purge, while its own library is still mapped. Teardown runs
+outside the library lock and can report failure; a failed teardown pins
+the inaccessible generation rather than unmapping potentially live code.
+
 ## Source and verification
 
 From the repository’s rust/ directory:
 
 ```sh
-cargo test --locked -p yog-hot-reload
+cargo test --locked -p yog-hot-reload --features testing
 ```
 
 Direct workspace dependencies: [`yog-data`](../yog-data/README.md).
