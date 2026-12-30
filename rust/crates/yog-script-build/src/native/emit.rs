@@ -408,6 +408,32 @@ impl Scope<'_> {
             _ => checked_type(ty),
         }
     }
+    pub(super) fn interface_decl<'a>(&self, ty: &'a ast::Type) -> Option<&'a str> {
+        let TypeKind::Path { path, args } = &ty.kind else {
+            return None;
+        };
+        let [name] = path.as_slice() else { return None };
+        (args.is_empty()
+            && self
+                .classes
+                .is_some_and(|classes| classes.interfaces.contains_key(name.text.as_str())))
+        .then_some(name.text.as_str())
+    }
+
+    fn borrowed_interface<'a>(&self, expr: &Expr, types: &'a Types) -> Option<&'a str> {
+        if !self.borrowed_parameter(expr, types) {
+            return None;
+        }
+        let Type::Own(name, args) = types.of(expr)? else {
+            return None;
+        };
+        (args.is_empty()
+            && self
+                .classes
+                .is_some_and(|classes| classes.interfaces.contains_key(name.as_str())))
+        .then_some(name.as_str())
+    }
+
     pub(super) fn sealed_class_decl<'a>(&self, ty: &'a ast::Type) -> Option<&'a str> {
         let TypeKind::Path { path, args } = &ty.kind else {
             return None;
@@ -1328,6 +1354,21 @@ fn call(
             if let Some(argument) = super::di::argument(arg, types, scope) {
                 return argument;
             }
+            if let Some(interface) = scope.borrowed_interface(&arg.value, types) {
+                if resolved.and_then(|m| m.taken.get(index))
+                    != Some(&Type::Own(interface.to_owned(), Vec::new()))
+                {
+                    return Err("native interface loan requires an exact checked contract".into());
+                }
+                let place = expression(&arg.value, types, scope)?;
+                return match arg.pass {
+                    Some(Pass::Ref) if scope.mutable_borrowed_parameter(&arg.value, types) => {
+                        Ok(format!("&mut *{place}"))
+                    }
+                    Some(Pass::In) => Ok(format!("&*{place}")),
+                    _ => Err("native interface loan cannot escape or change access mode".into()),
+                };
+            }
             if arg.pass == Some(Pass::Ref) {
                 return ref_argument(index, args, types, scope);
             }
@@ -1504,6 +1545,56 @@ fn call(
         return Err(
             "native Rust imports require a stateless mod scope (no instance lock held)".into(),
         );
+    }
+    if let Some(expr) = receiver
+        && let Some(owner) = scope.borrowed_interface(expr, types)
+    {
+        if method.owner.as_deref() != Some(owner)
+            || method.owner_arity != 0
+            || method.generics != 0
+            || method.extension
+            || method.rest_from.is_some()
+            || method.taken.len() != args.len()
+            || args
+                .iter()
+                .zip(&method.taken)
+                .any(|(arg, want)| types.of(&arg.value) != Some(want))
+            || result_type != &method.ret
+        {
+            return Err("unsupported native interface call contract".into());
+        }
+        let (checked, declaration) = scope
+            .classes
+            .and_then(|c| c.interfaces.get(owner))
+            .ok_or("missing native interface contract")?;
+        let ordinal = super::class::interfaces::declaration_ordinal(
+            declaration,
+            &method.name,
+            method.overload,
+        )?;
+        let slot = types
+            .interface_method(owner, 0, ordinal)
+            .ok_or("missing checked native call slot")?;
+        if checked
+            .types
+            .interface_method(owner, 0, slot.declaration_index)
+            != Some(slot)
+        {
+            return Err("native call slot does not match declaring interface".into());
+        }
+        let (symbol, readonly) = super::class::interfaces::call_slot(declaration, slot)?;
+        if !readonly && !scope.mutable_borrowed_parameter(expr, types) {
+            return Err("native readonly interface loan cannot call a mutating method".into());
+        }
+        let value = expression(expr, types, scope)?;
+        return Ok(format!(
+            "Ys{owner}::{symbol}({value}{})",
+            if arguments.is_empty() {
+                String::new()
+            } else {
+                format!(", {}", arguments.join(", "))
+            }
+        ));
     }
     let receiver = match receiver {
         None if scope.stateless_mod.is_some()

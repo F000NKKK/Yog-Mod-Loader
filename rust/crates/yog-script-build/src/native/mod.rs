@@ -69,6 +69,7 @@ struct PublicClassMembers<'a> {
     properties: BTreeMap<&'a str, BTreeSet<&'a str>>,
     public_indexers: BTreeSet<&'a str>,
     sealed: BTreeSet<&'a str>,
+    interfaces: BTreeMap<&'a str, (&'a Checked, &'a Decl)>,
 }
 
 impl PublicClassMembers<'_> {
@@ -268,6 +269,9 @@ fn source<'a>(
     if let Some(decl) = single_native_type(checked) {
         if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "record") {
             return records.source(checked, decl, &classes.uses_sdk);
+        }
+        if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "interface") {
+            return class::interface_source(checked, decl, records, public_constants, classes);
         }
         return class::source(checked, decl, records, public_constants, classes);
     }

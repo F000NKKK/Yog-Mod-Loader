@@ -163,24 +163,8 @@ impl Index {
         method: &Method,
         checked: &Types,
     ) -> Option<String> {
-        use std::fmt::Write;
         let (_, declaration) = self.checked_slot(owner, method, checked)?;
-        // Encode the whole checked template; unlike a short name/ordinal,
-        // this cannot collide with another interface or a reordered overload.
-        let canonical = format!(
-            "{:?}::{}<{}>({:?},{:?}):{:?}",
-            declaration.declaring_interface,
-            declaration.method,
-            declaration.generics,
-            declaration.parameters,
-            declaration.passes,
-            declaration.result
-        );
-        let mut name = String::from("$ys$interface$");
-        for byte in canonical.bytes() {
-            write!(&mut name, "{byte:02x}").ok()?;
-        }
-        Some(name)
+        Some(format!("$ys$interface${}", declaration.symbol_suffix()))
     }
 
     /// The exact bound slot and its open declaring signature. The latter

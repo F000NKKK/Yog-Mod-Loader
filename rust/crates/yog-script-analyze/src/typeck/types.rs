@@ -145,6 +145,28 @@ pub struct InterfaceMethodSlot {
     pub library: bool,
 }
 
+impl InterfaceMethodSlot {
+    /// Backend-neutral encoded identity of this exact checked declaring slot.
+    /// No source-order ordinal participates in the symbol.
+    pub fn symbol_suffix(&self) -> String {
+        use std::fmt::Write;
+        let canonical = format!(
+            "{:?}::{}<{}>({:?},{:?}):{:?}",
+            self.declaring_interface,
+            self.method,
+            self.generics,
+            self.parameters,
+            self.passes,
+            self.result
+        );
+        let mut suffix = String::new();
+        for byte in canonical.bytes() {
+            write!(&mut suffix, "{byte:02x}").expect("writing to String cannot fail");
+        }
+        suffix
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MethodUse {
     pub owner: Option<String>,

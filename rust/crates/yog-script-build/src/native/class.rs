@@ -2,6 +2,8 @@
 //! computed properties. Unsupported reference semantics are rejected.
 
 mod constructor;
+pub(super) mod interfaces;
+pub(super) use interfaces::source as interface_source;
 mod stateful_mod;
 pub(super) use stateful_mod::source as mod_source;
 
@@ -40,14 +42,19 @@ pub(super) fn source<'a>(
     if word.text != "class"
         || name.text == "Math"
         || *value
-        || *header != TypeHeader::default()
+        || (TypeHeader {
+            bases: Vec::new(),
+            ..header.clone()
+        }) != TypeHeader::default()
         || !declaration.attributes.is_empty()
         || declaration
             .modifiers
             .iter()
             .any(|m| !matches!(m, Modifier::Public | Modifier::Sealed))
     {
-        return Err("native class requires a non-generic class without bases".into());
+        return Err(
+            "native class requires a non-generic class with supported interface bases".into(),
+        );
     }
     emit::ident("Ys", &name.text)?;
     let mut emitter = ClassSource::new(checked, &name.text);
@@ -59,7 +66,10 @@ pub(super) fn source<'a>(
     if !declaration.has(Modifier::Sealed) && emitter.has_instance_members(body) {
         return Err("native instance classes must be sealed".into());
     }
-    emitter.render(body)
+    let implementations = interfaces::implementations(&emitter, header, body, classes)?;
+    let mut output = emitter.render(body)?;
+    output.code.push_str(&implementations);
+    Ok(output)
 }
 
 struct ClassSource<'a> {
@@ -107,7 +117,7 @@ impl<'a> ClassSource<'a> {
                     if member.has(Modifier::Async) {
                         self.scope.async_static_methods.insert(&method.name.text);
                     }
-                } else {
+                } else if method.explicit.is_none() {
                     self.scope.instance_methods.insert(&method.name.text);
                     if member.has(Modifier::Readonly) {
                         self.scope
@@ -277,6 +287,9 @@ impl<'a> ClassSource<'a> {
             match &member.kind {
                 DeclKind::Field(_) | DeclKind::Ctor(_) => {}
                 DeclKind::Method(method) => {
+                    if method.explicit.is_some() {
+                        continue; // Emitted in the checked declaring trait implementation.
+                    }
                     if !members.insert(method.name.text.as_str()) {
                         return Err("native classes do not yet support overloads".into());
                     }
@@ -352,10 +365,15 @@ impl<'a> ClassSource<'a> {
             tasks.merge(requirements);
             return Ok(code);
         }
-        self.sync_method(declaration, method)
+        self.sync_method(declaration, method, None)
     }
 
-    fn sync_method(&self, declaration: &Decl, method: &Method) -> Result<String> {
+    fn sync_method(
+        &self,
+        declaration: &Decl,
+        method: &Method,
+        trait_name: Option<&str>,
+    ) -> Result<String> {
         if !declaration.attributes.is_empty()
             || declaration.modifiers.iter().any(|m| {
                 !matches!(
@@ -363,13 +381,53 @@ impl<'a> ClassSource<'a> {
                     Modifier::Public | Modifier::Private | Modifier::Static | Modifier::Readonly
                 )
             })
-            || method.explicit.is_some()
+            || (method.explicit.is_some() && trait_name.is_none())
             || !method.generics.is_empty()
             || !method.constraints.is_empty()
             || method.requires.is_some()
         {
             return Err("unsupported native class method signature".into());
         }
+        let body = method.body.as_ref().ok_or("native method needs a body")?;
+        let (result, method_scope, params) = self.sync_signature(declaration, method)?;
+        let mut emitter = emit::Body::new(&self.checked.types, &method_scope, &result);
+        match body {
+            MethodBody::Block(block) => emitter.block(block)?,
+            MethodBody::Expr(expr) => emitter.return_expr(expr)?,
+        }
+        let hint = inline_policy::hint(declaration, method, &self.checked.types, &method_scope);
+        if !method_scope.callbacks.is_empty() {
+            return callback_method(
+                declaration,
+                method,
+                &method_scope,
+                params,
+                &result,
+                &emitter.code,
+                hint,
+            );
+        }
+        Ok(format!(
+            "{hint}{}fn {}({}) -> {result} {{\n{}}}\n",
+            if trait_name.is_some() {
+                ""
+            } else {
+                visibility(declaration)
+            },
+            match trait_name {
+                Some(name) => name.to_owned(),
+                None => emit::ident("ys", &method.name.text)?,
+            },
+            params.join(", "),
+            emitter.code
+        ))
+    }
+
+    fn sync_signature(
+        &self,
+        declaration: &Decl,
+        method: &Method,
+    ) -> Result<(String, emit::Scope<'a>, Vec<String>)> {
         if method
             .ret
             .as_ref()
@@ -389,7 +447,6 @@ impl<'a> ClassSource<'a> {
             })
             .transpose()?
             .unwrap_or_else(|| "()".into());
-        let body = method.body.as_ref().ok_or("native method needs a body")?;
         let mut method_scope = self.scope.clone();
         method_scope.instance_receiver = !declaration.has(Modifier::Static);
         method_scope.readonly_receiver = declaration.has(Modifier::Readonly);
@@ -423,30 +480,7 @@ impl<'a> ClassSource<'a> {
                 },
             );
         }
-        let mut emitter = emit::Body::new(&self.checked.types, &method_scope, &result);
-        match body {
-            MethodBody::Block(block) => emitter.block(block)?,
-            MethodBody::Expr(expr) => emitter.return_expr(expr)?,
-        }
-        let hint = inline_policy::hint(declaration, method, &self.checked.types, &method_scope);
-        if !method_scope.callbacks.is_empty() {
-            return callback_method(
-                declaration,
-                method,
-                &method_scope,
-                params,
-                &result,
-                &emitter.code,
-                hint,
-            );
-        }
-        Ok(format!(
-            "{hint}{}fn {}({}) -> {result} {{\n{}}}\n",
-            visibility(declaration),
-            emit::ident("ys", &method.name.text)?,
-            params.join(", "),
-            emitter.code
-        ))
+        Ok((result, method_scope, params))
     }
 
     fn property(&self, declaration: &Decl) -> Result<String> {
@@ -747,6 +781,24 @@ fn method_parameter(
     scope: &emit::Scope<'_>,
     consuming_classes: bool,
 ) -> Result<String> {
+    if let Some(interface) = scope.interface_decl(&param.ty) {
+        if param.extension || param.params || param.lifetime.is_some() || param.default.is_some() {
+            return Err("unsupported native interface parameter".into());
+        }
+        let borrow = match param.pass {
+            Some(Pass::In) => "&",
+            Some(Pass::Ref) => "&mut ",
+            _ => {
+                return Err(
+                    "native interface parameter requires an explicit in or ref loan".into(),
+                );
+            }
+        };
+        return Ok(format!(
+            "{}: {borrow}dyn Ys{interface}",
+            emit::ident("v", &param.name.text)?
+        ));
+    }
     if param.pass == Some(Pass::Ref) {
         if !scope
             .mutable_borrowed_parameters

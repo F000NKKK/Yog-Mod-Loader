@@ -67,9 +67,9 @@ pub(in crate::native) fn source<'a>(
                     }
                     let mut method_decl = member.clone();
                     method_decl.attributes.clear();
-                    code.push_str(&emitter.sync_method(&method_decl, method)?);
+                    code.push_str(&emitter.sync_method(&method_decl, method, None)?);
                 } else {
-                    code.push_str(&emitter.sync_method(member, method)?);
+                    code.push_str(&emitter.sync_method(member, method, None)?);
                 }
             }
             DeclKind::Property { name, .. } => {

@@ -298,8 +298,8 @@ fn lower_checked(
         local_bindings: local.owners(),
         ..Default::default()
     };
-    for (_, unit) in checked {
-        classes.collect(unit, &records);
+    for (file, unit) in checked {
+        classes.collect(unit, &records, !generated.contains_key(file.name));
     }
     if let Err(detail) = classes.validate_owned_layouts() {
         return Err(native_error("<project>", detail));
@@ -405,7 +405,7 @@ fn class_constants(checked: &Checked) -> Vec<(&str, &str)> {
 impl<'a> PublicClassMembers<'a> {
     /// Public members of authored classes; aliases must never cross out of
     /// the selected native partition.
-    fn collect(&mut self, checked: &'a Checked, records: &Records<'a>) {
+    fn collect(&mut self, checked: &'a Checked, records: &Records<'a>, authored: bool) {
         for decl in &checked.file.decls {
             if let DeclKind::Mod { name, body } = &decl.kind
                 && !super::stateful_mod(body)
@@ -454,6 +454,12 @@ impl<'a> PublicClassMembers<'a> {
         else {
             return;
         };
+        if word.text == "interface" {
+            if authored {
+                self.interfaces.insert(&name.text, (checked, decl));
+            }
+            return;
+        }
         if word.text != "class" {
             return;
         }
