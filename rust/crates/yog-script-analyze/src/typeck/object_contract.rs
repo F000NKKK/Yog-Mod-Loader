@@ -76,13 +76,17 @@ pub fn describe_object_interface(
     others: &[&[Decl]],
     interface: &Type,
 ) -> Result<ObjectInterface, String> {
-    // The existing declaration contexts do not carry sibling-file aliases.
-    // Never use the caller's alias to name a dependency member.
+    // Alias expansion must not erase a passing mode before canonicalization.
     if std::iter::once(file.decls.as_slice())
         .chain(others.iter().copied())
-        .any(|decls| !super::names::Directives::collect(decls).aliases.is_empty())
+        .any(|decls| {
+            super::names::Directives::collect(decls)
+                .aliases
+                .values()
+                .any(|ty| !exact_written_type(ty))
+        })
     {
-        return Err("object contract requires unambiguous declaration aliases".into());
+        return Err("object contract contains unsupported alias passing modes".into());
     }
     let mut report = yog_analysis::Report::new(name, source);
     let mut probe = Probe {

@@ -2,19 +2,22 @@
 //! namespace, the type's parameters bound — never from the code using it
 //! (a `Vector3` member is a `System.Numerics` type wherever it's reached).
 
+use std::sync::Arc;
+
 use super::Checker;
 use super::generics::{Bound, params_of_names};
 use super::model::Type;
+use super::names::Directives;
 use super::own::TypeKey;
 
 /// A declaration's context: its type (none: the file's), its type's
-/// parameters bound, its namespace, its file's `using`s (none: the code's).
+/// parameters bound, its namespace, its file's directives (none: the code's).
 #[derive(Debug, Clone, Default)]
 pub(super) struct Context {
     pub owner: Option<TypeKey>,
     pub bound: Bound,
     pub ns: Vec<String>,
-    pub usings: Option<Vec<Vec<String>>>,
+    pub directives: Option<Arc<Directives>>,
     pub method_origin: Option<crate::semantic::SymbolSource>,
     pub library_linq_extension: bool,
 }
@@ -26,10 +29,10 @@ impl Checker<'_, '_, '_> {
         Context {
             method_origin: None,
             library_linq_extension: false,
-            owner: Some(key),
+            owner: Some(key.clone()),
             bound: self.bound_of(name, args),
             ns: self.ns_of(name),
-            usings: self.own.usings.get(name).cloned(),
+            directives: self.own.directives.get(&key).cloned(),
         }
     }
 
@@ -40,7 +43,7 @@ impl Checker<'_, '_, '_> {
             owner: None,
             bound: Bound::new(),
             ns: self.ns.clone(),
-            usings: None,
+            directives: None,
             method_origin: None,
             library_linq_extension: false,
         }
@@ -54,14 +57,14 @@ impl Checker<'_, '_, '_> {
     /// Runs `f` in `context`.
     pub(super) fn in_context<R>(&mut self, context: &Context, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::replace(&mut self.ns, context.ns.clone());
-        let usings = context
-            .usings
+        let directives = context
+            .directives
             .clone()
-            .map(|u| std::mem::replace(&mut self.directives.usings, u));
+            .map(|d| std::mem::replace(&mut self.directives, d));
         let out = self.with_types(context.bound.clone(), f);
         self.ns = outer;
-        if let Some(u) = usings {
-            self.directives.usings = u;
+        if let Some(d) = directives {
+            self.directives = d;
         }
         out
     }
@@ -74,13 +77,14 @@ impl Checker<'_, '_, '_> {
         generics: &[String],
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
+        let key = TypeKey::new(name, generics.len());
         let context = Context {
-            owner: Some(TypeKey::new(name, generics.len())),
+            owner: Some(key.clone()),
             method_origin: None,
             library_linq_extension: false,
             bound: params_of_names(generics),
             ns: self.ns_of(name),
-            usings: self.own.usings.get(name).cloned(),
+            directives: self.own.directives.get(&key).cloned(),
         };
         self.in_context(&context, f)
     }

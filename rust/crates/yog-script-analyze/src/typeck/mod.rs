@@ -70,6 +70,7 @@ mod variants;
 mod written;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 pub(crate) use completion::complete_members;
 pub use content::content_path;
@@ -121,7 +122,8 @@ pub(crate) struct Checker<'r, 's, 'i> {
     /// While a lambda's result is inferred: what its `return`s give.
     inferred: Option<Vec<Type>>,
     /// The file's `using` directives.
-    directives: names::Directives,
+    directives: Arc<names::Directives>,
+    alias_stack: Vec<(Arc<names::Directives>, String)>,
     /// The namespace the code is in.
     ns: Vec<String>,
     /// A `.yns`: the game's classes reachable.
@@ -488,7 +490,8 @@ fn check_with_editor<'d>(
         switched: Vec::new(),
         state_owner: false,
         inferred: None,
-        directives: names::Directives::collect(&file.decls),
+        directives: Arc::new(names::Directives::collect(&file.decls)),
+        alias_stack: Vec::new(),
         ns: Vec::new(),
         nanites: allowed.nanites,
         to_server: allowed.to_server,

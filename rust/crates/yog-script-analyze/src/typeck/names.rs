@@ -7,6 +7,7 @@
 //! `.yns` file's only (`using System.Game.World.Entity;`).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use yog_ids::script_problem;
 
@@ -37,7 +38,7 @@ pub(super) fn game_ns() -> Vec<String> {
 
 /// A file's `using` directives (its `global` ones too: a file is checked
 /// on its own here).
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct Directives {
     pub usings: Vec<Vec<String>>,
     pub statics: Vec<Vec<String>>,
@@ -90,7 +91,7 @@ impl Checker<'_, '_, '_> {
             return t;
         }
         if let Some(alias) = self.directives.aliases.get(name).cloned() {
-            return self.type_of(&alias);
+            return self.resolve_alias(name, &alias, at);
         }
         let usings = self.directives.usings.clone();
         let mut found: Vec<(String, Type)> = Vec::new();
@@ -113,6 +114,27 @@ impl Checker<'_, '_, '_> {
                 first.clone()
             }
         }
+    }
+
+    /// Alias expansion is bounded by the declarations currently being resolved.
+    fn resolve_alias(&mut self, name: &str, alias: &ast::Type, at: Span) -> Type {
+        if self
+            .alias_stack
+            .iter()
+            .any(|(file, active)| active == name && Arc::ptr_eq(file, &self.directives))
+        {
+            self.report.error(
+                script_problem::UNKNOWN_TYPE,
+                at,
+                format!("cyclic type alias `{name}`"),
+            );
+            return Type::Unknown;
+        }
+        self.alias_stack
+            .push((self.directives.clone(), name.to_owned()));
+        let resolved = self.type_of(alias);
+        self.alias_stack.pop();
+        resolved
     }
 
     /// The source's own type `name`, when its namespace is the code's or

@@ -127,7 +127,98 @@ fn refuses_open_ambiguous_and_non_interface_contracts() {
 }
 
 #[test]
-fn refuse_aliases_until_declaration_context_is_shared_with_generator() {
-    let source = "using Alias = i32; public interface IBox { Alias Get(); }";
-    assert!(describe(source, Type::own("IBox")).is_err());
+fn contracts_use_declaration_file_aliases_not_consumer_aliases() {
+    let source = r#"
+using Value = string;
+namespace Consumer;
+public interface ILocal { Value Get(); }
+i32 Read(Contract.IRemote api, i64 value) { return api.Read(value); }
+"#;
+    let base = r#"
+using Value = i32;
+namespace Contract;
+public interface IBase<T> { Value Read(T value); }
+"#;
+    let derived = r#"
+using Value = i64;
+using Parent = Contract.IBase<Value>;
+namespace Contract;
+public interface IRemote : Parent { Value Other(); }
+"#;
+    let file = crate::parse("Consumer.ys", source);
+    let base = crate::parse("Base.ys", base);
+    let derived = crate::parse("Remote.ys", derived);
+    for parsed in [&file, &base, &derived] {
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+    }
+    let others = &[base.file.decls.as_slice(), derived.file.decls.as_slice()];
+    let contract = |ty: &str| {
+        describe_object_interface("Consumer.ys", source, &file.file, others, &Type::own(ty))
+            .unwrap()
+    };
+    let remote = contract("IRemote");
+    assert_eq!(remote.identity, "Contract.IRemote");
+    assert_eq!(
+        remote
+            .members
+            .iter()
+            .map(ObjectMember::signature)
+            .collect::<Vec<_>>(),
+        ["Other():i64", "Read(i64):i32"]
+    );
+    assert_eq!(contract("ILocal").members[0].signature(), "Get():string");
+}
+
+#[test]
+fn aliases_do_not_leak_into_a_file_without_them() {
+    let source = "using Value = i32; public interface ILocal { Value Get(); }";
+    let sibling = crate::parse("Sibling.ys", "public interface IForeign { Value Get(); }");
+    let file = crate::parse("Local.ys", source);
+    let others = &[sibling.file.decls.as_slice()];
+    assert!(
+        describe_object_interface(
+            "Local.ys",
+            source,
+            &file.file,
+            others,
+            &Type::own("IForeign")
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn cyclic_alias_is_diagnosed_instead_of_overflowing() {
+    let source = "using A = B; using B = A; public interface IBox { A Get(); }";
+    let result = describe(source, Type::own("IBox")).unwrap_err();
+    assert!(result.contains("cyclic type alias"), "{result}");
+}
+
+#[test]
+fn same_nominal_name_different_arities_keep_their_own_aliases() {
+    let source = "using Value = i32; namespace Probe; public interface IView { Value Get(); }";
+    let sibling = crate::parse(
+        "Generic.ys",
+        "using Value = i64; namespace Probe; public interface IView<T> { Value Get(T item); }",
+    );
+    let file = crate::parse("Plain.ys", source);
+    let others = &[sibling.file.decls.as_slice()];
+    let query =
+        |ty| describe_object_interface("Plain.ys", source, &file.file, others, &ty).unwrap();
+    assert_eq!(
+        query(Type::own("IView")).members[0].signature(),
+        "Get():i32"
+    );
+    let generic = query(Type::Own("IView".into(), vec![Type::Bool]));
+    assert_eq!(generic.identity, "Probe.IView<bool>");
+    assert_eq!(generic.members[0].signature(), "Get(bool):i64");
+}
+
+#[test]
+fn alias_spelling_cannot_change_a_closed_interface_identity() {
+    let alias = "using Entry = (i32, string); public interface IView { Entry Get(); }";
+    let direct = "public interface IView { (i32, string) Get(); }";
+    let alias = describe(alias, Type::own("IView")).unwrap();
+    let direct = describe(direct, Type::own("IView")).unwrap();
+    assert_eq!(alias, direct);
 }

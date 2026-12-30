@@ -652,6 +652,8 @@ independent signature category. This is a semantic contract only: a
 subsequent generator must select value codecs or reference leases for each
 parameter and result, and emit the actual provider registration and consumer
 proxy. Open generic members, unsupported passing modes and ambiguous type
-declarations are refused rather than silently exported. Files with type aliases
-are conservatively refused until the checker shares exact declaration-local
-alias contexts across files.
+declarations are refused rather than silently exported. The checker shares
+immutable file directives by declaration identity, so aliases are resolved
+in the declaration file, including inherited generic bases, rather than in
+the consumer. Cyclic aliases and aliases that erase unsupported passing
+modes are refused.

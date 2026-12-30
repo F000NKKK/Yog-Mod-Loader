@@ -1,5 +1,7 @@
 //! The library's and a source's declarations collected into [`OwnTypes`].
 
+use std::sync::Arc;
+
 use super::{ExtensionMethod, OwnType, OwnTypes, TypeKey, members::members};
 use crate::ast::{self, Decl, DeclKind};
 use crate::semantic::SymbolSource;
@@ -8,7 +10,7 @@ impl OwnTypes {
     fn files(&mut self, sources: &[&[Decl]]) {
         for decls in sources {
             self.current.clear();
-            self.current_usings = super::super::names::Directives::collect(decls).usings;
+            self.current_directives = Arc::new(super::super::names::Directives::collect(decls));
             self.file(decls);
         }
     }
@@ -35,7 +37,7 @@ impl OwnTypes {
             out.current_origin =
                 (editor || collect_completion).then_some(SymbolSource::Other(index));
             out.current.clear();
-            out.current_usings = super::super::names::Directives::collect(decls).usings;
+            out.current_directives = Arc::new(super::super::names::Directives::collect(decls));
             out.types_only = true;
             out.file(decls);
         }
@@ -48,7 +50,7 @@ impl OwnTypes {
         out.current_origin = (editor || collect_completion).then_some(SymbolSource::Current);
         out.types_only = false;
         out.current.clear();
-        out.current_usings = super::super::names::Directives::collect(file).usings;
+        out.current_directives = Arc::new(super::super::names::Directives::collect(file));
         out.file(file);
         out.private_setter_names = out
             .types
@@ -141,10 +143,10 @@ impl OwnTypes {
     fn declared(&mut self, name: &ast::Name, generics: &[ast::Generic]) -> &mut OwnType {
         self.namespaces
             .insert(name.text.clone(), self.current.clone());
-        self.usings
-            .insert(name.text.clone(), self.current_usings.clone());
         let params = type_params(generics);
         let key = TypeKey::new(&name.text, params.len());
+        self.directives
+            .insert(key.clone(), self.current_directives.clone());
         let t = match self.types.entry(key) {
             std::collections::hash_map::Entry::Vacant(entry) => entry.insert(OwnType {
                 library: self.collecting_library,

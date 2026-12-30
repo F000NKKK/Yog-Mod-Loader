@@ -10,6 +10,7 @@ mod templates;
 mod threads;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::semantic::SymbolSource;
 
@@ -187,13 +188,11 @@ pub(crate) struct OwnTypes {
     pub(super) extension_methods: HashMap<String, Vec<ExtensionMethod>>,
     /// Each type's namespace (`namespace A.B;`), by its name.
     pub namespaces: HashMap<String, Vec<String>>,
-    /// The `using`s of the file each type is declared in: what its
-    /// members' written types are read with, wherever they're reached.
-    pub usings: HashMap<String, Vec<Vec<String>>>,
-    /// The namespace the declarations being collected are in, and the
-    /// file's `using`s.
+    /// Exact declaration-file directives, shared across types in that file.
+    pub(super) directives: HashMap<TypeKey, Arc<super::names::Directives>>,
+    /// Namespace and directives of the file currently being collected.
     current: Vec<String>,
-    current_usings: Vec<Vec<String>>,
+    current_directives: Arc<super::names::Directives>,
     /// Collecting another source of the project: its types only.
     types_only: bool,
     foreign_file_prefixes: Option<HashMap<String, usize>>,
