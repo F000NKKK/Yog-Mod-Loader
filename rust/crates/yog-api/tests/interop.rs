@@ -661,3 +661,55 @@ fn tuple_layout_uses_actual_element_schemas_without_inventing_records() {
         Some(metadata)
     );
 }
+
+#[yog_export]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VerifiedMode {
+    Standby,
+    #[data(rename = "wire-active")]
+    Active,
+}
+
+import! {
+    from "unit-enum-probe" {
+        pub fn mode(value: VerifiedMode) -> Result<VerifiedMode, String>;
+    }
+}
+
+#[test]
+fn unit_enum_layout_uses_compiled_wire_names() {
+    use yog_api::event::bus::{RustEnumVariant, RustLayout};
+    let requests = unit_enum_probe::__yog_import_request_layouts();
+    let [request] = requests.as_slice() else {
+        panic!("expected one checked enum contract")
+    };
+    let RustLayout::UnitEnum { name, variants } = &request.parameters[0].layout else {
+        panic!("expected exact unit enum layout");
+    };
+    let yog_api::yog_data::Shape::Enum(schema) = VerifiedMode::shape() else {
+        panic!("expected schema enum")
+    };
+    assert_eq!(name, schema.name);
+    assert!(schema.tag.is_none());
+    assert_eq!(
+        variants,
+        &vec![
+            RustEnumVariant {
+                rust_name: "Standby".into(),
+                wire_name: schema.variants[0].name.into()
+            },
+            RustEnumVariant {
+                rust_name: "Active".into(),
+                wire_name: "wire-active".into()
+            },
+        ]
+    );
+    assert_eq!(
+        unit_enum_probe::__yog_import_result_layouts()[0].success,
+        request.parameters[0].layout
+    );
+    assert_eq!(
+        VerifiedMode::from_bytes(&VerifiedMode::Active.to_bytes()).unwrap(),
+        VerifiedMode::Active
+    );
+}

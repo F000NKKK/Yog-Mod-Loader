@@ -399,6 +399,14 @@ impl Receiver {
                     "({receiver}).as_ref().copied().unwrap_or({fallback})"
                 ))
             }
+            (members::UNWRAP, [])
+                if matches!(&self.reply.payload, Payload::Compound(name)
+                if crate::native::verified_import::enumeration(name, scope).is_some()) =>
+            {
+                Ok(format!(
+                    "match &({receiver}) {{ Ok(value) => *value, Err(error) => panic!(\"`Unwrap()` on an error: Err({{}})\", error) }}"
+                ))
+            }
             (members::UNWRAP, []) if matches!(self.reply.payload, Payload::Compound(_)) => {
                 if self.owned {
                     return Err(

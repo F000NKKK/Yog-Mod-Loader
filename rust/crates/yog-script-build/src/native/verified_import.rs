@@ -4,7 +4,7 @@ use super::{
     NativeImportPlan, Result,
     emit::{self, Scope},
 };
-use yog_codegen_ys::interop::{FieldBinding, RecordBinding, RustLayout};
+use yog_codegen_ys::interop::{EnumBinding, FieldBinding, RecordBinding, RustLayout};
 use yog_data::schema::ShapeNode;
 use yog_script_analyze::{
     MethodUse, Type, Types,
@@ -36,11 +36,80 @@ pub(super) fn record<'a>(name: &str, scope: &Scope<'a>) -> Option<&'a RecordBind
         .find(|record| record.name == name)
 }
 
+pub(super) fn enumeration<'a>(name: &str, scope: &Scope<'a>) -> Option<&'a EnumBinding> {
+    scope
+        .classes?
+        .verified_imports
+        .iter()
+        .flat_map(|plan| &plan.generated.binding.enums)
+        .find(|enumeration| enumeration.name == name)
+}
+
+/// Resolve a checked enum member to its canonical shared carrier.
+pub(super) fn enum_literal(
+    value: &Expr,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    let ExprKind::Member {
+        expr,
+        name,
+        safe: false,
+    } = &value.kind
+    else {
+        return None;
+    };
+    let ExprKind::Ident(owner) = &expr.kind else {
+        return None;
+    };
+    if types.is_local(expr) {
+        return None;
+    }
+    let Type::Own(checked, args) = types.of(value)? else {
+        return None;
+    };
+    if checked != owner || !args.is_empty() {
+        return None;
+    }
+    let classes = scope.classes?;
+    let (index, enumeration) =
+        classes
+            .verified_imports
+            .iter()
+            .enumerate()
+            .find_map(|(i, plan)| {
+                plan.generated
+                    .binding
+                    .enums
+                    .iter()
+                    .find(|e| &e.name == owner)
+                    .map(|e| (i, e))
+            })?;
+    Some((|| {
+        if types.conversion(value).is_some() || types.recast(value).is_some() {
+            return Err("verified enum requires its exact checked type".into());
+        }
+        let case = enumeration
+            .case_index(&name.text)
+            .ok_or("unknown verified enum case")?;
+        scope.require_sdk_dependency()?;
+        classes
+            .used_verified_records
+            .borrow_mut()
+            .insert((index, enumeration.name.clone()));
+        Ok(format!(
+            "yog_verified_records::{}::Case{case}",
+            super::import_plan::shared_enum_name(enumeration)
+        ))
+    })())
+}
+
 /// Only exact dependency records with a nonescaping scalar/record layout
 /// are admitted here. Optional and collection ownership remains explicit.
 fn loanable(layout: &RustLayout) -> bool {
     match layout {
         RustLayout::Scalar { scalar } => scalar_type(*scalar).is_some(),
+        RustLayout::UnitEnum { .. } => true,
         RustLayout::Record { fields, .. } => fields.iter().all(|field| loanable(&field.layout)),
         RustLayout::Optional { .. } | RustLayout::List { .. } | RustLayout::Tuple { .. } => false,
     }
@@ -307,6 +376,21 @@ impl Arguments<'_, '_> {
                     value
                 })
             }
+            RustLayout::UnitEnum { name, .. } => {
+                let enumeration = self
+                    .plan
+                    .generated
+                    .binding
+                    .enums
+                    .iter()
+                    .find(|e| &e.wire_name == name)
+                    .ok_or("missing verified request enum")?;
+                if !matches!(self.types.of(value), Some(Type::Own(name,args)) if name == &enumeration.name && args.is_empty())
+                {
+                    return Err("verified enum argument type mismatch".into());
+                }
+                emit::expression(value, self.types, self.scope)
+            }
             RustLayout::Optional { of } => {
                 let RustLayout::Scalar { scalar } = of.as_ref() else {
                     return Err(
@@ -421,6 +505,7 @@ impl Arguments<'_, '_> {
                     place.to_owned()
                 })
             }
+            RustLayout::UnitEnum { .. } => Ok(place.to_owned()),
             RustLayout::Record { name, .. } => {
                 let record = self
                     .plan
@@ -613,7 +698,25 @@ pub(super) fn compound_local(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Option<Result<String>> {
-    let name = root_compound(types.of(value)?, scope)?;
+    let checked = types.of(value)?;
+    if let Type::Own(name, args) = checked
+        && args.is_empty()
+        && enumeration(name, scope).is_some()
+        && !types
+            .method(value)
+            .is_some_and(|m| m.name == yog_script_ids::members::UNWRAP)
+    {
+        return Some((|| {
+            if mutable || declared.is_some_and(|declared| !matches!(&declared.kind,
+                TypeKind::Path { path, args } if path.len()==1 && args.is_empty() && path[0].text==*name))
+                || types.conversion(value).is_some() || types.recast(value).is_some()
+            {
+                return Err("verified enum local requires its exact immutable type".into());
+            }
+            emit::expression(value, types, scope)
+        })());
+    }
+    let name = root_compound(checked, scope)?;
     if !types
         .method(value)
         .is_some_and(|m| m.name == yog_script_ids::members::UNWRAP)

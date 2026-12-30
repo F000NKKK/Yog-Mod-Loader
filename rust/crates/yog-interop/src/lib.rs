@@ -221,7 +221,8 @@ pub fn yog_export(attr: TokenStream, item: TokenStream) -> TokenStream {
     if let Ok(e) = syn::parse2::<syn::ItemEnum>(tokens.clone()) {
         let derive = schema_derive();
         let tag = enum_tag(&e);
-        return TokenStream::from(quote! { #derive #tag #tokens });
+        let layout = layout::unit_enum(&e);
+        return TokenStream::from(quote! { #derive #tag #tokens #layout });
     }
     let func = syn::parse_macro_input!(item as syn::ItemFn);
     let name = &func.sig.ident;

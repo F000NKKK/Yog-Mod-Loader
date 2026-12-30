@@ -51,8 +51,24 @@ struct ForwardPayload {
     metadata: Vec<(String, String)>,
 }
 
+#[yog_export]
+enum ProbeMode {
+    Idle,
+    #[data(rename = "wire-active")]
+    Active,
+}
+
+#[yog_export]
+struct EnumRecord {
+    mode: ProbeMode,
+    position: u64,
+}
+
 import! {
     from "native-probe" {
+        pub fn enum_value(mode: ProbeMode) -> std::result::Result<ProbeMode, String>;
+        pub fn enum_record(value: EnumRecord) -> std::result::Result<Option<EnumRecord>, String>;
+
         pub fn received_payload() -> std::result::Result<Option<ForwardPayload>, String>;
         pub fn forward_payload(value: ForwardPayload) -> std::result::Result<u64, String>;
         pub fn lend_tuples(values: Vec<(u8, (u16, bool), String, u64)>) -> std::result::Result<u64, String>;
@@ -1401,4 +1417,61 @@ mod Caller {
     assert!(generate(&escape).is_err());
     let wrong_pass = program.replace("LendTuples(in values)", "LendTuples(move values)");
     assert!(generate(&wrong_pass).is_err());
+}
+
+#[test]
+fn exact_unit_enum_contracts_use_wire_keys_and_shared_nominal_type() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let specs =
+        ["native-probe:enum_value", "native-probe:enum_record"].map(|address| NativeImportSpec {
+            metadata: &metadata,
+            address,
+            class_name: "Imports",
+            optional_transport: false,
+        });
+    let plan =
+        NativeImportPlan::from_metadata(&metadata, specs[0].address, "Imports", false).unwrap();
+    assert_eq!(plan.generated.binding.enums.len(), 1);
+    assert_eq!(
+        plan.generated.binding.enums[0].source(),
+        "public enum ProbeMode { Idle, Active }\n"
+    );
+    assert!(plan.rust.contains("#[data(rename = \"wire-active\")]"));
+    let program = r#"
+mod Caller {
+    public static bool Run() {
+        let active = ProbeMode.Active;
+        let reply = Imports.EnumValue(active);
+        if (reply.IsErr()) { return false; }
+        let mode = reply.Unwrap();
+        if (mode != ProbeMode.Active) { return false; }
+        let replyRecord = Imports.EnumRecord(new EnumRecord(mode, 18446744073709551615u64));
+        if (replyRecord.IsErr()) { return false; }
+        let value = replyRecord.Unwrap();
+        if (value == null) { return false; }
+        return value.Mode == ProbeMode.Active && value.Position == 18446744073709551615u64;
+    }
+}
+"#;
+    let generate = |text: &str| {
+        lower_project_with_imports(
+            &[NativeSource {
+                name: "Caller.ys",
+                text,
+            }],
+            &specs,
+        )
+    };
+    let output = generate(program).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(
+        output
+            .code
+            .matches("pub enum YogImportWireProbeMode")
+            .count(),
+        1
+    );
+    assert!(output.code.contains("YogImportWireProbeMode::Case1"));
+    assert!(!output.code.contains(".clone()"));
+    assert!(generate(&program.replace("ProbeMode.Active", "ProbeMode.Unknown")).is_err());
 }

@@ -62,6 +62,40 @@ pub(crate) fn record(item: &ItemStruct) -> TokenStream {
     }
 }
 
+/// Nonempty unit enums are exact names, not unchecked integer discriminants.
+/// Tagged/payload enums and conditional/custom variants remain unverified.
+pub(crate) fn unit_enum(item: &syn::ItemEnum) -> TokenStream {
+    if !item.generics.params.is_empty() || conditional(&item.attrs) || item.variants.is_empty() {
+        return TokenStream::new();
+    }
+    let mut names = Vec::new();
+    for variant in &item.variants {
+        if !matches!(variant.fields, Fields::Unit) || conditional(&variant.attrs) {
+            return TokenStream::new();
+        }
+        for attr in variant.attrs.iter().filter(|a| a.path().is_ident("data")) {
+            let Ok(entries) = attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            else {
+                return TokenStream::new();
+            };
+            if entries.iter().any(|entry| !entry.path().is_ident("rename")) {
+                return TokenStream::new();
+            }
+        }
+        names.push(variant.ident.unraw().to_string());
+    }
+    let ty = &item.ident;
+    quote! {
+        impl ::yog_api::event::bus::ExactRustLayout for #ty {
+            fn layout(context: &mut ::yog_api::event::bus::LayoutContext)
+                -> ::std::option::Option<::yog_api::event::bus::RustLayout>
+            {
+                context.unit_enum::<Self>(&[#(#names),*])
+            }
+        }
+    }
+}
+
 fn conditional(attrs: &[syn::Attribute]) -> bool {
     attrs
         .iter()

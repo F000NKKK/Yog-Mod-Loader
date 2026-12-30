@@ -45,6 +45,13 @@ pub struct RustTupleElement {
     pub shape: ShapeDoc,
 }
 
+/// A unit enum case retains source and wire names; ordered cases also preserve packed frames.
+#[derive(Debug, Clone, PartialEq, Eq, Schema)]
+pub struct RustEnumVariant {
+    pub rust_name: String,
+    pub wire_name: String,
+}
+
 /// Exact, finite, supported Rust types. This does not describe the wire
 /// encoding (e.g. a vector of bytes can use a special representation).
 #[derive(Debug, Clone, PartialEq, Schema)]
@@ -65,6 +72,10 @@ pub enum RustLayout {
     Record {
         name: String,
         fields: Vec<RustFieldLayout>,
+    },
+    UnitEnum {
+        name: String,
+        variants: Vec<RustEnumVariant>,
     },
 }
 
@@ -122,6 +133,39 @@ pub struct LayoutContext {
 }
 
 impl LayoutContext {
+    /// The compiled schema, not a Rust discriminant, defines the wire case.
+    #[doc(hidden)]
+    pub fn unit_enum<T: Schema>(&mut self, names: &[&str]) -> Option<RustLayout> {
+        let Shape::Enum(shape) = T::shape() else {
+            return None;
+        };
+        if names.is_empty()
+            || shape.tag.is_some()
+            || names.len() != shape.variants.len()
+            || shape
+                .variants
+                .iter()
+                .any(|variant| !variant.fields.is_empty())
+        {
+            return None;
+        }
+        let mut keys = BTreeSet::new();
+        let variants = names
+            .iter()
+            .zip(shape.variants.iter())
+            .map(|(name, variant)| {
+                keys.insert(variant.name).then(|| RustEnumVariant {
+                    rust_name: (*name).to_owned(),
+                    wire_name: variant.name.to_owned(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(RustLayout::UnitEnum {
+            name: shape.name.to_owned(),
+            variants,
+        })
+    }
+
     #[doc(hidden)]
     pub fn record<T: Schema>(
         &mut self,

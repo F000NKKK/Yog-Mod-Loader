@@ -1,7 +1,9 @@
 //! Borrowed paths through a verified Rust record owner. A collection or record is
 //! only a place in its immutable owner; it never becomes a movable YS value.
 use super::{Result, Scope, emit, record, scalar_type};
-use yog_codegen_ys::interop::{RecordBinding, RustLayout, RustScalar, RustTupleElement};
+use yog_codegen_ys::interop::{
+    EnumBinding, RecordBinding, RustLayout, RustScalar, RustTupleElement,
+};
 use yog_data::schema::ShapeNode;
 use yog_script_analyze::{
     CollectionKind, Type, Types,
@@ -91,6 +93,7 @@ pub(super) fn borrow_optional_list(
 #[derive(Clone, Copy)]
 enum Kind<'a> {
     Record(&'a RecordBinding),
+    Enum(&'a EnumBinding),
     Scalar(RustScalar),
     Sequence {
         element: &'a RustLayout,
@@ -113,6 +116,19 @@ impl<'a> Kind<'a> {
     ) -> Result<Self> {
         match layout {
             RustLayout::Scalar { scalar } => Ok(Self::Scalar(*scalar)),
+            RustLayout::UnitEnum { name, .. } => {
+                let binding = scope
+                    .classes
+                    .and_then(|classes| {
+                        classes
+                            .verified_imports
+                            .iter()
+                            .flat_map(|plan| &plan.generated.binding.enums)
+                            .find(|e| &e.wire_name == name)
+                    })
+                    .ok_or("missing verified Rust enum")?;
+                Ok(Self::Enum(binding))
+            }
             RustLayout::Record { name, .. } => {
                 let binding = scope
                     .classes
@@ -168,6 +184,9 @@ impl<'a> Kind<'a> {
 
     fn written(self, value: &AstType, scope: &Scope<'a>) -> bool {
         match self {
+            Self::Enum(enumeration) => {
+                matches!(&value.kind, TypeKind::Path{path,args} if path.len()==1 && args.is_empty() && path[0].text==enumeration.name)
+            }
             Self::Record(record) => {
                 matches!(&value.kind, TypeKind::Path{path,args} if path.len()==1 && args.is_empty() && path[0].text==record.name)
             }
@@ -207,6 +226,9 @@ impl<'a> Kind<'a> {
 
     fn checked(self, value: &Type, scope: &Scope<'a>) -> bool {
         match self {
+            Self::Enum(enumeration) => {
+                matches!(value, Type::Own(name,args) if name==&enumeration.name && args.is_empty())
+            }
             Self::Record(record) => {
                 matches!(value, Type::Own(name,args) if name==&record.name && args.is_empty())
             }
@@ -260,13 +282,15 @@ fn root_compounds<'a, 's>(
                 }
                 (layout, shape) => (layout, shape),
             };
-            if !matches!(
-                (layout, shape),
-                (
-                    RustLayout::List { .. } | RustLayout::Tuple { .. },
-                    ShapeNode::List { .. }
+            if !matches!(layout, RustLayout::UnitEnum { .. })
+                && !matches!(
+                    (layout, shape),
+                    (
+                        RustLayout::List { .. } | RustLayout::Tuple { .. },
+                        ShapeNode::List { .. }
+                    )
                 )
-            ) {
+            {
                 return None;
             }
             Some((
@@ -301,7 +325,7 @@ impl Projection<'_> {
                 self.place
             )),
             Kind::Scalar(RustScalar::String) => Ok(format!("({}).as_str()", self.place)),
-            Kind::Scalar(_) | Kind::Count => Ok(self.place),
+            Kind::Scalar(_) | Kind::Enum(_) | Kind::Count => Ok(self.place),
             Kind::Nullable {
                 item:
                     RustLayout::Scalar {
@@ -328,8 +352,16 @@ fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Proj
                 .is_some_and(|id| scope.verified_compound_locals.contains(&id))
             {
                 let value = types.of(e)?;
-                let (_, kind) =
-                    root_compounds(scope).find(|(_, kind)| kind.checked(value, scope))?;
+                let kind = if let Type::Own(name, args) = value
+                    && args.is_empty()
+                    && let Some(enumeration) = super::enumeration(name, scope)
+                {
+                    Kind::Enum(enumeration)
+                } else {
+                    root_compounds(scope)
+                        .find(|(_, kind)| kind.checked(value, scope))?
+                        .1
+                };
                 return Some(emit::ident("v", owner).and_then(|place| {
                     checked(
                         e,
@@ -376,9 +408,11 @@ fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Proj
                     checked(
                         e,
                         Projection {
-                            place: format!(
-                                "({place}).as_ref().expect(\"checked non-null Rust import compound\")"
-                            ),
+                            place: if matches!(kind, Kind::Enum(_)) {
+                                format!("({place}).expect(\"checked non-null Rust enum\")")
+                            } else {
+                                format!("({place}).as_ref().expect(\"checked non-null Rust import compound\")")
+                            },
                             kind,
                             borrowed_text: false,
                         },
@@ -485,7 +519,9 @@ fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Proj
                     return Some(Err("unsupported verified native collection property".into()));
                 }
                 // Text and numeric operations use the existing typed emitters.
-                Kind::Scalar(_) | Kind::Count | Kind::Nullable { .. } => return None,
+                Kind::Scalar(_) | Kind::Enum(_) | Kind::Count | Kind::Nullable { .. } => {
+                    return None;
+                }
             };
             Some(checked(
                 e,

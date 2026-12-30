@@ -1662,6 +1662,20 @@ fn verified_import_borrows_request_text_and_owns_nested_reply() {
 }
 
 #[yog_api::yog_export]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EnumMode {
+    Standby,
+    #[data(rename = "wire-active")]
+    Active,
+}
+
+#[yog_api::yog_export]
+struct EnumEntry {
+    mode: EnumMode,
+    amount: u64,
+}
+
+#[yog_api::yog_export]
 struct RootListEntry {
     label: String,
     amount: u64,
@@ -1672,6 +1686,8 @@ struct TupleListPayload {
 }
 yog_api::import! {
     from "root-list-probe" {
+        pub fn enum_echo(value: EnumMode) -> std::result::Result<EnumMode, String>;
+        pub fn enum_entries(mode: u8, value: EnumEntry) -> std::result::Result<Vec<EnumEntry>, String>;
         pub fn nullable_i8(value: Option<i8>) -> std::result::Result<i32, String>;
         pub fn nullable_i16(value: Option<i16>) -> std::result::Result<i32, String>;
         pub fn nullable_i32(value: Option<i32>) -> std::result::Result<i32, String>;
@@ -1717,6 +1733,23 @@ fn verified_root_list_provider_roundtrip() {
     let metadata = root_list_probe::__yog_import_metadata();
     let program = r#"using System.Collections.Generic;
 mod Caller {
+    public static bool EnumRoundtrip(u8 mode) {
+        let standby = Imports.EnumEcho(EnumMode.Standby);
+        let reply = Imports.EnumEcho(EnumMode.Active);
+        if (standby.IsErr()) { return false; }
+        let idle = standby.Unwrap();
+        if (idle != EnumMode.Standby) { return false; }
+        if (reply.IsErr()) { return false; }
+        let value = reply.Unwrap();
+        if (value != EnumMode.Active) { return false; }
+        let nested = Imports.EnumEntries(mode, new EnumEntry(value, 18446744073709551615u64));
+        if (nested == null) { return mode == 3u8 || mode == 4u8; }
+        if (nested.IsErr()) { return mode == 2u8; }
+        let entries = nested.Unwrap();
+        if (entries.Count == 0) { return mode == 1u8; }
+        return mode == 0u8 && entries.Count == 2 && entries[0].Mode == value &&
+            entries[0].Amount == 18446744073709551615u64 && entries[1].Mode == EnumMode.Active;
+    }
     private static string? TextSource(bool present) {
         if (present) { return ""; }
         return null;
@@ -1997,6 +2030,20 @@ mod Caller {
         class_name: "Imports",
         optional_transport: false,
     }));
+    specs.extend([
+        NativeImportSpec {
+            metadata: &metadata,
+            address: "root-list-probe:enum_echo",
+            class_name: "Imports",
+            optional_transport: false,
+        },
+        NativeImportSpec {
+            metadata: &metadata,
+            address: "root-list-probe:enum_entries",
+            class_name: "Imports",
+            optional_transport: true,
+        },
+    ]);
     let output = lower_project_with_imports(
         &[NativeSource {
             name: "Caller.ys",
@@ -2050,7 +2097,9 @@ mod Caller {
             String::from_utf8_lossy(&result.stderr)
         );
         let report = String::from_utf8_lossy(&result.stdout);
-        assert!(report.contains("PASS 903 exact collection, nullable and tuple provider calls"));
+        assert!(
+            report.contains("PASS 918 exact collection, nullable, tuple and enum provider calls")
+        );
         println!("{profile:?}: {report}");
     }
 }

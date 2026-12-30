@@ -14,7 +14,9 @@ use yog_data::{
 use yog_event::bus::{
     AddressKind, ImportContract, ImportRequestLayout, ResultImportContract, ResultImportLayout,
 };
-pub use yog_event::bus::{ImportMetadata, RustLayout, RustScalar, RustTupleElement};
+pub use yog_event::bus::{
+    ImportMetadata, RustEnumVariant, RustLayout, RustScalar, RustTupleElement,
+};
 use yog_script_analyze::words;
 use yog_script_ids::{clr, system};
 
@@ -108,6 +110,33 @@ impl RecordBinding {
     }
 }
 
+/// One unit enum shared by every method in its checked dependency contract.
+#[derive(Debug, Clone, PartialEq, Schema)]
+#[data(crate = "yog_data")]
+pub struct EnumBinding {
+    pub name: String,
+    pub wire_name: String,
+    pub variants: Vec<RustEnumVariant>,
+}
+
+impl EnumBinding {
+    pub fn case_index(&self, name: &str) -> Option<usize> {
+        self.variants
+            .iter()
+            .position(|variant| pascal(&variant.rust_name) == name)
+    }
+
+    pub fn source(&self) -> String {
+        let variants = self
+            .variants
+            .iter()
+            .map(|variant| Ys::ident(&pascal(&variant.rust_name)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("public enum {} {{ {variants} }}\n", Ys::ident(&self.name))
+    }
+}
+
 /// One generated import and its record declarations. Wire metadata stays
 /// available to both backends; source casing is never a wire-key surrogate.
 #[derive(Debug, Clone, PartialEq, Schema)]
@@ -123,6 +152,8 @@ pub struct ResultBinding {
     pub error_layout: RustLayout,
     pub optional_transport: bool,
     pub records: Vec<RecordBinding>,
+    #[data(default)]
+    pub enums: Vec<EnumBinding>,
 }
 
 impl ResultBinding {
@@ -176,6 +207,11 @@ impl ResultBinding {
             .iter()
             .map(|record| (format!("{}.ys", record.name), record.source()))
             .collect::<BTreeMap<_, _>>();
+        files.extend(
+            self.enums
+                .iter()
+                .map(|binding| (format!("{}.ys", binding.name), binding.source())),
+        );
         files.insert(
             format!("{}.ys", self.class_name),
             Self::class_source(&self.class_name, [self]),
@@ -354,8 +390,8 @@ pub fn result_binding(
     }
     let success = builder.ty(&layout.success, &reply.success, &reply.success.root, true)?;
     let error = builder.ty(&layout.error, &reply.error, &reply.error.root, false)?;
-    if builder.records.contains_key(&class_name) {
-        return Err("binding class collides with record".into());
+    if builder.records.contains_key(&class_name) || builder.enums.contains_key(&class_name) {
+        return Err("binding class collides with dependency type".into());
     }
     Ok(ResultBinding {
         address: descriptor.address.clone(),
@@ -368,12 +404,14 @@ pub fn result_binding(
         error_layout: layout.error.clone(),
         optional_transport,
         records: builder.records.into_values().collect(),
+        enums: builder.enums.into_values().collect(),
     })
 }
 
 #[derive(Default)]
 struct Builder {
     records: BTreeMap<String, RecordBinding>,
+    enums: BTreeMap<String, EnumBinding>,
 }
 
 impl Builder {
@@ -425,6 +463,53 @@ impl Builder {
                     .collect::<Result<Vec<_>>>()?;
                 Ok(format!("({})", types.join(", ")))
             }
+            RustLayout::UnitEnum { name, variants } => {
+                let ShapeNode::Def { name: wire_name } = node else {
+                    return Err("unit enum wire shape mismatch".into());
+                };
+                if name != wire_name || !identifier(name) || variants.is_empty() {
+                    return Err("unit enum name mismatch or unsupported name".into());
+                }
+                let name = pascal(name);
+                let Some(DefinitionDoc::Enum {
+                    tag: None,
+                    variants: wire,
+                    ..
+                }) = doc.definition(wire_name)
+                else {
+                    return Err("missing untagged enum definition".into());
+                };
+                if wire.len() != variants.len() || self.records.contains_key(&name) {
+                    return Err("unit enum count or dependency type conflict".into());
+                }
+                let mut names = BTreeSet::new();
+                let mut keys = BTreeSet::new();
+                for (variant, wire) in variants.iter().zip(wire) {
+                    let case = pascal(&variant.rust_name);
+                    if !identifier(&variant.rust_name)
+                        || !identifier(&case)
+                        || !names.insert(case)
+                        || !keys.insert(&variant.wire_name)
+                        || variant.wire_name != wire.name
+                        || wire.fields.is_some()
+                    {
+                        return Err("unit enum variant or wire key mismatch".into());
+                    }
+                }
+                let binding = EnumBinding {
+                    name: name.clone(),
+                    wire_name: wire_name.clone(),
+                    variants: variants.clone(),
+                };
+                if let Some(previous) = self.enums.get(&name) {
+                    if previous != &binding {
+                        return Err("conflicting enum definitions".into());
+                    }
+                } else {
+                    self.enums.insert(name.clone(), binding);
+                }
+                Ok(Ys::ident(&name))
+            }
             RustLayout::Record { name, fields } => {
                 let ShapeNode::Def { name: wire_name } = node else {
                     return Err("record wire shape mismatch".into());
@@ -433,6 +518,9 @@ impl Builder {
                     return Err("record name mismatch or unsupported name".into());
                 }
                 let name = pascal(name);
+                if self.enums.contains_key(&name) {
+                    return Err("record collides with dependency enum".into());
+                }
                 let Some(DefinitionDoc::Struct {
                     fields: wire_fields,
                     ..
@@ -558,11 +646,19 @@ mod tests {
         contents: Vec<WireStack>,
     }
 
+    #[yog_export]
+    enum WireMode {
+        Standby,
+        #[data(rename = "wire-active")]
+        Active,
+    }
+
     import! {
         from "test-probe" {
             pub fn get_info(capability: String, pos: WireInput) -> ::std::result::Result<Option<WireReply>, String>;
             pub fn indexed(index: usize) -> ::std::result::Result<u64, String>;
             pub fn empty() -> ::std::result::Result<(), String>;
+            pub fn mode(value: WireMode) -> ::std::result::Result<WireMode, String>;
             pub fn singleton(value: u8) -> ::std::result::Result<u8, String>;
         }
     }
@@ -738,6 +834,61 @@ mod tests {
             },
         });
         assert!(result_binding(&import, &req, &reply, &layout, "ProbeImports", false).is_err());
+    }
+
+    #[test]
+    fn enum_source_cases_require_exact_schema_order_and_keys() {
+        let (import, request, reply, layout) = contracts("mode");
+        let binding =
+            result_binding(&import, &request, &reply, &layout, "ProbeImports", false).unwrap();
+        assert_eq!(binding.enums.len(), 1);
+        assert_eq!(
+            binding.enums[0].source(),
+            "public enum WireMode { Standby, Active }\n"
+        );
+        assert_eq!(binding.enums[0].variants[1].wire_name, "wire-active");
+        assert_eq!(binding.enums[0].case_index("Active"), Some(1));
+        assert!(
+            binding
+                .method_source()
+                .contains("Result<WireMode, string> Mode(WireMode value)")
+        );
+        let files = binding.files();
+        for (name, source) in &files {
+            let other = files
+                .iter()
+                .filter(|(other, _)| *other != name)
+                .map(|(name, source)| declarations(name, source, Env::default()))
+                .collect::<Vec<_>>();
+            let others = other.iter().map(Vec::as_slice).collect::<Vec<_>>();
+            assert!(
+                check_in(
+                    name,
+                    source,
+                    Env {
+                        others: &others,
+                        ..Env::default()
+                    }
+                )
+                .problems
+                .is_empty()
+            );
+        }
+        let mut reordered = request.clone();
+        let RustLayout::UnitEnum { variants, .. } = &mut reordered.parameters[0].layout else {
+            panic!()
+        };
+        variants.swap(0, 1);
+        assert!(
+            result_binding(&import, &reordered, &reply, &layout, "ProbeImports", false).is_err()
+        );
+        let mut wrong = layout.clone();
+        let RustLayout::UnitEnum { variants, .. } = &mut wrong.success else {
+            panic!()
+        };
+        variants[1].wire_name = "invented".into();
+        assert!(result_binding(&import, &request, &reply, &wrong, "ProbeImports", false).is_err());
+        assert!(result_binding(&import, &request, &reply, &layout, "WireMode", false).is_err());
     }
 
     #[test]

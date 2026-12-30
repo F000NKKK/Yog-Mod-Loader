@@ -1,5 +1,30 @@
 use yog_api::{Registry, yog_export, yog_data::Schema};
 static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[derive(Schema, Debug, Clone, Copy, PartialEq, Eq)]
+#[data(crate = "::yog_api::yog_data")]
+enum EnumMode { Standby, #[data(rename = "wire-active")] Active }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct EnumEntry { mode: EnumMode, amount: u64 }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct EnumRequest { mode: u8, value: EnumEntry }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct BadEnumEntry { mode: String, amount: u64 }
+#[yog_export]
+fn enum_echo(value: EnumMode) -> Result<EnumMode,String> { Ok(value) }
+#[yog_export]
+fn enum_entries(mode:u8, value:EnumEntry) -> Result<Vec<EnumEntry>, String> {
+    assert_eq!(value.mode, EnumMode::Active);
+    assert_eq!(value.amount,u64::MAX);
+    match mode {
+        0=>Ok(vec![value,EnumEntry{mode:EnumMode::Active,amount:0}]),
+        1=>Ok(vec![]),
+        2=>Err("enum error".into()),
+        _=>panic!("invalid transport reached provider"),
+    }
+}
 #[derive(Schema)]
 #[data(crate = "::yog_api::yog_data")]
 struct RootListEntry { label: String, amount: u64 }
@@ -199,7 +224,18 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
     let entry = PROVIDERS.lock().unwrap().iter().find(|(at, _, _)| *at == id).copied();
     if let Some((_, ctx, handler)) = entry {
         let frame=unsafe { bytes.as_slice() };
-        if id==address("root-list-probe:entries") || id==address("root-list-probe:tuple_reply") {
+        if id==address("root-list-probe:enum_echo") {
+            assert_eq!(EnumMode::from_bytes(frame).unwrap().to_bytes(),frame);
+        } else if id==address("root-list-probe:enum_entries") {
+            let request=EnumRequest::from_bytes(frame).unwrap();
+            assert_eq!(request.to_bytes(),frame);
+            if request.mode == 3 { return status::NO_HANDLER; }
+            if request.mode == 4 {
+                let bad=Ok::<_,String>(vec![BadEnumEntry{mode:"invented".into(),amount:0}]).to_bytes();
+                unsafe{YogReply::send(reply,&bad)};
+                return status::OK;
+            }
+        } else if id==address("root-list-probe:entries") || id==address("root-list-probe:tuple_reply") {
             let request=EntriesRequest::from_bytes(frame).expect("exact provider request");
             assert_eq!(request.to_bytes(),frame);
             if request.mode==4 { return status::NO_HANDLER; }
@@ -257,9 +293,11 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
 fn main() {
     let mut registry=unsafe { Registry::from_raw(&API) };
     for entry in yog_api::__yog_export_registry().lock().iter() { registry.provide_export("root-list-probe",entry); }
-    // Registration publishes thirty-six service descriptors; count only runtime requests below.
-    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),36);
+    // Registration publishes thirty-eight service descriptors; count only runtime requests below.
+    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),38);
     let mut calls=0;
+    for mode in 0..5 { assert!(ys_EnumRoundtrip(mode)); calls+=1; }
+
     for label in ["","@texture:foo","@@literal","世界🌍","a\0b","abc"] {
         for present in [false,true] {
             assert_eq!(ys_OptionalText(present,label),label.len() as u64+1+if present { 3 } else { 0 });
@@ -373,7 +411,7 @@ fn main() {
             calls+=1;
         }
     }
-    assert_eq!(calls,600);
-    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),903);
-    println!("PASS 903 exact collection, nullable and tuple provider calls");
+    assert_eq!(calls,605);
+    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),918);
+    println!("PASS 918 exact collection, nullable, tuple and enum provider calls");
 }

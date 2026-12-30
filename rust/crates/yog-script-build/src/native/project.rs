@@ -76,6 +76,7 @@ pub(super) fn import_declarations(
     use yog_codegen_ys::interop::ResultBinding;
     let mut generated = BTreeMap::new();
     let mut record_contracts = BTreeMap::new();
+    let mut enum_contracts = BTreeMap::new();
     let mut classes: BTreeMap<&str, (&str, BTreeMap<&str, &ResultBinding>)> = BTreeMap::new();
     for plan in plans {
         let binding = &plan.generated.binding;
@@ -89,6 +90,13 @@ pub(super) fn import_declarations(
         if methods.insert(&binding.method_name, binding).is_some() {
             return Err("duplicate verified import method".into());
         }
+        for enumeration in &binding.enums {
+            if let Some(previous) = enum_contracts.insert(enumeration.name.as_str(), enumeration)
+                && previous != enumeration
+            {
+                return Err("conflicting verified import enum contracts".into());
+            }
+        }
         for record in &binding.records {
             if let Some(previous) = record_contracts.insert(record.name.as_str(), record)
                 && previous != record
@@ -96,6 +104,12 @@ pub(super) fn import_declarations(
                 return Err("conflicting verified import record contracts".into());
             }
         }
+    }
+    for (name, enumeration) in enum_contracts {
+        if record_contracts.contains_key(name) {
+            return Err("verified enum collides with record".into());
+        }
+        generated.insert(format!("{name}.ys"), enumeration.source());
     }
     for (name, record) in record_contracts {
         generated.insert(format!("{name}.ys"), record.source());
@@ -108,7 +122,7 @@ pub(super) fn import_declarations(
             )
             .is_some()
         {
-            return Err("verified import class collides with record".into());
+            return Err("verified import class collides with dependency type".into());
         }
     }
     Ok(generated)

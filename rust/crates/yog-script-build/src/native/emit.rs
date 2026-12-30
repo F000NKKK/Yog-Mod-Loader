@@ -592,6 +592,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             return super::event::field_symbol(field);
         }
     }
+    if let Some(code) = super::verified_import::enum_literal(e, types, scope) {
+        return code;
+    }
     if let Some(code) = super::verified_import::read(e, types, scope) {
         return code;
     }
@@ -829,9 +832,10 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             if matches!(op, BinOp::Eq | BinOp::NotEq)
                 && left_type == ty(types, right)?
                 && ty(types, e)? == &Type::Bool
-                && scope
+                && (scope
                     .record_name(left_type)
                     .is_some_and(|name| scope.record_equatable.contains(name))
+                    || matches!(left_type, Type::Own(name,args) if args.is_empty() && super::verified_import::enumeration(name, scope).is_some()))
                 && types.conversion(left).is_none()
                 && types.conversion(right).is_none()
                 && types.recast(left).is_none()
