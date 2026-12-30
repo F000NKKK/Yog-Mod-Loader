@@ -49,7 +49,11 @@ fn actual_generic_collection_contract_uses_checked_closed_types_and_inheritance(
     );
     assert_eq!(
         cursor.address("probe", &cursor.members[0]),
-        yog_ids::object_method_address("probe", &cursor.identity, "Dispose():void")
+        yog_ids::object_method_address(
+            "probe",
+            &cursor.identity,
+            "System.IDisposable::Dispose():void"
+        )
     );
 }
 
@@ -221,4 +225,100 @@ fn alias_spelling_cannot_change_a_closed_interface_identity() {
     let alias = describe(alias, Type::own("IView")).unwrap();
     let direct = describe(direct, Type::own("IView")).unwrap();
     assert_eq!(alias, direct);
+}
+
+#[test]
+fn separate_inherited_interface_slots_with_same_signature_do_not_collapse() {
+    let source = r#"
+namespace Probe;
+public interface ILeft { i32 Get(); i32 Value { get; } }
+public interface IRight { i32 Get(); i32 Value { get; } }
+public interface ICombined : ILeft, IRight {}
+"#;
+    let contract = describe(source, Type::own("ICombined")).unwrap();
+    assert_eq!(contract.members.len(), 4);
+    let identities = contract
+        .members
+        .iter()
+        .map(ObjectMember::dispatch_signature)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        identities,
+        [
+            "Probe.ILeft::Get():i32",
+            "Probe.IRight::Get():i32",
+            "Probe.ILeft::get:Value():i32",
+            "Probe.IRight::get:Value():i32",
+        ]
+    );
+    let addresses = contract
+        .members
+        .iter()
+        .map(|member| contract.address("probe", member).unwrap())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(addresses.len(), 4);
+    let reversed = source.replace("ILeft, IRight", "IRight, ILeft");
+    assert_eq!(
+        contract,
+        describe(&reversed, Type::own("ICombined")).unwrap()
+    );
+}
+
+#[test]
+fn diamond_inheritance_preserves_one_origin_and_distinct_closed_generic_slots() {
+    let source = r#"
+namespace Probe;
+public interface IBase<T> { i32 Ping(); T Read(); }
+public interface ILeft : IBase<i32> {}
+public interface IRight : IBase<i32> {}
+public interface IOther : IBase<i64> {}
+public interface ICombined : ILeft, IRight, IOther {}
+"#;
+    let contract = describe(source, Type::own("ICombined")).unwrap();
+    assert_eq!(contract.members.len(), 4);
+    let identities = contract
+        .members
+        .iter()
+        .map(ObjectMember::dispatch_signature)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        identities,
+        [
+            "Probe.IBase<i32>::Ping():i32",
+            "Probe.IBase<i64>::Ping():i32",
+            "Probe.IBase<i32>::Read():i32",
+            "Probe.IBase<i64>::Read():i64",
+        ]
+    );
+    let addresses = contract
+        .members
+        .iter()
+        .map(|member| contract.address("probe", member).unwrap())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(addresses.len(), 4);
+}
+
+#[test]
+fn adding_a_distinct_inherited_slot_does_not_change_existing_address() {
+    let source = r#"
+namespace Probe;
+public interface ILeft { i32 Get(); }
+public interface IRight { i32 Get(); }
+public interface ICombined : ILeft {}
+"#;
+    let before = describe(source, Type::own("ICombined")).unwrap();
+    let after = describe(
+        &source.replace(": ILeft {}", ": ILeft, IRight {}"),
+        Type::own("ICombined"),
+    )
+    .unwrap();
+    let original = &before.members[0];
+    assert_eq!(
+        before.address("provider", original),
+        after.address("provider", original)
+    );
+    assert_ne!(
+        after.address("provider", &after.members[0]),
+        after.address("provider", &after.members[1])
+    );
 }

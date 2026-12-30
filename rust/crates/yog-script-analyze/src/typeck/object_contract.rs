@@ -19,6 +19,8 @@ pub enum ObjectMemberKind {
 /// One callable member of a closed interface, in declared parameter order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectMember {
+    /// Closed interface that actually declares this slot, not the receiver view.
+    pub declared_by: String,
     pub kind: ObjectMemberKind,
     pub name: String,
     pub parameters: Vec<(String, String)>,
@@ -42,6 +44,11 @@ impl ObjectMember {
             .collect::<Vec<_>>();
         format!("{prefix}{}({}):{}", self.name, args.join(","), self.result)
     }
+
+    /// Interface-qualified dispatch identity, independent of inheritance order.
+    pub fn dispatch_signature(&self) -> String {
+        format!("{}::{}", self.declared_by, self.signature())
+    }
 }
 
 /// A checked, fully closed interface view, including its inherited members.
@@ -56,7 +63,7 @@ impl ObjectInterface {
         if !self.members.contains(member) {
             return None;
         }
-        yog_ids::object_method_address(provider, &self.identity, &member.signature())
+        yog_ids::object_method_address(provider, &self.identity, &member.dispatch_signature())
     }
 }
 
@@ -274,7 +281,7 @@ impl Checker<'_, '_, '_> {
         &mut self,
         ty: &Type,
         defs: &Declarations<'_>,
-        members: &mut BTreeMap<String, ObjectMember>,
+        members: &mut BTreeMap<(String, String), ObjectMember>,
         seen: &mut BTreeSet<String>,
         active: &mut Vec<TypeKey>,
     ) -> Result<()> {
@@ -286,7 +293,7 @@ impl Checker<'_, '_, '_> {
         if active.contains(&key) {
             return Err(format!("recursive interface inheritance {identity}"));
         }
-        if !seen.insert(identity) {
+        if !seen.insert(identity.clone()) {
             return Ok(());
         }
         let decl = self.contract_decl(name, args.len(), defs)?;
@@ -305,9 +312,14 @@ impl Checker<'_, '_, '_> {
         active.push(key.clone());
         let context = self.context_of(name, args);
         for declaration in body {
-            let entries = self.in_context(&context, |c| c.object_members_of(declaration, defs))?;
+            let entries = self.in_context(&context, |c| {
+                c.object_members_of(declaration, &identity, defs)
+            })?;
             for member in entries {
-                members.entry(member.signature()).or_insert(member);
+                let slot = (member.signature(), member.declared_by.clone());
+                if members.insert(slot, member).is_some() {
+                    return Err(format!("duplicate member slot in {identity}"));
+                }
             }
         }
         let bound = self.bound_of(name, args);
@@ -322,6 +334,7 @@ impl Checker<'_, '_, '_> {
     fn object_members_of(
         &mut self,
         decl: &Decl,
+        declared_by: &str,
         defs: &Declarations<'_>,
     ) -> Result<Vec<ObjectMember>> {
         if decl.has(Modifier::Private) {
@@ -334,6 +347,7 @@ impl Checker<'_, '_, '_> {
             DeclKind::Method(m) => Ok(vec![self.object_method(
                 m,
                 ObjectMemberKind::Method,
+                declared_by,
                 defs,
             )?]),
             DeclKind::Property {
@@ -351,6 +365,7 @@ impl Checker<'_, '_, '_> {
                 let mut members = Vec::new();
                 if value.is_some() && accessors.is_empty() {
                     members.push(ObjectMember {
+                        declared_by: declared_by.to_owned(),
                         kind: ObjectMemberKind::PropertyGet,
                         name: name.text.clone(),
                         parameters: Vec::new(),
@@ -371,6 +386,7 @@ impl Checker<'_, '_, '_> {
                         _ => return Err(format!("unsupported accessor {}", a.name.text)),
                     };
                     members.push(ObjectMember {
+                        declared_by: declared_by.to_owned(),
                         kind,
                         name: name.text.clone(),
                         parameters,
@@ -389,7 +405,7 @@ impl Checker<'_, '_, '_> {
                     (ix.setter(), ObjectMemberKind::IndexSet),
                 ] {
                     if let Some(m) = method {
-                        members.push(self.object_method(m, kind, defs)?);
+                        members.push(self.object_method(m, kind, declared_by, defs)?);
                     }
                 }
                 Ok(members)
@@ -402,6 +418,7 @@ impl Checker<'_, '_, '_> {
         &mut self,
         m: &ast::Method,
         kind: ObjectMemberKind,
+        declared_by: &str,
         defs: &Declarations<'_>,
     ) -> Result<ObjectMember> {
         if !m.generics.is_empty()
@@ -421,6 +438,7 @@ impl Checker<'_, '_, '_> {
             .collect::<Result<Vec<_>>>()?;
         let result = self.contract_type(&result, defs)?;
         Ok(ObjectMember {
+            declared_by: declared_by.to_owned(),
             kind,
             name: m.name.text.clone(),
             parameters,

@@ -648,7 +648,13 @@ the checker rather than spelling or handwritten import lists. It substitutes
 the actual generic arguments through inherited interface declarations, uses
 namespace-qualified nominal types (tuple labels are not identities), and
 includes parameter and result types. Property and indexer accessors have an
-independent signature category. This is a semantic contract only: a
+independent signature category. Each slot also identifies its closed
+declaring interface, separate from the receiver's contract. A diamond
+inherits one slot from the same closed origin, while distinct interface
+origins (including different generic arguments) retain separate routes,
+even when the member signatures are identical. Inheritance ordering or
+adding another origin cannot change an existing slot's address. This is a
+semantic contract only: a
 subsequent generator must select value codecs or reference leases for each
 parameter and result, and emit the actual provider registration and consumer
 proxy. Open generic members, unsupported passing modes and ambiguous type
