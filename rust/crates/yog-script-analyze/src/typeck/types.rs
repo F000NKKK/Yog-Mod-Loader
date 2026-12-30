@@ -69,6 +69,8 @@ pub struct Types {
     constructor_rests: HashMap<usize, (usize, Type)>,
     /// Exact interface method slots selected by the checker, by (type, arity, declaration index).
     pub(super) interface_methods: HashMap<(String, usize, usize), InterfaceMethodSlot>,
+    /// Resolved interface instances introduced by each authored type (open for generic owners).
+    pub(super) interface_instances: HashMap<(String, usize), Vec<Type>>,
     /// The method each call chose, by the call.
     methods: HashMap<usize, MethodUse>,
     /// Checked ownership exchanges, not arbitrary calls named Replace.
@@ -146,6 +148,36 @@ pub struct InterfaceMethodSlot {
 }
 
 impl InterfaceMethodSlot {
+    /// Close an authored interface's template with the selected receiver's type arguments.
+    /// Generic methods require a separate method-argument binding.
+    pub fn specialize_owner(&self, arguments: &[Type]) -> Option<Self> {
+        let Type::Own(_, parameters) = &self.declaring_interface else {
+            return None;
+        };
+        if self.generics != 0 || parameters.len() != arguments.len() {
+            return None;
+        }
+        let bound = parameters
+            .iter()
+            .zip(arguments)
+            .map(|(param, argument)| {
+                let Type::Param(name) = param else {
+                    return None;
+                };
+                Some((name.clone(), argument.clone()))
+            })
+            .collect::<Option<HashMap<_, _>>>()?;
+        let mut closed = self.clone();
+        closed.declaring_interface = self.declaring_interface.substitute(&bound);
+        closed.parameters = self
+            .parameters
+            .iter()
+            .map(|ty| ty.substitute(&bound))
+            .collect();
+        closed.result = self.result.substitute(&bound);
+        Some(closed)
+    }
+
     /// Backend-neutral encoded identity of this exact checked declaring slot.
     /// No source-order ordinal participates in the symbol.
     pub fn symbol_suffix(&self) -> String {
@@ -178,6 +210,8 @@ pub struct MethodUse {
     pub ret: Type,
     /// Its parameters as the call takes them (its type parameters bound).
     pub taken: Vec<Type>,
+    /// Result selected at this call, after receiver and method type substitution.
+    pub taken_result: Type,
     /// Its own type parameters' types in this call, in order.
     pub type_args: Vec<Type>,
     /// An extension method (`xs.Where(…)`): the receiver its first argument.
@@ -205,6 +239,13 @@ impl Types {
     ) -> Option<&InterfaceMethodSlot> {
         self.interface_methods
             .get(&(owner.to_owned(), arity, index))
+    }
+
+    /// Resolved interface lineage, deduplicated by full nominal identity and arguments.
+    pub fn interface_instances(&self, owner: &str, arity: usize) -> Option<&[Type]> {
+        self.interface_instances
+            .get(&(owner.to_owned(), arity))
+            .map(Vec::as_slice)
     }
 
     /// True only for the bundled DI scope and Shared<T> contract.

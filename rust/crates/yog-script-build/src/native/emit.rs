@@ -128,6 +128,18 @@ pub(super) fn local_scalar(ty: &Type) -> Result<&'static str> {
     }
 }
 
+fn trait_layout(owner: &str, arguments: &[String], call: bool) -> String {
+    if arguments.is_empty() {
+        format!("Ys{owner}")
+    } else {
+        format!(
+            "Ys{owner}{}<{}>",
+            if call { "::" } else { "" },
+            arguments.join(", ")
+        )
+    }
+}
+
 fn ty<'a>(types: &'a Types, expr: &Expr) -> Result<&'a Type> {
     types
         .of(expr)
@@ -181,6 +193,7 @@ pub(super) struct Scope<'a> {
     pub static_methods: BTreeSet<&'a str>,
     pub async_static_methods: BTreeSet<&'a str>,
     pub instance_methods: BTreeSet<&'a str>,
+    pub type_parameters: BTreeSet<&'a str>,
     pub readonly_instance_methods: BTreeSet<&'a str>,
     pub properties: BTreeSet<&'a str>,
     pub borrowed_parameters: BTreeSet<usize>,
@@ -221,6 +234,13 @@ impl Scope<'_> {
     }
 
     pub(super) fn decl_type(&self, ty: &ast::Type) -> Result<String> {
+        if let TypeKind::Path { path, args } = &ty.kind
+            && let [name] = path.as_slice()
+            && args.is_empty()
+            && self.type_parameters.contains(name.text.as_str())
+        {
+            return Ok(format!("Yg{}", name.text));
+        }
         if let Some((kind, item)) = self.collections.written(ty) {
             if let Some(class) = self.sealed_class_decl(item) {
                 if kind != yog_script_analyze::CollectionKind::List {
@@ -408,30 +428,57 @@ impl Scope<'_> {
             _ => checked_type(ty),
         }
     }
-    pub(super) fn interface_decl<'a>(&self, ty: &'a ast::Type) -> Option<&'a str> {
+    pub(super) fn interface_decl(&self, ty: &ast::Type) -> Option<Result<String>> {
         let TypeKind::Path { path, args } = &ty.kind else {
             return None;
         };
         let [name] = path.as_slice() else { return None };
-        (args.is_empty()
-            && self
-                .classes
-                .is_some_and(|classes| classes.interfaces.contains_key(name.text.as_str())))
-        .then_some(name.text.as_str())
+        if !self
+            .classes
+            .is_some_and(|classes| classes.interfaces.contains_key(name.text.as_str()))
+        {
+            return None;
+        }
+        Some(
+            args.iter()
+                .map(|arg| self.decl_type(arg))
+                .collect::<Result<Vec<_>>>()
+                .map(|args| trait_layout(&name.text, &args, false)),
+        )
     }
 
-    fn borrowed_interface<'a>(&self, expr: &Expr, types: &'a Types) -> Option<&'a str> {
+    fn borrowed_interface<'a>(
+        &self,
+        expr: &Expr,
+        types: &'a Types,
+    ) -> Option<(&'a str, &'a [Type])> {
         if !self.borrowed_parameter(expr, types) {
             return None;
         }
         let Type::Own(name, args) = types.of(expr)? else {
             return None;
         };
-        (args.is_empty()
-            && self
-                .classes
-                .is_some_and(|classes| classes.interfaces.contains_key(name.as_str())))
-        .then_some(name.as_str())
+        self.classes
+            .is_some_and(|classes| classes.interfaces.contains_key(name.as_str()))
+            .then_some((name.as_str(), args.as_slice()))
+    }
+
+    pub(super) fn interface_layout(
+        &self,
+        owner: &str,
+        args: &[Type],
+        call: bool,
+    ) -> Result<String> {
+        let declared = args
+            .iter()
+            .map(|arg| match arg {
+                Type::Param(name) if self.type_parameters.contains(name.as_str()) => {
+                    Ok(format!("Yg{name}"))
+                }
+                _ => self.checked_type(arg),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(trait_layout(owner, &declared, call))
     }
 
     pub(super) fn sealed_class_decl<'a>(&self, ty: &'a ast::Type) -> Option<&'a str> {
@@ -1354,10 +1401,8 @@ fn call(
             if let Some(argument) = super::di::argument(arg, types, scope) {
                 return argument;
             }
-            if let Some(interface) = scope.borrowed_interface(&arg.value, types) {
-                if resolved.and_then(|m| m.taken.get(index))
-                    != Some(&Type::Own(interface.to_owned(), Vec::new()))
-                {
+            if scope.borrowed_interface(&arg.value, types).is_some() {
+                if resolved.and_then(|m| m.taken.get(index)) != types.of(&arg.value) {
                     return Err("native interface loan requires an exact checked contract".into());
                 }
                 let place = expression(&arg.value, types, scope)?;
@@ -1547,10 +1592,10 @@ fn call(
         );
     }
     if let Some(expr) = receiver
-        && let Some(owner) = scope.borrowed_interface(expr, types)
+        && let Some((owner, interface_args)) = scope.borrowed_interface(expr, types)
     {
         if method.owner.as_deref() != Some(owner)
-            || method.owner_arity != 0
+            || method.owner_arity != interface_args.len()
             || method.generics != 0
             || method.extension
             || method.rest_from.is_some()
@@ -1559,7 +1604,6 @@ fn call(
                 .iter()
                 .zip(&method.taken)
                 .any(|(arg, want)| types.of(&arg.value) != Some(want))
-            || result_type != &method.ret
         {
             return Err("unsupported native interface call contract".into());
         }
@@ -1573,22 +1617,26 @@ fn call(
             method.overload,
         )?;
         let slot = types
-            .interface_method(owner, 0, ordinal)
+            .interface_method(owner, interface_args.len(), ordinal)
             .ok_or("missing checked native call slot")?;
         if checked
             .types
-            .interface_method(owner, 0, slot.declaration_index)
+            .interface_method(owner, interface_args.len(), slot.declaration_index)
             != Some(slot)
         {
             return Err("native call slot does not match declaring interface".into());
+        }
+        if result_type != &method.taken_result {
+            return Err("native interface call does not match the resolved result".into());
         }
         let (symbol, readonly) = super::class::interfaces::call_slot(declaration, slot)?;
         if !readonly && !scope.mutable_borrowed_parameter(expr, types) {
             return Err("native readonly interface loan cannot call a mutating method".into());
         }
         let value = expression(expr, types, scope)?;
+        let interface = scope.interface_layout(owner, interface_args, true)?;
         return Ok(format!(
-            "Ys{owner}::{symbol}({value}{})",
+            "{interface}::{symbol}({value}{})",
             if arguments.is_empty() {
                 String::new()
             } else {

@@ -782,6 +782,7 @@ fn method_parameter(
     consuming_classes: bool,
 ) -> Result<String> {
     if let Some(interface) = scope.interface_decl(&param.ty) {
+        let interface = interface?;
         if param.extension || param.params || param.lifetime.is_some() || param.default.is_some() {
             return Err("unsupported native interface parameter".into());
         }
@@ -795,7 +796,7 @@ fn method_parameter(
             }
         };
         return Ok(format!(
-            "{}: {borrow}dyn Ys{interface}",
+            "{}: {borrow}dyn {interface}",
             emit::ident("v", &param.name.text)?
         ));
     }

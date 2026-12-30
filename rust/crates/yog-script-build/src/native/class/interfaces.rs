@@ -16,14 +16,27 @@ fn check_contract(declaration: &Decl) -> Result<(&str, &[Decl])> {
     else {
         return Err("expected native interface".into());
     };
-    if *header != TypeHeader::default() || !declaration.attributes.is_empty()
+    if (TypeHeader { generics: Vec::new(), ..header.clone() }) != TypeHeader::default()
+        || header.generics.iter().any(|g| g.lifetime || g.variance.is_some())
+        || !declaration.attributes.is_empty()
         || body.iter().any(|d| !matches!(&d.kind, DeclKind::Method(m) if m.body.is_none()
             && m.generics.is_empty() && m.constraints.is_empty() && m.requires.is_none()
             && d.attributes.is_empty() && d.modifiers.iter().all(|m| matches!(m, Modifier::Public | Modifier::Readonly))))
     {
-        return Err("native interface currently requires a non-generic method-only contract".into());
+        return Err("native interface currently requires an invariant method-only contract".into());
     }
     Ok((&name.text, body))
+}
+
+fn generic_parameters(declaration: &Decl) -> Vec<&str> {
+    let DeclKind::Type { header, .. } = &declaration.kind else {
+        return Vec::new();
+    };
+    header
+        .generics
+        .iter()
+        .map(|g| g.name.text.as_str())
+        .collect()
 }
 
 fn slot_name(slot: &yog_script_analyze::InterfaceMethodSlot) -> String {
@@ -65,16 +78,33 @@ pub(in crate::native) fn source<'a>(
     classes: &'a PublicClassMembers<'a>,
 ) -> Result<RustSource> {
     let (name, body) = check_contract(declaration)?;
+    let generics = generic_parameters(declaration);
     let mut emitter = ClassSource::new(checked, name);
+    emitter
+        .scope
+        .type_parameters
+        .extend(generics.iter().copied());
     records.bind(&mut emitter.scope);
     emitter.scope.classes = Some(classes);
     emitter.scope.public_constants = Some(public_constants);
     emitter.scope.sdk_dependency = Some(&classes.uses_sdk);
-    let mut code = format!("#[allow(non_snake_case)]\npub trait Ys{name} {{\n");
+    let generic_layout = if generics.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<{}>",
+            generics
+                .iter()
+                .map(|name| format!("Yg{name}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let mut code = format!("#[allow(non_snake_case)]\npub trait Ys{name}{generic_layout} {{\n");
     for (ordinal, (decl, method)) in methods(body).enumerate() {
         let slot = checked
             .types
-            .interface_method(name, 0, ordinal)
+            .interface_method(name, generics.len(), ordinal)
             .ok_or("missing checked native interface declaration slot")?;
         let (result, scope, params) = emitter.sync_signature(decl, method)?;
         if !scope.callbacks.is_empty() {
@@ -121,6 +151,8 @@ pub(super) fn implementations(
 ) -> Result<String> {
     let mut code = String::new();
     let mut claimed = BTreeSet::new();
+    // Reject class inheritance, but let the checker supply the exact closed
+    // interface lineage, not a second type parser or a name-only map.
     for base in &header.bases {
         let yog_script_analyze::ast::TypeKind::Path { path, args } = &base.kind else {
             return Err("unsupported native interface base".into());
@@ -128,20 +160,46 @@ pub(super) fn implementations(
         let [name] = path.as_slice() else {
             return Err("native interface base requires an unqualified local type".into());
         };
-        if !args.is_empty() {
-            return Err("native generic interface views are not supported yet".into());
-        }
-        let (checked, declaration) = classes
+        let (_, declaration) = classes
             .interfaces
             .get(name.text.as_str())
             .ok_or("native class base must be an authored interface")?;
+        if generic_parameters(declaration).len() != args.len() {
+            return Err("native interface type arity mismatch".into());
+        }
+    }
+    let instances = if header.bases.is_empty() {
+        &[][..]
+    } else {
+        emitter
+            .checked
+            .types
+            .interface_instances(emitter.name, 0)
+            .ok_or("missing checked native interface lineage")?
+    };
+    for instance in instances {
+        let yog_script_analyze::Type::Own(qualified, args) = instance else {
+            return Err("native interface instance must be a checked nominal type".into());
+        };
+        let simple = qualified
+            .rsplit('.')
+            .next()
+            .ok_or("missing interface name")?;
+        let (checked, declaration) = classes
+            .interfaces
+            .get(simple)
+            .ok_or("native class base must be an authored interface")?;
         let (interface, contract) = check_contract(declaration)?;
-        code.push_str(&format!("#[allow(non_snake_case, unused_mut, unused_parens, unused_labels)]\nimpl Ys{interface} for Ys{} {{\n", emitter.name));
+        let layout = emitter.scope.interface_layout(interface, args, false)?;
+        code.push_str(&format!("#[allow(non_snake_case, unused_mut, unused_parens, unused_labels)]\nimpl {layout} for Ys{} {{\n", emitter.name));
         for (index, (contract_decl, _)) in methods(contract).enumerate() {
             let slot = checked
                 .types
-                .interface_method(interface, 0, index)
+                .interface_method(interface, args.len(), index)
                 .ok_or("missing checked native interface declaration")?;
+            let closed = slot
+                .specialize_owner(args)
+                .ok_or("cannot close native interface implementation slot")?;
             let (ordinal, (decl, method)) = methods(body)
                 .enumerate()
                 .find(|(ordinal, _)| {
@@ -149,7 +207,7 @@ pub(super) fn implementations(
                         .checked
                         .types
                         .interface_method(emitter.name, 0, *ordinal)
-                        == Some(slot)
+                        == Some(&closed)
                 })
                 .ok_or("missing checked native interface implementation")?;
             if !claimed.insert(ordinal) {

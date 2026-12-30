@@ -244,6 +244,7 @@ impl Checker<'_, '_, '_> {
             MethodUse {
                 extension,
                 taken: c.params,
+                taken_result: t.clone(),
                 type_args: c.type_args,
                 rest_from: c.rest_from,
                 rest_item: c.rest_item,
@@ -298,6 +299,7 @@ impl Checker<'_, '_, '_> {
             name: m.name.text.clone(),
             overload,
             params,
+            taken_result: ret.clone(),
             ret,
             taken: Vec::new(),
             type_args: Vec::new(),

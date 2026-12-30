@@ -116,6 +116,19 @@ impl Checker<'_, '_, '_> {
             if self.own.of_key(owner).is_none_or(|own| own.library) {
                 continue;
             }
+            if let Some(instances) =
+                self.introduced_interface_instances(&(owner.clone(), owner_args(owner)))
+            {
+                let interfaces = instances
+                    .iter()
+                    .map(|(key, args)| {
+                        self.qualified_slot_type(&Type::Own(key.name.clone(), args.clone()))
+                    })
+                    .collect();
+                self.types
+                    .interface_instances
+                    .insert((owner.name.clone(), owner.arity), interfaces);
+            }
             if self.implementation_interface(owner) {
                 for member in members.iter().filter(|m| !m.decl.has(Modifier::Static)) {
                     let args = owner_args(owner);
