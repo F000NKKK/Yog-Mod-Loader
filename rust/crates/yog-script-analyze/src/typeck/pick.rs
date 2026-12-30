@@ -162,7 +162,7 @@ impl Checker<'_, '_, '_> {
     /// Whether `s` takes `given`: its bound type parameters, if it does.
     /// The lambdas come last, typed by their delegates as far as known.
     fn fit(&mut self, s: &Signature, given: &[Type], args: &[&Arg]) -> Option<Bound> {
-        self.fit_at_least(s, given, args, s.required)
+        self.fit_at_least(s, given, args, s.required, &mut false)
     }
 
     fn fit_at_least(
@@ -171,18 +171,42 @@ impl Checker<'_, '_, '_> {
         given: &[Type],
         args: &[&Arg],
         required: usize,
+        view_failed: &mut bool,
     ) -> Option<Bound> {
         if !(required..=s.params.len()).contains(&given.len()) {
             return None;
         }
         let mut found = s.bound.clone();
         let groups: Vec<bool> = args.iter().map(|a| self.is_group(&a.value)).collect();
+        let mut pending = Vec::new();
         for ((g, p), a) in given.iter().zip(&s.params).zip(args) {
             // `[a, b]` is what's wanted: an array, a list, a set (C# 12's).
-            if is_collection(&a.value) && collection_target(p) {
+            if is_collection(&a.value) && collection_target(p) || is_lambda(&a.value) {
                 continue;
             }
-            if !is_lambda(&a.value) && !self.unify(p, g, &s.generics, &mut found) {
+            let mut candidate = found.clone();
+            if self.unify(p, g, &s.generics, &mut candidate) {
+                found = candidate;
+            } else {
+                pending.push((p, g));
+            }
+        }
+        // An independent argument can disambiguate a closed interface view.
+        // Retry only unresolved arguments; no failed inference leaks bindings.
+        while !pending.is_empty() {
+            let previous = pending.len();
+            let mut failed_view = false;
+            pending.retain(|(p, g)| {
+                let mut candidate = found.clone();
+                if self.unify_view(p, g, &s.generics, &mut candidate, &mut failed_view) {
+                    found = candidate;
+                    false
+                } else {
+                    true
+                }
+            });
+            if pending.len() == previous {
+                *view_failed = failed_view;
                 return None;
             }
         }
@@ -223,7 +247,7 @@ impl Checker<'_, '_, '_> {
     /// Reuse overload applicability for the already written positional prefix.
     pub(super) fn fits_prefix(&mut self, sig: &Signature, given: &[Type], args: &[&Arg]) -> bool {
         sig.required != usize::MAX
-            && (self.fit_at_least(sig, given, args, 0).is_some()
+            && (self.fit_at_least(sig, given, args, 0, &mut false).is_some()
                 || expanded(sig, given.len())
                     .is_some_and(|sig| self.fit(&sig, given, args).is_some()))
     }
@@ -275,11 +299,32 @@ impl Checker<'_, '_, '_> {
             }
             &[i] => {
                 let one = &sigs[i];
+                let before = self.report.out.len();
                 for ((g, p), a) in given.iter().zip(&one.params).zip(args) {
                     if is_lambda(&a.value) || is_collection(&a.value) || self.is_group(&a.value) {
                         self.fits(&a.value, p);
                     } else {
                         self.want(g, p, a.value.span);
+                    }
+                }
+                if self.report.out.len() == before && given.iter().all(Type::known) {
+                    let mut view_failed = false;
+                    self.fit_at_least(one, given, args, one.required, &mut view_failed);
+                    if !view_failed && let Some(expanded) = expanded(one, given.len()) {
+                        self.fit_at_least(
+                            &expanded,
+                            given,
+                            args,
+                            expanded.required,
+                            &mut view_failed,
+                        );
+                    }
+                    if view_failed {
+                        self.report.error(
+                            script_problem::TYPE_MISMATCH,
+                            at,
+                            "no unique compatible closed interface view; specify the type arguments or an explicit interface view",
+                        );
                     }
                 }
                 let params = one.params.clone();

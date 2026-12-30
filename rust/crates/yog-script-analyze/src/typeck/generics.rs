@@ -61,6 +61,19 @@ impl Checker<'_, '_, '_> {
         free: &[String],
         found: &mut Bound,
     ) -> bool {
+        self.unify_view(param, given, free, found, &mut false)
+    }
+
+    /// As above, distinguishing failure to select a closed interface view
+    /// from unrelated compatibility or inference failures.
+    pub(super) fn unify_view(
+        &self,
+        param: &Type,
+        given: &Type,
+        free: &[String],
+        found: &mut Bound,
+        view_failed: &mut bool,
+    ) -> bool {
         match (param, given) {
             (Type::Param(p), _) if free.contains(p) => match found.get(p) {
                 Some(t) => {
@@ -82,43 +95,84 @@ impl Checker<'_, '_, '_> {
             // `given` as the type `param` names, among what it inherits:
             // a `List<i32>` where an `IEnumerable<T>` is wanted binds `T`.
             (Type::Own(b, ys), Type::Own(a, xs)) => {
-                let as_wanted = self
+                let mut views = self
                     .lineage_of(a, xs)
                     .into_iter()
-                    .find(|(k, _)| k.name == *b && k.arity == ys.len());
-                match as_wanted {
-                    Some((_, xs)) => ys
+                    .filter(|(k, _)| k.name == *b && k.arity == ys.len());
+                let Some((_, first)) = views.next() else {
+                    return false;
+                };
+                let Some(second) = views.next() else {
+                    return ys
                         .iter()
-                        .zip(&xs)
-                        .all(|(y, x)| self.unify(y, x, free, found)),
-                    None => false,
+                        .zip(&first)
+                        .all(|(y, x)| self.unify_view(y, x, free, found, view_failed));
+                };
+                // Independent closed implementations can infer different arguments.
+                // Try each view without mutating the caller's partial solution.
+                let mut solution = None;
+                for args in std::iter::once(first)
+                    .chain(std::iter::once(second.1))
+                    .chain(views.map(|(_, args)| args))
+                {
+                    let mut candidate = found.clone();
+                    if !ys
+                        .iter()
+                        .zip(&args)
+                        .all(|(y, x)| self.unify_view(y, x, free, &mut candidate, &mut false))
+                        || !self
+                            .converts(&Type::Own(b.clone(), args), &param.substitute(&candidate))
+                    {
+                        continue;
+                    }
+                    match &solution {
+                        Some(previous) if *previous != candidate => {
+                            *view_failed = true;
+                            return false;
+                        }
+                        Some(_) => {}
+                        None => solution = Some(candidate),
+                    }
+                }
+                if let Some(solution) = solution {
+                    *found = solution;
+                    true
+                } else {
+                    *view_failed = true;
+                    false
                 }
             }
-            (Type::Array(x, rx), Type::Array(y, ry)) => rx == ry && self.unify(x, y, free, found),
+            (Type::Array(x, rx), Type::Array(y, ry)) => {
+                rx == ry && self.unify_view(x, y, free, found, view_failed)
+            }
             // An `ItemId` where a `ContentId<T>` is wanted: `T` is `ItemId`.
             (Type::Own(b, ys), Type::Content(_) | Type::Tag(_))
                 if b == yog_script_ids::system::CONTENT_ID && ys.len() == 1 =>
             {
-                self.unify(&ys[0], given, free, found)
+                self.unify_view(&ys[0], given, free, found, view_failed)
             }
             // A `TagId<ItemId>` where a `TagId<T>` is wanted: `T` is `ItemId`.
             (Type::Own(b, ys), Type::Tag(k))
                 if b == yog_script_ids::system::TAG_ID && ys.len() == 1 =>
             {
-                self.unify(&ys[0], &Type::Content(k.clone()), free, found)
+                self.unify_view(&ys[0], &Type::Content(k.clone()), free, found, view_failed)
             }
-            (Type::Nullable(x), Type::Nullable(y)) => self.unify(x, y, free, found),
-            (Type::Tuple(xs, _), Type::Tuple(ys, _)) => self.unify_tuples((xs, ys), free, found),
+            (Type::Nullable(x), Type::Nullable(y)) => {
+                self.unify_view(x, y, free, found, view_failed)
+            }
+            (Type::Tuple(xs, _), Type::Tuple(ys, _)) => {
+                self.unify_tuples((xs, ys), free, found, view_failed)
+            }
             // A `T[]` as one of its interfaces: `IEnumerable<T>`'s `T` its item.
             (Type::Own(b, ys), Type::Array(x, 1))
                 if yog_script_ids::system::ARRAY_INTERFACES.contains(&b.as_str())
                     && ys.len() == 1 =>
             {
-                self.unify(&ys[0], x, free, found)
+                self.unify_view(&ys[0], x, free, found, view_failed)
             }
             // `null` where a nullable is wanted: nothing to bind.
             (Type::Nullable(_), Type::Null) => true,
-            (Type::Nullable(x), y) => self.unify(x, y, free, found),
+            (Type::Nullable(x), y) => self.unify_view(x, y, free, found, view_failed),
             _ => self.converts(given, param),
         }
     }

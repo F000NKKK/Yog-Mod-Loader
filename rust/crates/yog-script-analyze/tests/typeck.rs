@@ -966,3 +966,70 @@ fn expanding_generic_inheritance_does_not_create_new_conversion_targets() {
         check("A.ys", source).problems
     );
 }
+
+#[test]
+fn generic_calls_resolve_closed_interface_views_without_guessing() {
+    for bases in ["ILeft, IRight", "IRight, ILeft"] {
+        let types = format!(
+            "interface IBase<T> {{ T Read(); }}\n\
+             interface ILeft : IBase<i32> {{}}\n\
+             interface IRight : IBase<string> {{}}\n\
+             interface IBoth : {bases} {{}}\n\
+             static T Read<T>(IBase<T> value) => value.Read();\n\
+             static string Fixed(IBase<string> value) => value.Read();\n\
+             static T With<T>(IBase<T> value, T other) => other;\n\
+             static T Before<T>(T other, IBase<T> value) => other;\n"
+        );
+        let valid = format!(
+            "{types}i32 Number(IBoth value) => Read<i32>(move value);\n\
+             string Text(IBoth value) => Read<string>(move value);\n\
+             string Direct(IBoth value) => Fixed(move value);\n\
+             string Viewed(IBoth value) {{ IBase<string> view = move value; return Read(move view); }}\n\
+             string Together(IBoth value) => With(move value, \"x\");\n\
+             string Reversed(IBoth value) => Before(\"x\", move value);\n"
+        );
+        assert!(
+            codes(&valid).is_empty(),
+            "{bases}: {:#?}",
+            check("A.ys", &valid).problems
+        );
+        let graph = yog_script_analyze::checked_calls("A.ys", &valid, Default::default());
+        let targets = graph
+            .calls
+            .iter()
+            .filter(|call| call.span.start as usize >= types.len())
+            .map(|call| call.target.spelling.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(targets, ["Read", "Read", "Fixed", "Read", "With", "Before"]);
+        let incompatible = format!("{types}void Wrong(IBoth value) {{ With(move value, true); }}");
+        assert!(
+            codes(&incompatible).contains(&script_problem::TYPE_MISMATCH.to_string()),
+            "{bases}: {:#?}",
+            check("A.ys", &incompatible).problems
+        );
+        let ambiguous = format!("{types}void Ambiguous(IBoth value) {{ Read(move value); }}");
+        assert!(
+            codes(&ambiguous).contains(&script_problem::TYPE_MISMATCH.to_string()),
+            "{bases}: {:#?}",
+            check("A.ys", &ambiguous).problems
+        );
+    }
+}
+
+#[test]
+fn same_closed_interface_diamond_is_not_ambiguous_for_generic_calls() {
+    let source = "interface IBase<T> { T Read(); }\n\
+                  interface ILeft : IBase<i32> {}\n\
+                  interface IRight : IBase<i32> {}\n\
+                  interface IBoth : ILeft, IRight {}\n\
+                  static T Read<T>(IBase<T> value) => value.Read();\n\
+                  i32 Number(IBoth value) => Read(move value);";
+    assert!(
+        codes(source).is_empty(),
+        "{:#?}",
+        check("A.ys", source).problems
+    );
+    let graph = yog_script_analyze::checked_calls("A.ys", source, Default::default());
+    assert!(graph.calls.iter().any(|call| call.target.spelling == "Read"
+        && call.span.start as usize >= source.find("i32 Number").unwrap()));
+}

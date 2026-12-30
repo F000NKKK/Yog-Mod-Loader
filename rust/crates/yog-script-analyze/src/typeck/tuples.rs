@@ -74,12 +74,13 @@ impl Checker<'_, '_, '_> {
         (param, given): (&[Type], &[Type]),
         free: &[String],
         found: &mut Bound,
+        view_failed: &mut bool,
     ) -> bool {
         param.len() == given.len()
             && param
                 .iter()
                 .zip(given)
-                .all(|(p, g)| self.unify(p, g, free, found))
+                .all(|(p, g)| self.unify_view(p, g, free, found, view_failed))
     }
 }
 
