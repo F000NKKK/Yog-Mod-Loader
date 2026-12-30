@@ -1696,6 +1696,18 @@ mod Caller {
         if (forwarded.IsErr()) { return 9u64; }
         return forwarded.Unwrap();
     }
+    public static u64 Authored(u16 value) {
+        let mut authored = new List<u16>();
+        let empty = Imports.ForwardLevels(in authored);
+        if (empty.IsErr() || empty.Unwrap() != 0u64) { return 7u64; }
+        authored.Add(value);
+        let first = Imports.ForwardLevels(in authored);
+        if (first.IsErr() || first.Unwrap() != (u64)value) { return 8u64; }
+        authored.Add(65535u16);
+        let second = Imports.ForwardLevels(in authored);
+        if (second.IsErr() || authored.Count != 2 || authored[0] != value) { return 9u64; }
+        return second.Unwrap();
+    }
     public static u64 Entries(u8 mode, u64 value, string label) {
         let reply = Imports.Entries(mode,value,label);
         if (reply == null) { return 4u64; }
@@ -1744,6 +1756,7 @@ mod Caller {
     )
     .unwrap_or_else(|e| panic!("{e:#?}"));
     assert_eq!(output.code.matches("call_export_list_result").count(), 2);
+    assert!(output.code.contains("Cow::Borrowed(&(v_authored)[..])"));
     assert!(!output.code.contains(".clone()"));
     let f = Fixture::new();
     let api = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1787,7 +1800,7 @@ mod Caller {
             String::from_utf8_lossy(&result.stderr)
         );
         let report = String::from_utf8_lossy(&result.stdout);
-        assert!(report.contains("PASS 143 exact collection provider calls"));
+        assert!(report.contains("PASS 155 exact collection provider calls"));
         println!("{profile:?}: {report}");
     }
 }

@@ -21,6 +21,7 @@ mod vector;
 pub(super) use binary_plan::checked_binary;
 pub(super) use body::Body;
 pub(super) use collection_scalar::{float_equality, key_expression};
+pub(super) use collections::contiguous_slice;
 pub(super) use owned::new_record_with;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -313,10 +314,8 @@ impl Scope<'_> {
     pub(super) fn collection_item(&self, item: &Type) -> Result<String> {
         if let Some(record) = self.record_name(item) {
             Ok(format!("Ys{record}"))
-        } else if item == &Type::U8 {
-            Ok("u8".into())
         } else {
-            Ok(collection_scalar::scalar(item)?.into())
+            Ok(local_scalar(item)?.into())
         }
     }
 
@@ -758,7 +757,10 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                 (Type::I32, Type::I64)
                     | (Type::I64, Type::I32)
                     | (Type::U8 | Type::U32 | Type::U64, Type::I32 | Type::I64)
-                    | (Type::U8 | Type::U32 | Type::I32 | Type::I64, Type::U64)
+                    | (
+                        Type::U8 | Type::U16 | Type::U32 | Type::I32 | Type::I64,
+                        Type::U64
+                    )
                     | (Type::I32 | Type::I64, Type::U8)
                     | (Type::I8 | Type::I16 | Type::U16, Type::I32 | Type::I64)
                     | (Type::I32 | Type::I64, Type::I8 | Type::I16 | Type::U16)

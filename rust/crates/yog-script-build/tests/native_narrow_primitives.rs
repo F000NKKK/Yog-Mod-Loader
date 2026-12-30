@@ -11,6 +11,7 @@ public sealed class NarrowPrimitives {
     public static i32 WidenByte(i8 value) => (i32)value;
     public static i32 WidenWord(i16 value) => (i32)value;
     public static i32 WidenUnsigned(u16 value) => (i32)value;
+    public static u64 WidenUnsigned64(u16 value) => (u64)value;
 }
 "#;
 
@@ -28,6 +29,7 @@ fn main() {{
         assert_eq!(YsNarrowPrimitives::ys_WidenByte(YsNarrowPrimitives::ys_SignedByte(value)), (value as i8) as i32);
         assert_eq!(YsNarrowPrimitives::ys_WidenWord(YsNarrowPrimitives::ys_SignedWord(value)), (value as i16) as i32);
         assert_eq!(YsNarrowPrimitives::ys_WidenUnsigned(YsNarrowPrimitives::ys_UnsignedWord(value)), (value as u16) as i32);
+        assert_eq!(YsNarrowPrimitives::ys_WidenUnsigned64(YsNarrowPrimitives::ys_UnsignedWord(value)), u64::from(value as u16));
     }}
 }}"#)).unwrap();
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
@@ -60,6 +62,7 @@ fn narrow_scalars_match_the_real_jvm() {
             if (t.NarrowPrimitivesScript.NarrowPrimitives.WidenByte(t.NarrowPrimitivesScript.NarrowPrimitives.SignedByte(value)) != (byte)value) return "byte";
             if (t.NarrowPrimitivesScript.NarrowPrimitives.WidenWord(t.NarrowPrimitivesScript.NarrowPrimitives.SignedWord(value)) != (short)value) return "word";
             if (t.NarrowPrimitivesScript.NarrowPrimitives.WidenUnsigned(t.NarrowPrimitivesScript.NarrowPrimitives.UnsignedWord(value)) != (value & 65535)) return "unsigned";
+            if (t.NarrowPrimitivesScript.NarrowPrimitives.WidenUnsigned64(t.NarrowPrimitivesScript.NarrowPrimitives.UnsignedWord(value)) != (value & 65535L)) return "unsigned64";
         }
         return "PASS";
     }).get()"#,

@@ -25,18 +25,18 @@ pub(super) fn borrow_list(
     shape: &ShapeNode,
     types: &Types,
     scope: &Scope<'_>,
-) -> Result<String> {
-    let projection = project(e, types, scope)
-        .ok_or("verified list request requires a checked readonly projection")??;
-    if projection.borrowed_text
-        || !matches!(projection.kind, Kind::Sequence { element: actual, shape: Some(actual_shape), bytes: false } if actual == element && actual_shape == shape)
-    {
-        return Err("verified list request requires its exact owned decoded element layout".into());
-    }
-    Ok(format!(
-        "::std::borrow::Cow::Borrowed(({}).as_slice())",
-        projection.place
-    ))
+) -> Option<Result<String>> {
+    Some(project(e, types, scope)?.and_then(|projection| {
+        if projection.borrowed_text
+            || !matches!(projection.kind, Kind::Sequence { element: actual, shape: Some(actual_shape), bytes: false } if actual == element && actual_shape == shape)
+        {
+            return Err("verified list request requires its exact owned decoded element layout".into());
+        }
+        Ok(format!(
+            "::std::borrow::Cow::Borrowed(({}).as_slice())",
+            projection.place
+        ))
+    }))
 }
 
 /// The verified decoded storage corresponding to one checked path.

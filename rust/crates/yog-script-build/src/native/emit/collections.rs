@@ -296,14 +296,25 @@ impl ListCall<'_, '_> {
 
 /// Only borrowed, checked contiguous sources can be used without an iterator.
 fn source_slice(arg: &Arg, element: &Type, types: &Types, scope: &Scope<'_>) -> Result<String> {
-    if arg.pass != Some(Pass::In)
-        || !sequence_place(&arg.value, types, scope)
-        || types.operator(&arg.value).is_some()
-        || types.recast(&arg.value).is_some()
+    if arg.pass != Some(Pass::In) {
+        return Err("native list source must be a borrowed local array or list".into());
+    }
+    contiguous_slice(&arg.value, element, types, scope)
+}
+
+pub(in crate::native) fn contiguous_slice(
+    value: &Expr,
+    element: &Type,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    if !sequence_place(value, types, scope)
+        || types.operator(value).is_some()
+        || types.recast(value).is_some()
     {
         return Err("native list source must be a borrowed local array or list".into());
     }
-    let actual = ty(types, &arg.value)?;
+    let actual = ty(types, value)?;
     let item = match actual {
         Type::Array(item, 1) => item.as_ref(),
         _ => scope
@@ -315,15 +326,15 @@ fn source_slice(arg: &Arg, element: &Type, types: &Types, scope: &Scope<'_>) -> 
     if item != element {
         return Err("native list source element type differs".into());
     }
-    if let Some(conversion) = types.conversion(&arg.value)
+    if let Some(conversion) = types.conversion(value)
         && (conversion.owner != Type::own(yog_script_ids::system::ARRAY)
             || conversion.method != yog_script_ids::system::ARRAY_VIEW)
     {
         return Err("native list source conversion is unsupported".into());
     }
-    let place = if let Some(field) = scope.instance_field(&arg.value, types) {
+    let place = if let Some(field) = scope.instance_field(value, types) {
         format!("self.{}", super::ident("f", field)?)
-    } else if let ExprKind::Ident(name) = &arg.value.kind {
+    } else if let ExprKind::Ident(name) = &value.kind {
         super::ident("v", name)?
     } else {
         return Err("native sequence source must be a local or owned field".into());

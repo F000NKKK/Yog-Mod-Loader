@@ -903,6 +903,12 @@ mod Caller {
         let result = Imports.Values();
         if (result.IsErr()) { return 0u64; }
         let values = result.Unwrap();
+        let mut authored = new List<u16>();
+        authored.Add((u16)17);
+        let sent = Imports.ConsumeValues(in authored);
+        if (sent.IsErr()) { return 5u64; }
+        authored.Add((u16)19);
+        if (authored.Count != 2) { return 6u64; }
         let forwarded = Imports.ConsumeValues(in values);
         if (forwarded.IsErr()) { return 1u64; }
         let nested = Imports.OptionalValues();
@@ -918,6 +924,8 @@ mod Caller {
     }];
     let output = lower_project_with_imports(&files, &specs).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(output.code.contains("Cow::Borrowed((v_values).as_slice())"));
+    assert!(output.code.contains("Cow::Borrowed(&(v_authored)[..])"));
+    assert!(output.code.contains("Vec::<u16>::new()"));
     assert!(output.code.contains("checked non-null Rust import list"));
     assert!(output.prelude().contains("Cow<'_, [u16]>"));
     assert!(

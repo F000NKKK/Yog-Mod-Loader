@@ -199,7 +199,28 @@ impl Arguments<'_, '_> {
             {
                 return Err("verified Rust list import requires an exact readonly argument".into());
             }
-            return projection::borrow_list(&arg.value, element, shape, self.types, self.scope);
+            if let Some(projected) =
+                projection::borrow_list(&arg.value, element, shape, self.types, self.scope)
+            {
+                return projected;
+            }
+            // Authored scalar Lists use the same contiguous native layout.
+            // Non-identical carriers (such as authored classes or strings)
+            // require their own checked representation before they can be lent.
+            let RustLayout::Scalar { scalar } = element else {
+                return Err("verified list request needs a checked native element layout".into());
+            };
+            let expected =
+                scalar_type(*scalar).ok_or("unsupported verified list element scalar")?;
+            emit::local_scalar(&expected)?;
+            if !matches!(
+                self.types.of(&arg.value).and_then(|ty| self.scope.collections.checked(ty)),
+                Some((yog_script_analyze::CollectionKind::List, item)) if item == &expected
+            ) {
+                return Err("verified list request requires an exact concrete List".into());
+            }
+            let slice = emit::contiguous_slice(&arg.value, &expected, self.types, self.scope)?;
+            return Ok(format!("::std::borrow::Cow::Borrowed({slice})"));
         }
         self.value(arg, &field.layout)
     }
