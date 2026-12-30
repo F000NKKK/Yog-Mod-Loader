@@ -12,6 +12,9 @@ struct OptionalPairRequest { value: Option<u64>, flag: Option<bool> }
 #[derive(Schema)]
 #[data(crate = "::yog_api::yog_data")]
 struct ForwardEntriesRequest { entries: Vec<Vec<RootListEntry>>, label: String }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct NullableEntriesRequest { entries: Option<Vec<Vec<RootListEntry>>>, label: String }
 // Compare exact frames rather than float equality (signed zero and NaN payload).
 macro_rules! lender {
     ($name:ident, $ty:ty, $first:expr, $second:expr) => {
@@ -57,6 +60,18 @@ nullable_provider!(nullable_u64, u64, 0u64, u64::MAX);
 nullable_provider!(nullable_f32, f32, -0.0f32, f32::from_bits(0x7fc00001));
 nullable_provider!(nullable_f64, f64, -0.0f64, f64::from_bits(0x7ff8000000000001));
 nullable_provider!(nullable_bool, bool, false, true);
+#[yog_export]
+fn nullable_levels(value: Option<Vec<u16>>) -> Result<u64,String> {
+    Ok(value.map_or(0, |v| 1 + v.into_iter().map(u64::from).sum::<u64>()))
+}
+#[yog_export]
+fn nullable_entries(entries: Option<Vec<Vec<RootListEntry>>>, label: String) -> Result<u64,String> {
+    match entries {
+        None => Ok(2),
+        Some(entries) if entries.is_empty() => Ok(1),
+        Some(entries) => forward_entries(entries,label),
+    }
+}
 #[yog_export]
 fn optional_text(value: Option<String>) -> Result<u64,String> {
     Ok(value.map_or(0, |v| v.len() as u64 + 1))
@@ -130,6 +145,10 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
             let request=EntriesRequest::from_bytes(frame).expect("exact provider request");
             assert_eq!(request.to_bytes(),frame);
             if request.mode==4 { return status::NO_HANDLER; }
+        } else if id==address("root-list-probe:nullable_levels") {
+            assert_eq!(Option::<Vec<u16>>::from_bytes(frame).unwrap().to_bytes(),frame);
+        } else if id==address("root-list-probe:nullable_entries") {
+            assert_eq!(NullableEntriesRequest::from_bytes(frame).unwrap().to_bytes(),frame);
         } else if id==address("root-list-probe:optional_text") {
             assert_eq!(Option::<String>::from_bytes(frame).unwrap().to_bytes(),frame);
         } else if id==address("root-list-probe:optional_value") {
@@ -170,8 +189,8 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
 fn main() {
     let mut registry=unsafe { Registry::from_raw(&API) };
     for entry in yog_api::__yog_export_registry().lock().iter() { registry.provide_export("root-list-probe",entry); }
-    // Registration publishes twenty-eight service descriptors; count only runtime requests below.
-    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),28);
+    // Registration publishes thirty service descriptors; count only runtime requests below.
+    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),30);
     let mut calls=0;
     for label in ["","@texture:foo","@@literal","世界🌍","a\0b","abc"] {
         for present in [false,true] {
@@ -218,7 +237,8 @@ fn main() {
     }
     for value in [0u16,1,256,u16::MAX] {
         assert_eq!(ys_Authored(value), u64::from(value)+u64::from(u16::MAX));
-        calls+=1;
+        assert_eq!(ys_OptionalList(value), 1+u64::from(value)+u64::from(u16::MAX));
+        calls+=2;
     }
     assert_eq!(ys_LendI8(i8::MIN, i8::MAX),2);
     calls+=1;
@@ -244,11 +264,12 @@ fn main() {
         for value in [0u64, 1<<63, u64::MAX] {
             for mode in 0..5u8 {
                 assert_eq!(ys_Entries(mode,value,label),match mode {0=>value,1=>1,2=>2,3=>3,_=>4});
-                calls+=1;
+                assert_eq!(ys_OptionalEntries(mode,value,label),match mode {0=>value,1=>1,2=>2,3=>3,_=>4});
+                calls+=2;
             }
         }
     }
-    assert_eq!(calls,176);
-    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),359);
-    println!("PASS 359 exact collection and nullable provider calls");
+    assert_eq!(calls,270);
+    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),519);
+    println!("PASS 519 exact collection and nullable provider calls");
 }

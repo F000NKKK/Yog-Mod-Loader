@@ -5,6 +5,7 @@ use super::{
     emit::{self, Scope},
 };
 use yog_codegen_ys::interop::{FieldBinding, RecordBinding, RustLayout};
+use yog_data::schema::ShapeNode;
 use yog_script_analyze::{
     MethodUse, Type, Types,
     ast::{Arg, Expr, ExprKind, Param, Pass, TypeKind},
@@ -161,16 +162,17 @@ pub(super) fn call(
             .zip(&method.taken)
             .map(|((arg, field), wanted)| {
                 let actual = types.of(&arg.value);
-                let optional_scalar = match (&field.layout, wanted) {
+                let optional_value = match (&field.layout, wanted) {
                     (RustLayout::Optional { of }, Type::Nullable(item)) => {
-                        matches!(of.as_ref(), RustLayout::Scalar { scalar }
-                            if scalar_type(*scalar).as_ref() == Some(item.as_ref())
-                            && (emit::local_scalar(item).is_ok() || item.as_ref() == &Type::String))
-                            && (actual == Some(item.as_ref()) || actual == Some(&Type::Null))
+                        (actual == Some(item.as_ref()) || actual == Some(&Type::Null))
+                            && (matches!(of.as_ref(), RustLayout::Scalar { scalar }
+                                if scalar_type(*scalar).as_ref() == Some(item.as_ref())
+                                && (emit::local_scalar(item).is_ok() || item.as_ref() == &Type::String))
+                                || field.list_request().is_some_and(|(_, _, optional)| optional))
                     }
                     _ => false,
                 };
-                if actual != Some(wanted) && !optional_scalar {
+                if actual != Some(wanted) && !optional_value {
                     return Err("verified Rust import argument type mismatch".into());
                 }
                 generator.request_value(arg, field)
@@ -201,7 +203,7 @@ struct Arguments<'a, 's> {
 
 impl Arguments<'_, '_> {
     fn request_value(&self, arg: &Arg, field: &FieldBinding) -> Result<String> {
-        if let Some((element, shape)) = field.list_element() {
+        if let Some((element, shape, optional)) = field.list_request() {
             if arg.name.is_some()
                 || !matches!(arg.pass, None | Some(Pass::In))
                 || self.types.conversion(&arg.value).is_some()
@@ -209,30 +211,47 @@ impl Arguments<'_, '_> {
             {
                 return Err("verified Rust list import requires an exact readonly argument".into());
             }
-            if let Some(projected) =
-                projection::borrow_list(&arg.value, element, shape, self.types, self.scope)
-            {
-                return projected;
+            if optional {
+                if matches!(arg.value.kind, ExprKind::Null) {
+                    return Ok("None".into());
+                }
+                if let Some(projected) = projection::borrow_optional_list(
+                    &arg.value, element, shape, self.types, self.scope,
+                ) {
+                    return projected;
+                }
             }
-            // Authored scalar Lists use the same contiguous native layout.
-            // Non-identical carriers (such as authored classes or strings)
-            // require their own checked representation before they can be lent.
-            let RustLayout::Scalar { scalar } = element else {
-                return Err("verified list request needs a checked native element layout".into());
-            };
-            let expected =
-                scalar_type(*scalar).ok_or("unsupported verified list element scalar")?;
-            emit::local_scalar(&expected)?;
-            if !matches!(
-                self.types.of(&arg.value).and_then(|ty| self.scope.collections.checked(ty)),
-                Some((yog_script_analyze::CollectionKind::List, item)) if item == &expected
-            ) {
-                return Err("verified list request requires an exact concrete List".into());
-            }
-            let slice = emit::contiguous_slice(&arg.value, &expected, self.types, self.scope)?;
-            return Ok(format!("::std::borrow::Cow::Borrowed({slice})"));
+            let borrowed = self.list_value(&arg.value, element, shape)?;
+            return Ok(if optional {
+                format!("Some({borrowed})")
+            } else {
+                borrowed
+            });
         }
         self.value(arg, &field.layout)
+    }
+
+    fn list_value(&self, value: &Expr, element: &RustLayout, shape: &ShapeNode) -> Result<String> {
+        if let Some(projected) =
+            projection::borrow_list(value, element, shape, self.types, self.scope)
+        {
+            return projected;
+        }
+        // Authored scalar Lists use the same contiguous native layout.
+        // Non-identical carriers require a checked representation before lending.
+        let RustLayout::Scalar { scalar } = element else {
+            return Err("verified list request needs a checked native element layout".into());
+        };
+        let expected = scalar_type(*scalar).ok_or("unsupported verified list element scalar")?;
+        emit::local_scalar(&expected)?;
+        if !matches!(
+            self.types.of(value).and_then(|ty| self.scope.collections.checked(ty)),
+            Some((yog_script_analyze::CollectionKind::List, item)) if item == &expected
+        ) {
+            return Err("verified list request requires an exact concrete List".into());
+        }
+        let slice = emit::contiguous_slice(value, &expected, self.types, self.scope)?;
+        Ok(format!("::std::borrow::Cow::Borrowed({slice})"))
     }
 
     fn value(&self, arg: &Arg, layout: &RustLayout) -> Result<String> {

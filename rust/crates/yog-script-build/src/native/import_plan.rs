@@ -126,13 +126,13 @@ fn record_generics(fields: &[FieldBinding], storage: RecordStorage) -> String {
     let mut generics = Vec::new();
     if fields.iter().any(|field| {
         contains_text(&field.layout)
-            && !(matches!(storage, RecordStorage::Request) && field.list_element().is_some())
+            && !(matches!(storage, RecordStorage::Request) && field.list_request().is_some())
     }) {
         generics.push("Text: ::yog_api::yog_data::Schema".to_owned());
     }
     if matches!(storage, RecordStorage::Request) {
         for (i, field) in fields.iter().enumerate() {
-            if field.list_element().is_some() {
+            if field.list_request().is_some() {
                 generics.push(format!("List{i}: ::yog_api::yog_data::Schema"));
             }
         }
@@ -285,11 +285,16 @@ impl Renderer<'_> {
     }
 
     fn request_type(&self, field: &FieldBinding) -> Result<String> {
-        if let Some((element, _)) = field.list_element() {
-            return Ok(format!(
+        if let Some((element, _, optional)) = field.list_request() {
+            let loan = format!(
                 "::std::borrow::Cow<'_, [{}]>",
                 self.ty(element, TextStorage::Owned)?
-            ));
+            );
+            return Ok(if optional {
+                format!("::std::option::Option<{loan}>")
+            } else {
+                loan
+            });
         }
         self.ty(&field.layout, TextStorage::Borrowed)
     }
@@ -323,9 +328,14 @@ impl Renderer<'_> {
                 return Err("native wire field has unsupported provider constraints".into());
             }
             let default = if field.required { "" } else { ", default" };
-            let ty = if matches!(storage, RecordStorage::Request) && field.list_element().is_some()
+            let ty = if matches!(storage, RecordStorage::Request)
+                && let Some((_, _, optional)) = field.list_request()
             {
-                format!("List{i}")
+                if optional {
+                    format!("::std::option::Option<List{i}>")
+                } else {
+                    format!("List{i}")
+                }
             } else {
                 self.ty(&field.layout, TextStorage::Generic)?
             };

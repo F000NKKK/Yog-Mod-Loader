@@ -65,6 +65,8 @@ import! {
         pub fn lend_f64(values: Vec<f64>) -> std::result::Result<i32, String>;
         pub fn lend_bool(values: Vec<bool>) -> std::result::Result<i32, String>;
         pub fn consume_nested(values: Vec<Vec<NestedStack>>, marker: String) -> std::result::Result<u64, String>;
+        pub fn nullable_values(values: Option<Vec<u16>>) -> std::result::Result<u64, String>;
+        pub fn nullable_nested(values: Option<Vec<Vec<NestedStack>>>, marker: String) -> std::result::Result<u64, String>;
         pub fn optional_values() -> std::result::Result<Option<Vec<Vec<NestedStack>>>, String>;
         pub fn network() -> std::result::Result<Option<NestedReply>, String>;
         pub fn nested(value: BorrowedEnvelope, marker: String) -> std::result::Result<Option<BorrowedEnvelope>, String>;
@@ -1105,4 +1107,62 @@ mod Caller {
     );
     assert!(output.code.contains("invoke(None)"));
     assert!(!output.code.contains(".clone()"));
+}
+
+#[test]
+fn nullable_list_requests_lend_exact_storage_without_erasing_null() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let specs =
+        ["nullable_values", "nullable_nested", "optional_values"].map(|name| NativeImportSpec {
+            metadata: &metadata,
+            address: match name {
+                "nullable_values" => "native-probe:nullable_values",
+                "nullable_nested" => "native-probe:nullable_nested",
+                _ => "native-probe:optional_values",
+            },
+            class_name: "Imports",
+            optional_transport: false,
+        });
+    let text = r#"
+using System.Collections.Generic;
+mod Caller {
+    public static u64 Read(u16 item, string marker) {
+        let mut values = new List<u16>();
+        let absent = Imports.NullableValues(null);
+        let empty = Imports.NullableValues(in values);
+        values.Add(item);
+        let present = Imports.NullableValues(in values);
+        let reply = Imports.OptionalValues();
+        if (reply.IsErr()) { return 0u64; }
+        let nested: List<List<NestedStack>>? = reply.Unwrap();
+        let forwarded = Imports.NullableNested(in nested, marker);
+        if (absent.IsErr() || empty.IsErr() || present.IsErr() || forwarded.IsErr()) { return 0u64; }
+        return absent.Unwrap() + empty.Unwrap() + present.Unwrap() + forwarded.Unwrap();
+    }
+}
+"#;
+    let compile = |text| {
+        lower_project_with_imports(
+            &[NativeSource {
+                name: "Caller.ys",
+                text,
+            }],
+            &specs,
+        )
+    };
+    let output = compile(text).unwrap_or_else(|e| panic!("{e:#?}")).code;
+    assert!(output.contains("::std::option::Option<::std::borrow::Cow<'_, [u16]>>"));
+    assert!(output.contains("Some(::std::borrow::Cow::Borrowed(&(v_values)[..]))"));
+    assert!(
+        output.contains(
+            "(v_nested).as_ref().map(|list| ::std::borrow::Cow::Borrowed(list.as_slice()))"
+        )
+    );
+    assert!(output.contains("::invoke(None)"));
+    assert!(!output.contains(".clone()"));
+    let mismatch = text
+        .replace("new List<u16>()", "new List<u32>()")
+        .replace("values.Add(item)", "values.Add((u32)item)");
+    assert!(compile(&mismatch).is_err());
 }

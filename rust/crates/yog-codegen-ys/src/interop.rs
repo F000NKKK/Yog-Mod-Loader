@@ -48,17 +48,30 @@ pub struct FieldBinding {
 }
 
 impl FieldBinding {
-    /// Elements of a nonnullable, ordinary list request; packed bytes are
-    /// a distinct contract and must not be inferred from the Rust layout.
-    pub fn list_element(&self) -> Option<(&RustLayout, &ShapeNode)> {
-        match (&self.layout, &self.shape) {
-            (RustLayout::List { of }, ShapeNode::List { of: shape }) => Some((of, shape)),
+    /// Exact ordinary list element and its nullable request envelope. Packed
+    /// bytes are a distinct contract, never inferred from the Rust layout.
+    pub fn list_request(&self) -> Option<(&RustLayout, &ShapeNode, bool)> {
+        let (layout, shape, optional) = match (&self.layout, &self.shape) {
+            (RustLayout::Optional { of }, ShapeNode::Optional { of: shape }) => {
+                (of.as_ref(), shape.as_ref(), true)
+            }
+            (layout, shape) => (layout, shape, false),
+        };
+        match (layout, shape) {
+            (RustLayout::List { of }, ShapeNode::List { of: shape }) => Some((of, shape, optional)),
             _ => None,
         }
     }
 
+    /// The nonnullable ordinary list element, retained for consumers that
+    /// handle only nonnullable list declarations.
+    pub fn list_element(&self) -> Option<(&RustLayout, &ShapeNode)> {
+        self.list_request()
+            .and_then(|(element, shape, optional)| (!optional).then_some((element, shape)))
+    }
+
     fn parameter_source(&self) -> String {
-        if self.list_element().is_some() {
+        if self.list_request().is_some() {
             format!(
                 "{} {} {}",
                 words::r#in::WORD.text,

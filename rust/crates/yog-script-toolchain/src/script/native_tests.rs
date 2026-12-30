@@ -1679,6 +1679,8 @@ yog_api::import! {
         pub fn nullable_f32(value: Option<f32>) -> std::result::Result<i32, String>;
         pub fn nullable_f64(value: Option<f64>) -> std::result::Result<i32, String>;
         pub fn nullable_bool(value: Option<bool>) -> std::result::Result<i32, String>;
+        pub fn nullable_levels(value: Option<Vec<u16>>) -> std::result::Result<u64, String>;
+        pub fn nullable_entries(entries: Option<Vec<Vec<RootListEntry>>>, label: String) -> std::result::Result<u64, String>;
         pub fn optional_text(value: Option<String>) -> std::result::Result<u64, String>;
         pub fn optional_value(value: Option<u64>) -> std::result::Result<u64, String>;
         pub fn optional_pair(value: Option<u64>, flag: Option<bool>) -> std::result::Result<u64, String>;
@@ -1727,6 +1729,30 @@ mod Caller {
         if (single.IsErr() || pair.IsErr() || missing.IsErr() || missing.Unwrap() != 0u64
             || zero.IsErr() || zero.Unwrap() != 3u64) { return 7u64; }
         return single.Unwrap() + pair.Unwrap();
+    }
+    public static u64 OptionalList(u16 value) {
+        let mut authored = new List<u16>();
+        let absent = Imports.NullableLevels(null);
+        let empty = Imports.NullableLevels(in authored);
+        authored.Add(value);
+        let present = Imports.NullableLevels(in authored);
+        authored.Add(65535u16);
+        let repeated = Imports.NullableLevels(in authored);
+        if (absent.IsErr() || absent.Unwrap() != 0u64 || empty.IsErr() || empty.Unwrap() != 1u64 ||
+            present.IsErr() || present.Unwrap() != 1u64 + (u64)value || repeated.IsErr() || authored.Count != 2) { return 7u64; }
+        return repeated.Unwrap();
+    }
+    public static u64 OptionalEntries(u8 mode, u64 value, string label) {
+        let reply = Imports.Entries(mode,value,label);
+        if (reply == null) { return 4u64; }
+        if (reply.IsErr()) { return 3u64; }
+        let entries: List<List<RootListEntry>>? = reply.Unwrap();
+        let forwarded = Imports.NullableEntries(in entries,label);
+        if (forwarded.IsErr()) { return 6u64; }
+        let actual = forwarded.Unwrap();
+        if (entries == null) { return actual == 2u64 ? 2u64 : 6u64; }
+        if (entries.Count == 0) { return actual == 1u64 ? 1u64 : 6u64; }
+        return actual == value && entries[0][1].Amount == actual ? actual : 6u64;
     }
     public static u16 Levels(u8 mode, i32 index) {
         let reply = Imports.Levels(mode);
@@ -1822,6 +1848,18 @@ mod Caller {
         .map(|ty| format!("root-list-probe:nullable_{ty}")),
     );
     let mut specs = vec![
+        NativeImportSpec {
+            metadata: &metadata,
+            address: "root-list-probe:nullable_levels",
+            class_name: "Imports",
+            optional_transport: false,
+        },
+        NativeImportSpec {
+            metadata: &metadata,
+            address: "root-list-probe:nullable_entries",
+            class_name: "Imports",
+            optional_transport: false,
+        },
         NativeImportSpec {
             metadata: &metadata,
             address: "root-list-probe:optional_text",
@@ -1924,7 +1962,7 @@ mod Caller {
             String::from_utf8_lossy(&result.stderr)
         );
         let report = String::from_utf8_lossy(&result.stdout);
-        assert!(report.contains("PASS 359 exact collection and nullable provider calls"));
+        assert!(report.contains("PASS 519 exact collection and nullable provider calls"));
         println!("{profile:?}: {report}");
     }
 }

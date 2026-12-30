@@ -39,6 +39,38 @@ pub(super) fn borrow_list(
     }))
 }
 
+/// A nullable decoded list retains the original Option and lends its
+/// storage only when present. Null and an empty collection stay distinct.
+pub(super) fn borrow_optional_list(
+    e: &Expr,
+    element: &RustLayout,
+    shape: &ShapeNode,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    let ExprKind::Ident(owner) = &e.kind else {
+        return None;
+    };
+    let (binding, item) = scope.nullable_values.get(owner)?;
+    if types.local_binding(e) != Some(*binding)
+        || !matches!(types.of(e), Some(Type::Nullable(inner)) if inner.as_ref() == item)
+    {
+        return None;
+    }
+    let (_, kind) = root_lists(scope).find(|(_, kind)| kind.checked(item, scope))?;
+    Some((|| {
+        if !matches!(kind, Kind::Sequence { element: actual, shape: Some(actual_shape), bytes: false }
+            if actual == element && actual_shape == shape)
+        {
+            return Err("verified nullable list requires its exact decoded element layout".into());
+        }
+        let place = emit::ident("v", owner)?;
+        Ok(format!(
+            "({place}).as_ref().map(|list| ::std::borrow::Cow::Borrowed(list.as_slice()))"
+        ))
+    })())
+}
+
 /// The verified decoded storage corresponding to one checked path.
 #[derive(Clone, Copy)]
 enum Kind<'a> {
