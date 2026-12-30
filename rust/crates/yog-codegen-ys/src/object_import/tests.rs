@@ -33,6 +33,7 @@ fn snapshot() -> ImportMetadata {
         result_contracts: vec![],
         result_layouts: vec![],
         object_interfaces: Some(compiled_views()),
+        object_templates: None,
     }
 }
 
@@ -146,6 +147,7 @@ fn previous_function_only_metadata_still_decodes_without_object_views() {
         let decoded = decode_import_metadata(encoded).unwrap();
         assert_eq!(decoded, current);
         assert!(decoded.object_interfaces.is_none());
+        assert!(decoded.object_templates.is_none());
         assert_eq!(
             ObjectImports::from_metadata("probe", &decoded)
                 .unwrap()
@@ -154,4 +156,108 @@ fn previous_function_only_metadata_still_decodes_without_object_views() {
             0
         );
     }
+}
+
+fn collection_templates() -> Vec<ObjectInterfaceTemplate> {
+    let source = "namespace Probe; public record struct Row(i64 Id);";
+    let parsed = parse("Contract.ys", source);
+    ["ICollection", "IEnumerable", "IEnumerator"]
+        .into_iter()
+        .map(|name| {
+            yog_script_analyze::describe_object_interface_template(
+                "Contract.ys",
+                source,
+                &parsed.file,
+                &[],
+                name,
+                1,
+            )
+            .unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn actual_collection_templates_roundtrip_without_becoming_live_views() {
+    let mut snapshot = snapshot();
+    let templates = collection_templates();
+    snapshot.object_templates = Some(templates.clone());
+    let bytes = yog_data::to_bytes(&snapshot);
+    let source = yog_data::to_text(&snapshot);
+    for encoded in [bytes.as_slice(), source.as_bytes()] {
+        let decoded = decode_import_metadata(encoded).unwrap();
+        assert_eq!(decoded, snapshot);
+        let index = ObjectImports::from_metadata("probe", &decoded).unwrap();
+        assert_eq!(index.templates().count(), 3);
+        for template in &templates {
+            assert_eq!(index.template(&template.identity), Some(template));
+            assert!(index.view(&template.identity).is_none());
+            for member in &template.members {
+                assert!(
+                    index
+                        .address(&template.identity, &member.dispatch_signature())
+                        .is_none()
+                );
+            }
+        }
+        let collection = index
+            .template("System.Collections.Generic.ICollection<$0>")
+            .unwrap();
+        assert_eq!(
+            collection.bases,
+            ["System.Collections.Generic.IEnumerable<$0>"]
+        );
+        assert!(
+            collection
+                .members
+                .iter()
+                .any(|m| m.signature() == "Add($0):void")
+        );
+        let enumerable = index
+            .template("System.Collections.Generic.IEnumerable<$0>")
+            .unwrap();
+        assert_eq!(
+            enumerable.generics[0].variance,
+            Some(yog_event::bus::ObjectVariance::Out)
+        );
+        assert_eq!(
+            enumerable.members[0].result,
+            "System.Collections.Generic.IEnumerator<$0>"
+        );
+        let cursor = index
+            .template("System.Collections.Generic.IEnumerator<$0>")
+            .unwrap();
+        assert_eq!(cursor.bases, ["System.IDisposable"]);
+        assert!(
+            cursor
+                .members
+                .iter()
+                .any(|m| m.signature() == "get:Current():$0")
+        );
+    }
+}
+
+#[test]
+fn malformed_template_and_open_dispatch_are_refused() {
+    let mut snapshot = snapshot();
+    let templates = collection_templates();
+    let collection = templates[0].clone();
+    snapshot.object_templates = Some(vec![collection.clone(), collection.clone()]);
+    assert!(ObjectImports::from_metadata("probe", &snapshot).is_err());
+    let mut invalid = collection.clone();
+    invalid.members[0].result = "$1".into();
+    snapshot.object_templates = Some(vec![invalid]);
+    assert!(ObjectImports::from_metadata("probe", &snapshot).is_err());
+    let mut invalid = collection.clone();
+    invalid.members[0].declared_by = "Other.Contract".into();
+    snapshot.object_templates = Some(vec![invalid]);
+    assert!(ObjectImports::from_metadata("probe", &snapshot).is_err());
+    let open = ObjectInterface {
+        identity: collection.identity.clone(),
+        members: collection.members,
+    };
+    assert!(open.address("probe", &open.members[0]).is_none());
+    snapshot.object_templates = None;
+    snapshot.object_interfaces = Some(vec![open]);
+    assert!(ObjectImports::from_metadata("probe", &snapshot).is_err());
 }

@@ -38,7 +38,10 @@ pub struct ImportContract {
 }
 
 mod object_contract;
-pub use object_contract::{ObjectInterface, ObjectMember, ObjectMemberKind};
+pub use object_contract::{
+    ObjectInterface, ObjectInterfaceTemplate, ObjectMember, ObjectMemberKind, ObjectTypeParameter,
+    ObjectVariance,
+};
 
 mod result_contract;
 pub use result_contract::{ResultContractDescription, ResultContractProbe, ResultImportContract};
@@ -63,6 +66,9 @@ pub struct ImportMetadata {
     /// function-only dependency snapshots have no object views. Omit the
     /// field in function-only exports to preserve their exact encoded form.
     pub object_interfaces: Option<Vec<ObjectInterface>>,
+    /// Open declaration templates for source generation, never dispatch routes.
+    /// Omitted by function-only and older packages.
+    pub object_templates: Option<Vec<ObjectInterfaceTemplate>>,
 }
 
 /// Every address under `prefix` (`pipes:`, `yog:event/player/`; empty: all).

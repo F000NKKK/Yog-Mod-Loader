@@ -55,9 +55,41 @@ pub struct ObjectInterface {
 
 impl ObjectInterface {
     pub fn address(&self, provider: &str, member: &ObjectMember) -> Option<String> {
-        if !self.members.contains(member) {
+        if self.identity.contains('$')
+            || member.declared_by.contains('$')
+            || member.result.contains('$')
+            || member.parameters.iter().any(|(_, ty)| ty.contains('$'))
+            || !self.members.contains(member)
+        {
             return None;
         }
         yog_ids::object_method_address(provider, &self.identity, &member.dispatch_signature())
     }
+}
+
+/// An interface declaration as checked by the language, not a live view.
+/// Generic placeholders are positional `$0`, `$1`, ... in checked types.
+/// Only its own members and direct base contracts are present here.
+#[derive(Debug, Clone, PartialEq, Eq, Schema)]
+pub struct ObjectInterfaceTemplate {
+    pub namespace: Vec<String>,
+    pub name: String,
+    pub identity: String,
+    pub generics: Vec<ObjectTypeParameter>,
+    pub bases: Vec<String>,
+    pub members: Vec<ObjectMember>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Schema)]
+pub struct ObjectTypeParameter {
+    pub name: String,
+    pub variance: Option<ObjectVariance>,
+    /// Checked type bounds or the language constraints class, struct, new().
+    pub constraints: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Schema)]
+pub enum ObjectVariance {
+    In,
+    Out,
 }

@@ -322,3 +322,63 @@ public interface ICombined : ILeft {}
         after.address("provider", &after.members[1])
     );
 }
+
+#[test]
+fn open_contract_preserves_actual_declared_bases_and_members() {
+    let source = r#"
+using System.Collections.Generic;
+namespace Probe;
+public interface IParent<T> { T Get(); }
+public interface IChild<T> : IParent<List<T>> { T Current { get; set; } }
+"#;
+    let file = crate::parse("Contract.ys", source);
+    assert!(file.problems.is_empty(), "{:?}", file.problems);
+    let child =
+        describe_object_interface_template("Contract.ys", source, &file.file, &[], "IChild", 1)
+            .unwrap();
+    assert_eq!(child.identity, "Probe.IChild<$0>");
+    assert_eq!(child.generics[0].name, "T");
+    assert_eq!(
+        child.bases,
+        ["Probe.IParent<System.Collections.Generic.List<$0>>"]
+    );
+    assert_eq!(
+        child
+            .members
+            .iter()
+            .map(ObjectMember::signature)
+            .collect::<Vec<_>>(),
+        ["get:Current():$0", "set:Current($0):void"]
+    );
+    let parent =
+        describe_object_interface_template("Contract.ys", source, &file.file, &[], "IParent", 1)
+            .unwrap();
+    assert_eq!(parent.members[0].signature(), "Get():$0");
+    let closed = describe(source, Type::Own("IChild".into(), vec![Type::I32])).unwrap();
+    assert!(closed.members.iter().any(|m| m.dispatch_signature() ==
+        "Probe.IParent<System.Collections.Generic.List<i32>>::Get():System.Collections.Generic.List<i32>"));
+    assert!(
+        describe(
+            source,
+            Type::Own("IChild".into(), vec![Type::Param("$0".into())])
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn open_contract_retains_variance_and_constraints() {
+    let source = r#"
+namespace Probe;
+public interface IMarker {}
+public interface IValue<out T> where T : class, IMarker { T Get(); }
+"#;
+    let file = crate::parse("Contract.ys", source);
+    assert!(file.problems.is_empty(), "{:?}", file.problems);
+    let contract =
+        describe_object_interface_template("Contract.ys", source, &file.file, &[], "IValue", 1)
+            .unwrap();
+    assert_eq!(contract.generics[0].variance, Some(ObjectVariance::Out));
+    assert_eq!(contract.generics[0].constraints, ["class", "Probe.IMarker"]);
+    assert_eq!(contract.members[0].signature(), "Get():$0");
+}

@@ -93,6 +93,7 @@ fn write_contracts(
             result_contracts: vec![],
             result_layouts: vec![],
             object_interfaces: None,
+            object_templates: None,
         };
         return write_file(&destination, &yog_data::to_bytes(&metadata));
     }
@@ -232,9 +233,66 @@ mod contract_tests {
         write_contracts(&directory, "yog_pipes_exports", "yog-pipes", true).unwrap();
         let actual = fs::read(directory.join(yog_ids::file::EXPORT_CONTRACTS)).unwrap();
         let previous = fs::read(vlsi.join("imports/pipes.ydata")).unwrap();
+        let actual = decode_import_metadata(&actual).unwrap();
+        let previous = decode_import_metadata(&previous).unwrap();
+        // The historical VLSI snapshot predates tuple and enum layout support.
+        // Existing contracts and layouts must remain exact; newly supported
+        // layouts are additive and must not disappear from the compiled package.
+        assert_eq!(actual.contracts, previous.contracts);
+        assert_eq!(actual.result_contracts, previous.result_contracts);
+        assert_eq!(actual.object_interfaces, previous.object_interfaces);
+        assert_eq!(actual.object_templates, previous.object_templates);
+        assert_eq!(actual.requests.len(), previous.requests.len() + 3);
         assert_eq!(
-            decode_import_metadata(&actual).unwrap(),
-            decode_import_metadata(&previous).unwrap()
+            actual.result_layouts.len(),
+            previous.result_layouts.len() + 4
+        );
+        for layout in &previous.requests {
+            assert!(
+                actual.requests.contains(layout),
+                "request layout changed: {}",
+                layout.address
+            );
+        }
+        for layout in &previous.result_layouts {
+            assert!(
+                actual.result_layouts.contains(layout),
+                "result layout changed: {}",
+                layout.address
+            );
+        }
+        let added_requests = actual
+            .requests
+            .iter()
+            .filter(|layout| !previous.requests.contains(layout))
+            .map(|layout| layout.address.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        let added_results = actual
+            .result_layouts
+            .iter()
+            .filter(|layout| !previous.result_layouts.contains(layout))
+            .map(|layout| layout.address.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            added_requests,
+            [
+                "yog-pipes:broadcast",
+                "yog-pipes:post",
+                "yog-pipes:register_kind",
+            ]
+            .into_iter()
+            .collect()
+        );
+        assert_eq!(
+            added_results,
+            [
+                "yog-pipes:indication",
+                "yog-pipes:latest",
+                "yog-pipes:pipe_info",
+                "yog-pipes:receive",
+            ]
+            .into_iter()
+            .collect()
         );
         assert!(!directory.join("examples").exists());
         let list = crate::cli::cargo_command()

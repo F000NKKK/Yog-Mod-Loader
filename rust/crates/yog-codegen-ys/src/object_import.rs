@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use yog_event::bus::{ImportMetadata, ObjectInterface, ObjectMember};
+use yog_event::bus::{ImportMetadata, ObjectInterface, ObjectInterfaceTemplate, ObjectMember};
 
 /// Indexed, checked contract declarations for one resolved dependency.
 /// The provider is supplied by the dependency resolver, not the snapshot.
@@ -12,6 +12,7 @@ use yog_event::bus::{ImportMetadata, ObjectInterface, ObjectMember};
 pub struct ObjectImports {
     provider: String,
     views: BTreeMap<String, ObjectInterface>,
+    templates: BTreeMap<String, ObjectInterfaceTemplate>,
 }
 
 impl ObjectImports {
@@ -35,9 +36,23 @@ impl ObjectImports {
                 return Err(format!("duplicate object interface {}", view.identity));
             }
         }
+        let mut templates = BTreeMap::new();
+        for template in metadata.object_templates.as_deref().unwrap_or_default() {
+            validate_template(template)?;
+            if templates
+                .insert(template.identity.clone(), template.clone())
+                .is_some()
+            {
+                return Err(format!(
+                    "duplicate object interface template {}",
+                    template.identity
+                ));
+            }
+        }
         Ok(Self {
             provider: provider.to_owned(),
             views,
+            templates,
         })
     }
 
@@ -47,6 +62,15 @@ impl ObjectImports {
 
     pub fn view(&self, identity: &str) -> Option<&ObjectInterface> {
         self.views.get(identity)
+    }
+
+    /// Source declarations are indexed separately from closed dispatch views.
+    pub fn templates(&self) -> impl Iterator<Item = &ObjectInterfaceTemplate> {
+        self.templates.values()
+    }
+
+    pub fn template(&self, identity: &str) -> Option<&ObjectInterfaceTemplate> {
+        self.templates.get(identity)
     }
 
     /// Lookup uses the exact compiler-selected declaring interface and
@@ -65,23 +89,107 @@ impl ObjectImports {
 }
 
 fn validate_view(view: &ObjectInterface) -> Result<(), String> {
-    if view.identity.is_empty() {
-        return Err("empty object interface identity".into());
+    if !closed_type(&view.identity) {
+        return Err("empty or open object interface identity".into());
     }
     let mut slots = BTreeSet::new();
     for member in &view.members {
-        if member.declared_by.is_empty()
+        if !closed_type(&member.declared_by)
             || member.name.is_empty()
-            || member.result.is_empty()
+            || !closed_type(&member.result)
             || member
                 .parameters
                 .iter()
-                .any(|(name, ty)| name.is_empty() || ty.is_empty())
+                .any(|(name, ty)| name.is_empty() || !closed_type(ty))
         {
             return Err(format!("incomplete object member in {}", view.identity));
         }
         if !slots.insert(member.dispatch_signature()) {
             return Err(format!("duplicate object member in {}", view.identity));
+        }
+    }
+    Ok(())
+}
+
+fn closed_type(ty: &str) -> bool {
+    !ty.is_empty() && !ty.contains('$')
+}
+
+/// Template variables are positional and scoped to their owner. This is a
+/// metadata boundary check, not a second language parser; the analyzer
+/// remains the source of truth for semantic types and constraints.
+fn template_type(ty: &str, arity: usize) -> bool {
+    !ty.is_empty()
+        && ty.split('$').skip(1).all(|variable| {
+            let digits = variable.bytes().take_while(u8::is_ascii_digit).count();
+            let token = &variable[..digits];
+            !token.is_empty()
+                && (token.len() == 1 || !token.starts_with('0'))
+                && token.parse::<usize>().is_ok_and(|index| index < arity)
+                && variable[digits..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| matches!(c, ',' | '>' | '?' | '[' | ')'))
+        })
+}
+
+fn validate_template(template: &ObjectInterfaceTemplate) -> Result<(), String> {
+    let invalid = || format!("invalid object interface template {}", template.identity);
+    let arity = template.generics.len();
+    let mut nominal = template
+        .namespace
+        .iter()
+        .map(String::as_str)
+        .chain(std::iter::once(template.name.as_str()))
+        .map(|name| {
+            if yog_script_analyze::spelling::is_keyword(name) {
+                format!("@{name}")
+            } else {
+                name.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(".");
+    if arity > 0 {
+        nominal.push('<');
+        nominal.push_str(
+            &(0..arity)
+                .map(|i| format!("${i}"))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        nominal.push('>');
+    }
+    let mut parameters = BTreeSet::new();
+    if template.identity != nominal
+        || template.name.is_empty()
+        || template.namespace.iter().any(String::is_empty)
+        || template.generics.iter().any(|p| {
+            p.name.is_empty()
+                || !parameters.insert(&p.name)
+                || p.constraints
+                    .iter()
+                    .any(|bound| !template_type(bound, arity))
+        })
+        || template
+            .bases
+            .iter()
+            .any(|base| !template_type(base, arity))
+    {
+        return Err(invalid());
+    }
+    let mut slots = BTreeSet::new();
+    for member in &template.members {
+        if member.declared_by != template.identity
+            || member.name.is_empty()
+            || !template_type(&member.result, arity)
+            || member
+                .parameters
+                .iter()
+                .any(|(name, ty)| name.is_empty() || !template_type(ty, arity))
+            || !slots.insert(member.signature())
+        {
+            return Err(invalid());
         }
     }
     Ok(())

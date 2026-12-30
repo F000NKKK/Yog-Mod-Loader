@@ -245,8 +245,15 @@ its existing binary and text representation. Dependency discovery indexes
 only the exact provider, receiver view and fully qualified declaring slot;
 identical inherited slots are shared, conflicting or duplicate declarations
 are rejected. The index comes from the same package-resolved snapshot and
-manifest/lock-validated cache as value imports. It does not grant live
-reference permissions or emit unsupported source declarations.
+manifest/lock-validated cache as value imports. Open generic declarations
+are represented separately as optional interface templates: the actual
+declaration's namespace, direct bases, own members, variance and type
+constraints are extracted by the same checker. Type parameters use
+canonical positional placeholders, not author-specific names. A template
+can be cached and indexed for source generation, but neither a template
+nor any open type can be used as a live dispatch view. Old function-only
+packages still omit both optional fields. This does not grant live
+reference permissions or yet emit source declarations.
 
 Automatic proxy adoption, provider export discovery, declared-method
 generation and arbitrary generic import lowering are separate work. In particular,
@@ -676,8 +683,9 @@ adding another origin cannot change an existing slot's address. This is a
 semantic contract only: a
 subsequent generator must select value codecs or reference leases for each
 parameter and result, and emit the actual provider registration and consumer
-proxy. Open generic members, unsupported passing modes and ambiguous type
-declarations are refused rather than silently exported. The checker shares
+proxy. Open generic interface declarations are available as templates;
+open member dispatch, generic methods, unsupported passing modes and
+ambiguous type declarations are refused rather than silently exported. The checker shares
 immutable file directives by declaration identity, so aliases are resolved
 in the declaration file, including inherited generic bases, rather than in
 the consumer. Cyclic aliases and aliases that erase unsupported passing

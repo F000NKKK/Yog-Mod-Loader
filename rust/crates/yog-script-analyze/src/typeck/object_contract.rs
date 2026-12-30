@@ -7,11 +7,42 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{Allowed, Checker, Editor, Type, builtin, check_with_editor, own::TypeKey};
 use crate::ast::{self, Decl, DeclKind, Modifier};
 
-pub use yog_event::bus::{ObjectInterface, ObjectMember, ObjectMemberKind};
+pub use yog_event::bus::{
+    ObjectInterface, ObjectInterfaceTemplate, ObjectMember, ObjectMemberKind, ObjectTypeParameter,
+    ObjectVariance,
+};
+
+enum Query {
+    Closed(Type),
+    Template { name: String, arity: usize },
+}
+
+enum Checked {
+    Closed(ObjectInterface),
+    Template(ObjectInterfaceTemplate),
+}
 
 pub(super) struct Probe {
-    pub interface: Type,
-    pub result: Option<Result<ObjectInterface, String>>,
+    query: Query,
+    result: Option<Result<Checked>>,
+}
+
+impl Probe {
+    pub(super) fn finish(
+        &mut self,
+        checker: &mut Checker<'_, '_, '_>,
+        file: &[Decl],
+        others: &[&[Decl]],
+    ) {
+        self.result = Some(match &self.query {
+            Query::Closed(interface) => checker
+                .object_interface(interface, file, others)
+                .map(Checked::Closed),
+            Query::Template { name, arity } => checker
+                .object_template(name, *arity, file, others)
+                .map(Checked::Template),
+        });
+    }
 }
 
 /// Read a closed interface using the existing project type checker, not
@@ -25,6 +56,45 @@ pub fn describe_object_interface(
     others: &[&[Decl]],
     interface: &Type,
 ) -> Result<ObjectInterface, String> {
+    match describe(name, source, file, others, Query::Closed(interface.clone()))? {
+        Checked::Closed(value) => Ok(value),
+        Checked::Template(_) => Err("expected closed object contract".into()),
+    }
+}
+
+/// Read the actual open interface declaration, not a reconstruction from
+/// closed dispatch signatures. Generic arguments in the template are represented
+/// by positional tokens `$0`, `$1`, etc.; they never form a wire address.
+pub fn describe_object_interface_template(
+    name: &str,
+    source: &str,
+    file: &ast::File,
+    others: &[&[Decl]],
+    interface_name: &str,
+    generic_arity: usize,
+) -> Result<ObjectInterfaceTemplate, String> {
+    match describe(
+        name,
+        source,
+        file,
+        others,
+        Query::Template {
+            name: interface_name.to_owned(),
+            arity: generic_arity,
+        },
+    )? {
+        Checked::Template(value) => Ok(value),
+        Checked::Closed(_) => Err("expected open object contract".into()),
+    }
+}
+
+fn describe(
+    name: &str,
+    source: &str,
+    file: &ast::File,
+    others: &[&[Decl]],
+    query: Query,
+) -> Result<Checked> {
     // Alias expansion must not erase a passing mode before canonicalization.
     if std::iter::once(file.decls.as_slice())
         .chain(others.iter().copied())
@@ -39,7 +109,7 @@ pub fn describe_object_interface(
     }
     let mut report = yog_analysis::Report::new(name, source);
     let mut probe = Probe {
-        interface: interface.clone(),
+        query,
         result: None,
     };
     check_with_editor(
@@ -122,20 +192,25 @@ fn declarations<'a>(source: &'a [Decl], namespace: Vec<String>, out: &mut Declar
     }
 }
 
+fn contract_definitions<'a>(file: &'a [Decl], others: &[&'a [Decl]]) -> Declarations<'a> {
+    let mut definitions = Declarations::new();
+    for decls in std::iter::once(crate::system::DECLS.as_slice())
+        .chain(others.iter().copied())
+        .chain(std::iter::once(file))
+    {
+        declarations(decls, Vec::new(), &mut definitions);
+    }
+    definitions
+}
+
 impl Checker<'_, '_, '_> {
-    pub(super) fn object_interface(
+    fn object_interface(
         &mut self,
         interface: &Type,
         file: &[Decl],
         others: &[&[Decl]],
     ) -> Result<ObjectInterface> {
-        let mut definitions = Declarations::new();
-        for decls in std::iter::once(crate::system::DECLS.as_slice())
-            .chain(others.iter().copied())
-            .chain(std::iter::once(file))
-        {
-            declarations(decls, Vec::new(), &mut definitions);
-        }
+        let definitions = contract_definitions(file, others);
         let identity = self.contract_type(interface, &definitions)?;
         let mut members = BTreeMap::new();
         self.collect_object_members(
@@ -148,6 +223,102 @@ impl Checker<'_, '_, '_> {
         Ok(ObjectInterface {
             identity,
             members: members.into_values().collect(),
+        })
+    }
+
+    fn object_template(
+        &mut self,
+        name: &str,
+        arity: usize,
+        file: &[Decl],
+        others: &[&[Decl]],
+    ) -> Result<ObjectInterfaceTemplate> {
+        let definitions = contract_definitions(file, others);
+        let decl = self.contract_decl(name, arity, &definitions)?;
+        let DeclKind::Type {
+            word, header, body, ..
+        } = &decl.decl.kind
+        else {
+            return Err(format!("{name} is not an interface"));
+        };
+        if word.text != crate::words::interface::WORD.text {
+            return Err(format!("{name} is not an interface"));
+        }
+        if header.generics.iter().any(|g| g.lifetime)
+            || !header.bases.iter().all(exact_written_type)
+        {
+            return Err("unsupported lifetime or borrowed interface base".into());
+        }
+        let parameters = (0..arity).map(|i| format!("${i}")).collect::<BTreeSet<_>>();
+        let arguments = (0..arity)
+            .map(|i| Type::Param(format!("${i}")))
+            .collect::<Vec<_>>();
+        let interface = Type::Own(name.to_owned(), arguments.clone());
+        let identity = self.contract_type_in(&interface, &definitions, &parameters)?;
+        let context = self.context_of(name, &arguments);
+        let mut generics = header
+            .generics
+            .iter()
+            .map(|g| ObjectTypeParameter {
+                name: g.name.text.clone(),
+                variance: g.variance.map(|v| match v {
+                    ast::Variance::In => ObjectVariance::In,
+                    ast::Variance::Out => ObjectVariance::Out,
+                }),
+                constraints: Vec::new(),
+            })
+            .collect::<Vec<_>>();
+        for where_clause in &header.constraints {
+            let param = generics
+                .iter_mut()
+                .find(|g| g.name == where_clause.name.text)
+                .ok_or_else(|| format!("unknown interface generic {}", where_clause.name.text))?;
+            for constraint in &where_clause.bounds {
+                let bound = match constraint {
+                    ast::Constraint::Class => "class".to_owned(),
+                    ast::Constraint::Struct => "struct".to_owned(),
+                    ast::Constraint::New => "new()".to_owned(),
+                    ast::Constraint::Type(ty) if exact_written_type(ty) => {
+                        let ty = self.in_context(&context, |c| c.type_of(ty));
+                        self.contract_type_in(&ty, &definitions, &parameters)?
+                    }
+                    ast::Constraint::Type(_) => {
+                        return Err("unsupported interface constraint".into());
+                    }
+                };
+                param.constraints.push(bound);
+            }
+        }
+        let key = TypeKey::new(name, arity);
+        let bound = self.bound_of(name, &arguments);
+        let bases = self
+            .bases
+            .get(&key)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|base| self.contract_type_in(&base.substitute(&bound), &definitions, &parameters))
+            .collect::<Result<Vec<_>>>()?;
+        let mut members = Vec::new();
+        let mut signatures = BTreeSet::new();
+        for declaration in body {
+            let entries = self.in_context(&context, |c| {
+                c.object_members_of(declaration, &identity, &definitions, &parameters)
+            })?;
+            for member in entries {
+                if !signatures.insert(member.signature()) {
+                    return Err(format!("duplicate member slot in {identity}"));
+                }
+                members.push(member);
+            }
+        }
+        Ok(ObjectInterfaceTemplate {
+            namespace: decl.namespace.clone(),
+            name: name.to_owned(),
+            identity,
+            generics,
+            bases,
+            members,
         })
     }
 
@@ -175,7 +346,17 @@ impl Checker<'_, '_, '_> {
     }
 
     fn contract_type(&self, ty: &Type, defs: &Declarations<'_>) -> Result<String> {
+        self.contract_type_in(ty, defs, &BTreeSet::new())
+    }
+
+    fn contract_type_in(
+        &self,
+        ty: &Type,
+        defs: &Declarations<'_>,
+        parameters: &BTreeSet<String>,
+    ) -> Result<String> {
         match ty {
+            Type::Param(name) if parameters.contains(name) => Ok(name.clone()),
             Type::Own(name, args) => {
                 let decl = self.contract_decl(name, args.len(), defs)?;
                 let mut id = decl
@@ -191,7 +372,7 @@ impl Checker<'_, '_, '_> {
                 if !args.is_empty() {
                     let args = args
                         .iter()
-                        .map(|t| self.contract_type(t, defs))
+                        .map(|t| self.contract_type_in(t, defs, parameters))
                         .collect::<Result<Vec<_>>>()?;
                     id.push('<');
                     id.push_str(&args.join(","));
@@ -199,16 +380,19 @@ impl Checker<'_, '_, '_> {
                 }
                 Ok(id)
             }
-            Type::Nullable(inner) => Ok(format!("{}?", self.contract_type(inner, defs)?)),
+            Type::Nullable(inner) => Ok(format!(
+                "{}?",
+                self.contract_type_in(inner, defs, parameters)?
+            )),
             Type::Array(inner, rank) if *rank > 0 => Ok(format!(
                 "{}[{}]",
-                self.contract_type(inner, defs)?,
+                self.contract_type_in(inner, defs, parameters)?,
                 ",".repeat(rank - 1)
             )),
             Type::Tuple(items, _) => {
                 let items = items
                     .iter()
-                    .map(|t| self.contract_type(t, defs))
+                    .map(|t| self.contract_type_in(t, defs, parameters))
                     .collect::<Result<Vec<_>>>()?;
                 Ok(format!("({})", items.join(",")))
             }
@@ -255,7 +439,7 @@ impl Checker<'_, '_, '_> {
         let context = self.context_of(name, args);
         for declaration in body {
             let entries = self.in_context(&context, |c| {
-                c.object_members_of(declaration, &identity, defs)
+                c.object_members_of(declaration, &identity, defs, &BTreeSet::new())
             })?;
             for member in entries {
                 let slot = (member.signature(), member.declared_by.clone());
@@ -278,6 +462,7 @@ impl Checker<'_, '_, '_> {
         decl: &Decl,
         declared_by: &str,
         defs: &Declarations<'_>,
+        open: &BTreeSet<String>,
     ) -> Result<Vec<ObjectMember>> {
         if decl.has(Modifier::Private) {
             return Ok(Vec::new());
@@ -291,6 +476,7 @@ impl Checker<'_, '_, '_> {
                 ObjectMemberKind::Method,
                 declared_by,
                 defs,
+                open,
             )?]),
             DeclKind::Property {
                 ty,
@@ -303,7 +489,7 @@ impl Checker<'_, '_, '_> {
                     return Err("unsupported borrowed property type".into());
                 }
                 let ty = self.type_of(ty);
-                let ty = self.contract_type(&ty, defs)?;
+                let ty = self.contract_type_in(&ty, defs, open)?;
                 let mut members = Vec::new();
                 if value.is_some() && accessors.is_empty() {
                     members.push(ObjectMember {
@@ -347,7 +533,7 @@ impl Checker<'_, '_, '_> {
                     (ix.setter(), ObjectMemberKind::IndexSet),
                 ] {
                     if let Some(m) = method {
-                        members.push(self.object_method(m, kind, declared_by, defs)?);
+                        members.push(self.object_method(m, kind, declared_by, defs, open)?);
                     }
                 }
                 Ok(members)
@@ -362,6 +548,7 @@ impl Checker<'_, '_, '_> {
         kind: ObjectMemberKind,
         declared_by: &str,
         defs: &Declarations<'_>,
+        open: &BTreeSet<String>,
     ) -> Result<ObjectMember> {
         if !m.generics.is_empty()
             || m.params
@@ -376,9 +563,9 @@ impl Checker<'_, '_, '_> {
             .params
             .iter()
             .zip(params)
-            .map(|(p, ty)| Ok((p.name.text.clone(), self.contract_type(&ty, defs)?)))
+            .map(|(p, ty)| Ok((p.name.text.clone(), self.contract_type_in(&ty, defs, open)?)))
             .collect::<Result<Vec<_>>>()?;
-        let result = self.contract_type(&result, defs)?;
+        let result = self.contract_type_in(&result, defs, open)?;
         Ok(ObjectMember {
             declared_by: declared_by.to_owned(),
             kind,

@@ -48,7 +48,8 @@ mod nulls;
 mod object_contract;
 mod operators;
 pub use object_contract::{
-    ObjectInterface, ObjectMember, ObjectMemberKind, describe_object_interface,
+    ObjectInterface, ObjectInterfaceTemplate, ObjectMember, ObjectMemberKind, ObjectTypeParameter,
+    ObjectVariance, describe_object_interface, describe_object_interface_template,
 };
 mod overloads;
 mod own;
@@ -579,7 +580,7 @@ fn check_with_editor<'d>(
         inherit::check((&crate::system::DECLS, others), &file.decls, c.report);
     }
     if let Some(probe) = object_probe {
-        probe.result = Some(c.object_interface(&probe.interface, &file.decls, others));
+        probe.finish(&mut c, &file.decls, others);
     }
     (c.types, c.member_probe.and_then(|probe| probe.result))
 }

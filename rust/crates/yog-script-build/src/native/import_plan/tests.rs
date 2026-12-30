@@ -475,6 +475,16 @@ fn editor_reads_only_the_current_generated_dependency_cache() {
     .unwrap();
     let mut metadata = native_probe::__yog_import_metadata();
     metadata.object_interfaces = Some(vec![closed.clone()]);
+    let template = yog_script_analyze::describe_object_interface_template(
+        "Counter.ys",
+        source,
+        &parsed.file,
+        &[],
+        "ICounter",
+        1,
+    )
+    .unwrap();
+    metadata.object_templates = Some(vec![template.clone()]);
     let make = || DependencyImportSnapshot {
         mod_id: "native-probe".into(),
         package_id: "registry#native-probe-0.1.0".into(),
@@ -488,12 +498,21 @@ fn editor_reads_only_the_current_generated_dependency_cache() {
     assert!(imports.declarations().contains_key("NativeProbe.ys"));
     let object = imports.object_imports("native-probe").unwrap();
     assert_eq!(object.view(&closed.identity), Some(&closed));
+    assert_eq!(object.template(&template.identity), Some(&template));
+    assert!(object.view(&template.identity).is_none());
     let slot = "Probe.ICounter<i32>::Next(i32):i32";
     assert_eq!(
         object.address(&closed.identity, slot),
         yog_ids::object_method_address("native-probe", &closed.identity, slot)
     );
     let mut imports = imports;
+    let mut changed_template = metadata.clone();
+    changed_template.object_templates = None;
+    assert!(
+        imports
+            .add_dependency("native-probe", &changed_template)
+            .is_err()
+    );
     let mut altered = metadata.clone();
     altered.object_interfaces = None;
     assert!(imports.add_dependency("native-probe", &altered).is_err());
