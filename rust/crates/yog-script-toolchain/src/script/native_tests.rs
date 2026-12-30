@@ -1670,6 +1670,15 @@ yog_api::import! {
     from "root-list-probe" {
         pub fn levels(mode: u8) -> std::result::Result<Vec<u16>, String>;
         pub fn forward_levels(levels: Vec<u16>) -> std::result::Result<u64, String>;
+        pub fn lend_i8(values: Vec<i8>) -> std::result::Result<i32, String>;
+        pub fn lend_i16(values: Vec<i16>) -> std::result::Result<i32, String>;
+        pub fn lend_i32(values: Vec<i32>) -> std::result::Result<i32, String>;
+        pub fn lend_i64(values: Vec<i64>) -> std::result::Result<i32, String>;
+        pub fn lend_u32(values: Vec<u32>) -> std::result::Result<i32, String>;
+        pub fn lend_u64(values: Vec<u64>) -> std::result::Result<i32, String>;
+        pub fn lend_f32(values: Vec<f32>) -> std::result::Result<i32, String>;
+        pub fn lend_f64(values: Vec<f64>) -> std::result::Result<i32, String>;
+        pub fn lend_bool(values: Vec<bool>) -> std::result::Result<i32, String>;
         pub fn forward_entries(entries: Vec<Vec<RootListEntry>>, label: String) -> std::result::Result<u64, String>;
         pub fn entries(mode: u8, value: u64, label: String) -> std::result::Result<Option<Vec<Vec<RootListEntry>>>, String>;
     }
@@ -1721,38 +1730,74 @@ mod Caller {
         if (entries[0].Count != 2 || entries[0][1].Label != label) { return 5u64; }
         return entries[0][1].Amount == forwardedAmount ? forwardedAmount : 6u64;
     }
-}"#;
+"#;
+    let types = [
+        "i8", "i16", "i32", "i64", "u32", "u64", "f32", "f64", "bool",
+    ];
+    let mut program = program.to_owned();
+    for ty in types {
+        let mut method = ty.to_owned();
+        method.get_mut(0..1).unwrap().make_ascii_uppercase();
+        program.push_str(&format!(
+            r#"
+    public static i32 Lend{method}({ty} first, {ty} second) {{
+        let mut authored = new List<{ty}>();
+        let empty = Imports.Lend{method}(in authored);
+        if (empty.IsErr() || empty.Unwrap() != 0) {{ return -1; }}
+        authored.Add(first);
+        let one = Imports.Lend{method}(in authored);
+        if (one.IsErr() || one.Unwrap() != 1) {{ return -2; }}
+        authored.Add(second);
+        let two = Imports.Lend{method}(in authored);
+        if (two.IsErr() || authored.Count != 2) {{ return -3; }}
+        return two.Unwrap();
+    }}
+"#
+        ));
+    }
+    program.push('}');
+    let addresses: Vec<_> = types
+        .iter()
+        .map(|ty| format!("root-list-probe:lend_{ty}"))
+        .collect();
+    let mut specs = vec![
+        NativeImportSpec {
+            metadata: &metadata,
+            address: "root-list-probe:levels",
+            class_name: "Imports",
+            optional_transport: false,
+        },
+        NativeImportSpec {
+            metadata: &metadata,
+            address: "root-list-probe:entries",
+            class_name: "Imports",
+            optional_transport: true,
+        },
+        NativeImportSpec {
+            metadata: &metadata,
+            address: "root-list-probe:forward_levels",
+            class_name: "Imports",
+            optional_transport: false,
+        },
+        NativeImportSpec {
+            metadata: &metadata,
+            address: "root-list-probe:forward_entries",
+            class_name: "Imports",
+            optional_transport: false,
+        },
+    ];
+    specs.extend(addresses.iter().map(|address| NativeImportSpec {
+        metadata: &metadata,
+        address,
+        class_name: "Imports",
+        optional_transport: false,
+    }));
     let output = lower_project_with_imports(
         &[NativeSource {
             name: "Caller.ys",
-            text: program,
+            text: &program,
         }],
-        &[
-            NativeImportSpec {
-                metadata: &metadata,
-                address: "root-list-probe:levels",
-                class_name: "Imports",
-                optional_transport: false,
-            },
-            NativeImportSpec {
-                metadata: &metadata,
-                address: "root-list-probe:entries",
-                class_name: "Imports",
-                optional_transport: true,
-            },
-            NativeImportSpec {
-                metadata: &metadata,
-                address: "root-list-probe:forward_levels",
-                class_name: "Imports",
-                optional_transport: false,
-            },
-            NativeImportSpec {
-                metadata: &metadata,
-                address: "root-list-probe:forward_entries",
-                class_name: "Imports",
-                optional_transport: false,
-            },
-        ],
+        &specs,
     )
     .unwrap_or_else(|e| panic!("{e:#?}"));
     assert_eq!(output.code.matches("call_export_list_result").count(), 2);
@@ -1800,7 +1845,7 @@ mod Caller {
             String::from_utf8_lossy(&result.stderr)
         );
         let report = String::from_utf8_lossy(&result.stdout);
-        assert!(report.contains("PASS 155 exact collection provider calls"));
+        assert!(report.contains("PASS 182 exact collection provider calls"));
         println!("{profile:?}: {report}");
     }
 }

@@ -52,6 +52,15 @@ import! {
         pub fn scalar() -> std::result::Result<u64, String>;
         pub fn values() -> std::result::Result<Vec<u16>, String>;
         pub fn consume_values(values: Vec<u16>) -> std::result::Result<u64, String>;
+        pub fn lend_i8(values: Vec<i8>) -> std::result::Result<i32, String>;
+        pub fn lend_i16(values: Vec<i16>) -> std::result::Result<i32, String>;
+        pub fn lend_i32(values: Vec<i32>) -> std::result::Result<i32, String>;
+        pub fn lend_i64(values: Vec<i64>) -> std::result::Result<i32, String>;
+        pub fn lend_u32(values: Vec<u32>) -> std::result::Result<i32, String>;
+        pub fn lend_u64(values: Vec<u64>) -> std::result::Result<i32, String>;
+        pub fn lend_f32(values: Vec<f32>) -> std::result::Result<i32, String>;
+        pub fn lend_f64(values: Vec<f64>) -> std::result::Result<i32, String>;
+        pub fn lend_bool(values: Vec<bool>) -> std::result::Result<i32, String>;
         pub fn consume_nested(values: Vec<Vec<NestedStack>>, marker: String) -> std::result::Result<u64, String>;
         pub fn optional_values() -> std::result::Result<Option<Vec<Vec<NestedStack>>>, String>;
         pub fn network() -> std::result::Result<Option<NestedReply>, String>;
@@ -935,4 +944,71 @@ mod Caller {
     );
     assert!(output.prelude().contains("Cow<'_, [::std::vec::Vec<"));
     assert!(!output.code.contains(".clone()") && !output.code.contains(".to_owned()"));
+}
+
+#[test]
+fn authored_lists_lend_exact_scalar_storage() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    // Vec<u8> has a distinct packed-byte wire shape; exercise it separately.
+    let cases = [
+        "i8", "i16", "i32", "i64", "u32", "u64", "f32", "f64", "bool",
+    ];
+    for ty in cases {
+        let address = format!("native-probe:lend_{ty}");
+        let mut method = ty.to_owned();
+        method.get_mut(0..1).unwrap().make_ascii_uppercase();
+        let program = format!(
+            r#"
+using System.Collections.Generic;
+mod Caller {{
+    public static i32 Run({ty} first, {ty} second) {{
+        let mut authored = new List<{ty}>();
+        let empty = Imports.Lend{method}(in authored);
+        if (empty.IsErr() || empty.Unwrap() != 0) {{ return -1; }}
+        authored.Add(first);
+        let one = Imports.Lend{method}(in authored);
+        if (one.IsErr() || one.Unwrap() != 1) {{ return -2; }}
+        authored.Add(second);
+        let two = Imports.Lend{method}(in authored);
+        if (two.IsErr() || authored.Count != 2) {{ return -3; }}
+        return two.Unwrap();
+    }}
+}}
+"#
+        );
+        let generated = lower_project_with_imports(
+            &[NativeSource {
+                name: "Caller.ys",
+                text: &program,
+            }],
+            &[NativeImportSpec {
+                metadata: &metadata,
+                address: &address,
+                class_name: "Imports",
+                optional_transport: false,
+            }],
+        )
+        .unwrap_or_else(|e| panic!("{ty}: {e:#?}"));
+        assert!(
+            generated.prelude().contains(&format!("Cow<'_, [{ty}]>")),
+            "{ty}"
+        );
+        assert!(
+            generated.code.contains(&format!("Vec::<{ty}>::new()")),
+            "{ty}"
+        );
+        assert_eq!(
+            generated
+                .code
+                .matches("Cow::Borrowed(&(v_authored)[..])")
+                .count(),
+            3,
+            "{ty}"
+        );
+        assert!(
+            !generated.code.contains(".clone()") && !generated.code.contains(".to_owned()"),
+            "{ty}"
+        );
+    }
 }
