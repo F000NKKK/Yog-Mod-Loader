@@ -80,7 +80,7 @@ pub use model::Type;
 pub use nulls::leaves;
 pub(crate) use signature::signature_help;
 pub use templates::{MessageTemplate, holes};
-pub use types::{Message, MethodUse, OperatorUse, Quoted, Types};
+pub use types::{InterfaceMethodSlot, Message, MethodUse, OperatorUse, Quoted, Types};
 
 use crate::ast::File;
 use crate::index::{ClassIndex, Lookup, Side};
@@ -549,6 +549,9 @@ fn check_with_editor<'d>(
         matches!(query, crate::Navigation::Implementations(_)).then(Vec::new)
     });
     c.decls(&file.decls);
+    if signature.is_none() && c.member_probe.is_none() {
+        c.check_interface_bindings(&file.decls, others);
+    }
     if let Some((source, query)) = implementation {
         match query {
             crate::Navigation::Implementations(offset) => {

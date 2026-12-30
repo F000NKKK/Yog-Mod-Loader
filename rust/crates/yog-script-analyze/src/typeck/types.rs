@@ -67,6 +67,8 @@ pub struct Types {
     /// A `new` whose constructor's `params` takes its arguments from one on
     /// (the call's expanded form): from where, and the array's item type.
     constructor_rests: HashMap<usize, (usize, Type)>,
+    /// Exact interface method slots selected by the checker, by (type, arity, declaration index).
+    pub(super) interface_methods: HashMap<(String, usize, usize), InterfaceMethodSlot>,
     /// The method each call chose, by the call.
     methods: HashMap<usize, MethodUse>,
     /// Checked ownership exchanges, not arbitrary calls named Replace.
@@ -128,6 +130,21 @@ pub struct Message {
     pub to_server: bool,
 }
 
+/// A distinct checked interface method slot. Owner and argument types use
+/// namespace-qualified nominal identities, including closed generic arguments.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InterfaceMethodSlot {
+    pub declaring_interface: Type,
+    pub method: String,
+    pub generics: usize,
+    pub parameters: Vec<Type>,
+    pub passes: Vec<Option<crate::ast::Pass>>,
+    pub result: Type,
+    /// The declaration's position, not the implementing method's position.
+    pub declaration_index: usize,
+    pub library: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MethodUse {
     pub owner: Option<String>,
@@ -157,6 +174,17 @@ pub struct MethodUse {
 type AttributeDetails = (crate::token::Span, String, Option<String>, String);
 
 impl Types {
+    /// A declaration or its implementation's exact checked interface slot.
+    pub fn interface_method(
+        &self,
+        owner: &str,
+        arity: usize,
+        index: usize,
+    ) -> Option<&InterfaceMethodSlot> {
+        self.interface_methods
+            .get(&(owner.to_owned(), arity, index))
+    }
+
     /// True only for the bundled DI scope and Shared<T> contract.
     pub fn library_di_scope(&self) -> bool {
         self.library_di_scope

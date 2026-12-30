@@ -65,7 +65,11 @@ impl Gen<'_> {
         ) {
             return NULL.to_string();
         }
-        let n = Self::ident(&self.index.java_name(&owner_ref, m));
+        let n = Self::ident(&self.index.java_name(
+            &owner_ref,
+            m,
+            self.nested.then_some(self.types),
+        ));
         let handed = self.handed_count(owner, generics);
         let args = self.args_cast(owner, (&m.params, handed), generics);
         let stat = d.has(Modifier::Static);

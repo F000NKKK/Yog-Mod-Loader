@@ -144,7 +144,31 @@ C#'s type system, with Rust's enums:
 - **Structs** (`struct Pos(i32 X, i32 Y, i32 Z)`) are values: copied, no
   inheritance, interfaces allowed.
 - **Interfaces** inherit interfaces (any number); members may have bodies
-  (default implementations), as in C#.
+  (default implementations), as in C#. Each method belongs to the
+  interface that declares it, not to the object's other interface views.
+  Its checked identity includes the qualified declaring interface, closed
+  generic arguments, parameter types and passing modes, method type
+  parameters, and result. An unqualified public implementation is an
+  alias for at most one remaining matching slot. If `n` distinct slots
+  have the same signature, qualify at least `n-1` implementations;
+  qualifying the last one is optional. A diamond that reaches the same
+  closed declaration twice is one slot. Declarations and implementations
+  can appear in either order; the checker resolves explicit ones first.
+
+  ```ys
+  interface IA { i32 Read(i32 arg); }
+  interface IB { i32 Read(i32 arg); }
+  interface IC { i32 Read(i32 arg); }
+  class Sample : IC, IA, IB {
+      i32 IA.Read(i32 arg) => arg + 1;
+      i32 IB.Read(i32 arg) => arg + 2;
+      public i32 Read(i32 arg) => arg + 3;  // the remaining IC.Read
+  }
+  ```
+
+  The instance owns the state and lifetime; the interface is a contract
+  through which that same instance is reached. The alias does not create
+  another object or a separate contract identity.
 - **Records** are `readonly` classes (`record`, `record class`) or
   `readonly struct`s (`record struct`): their constructor's parameters are
   their properties, set once; every member is `readonly`; compared by

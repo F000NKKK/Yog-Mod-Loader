@@ -25,8 +25,8 @@ mod typeck;
 
 pub use typeck::commands::command_arg;
 pub use typeck::{
-    Message, MessageTemplate, MethodUse, ObjectInterface, ObjectMember, ObjectMemberKind,
-    OperatorUse, Quoted, Type, Types, body_yields, builtin_type, content_path,
+    InterfaceMethodSlot, Message, MessageTemplate, MethodUse, ObjectInterface, ObjectMember,
+    ObjectMemberKind, OperatorUse, Quoted, Type, Types, body_yields, builtin_type, content_path,
     describe_object_interface, holes, item_of, leaves, list_item, system_name, system_type,
 };
 pub mod versions;

@@ -172,7 +172,11 @@ impl Gen<'_> {
             .collect::<Vec<_>>()
             .join(", ");
         let name = match &self.owner {
-            Some(owner) => Self::ident(&self.index.java_name(owner, m)),
+            Some(owner) => Self::ident(&self.index.java_name(
+                owner,
+                m,
+                self.nested.then_some(self.types),
+            )),
             None => Self::ident(&m.name.text),
         };
         if d.has(Modifier::Extern) {
@@ -189,7 +193,13 @@ impl Gen<'_> {
             (_, None) => access_of(d) + &modifier(ABSTRACT),
             _ => format!("{}{}{}", access_of(d), stat_of(d), final_of(d)),
         };
-        let head = format!("{lead}{generics}{ret} {name}({params})");
+        let bridge = self.interface_primitive_bridge(m, &name, &generics);
+        let head = if let Some((bridge, body)) = bridge {
+            self.code.line(bridge);
+            format!("{lead}{generics}{ret} {body}({params})")
+        } else {
+            format!("{lead}{generics}{ret} {name}({params})")
+        };
         self.provided(d, m, &name);
         // The file's own (a command's are its ways of running).
         if place == Place::File && !self.in_command {
@@ -223,6 +233,67 @@ impl Gen<'_> {
         self.cells = outer;
         self.raw_bound = raw_bound;
         self.drop_flags = drop_flags;
+    }
+
+    /// Java type variables are references, even when a Yog Script closed
+    /// specialization is a scalar. Keep the authored implementation's
+    /// primitive body and emit a small JVM ABI bridge only where necessary.
+    fn interface_primitive_bridge(
+        &self,
+        m: &Method,
+        name: &str,
+        generics: &str,
+    ) -> Option<(String, String)> {
+        use yog_script_analyze::Type;
+        let owner = self.owner.as_ref()?;
+        if !self.nested || m.body.is_none() {
+            return None;
+        }
+        let (slot, template) = self.index.checked_slot(owner, m, self.types)?;
+        let boxed = |closed: &Type, open: &Type| {
+            matches!(open, Type::Param(_))
+                && (crate::types::primitive(closed).is_some() || matches!(closed, Type::Unit(_)))
+        };
+        let result_boxed = boxed(&slot.result, &template.result);
+        let param_boxed: Vec<_> = slot
+            .parameters
+            .iter()
+            .zip(&template.parameters)
+            .zip(&m.params)
+            .map(|((closed, open), param)| {
+                !matches!(param.pass, Some(Pass::Ref | Pass::Out)) && boxed(closed, open)
+            })
+            .collect();
+        if !result_boxed && !param_boxed.iter().any(|b| *b) {
+            return None;
+        }
+        let ret = m
+            .ret
+            .as_ref()
+            .map_or_else(|| VOID.to_string(), |t| self.written(t, result_boxed));
+        let mut params = Vec::new();
+        let mut arguments = Vec::new();
+        for (_, handed) in Self::method_type_params(m) {
+            params.push(format!("{TYPE} {handed}"));
+            arguments.push(handed);
+        }
+        for (i, p) in m.params.iter().enumerate() {
+            let param = Self::ident(&p.name.text);
+            let ty = match p.pass {
+                Some(Pass::Ref | Pass::Out) => format!("{REF}<{}>", self.written(&p.ty, true)),
+                _ => self.written(&p.ty, param_boxed[i]),
+            };
+            params.push(format!("{ty} {param}"));
+            arguments.push(param);
+        }
+        let body = format!("{name}$body");
+        let return_word = if m.ret.is_none() { "" } else { "return " };
+        let bridge = format!(
+            "public {generics}{ret} {name}({}) {{ {return_word}{body}({}); }}",
+            params.join(", "),
+            arguments.join(", ")
+        );
+        Some((bridge, body))
     }
 
     /// A property's accessors with bodies as Java's methods: its getter

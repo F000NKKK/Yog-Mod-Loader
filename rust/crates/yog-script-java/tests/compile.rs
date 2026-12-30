@@ -587,10 +587,18 @@ fn members_java_cant_tell_apart_are_named_apart() {
         "return set.ISet$Add(\"a\");",
         "c.Add(\"b\");",
         "return d.IDictionary$Remove(\"a\");",
-        "public double Area() {",
     ] {
         assert!(out.contains(want), "missing `{want}` in:\n{out}");
     }
+    let declared = out
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("double $ys$interface$")
+                .and_then(|line| line.strip_suffix("();"))
+        })
+        .expect("canonical interface declaration");
+    assert!(out.contains(&format!("public double $ys$interface${declared}() {{")));
 }
 
 #[test]

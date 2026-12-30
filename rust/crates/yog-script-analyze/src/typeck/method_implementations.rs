@@ -1,5 +1,7 @@
 //! Navigation to authored method implementation slots, using checked signatures.
 
+mod interface_binding;
+
 use std::collections::{HashMap, HashSet};
 
 use super::Checker;
@@ -23,9 +25,10 @@ pub(super) struct MethodMark {
 
 struct Member<'a> {
     owner: TypeKey,
-    origin: SymbolSource,
+    origin: Option<SymbolSource>,
     decl: &'a Decl,
     method: &'a Method,
+    ordinal: usize,
 }
 
 type Members<'a> = HashMap<TypeKey, Vec<Member<'a>>>;
@@ -51,15 +54,15 @@ impl Member<'_> {
         self.method.body.is_some() && !self.decl.has(Modifier::Abstract)
     }
 
-    fn location(&self) -> TypeDefinition {
-        TypeDefinition {
-            source: match self.origin {
+    fn location(&self) -> Option<TypeDefinition> {
+        Some(TypeDefinition {
+            source: match self.origin? {
                 SymbolSource::Current => None,
                 SymbolSource::Other(index) => Some(index),
             },
             span: self.method.name.span,
             spelling: self.method.name.text.clone(),
-        }
+        })
     }
 }
 
@@ -185,7 +188,7 @@ impl Checker<'_, '_, '_> {
     fn collect_implementation_members<'a>(
         &self,
         decls: &'a [Decl],
-        origin: SymbolSource,
+        origin: Option<SymbolSource>,
         out: &mut Members<'a>,
     ) {
         for decl in decls {
@@ -199,10 +202,14 @@ impl Checker<'_, '_, '_> {
                     .filter(|param| !param.lifetime)
                     .count();
                 let owner = TypeKey::new(name.text.clone(), arity);
-                if self
-                    .own
-                    .declaration(&owner.name, owner.arity)
-                    .is_some_and(|(target, at)| target.span == name.span && at == origin)
+                let unique = self.own.of_key(&owner).is_some_and(|own| {
+                    own.declaration_count == 1 && own.library == origin.is_none()
+                });
+                if unique
+                    && self
+                        .own
+                        .declaration(&owner.name, owner.arity)
+                        .is_none_or(|(target, at)| target.span == name.span && Some(at) == origin)
                 {
                     let members = body
                         .iter()
@@ -210,12 +217,15 @@ impl Checker<'_, '_, '_> {
                             let DeclKind::Method(method) = &decl.kind else {
                                 return None;
                             };
-                            Some(Member {
-                                owner: owner.clone(),
-                                origin,
-                                decl,
-                                method,
-                            })
+                            Some((decl, method))
+                        })
+                        .enumerate()
+                        .map(|(ordinal, (decl, method))| Member {
+                            owner: owner.clone(),
+                            origin,
+                            decl,
+                            method,
+                            ordinal,
                         })
                         .collect();
                     out.insert(owner, members);
@@ -316,6 +326,15 @@ impl Checker<'_, '_, '_> {
     // Only interfaces introduced here, including inherited interface edges,
     // not contracts inherited through the class base.
     fn introduced_interfaces(&self, start: &Instance, wanted: &TypeKey) -> Option<Vec<Vec<Type>>> {
+        Some(
+            self.introduced_interface_instances(start)?
+                .into_iter()
+                .filter_map(|(key, args)| (key == *wanted).then_some(args))
+                .collect(),
+        )
+    }
+
+    fn introduced_interface_instances(&self, start: &Instance) -> Option<Vec<Instance>> {
         let mut pending = self
             .implementation_bases(start)?
             .into_iter()
@@ -323,16 +342,12 @@ impl Checker<'_, '_, '_> {
             .map(|instance| (instance, vec![start.0.clone()]))
             .collect::<Vec<_>>();
         let mut visited = Vec::new();
-        let mut out = Vec::new();
         while let Some((instance, mut path)) = pending.pop() {
             if path.contains(&instance.0) {
                 return None;
             }
             if visited.contains(&instance) {
                 continue;
-            }
-            if instance.0 == *wanted && !out.contains(&instance.1) {
-                out.push(instance.1.clone());
             }
             path.push(instance.0.clone());
             pending.extend(
@@ -343,7 +358,7 @@ impl Checker<'_, '_, '_> {
             );
             visited.push(instance);
         }
-        Some(out)
+        Some(visited)
     }
 
     fn explicit_interface(&mut self, member: &Member<'_>, args: &[Type]) -> Option<Type> {
@@ -365,39 +380,11 @@ impl Checker<'_, '_, '_> {
         wanted: &Member<'_>,
         instance: &[Type],
     ) -> Option<&'b Member<'a>> {
-        let goal = self.implementation_signature(wanted, instance)?;
-        let expected = Type::Own(wanted.owner.name.clone(), instance.to_vec());
-        for (key, args) in chain {
-            let members = index.get(key)?;
-            let mut explicit = None;
-            let mut implicit = None;
-            for member in members.iter().filter(|member| {
-                member.method.name.text == wanted.method.name.text
-                    && !member.decl.has(Modifier::Static)
-            }) {
-                let slot = if member.method.explicit.is_some() {
-                    if self.explicit_interface(member, args)? != expected {
-                        continue;
-                    }
-                    &mut explicit
-                } else if member.decl.has(Modifier::Public) {
-                    &mut implicit
-                } else {
-                    continue;
-                };
-                let signature = self.implementation_signature(member, args)?;
-                if !signature.same_params(&goal) {
-                    continue;
-                }
-                if !signature.same_signature(&goal) || slot.replace(member).is_some() {
-                    return None;
-                }
-            }
-            if let Some(found) = explicit.or(implicit) {
-                return Some(found);
-            }
-        }
-        None
+        self.interface_binding(index, chain)?
+            .slots
+            .into_iter()
+            .find(|slot| slot.declaration.same(wanted) && slot.args == instance)?
+            .implementation
     }
 
     fn overrides_slot(
@@ -500,13 +487,13 @@ impl Checker<'_, '_, '_> {
                 slots
                     .iter()
                     .filter(|slot| slot.implemented())
-                    .map(|slot| slot.location()),
+                    .filter_map(|slot| slot.location()),
             );
             for member in members.iter().filter(|member| {
                 member.method.name.text == wanted.method.name.text && member.implemented()
             }) {
                 if self.overrides_slot(index, member, &slots, None) {
-                    out.push(member.location());
+                    out.extend(member.location());
                 }
             }
         }
@@ -521,9 +508,14 @@ impl Checker<'_, '_, '_> {
         others: &[&[Decl]],
     ) -> Option<Vec<TypeDefinition>> {
         let mut index = Members::new();
-        self.collect_implementation_members(current, SymbolSource::Current, &mut index);
+        self.collect_implementation_members(&crate::system::DECLS, None, &mut index);
+        self.collect_implementation_members(current, Some(SymbolSource::Current), &mut index);
         for (source, decls) in others.iter().enumerate() {
-            self.collect_implementation_members(decls, SymbolSource::Other(source), &mut index);
+            self.collect_implementation_members(
+                decls,
+                Some(SymbolSource::Other(source)),
+                &mut index,
+            );
         }
         let contains = |span: Span, spelling: &str| {
             (span.start as usize..span.end as usize).contains(&offset)
@@ -543,11 +535,11 @@ impl Checker<'_, '_, '_> {
         }
         let mut selected = index.values().flatten().filter(|member| {
             let name = &member.method.name;
-            (member.origin == SymbolSource::Current && contains(name.span, &name.text))
+            (member.origin == Some(SymbolSource::Current) && contains(name.span, &name.text))
                 || mark.as_ref().is_some_and(|mark| {
                     mark.owner == member.owner
                         && mark.target == name.span
-                        && mark.origin == member.origin
+                        && Some(mark.origin) == member.origin
                         && mark.spelling == name.text
                 })
         });
@@ -586,7 +578,7 @@ impl Checker<'_, '_, '_> {
                 member.method.name.text == wanted.method.name.text && member.implemented()
             }) {
                 if self.overrides_slot(&index, member, &[wanted], closed) {
-                    found.push(member.location());
+                    found.extend(member.location());
                 }
             }
             found
@@ -606,9 +598,10 @@ impl Checker<'_, '_, '_> {
         others: &[&[Decl]],
     ) -> Option<Vec<TypeDefinition>> {
         let mut index = Members::new();
-        self.collect_implementation_members(current, SymbolSource::Current, &mut index);
+        self.collect_implementation_members(&crate::system::DECLS, None, &mut index);
+        self.collect_implementation_members(current, Some(SymbolSource::Current), &mut index);
         for (i, decls) in others.iter().enumerate() {
-            self.collect_implementation_members(decls, SymbolSource::Other(i), &mut index);
+            self.collect_implementation_members(decls, Some(SymbolSource::Other(i)), &mut index);
         }
         let mut seen = HashSet::new();
         let _ = distinct_types(&crate::system::DECLS, &mut seen);
@@ -623,7 +616,7 @@ impl Checker<'_, '_, '_> {
         }
         let mut selected = index.values().flatten().filter(|member| {
             let name = &member.method.name;
-            member.origin == SymbolSource::Current
+            member.origin == Some(SymbolSource::Current)
                 && (name.span.start as usize..name.span.end as usize).contains(&offset)
                 && written_name(source, name.span, &name.text)
         });
@@ -635,7 +628,11 @@ impl Checker<'_, '_, '_> {
             .values()
             .flatten()
             .filter(|member| {
-                member.method.name.text == wanted.method.name.text
+                // A rename family contains editable authored declarations.
+                // Library members still participate in slot binding, but an
+                // unrelated library overload must not veto an authored rename.
+                member.origin.is_some()
+                    && member.method.name.text == wanted.method.name.text
                     && !member.decl.has(Modifier::Static)
             })
             .collect();
@@ -691,7 +688,9 @@ impl Checker<'_, '_, '_> {
     ) -> Option<Vec<usize>> {
         let mut out = Vec::new();
         for owner in index.keys() {
-            if self.implementation_interface(owner) {
+            if self.implementation_interface(owner)
+                || self.own.of_key(owner).is_some_and(|own| own.library)
+            {
                 continue;
             }
             let chain = self.implementation_class_chain((owner.clone(), owner_args(owner)))?;
@@ -716,7 +715,10 @@ impl Checker<'_, '_, '_> {
             if !seen.insert(instance.0.clone()) {
                 continue;
             }
-            if !index.contains_key(&instance.0) || instance.0.arity != 0 {
+            if !index.contains_key(&instance.0)
+                || instance.0.arity != 0
+                || self.own.of_key(&instance.0).is_some_and(|own| own.library)
+            {
                 return None;
             }
             bases.extend(self.implementation_bases(&instance)?);
@@ -740,7 +742,7 @@ impl Checker<'_, '_, '_> {
             }
             let member = members[at];
             self.family_safe_ancestry(index, &member.owner)?;
-            out.push(member.location());
+            out.push(member.location()?);
             pending.extend(links[at].iter().copied());
         }
         let m = members[start];

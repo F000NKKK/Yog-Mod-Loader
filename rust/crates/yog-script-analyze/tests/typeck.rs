@@ -1033,3 +1033,125 @@ fn same_closed_interface_diamond_is_not_ambiguous_for_generic_calls() {
     assert!(graph.calls.iter().any(|call| call.target.spelling == "Read"
         && call.span.start as usize >= source.find("i32 Number").unwrap()));
 }
+
+/// Interface contracts are distinct slots even when their signatures coincide.
+#[test]
+fn short_implementation_binds_the_last_unclaimed_interface_slot() {
+    let interfaces = "interface IA { i32 Read(i32 value); }\n\
+                      interface IB { i32 Read(i32 value); }\n\
+                      interface IC { i32 Read(i32 value); }\n";
+    for bases in ["IA, IB, IC", "IC, IA, IB", "IB, IC, IA"] {
+        let prefix = format!("{interfaces}class Sample : {bases} {{");
+        for body in [
+            "i32 IA.Read(i32 value) => 1; i32 IB.Read(i32 value) => 2; public i32 Read(i32 value) => 3;",
+            "public i32 Read(i32 value) => 3; i32 IB.Read(i32 value) => 2; i32 IA.Read(i32 value) => 1;",
+            "i32 IA.Read(i32 value) => 1; i32 IB.Read(i32 value) => 2; i32 IC.Read(i32 value) => 3;",
+        ] {
+            let source = format!("{prefix} {body} }}");
+            assert!(
+                codes(&source).is_empty(),
+                "{bases}: {:#?}",
+                check("A.ys", &source).problems
+            );
+        }
+        let ambiguous =
+            format!("{prefix} i32 IA.Read(i32 value) => 1; public i32 Read(i32 value) => 3; }}");
+        assert!(
+            codes(&ambiguous)
+                .iter()
+                .any(|code| code == script_problem::INHERIT),
+            "{bases}: {:#?}",
+            check("A.ys", &ambiguous).problems
+        );
+    }
+}
+
+#[test]
+fn interface_aliases_also_resolve_closed_library_contracts() {
+    let interfaces = "interface IStop { void Dispose(); }\n";
+    for bases in ["System.IDisposable, IStop", "IStop, System.IDisposable"] {
+        let prefix = format!("{interfaces}class Sample : {bases} {{");
+        for body in [
+            "void IStop.Dispose() {} public void Dispose() {}",
+            "void System.IDisposable.Dispose() {} public void Dispose() {}",
+            "void IStop.Dispose() {} void System.IDisposable.Dispose() {}",
+        ] {
+            let source = format!("{prefix} {body} }}");
+            assert!(
+                codes(&source).is_empty(),
+                "{bases}: {:#?}",
+                check("A.ys", &source).problems
+            );
+        }
+        let ambiguous = format!("{prefix} public void Dispose() {{}} }}");
+        assert!(
+            codes(&ambiguous)
+                .iter()
+                .any(|code| code == script_problem::INHERIT),
+            "{bases}: {:#?}",
+            check("A.ys", &ambiguous).problems
+        );
+    }
+}
+
+#[test]
+fn checked_interface_methods_keep_the_qualified_slot_even_for_a_short_alias() {
+    use yog_script_analyze::{Type, ast::Pass};
+    for bases in ["IA, IB, IC", "IC, IB, IA"] {
+        let source = format!(
+            r#"
+            namespace Example.Contracts;
+            interface IA {{ i32 Read(ref i32 arg); }}
+            interface IB {{ i32 Read(ref i32 arg); }}
+            interface IC {{ i32 Read(ref i32 arg); }}
+            class Sample : {bases} {{
+                i32 IA.Read(ref i32 arg) => arg + 1;
+                public i32 Read(ref i32 arg) => arg + 3;
+                i32 IB.Read(ref i32 arg) => arg + 2;
+            }}
+            interface IValue<T> {{ T Read(); }}
+            class ValueReaderFixture : IValue<i32> {{ public i32 Read() => 5; }}
+        "#
+        );
+        let checked = check("A.ys", &source);
+        assert!(checked.problems.is_empty(), "{:#?}", checked.problems);
+        for (index, interface) in ["IA", "IC", "IB"].into_iter().enumerate() {
+            let slot = checked.types.interface_method("Sample", 0, index).unwrap();
+            assert_eq!(
+                slot.declaring_interface,
+                Type::own(format!("Example.Contracts.{interface}"))
+            );
+            assert_eq!(slot.passes, [Some(Pass::Ref)]);
+            assert_eq!(slot.parameters, [Type::I32]);
+            assert_eq!(slot.result, Type::I32);
+            assert_eq!(Some(slot), checked.types.interface_method(interface, 0, 0));
+        }
+        let slot = checked
+            .types
+            .interface_method("ValueReaderFixture", 0, 0)
+            .unwrap();
+        assert_eq!(
+            slot.declaring_interface,
+            Type::Own("Example.Contracts.IValue".into(), vec![Type::I32])
+        );
+        assert_eq!(slot.result, Type::I32);
+    }
+}
+
+#[test]
+fn same_name_does_not_implement_an_interface_with_a_different_signature() {
+    for source in [
+        "interface IA { i32 Read(i32 arg); } class Sample : IA { public string Read(i32 arg) => \"x\"; }",
+        "interface IA { i32 Read(i32 arg); } class Sample : IA { public i32 Read(string arg) => 1; }",
+        "interface IA { i32 Read(ref i32 arg); } class Sample : IA { public i32 Read(i32 arg) => arg; }",
+        "interface IA<T> { i32 Read(T arg); } class Sample : IA<i32> { i32 IA<string>.Read(string arg) => 1; }",
+    ] {
+        let checked = check("A.ys", source);
+        assert!(
+            codes(source).contains(&script_problem::INHERIT.to_string()),
+            "{source}: {:#?}",
+            checked.problems
+        );
+        assert!(checked.types.interface_method("Sample", 0, 0).is_none());
+    }
+}

@@ -13,7 +13,7 @@ use yog_script_analyze::ast::{Decl, DeclKind, Method, Type, TypeHeader, TypeKind
 use yog_script_ids::jvm::{MEMBER_SEP, OBJECT};
 use yog_script_ids::system::REIFIED;
 
-use yog_script_analyze::{builtin_type, system_type};
+use yog_script_analyze::{Types, builtin_type, system_type};
 
 use crate::index::Index;
 use crate::types::primitive;
@@ -101,6 +101,7 @@ impl Index {
         owner: &TypeRef,
         name: &str,
         overload: usize,
+        checked: Option<&Types>,
     ) -> Option<String> {
         let m = self
             .shape(owner)?
@@ -108,22 +109,25 @@ impl Index {
             .iter()
             .filter(|m| m.explicit.is_none() && m.name.text == name)
             .nth(overload)?;
-        Some(self.java_name(owner, m))
+        Some(self.java_name(owner, m, checked))
     }
 
     /// The Java name of method `m` of type `owner`.
-    pub(crate) fn java_name(&self, owner: &TypeRef, m: &Method) -> String {
+    pub(crate) fn java_name(&self, owner: &TypeRef, m: &Method, checked: Option<&Types>) -> String {
+        if let Some(name) = checked.and_then(|types| self.checked_slot_name(owner, m, types)) {
+            return name;
+        }
         if let Some(interface) = &m.explicit {
             let (name, bound) = written_bound(self, interface, &Bound::new());
             return self
-                .implemented(&name, bound, m)
+                .implemented(&name, bound, m, checked)
                 .unwrap_or_else(|| m.name.text.clone());
         }
         let ancestry = self.ancestry(owner, Bound::new());
         if let Some(name) = ancestry
             .iter()
             .skip(1)
-            .find_map(|(base, bound)| self.same_in(base, bound, m))
+            .find_map(|(base, bound)| self.same_in(base, bound, m, checked))
         {
             return name;
         }
@@ -149,17 +153,101 @@ impl Index {
         }
     }
 
+    /// The JVM spelling for a checked authored slot uses the declaring
+    /// interface's template: all implementations and calls agree before
+    /// erasure. Closed specialization identity remains in the checked plan.
+    /// Bundled System methods preserve the existing runtime ABI.
+    fn checked_slot_name(
+        &self,
+        owner: &TypeRef,
+        method: &Method,
+        checked: &Types,
+    ) -> Option<String> {
+        use std::fmt::Write;
+        let (_, declaration) = self.checked_slot(owner, method, checked)?;
+        // Encode the whole checked template; unlike a short name/ordinal,
+        // this cannot collide with another interface or a reordered overload.
+        let canonical = format!(
+            "{:?}::{}<{}>({:?},{:?}):{:?}",
+            declaration.declaring_interface,
+            declaration.method,
+            declaration.generics,
+            declaration.parameters,
+            declaration.passes,
+            declaration.result
+        );
+        let mut name = String::from("$ys$interface$");
+        for byte in canonical.bytes() {
+            write!(&mut name, "{byte:02x}").ok()?;
+        }
+        Some(name)
+    }
+
+    /// The exact bound slot and its open declaring signature. The latter
+    /// determines JVM generic ABI boxing, independently of the concrete body.
+    pub(crate) fn checked_slot<'t>(
+        &self,
+        owner: &TypeRef,
+        method: &Method,
+        checked: &'t Types,
+    ) -> Option<(
+        &'t yog_script_analyze::InterfaceMethodSlot,
+        &'t yog_script_analyze::InterfaceMethodSlot,
+    )> {
+        let ordinal = self
+            .shape(owner)?
+            .methods
+            .iter()
+            .position(|m| m == method)?;
+        let slot = checked.interface_method(&owner.0, owner.1, ordinal)?;
+        if slot.library {
+            return None;
+        }
+        let yog_script_analyze::Type::Own(qualified, args) = &slot.declaring_interface else {
+            return None;
+        };
+        let simple = qualified.rsplit('.').next()?;
+        let declaration = checked.interface_method(simple, args.len(), slot.declaration_index)?;
+        Some((slot, declaration))
+    }
+
+    pub(crate) fn checked_slot_of<'t>(
+        &self,
+        owner: &TypeRef,
+        name: &str,
+        overload: usize,
+        checked: &'t Types,
+    ) -> Option<(
+        &'t yog_script_analyze::InterfaceMethodSlot,
+        &'t yog_script_analyze::InterfaceMethodSlot,
+    )> {
+        let method = self.shape(owner)?.method_named(name, overload)?;
+        self.checked_slot(owner, method, checked)
+    }
+
     /// The Java name of the method `m` implements among `name`'s (seen
     /// with `bound`) and what it inherits.
-    fn implemented(&self, name: &TypeRef, bound: Bound, m: &Method) -> Option<String> {
+    fn implemented(
+        &self,
+        name: &TypeRef,
+        bound: Bound,
+        m: &Method,
+        checked: Option<&Types>,
+    ) -> Option<String> {
         self.ancestry(name, bound)
             .iter()
-            .find_map(|(base, bound)| self.same_in(base, bound, m))
+            .find_map(|(base, bound)| self.same_in(base, bound, m, checked))
     }
 
     /// The Java name of `base`'s method of `m`'s signature (`base`'s types
     /// seen with `bound`), when it has one.
-    fn same_in(&self, base: &TypeRef, bound: &Bound, m: &Method) -> Option<String> {
+    fn same_in(
+        &self,
+        base: &TypeRef,
+        bound: &Bound,
+        m: &Method,
+        checked: Option<&Types>,
+    ) -> Option<String> {
         let same = |b: &Method| {
             b.params.len() == m.params.len()
                 && b.params
@@ -170,7 +258,15 @@ impl Index {
                     == m.ret.as_ref().map(|t| render(t, &Bound::new()))
         };
         let found = self.methods_named(base, &m.name.text).find(|b| same(b))?;
-        Some(self.java_name(base, found))
+        // An authored interface with a checked declaration may only be
+        // selected through the binding plan, never the first matching base.
+        if m.explicit.is_none()
+            && self.kind(base) == Some(crate::index::Kind::Interface)
+            && checked.is_some_and(|types| self.checked_slot_name(base, found, types).is_some())
+        {
+            return None;
+        }
+        Some(self.java_name(base, found, checked))
     }
 
     /// `name`'s own methods named `method` (explicit implementations aside).

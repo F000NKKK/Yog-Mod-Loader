@@ -239,7 +239,43 @@ impl Gen<'_> {
         let called = self.called(e, callee, args);
         let called = self.typed_array(e, called);
         let called = self.reified_result(e, called);
+        let called = self.interface_scalar_result(e, called);
         self.given_back(e, args, called)
+    }
+
+    /// A scalar returned through a generic authored slot is a JVM boxed
+    /// value. Restore scalar semantics at the checked call site (including
+    /// equality between two results), not merely at assignment conversion.
+    fn interface_scalar_result(&self, e: &Expr, called: String) -> String {
+        if !self.nested {
+            return called;
+        }
+        let Some(used) = self.types.method(e) else {
+            return called;
+        };
+        let Some(owner) = &used.owner else {
+            return called;
+        };
+        let Some((_, template)) = self.index.checked_slot_of(
+            &(owner.clone(), used.owner_arity),
+            &used.name,
+            used.overload,
+            self.types,
+        ) else {
+            return called;
+        };
+        let Some(ty) = self.types.of(e) else {
+            return called;
+        };
+        if !matches!(template.result, Type::Param(_)) {
+            return called;
+        }
+        let primitive =
+            crate::types::primitive(ty).or_else(|| matches!(ty, Type::Unit(_)).then_some("double"));
+        match primitive {
+            Some(p) => format!("(({}) {called}).{p}Value()", self.java(ty, true)),
+            None => called,
+        }
     }
 
     fn called(&mut self, e: &Expr, callee: &Expr, args: &[Arg]) -> String {
@@ -343,7 +379,12 @@ impl Gen<'_> {
             .filter(|(owner, _)| !self.index.is_host(owner))
             .and_then(|(owner, m)| {
                 let owner = (owner.to_string(), m.owner_arity);
-                self.index.java_name_of(&owner, &m.name, m.overload)
+                self.index.java_name_of(
+                    &owner,
+                    &m.name,
+                    m.overload,
+                    self.nested.then_some(self.types),
+                )
             });
         Self::ident(java.as_deref().unwrap_or(name))
     }
