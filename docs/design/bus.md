@@ -642,3 +642,16 @@ tick before, ~0.26 % after F2, ~0.03 % with mirrors.
 
 Each stage builds and passes its tests; the release is cut after 7.
 
+
+The script analyzer's closed interface query derives member addresses from
+the checker rather than spelling or handwritten import lists. It substitutes
+the actual generic arguments through inherited interface declarations, uses
+namespace-qualified nominal types (tuple labels are not identities), and
+includes parameter and result types. Property and indexer accessors have an
+independent signature category. This is a semantic contract only: a
+subsequent generator must select value codecs or reference leases for each
+parameter and result, and emit the actual provider registration and consumer
+proxy. Open generic members, unsupported passing modes and ambiguous type
+declarations are refused rather than silently exported. Files with type aliases
+are conservatively refused until the checker shares exact declaration-local
+alias contexts across files.

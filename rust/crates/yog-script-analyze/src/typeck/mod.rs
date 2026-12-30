@@ -45,7 +45,11 @@ mod model;
 mod mutation;
 mod names;
 mod nulls;
+mod object_contract;
 mod operators;
+pub use object_contract::{
+    ObjectInterface, ObjectMember, ObjectMemberKind, describe_object_interface,
+};
 mod overloads;
 mod own;
 mod passing;
@@ -240,6 +244,7 @@ enum Editor<'a> {
     ),
     Completion(crate::completion::MemberProbe),
     Signature(&'a mut crate::signature::Probe),
+    ObjectContract(&'a mut object_contract::Probe),
 }
 
 fn check_with_editor<'d>(
@@ -250,12 +255,13 @@ fn check_with_editor<'d>(
     editor: Editor<'_>,
 ) -> (Types, Option<Vec<crate::CompletionName>>) {
     let recover_attributes = matches!(&editor, Editor::AttributeRecovery(_));
-    let (written_types, member_probe, signature, implementation) = match editor {
-        Editor::AttributeRecovery(written) => (Some(written), None, None, None),
-        Editor::None => (None, None, None, None),
-        Editor::Semantics(written, query) => (Some(written), None, None, query),
-        Editor::Completion(probe) => (None, Some(probe), None, None),
-        Editor::Signature(probe) => (None, None, Some(probe), None),
+    let (written_types, member_probe, signature, implementation, object_probe) = match editor {
+        Editor::AttributeRecovery(written) => (Some(written), None, None, None, None),
+        Editor::None => (None, None, None, None, None),
+        Editor::Semantics(written, query) => (Some(written), None, None, query, None),
+        Editor::Completion(probe) => (None, Some(probe), None, None, None),
+        Editor::Signature(probe) => (None, None, Some(probe), None, None),
+        Editor::ObjectContract(probe) => (None, None, None, None, Some(probe)),
     };
     let mut own = OwnTypes::collect_project(
         &crate::system::DECLS,
@@ -565,6 +571,9 @@ fn check_with_editor<'d>(
         probe.result = c.signature_probe.take().and_then(|found| found.result);
     } else if c.member_probe.is_none() {
         inherit::check((&crate::system::DECLS, others), &file.decls, c.report);
+    }
+    if let Some(probe) = object_probe {
+        probe.result = Some(c.object_interface(&probe.interface, &file.decls, others));
     }
     (c.types, c.member_probe.and_then(|probe| probe.result))
 }
