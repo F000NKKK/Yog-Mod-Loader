@@ -34,6 +34,29 @@ lender!(lend_u64, u64, 0u64, u64::MAX);
 lender!(lend_f32, f32, -0.0f32, f32::from_bits(0x7fc00001));
 lender!(lend_f64, f64, -0.0f64, f64::from_bits(0x7ff8000000000001));
 lender!(lend_bool, bool, false, true);
+macro_rules! nullable_provider {
+    ($name:ident, $ty:ty, $first:expr, $second:expr) => {
+        #[yog_export]
+        fn $name(value: Option<$ty>) -> Result<i32, String> {
+            let frame = value.to_bytes();
+            if frame == None::<$ty>.to_bytes() { return Ok(0); }
+            if frame == Some($first).to_bytes() { return Ok(1); }
+            assert_eq!(frame, Some($second).to_bytes());
+            Ok(2)
+        }
+    };
+}
+nullable_provider!(nullable_i8, i8, i8::MIN, i8::MAX);
+nullable_provider!(nullable_i16, i16, i16::MIN, i16::MAX);
+nullable_provider!(nullable_i32, i32, i32::MIN, i32::MAX);
+nullable_provider!(nullable_i64, i64, i64::MIN, i64::MAX);
+nullable_provider!(nullable_u8, u8, 0u8, u8::MAX);
+nullable_provider!(nullable_u16, u16, 0u16, u16::MAX);
+nullable_provider!(nullable_u32, u32, 0u32, u32::MAX);
+nullable_provider!(nullable_u64, u64, 0u64, u64::MAX);
+nullable_provider!(nullable_f32, f32, -0.0f32, f32::from_bits(0x7fc00001));
+nullable_provider!(nullable_f64, f64, -0.0f64, f64::from_bits(0x7ff8000000000001));
+nullable_provider!(nullable_bool, bool, false, true);
 #[yog_export]
 fn optional_value(value: Option<u64>) -> Result<u64,String> {
     Ok(value.map_or(0, |v| if v == 0 { 1 } else { 6 }))
@@ -72,6 +95,28 @@ fn entries(mode: u8, value: u64, label: String) -> Result<Option<Vec<Vec<RootLis
         _=>panic!("missing transport must not reach provider"),
     }
 }
+fn check_nullable_frame(id: u32, frame: &[u8]) -> bool {
+    macro_rules! check {
+        ($name:literal,$ty:ty) => {
+            if id == address(concat!("root-list-probe:",$name)) {
+                assert_eq!(Option::<$ty>::from_bytes(frame).unwrap().to_bytes(),frame);
+                return true;
+            }
+        };
+    }
+    check!("nullable_i8",i8);
+    check!("nullable_i16",i16);
+    check!("nullable_i32",i32);
+    check!("nullable_i64",i64);
+    check!("nullable_u8",u8);
+    check!("nullable_u16",u16);
+    check!("nullable_u32",u32);
+    check!("nullable_u64",u64);
+    check!("nullable_f32",f32);
+    check!("nullable_f64",f64);
+    check!("nullable_bool",bool);
+    false
+}
 unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *const YogReply) -> YogStatus {
     CALLS.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
     let entry = PROVIDERS.lock().unwrap().iter().find(|(at, _, _)| *at == id).copied();
@@ -109,7 +154,7 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
             assert_eq!(Vec::<f64>::from_bytes(frame).unwrap().to_bytes(),frame);
         } else if id==address("root-list-probe:lend_bool") {
             assert_eq!(Vec::<bool>::from_bytes(frame).unwrap().to_bytes(),frame);
-        } else {
+        } else if !check_nullable_frame(id,frame) {
             assert_eq!(id,address("root-list-probe:levels"));
             assert_eq!(u8::from_bytes(frame).unwrap().to_bytes(),frame);
         }
@@ -119,8 +164,8 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
 fn main() {
     let mut registry=unsafe { Registry::from_raw(&API) };
     for entry in yog_api::__yog_export_registry().lock().iter() { registry.provide_export("root-list-probe",entry); }
-    // Registration publishes sixteen service descriptors; count only runtime requests below.
-    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),16);
+    // Registration publishes twenty-seven service descriptors; count only runtime requests below.
+    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),27);
     let mut calls=0;
     for value in [None, Some(0u64), Some(1u64), Some(u64::MAX)] {
         for flag in [None,Some(false),Some(true)] {
@@ -130,6 +175,25 @@ fn main() {
             calls+=1;
         }
     }
+    macro_rules! check_nullable {
+        ($func:ident, $ty:ty, $first:expr, $second:expr) => {
+            for (value,expected) in [(None::<$ty>,0),(Some($first),1),(Some($second),2)] {
+                assert_eq!($func(value),expected);
+                calls+=1;
+            }
+        };
+    }
+    check_nullable!(ys_NullableI8, i8, i8::MIN, i8::MAX);
+    check_nullable!(ys_NullableI16, i16, i16::MIN, i16::MAX);
+    check_nullable!(ys_NullableI32, i32, i32::MIN, i32::MAX);
+    check_nullable!(ys_NullableI64, i64, i64::MIN, i64::MAX);
+    check_nullable!(ys_NullableU8, u8, 0u8, u8::MAX);
+    check_nullable!(ys_NullableU16, u16, 0u16, u16::MAX);
+    check_nullable!(ys_NullableU32, u32, 0u32, u32::MAX);
+    check_nullable!(ys_NullableU64, u64, 0u64, u64::MAX);
+    check_nullable!(ys_NullableF32, f32, -0.0f32, f32::from_bits(0x7fc00001));
+    check_nullable!(ys_NullableF64, f64, -0.0f64, f64::from_bits(0x7ff8000000000001));
+    check_nullable!(ys_NullableBool, bool, false, true);
     for mode in 0..3u8 {
         for (index,expected) in [0u16,256,u16::MAX,8].into_iter().enumerate() {
             assert_eq!(ys_Levels(mode,index as i32), match mode {0=>expected,1=>8,_=>7});
@@ -172,7 +236,7 @@ fn main() {
             }
         }
     }
-    assert_eq!(calls,131);
-    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),233);
-    println!("PASS 233 exact collection and nullable provider calls");
+    assert_eq!(calls,164);
+    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),299);
+    println!("PASS 299 exact collection and nullable provider calls");
 }

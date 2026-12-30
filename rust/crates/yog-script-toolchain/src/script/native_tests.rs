@@ -1668,6 +1668,17 @@ struct RootListEntry {
 }
 yog_api::import! {
     from "root-list-probe" {
+        pub fn nullable_i8(value: Option<i8>) -> std::result::Result<i32, String>;
+        pub fn nullable_i16(value: Option<i16>) -> std::result::Result<i32, String>;
+        pub fn nullable_i32(value: Option<i32>) -> std::result::Result<i32, String>;
+        pub fn nullable_i64(value: Option<i64>) -> std::result::Result<i32, String>;
+        pub fn nullable_u8(value: Option<u8>) -> std::result::Result<i32, String>;
+        pub fn nullable_u16(value: Option<u16>) -> std::result::Result<i32, String>;
+        pub fn nullable_u32(value: Option<u32>) -> std::result::Result<i32, String>;
+        pub fn nullable_u64(value: Option<u64>) -> std::result::Result<i32, String>;
+        pub fn nullable_f32(value: Option<f32>) -> std::result::Result<i32, String>;
+        pub fn nullable_f64(value: Option<f64>) -> std::result::Result<i32, String>;
+        pub fn nullable_bool(value: Option<bool>) -> std::result::Result<i32, String>;
         pub fn optional_value(value: Option<u64>) -> std::result::Result<u64, String>;
         pub fn optional_pair(value: Option<u64>, flag: Option<bool>) -> std::result::Result<u64, String>;
         pub fn levels(mode: u8) -> std::result::Result<Vec<u16>, String>;
@@ -1767,11 +1778,34 @@ mod Caller {
 "#
         ));
     }
+    for ty in [
+        "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "bool",
+    ] {
+        let mut method = ty.to_owned();
+        method.get_mut(0..1).unwrap().make_ascii_uppercase();
+        program.push_str(&format!(
+            r#"
+    public static i32 Nullable{method}({ty}? value) {{
+        let reply = Imports.Nullable{method}(value);
+        let missing = Imports.Nullable{method}(null);
+        if (reply.IsErr() || missing.IsErr() || missing.Unwrap() != 0) {{ return -1; }}
+        return reply.Unwrap();
+    }}
+"#
+        ));
+    }
     program.push('}');
-    let addresses: Vec<_> = types
+    let mut addresses: Vec<_> = types
         .iter()
         .map(|ty| format!("root-list-probe:lend_{ty}"))
         .collect();
+    addresses.extend(
+        [
+            "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "bool",
+        ]
+        .iter()
+        .map(|ty| format!("root-list-probe:nullable_{ty}")),
+    );
     let mut specs = vec![
         NativeImportSpec {
             metadata: &metadata,
@@ -1869,7 +1903,7 @@ mod Caller {
             String::from_utf8_lossy(&result.stderr)
         );
         let report = String::from_utf8_lossy(&result.stdout);
-        assert!(report.contains("PASS 233 exact collection and nullable provider calls"));
+        assert!(report.contains("PASS 299 exact collection and nullable provider calls"));
         println!("{profile:?}: {report}");
     }
 }
