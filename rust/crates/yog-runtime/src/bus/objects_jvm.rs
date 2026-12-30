@@ -32,6 +32,7 @@ fn live_object_leases_cross_jvm_bus_and_retirement() {
         "YogNames.java",
         "Generations.java",
         "api/YogObjectStore.java",
+        "api/YogRemoteObjectLease.java",
         "bus/YogServices.java",
         "bus/YogTypes.java",
         "data/YogFrame.java",
@@ -150,6 +151,13 @@ fn live_object_leases_cross_jvm_bus_and_retirement() {
             status::BAD_PAYLOAD
         );
         assert_eq!(request("test:object/next", &new).0, status::OK);
+        env.call_static_method(
+            jni_str!("dev/yog/ObjectProbe"),
+            jni_str!("consumerLifetime"),
+            jni_sig!("()V"),
+            &[],
+        )
+        .unwrap();
         retire(env);
         Ok(())
     })

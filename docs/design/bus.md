@@ -195,8 +195,8 @@ or native concrete shared allocation have one instance ID across explicitly
 published interface contracts. Distinct equal objects never share IDs.
 The index exists only while exported leases exist; after the last lease
 is released, a later export obtains a fresh ID. The contract is validated
-per lease, so a caller cannot invent another interface view. Dispatch checks all identifiers and the
-expected closed contract before invoking a typed implementation outside
+per lease, so a caller cannot invent another interface view. Dispatch checks
+all identifiers and the expected closed contract before invoking a typed implementation outside
 the store lock. Releasing is idempotent. Retirement removes the provider's
 routes and closes its store, so a replacement generation cannot accept an
 old reference even if its local IDs happen to match. An admitted native
@@ -204,10 +204,15 @@ call holds the existing module guard until it returns, and the active
 invocation keeps the entry alive. JVM retirement releases the generation's
 store through its lifecycle cleanup hook.
 
-This provider runtime does not assign a different protocol to every
-collection or infer identity from its serialized contents. It is the
-foundation for generated class/interface dispatch; automatic consumer
-lease ownership, automatic interface discovery, declared-method generation
+The consumer adopts a transferred lease using the provider's shared
+release address from import metadata. Local aliases share one owner:
+Rust drops the lease with the last reference, JVM uses a Cleaner and
+explicit close, and both revoke remaining leases on consumer-generation
+retirement. Each independent transfer is released separately. A release
+routes through the existing bus and a stale provider may reject it.
+Neither side assigns a different protocol to each collection or infers
+identity from serialized contents. This is the runtime foundation;
+automatic proxy adoption, interface discovery, declared-method generation
 and arbitrary generic import lowering are separate work. In particular,
 releasing a transport lease is not an implicit call to a user-defined
 `Dispose()` method.

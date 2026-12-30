@@ -1,6 +1,7 @@
 package dev.yog;
 
 import dev.yog.api.YogObjectStore;
+import dev.yog.api.YogRemoteObjectLease;
 import dev.yog.bus.YogTypes.ObjectLease;
 import dev.yog.data.YogFrame;
 import java.util.List;
@@ -61,6 +62,36 @@ public final class ObjectProbe {
             })) throw new AssertionError("release not registered");
             return null;
         });
+    }
+
+    public static void consumerLifetime() {
+        Object consumer = new Object();
+        final String release = "test:object/release";
+        ObjectLease a = ObjectLease.fromFrame(YogBus.call(YogBus.resolve("test:object/open"), new byte[0]));
+        ObjectLease b = ObjectLease.fromFrame(YogBus.call(YogBus.resolve("test:object/view"), new byte[0]));
+        // These are independently owned remote leases, even though both
+        // views share the same provider object.
+        YogRemoteObjectLease first = Generations.within(consumer, () -> YogRemoteObjectLease.adopt(release, a));
+        YogRemoteObjectLease alias = Generations.within(consumer, () -> YogRemoteObjectLease.adopt(release, a));
+        YogRemoteObjectLease second = Generations.within(consumer, () -> YogRemoteObjectLease.adopt(release, b));
+        if (first == null || alias != first || second == null || second == first)
+            throw new AssertionError("consumer alias identity");
+        if (a.object() != b.object() || a.lease() == b.lease()) throw new AssertionError("provider identity");
+        first.close();
+        first.close();
+        if (alias.reference() != null || second.reference() == null) throw new AssertionError("alias closure");
+        YogMessage removed = YogBus.call(YogBus.resolve(release), a.packedFrame());
+        if (!removed.ok() || removed.frame().getBool()) throw new AssertionError("first lease still live");
+        Generations.retire(consumer);
+        if (second.reference() != null) throw new AssertionError("consumer retirement");
+        removed = YogBus.call(YogBus.resolve(release), b.packedFrame());
+        if (!removed.ok() || removed.frame().getBool()) throw new AssertionError("second lease still live");
+        second.close();
+        ObjectLease late = ObjectLease.fromFrame(YogBus.call(YogBus.resolve("test:object/open"), new byte[0]));
+        if (Generations.within(consumer, () -> YogRemoteObjectLease.adopt(release, late)) != null)
+            throw new AssertionError("retired consumer reopened");
+        removed = YogBus.call(YogBus.resolve(release), late.packedFrame());
+        if (!removed.ok() || removed.frame().getBool()) throw new AssertionError("late lease leaked");
     }
 
     public static void retire() {

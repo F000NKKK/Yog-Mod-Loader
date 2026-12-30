@@ -6,4 +6,5 @@ pub(crate) mod draw;
 pub(crate) mod interop;
 pub(crate) mod interop_result;
 pub(crate) mod objects;
+pub(crate) mod remote_objects;
 pub(crate) mod service;

@@ -1,0 +1,248 @@
+//! Consumer-side ownership of transferred object leases. Generated typed
+//! proxies share this mechanism, regardless of the interface's methods.
+
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, LazyLock, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use yog_event::bus::ObjectLease;
+use yog_sync::Mutex;
+
+type Key = (i64, i64);
+type Release = dyn Fn(&str, &ObjectLease) + Send + Sync;
+type Entries = HashMap<Key, Weak<Entry>>;
+
+struct Entry {
+    scope: Weak<RemoteScope>,
+    address: String,
+    reference: ObjectLease,
+    release: Arc<Release>,
+    closed: AtomicBool,
+}
+
+impl Entry {
+    fn key(&self) -> Key {
+        (self.reference.space, self.reference.lease)
+    }
+
+    fn close(&self) {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // Keep the weak index entry during release so a concurrent duplicate
+        // cannot resurrect it. Never dispatch under the registry lock.
+        (self.release)(&self.address, &self.reference);
+        if let Some(scope) = self.scope.upgrade() {
+            let mut entries = scope.entries.lock();
+            if let Some(entries) = entries.as_mut()
+                && entries
+                    .get(&self.key())
+                    .is_some_and(|entry| std::ptr::eq(entry.as_ptr(), self))
+            {
+                entries.remove(&self.key());
+            }
+        }
+    }
+}
+
+impl Drop for Entry {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// Internal shared ownership for one transferred lease. A local clone
+/// does not make another remote lease; a remote retain is a different
+/// transferred lease and gets independently managed.
+#[derive(Clone)]
+pub struct RemoteObjectLease(Arc<Entry>);
+
+impl RemoteObjectLease {
+    pub fn reference(&self) -> Option<&ObjectLease> {
+        (!self.0.closed.load(Ordering::Acquire)).then_some(&self.0.reference)
+    }
+
+    /// Releases the transport reference, not the user object's Dispose().
+    /// Local aliases become closed together.
+    pub fn close(&self) {
+        self.0.close();
+    }
+
+    /// The generated import supplies its provider's shared release route.
+    /// The reference must be an owned lease received from that provider,
+    /// not a borrowed argument or a manufactured wire token.
+    pub fn adopt(address: &str, reference: ObjectLease) -> Option<Self> {
+        REMOTE.adopt(address, reference)
+    }
+}
+
+struct RemoteScope {
+    entries: Mutex<Option<Entries>>,
+    release: Arc<Release>,
+}
+
+impl RemoteScope {
+    fn new(release: impl Fn(&str, &ObjectLease) + Send + Sync + 'static) -> Arc<Self> {
+        Arc::new(Self {
+            entries: Mutex::new(Some(HashMap::new())),
+            release: Arc::new(release),
+        })
+    }
+
+    fn adopt(self: &Arc<Self>, address: &str, reference: ObjectLease) -> Option<RemoteObjectLease> {
+        if address.is_empty()
+            || reference.space <= 0
+            || reference.object <= 0
+            || reference.lease <= 0
+            || reference.contract.is_empty()
+        {
+            return None;
+        }
+        let key = (reference.space, reference.lease);
+        let mut guard = self.entries.lock();
+        let Some(entries) = guard.as_mut() else {
+            // Transfer happened after the consumer generation retired.
+            // Return it to its provider rather than leaking it.
+            drop(guard);
+            (self.release)(address, &reference);
+            return None;
+        };
+        if let Some(existing) = entries.get(&key) {
+            // Do not resurrect a lease whose final local owner is releasing
+            // it, or let a different contract/address alias that lease.
+            let entry = existing.upgrade()?;
+            let matches = entry.reference == reference
+                && entry.address == address
+                && !entry.closed.load(Ordering::Acquire);
+            drop(guard);
+            return matches.then_some(RemoteObjectLease(entry));
+        }
+        let entry = Arc::new(Entry {
+            scope: Arc::downgrade(self),
+            address: address.to_owned(),
+            reference,
+            release: Arc::clone(&self.release),
+            closed: AtomicBool::new(false),
+        });
+        entries.insert(key, Arc::downgrade(&entry));
+        Some(RemoteObjectLease(entry))
+    }
+
+    fn close(&self) {
+        let entries = self.entries.lock().take();
+        if let Some(entries) = entries {
+            for entry in entries.values().filter_map(Weak::upgrade) {
+                entry.close();
+            }
+        }
+    }
+}
+
+static REMOTE: LazyLock<Arc<RemoteScope>> = LazyLock::new(|| {
+    use yog_event::Message;
+    RemoteScope::new(|address, reference| {
+        if crate::mods::registry::global_api().is_null() {
+            return;
+        }
+        let _ = reference.with_bytes(|payload| {
+            crate::messages::service::call_at(yog_event::resolve(address), payload)
+        });
+    })
+});
+
+pub(crate) fn close_remote_objects() {
+    REMOTE.close();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    fn lease(id: i64) -> ObjectLease {
+        ObjectLease {
+            space: 4,
+            object: 5,
+            lease: id,
+            contract: "Demo.IEnumerator<Demo.Row>".into(),
+        }
+    }
+
+    #[test]
+    fn local_aliases_release_once_and_remote_leases_are_independent() {
+        let released = Arc::new(Mutex::new(Vec::new()));
+        let log = released.clone();
+        let scope = RemoteScope::new(move |address, reference| {
+            assert_eq!(address, "probe:release");
+            log.lock().push(reference.lease);
+        });
+        let a = scope.adopt("probe:release", lease(1)).unwrap();
+        let b = a.clone();
+        let c = scope.adopt("probe:release", lease(1)).unwrap();
+        let separate = scope.adopt("probe:release", lease(2)).unwrap();
+        let forged = ObjectLease {
+            contract: "Demo.Other".into(),
+            ..lease(1)
+        };
+        assert!(scope.adopt("probe:release", forged).is_none());
+        assert!(scope.adopt("other:release", lease(1)).is_none());
+        drop(a);
+        drop(b);
+        assert!(released.lock().is_empty());
+        drop(c);
+        assert_eq!(*released.lock(), [1]);
+        separate.close();
+        separate.close();
+        assert!(separate.reference().is_none());
+        drop(separate);
+        assert_eq!(*released.lock(), [1, 2]);
+        assert!(scope.entries.lock().as_ref().unwrap().is_empty());
+    }
+
+    #[test]
+    fn retirement_revokes_outstanding_aliases_and_late_transfers() {
+        let released = Arc::new(Mutex::new(Vec::new()));
+        let log = released.clone();
+        let scope = RemoteScope::new(move |_, reference| log.lock().push(reference.lease));
+        let a = scope.adopt("probe:release", lease(1)).unwrap();
+        let alias = a.clone();
+        let b = scope.adopt("probe:release", lease(2)).unwrap();
+        scope.close();
+        assert!(a.reference().is_none());
+        assert!(alias.reference().is_none());
+        assert!(b.reference().is_none());
+        assert!(scope.adopt("probe:release", lease(3)).is_none());
+        drop((a, alias, b));
+        scope.close();
+        let mut values = released.lock().clone();
+        values.sort_unstable();
+        assert_eq!(values, [1, 2, 3]);
+    }
+
+    #[test]
+    fn concurrent_close_releases_exactly_once_and_can_reenter_scope() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let holder = Arc::new(Mutex::new(Weak::<RemoteScope>::new()));
+        let copy = count.clone();
+        let weak = holder.clone();
+        let scope = RemoteScope::new(move |_, _| {
+            copy.fetch_add(1, Ordering::Relaxed);
+            if let Some(scope) = weak.lock().upgrade() {
+                scope.close();
+            }
+        });
+        *holder.lock() = Arc::downgrade(&scope);
+        let a = scope.adopt("probe:release", lease(1)).unwrap();
+        std::thread::scope(|s| {
+            for _ in 0..16 {
+                let alias = a.clone();
+                s.spawn(move || alias.close());
+            }
+        });
+        drop(a);
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+    }
+}

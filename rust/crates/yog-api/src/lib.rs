@@ -31,6 +31,8 @@ pub use messages::interop_result::{
 #[doc(hidden)]
 pub use messages::objects::{__object_store, ObjectStore};
 #[doc(hidden)]
+pub use messages::remote_objects::RemoteObjectLease;
+#[doc(hidden)]
 pub use mods::lifecycle::{__begin_registration, __register_services, __teardown};
 pub use mods::registry::{Mod, ModInfo, Registry, UiHandled, close_ui, installed_mods, open_ui};
 #[doc(hidden)]

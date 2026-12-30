@@ -28,6 +28,7 @@ static CALLED: AtomicUsize = AtomicUsize::new(0);
 static STOPPED: AtomicUsize = AtomicUsize::new(0);
 static OBJECT_DROPPED: AtomicUsize = AtomicUsize::new(0);
 static SPACES: AtomicUsize = AtomicUsize::new(0);
+static REMOTE_RELEASED: Mutex<Vec<i64>> = Mutex::new(Vec::new());
 struct Object;
 impl Drop for Object {
     fn drop(&mut self) {
@@ -60,6 +61,18 @@ unsafe extern "C" fn call(
     reply: *const YogReply,
 ) -> YogStatus {
     use yog_api::event::bus::OpenObjectSpace;
+    if address == local::intern("remote:release") {
+        let Some(reference) = yog_api::ObjectLease::from_bytes(unsafe { payload.as_slice() })
+        else {
+            return status::BAD_PAYLOAD;
+        };
+        assert_eq!(reference.space, 88);
+        assert_eq!(reference.object, 7);
+        assert_eq!(reference.contract, "Remote.IExample");
+        REMOTE_RELEASED.lock().unwrap().push(reference.lease);
+        unsafe { YogReply::send(reply, &true.to_bytes()) };
+        return status::OK;
+    }
     if address != local::intern(OpenObjectSpace::ADDRESS) {
         return status::NO_HANDLER;
     }
@@ -406,6 +419,20 @@ fn generation_lifecycle() {
             .is_some()
     );
 
+    let transferred = |id| yog_api::ObjectLease {
+        space: 88,
+        object: 7,
+        lease: id,
+        contract: "Remote.IExample".into(),
+    };
+    let remote = yog_api::RemoteObjectLease::adopt("remote:release", transferred(1)).unwrap();
+    let share = remote.clone();
+    drop(remote);
+    assert!(REMOTE_RELEASED.lock().unwrap().is_empty());
+    drop(share);
+    assert_eq!(*REMOTE_RELEASED.lock().unwrap(), [1]);
+    let remote = yog_api::RemoteObjectLease::adopt("remote:release", transferred(2)).unwrap();
+
     // The host removes every pointer before teardown: it won't call them
     // after this point. User shutdown runs before the SDK drops captures.
     PROVIDERS.lock().unwrap().take();
@@ -417,6 +444,10 @@ fn generation_lifecycle() {
         if case == "pin" { 0 } else { 1 }
     );
     if case != "pin" {
+        assert!(remote.reference().is_none());
+        assert_eq!(*REMOTE_RELEASED.lock().unwrap(), [1, 2]);
+        drop(remote);
+        assert_eq!(*REMOTE_RELEASED.lock().unwrap(), [1, 2]);
         assert!(
             objects
                 .with(&alias, "Test.IObject", |_: &Object| ())

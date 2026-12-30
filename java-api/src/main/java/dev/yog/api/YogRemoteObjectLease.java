@@ -1,0 +1,151 @@
+package dev.yog.api;
+
+import dev.yog.Generations;
+import dev.yog.YogBus;
+import dev.yog.YogLog;
+import dev.yog.bus.YogTypes.ObjectLease;
+
+import java.lang.ref.Cleaner;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Internal consumer ownership for generated object proxies. A local
+ * alias does not obtain a new remote lease. Collection implementations
+ * and interface methods do not participate in this transport lifetime.
+ */
+public final class YogRemoteObjectLease implements AutoCloseable {
+    private static final Cleaner CLEANER = Cleaner.create();
+    private static final Map<Object, Scope> SCOPES = new IdentityHashMap<>();
+    private record Key(long space, long lease) {}
+
+    private static final class Scope {
+        private final Map<Key, State> entries = new HashMap<>();
+        private boolean closed;
+
+        YogRemoteObjectLease adopt(String address, ObjectLease reference) {
+            synchronized (this) {
+                if (!closed) {
+                    Key key = new Key(reference.space(), reference.lease());
+                    State old = entries.get(key);
+                    if (old != null) {
+                        if (old.closed.get() || !old.address.equals(address)
+                                || !old.reference.equals(reference)) return null;
+                        // Null if the Cleaner is releasing the last alias.
+                        return old.handle.get();
+                    }
+                    State state = new State(this, key, address, reference);
+                    YogRemoteObjectLease result = new YogRemoteObjectLease(state);
+                    state.handle = new WeakReference<>(result);
+                    entries.put(key, state);
+                    return result;
+                }
+            }
+            release(address, reference);
+            return null;
+        }
+
+        void close() {
+            ArrayList<State> snapshot;
+            synchronized (this) {
+                if (closed) return;
+                closed = true;
+                snapshot = new ArrayList<>(entries.values());
+                entries.clear();
+            }
+            for (State state : snapshot) state.run();
+        }
+
+        synchronized void remove(Key key, State state) {
+            entries.remove(key, state);
+        }
+    }
+
+    /** The clean-up action must never retain its referent. */
+    private static final class State implements Runnable {
+        final Scope scope;
+        final Key key;
+        final String address;
+        final ObjectLease reference;
+        final AtomicBoolean closed = new AtomicBoolean();
+        WeakReference<YogRemoteObjectLease> handle;
+
+        State(Scope scope, Key key, String address, ObjectLease reference) {
+            this.scope = scope;
+            this.key = key;
+            this.address = address;
+            this.reference = reference;
+        }
+
+        @Override public void run() {
+            if (!closed.compareAndSet(false, true)) return;
+            try {
+                release(address, reference);
+            } catch (RuntimeException | LinkageError failure) {
+                YogLog.error("Unable to release remote object lease", failure);
+            } finally {
+                // Keep the entry while the callback is in flight.
+                scope.remove(key, this);
+            }
+        }
+    }
+
+    private final State state;
+    private final Cleaner.Cleanable cleanable;
+
+    private YogRemoteObjectLease(State state) {
+        this.state = state;
+        cleanable = CLEANER.register(this, state);
+    }
+
+    /** Adopt an owned lease received over the bus, not a borrowed token. */
+    public static YogRemoteObjectLease adopt(String address, ObjectLease reference) {
+        if (address == null || address.isEmpty() || reference == null
+                || reference.space() <= 0 || reference.object() <= 0
+                || reference.lease() <= 0 || reference.contract() == null
+                || reference.contract().isEmpty()) return null;
+
+        Object owner = Generations.current();
+        Scope scope = null;
+        synchronized (SCOPES) {
+            if (owner != null && !Generations.retired(owner)) {
+                scope = SCOPES.get(owner);
+                if (scope == null && Generations.onRetire(owner, () -> retire(owner))) {
+                    scope = new Scope();
+                    SCOPES.put(owner, scope);
+                }
+            }
+        }
+        if (scope != null) return scope.adopt(address, reference);
+        // A transfer racing consumer retirement still belongs to somebody.
+        release(address, reference);
+        return null;
+    }
+
+    private static void retire(Object owner) {
+        Scope scope;
+        synchronized (SCOPES) {
+            scope = SCOPES.remove(owner);
+        }
+        if (scope != null) scope.close();
+    }
+
+    private static void release(String address, ObjectLease reference) {
+        // Release is idempotent and a stale provider generation can safely
+        // reject it. No provider Java class is retained by the Cleaner.
+        YogBus.call(YogBus.resolve(address), reference.packedFrame());
+    }
+
+    public ObjectLease reference() {
+        return state.closed.get() ? null : state.reference;
+    }
+
+    /** Local aliases close together, independent remote leases do not. */
+    @Override public void close() {
+        cleanable.clean();
+    }
+}
