@@ -204,6 +204,8 @@ pub struct MethodUse {
     pub owner: Option<String>,
     /// Its type's arity (`ValueTuple<T1, T2>`'s 2): one of its name.
     pub owner_arity: usize,
+    /// Type arguments of the actual declaring owner, including inherited views.
+    pub owner_arguments: Vec<Type>,
     pub name: String,
     pub overload: usize,
     pub params: Vec<Type>,
@@ -246,6 +248,26 @@ impl Types {
         self.interface_instances
             .get(&(owner.to_owned(), arity))
             .map(Vec::as_slice)
+    }
+
+    /// Specialize the resolved lineage using the owner's actual type arguments.
+    /// The canonical parameter names remain an analyzer detail.
+    pub fn specialized_interface_instances(
+        &self,
+        owner: &str,
+        arguments: &[Type],
+    ) -> Option<Vec<Type>> {
+        let bound = arguments
+            .iter()
+            .enumerate()
+            .map(|(index, argument)| (format!("$owner{index}"), argument.clone()))
+            .collect();
+        Some(
+            self.interface_instances(owner, arguments.len())?
+                .iter()
+                .map(|instance| instance.substitute(&bound))
+                .collect(),
+        )
     }
 
     /// True only for the bundled DI scope and Shared<T> contract.

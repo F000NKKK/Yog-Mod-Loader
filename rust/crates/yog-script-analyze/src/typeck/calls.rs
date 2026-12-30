@@ -202,8 +202,33 @@ impl Checker<'_, '_, '_> {
             })
             .map(|s| s.given(explicit))
             .collect();
+        // Preserve the existing overload policy inside one declaring
+        // contract. Unrelated interface contracts must be disambiguated
+        // by their argument types or an explicit interface view.
+        let contracts = if !extension
+            && candidates.iter().all(|(_, context)| {
+                context
+                    .owner
+                    .as_ref()
+                    .and_then(|owner| self.own.of_key(owner))
+                    .is_some_and(|own| own.interface)
+            }) {
+            candidates
+                .iter()
+                .map(|(_, context)| {
+                    candidates
+                        .iter()
+                        .position(|(_, other)| {
+                            other.owner == context.owner && other.bound == context.bound
+                        })
+                        .expect("candidate exists")
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         let before = self.report.out.len();
-        let (t, chosen) = self.pick_ordered(&sigs, given, args, at);
+        let (t, chosen) = self.pick_ordered(&sigs, given, args, at, &contracts);
         let used = chosen.map(|c| {
             let (m, context) = candidates[c.index];
             if c.applicable
@@ -293,7 +318,24 @@ impl Checker<'_, '_, '_> {
             .and_then(|o| o.methods.get(&m.name.text))
             .and_then(|all| all.iter().position(|x| x == m))
             .unwrap_or_default();
+        let owner_arguments = owner
+            .as_ref()
+            .and_then(|key| self.own.of_key(key))
+            .map(|own| {
+                own.generics
+                    .iter()
+                    .map(|name| {
+                        context
+                            .bound
+                            .get(name)
+                            .cloned()
+                            .unwrap_or_else(|| Type::Param(name.clone()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         MethodUse {
+            owner_arguments,
             owner_arity: owner.as_ref().map_or(0, |k| k.arity),
             owner: owner.map(|k| k.name),
             name: m.name.text.clone(),

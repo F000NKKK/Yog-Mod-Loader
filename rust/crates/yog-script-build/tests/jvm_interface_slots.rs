@@ -128,3 +128,33 @@ fn closed_generic_scalar_slots_box_only_at_the_jvm_boundary() {
     };
     assert_eq!(result, "true");
 }
+
+#[test]
+fn inherited_generic_diamond_dispatches_through_the_same_root_slot_on_jvm() {
+    let source = r#"
+        namespace Test;
+        public interface IRoot<T> { T Step(T amount); }
+        public interface ILeft<T> : IRoot<T> {}
+        public interface IRight<T> : IRoot<T> {}
+        public interface IDiamond<T> : ILeft<T>, IRight<T> {}
+        public class Counter : IDiamond<i32> {
+            private i32 _total = 0;
+            public i32 Step(i32 amount) { _total += amount; return _total; }
+        }
+        public static class Probe {
+            public static i32 Root(IRoot<i32> value) => value.Step(1);
+            public static i32 Left(ILeft<i32> value) => value.Step(2);
+            public static i32 Right(IRight<i32> value) => value.Step(4);
+            public static i32 Diamond(IDiamond<i32> value) => value.Step(8);
+        }
+    "#;
+    let expression = r#"((java.util.function.Supplier<String>) () -> {
+        var value = new t.DiamondScript.Counter();
+        return t.DiamondScript.Probe.Root(value) + " " + t.DiamondScript.Probe.Left(value)
+            + " " + t.DiamondScript.Probe.Right(value) + " " + t.DiamondScript.Probe.Diamond(value);
+    }).get()"#;
+    let Some(result) = support::run(&[("Diamond.ys", source)], expression) else {
+        return;
+    };
+    assert_eq!(result, "1 3 7 15");
+}

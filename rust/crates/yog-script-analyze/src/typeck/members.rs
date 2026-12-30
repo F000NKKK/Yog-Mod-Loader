@@ -473,21 +473,57 @@ impl Checker<'_, '_, '_> {
         let Type::Own(type_name, args) = t else {
             return None;
         };
-        self.member_lineage(type_name, args)
-            .into_iter()
-            .find_map(|(key, args)| {
-                let own = self.own.of_key(&key)?;
-                match own.methods.get(name) {
-                    Some(methods) => {
-                        let context = self.context_of(&key.name, &args);
-                        Some(self.member_candidates(own, name, methods, context))
+        let lineage = self.member_lineage(type_name, args);
+        // An interface view may expose several unrelated declaring
+        // contracts. Keep every visible closed slot; a derived declaration
+        // hides an ancestor, but sibling order is never a resolution rule.
+        if lineage
+            .first()
+            .is_some_and(|(key, _)| self.own.of_key(key).is_some_and(|own| own.interface))
+        {
+            let declaring: Vec<_> = lineage
+                .iter()
+                .filter(|(key, _)| {
+                    self.own
+                        .of_key(key)
+                        .is_some_and(|own| own.methods.contains_key(name))
+                })
+                .collect();
+            if !declaring.is_empty() {
+                let mut visible = Vec::new();
+                for candidate in &declaring {
+                    if declaring.iter().any(|other| {
+                        other != candidate
+                            && self
+                                .lineage_of(&other.0.name, &other.1)
+                                .iter()
+                                .skip(1)
+                                .any(|base| base == *candidate)
+                    }) {
+                        continue;
                     }
-                    None => own
-                        .components
-                        .iter()
-                        .find_map(|c| self.own_methods(&Type::own(c.clone()), name)),
+                    let (key, args) = *candidate;
+                    let own = self.own.of_key(key)?;
+                    let methods = own.methods.get(name)?;
+                    let context = self.context_of(&key.name, args);
+                    visible.extend(self.member_candidates(own, name, methods, context));
                 }
-            })
+                return Some(visible);
+            }
+        }
+        lineage.into_iter().find_map(|(key, args)| {
+            let own = self.own.of_key(&key)?;
+            match own.methods.get(name) {
+                Some(methods) => {
+                    let context = self.context_of(&key.name, &args);
+                    Some(self.member_candidates(own, name, methods, context))
+                }
+                None => own
+                    .components
+                    .iter()
+                    .find_map(|c| self.own_methods(&Type::own(c.clone()), name)),
+            }
+        })
     }
 
     /// A name whose value is a delegate (a local, a member, an event): its signature.

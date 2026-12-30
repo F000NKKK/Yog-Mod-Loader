@@ -1592,10 +1592,16 @@ fn call(
         );
     }
     if let Some(expr) = receiver
-        && let Some((owner, interface_args)) = scope.borrowed_interface(expr, types)
+        && scope.borrowed_interface(expr, types).is_some()
     {
-        if method.owner.as_deref() != Some(owner)
-            || method.owner_arity != interface_args.len()
+        // The resolver chose the declaring contract, which may be an
+        // inherited interface rather than the receiver's outer view.
+        let owner = method
+            .owner
+            .as_deref()
+            .ok_or("missing checked native method owner")?;
+        let interface_args = &method.owner_arguments;
+        if method.owner_arity != interface_args.len()
             || method.generics != 0
             || method.extension
             || method.rest_from.is_some()

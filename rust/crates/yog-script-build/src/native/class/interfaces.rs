@@ -16,7 +16,7 @@ fn check_contract(declaration: &Decl) -> Result<(&str, &[Decl])> {
     else {
         return Err("expected native interface".into());
     };
-    if (TypeHeader { generics: Vec::new(), ..header.clone() }) != TypeHeader::default()
+    if (TypeHeader { generics: Vec::new(), bases: Vec::new(), ..header.clone() }) != TypeHeader::default()
         || header.generics.iter().any(|g| g.lifetime || g.variance.is_some())
         || !declaration.attributes.is_empty()
         || body.iter().any(|d| !matches!(&d.kind, DeclKind::Method(m) if m.body.is_none()
@@ -100,7 +100,46 @@ pub(in crate::native) fn source<'a>(
                 .join(", ")
         )
     };
-    let mut code = format!("#[allow(non_snake_case)]\npub trait Ys{name}{generic_layout} {{\n");
+    let bases = match &declaration.kind {
+        DeclKind::Type { header, .. } if !header.bases.is_empty() => {
+            let arguments = generics
+                .iter()
+                .map(|name| yog_script_analyze::Type::Param((*name).to_owned()))
+                .collect::<Vec<_>>();
+            checked
+                .types
+                .specialized_interface_instances(name, &arguments)
+                .ok_or("missing checked inherited native interface lineage")?
+        }
+        _ => Vec::new(),
+    };
+    let mut supertraits = Vec::new();
+    for base in &bases {
+        let yog_script_analyze::Type::Own(qualified, args) = base else {
+            return Err("native supertrait must be a checked nominal interface".into());
+        };
+        let simple = qualified
+            .rsplit('.')
+            .next()
+            .ok_or("missing supertrait name")?;
+        let (_, inherited) = classes
+            .interfaces
+            .get(simple)
+            .ok_or("native supertrait must be an authored interface")?;
+        let (inherited_name, _) = check_contract(inherited)?;
+        supertraits.push(
+            emitter
+                .scope
+                .interface_layout(inherited_name, args, false)?,
+        );
+    }
+    let supertraits = if supertraits.is_empty() {
+        String::new()
+    } else {
+        format!(": {}", supertraits.join(" + "))
+    };
+    let mut code =
+        format!("#[allow(non_snake_case)]\npub trait Ys{name}{generic_layout}{supertraits} {{\n");
     for (ordinal, (decl, method)) in methods(body).enumerate() {
         let slot = checked
             .types

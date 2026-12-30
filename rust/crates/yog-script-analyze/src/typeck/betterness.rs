@@ -1,7 +1,8 @@
 //! Of the overloads a call fits, the best (C#'s better function member):
 //! one whose parameters take the arguments as they are, or are more
 //! specific (`Task<T>[]` over `Task[]`), at least once and never worse;
-//! else a non-generic one over a generic one; else the first declared.
+//! else a non-generic one over a generic one; then declaration order only
+//! within one contract, never between unrelated interfaces.
 
 use std::cmp::Ordering;
 
@@ -16,15 +17,31 @@ pub(super) type Fit = (usize, Bound, Option<Signature>);
 
 impl Checker<'_, '_, '_> {
     /// The best of `fits` (of `sigs`) for arguments `given`.
-    pub(super) fn best(&self, sigs: &[Signature], fits: Vec<Fit>, given: &[Type]) -> Option<Fit> {
-        let mut fits = fits.into_iter();
-        let mut best = fits.next()?;
-        for f in fits {
-            if self.better(sigs, (&f, &best), given) == Ordering::Greater {
-                best = f;
+    pub(super) fn best(
+        &self,
+        sigs: &[Signature],
+        mut fits: Vec<Fit>,
+        given: &[Type],
+        contracts: &[usize],
+    ) -> Result<Option<Fit>, ()> {
+        if fits.is_empty() {
+            return Ok(None);
+        }
+        let mut best = 0;
+        for i in 1..fits.len() {
+            if self.better(sigs, (&fits[i], &fits[best]), given) == Ordering::Greater {
+                best = i;
             }
         }
-        Some(best)
+        if !contracts.is_empty()
+            && fits.iter().any(|other| {
+                contracts[other.0] != contracts[fits[best].0]
+                    && self.better(sigs, (&fits[best], other), given) != Ordering::Greater
+            })
+        {
+            return Err(());
+        }
+        Ok(Some(fits.swap_remove(best)))
     }
 
     /// How fit `a` compares with fit `b` for `given`.

@@ -72,7 +72,7 @@ impl Checker<'_, '_, '_> {
             self.lambdas_alone(args);
             return (Type::Unknown, None);
         }
-        self.pick_ordered(sigs, given, args, at)
+        self.pick_ordered(sigs, given, args, at, &[])
     }
 
     /// The caller has already checked that every named argument occupies its
@@ -83,6 +83,7 @@ impl Checker<'_, '_, '_> {
         given: &[Type],
         args: &[&Arg],
         at: Span,
+        contracts: &[usize],
     ) -> (Type, Option<Chosen>) {
         if sigs.is_empty() {
             self.lambdas_alone(args);
@@ -105,7 +106,18 @@ impl Checker<'_, '_, '_> {
         } else {
             written
         };
-        let fitting = self.best(sigs, fits, given);
+        let fitting = match self.best(sigs, fits, given, contracts) {
+            Ok(fitting) => fitting,
+            Err(()) => {
+                self.lambdas_alone(args);
+                self.report.error(
+                    script_problem::AMBIGUOUS,
+                    at,
+                    "ambiguous inherited interface method; choose an explicit interface view",
+                );
+                return (Type::Unknown, None);
+            }
+        };
         if let Some((i, found, expanded)) = fitting {
             let rest_from = expanded.as_ref().map(|_| sigs[i].params.len() - 1);
             let s = expanded.as_ref().unwrap_or(&sigs[i]);

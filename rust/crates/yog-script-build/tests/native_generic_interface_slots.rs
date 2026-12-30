@@ -141,6 +141,148 @@ fn generic_contract_borrows_the_same_collection_without_a_copy() {
     );
 }
 
+#[test]
+fn inherited_diamond_views_share_the_single_closed_root_slot() {
+    let source = [
+        NativeSource {
+            name: "IRoot.ys",
+            text: "public interface IRoot<T> { T Step(T amount); }",
+        },
+        NativeSource {
+            name: "ILeft.ys",
+            text: "public interface ILeft<T> : IRoot<T> { }",
+        },
+        NativeSource {
+            name: "IRight.ys",
+            text: "public interface IRight<T> : IRoot<T> { }",
+        },
+        NativeSource {
+            name: "IDiamond.ys",
+            text: "public interface IDiamond<T> : ILeft<T>, IRight<T> { }",
+        },
+        NativeSource {
+            name: "Counter.ys",
+            text: r#"
+            public sealed class Counter : IDiamond<i32> {
+                private i32 _total = 0;
+                public i32 Step(i32 amount) { _total += amount; return _total; }
+            }
+        "#,
+        },
+        NativeSource {
+            name: "Caller.ys",
+            text: r#"
+            public sealed class Caller {
+                public static i32 Root(ref IRoot<i32> counter) => counter.Step(1);
+                public static i32 Left(ref ILeft<i32> counter) => counter.Step(2);
+                public static i32 Right(ref IRight<i32> counter) => counter.Step(4);
+                public static i32 Diamond(ref IDiamond<i32> counter) => counter.Step(8);
+            }
+        "#,
+        },
+    ];
+    let generated = lower_project(&source).unwrap_or_else(|e| panic!("{e:#?}"));
+    compile_and_run(
+        "diamond",
+        &generated.code,
+        r#"
+        fn main() {
+            let mut counter = YsCounter::new();
+            assert_eq!(YsCaller::ys_Root(&mut counter), 1);
+            assert_eq!(YsCaller::ys_Left(&mut counter), 3);
+            assert_eq!(YsCaller::ys_Right(&mut counter), 7);
+            assert_eq!(YsCaller::ys_Diamond(&mut counter), 15);
+            assert_eq!(counter.ys_Step(16), 31);
+        }
+    "#,
+    );
+}
+
+#[test]
+fn different_closed_inherited_contracts_never_pick_a_slot_by_base_order() {
+    let source = [
+        NativeSource {
+            name: "IRoot.ys",
+            text: "public interface IRoot<T> { i32 Next(); T Echo(T value); }",
+        },
+        NativeSource {
+            name: "ILeft.ys",
+            text: "public interface ILeft : IRoot<i32> { }",
+        },
+        NativeSource {
+            name: "IRight.ys",
+            text: "public interface IRight : IRoot<i64> { }",
+        },
+        NativeSource {
+            name: "IBoth.ys",
+            text: "public interface IBoth : ILeft, IRight { }",
+        },
+        NativeSource {
+            name: "IReverse.ys",
+            text: "public interface IReverse : IRight, ILeft { }",
+        },
+        NativeSource {
+            name: "Counter.ys",
+            text: r#"
+            public sealed class Counter : IBoth, IReverse {
+                private i32 _total = 0;
+                i32 IRoot<i32>.Next() { _total += 1; return _total; }
+                i32 IRoot<i64>.Next() { _total += 2; return _total; }
+                i32 IRoot<i32>.Echo(i32 value) { _total += 4; return value; }
+                i64 IRoot<i64>.Echo(i64 value) { _total += 8; return value; }
+            }
+        "#,
+        },
+        NativeSource {
+            name: "Caller.ys",
+            text: r#"
+            public sealed class Caller {
+                public static i32 Left(ref ILeft counter) => counter.Next();
+                public static i32 Right(ref IRight counter) => counter.Next();
+                public static i64 Wide(ref IBoth counter, i64 value) => counter.Echo(value);
+                public static i32 Narrow(ref IReverse counter, i32 value) => counter.Echo(value);
+            }
+        "#,
+        },
+    ];
+    let generated = lower_project(&source).unwrap_or_else(|e| panic!("{e:#?}"));
+    compile_and_run(
+        "distinct-inherited",
+        &generated.code,
+        r#"
+        fn main() {
+            let mut counter = YsCounter::new();
+            assert_eq!(YsCaller::ys_Left(&mut counter), 1);
+            assert_eq!(YsCaller::ys_Right(&mut counter), 3);
+            assert_eq!(YsCaller::ys_Wide(&mut counter, i64::MAX), i64::MAX);
+            assert_eq!(YsCaller::ys_Narrow(&mut counter, i32::MAX), i32::MAX);
+            assert_eq!(YsCaller::ys_Left(&mut counter), 16);
+        }
+    "#,
+    );
+    let mut ambiguous = source.to_vec();
+    ambiguous.push(NativeSource {
+        name: "Ambiguous.ys",
+        text: r#"
+        public sealed class Ambiguous {
+            public static i32 A(ref IBoth counter) => counter.Next();
+            public static i32 B(ref IReverse counter) => counter.Next();
+        }
+    "#,
+    });
+    let errors = lower_project(&ambiguous)
+        .err()
+        .expect("unqualified identical inherited signatures must be rejected");
+    assert!(
+        errors
+            .iter()
+            .filter(|e| e.message.contains("ambiguous inherited interface"))
+            .count()
+            >= 2,
+        "{errors:#?}"
+    );
+}
+
 fn compile_and_run(label: &str, code: &str, driver: &str) {
     let work = std::env::temp_dir().join(format!(
         "yog-native-generic-interface-{label}-{}",
