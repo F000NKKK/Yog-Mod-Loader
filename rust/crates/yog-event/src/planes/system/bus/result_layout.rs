@@ -6,7 +6,7 @@
 
 use std::{collections::BTreeSet, marker::PhantomData};
 
-use yog_data::{Schema, Shape};
+use yog_data::{Schema, Shape, ShapeDoc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Schema)]
 pub enum RustScalar {
@@ -29,7 +29,7 @@ pub enum RustScalar {
 
 /// A named field's source name, wire key and exact authored type.
 /// Requiredness is obtained from the compiled Schema, not Rust spelling.
-#[derive(Debug, Clone, PartialEq, Eq, Schema)]
+#[derive(Debug, Clone, PartialEq, Schema)]
 pub struct RustFieldLayout {
     pub rust_name: String,
     pub wire_name: String,
@@ -37,9 +37,17 @@ pub struct RustFieldLayout {
     pub layout: RustLayout,
 }
 
+/// The outer tuple schema is List(Any); each positional element has its
+/// own compiled schema and exact Rust storage type, including named records.
+#[derive(Debug, Clone, PartialEq, Schema)]
+pub struct RustTupleElement {
+    pub layout: RustLayout,
+    pub shape: ShapeDoc,
+}
+
 /// Exact, finite, supported Rust types. This does not describe the wire
 /// encoding (e.g. a vector of bytes can use a special representation).
-#[derive(Debug, Clone, PartialEq, Eq, Schema)]
+#[derive(Debug, Clone, PartialEq, Schema)]
 #[data(tag = "kind")]
 pub enum RustLayout {
     Scalar {
@@ -51,6 +59,9 @@ pub enum RustLayout {
     List {
         of: Box<RustLayout>,
     },
+    Tuple {
+        items: Vec<RustTupleElement>,
+    },
     Record {
         name: String,
         fields: Vec<RustFieldLayout>,
@@ -58,7 +69,7 @@ pub enum RustLayout {
 }
 
 /// Kept separate from ResultImportContract and the live bus descriptor.
-#[derive(Debug, Clone, PartialEq, Eq, Schema)]
+#[derive(Debug, Clone, PartialEq, Schema)]
 pub struct ResultImportLayout {
     pub address: String,
     pub success: RustLayout,
@@ -67,13 +78,13 @@ pub struct ResultImportLayout {
 
 /// Exact declared parameter type; the enclosing import contract still owns
 /// the packed request schema and distinguishes lone from multi-argument calls.
-#[derive(Debug, Clone, PartialEq, Eq, Schema)]
+#[derive(Debug, Clone, PartialEq, Schema)]
 pub struct RustParameterLayout {
     pub name: String,
     pub layout: RustLayout,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Schema)]
+#[derive(Debug, Clone, PartialEq, Schema)]
 pub struct ImportRequestLayout {
     pub address: String,
     pub parameters: Vec<RustParameterLayout>,
@@ -187,6 +198,25 @@ impl<T: ExactRustLayout> ExactRustLayout for Vec<T> {
         })
     }
 }
+
+// The arities are the actual Schema implementations, not arbitrary
+// heterogeneous lists. Resolve each layout before compiling its shape, so
+// cyclic or unsupported element types remain declined by the recursion guard.
+macro_rules! tuples {
+    ($(($($ty:ident),+)),+ $(,)?) => {$(
+        impl<$($ty: ExactRustLayout + Schema),+> ExactRustLayout for ($($ty,)+) {
+            fn layout(context: &mut LayoutContext) -> Option<RustLayout> {
+                Some(RustLayout::Tuple {
+                    items: vec![$(RustTupleElement {
+                        layout: $ty::layout(context)?,
+                        shape: $ty::shape().describe(),
+                    }),+],
+                })
+            }
+        }
+    )+};
+}
+tuples!((A, B), (A, B, C), (A, B, C, D));
 
 /// Method resolution admits exact nominal types and aliases, with a
 /// fallback for unsupported fields (without adding bounds to their owners).

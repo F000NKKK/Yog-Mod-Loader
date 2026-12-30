@@ -1679,6 +1679,8 @@ yog_api::import! {
         pub fn nullable_f32(value: Option<f32>) -> std::result::Result<i32, String>;
         pub fn nullable_f64(value: Option<f64>) -> std::result::Result<i32, String>;
         pub fn nullable_bool(value: Option<bool>) -> std::result::Result<i32, String>;
+        pub fn tuple_pair(value: (u8, u64)) -> std::result::Result<u64, String>;
+        pub fn tuple_nested(value: (String, (u16, bool), Option<u64>, RootListEntry), marker: String) -> std::result::Result<u64, String>;
         pub fn nullable_levels(value: Option<Vec<u16>>) -> std::result::Result<u64, String>;
         pub fn nullable_entries(entries: Option<Vec<Vec<RootListEntry>>>, label: String) -> std::result::Result<u64, String>;
         pub fn optional_text(value: Option<String>) -> std::result::Result<u64, String>;
@@ -1729,6 +1731,14 @@ mod Caller {
         if (single.IsErr() || pair.IsErr() || missing.IsErr() || missing.Unwrap() != 0u64
             || zero.IsErr() || zero.Unwrap() != 3u64) { return 7u64; }
         return single.Unwrap() + pair.Unwrap();
+    }
+    public static u64 TuplePair(u8 tag, u64 value) {
+        let reply = Imports.TuplePair((tag, value));
+        return reply.IsErr() ? 7u64 : reply.Unwrap();
+    }
+    public static u64 TupleNested(string label, u64 value, u16 level, bool active, u64? sequence) {
+        let reply = Imports.TupleNested((label, (level, active), sequence, new RootListEntry(label, value)), label);
+        return reply.IsErr() ? 7u64 : reply.Unwrap();
     }
     public static u64 OptionalList(u16 value) {
         let mut authored = new List<u16>();
@@ -1850,6 +1860,18 @@ mod Caller {
     let mut specs = vec![
         NativeImportSpec {
             metadata: &metadata,
+            address: "root-list-probe:tuple_pair",
+            class_name: "Imports",
+            optional_transport: false,
+        },
+        NativeImportSpec {
+            metadata: &metadata,
+            address: "root-list-probe:tuple_nested",
+            class_name: "Imports",
+            optional_transport: false,
+        },
+        NativeImportSpec {
+            metadata: &metadata,
             address: "root-list-probe:nullable_levels",
             class_name: "Imports",
             optional_transport: false,
@@ -1962,7 +1984,7 @@ mod Caller {
             String::from_utf8_lossy(&result.stderr)
         );
         let report = String::from_utf8_lossy(&result.stdout);
-        assert!(report.contains("PASS 519 exact collection and nullable provider calls"));
+        assert!(report.contains("PASS 669 exact collection, nullable and tuple provider calls"));
         println!("{profile:?}: {report}");
     }
 }

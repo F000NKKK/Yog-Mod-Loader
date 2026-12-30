@@ -157,9 +157,21 @@ fn contains_text(layout: &RustLayout) -> bool {
     match layout {
         RustLayout::Scalar { scalar } => *scalar == RustScalar::String,
         RustLayout::Optional { of } | RustLayout::List { of } => contains_text(of),
+        RustLayout::Tuple { items } => items.iter().any(|item| contains_text(&item.layout)),
         RustLayout::Record { fields, .. } => {
             fields.iter().any(|field| contains_text(&field.layout))
         }
+    }
+}
+
+fn contains_tuple(layout: &RustLayout) -> bool {
+    match layout {
+        RustLayout::Tuple { .. } => true,
+        RustLayout::Optional { of } | RustLayout::List { of } => contains_tuple(of),
+        RustLayout::Record { fields, .. } => {
+            fields.iter().any(|field| contains_tuple(&field.layout))
+        }
+        RustLayout::Scalar { .. } => false,
     }
 }
 
@@ -180,6 +192,11 @@ impl Renderer<'_> {
         // while errors still use the checked scalar decoder.
         if !matches!(binding.error_layout, RustLayout::Scalar { .. }) {
             return Err("native compound Result error is not supported".into());
+        }
+        // The tuple's outer List(Any) cannot validate the tagged reply
+        // elements through the ordinary list decoder. Do not silently use it.
+        if contains_tuple(&binding.success_layout) {
+            return Err("native tuple reply requires checked positional decoding".into());
         }
         let payload = match &binding.success_layout {
             RustLayout::Optional { of } => of.as_ref(),
@@ -281,6 +298,12 @@ impl Renderer<'_> {
                 self.record_dependencies(source, seen, of)
             }
             RustLayout::Scalar { .. } => Ok(()),
+            RustLayout::Tuple { items } => {
+                for item in items {
+                    self.record_dependencies(source, seen, &item.layout)?;
+                }
+                Ok(())
+            }
         }
     }
 
@@ -385,6 +408,13 @@ impl Renderer<'_> {
                 } else {
                     name
                 })
+            }
+            RustLayout::Tuple { items } => {
+                let items = items
+                    .iter()
+                    .map(|item| self.ty(&item.layout, text))
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(format!("({})", items.join(", ")))
             }
             RustLayout::Scalar { scalar } => Ok(match scalar {
                 RustScalar::Unit => "()",

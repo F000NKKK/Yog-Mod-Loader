@@ -127,6 +127,9 @@ impl<'a> Kind<'a> {
                 }
                 _ => Err("unverified native collection wire shape".into()),
             },
+            RustLayout::Tuple { .. } => {
+                Err("tuple projection requires checked native lowering".into())
+            }
             RustLayout::Optional { .. } => {
                 Err("nested nullable native record requires its own checked narrowing".into())
             }

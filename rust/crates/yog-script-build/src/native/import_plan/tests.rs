@@ -47,6 +47,9 @@ struct BorrowedEnvelope {
 
 import! {
     from "native-probe" {
+        pub fn tuple_pair(value: (u8, u64)) -> std::result::Result<u64, String>;
+        pub fn tuple_nested(value: (String, (u16, bool), Option<u64>, BorrowedPoint), marker: String) -> std::result::Result<u64, String>;
+        pub fn tuple_reply() -> std::result::Result<(u8, u64), String>;
         pub fn info(key: String) -> std::result::Result<Option<Reply>, String>;
         pub fn guessed() -> std::result::Result<Defaulted, String>;
         pub fn optional_text(value: Option<String>) -> std::result::Result<u64, String>;
@@ -1165,4 +1168,56 @@ mod Caller {
         .replace("new List<u16>()", "new List<u32>()")
         .replace("values.Add(item)", "values.Add((u32)item)");
     assert!(compile(&mismatch).is_err());
+}
+
+#[test]
+fn tuple_requests_use_positional_native_storage_and_exact_shapes() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let specs =
+        ["native-probe:tuple_pair", "native-probe:tuple_nested"].map(|address| NativeImportSpec {
+            metadata: &metadata,
+            address,
+            class_name: "Imports",
+            optional_transport: false,
+        });
+    let output = lower_project_with_imports(
+        &[NativeSource { name: "Caller.ys", text: r#"
+mod Caller {
+    public static u64 Run(u8 tag, u64 value, u16 level, bool active, u64? sequence, string marker) {
+        let single = Imports.TuplePair((tag, value));
+        let nested = Imports.TupleNested((marker, (level, active), sequence, new BorrowedPoint(marker, 12)), marker);
+        if (single.IsErr() || nested.IsErr()) { return 7u64; }
+        return single.Unwrap() + nested.Unwrap();
+    }
+}
+"# }], &specs
+    ).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(output.code.contains("invoke((v_tag, v_value))"));
+    assert!(output.code.contains("Cow::Borrowed(v_marker)"));
+    assert!(output.code.contains("(v_level, v_active)"));
+    assert!(output.prelude().contains("part_0: (u8, u64)"));
+    assert!(!output.code.contains(".clone()") && !output.code.contains(".to_owned()"));
+    let reply =
+        NativeImportPlan::from_metadata(&metadata, "native-probe:tuple_reply", "Imports", false);
+    assert!(
+        reply
+            .err()
+            .unwrap()
+            .contains("tuple reply requires checked positional decoding")
+    );
+    use yog_api::yog_data::Schema;
+    let mut invalid = metadata;
+    let request = invalid
+        .requests
+        .iter_mut()
+        .find(|r| r.address == "native-probe:tuple_pair")
+        .unwrap();
+    let RustLayout::Tuple { items } = &mut request.parameters[0].layout else {
+        panic!("tuple");
+    };
+    items[0].shape = u64::shape().describe();
+    let malformed =
+        NativeImportPlan::from_metadata(&invalid, "native-probe:tuple_pair", "Imports", false);
+    assert!(malformed.is_err());
 }

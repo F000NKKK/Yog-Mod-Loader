@@ -42,7 +42,7 @@ fn loanable(layout: &RustLayout) -> bool {
     match layout {
         RustLayout::Scalar { scalar } => scalar_type(*scalar).is_some(),
         RustLayout::Record { fields, .. } => fields.iter().all(|field| loanable(&field.layout)),
-        RustLayout::Optional { .. } | RustLayout::List { .. } => false,
+        RustLayout::Optional { .. } | RustLayout::List { .. } | RustLayout::Tuple { .. } => false,
     }
 }
 
@@ -172,7 +172,17 @@ pub(super) fn call(
                     }
                     _ => false,
                 };
-                if actual != Some(wanted) && !optional_value {
+                // Tuple element labels are source-only. The checked tuple
+                // expression is lowered item by item against the exact wire
+                // layouts below, including nullable promotions and widths.
+                let tuple_expression = matches!(
+                    (&field.layout, wanted, actual, &arg.value.kind),
+                    (RustLayout::Tuple { items }, Type::Tuple(expected, _),
+                        Some(Type::Tuple(given, _)), ExprKind::Tuple { items: values, .. })
+                        if items.len() == expected.len() && items.len() == given.len()
+                            && items.len() == values.len()
+                );
+                if actual != Some(wanted) && !optional_value && !tuple_expression {
                     return Err("verified Rust import argument type mismatch".into());
                 }
                 generator.request_value(arg, field)
@@ -255,21 +265,24 @@ impl Arguments<'_, '_> {
     }
 
     fn value(&self, arg: &Arg, layout: &RustLayout) -> Result<String> {
-        if arg.name.is_some()
-            || arg.pass.is_some()
-            || self.types.conversion(&arg.value).is_some()
-            || self.types.recast(&arg.value).is_some()
-        {
+        if arg.name.is_some() || arg.pass.is_some() {
             return Err("verified Rust import requires exact positional arguments".into());
+        }
+        self.value_expr(&arg.value, layout)
+    }
+
+    fn value_expr(&self, value: &Expr, layout: &RustLayout) -> Result<String> {
+        if self.types.conversion(value).is_some() || self.types.recast(value).is_some() {
+            return Err("verified Rust import requires exact argument types".into());
         }
         match layout {
             RustLayout::Scalar { scalar } => {
                 let expected =
                     scalar_type(*scalar).ok_or("unsupported verified Rust argument scalar")?;
-                if self.types.of(&arg.value) != Some(&expected) {
+                if self.types.of(value) != Some(&expected) {
                     return Err("verified Rust scalar width mismatch".into());
                 }
-                let value = emit::expression(&arg.value, self.types, self.scope)?;
+                let value = emit::expression(value, self.types, self.scope)?;
                 Ok(if expected == Type::String {
                     format!("::std::borrow::Cow::Borrowed({value})")
                 } else {
@@ -285,10 +298,26 @@ impl Arguments<'_, '_> {
                 let expected =
                     scalar_type(*scalar).ok_or("unsupported verified optional argument scalar")?;
                 if expected == Type::String {
-                    return emit::nullable::request_text(&arg.value, self.types, self.scope);
+                    return emit::nullable::request_text(value, self.types, self.scope);
                 }
                 let layout = emit::local_scalar(&expected)?;
-                emit::nullable::scalar_value(&arg.value, layout, self.types, self.scope)
+                emit::nullable::scalar_value(value, layout, self.types, self.scope)
+            }
+            RustLayout::Tuple { items } => {
+                let ExprKind::Tuple { items: values, .. } = &value.kind else {
+                    return Err("verified tuple request requires an exact tuple expression".into());
+                };
+                if values.len() != items.len()
+                    || !matches!(self.types.of(value), Some(Type::Tuple(checked, _)) if checked.len() == items.len())
+                {
+                    return Err("verified tuple arity mismatch".into());
+                }
+                let parts = values
+                    .iter()
+                    .zip(items)
+                    .map(|(value, item)| self.value_expr(value, &item.layout))
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(format!("({})", parts.join(", ")))
             }
             RustLayout::Record { name, .. } => {
                 let record = self
@@ -299,16 +328,16 @@ impl Arguments<'_, '_> {
                     .iter()
                     .find(|r| &r.wire_name == name)
                     .ok_or("missing verified request record")?;
-                if let ExprKind::Ident(owner) = &arg.value.kind
+                if let ExprKind::Ident(owner) = &value.kind
                     && self
                         .types
-                        .local_binding(&arg.value)
+                        .local_binding(value)
                         .is_some_and(|id| self.scope.verified_record_locals.contains(&id))
-                    && matches!(self.types.of(&arg.value), Some(Type::Own(name,args)) if name == &record.name && args.is_empty())
+                    && matches!(self.types.of(value), Some(Type::Own(name,args)) if name == &record.name && args.is_empty())
                 {
                     return self.borrow_record(record, &emit::ident("v", owner)?);
                 }
-                self.construct(record, &arg.value)
+                self.construct(record, value)
             }
             _ => Err(
                 "verified native request currently requires exact scalars or constructed records"

@@ -581,3 +581,83 @@ fn offline_request_layouts_retain_ordered_types_and_names() {
     assert_eq!(layout_probe::__yog_import_request_layouts().len(), 8);
     assert!(empty_shape_probe::__yog_import_request_layouts().is_empty());
 }
+
+type PositionalReply = Result<Option<(u64, Vec<(u16, NamedResponse)>, bool)>, String>;
+
+import! {
+    from "tuple-layout-probe" {
+        pub fn exchange(value: (u8, u64), nested: (String, bool, Option<u16>, NamedResponse)) -> PositionalReply;
+        pub fn unsupported(value: (u8, Mode)) -> Result<u8, String>;
+        pub fn cyclic(value: (RecursiveLayout, u16)) -> Result<u8, String>;
+    }
+}
+
+#[test]
+fn tuple_layout_uses_actual_element_schemas_without_inventing_records() {
+    use yog_api::event::bus::{ImportMetadata, RustLayout, RustScalar};
+    use yog_api::yog_data::schema::ShapeNode;
+
+    let requests = tuple_layout_probe::__yog_import_request_layouts();
+    let [request] = requests.as_slice() else {
+        panic!("one supported exact request: {requests:?}");
+    };
+    let RustLayout::Tuple { items } = &request.parameters[0].layout else {
+        panic!("expected positional pair");
+    };
+    assert_eq!(items.len(), 2);
+    assert_eq!(
+        items[0].layout,
+        RustLayout::Scalar {
+            scalar: RustScalar::U8
+        }
+    );
+    assert_eq!(
+        items[1].layout,
+        RustLayout::Scalar {
+            scalar: RustScalar::U64
+        }
+    );
+    assert_eq!(items[0].shape, u8::shape().describe());
+    assert_eq!(items[1].shape, u64::shape().describe());
+    let RustLayout::Tuple { items } = &request.parameters[1].layout else {
+        panic!("expected positional quadruple");
+    };
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[3].shape, NamedResponse::shape().describe());
+
+    let result_layouts = tuple_layout_probe::__yog_import_result_layouts();
+    let RustLayout::Optional { of } = &result_layouts[0].success else {
+        panic!("expected optional triple");
+    };
+    let RustLayout::Tuple { items } = of.as_ref() else {
+        panic!("expected triple");
+    };
+    assert_eq!(items.len(), 3);
+    assert_eq!(
+        items[1].shape,
+        Vec::<(u16, NamedResponse)>::shape().describe()
+    );
+    let RustLayout::List { of } = &items[1].layout else {
+        panic!("expected list of pairs");
+    };
+    let RustLayout::Tuple { items } = of.as_ref() else {
+        panic!("expected nested pair");
+    };
+    assert_eq!(items[1].shape, NamedResponse::shape().describe());
+
+    let contracts = tuple_layout_probe::__yog_import_result_contracts();
+    let ShapeNode::Optional { of } = &contracts[0].success.root else {
+        panic!("expected optional");
+    };
+    assert!(matches!(of.as_ref(), ShapeNode::List { of } if matches!(of.as_ref(), ShapeNode::Any)));
+    let metadata = ImportMetadata {
+        contracts: tuple_layout_probe::__yog_import_contracts(),
+        requests,
+        result_contracts: contracts,
+        result_layouts,
+    };
+    assert_eq!(
+        ImportMetadata::from_bytes(&metadata.to_bytes()),
+        Some(metadata)
+    );
+}

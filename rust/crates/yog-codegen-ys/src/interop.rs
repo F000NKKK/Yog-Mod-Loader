@@ -413,6 +413,18 @@ impl Builder {
                 }
                 _ => Err("list wire shape mismatch".into()),
             },
+            RustLayout::Tuple { items } => {
+                if !(2..=4).contains(&items.len())
+                    || !matches!(node, ShapeNode::List { of } if matches!(of.as_ref(), ShapeNode::Any))
+                {
+                    return Err("tuple wire shape or arity mismatch".into());
+                }
+                let types = items
+                    .iter()
+                    .map(|item| self.ty(&item.layout, &item.shape, &item.shape.root, false))
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(format!("({})", types.join(", ")))
+            }
             RustLayout::Record { name, fields } => {
                 let ShapeNode::Def { name: wire_name } = node else {
                     return Err("record wire shape mismatch".into());

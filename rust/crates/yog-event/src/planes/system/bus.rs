@@ -44,7 +44,7 @@ mod result_layout;
 pub use result_layout::{
     ExactRustLayout, ImportRequestLayout, LayoutContext, ResultImportLayout,
     ResultLayoutDescription, RustFieldLayout, RustLayout, RustLayoutDescription, RustLayoutProbe,
-    RustParameterLayout, RustScalar,
+    RustParameterLayout, RustScalar, RustTupleElement,
 };
 
 /// Offline snapshot of a compiled Rust import module. The separate lists
