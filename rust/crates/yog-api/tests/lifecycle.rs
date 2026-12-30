@@ -443,7 +443,13 @@ fn generation_lifecycle() {
     assert_eq!(bool::from_bytes(&reply), Some(true));
 
     let objects = yog_api::__object_store();
-    let reference = objects.publish("Test.IObject", Object).unwrap();
+    let reference = objects
+        .publish_shared_views(
+            OBJECT_CONTRACT,
+            std::sync::Arc::new(Object),
+            &["Test.IView"],
+        )
+        .unwrap();
     let invoke = |path, payload: &[u8]| {
         let address = yog_api::yog_ids::join("test", path);
         let (ud, handler) = PROVIDERS.lock().unwrap().as_ref().unwrap()[&local::intern(&address)];
@@ -459,6 +465,32 @@ fn generation_lifecycle() {
     };
     let retain = yog_api::yog_ids::object_lease::RETAIN;
     let release = yog_api::yog_ids::object_lease::RELEASE;
+    let view = yog_api::yog_ids::object_lease::VIEW;
+    let view_request = |reference: &yog_api::ObjectLease, contract: &str| {
+        yog_api::ObjectCall {
+            reference: reference.clone(),
+            args: contract.to_owned(),
+        }
+        .to_bytes()
+    };
+    assert_eq!(invoke(view, &[]).0, status::BAD_PAYLOAD);
+    let (st, frame) = invoke(view, &view_request(&reference, "Test.IView"));
+    assert_eq!(st, status::OK);
+    let viewed = Option::<yog_api::ObjectLease>::from_bytes(&frame)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (viewed.object, viewed.space),
+        (reference.object, reference.space)
+    );
+    assert_ne!(viewed.lease, reference.lease);
+    assert_eq!(viewed.contract, "Test.IView");
+    let (st, frame) = invoke(view, &view_request(&reference, "Test.Other"));
+    assert_eq!(
+        (st, Option::<yog_api::ObjectLease>::from_bytes(&frame)),
+        (status::OK, Some(None))
+    );
+    assert_eq!(invoke(release, &viewed.to_bytes()).0, status::OK);
     let (st, reply) = invoke(retain, &reference.to_bytes());
     assert_eq!(st, status::OK);
     let alias = Option::<yog_api::ObjectLease>::from_bytes(&reply)
@@ -528,7 +560,27 @@ fn generation_lifecycle() {
         proxy.call_method::<_, Option<i64>>("test", "Other(i64):i64?", 3_i64),
         None
     );
+    let viewed = proxy.retain_view("test", "Test.IView").unwrap();
+    assert_eq!(
+        viewed.reference().unwrap().object,
+        proxy.reference().unwrap().object
+    );
+    assert_ne!(
+        viewed.reference().unwrap().lease,
+        proxy.reference().unwrap().lease
+    );
+    assert!(proxy.retain_view("test", "Test.Other").is_none());
+    assert!(proxy.retain_view("other", "Test.IView").is_none());
     proxy.close();
+    assert!(proxy.retain_view("test", "Test.IView").is_none());
+    assert!(viewed.reference().is_some());
+    let restored = viewed.retain_view("test", OBJECT_CONTRACT).unwrap();
+    assert_eq!(
+        restored.call_method::<_, Option<i64>>("test", OBJECT_MEMBER, 21_i64),
+        Some(Some(42))
+    );
+    viewed.close();
+    restored.close();
     assert_eq!(
         proxy.call_method::<_, Option<i64>>("test", OBJECT_MEMBER, 3_i64),
         None

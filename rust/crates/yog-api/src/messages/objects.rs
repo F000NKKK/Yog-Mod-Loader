@@ -8,6 +8,7 @@ use yog_sync::Mutex;
 struct Entry {
     object: i64,
     contract: String,
+    views: Arc<[String]>,
     value: Arc<dyn Any + Send + Sync>,
 }
 
@@ -150,9 +151,40 @@ impl ObjectStore {
         value: Arc<T>,
         allocate: impl FnOnce() -> Option<i64>,
     ) -> Option<ObjectLease> {
-        if contract.is_empty() {
+        self.publish_shared_views_with(contract, value, &[], allocate)
+    }
+
+    /// Export one concrete instance with the closed contracts that this
+    /// particular transfer is allowed to expose. Other leases of the same
+    /// instance cannot broaden these permissions.
+    #[doc(hidden)]
+    pub fn publish_shared_views<T: Send + Sync + 'static>(
+        &self,
+        contract: &str,
+        value: Arc<T>,
+        views: &[&str],
+    ) -> Option<ObjectLease> {
+        self.publish_shared_views_with(contract, value, views, || {
+            crate::call(&OpenObjectSpace {}).flatten()
+        })
+    }
+
+    fn publish_shared_views_with<T: Send + Sync + 'static>(
+        &self,
+        contract: &str,
+        value: Arc<T>,
+        views: &[&str],
+        allocate: impl FnOnce() -> Option<i64>,
+    ) -> Option<ObjectLease> {
+        if contract.is_empty() || views.iter().any(|view| view.is_empty()) {
             return None;
         }
+        let mut views = std::iter::once(contract)
+            .chain(views.iter().copied())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        views.sort_unstable();
+        views.dedup();
         self.open(allocate)?;
         let value: Arc<dyn Any + Send + Sync> = value;
         let key = identity(&value);
@@ -178,6 +210,7 @@ impl ObjectStore {
         live.lease(Arc::new(Entry {
             object,
             contract: contract.to_owned(),
+            views: views.into(),
             value,
         }))
     }
@@ -190,6 +223,28 @@ impl ObjectStore {
         };
         let entry = live.entry(reference)?.clone();
         live.lease(entry)
+    }
+
+    /// Acquire an independently releasable view of an existing instance.
+    /// The provider, not the caller, declares the allowed closed contracts.
+    pub fn retain_view(&self, reference: &ObjectLease, contract: &str) -> Option<ObjectLease> {
+        let mut state = self.0.lock();
+        let State::Live(live) = &mut *state else {
+            return None;
+        };
+        let entry = live.entry(reference)?.clone();
+        if !entry.views.iter().any(|view| view == contract) {
+            return None;
+        }
+        if entry.contract == contract {
+            return live.lease(entry);
+        }
+        live.lease(Arc::new(Entry {
+            object: entry.object,
+            contract: contract.to_owned(),
+            views: entry.views.clone(),
+            value: entry.value.clone(),
+        }))
     }
 
     /// Dispatch through a typed local borrow. The lock is released before
@@ -275,7 +330,7 @@ where
     status::OK
 }
 
-// One pair of transport handlers per exporting generation, not one
+// One set of transport handlers per exporting generation, not one
 // handler per collection or object type. The generator registers these
 // before exposing any functions that transfer owned object leases.
 unsafe extern "C" fn retain_lease(
@@ -286,6 +341,18 @@ unsafe extern "C" fn retain_lease(
     unsafe {
         crate::__yog_serve(payload, reply, |reference: ObjectLease| {
             OBJECTS.retain(&reference)
+        })
+    }
+}
+
+unsafe extern "C" fn view_lease(
+    _ud: *mut std::ffi::c_void,
+    payload: yog_abi::YogBytes,
+    reply: *const yog_abi::YogReply,
+) -> yog_abi::YogStatus {
+    unsafe {
+        crate::__yog_serve(payload, reply, |call: ObjectCall<String>| {
+            OBJECTS.retain_view(&call.reference, &call.args)
         })
     }
 }
@@ -328,7 +395,10 @@ impl crate::Registry {
         }
         let retain = yog_ids::join(provider, yog_ids::object_lease::RETAIN);
         let release = yog_ids::join(provider, yog_ids::object_lease::RELEASE);
-        self.provide_raw(&retain, retain_lease) && self.provide_raw(&release, release_lease)
+        let view = yog_ids::join(provider, yog_ids::object_lease::VIEW);
+        self.provide_raw(&retain, retain_lease)
+            && self.provide_raw(&release, release_lease)
+            && self.provide_raw(&view, view_lease)
     }
 }
 
@@ -365,6 +435,60 @@ mod tests {
     }
 
     const CONTRACT: &str = "System.Collections.IEnumerator\x3cDemo.Row\x3e";
+
+    #[test]
+    fn closed_views_preserve_state_identity_and_permission_of_each_transfer() {
+        let objects = ObjectStore::new();
+        let data = Arc::new(AtomicUsize::new(7));
+        let read = objects
+            .publish_shared_views_with(
+                "Demo.IRead<i32>",
+                data.clone(),
+                &["Demo.IWrite<i32>"],
+                || Some(3),
+            )
+            .unwrap();
+        let restricted = objects
+            .publish_shared_with("Demo.IRead<i32>", data.clone(), || panic!("already open"))
+            .unwrap();
+        assert_eq!(read.object, restricted.object);
+        assert!(
+            objects
+                .retain_view(&restricted, "Demo.IWrite<i32>")
+                .is_none()
+        );
+        assert!(objects.retain_view(&read, "Demo.IWrite<i64>").is_none());
+        let write = objects.retain_view(&read, "Demo.IWrite<i32>").unwrap();
+        assert_eq!((read.space, read.object), (write.space, write.object));
+        assert_ne!(read.lease, write.lease);
+        assert!(
+            objects
+                .with(&read, "Demo.IWrite<i32>", |_: &AtomicUsize| ())
+                .is_none()
+        );
+        objects
+            .with(&write, "Demo.IWrite<i32>", |value: &AtomicUsize| {
+                value.fetch_add(5, Ordering::SeqCst)
+            })
+            .unwrap();
+        assert!(objects.release(&read));
+        assert!(objects.retain_view(&read, "Demo.IWrite<i32>").is_none());
+        let restored = objects.retain_view(&write, "Demo.IRead<i32>").unwrap();
+        assert_eq!(
+            objects.with(&restored, "Demo.IRead<i32>", |value: &AtomicUsize| value
+                .load(Ordering::SeqCst)),
+            Some(12)
+        );
+        assert_eq!(
+            objects.with(&restricted, "Demo.IRead<i32>", |value: &AtomicUsize| value
+                .load(Ordering::SeqCst)),
+            Some(12)
+        );
+        assert!(objects.release(&write));
+        assert!(objects.release(&restored));
+        assert!(objects.release(&restricted));
+        assert_eq!(Arc::strong_count(&data), 1);
+    }
 
     #[test]
     fn one_live_cursor_shared_by_leases_of_an_arbitrary_record() {

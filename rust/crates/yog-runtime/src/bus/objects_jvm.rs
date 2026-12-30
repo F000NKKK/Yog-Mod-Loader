@@ -66,6 +66,7 @@ fn live_object_leases_cross_jvm_bus_and_retirement() {
     super::describe::register();
     let retain = yog_ids::join("test", yog_ids::object_lease::RETAIN);
     let release = yog_ids::join("test", yog_ids::object_lease::RELEASE);
+    let view_route = yog_ids::join("test", yog_ids::object_lease::VIEW);
     let before = super::call(&OpenObjectSpace {}).flatten().unwrap();
     vm.attach_current_thread(|env| -> jni::errors::Result<()> {
         super::jvm_support::register_natives(env)?;
@@ -118,6 +119,34 @@ fn live_object_leases_cross_jvm_bus_and_retirement() {
         assert_eq!(view.object, original.object);
         assert_ne!(view.lease, original.lease);
         assert_ne!(view.contract, original.contract);
+        let cast_request = |reference: &ObjectLease, contract: &str| ObjectCall {
+            reference: reference.clone(),
+            args: contract.to_owned(),
+        };
+        assert_eq!(
+            ROUTER
+                .call_vec(ROUTER.resolve(&view_route), &[], java::run)
+                .0,
+            status::BAD_PAYLOAD
+        );
+        let (st, frame) = request(&view_route, &cast_request(&original, &view.contract));
+        assert_eq!(st, status::OK);
+        let cast = Option::<ObjectLease>::from_bytes(&frame).unwrap().unwrap();
+        assert_eq!(
+            (cast.space, cast.object, &cast.contract),
+            (original.space, original.object, &view.contract)
+        );
+        assert_ne!(cast.lease, original.lease);
+        for (reference, contract) in [
+            (&original, "Probe.Other"),
+            (&view, original.contract.as_str()),
+        ] {
+            let (st, frame) = request(&view_route, &cast_request(reference, contract));
+            assert_eq!(
+                (st, Option::<ObjectLease>::from_bytes(&frame)),
+                (status::OK, Some(None))
+            );
+        }
         let next = yog_ids::object_method_address("test", &original.contract, MEMBER).unwrap();
         let next_view = yog_ids::object_method_address("test", &view.contract, MEMBER).unwrap();
         let ready = yog_ids::object_method_address("test", &original.contract, READY).unwrap();
@@ -142,7 +171,7 @@ fn live_object_leases_cross_jvm_bus_and_retirement() {
         };
         assert_eq!(member(&next_view, &forged_view, 0).0, status::NO_HANDLER);
         assert_eq!(member(&next, &view, 0).0, status::NO_HANDLER);
-        let (st, frame) = member(&next_view, &view, 0);
+        let (st, frame) = member(&next_view, &cast, 0);
         assert_eq!(st, status::OK);
         assert_eq!(
             Option::<Row>::from_bytes(&frame),
@@ -156,7 +185,7 @@ fn live_object_leases_cross_jvm_bus_and_retirement() {
         let (_, frame) = request(&release, &alias);
         assert_eq!(bool::from_bytes(&frame), Some(false));
         assert_eq!(member(&next, &alias, 0).0, status::NO_HANDLER);
-        for lease in [&reopened, &view] {
+        for lease in [&reopened, &view, &cast] {
             let (_, frame) = request(&release, lease);
             assert_eq!(bool::from_bytes(&frame), Some(true));
         }
@@ -181,6 +210,10 @@ fn live_object_leases_cross_jvm_bus_and_retirement() {
         assert_eq!(Option::<ObjectLease>::from_bytes(&frame), Some(None));
         retire(env);
         assert_eq!(request(&retain, &original).0, status::NO_HANDLER);
+        assert_eq!(
+            request(&view_route, &cast_request(&original, &view.contract)).0,
+            status::NO_HANDLER
+        );
         register(env);
         let (st, frame) = request("test:object/open", &());
         assert_eq!(st, status::OK);

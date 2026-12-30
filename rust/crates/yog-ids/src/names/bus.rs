@@ -39,9 +39,10 @@ names! {
     }
 
     /// Internal object-lease routes, joined with the provider mod namespace.
-    /// The same two services handle every closed interface and collection.
+    /// The same services handle every closed interface and collection.
     object_lease {
         RETAIN = "object/lease/retain",
+        VIEW = "object/lease/view",
         RELEASE = "object/lease/release",
         MEMBER = "object/member",
     }

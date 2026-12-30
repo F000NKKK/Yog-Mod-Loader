@@ -33,7 +33,7 @@ public final class ObjectProbe {
             YogObjectStore objects = YogObjectStore.current();
             Rows rows = new Rows();
             if (!YogBus.provide(YogBus.resolve("test:object/open"), (in, out) -> {
-                ObjectLease reference = objects.publish(CONTRACT, rows);
+                ObjectLease reference = objects.publishViews(CONTRACT, rows, VIEW);
                 if (reference == null) return YogBus.FAILED;
                 reference.pack(out.frame());
                 return YogBus.OK;
@@ -82,11 +82,19 @@ public final class ObjectProbe {
         if (first == null || alias != first || second == null || second == first)
             throw new AssertionError("consumer alias identity");
         if (a.object() != b.object() || a.lease() == b.lease()) throw new AssertionError("provider identity");
-        YogMessage ready = first.callMethod("test", READY, p -> {});
+        YogRemoteObjectLease cast = first.retainView("test", VIEW);
+        if (cast == null || cast.reference().object() != a.object()
+                || cast.reference().lease() == a.lease() || !VIEW.equals(cast.reference().contract()))
+            throw new AssertionError("cast did not preserve object identity");
+        if (Generations.within(consumer, () -> second.retainView("test", CONTRACT)) != null
+                || Generations.within(consumer, () -> first.retainView("test", "Probe.Other")) != null
+                || Generations.within(consumer, () -> first.retainView("other", VIEW)) != null)
+            throw new AssertionError("view escalated past declared permissions");
+        YogMessage ready = cast.callMethod("test", READY, p -> {});
         if (!ready.ok() || !ready.frame().getBool()) throw new AssertionError("method not callable");
         if (first.callMethod("other", READY, p -> {}).status() != YogBus.NO_HANDLER)
             throw new AssertionError("wrong provider");
-        YogMessage next = first.callMethod("test", MEMBER, p -> p.putI(2));
+        YogMessage next = cast.callMethod("test", MEMBER, p -> p.putI(2));
         if (!next.ok()) throw new AssertionError("typed argument call failed");
         var u = next.frame();
         if (!u.getBool()) throw new AssertionError("missing row");
@@ -97,15 +105,30 @@ public final class ObjectProbe {
         u.finish();
         next = first.callMethod("test", MEMBER, p -> p.putI(0));
         if (!next.ok() || next.frame().getBool()) throw new AssertionError("nullable result lost");
+        YogRemoteObjectLease pending = first.retainView("test", VIEW);
+        if (pending == null) throw new AssertionError("pending view not acquired");
+        ObjectLease pendingReference = pending.reference();
         first.close();
         first.close();
+        if (cast.reference() == null || !cast.callMethod("test", READY, p -> {}).ok())
+            throw new AssertionError("independent view was closed");
+        YogRemoteObjectLease restored = cast.retainView("test", CONTRACT);
+        if (restored == null || restored.reference().object() != a.object())
+            throw new AssertionError("view lost original contract");
+        cast.close();
+        if (!restored.callMethod("test", READY, p -> {}).ok())
+            throw new AssertionError("restored contract was closed");
+        restored.close();
         if (first.callMethod("test", READY, p -> {}).status() != YogBus.NO_HANDLER)
             throw new AssertionError("closed receiver callable");
         if (alias.reference() != null || second.reference() == null) throw new AssertionError("alias closure");
         YogMessage removed = YogBus.call(YogBus.resolve(release), a.packedFrame());
         if (!removed.ok() || removed.frame().getBool()) throw new AssertionError("first lease still live");
         Generations.retire(consumer);
-        if (second.reference() != null) throw new AssertionError("consumer retirement");
+        if (second.reference() != null || pending.reference() != null)
+            throw new AssertionError("consumer retirement");
+        removed = YogBus.call(YogBus.resolve(release), pendingReference.packedFrame());
+        if (!removed.ok() || removed.frame().getBool()) throw new AssertionError("pending view still live");
         removed = YogBus.call(YogBus.resolve(release), b.packedFrame());
         if (!removed.ok() || removed.frame().getBool()) throw new AssertionError("second lease still live");
         second.close();

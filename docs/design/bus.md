@@ -204,11 +204,19 @@ call holds the existing module guard until it returns, and the active
 invocation keeps the entry alive. JVM retirement releases the generation's
 store through its lifecycle cleanup hook.
 
-The SDK registers a single pair of provider-namespaced lifetime routes,
-`object/lease/retain` and `object/lease/release` (shared generated names).
-The first takes a lease and returns a new optional owned lease, the second
-takes a lease and returns whether that exact lease was released. Their
-handlers are independent of the closed interface or collection type.
+The SDK registers three provider-namespaced lifetime routes, with shared
+generated names: `object/lease/retain` takes a lease and returns an
+optional independently owned lease of the same contract;
+`object/lease/release` returns whether that exact lease was released;
+`object/lease/view` takes an `ObjectCall<string>` (the receiver lease
+and requested closed contract) and returns an optional independently
+owned lease of that contract. The provider explicitly supplies the
+allowed closed views when exporting an instance. A new view inherits
+those permissions, retains the same space and instance ID, and has its
+own lease ID. Other exports of the same instance do not expand those
+permissions. A forged, stale or unauthorized reference cannot acquire
+another view. These handlers are independent of the closed interface
+or collection type.
 The consumer can adopt a transferred lease using the provider namespace
 rather than an authored per-interface release address. Local aliases share one owner:
 Rust drops the lease with the last reference, JVM uses a Cleaner and

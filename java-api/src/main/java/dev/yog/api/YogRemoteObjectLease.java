@@ -6,6 +6,7 @@ import dev.yog.YogLog;
 import dev.yog.YogNames;
 import dev.yog.YogMessage;
 import dev.yog.data.YogFrame;
+import dev.yog.data.YogData;
 import java.util.function.Consumer;
 import dev.yog.bus.YogTypes.ObjectLease;
 
@@ -174,6 +175,44 @@ public final class YogRemoteObjectLease implements AutoCloseable {
         }
         // YogBus releases the packer after sending, including failures.
         return YogBus.call(target, p);
+    }
+
+    /** Generated casts acquire a separate view of the same provider object. */
+    public YogRemoteObjectLease retainView(String provider, String contract) {
+        ObjectLease reference = reference();
+        if (reference == null || contract == null || contract.isEmpty()
+                || !state.address.equals(provider + YogNames.Sep.NAMESPACE
+                + YogNames.ObjectLease.RELEASE)) return null;
+        int target = YogBus.resolve(provider + YogNames.Sep.NAMESPACE + YogNames.ObjectLease.VIEW);
+        var p = YogFrame.Packer.take();
+        try {
+            int at = p.begin();
+            reference.pack(p);
+            p.putStr(contract);
+            p.end(at);
+        } catch (RuntimeException | Error failure) {
+            p.release();
+            throw failure;
+        }
+        YogMessage reply = YogBus.call(target, p);
+        if (!reply.ok()) return null;
+        try {
+            var u = reply.frame();
+            if (!u.getBool()) {
+                u.finish();
+                return null;
+            }
+            ObjectLease owned = ObjectLease.unpack(u);
+            u.finish();
+            if (owned.space() != reference.space() || owned.object() != reference.object()
+                    || owned.lease() <= 0 || owned.lease() == reference.lease()
+                    || !owned.contract().equals(contract)) return null;
+            // A cast retains the consumer that owns the source reference,
+            // even when an async continuation runs outside its entry point.
+            return state.scope.adopt(state.address, owned);
+        } catch (YogData.DecodeException e) {
+            return null;
+        }
     }
 
     /** Local aliases close together, independent remote leases do not. */

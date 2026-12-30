@@ -16,6 +16,8 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -26,7 +28,7 @@ import java.util.function.Function;
 public final class YogObjectStore {
     private static final Map<Object, YogObjectStore> STORES = new IdentityHashMap<>();
 
-    private record Entry(long object, String contract, Object value) {}
+    private record Entry(long object, String contract, Set<String> views, Object value) {}
     private static final class Identity {
         final long object;
         long leases;
@@ -102,12 +104,13 @@ public final class YogObjectStore {
         });
     }
 
-    /** One shared pair of routes for the generated provider's generation. */
+    /** One shared set of routes for the generated provider's generation. */
     public static boolean provideLifetime(String provider) {
         if (provider == null || !provider.matches("[a-z0-9_.-]+")) return false;
         YogObjectStore objects = current();
         String retain = provider + YogNames.Sep.NAMESPACE + YogNames.ObjectLease.RETAIN;
         String release = provider + YogNames.Sep.NAMESPACE + YogNames.ObjectLease.RELEASE;
+        String view = provider + YogNames.Sep.NAMESPACE + YogNames.ObjectLease.VIEW;
         return YogBus.provide(YogBus.resolve(retain), (in, out) -> {
             try {
                 ObjectLease reference = ObjectLease.fromFrame(in);
@@ -123,6 +126,22 @@ public final class YogObjectStore {
             try {
                 ObjectLease reference = ObjectLease.fromFrame(in);
                 out.frame().putBool(objects.release(reference));
+                return YogBus.OK;
+            } catch (YogData.DecodeException e) {
+                return YogBus.BAD_PAYLOAD;
+            }
+        }) && YogBus.provide(YogBus.resolve(view), (in, out) -> {
+            try {
+                var u = in.frame();
+                int end = u.begin();
+                ObjectLease reference = ObjectLease.unpack(u);
+                String contract = u.getStr();
+                u.leave(end);
+                u.finish();
+                ObjectLease owned = objects.retainView(reference, contract);
+                var p = out.frame();
+                p.putBool(owned != null);
+                if (owned != null) owned.pack(p);
                 return YogBus.OK;
             } catch (YogData.DecodeException e) {
                 return YogBus.BAD_PAYLOAD;
@@ -157,8 +176,21 @@ public final class YogObjectStore {
 
     /** Active exports of the same instance share its ID, not its lease or contract. */
     public ObjectLease publish(String contract, Object value) {
+        return publishViews(contract, value);
+    }
+
+    /** Explicitly allowed closed views for this transfer, not all exports of its identity. */
+    public ObjectLease publishViews(String contract, Object value, String... views) {
         Objects.requireNonNull(value);
-        if (contract == null || contract.isEmpty() || !open()) return null;
+        if (contract == null || contract.isEmpty() || views == null
+                || !StandardCharsets.UTF_8.newEncoder().canEncode(contract)) return null;
+        Set<String> allowed = new HashSet<>();
+        allowed.add(contract);
+        for (String view : views) {
+            if (view == null || view.isEmpty() || !StandardCharsets.UTF_8.newEncoder().canEncode(view)) return null;
+            allowed.add(view);
+        }
+        if (!open()) return null;
         synchronized (this) {
             if (closed || next == Long.MAX_VALUE) return null;
             Identity identity = identities.get(value);
@@ -167,7 +199,7 @@ public final class YogObjectStore {
                 identity = new Identity(next++);
                 identities.put(value, identity);
             }
-            return lease(new Entry(identity.object, contract, value));
+            return lease(new Entry(identity.object, contract, Set.copyOf(allowed), value));
         }
     }
 
@@ -190,6 +222,14 @@ public final class YogObjectStore {
     public synchronized ObjectLease retain(ObjectLease reference) {
         Entry entry = entry(reference);
         return entry == null ? null : lease(entry);
+    }
+
+    /** A new independently releasable lease restricted to an explicitly allowed view. */
+    public synchronized ObjectLease retainView(ObjectLease reference, String contract) {
+        Entry entry = entry(reference);
+        if (entry == null || contract == null || !entry.views().contains(contract)) return null;
+        if (entry.contract().equals(contract)) return lease(entry);
+        return lease(new Entry(entry.object(), contract, entry.views(), entry.value()));
     }
 
     /** Invoke outside the lock; a live local reference pins admitted work. */

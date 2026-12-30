@@ -95,6 +95,39 @@ impl RemoteObjectLease {
         R::from_bytes(&reply)
     }
 
+    /// Generated casts ask the provider for a separate, authorized view.
+    /// Local aliases of the original lease remain independently usable.
+    #[doc(hidden)]
+    pub fn retain_view(&self, provider: &str, contract: &str) -> Option<Self> {
+        if self.0.address != yog_ids::join(provider, yog_ids::object_lease::RELEASE)
+            || contract.is_empty()
+        {
+            return None;
+        }
+        let reference = self.reference()?;
+        use crate::messages::service::call_at;
+        use crate::mods::registry::global_api;
+        use yog_event::Message;
+        if global_api().is_null() {
+            return None;
+        }
+        let request = crate::ObjectCall {
+            reference: reference.clone(),
+            args: contract.to_owned(),
+        };
+        let address = yog_event::resolve(&yog_ids::join(provider, yog_ids::object_lease::VIEW));
+        let reply = request.with_bytes(|payload| call_at(address, payload))?;
+        let owned = Option::<ObjectLease>::from_bytes(&reply)??;
+        if owned.space != reference.space
+            || owned.object != reference.object
+            || owned.lease == reference.lease
+            || owned.contract != contract
+        {
+            return None;
+        }
+        Self::adopt_provider(provider, owned)
+    }
+
     /// Releases the transport reference, not the user object's Dispose().
     /// Local aliases become closed together.
     pub fn close(&self) {
