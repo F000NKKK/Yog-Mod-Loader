@@ -10,6 +10,8 @@ mod duties;
 mod java;
 #[cfg(any(test, feature = "bench"))]
 pub(crate) mod jvm_support;
+#[cfg(test)]
+mod objects_jvm;
 pub(crate) mod own;
 mod router;
 mod running;

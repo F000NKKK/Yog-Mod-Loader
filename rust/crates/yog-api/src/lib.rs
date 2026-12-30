@@ -29,8 +29,12 @@ pub use messages::interop_result::{
     call_export_result, canonical_export_record,
 };
 #[doc(hidden)]
+pub use messages::objects::{__object_store, ObjectStore};
+#[doc(hidden)]
 pub use mods::lifecycle::{__begin_registration, __register_services, __teardown};
 pub use mods::registry::{Mod, ModInfo, Registry, UiHandled, close_ui, installed_mods, open_ui};
+#[doc(hidden)]
+pub use yog_event::bus::ObjectLease;
 pub use yog_gfx::{
     GfxContext, core as gfx_core, draw2d as gfx_draw2d, gl as gfx_gl, graphics, image as gfx_image,
 };

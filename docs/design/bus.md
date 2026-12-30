@@ -176,6 +176,37 @@ tools can generate checked bindings for those values. An explicitly
 authored JVM import can use scalar `Result<T,E>` without guessing from
 offline metadata, because the two scalar types are declared in the source.
 
+### Live object references (provider runtime)
+
+A record or a collection copied as a value is a snapshot, not an object
+reference. An interface with evolving state (such as an enumerator) needs
+a provider-local implementation that remains alive across calls. The bus
+uses one shared `ObjectLease` schema: a process-unique object space, an
+instance ID, a separate lease ID, and the fully qualified closed contract.
+The provider's address comes from its import metadata. The runtime
+allocates object spaces for both native and JVM providers; it never
+recycles one after exhaustion. No native pointer, Java class or Rust
+`TypeId` crosses the bus.
+
+Each provider generation owns its own store. Publishing introduces an
+owned implementation; retaining a lease creates a separately releasable
+reference to that same instance. Dispatch checks all identifiers and the
+expected closed contract before invoking a typed implementation outside
+the store lock. Releasing is idempotent. Retirement removes the provider's
+routes and closes its store, so a replacement generation cannot accept an
+old reference even if its local IDs happen to match. An admitted native
+call holds the existing module guard until it returns, and the active
+invocation keeps the entry alive. JVM retirement releases the generation's
+store through its lifecycle cleanup hook.
+
+This provider runtime does not assign a different protocol to every
+collection or infer identity from its serialized contents. It is the
+foundation for generated class/interface dispatch; automatic consumer
+lease ownership, multi-interface identity, declared-method generation and
+arbitrary generic import lowering are separate work. In particular,
+releasing a transport lease is not an implicit call to a user-defined
+`Dispose()` method.
+
 ### Calling a Rust export from native Yog Script
 
 The same authored class declaration works on the JVM and in the supported

@@ -136,6 +136,7 @@ services! {
     bus::Describe => ids::service_bus::DESCRIBE, Option<bus::Descriptor>;
     bus::List => ids::service_bus::LIST, Vec<String>;
     bus::Find => ids::service_bus::FIND, Vec<String>;
+    bus::OpenObjectSpace => ids::service_bus::OPEN_OBJECT_SPACE, Option<i64>;
     content::Register => ids::service_content::REGISTER, bool;
     storage::Read => ids::service_storage::READ, Option<storage::Record>, key = mod_id;
     storage::Write => ids::service_storage::WRITE, bool, key = mod_id;

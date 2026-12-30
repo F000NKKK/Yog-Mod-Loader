@@ -3918,6 +3918,102 @@ public final class YogServices {
                 });
             }
         }
+
+        /** Allocate a process-unique namespace for a provider's live objects. An exhausted namespace is never recycled. */
+        public record OpenObjectSpace() {
+            public java.util.Map<String, Object> toData() {
+                java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+                return m;
+            }
+
+            public static OpenObjectSpace fromData(Object data) {
+                java.util.Map<String, Object> m = YogData.map(data);
+                return new OpenObjectSpace();
+            }
+
+            public static OpenObjectSpace fromBytes(byte[] bytes) {
+                return fromData(YogData.decode(bytes));
+            }
+
+            public void pack(YogFrame.Packer p) {
+                int at = p.begin();
+                p.end(at);
+            }
+
+            public static OpenObjectSpace unpack(YogFrame.Unpacker u) {
+                int end = u.begin();
+                u.leave(end);
+                return new OpenObjectSpace();
+            }
+
+            public byte[] toFrame() {
+                YogFrame.Packer p = new YogFrame.Packer();
+                pack(p);
+                return p.finish();
+            }
+
+            /** Packed by one of this thread's packers: what the bus sends in place. */
+            public YogFrame.Packer packedFrame() {
+                YogFrame.Packer p = YogFrame.Packer.take();
+                pack(p);
+                return p;
+            }
+
+            public static OpenObjectSpace fromFrame(byte[] bytes) {
+                return readFrame(new YogFrame.Unpacker(bytes));
+            }
+
+            /** Read where the message is (the arena, in place). */
+            public static OpenObjectSpace fromFrame(YogMessage m) {
+                return readFrame(m.frame());
+            }
+
+            private static OpenObjectSpace readFrame(YogFrame.Unpacker u) {
+                OpenObjectSpace v = unpack(u);
+                u.finish();
+                return v;
+            }
+
+            /** {@code OpenObjectSpace} read where its frame is, each field when it's asked for ({@code yog-event}'s {@code java/views.rs}). */
+            public static final class View {
+                private final YogFrame.Unpacker u;
+
+                public View(YogFrame.Unpacker u) {
+                    this.u = u;
+                    int end = u.begin();
+                    u.leave(end);
+                }
+            }
+
+            private static final class Address {
+                static final int AT = YogBus.resolve(YogNames.ServiceBus.OPEN_OBJECT_SPACE);
+            }
+
+            public Long call() {
+                YogMessage r = YogBus.call(Address.AT, packedFrame());
+                if (r.ok() && !r.isEmpty()) {
+                    try {
+                        YogFrame.Unpacker u = r.frame();
+                        Long v = (u.getBool() ? Long.valueOf(u.getI()) : null);
+                        u.finish();
+                        return v;
+                    } catch (YogData.DecodeException e) {
+                        // Not a reply: as if no one answered.
+                    }
+                }
+                return null;
+            }
+
+            /** Answers it: the request in, the reply out; false if someone answers it already. */
+            public static boolean provide(dev.yog.api.YogBus.Provider<OpenObjectSpace, Long> provider) {
+                return YogBus.provide(Address.AT, (in, out) -> {
+                    Long v = provider.answer(fromFrame(in));
+                    YogFrame.Packer p = out.frame();
+                    p.putBool(v != null); if (v != null) { p.putI(v); }
+                    return YogBus.OK;
+                });
+            }
+        }
     }
 
     /** `chat`. */

@@ -300,6 +300,7 @@ fn unique(records: &[StructShape]) {
 /// Payloads that travel inside other bytes (entity data), not as messages:
 /// Java builds them too.
 const PAYLOADS: &[fn() -> Shape] = &[
+    <crate::bus::ObjectLease as yog_data::Schema>::shape,
     <crate::entity::Hanging as yog_data::Schema>::shape,
     // The content the runtime hands the hosts at registration (`content_blob`).
     <crate::content::Content as yog_data::Schema>::shape,

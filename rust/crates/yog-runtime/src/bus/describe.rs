@@ -3,10 +3,11 @@
 
 use std::collections::BTreeMap;
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicI64, Ordering};
 use substrate_lock::ReadWrite;
 
 use yog_data::Shape;
-use yog_event::bus::{AddressKind, Describe, Descriptor, Find, List};
+use yog_event::bus::{AddressKind, Describe, Descriptor, Find, List, OpenObjectSpace};
 use yog_hot_reload::ModuleGeneration;
 
 use super::duties::provide;
@@ -82,9 +83,21 @@ fn declare_vocabulary() {
     }
 }
 
+// Shared by Java and native callers, not stored in a reloadable library.
+static OBJECT_SPACES: AtomicI64 = AtomicI64::new(1);
+
+fn open_object_space(counter: &AtomicI64) -> Option<i64> {
+    counter
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+            next.checked_add(1)
+        })
+        .ok()
+}
+
 /// The bus's own services; once, at start.
 pub(crate) fn register() {
     declare_vocabulary();
+    provide::<OpenObjectSpace>(|_| open_object_space(&OBJECT_SPACES));
     provide::<Descriptor>(|d| {
         declare(d.clone(), super::owner().map(|m| m.generation()));
         true
@@ -111,6 +124,15 @@ pub(crate) fn register() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn object_spaces_never_wrap_or_reuse() {
+        let counter = AtomicI64::new(i64::MAX - 2);
+        assert_eq!(open_object_space(&counter), Some(i64::MAX - 2));
+        assert_eq!(open_object_space(&counter), Some(i64::MAX - 1));
+        assert_eq!(open_object_space(&counter), None);
+        assert_eq!(open_object_space(&counter), None);
+    }
 
     #[test]
     fn a_keyed_branch_is_described_by_its_event() {

@@ -94,6 +94,7 @@ pub unsafe fn __teardown<M: super::registry::Mod>() -> bool {
         if STARTED.load(Ordering::Acquire) && !M::shutdown() {
             return false;
         }
+        crate::__object_store().close();
         CAPTURES.close();
         super::scheduler::clear();
         crate::loot::clear();

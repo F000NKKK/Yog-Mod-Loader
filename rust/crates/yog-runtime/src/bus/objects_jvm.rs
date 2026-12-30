@@ -1,0 +1,133 @@
+//! Test live references over the actual native/JVM bus and loader allocator.
+
+use std::path::{Path, PathBuf};
+
+use jni::{jni_sig, jni_str};
+use yog_abi::{YogStatus, status};
+use yog_data::Schema;
+use yog_event::Message;
+use yog_event::bus::{ObjectLease, OpenObjectSpace};
+
+use super::{ROUTER, java};
+
+#[derive(Debug, PartialEq, Eq, Schema)]
+struct Row {
+    name: String,
+    value: i64,
+}
+
+fn request(address: &str, value: &impl Schema) -> (YogStatus, Vec<u8>) {
+    ROUTER.call_vec(ROUTER.resolve(address), &value.to_bytes(), java::run)
+}
+
+#[test]
+#[ignore = "needs a JDK; run with --ignored"]
+fn live_object_leases_cross_jvm_bus_and_retirement() {
+    let jvm = crate::testing::jvm_shared::shared().expect("JDK required");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sources: Vec<PathBuf> = [
+        "YogBus.java",
+        "YogMessage.java",
+        "YogAtoms.java",
+        "YogNames.java",
+        "Generations.java",
+        "api/YogObjectStore.java",
+        "bus/YogServices.java",
+        "bus/YogTypes.java",
+        "data/YogFrame.java",
+        "data/YogData.java",
+    ]
+    .map(crate::testing::host_sources::host_source)
+    .into_iter()
+    .chain(["YogLog.java", "ObjectProbe.java"].map(|f| root.join("tests/java/dev/yog").join(f)))
+    .collect();
+    assert!(jvm.compile(&sources), "javac failed");
+    let vm = &jvm.vm;
+    let _ = crate::globals::JAVA_VM.set(vm.clone());
+    super::describe::register();
+    let before = super::call(&OpenObjectSpace {}).flatten().unwrap();
+    vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        super::jvm_support::register_natives(env)?;
+        let register = |env: &mut jni::Env| {
+            env.call_static_method(
+                jni_str!("dev/yog/ObjectProbe"),
+                jni_str!("register"),
+                jni_sig!("()V"),
+                &[],
+            )
+            .unwrap();
+        };
+        let retire = |env: &mut jni::Env| {
+            env.call_static_method(
+                jni_str!("dev/yog/ObjectProbe"),
+                jni_str!("retire"),
+                jni_sig!("()V"),
+                &[],
+            )
+            .unwrap();
+        };
+        register(env);
+        let (st, frame) = request("test:object/open", &());
+        assert_eq!(st, status::OK);
+        let original = ObjectLease::from_bytes(&frame).unwrap();
+        assert!(original.space > before);
+        assert!(super::call(&OpenObjectSpace {}).flatten().unwrap() > original.space);
+        let (st, frame) = request("test:object/retain", &original);
+        assert_eq!(st, status::OK);
+        let alias = ObjectLease::from_bytes(&frame).unwrap();
+        assert_eq!(alias.object, original.object);
+        assert_ne!(alias.lease, original.lease);
+        assert_eq!(alias.space, original.space);
+        let (st, frame) = request("test:object/next", &alias);
+        assert_eq!(st, status::OK);
+        assert_eq!(
+            Row::from_bytes(&frame),
+            Some(Row {
+                name: "first".into(),
+                value: i64::MIN
+            })
+        );
+        let (_, frame) = request("test:object/release", &alias);
+        assert_eq!(bool::from_bytes(&frame), Some(true));
+        let (_, frame) = request("test:object/release", &alias);
+        assert_eq!(bool::from_bytes(&frame), Some(false));
+        assert_eq!(request("test:object/next", &alias).0, status::NO_HANDLER);
+        let (st, frame) = request("test:object/next", &original);
+        assert_eq!(st, status::OK);
+        assert_eq!(
+            Row::from_bytes(&frame),
+            Some(Row {
+                name: "second".into(),
+                value: i64::MAX
+            })
+        );
+        assert_eq!(request("test:object/next", &original).0, status::NO_HANDLER);
+        let forged = ObjectLease {
+            contract: "Probe.Other".into(),
+            ..original.clone()
+        };
+        assert_eq!(
+            request("test:object/retain", &forged).0,
+            status::BAD_PAYLOAD
+        );
+        retire(env);
+        assert_eq!(
+            request("test:object/retain", &original).0,
+            status::NO_HANDLER
+        );
+        register(env);
+        let (st, frame) = request("test:object/open", &());
+        assert_eq!(st, status::OK);
+        let new = ObjectLease::from_bytes(&frame).unwrap();
+        assert_ne!(new.space, original.space);
+        assert_eq!((new.object, new.lease), (original.object, original.lease));
+        assert_eq!(
+            request("test:object/retain", &original).0,
+            status::BAD_PAYLOAD
+        );
+        assert_eq!(request("test:object/next", &new).0, status::OK);
+        retire(env);
+        Ok(())
+    })
+    .unwrap();
+}

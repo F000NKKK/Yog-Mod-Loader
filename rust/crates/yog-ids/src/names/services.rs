@@ -295,6 +295,7 @@ names! {
         DESCRIBE = crate::concatcp!(DOMAIN, "describe"),
         LIST = crate::concatcp!(DOMAIN, crate::shape_kind::LIST),
         FIND = crate::concatcp!(DOMAIN, "find"),
+        OPEN_OBJECT_SPACE = crate::concatcp!(DOMAIN, "open_object_space"),
     }
 
     /// `yog:storage/…/<mod>`: a mod's declared state in its stores (each

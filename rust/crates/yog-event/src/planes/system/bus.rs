@@ -75,3 +75,21 @@ pub struct Describe {
 pub struct Find {
     pub interface: String,
 }
+
+/// Allocate a process-unique namespace for a provider's live objects.
+/// An exhausted namespace is never recycled.
+#[derive(Debug, Clone, Schema)]
+pub struct OpenObjectSpace {}
+
+/// A live reference, not a serialized copy of the object.
+/// The provider address is supplied by the import's contract. The space
+/// distinguishes successive provider generations; the object identifies
+/// the instance, while each retained reference has a separate lease.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Schema)]
+pub struct ObjectLease {
+    pub space: i64,
+    pub object: i64,
+    pub lease: i64,
+    /// Fully qualified, closed interface/type contract.
+    pub contract: String,
+}

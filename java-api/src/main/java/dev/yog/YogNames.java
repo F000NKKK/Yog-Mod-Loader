@@ -1105,9 +1105,10 @@ public final class YogNames {
         public static final String DESCRIBE = "yog:bus/describe";
         public static final String LIST = "yog:bus/list";
         public static final String FIND = "yog:bus/find";
+        public static final String OPEN_OBJECT_SPACE = "yog:bus/open_object_space";
 
         /** Every name of the group, in order. */
-        public static final java.util.List<String> ALL_VALUES = java.util.List.of(DOMAIN, DECLARE, DESCRIBE, LIST, FIND);
+        public static final java.util.List<String> ALL_VALUES = java.util.List.of(DOMAIN, DECLARE, DESCRIBE, LIST, FIND, OPEN_OBJECT_SPACE);
     }
 
     public static final class ServiceStorage {

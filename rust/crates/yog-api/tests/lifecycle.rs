@@ -26,6 +26,14 @@ static EVENTS: Mutex<Vec<(u32, Handler)>> = Mutex::new(Vec::new());
 static DROPPED: AtomicUsize = AtomicUsize::new(0);
 static CALLED: AtomicUsize = AtomicUsize::new(0);
 static STOPPED: AtomicUsize = AtomicUsize::new(0);
+static OBJECT_DROPPED: AtomicUsize = AtomicUsize::new(0);
+static SPACES: AtomicUsize = AtomicUsize::new(0);
+struct Object;
+impl Drop for Object {
+    fn drop(&mut self) {
+        OBJECT_DROPPED.fetch_add(1, Ordering::SeqCst);
+    }
+}
 
 struct Capture;
 impl Drop for Capture {
@@ -45,8 +53,22 @@ unsafe extern "C" fn atom(_: *mut c_void, name: YogStr) -> u32 {
 unsafe extern "C" fn atom_name(_: *mut c_void, id: u32) -> YogStr {
     local::name(id).map_or(YogStr::EMPTY, YogStr::from_str)
 }
-unsafe extern "C" fn call(_: *mut c_void, _: u32, _: YogBytes, _: *const YogReply) -> YogStatus {
-    status::NO_HANDLER
+unsafe extern "C" fn call(
+    _: *mut c_void,
+    address: u32,
+    payload: YogBytes,
+    reply: *const YogReply,
+) -> YogStatus {
+    use yog_api::event::bus::OpenObjectSpace;
+    if address != local::intern(OpenObjectSpace::ADDRESS) {
+        return status::NO_HANDLER;
+    }
+    if OpenObjectSpace::from_bytes(unsafe { payload.as_slice() }).is_none() {
+        return status::BAD_PAYLOAD;
+    }
+    let epoch = SPACES.fetch_add(1, Ordering::SeqCst) as i64 + 1;
+    unsafe { YogReply::send(reply, &Some(epoch).to_bytes()) };
+    status::OK
 }
 unsafe extern "C" fn emit(_: *mut c_void, _: u32, _: YogBytes, _: *const YogReply) -> YogStatus {
     status::OK
@@ -372,12 +394,35 @@ fn generation_lifecycle() {
     );
     assert_eq!(bool::from_bytes(&reply), Some(true));
 
+    let objects = yog_api::__object_store();
+    let reference = objects.publish("Test.IObject", Object).unwrap();
+    let alias = objects.retain(&reference).unwrap();
+    assert_eq!(SPACES.load(Ordering::SeqCst), 1);
+    assert!(objects.release(&reference));
+    assert_eq!(OBJECT_DROPPED.load(Ordering::SeqCst), 0);
+    assert!(
+        objects
+            .with(&alias, "Test.IObject", |_: &Object| ())
+            .is_some()
+    );
+
     // The host removes every pointer before teardown: it won't call them
     // after this point. User shutdown runs before the SDK drops captures.
     PROVIDERS.lock().unwrap().take();
     EVENTS.lock().unwrap().clear();
     assert_eq!(unsafe { yog_mod_teardown() }, case != "pin");
     assert_eq!(STOPPED.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        OBJECT_DROPPED.load(Ordering::SeqCst),
+        if case == "pin" { 0 } else { 1 }
+    );
+    if case != "pin" {
+        assert!(
+            objects
+                .with(&alias, "Test.IObject", |_: &Object| ())
+                .is_none()
+        );
+    }
     assert_eq!(
         DROPPED.load(Ordering::SeqCst),
         if case == "pin" { 4 } else { 9 }

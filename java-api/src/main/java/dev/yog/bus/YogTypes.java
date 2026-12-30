@@ -4957,6 +4957,117 @@ public final class YogTypes {
         }
     }
 
+    /** A live reference, not a serialized copy of the object. The provider address is supplied by the import's contract. The space distinguishes successive provider generations; the object identifies the instance, while each retained reference has a separate lease. */
+    public record ObjectLease(long space, long object, long lease, String contract) {
+        public java.util.Map<String, Object> toData() {
+            java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+            m.put("space", space);
+            m.put("object", object);
+            m.put("lease", lease);
+            m.put("contract", contract);
+            return m;
+        }
+
+        public static ObjectLease fromData(Object data) {
+            java.util.Map<String, Object> m = YogData.map(data);
+            return new ObjectLease(YogData.integer(m.get("space"), 0), YogData.integer(m.get("object"), 0), YogData.integer(m.get("lease"), 0), YogData.str(m.get("contract"), ""));
+        }
+
+        public static ObjectLease fromBytes(byte[] bytes) {
+            return fromData(YogData.decode(bytes));
+        }
+
+        public void pack(YogFrame.Packer p) {
+            int at = p.begin();
+            p.putI(this.space);
+            p.putI(this.object);
+            p.putI(this.lease);
+            p.putStr(this.contract);
+            p.end(at);
+        }
+
+        public static ObjectLease unpack(YogFrame.Unpacker u) {
+            int end = u.begin();
+            long f_space = u.more(end) ? u.getI() : 0L;
+            long f_object = u.more(end) ? u.getI() : 0L;
+            long f_lease = u.more(end) ? u.getI() : 0L;
+            String f_contract = u.more(end) ? u.getStr() : "";
+            u.leave(end);
+            return new ObjectLease(f_space, f_object, f_lease, f_contract);
+        }
+
+        public byte[] toFrame() {
+            YogFrame.Packer p = new YogFrame.Packer();
+            pack(p);
+            return p.finish();
+        }
+
+        /** Packed by one of this thread's packers: what the bus sends in place. */
+        public YogFrame.Packer packedFrame() {
+            YogFrame.Packer p = YogFrame.Packer.take();
+            pack(p);
+            return p;
+        }
+
+        public static ObjectLease fromFrame(byte[] bytes) {
+            return readFrame(new YogFrame.Unpacker(bytes));
+        }
+
+        /** Read where the message is (the arena, in place). */
+        public static ObjectLease fromFrame(YogMessage m) {
+            return readFrame(m.frame());
+        }
+
+        private static ObjectLease readFrame(YogFrame.Unpacker u) {
+            ObjectLease v = unpack(u);
+            u.finish();
+            return v;
+        }
+
+        /** {@code ObjectLease} read where its frame is, each field when it's asked for ({@code yog-event}'s {@code java/views.rs}). */
+        public static final class View {
+            private final YogFrame.Unpacker u;
+            private final int o0;
+            private final int o1;
+            private final int o2;
+            private final int o3;
+
+            public View(YogFrame.Unpacker u) {
+                this.u = u;
+                int end = u.begin();
+                if (u.more(end)) { o0 = u.position(); u.getU(); } else { o0 = -1; }
+                if (u.more(end)) { o1 = u.position(); u.getU(); } else { o1 = -1; }
+                if (u.more(end)) { o2 = u.position(); u.getU(); } else { o2 = -1; }
+                if (u.more(end)) { o3 = u.position(); u.getU(); } else { o3 = -1; }
+                u.leave(end);
+            }
+
+            public long space() {
+                if (o0 < 0) return 0L;
+                u.seek(o0);
+                return u.getI();
+            }
+
+            public long object() {
+                if (o1 < 0) return 0L;
+                u.seek(o1);
+                return u.getI();
+            }
+
+            public long lease() {
+                if (o2 < 0) return 0L;
+                u.seek(o2);
+                return u.getI();
+            }
+
+            public String contract() {
+                if (o3 < 0) return "";
+                u.seek(o3);
+                return u.getStr();
+            }
+        }
+    }
+
     /** How a hanging entity hangs: on which side, how big, and the item it was placed from (what it drops) — its entity data `yog:hanging` (`yog_ids::yog::HANGING`), which the host keeps up to date. */
     public record Hanging(String facing, long width, long height, String item, String nbt) {
         public java.util.Map<String, Object> toData() {

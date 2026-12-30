@@ -1,7 +1,11 @@
 package dev.yog;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -53,6 +57,20 @@ public final class Generations {
 
     /** Each retired generation's successor, once it's loaded (weak, as {@link #RETIRED}). */
     private static final Map<Object, Object> SUCCESSORS = Collections.synchronizedMap(new WeakHashMap<>());
+    /** Resources installed by a generation, released once it retires. */
+    private static final Map<Object, List<Runnable>> CLEANUP = new IdentityHashMap<>();
+
+    /** Register lifetime cleanup before publishing a resource. False if its
+     * generation has already retired. The callback runs outside the gate. */
+    public static boolean onRetire(Object owner, Runnable cleanup) {
+        Objects.requireNonNull(cleanup);
+        synchronized (RETIRED) {
+            if (owner == null || RETIRED.contains(owner)) return false;
+            CLEANUP.computeIfAbsent(owner, ignored -> new ArrayList<>()).add(cleanup);
+            return true;
+        }
+    }
+
     /** Retired generations nothing succeeds (their mod's reload failed). */
     private static final Set<Object> GONE = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
@@ -60,9 +78,28 @@ public final class Generations {
      * unsubscribed ({@link YogBus#retire}); what it queued waits for
      * {@link #succeed} or {@link #gone}. */
     public static void retire(Object owner) {
-        RETIRED.add(owner);
-        YogBus.retire(owner);
-        RETIREMENTS.incrementAndGet();
+        List<Runnable> cleanup;
+        synchronized (RETIRED) {
+            RETIRED.add(owner);
+            cleanup = CLEANUP.remove(owner);
+        }
+        try {
+            YogBus.retire(owner);
+        } finally {
+            try {
+                if (cleanup != null) {
+                    for (Runnable resource : cleanup) {
+                        try {
+                            resource.run();
+                        } catch (RuntimeException | Error failure) {
+                            YogLog.error("Generation resource cleanup failed", failure);
+                        }
+                    }
+                }
+            } finally {
+                RETIREMENTS.incrementAndGet();
+            }
+        }
     }
 
     /** Retired {@code owner}'s successor: what it queued runs as {@code next}'s now. */
