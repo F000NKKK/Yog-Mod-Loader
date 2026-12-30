@@ -25,6 +25,7 @@ lender!(lend_i8, i8, i8::MIN, i8::MAX);
 lender!(lend_i16, i16, i16::MIN, i16::MAX);
 lender!(lend_i32, i32, i32::MIN, i32::MAX);
 lender!(lend_i64, i64, i64::MIN, i64::MAX);
+lender!(lend_u8, u8, 0u8, u8::MAX);
 lender!(lend_u32, u32, 0u32, u32::MAX);
 lender!(lend_u64, u64, 0u64, u64::MAX);
 lender!(lend_f32, f32, -0.0f32, f32::from_bits(0x7fc00001));
@@ -79,6 +80,8 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
             assert_eq!(Vec::<i32>::from_bytes(frame).unwrap().to_bytes(),frame);
         } else if id==address("root-list-probe:lend_i64") {
             assert_eq!(Vec::<i64>::from_bytes(frame).unwrap().to_bytes(),frame);
+        } else if id==address("root-list-probe:lend_u8") {
+            assert_eq!(Vec::<u8>::from_bytes(frame).unwrap().to_bytes(),frame);
         } else if id==address("root-list-probe:lend_u32") {
             assert_eq!(Vec::<u32>::from_bytes(frame).unwrap().to_bytes(),frame);
         } else if id==address("root-list-probe:lend_u64") {
@@ -99,8 +102,8 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
 fn main() {
     let mut registry=unsafe { Registry::from_raw(&API) };
     for entry in yog_api::__yog_export_registry().lock().iter() { registry.provide_export("root-list-probe",entry); }
-    // Registration publishes thirteen service descriptors; count only runtime requests below.
-    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),13);
+    // Registration publishes fourteen service descriptors; count only runtime requests below.
+    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),14);
     let mut calls=0;
     for mode in 0..3u8 {
         for (index,expected) in [0u16,256,u16::MAX,8].into_iter().enumerate() {
@@ -124,6 +127,8 @@ fn main() {
     calls+=1;
     assert_eq!(ys_LendI64(i64::MIN, i64::MAX),2);
     calls+=1;
+    assert_eq!(ys_LendU8(0u8, u8::MAX),2);
+    calls+=1;
     assert_eq!(ys_LendU32(0u32, u32::MAX),2);
     calls+=1;
     assert_eq!(ys_LendU64(0u64, u64::MAX),2);
@@ -142,7 +147,7 @@ fn main() {
             }
         }
     }
-    assert_eq!(calls,118);
-    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),182);
-    println!("PASS 182 exact collection provider calls");
+    assert_eq!(calls,119);
+    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),185);
+    println!("PASS 185 exact collection provider calls");
 }

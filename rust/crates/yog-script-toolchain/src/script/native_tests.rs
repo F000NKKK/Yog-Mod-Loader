@@ -1674,6 +1674,7 @@ yog_api::import! {
         pub fn lend_i16(values: Vec<i16>) -> std::result::Result<i32, String>;
         pub fn lend_i32(values: Vec<i32>) -> std::result::Result<i32, String>;
         pub fn lend_i64(values: Vec<i64>) -> std::result::Result<i32, String>;
+        pub fn lend_u8(values: Vec<u8>) -> std::result::Result<i32, String>;
         pub fn lend_u32(values: Vec<u32>) -> std::result::Result<i32, String>;
         pub fn lend_u64(values: Vec<u64>) -> std::result::Result<i32, String>;
         pub fn lend_f32(values: Vec<f32>) -> std::result::Result<i32, String>;
@@ -1732,7 +1733,7 @@ mod Caller {
     }
 "#;
     let types = [
-        "i8", "i16", "i32", "i64", "u32", "u64", "f32", "f64", "bool",
+        "i8", "i16", "i32", "i64", "u8", "u32", "u64", "f32", "f64", "bool",
     ];
     let mut program = program.to_owned();
     for ty in types {
@@ -1845,7 +1846,7 @@ mod Caller {
             String::from_utf8_lossy(&result.stderr)
         );
         let report = String::from_utf8_lossy(&result.stdout);
-        assert!(report.contains("PASS 182 exact collection provider calls"));
+        assert!(report.contains("PASS 185 exact collection provider calls"));
         println!("{profile:?}: {report}");
     }
 }

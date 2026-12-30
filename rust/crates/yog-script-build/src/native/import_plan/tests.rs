@@ -56,6 +56,7 @@ import! {
         pub fn lend_i16(values: Vec<i16>) -> std::result::Result<i32, String>;
         pub fn lend_i32(values: Vec<i32>) -> std::result::Result<i32, String>;
         pub fn lend_i64(values: Vec<i64>) -> std::result::Result<i32, String>;
+        pub fn lend_u8(values: Vec<u8>) -> std::result::Result<i32, String>;
         pub fn lend_u32(values: Vec<u32>) -> std::result::Result<i32, String>;
         pub fn lend_u64(values: Vec<u64>) -> std::result::Result<i32, String>;
         pub fn lend_f32(values: Vec<f32>) -> std::result::Result<i32, String>;
@@ -950,9 +951,9 @@ mod Caller {
 fn authored_lists_lend_exact_scalar_storage() {
     use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
     let metadata = native_probe::__yog_import_metadata();
-    // Vec<u8> has a distinct packed-byte wire shape; exercise it separately.
+    // Vec<u8> is an ordinary List<u8>; Raw bytes are a distinct schema.
     let cases = [
-        "i8", "i16", "i32", "i64", "u32", "u64", "f32", "f64", "bool",
+        "i8", "i16", "i32", "i64", "u8", "u32", "u64", "f32", "f64", "bool",
     ];
     for ty in cases {
         let address = format!("native-probe:lend_{ty}");
