@@ -232,6 +232,48 @@ impl ObjectStore {
     }
 }
 
+// One pair of transport handlers per exporting generation, not one
+// handler per collection or object type. The generator registers these
+// before exposing any functions that transfer owned object leases.
+unsafe extern "C" fn retain_lease(
+    _ud: *mut std::ffi::c_void,
+    payload: yog_abi::YogBytes,
+    reply: *const yog_abi::YogReply,
+) -> yog_abi::YogStatus {
+    unsafe {
+        crate::__yog_serve(payload, reply, |reference: ObjectLease| {
+            OBJECTS.retain(&reference)
+        })
+    }
+}
+
+unsafe extern "C" fn release_lease(
+    _ud: *mut std::ffi::c_void,
+    payload: yog_abi::YogBytes,
+    reply: *const yog_abi::YogReply,
+) -> yog_abi::YogStatus {
+    unsafe {
+        crate::__yog_serve(payload, reply, |reference: ObjectLease| {
+            OBJECTS.release(&reference)
+        })
+    }
+}
+
+impl crate::Registry {
+    /// Internal registration used once by generated object providers.
+    /// A collision fails registration; no existing route is replaced.
+    #[doc(hidden)]
+    pub fn __provide_object_lifetime(&mut self) -> bool {
+        let provider = crate::mod_id();
+        if !yog_ids::valid_namespace(provider) {
+            return false;
+        }
+        let retain = yog_ids::join(provider, yog_ids::object_lease::RETAIN);
+        let release = yog_ids::join(provider, yog_ids::object_lease::RELEASE);
+        self.provide_raw(&retain, retain_lease) && self.provide_raw(&release, release_lease)
+    }
+}
+
 static OBJECTS: ObjectStore = ObjectStore::new();
 
 /// Generated code uses the current library's private object store. The host

@@ -46,6 +46,8 @@ fn live_object_leases_cross_jvm_bus_and_retirement() {
     let vm = &jvm.vm;
     let _ = crate::globals::JAVA_VM.set(vm.clone());
     super::describe::register();
+    let retain = yog_ids::join("test", yog_ids::object_lease::RETAIN);
+    let release = yog_ids::join("test", yog_ids::object_lease::RELEASE);
     let before = super::call(&OpenObjectSpace {}).flatten().unwrap();
     vm.attach_current_thread(|env| -> jni::errors::Result<()> {
         super::jvm_support::register_natives(env)?;
@@ -68,14 +70,22 @@ fn live_object_leases_cross_jvm_bus_and_retirement() {
             .unwrap();
         };
         register(env);
+        assert_eq!(
+            ROUTER.call_vec(ROUTER.resolve(&retain), &[], java::run).0,
+            status::BAD_PAYLOAD
+        );
+        assert_eq!(
+            ROUTER.call_vec(ROUTER.resolve(&release), &[], java::run).0,
+            status::BAD_PAYLOAD
+        );
         let (st, frame) = request("test:object/open", &());
         assert_eq!(st, status::OK);
         let original = ObjectLease::from_bytes(&frame).unwrap();
         assert!(original.space > before);
         assert!(super::call(&OpenObjectSpace {}).flatten().unwrap() > original.space);
-        let (st, frame) = request("test:object/retain", &original);
+        let (st, frame) = request(&retain, &original);
         assert_eq!(st, status::OK);
-        let alias = ObjectLease::from_bytes(&frame).unwrap();
+        let alias = Option::<ObjectLease>::from_bytes(&frame).unwrap().unwrap();
         assert_eq!(alias.object, original.object);
         assert_ne!(alias.lease, original.lease);
         assert_eq!(alias.space, original.space);
@@ -108,13 +118,13 @@ fn live_object_leases_cross_jvm_bus_and_retirement() {
                 value: i64::MIN
             })
         );
-        let (_, frame) = request("test:object/release", &alias);
+        let (_, frame) = request(&release, &alias);
         assert_eq!(bool::from_bytes(&frame), Some(true));
-        let (_, frame) = request("test:object/release", &alias);
+        let (_, frame) = request(&release, &alias);
         assert_eq!(bool::from_bytes(&frame), Some(false));
         assert_eq!(request("test:object/next", &alias).0, status::NO_HANDLER);
         for lease in [&reopened, &view] {
-            let (_, frame) = request("test:object/release", lease);
+            let (_, frame) = request(&release, lease);
             assert_eq!(bool::from_bytes(&frame), Some(true));
         }
         let (st, frame) = request("test:object/next", &original);
@@ -131,25 +141,20 @@ fn live_object_leases_cross_jvm_bus_and_retirement() {
             contract: "Probe.Other".into(),
             ..original.clone()
         };
-        assert_eq!(
-            request("test:object/retain", &forged).0,
-            status::BAD_PAYLOAD
-        );
+        let (st, frame) = request(&retain, &forged);
+        assert_eq!(st, status::OK);
+        assert_eq!(Option::<ObjectLease>::from_bytes(&frame), Some(None));
         retire(env);
-        assert_eq!(
-            request("test:object/retain", &original).0,
-            status::NO_HANDLER
-        );
+        assert_eq!(request(&retain, &original).0, status::NO_HANDLER);
         register(env);
         let (st, frame) = request("test:object/open", &());
         assert_eq!(st, status::OK);
         let new = ObjectLease::from_bytes(&frame).unwrap();
         assert_ne!(new.space, original.space);
         assert_eq!((new.object, new.lease), (original.object, original.lease));
-        assert_eq!(
-            request("test:object/retain", &original).0,
-            status::BAD_PAYLOAD
-        );
+        let (st, frame) = request(&retain, &original);
+        assert_eq!(st, status::OK);
+        assert_eq!(Option::<ObjectLease>::from_bytes(&frame), Some(None));
         assert_eq!(request("test:object/next", &new).0, status::OK);
         env.call_static_method(
             jni_str!("dev/yog/ObjectProbe"),

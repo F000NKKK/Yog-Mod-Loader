@@ -1,6 +1,9 @@
 package dev.yog.api;
 
 import dev.yog.Generations;
+import dev.yog.YogBus;
+import dev.yog.YogNames;
+import dev.yog.data.YogData;
 import dev.yog.bus.YogServices;
 import dev.yog.bus.YogTypes.ObjectLease;
 
@@ -49,6 +52,34 @@ public final class YogObjectStore {
             STORES.put(owner, store);
             return store;
         }
+    }
+
+    /** One shared pair of routes for the generated provider's generation. */
+    public static boolean provideLifetime(String provider) {
+        if (provider == null || !provider.matches("[a-z0-9_.-]+")) return false;
+        YogObjectStore objects = current();
+        String retain = provider + YogNames.Sep.NAMESPACE + YogNames.ObjectLease.RETAIN;
+        String release = provider + YogNames.Sep.NAMESPACE + YogNames.ObjectLease.RELEASE;
+        return YogBus.provide(YogBus.resolve(retain), (in, out) -> {
+            try {
+                ObjectLease reference = ObjectLease.fromFrame(in);
+                ObjectLease owned = objects.retain(reference);
+                var p = out.frame();
+                p.putBool(owned != null);
+                if (owned != null) owned.pack(p);
+                return YogBus.OK;
+            } catch (YogData.DecodeException e) {
+                return YogBus.BAD_PAYLOAD;
+            }
+        }) && YogBus.provide(YogBus.resolve(release), (in, out) -> {
+            try {
+                ObjectLease reference = ObjectLease.fromFrame(in);
+                out.frame().putBool(objects.release(reference));
+                return YogBus.OK;
+            } catch (YogData.DecodeException e) {
+                return YogBus.BAD_PAYLOAD;
+            }
+        });
     }
 
     /** Called by generation retirement after removing bus handlers. */

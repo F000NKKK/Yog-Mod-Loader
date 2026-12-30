@@ -61,7 +61,12 @@ unsafe extern "C" fn call(
     reply: *const YogReply,
 ) -> YogStatus {
     use yog_api::event::bus::OpenObjectSpace;
-    if address == local::intern("remote:release") {
+    if address
+        == local::intern(&yog_api::yog_ids::join(
+            "remote",
+            yog_api::yog_ids::object_lease::RELEASE,
+        ))
+    {
         let Some(reference) = yog_api::ObjectLease::from_bytes(unsafe { payload.as_slice() })
         else {
             return status::BAD_PAYLOAD;
@@ -226,6 +231,8 @@ impl Mod for Demo {
     }
 
     fn register(registry: &mut Registry) {
+        assert!(registry.__provide_object_lifetime());
+        assert!(!registry.__provide_object_lifetime());
         let captured = Capture;
         registry.after::<Tick, _>(move |_, _| captured.use_it());
         let captured = Capture;
@@ -409,9 +416,48 @@ fn generation_lifecycle() {
 
     let objects = yog_api::__object_store();
     let reference = objects.publish("Test.IObject", Object).unwrap();
-    let alias = objects.retain(&reference).unwrap();
+    let invoke = |path, payload: &[u8]| {
+        let address = yog_api::yog_ids::join("test", path);
+        let (ud, handler) = PROVIDERS.lock().unwrap().as_ref().unwrap()[&local::intern(&address)];
+        let mut reply = Vec::new();
+        let status = unsafe {
+            handler(
+                ud as *mut c_void,
+                YogBytes::new(payload),
+                &YogReply::to_vec(&mut reply),
+            )
+        };
+        (status, reply)
+    };
+    let retain = yog_api::yog_ids::object_lease::RETAIN;
+    let release = yog_api::yog_ids::object_lease::RELEASE;
+    let (st, reply) = invoke(retain, &reference.to_bytes());
+    assert_eq!(st, status::OK);
+    let alias = Option::<yog_api::ObjectLease>::from_bytes(&reply)
+        .flatten()
+        .unwrap();
+    let forged = yog_api::ObjectLease {
+        contract: "Test.Other".into(),
+        ..reference.clone()
+    };
+    let (st, reply) = invoke(retain, &forged.to_bytes());
+    assert_eq!(st, status::OK);
+    assert_eq!(
+        Option::<yog_api::ObjectLease>::from_bytes(&reply),
+        Some(None)
+    );
+    let (st, reply) = invoke(release, &forged.to_bytes());
+    assert_eq!(st, status::OK);
+    assert_eq!(bool::from_bytes(&reply), Some(false));
+    assert_eq!(invoke(retain, &[]).0, status::BAD_PAYLOAD);
+    assert_eq!(invoke(release, &[]).0, status::BAD_PAYLOAD);
     assert_eq!(SPACES.load(Ordering::SeqCst), 1);
-    assert!(objects.release(&reference));
+    let (st, reply) = invoke(release, &reference.to_bytes());
+    assert_eq!(st, status::OK);
+    assert_eq!(bool::from_bytes(&reply), Some(true));
+    let (st, reply) = invoke(release, &reference.to_bytes());
+    assert_eq!(st, status::OK);
+    assert_eq!(bool::from_bytes(&reply), Some(false));
     assert_eq!(OBJECT_DROPPED.load(Ordering::SeqCst), 0);
     assert!(
         objects
@@ -425,13 +471,13 @@ fn generation_lifecycle() {
         lease: id,
         contract: "Remote.IExample".into(),
     };
-    let remote = yog_api::RemoteObjectLease::adopt("remote:release", transferred(1)).unwrap();
+    let remote = yog_api::RemoteObjectLease::adopt_provider("remote", transferred(1)).unwrap();
     let share = remote.clone();
     drop(remote);
     assert!(REMOTE_RELEASED.lock().unwrap().is_empty());
     drop(share);
     assert_eq!(*REMOTE_RELEASED.lock().unwrap(), [1]);
-    let remote = yog_api::RemoteObjectLease::adopt("remote:release", transferred(2)).unwrap();
+    let remote = yog_api::RemoteObjectLease::adopt_provider("remote", transferred(2)).unwrap();
 
     // The host removes every pointer before teardown: it won't call them
     // after this point. User shutdown runs before the SDK drops captures.

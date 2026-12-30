@@ -38,6 +38,13 @@ names! {
         WORLD = "world",
     }
 
+    /// Internal object-lease routes, joined with the provider mod namespace.
+    /// The same two services handle every closed interface and collection.
+    object_lease {
+        RETAIN = "object/lease/retain",
+        RELEASE = "object/lease/release",
+    }
+
     /// The bus's events (`docs/design/bus.md`): `yog:event/<plane>/<name>`
     /// after the game did it, `…/pre` before (a cancel stops it).
     event {

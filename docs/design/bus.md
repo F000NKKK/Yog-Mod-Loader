@@ -204,8 +204,13 @@ call holds the existing module guard until it returns, and the active
 invocation keeps the entry alive. JVM retirement releases the generation's
 store through its lifecycle cleanup hook.
 
-The consumer adopts a transferred lease using the provider's shared
-release address from import metadata. Local aliases share one owner:
+The SDK registers a single pair of provider-namespaced lifetime routes,
+`object/lease/retain` and `object/lease/release` (shared generated names).
+The first takes a lease and returns a new optional owned lease, the second
+takes a lease and returns whether that exact lease was released. Their
+handlers are independent of the closed interface or collection type.
+The consumer can adopt a transferred lease using the provider namespace
+rather than an authored per-interface release address. Local aliases share one owner:
 Rust drops the lease with the last reference, JVM uses a Cleaner and
 explicit close, and both revoke remaining leases on consumer-generation
 retirement. Each independent transfer is released separately. A release

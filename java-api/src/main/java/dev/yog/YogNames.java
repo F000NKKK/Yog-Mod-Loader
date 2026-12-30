@@ -427,6 +427,16 @@ public final class YogNames {
         public static final java.util.List<String> ALL_VALUES = java.util.List.of(ATTACK, ATTRIBUTE_VALUE, CALL, CHAT, CLIENT, CLOSE, CONTAINER, CRAFT, DEATH, GET, DECLARE, DECLARED, GAME, INFO, INPUT, LIFE, NBT, NET, OPEN, PACKET, PLACE, PLAY, RELEASE, SERVER, SET, SET_DIMENSIONS, SET_NBT, SPAWN, TELEPORT, TELEPORT_TO_DIM, TICK, USE_ITEM, WORLD);
     }
 
+    public static final class ObjectLease {
+        private ObjectLease() {}
+
+        public static final String RETAIN = "object/lease/retain";
+        public static final String RELEASE = "object/lease/release";
+
+        /** Every name of the group, in order. */
+        public static final java.util.List<String> ALL_VALUES = java.util.List.of(RETAIN, RELEASE);
+    }
+
     public static final class Event {
         private Event() {}
 

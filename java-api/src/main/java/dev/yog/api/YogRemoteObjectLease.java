@@ -3,6 +3,7 @@ package dev.yog.api;
 import dev.yog.Generations;
 import dev.yog.YogBus;
 import dev.yog.YogLog;
+import dev.yog.YogNames;
 import dev.yog.bus.YogTypes.ObjectLease;
 
 import java.lang.ref.Cleaner;
@@ -100,6 +101,12 @@ public final class YogRemoteObjectLease implements AutoCloseable {
     private YogRemoteObjectLease(State state) {
         this.state = state;
         cleanable = CLEANER.register(this, state);
+    }
+
+    /** Use the common provider route rather than an authored release address. */
+    public static YogRemoteObjectLease adoptProvider(String provider, ObjectLease reference) {
+        if (provider == null || !provider.matches("[a-z0-9_.-]+")) return null;
+        return adopt(provider + YogNames.Sep.NAMESPACE + YogNames.ObjectLease.RELEASE, reference);
     }
 
     /** Adopt an owned lease received over the bus, not a borrowed token. */

@@ -71,6 +71,19 @@ impl RemoteObjectLease {
         self.0.close();
     }
 
+    /// Adopt using the provider namespace and the shared lifetime route.
+    /// Generated imports need neither a per-interface release address nor
+    /// knowledge of the provider's implementation.
+    pub fn adopt_provider(provider: &str, reference: ObjectLease) -> Option<Self> {
+        if !yog_ids::valid_namespace(provider) {
+            return None;
+        }
+        Self::adopt(
+            &yog_ids::join(provider, yog_ids::object_lease::RELEASE),
+            reference,
+        )
+    }
+
     /// The generated import supplies its provider's shared release route.
     /// The reference must be an owned lease received from that provider,
     /// not a borrowed argument or a manufactured wire token.
