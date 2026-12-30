@@ -55,6 +55,7 @@ import! {
     from "native-probe" {
         pub fn received_payload() -> std::result::Result<Option<ForwardPayload>, String>;
         pub fn forward_payload(value: ForwardPayload) -> std::result::Result<u64, String>;
+        pub fn lend_tuples(values: Vec<(u8, (u16, bool), String, u64)>) -> std::result::Result<u64, String>;
         pub fn tuple_pair(value: (u8, u64)) -> std::result::Result<u64, String>;
         pub fn tuple_nested(value: (String, (u16, bool), Option<u64>, BorrowedPoint), marker: String) -> std::result::Result<u64, String>;
         pub fn tuple_reply() -> std::result::Result<(u8, u64), String>;
@@ -1306,6 +1307,18 @@ mod Caller {
         if (indirect == null || indirect.IsErr()) { return false; }
         return direct.Unwrap() == indirect.Unwrap() && copy.Metadata[0].Item1 == payload.Metadata[0].Item1;
     }
+    public static bool Authored(string label) {
+        let mut data = new List<u8>();
+        data.Add(255u8);
+        let mut metadata = new List<(string, string)>();
+        metadata.Add(("key", label));
+        metadata.Insert(0, ("", "value"));
+        metadata.Reverse();
+        metadata.RemoveAt(1);
+        let payload = new ForwardPayload(move data, move metadata);
+        let reply = Imports.ForwardPayload(payload);
+        return reply != null && !reply.IsErr();
+    }
 }
 "#,
     }];
@@ -1328,5 +1341,64 @@ mod Caller {
             .code
             .contains("Vec<(::std::string::String, ::std::string::String)>")
     );
+    assert!(output.code.contains("Cow::<[u8]>::Owned(v_data)"));
+    assert!(
+        output
+            .code
+            .contains("Cow::<[(::std::string::String, ::std::string::String)]>::Owned(v_metadata)")
+    );
     assert!(!output.code.contains(".clone()"));
+}
+
+#[test]
+fn authored_tuple_lists_lend_exact_nested_storage() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let specs = [NativeImportSpec {
+        metadata: &metadata,
+        address: "native-probe:lend_tuples",
+        class_name: "Imports",
+        optional_transport: false,
+    }];
+    let program = r#"
+using System.Collections.Generic;
+mod Caller {
+    public static u64 Run(string text) {
+        let mut values = new List<(u8, (u16, bool), string, u64)>();
+        values.Add((255u8, (65535u16, true), text, 18446744073709551615u64));
+        let reply = Imports.LendTuples(in values);
+        if (reply.IsErr()) { return 0u64; }
+        values.Clear();
+        let empty = Imports.LendTuples(in values);
+        if (empty.IsErr()) { return 0u64; }
+        return empty.Unwrap();
+    }
+}
+"#;
+    let generate = |text: &str| {
+        lower_project_with_imports(
+            &[NativeSource {
+                name: "Caller.ys",
+                text,
+            }],
+            &specs,
+        )
+    };
+    let output = generate(program).unwrap_or_else(|e| panic!("{e:#?}"));
+    let tuple = "(u8, (u16, bool), ::std::string::String, u64)";
+    assert!(output.code.contains(&format!("Vec::<{tuple}>::new()")));
+    assert!(output.code.contains("Cow::Borrowed(&(v_values)[..])"));
+    assert_eq!(
+        output
+            .code
+            .matches("Cow::Borrowed(&(v_values)[..])")
+            .count(),
+        2
+    );
+    assert!(!output.code.contains(".clone()"));
+    // Reading owned text-bearing tuple elements as values would escape the list.
+    let escape = program.replace("values.Clear();", "let item = values[0]; values.Clear();");
+    assert!(generate(&escape).is_err());
+    let wrong_pass = program.replace("LendTuples(in values)", "LendTuples(move values)");
+    assert!(generate(&wrong_pass).is_err());
 }

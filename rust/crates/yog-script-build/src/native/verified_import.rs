@@ -215,52 +215,70 @@ impl Arguments<'_, '_> {
     fn request_value(&self, arg: &Arg, field: &FieldBinding) -> Result<String> {
         if let Some((element, shape, optional)) = field.list_request() {
             if arg.name.is_some()
-                || !matches!(arg.pass, None | Some(Pass::In))
+                || !matches!(arg.pass, None | Some(Pass::In | Pass::Move))
                 || self.types.conversion(&arg.value).is_some()
                 || self.types.recast(&arg.value).is_some()
             {
-                return Err("verified Rust list import requires an exact readonly argument".into());
+                return Err("verified Rust list import requires an exact readonly argument or explicit owned move".into());
             }
             if optional {
                 if matches!(arg.value.kind, ExprKind::Null) {
                     return Ok("None".into());
                 }
-                if let Some(projected) = projection::borrow_optional_list(
-                    &arg.value, element, shape, self.types, self.scope,
-                ) {
+                if arg.pass != Some(Pass::Move)
+                    && let Some(projected) = projection::borrow_optional_list(
+                        &arg.value, element, shape, self.types, self.scope,
+                    )
+                {
                     return projected;
                 }
             }
-            let borrowed = self.list_value(&arg.value, element, shape)?;
+            let storage = self.list_value(&arg.value, element, shape, arg.pass)?;
             return Ok(if optional {
-                format!("Some({borrowed})")
+                format!("Some({storage})")
             } else {
-                borrowed
+                storage
             });
         }
         self.value(arg, &field.layout)
     }
 
-    fn list_value(&self, value: &Expr, element: &RustLayout, shape: &ShapeNode) -> Result<String> {
-        if let Some(projected) =
-            projection::borrow_list(value, element, shape, self.types, self.scope)
+    fn list_value(
+        &self,
+        value: &Expr,
+        element: &RustLayout,
+        shape: &ShapeNode,
+        pass: Option<Pass>,
+    ) -> Result<String> {
+        if pass != Some(Pass::Move)
+            && let Some(projected) =
+                projection::borrow_list(value, element, shape, self.types, self.scope)
         {
             return projected;
         }
-        // Authored scalar Lists use the same contiguous native layout.
-        // Non-identical carriers require a checked representation before lending.
-        let RustLayout::Scalar { scalar } = element else {
-            return Err("verified list request needs a checked native element layout".into());
-        };
-        let expected = scalar_type(*scalar).ok_or("unsupported verified list element scalar")?;
-        emit::local_scalar(&expected)?;
-        if !matches!(
-            self.types.of(value).and_then(|ty| self.scope.collections.checked(ty)),
-            Some((yog_script_analyze::CollectionKind::List, item)) if item == &expected
-        ) {
+        // A concrete authored List may lend its exact scalar or owned tuple
+        // storage. Wire tuples are positional; element names are source-only.
+        let Some((yog_script_analyze::CollectionKind::List, expected)) = self
+            .types
+            .of(value)
+            .and_then(|ty| self.scope.collections.checked(ty))
+        else {
             return Err("verified list request requires an exact concrete List".into());
+        };
+        let storage = authored_list_element(element, expected)
+            .filter(|_| expected != &Type::String)
+            .ok_or("verified list request needs a checked native element layout")?;
+        if pass == Some(Pass::Move) {
+            if !matches!(value.kind, ExprKind::Ident(_))
+                || !self.types.is_local(value)
+                || self.scope.borrowed_parameter(value, self.types)
+            {
+                return Err("verified list move requires an exact owned local".into());
+            }
+            let owned = emit::expression(value, self.types, self.scope)?;
+            return Ok(format!("::std::borrow::Cow::<[{storage}]>::Owned({owned})"));
         }
-        let slice = emit::contiguous_slice(value, &expected, self.types, self.scope)?;
+        let slice = emit::contiguous_slice(value, expected, self.types, self.scope)?;
         Ok(format!("::std::borrow::Cow::Borrowed({slice})"))
     }
 
@@ -480,6 +498,29 @@ pub(super) fn constructed_local(
             .insert((index, record.name.clone()));
         Ok(code)
     })())
+}
+
+fn authored_list_element(layout: &RustLayout, item: &Type) -> Option<String> {
+    match (layout, item) {
+        (RustLayout::Scalar { scalar }, item) if scalar_type(*scalar).as_ref() == Some(item) => {
+            if item == &Type::String {
+                Some("::std::string::String".into())
+            } else {
+                emit::local_scalar(item).ok().map(str::to_owned)
+            }
+        }
+        (RustLayout::Tuple { items }, Type::Tuple(types, _))
+            if items.len() == types.len() && (2..=4).contains(&items.len()) =>
+        {
+            let fields = items
+                .iter()
+                .zip(types)
+                .map(|(item, ty)| authored_list_element(&item.layout, ty))
+                .collect::<Option<Vec<_>>>()?;
+            Some(format!("({})", fields.join(", ")))
+        }
+        _ => None,
+    }
 }
 
 fn scalar_type(scalar: yog_codegen_ys::interop::RustScalar) -> Option<Type> {

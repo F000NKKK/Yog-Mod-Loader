@@ -5,6 +5,15 @@ static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::n
 struct RootListEntry { label: String, amount: u64 }
 #[derive(Schema)]
 #[data(crate = "::yog_api::yog_data")]
+struct TupleListPayload { values: Vec<(u8, (u16, bool), String, u64)> }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct TupleListRequest { values: Vec<(u8, (u16, bool), String, u64)>, label: String }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct TuplePayloadRequest { payload: TupleListPayload, label: String }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
 struct EntriesRequest { mode: u8, value: u64, label: String }
 #[derive(Schema)]
 #[data(crate = "::yog_api::yog_data")]
@@ -18,6 +27,18 @@ struct NullableEntriesRequest { entries: Option<Vec<Vec<RootListEntry>>>, label:
 #[derive(Schema)]
 #[data(crate = "::yog_api::yog_data")]
 struct TupleNestedRequest { value: (String, (u16, bool), Option<u64>, RootListEntry), marker: String }
+#[yog_export]
+fn lend_tuples(values: Vec<(u8, (u16, bool), String, u64)>, label: String) -> Result<u64,String> {
+    if values.is_empty() { return Ok(0); }
+    assert_eq!(values.len(), 1);
+    let (tag, (level, active), text, value) = &values[0];
+    assert_eq!((*tag, *level, *active, text.as_str()), (255, 65535, true, label.as_str()));
+    Ok(*value)
+}
+#[yog_export]
+fn tuple_payload(payload: TupleListPayload, label: String) -> Result<u64,String> {
+    lend_tuples(payload.values, label)
+}
 #[yog_export]
 fn tuple_pair(value: (u8, u64)) -> Result<u64,String> {
     Ok(value.1 ^ u64::from(value.0))
@@ -184,6 +205,10 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
             if request.mode==4 { return status::NO_HANDLER; }
         } else if id==address("root-list-probe:tuple_reply_four") {
             assert_eq!(FourRequest::from_bytes(frame).unwrap().to_bytes(),frame);
+        } else if id==address("root-list-probe:lend_tuples") {
+            assert_eq!(TupleListRequest::from_bytes(frame).unwrap().to_bytes(),frame);
+        } else if id==address("root-list-probe:tuple_payload") {
+            assert_eq!(TuplePayloadRequest::from_bytes(frame).unwrap().to_bytes(),frame);
         } else if id==address("root-list-probe:tuple_pair") {
             assert_eq!(<(u8,u64)>::from_bytes(frame).unwrap().to_bytes(),frame);
         } else if id==address("root-list-probe:tuple_nested") {
@@ -232,8 +257,8 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
 fn main() {
     let mut registry=unsafe { Registry::from_raw(&API) };
     for entry in yog_api::__yog_export_registry().lock().iter() { registry.provide_export("root-list-probe",entry); }
-    // Registration publishes thirty-four service descriptors; count only runtime requests below.
-    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),34);
+    // Registration publishes thirty-six service descriptors; count only runtime requests below.
+    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),36);
     let mut calls=0;
     for label in ["","@texture:foo","@@literal","世界🌍","a\0b","abc"] {
         for present in [false,true] {
@@ -342,7 +367,13 @@ fn main() {
             }
         }
     }
-    assert_eq!(calls,582);
-    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),831);
-    println!("PASS 831 exact collection, nullable and tuple provider calls");
+    for label in ["","@texture:foo","@@literal","世界🌍","a\0b","abc"] {
+        for value in [0u64, 1<<63, u64::MAX] {
+            assert_eq!(ys_AuthoredTuples(label,value),value);
+            calls+=1;
+        }
+    }
+    assert_eq!(calls,600);
+    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),903);
+    println!("PASS 903 exact collection, nullable and tuple provider calls");
 }

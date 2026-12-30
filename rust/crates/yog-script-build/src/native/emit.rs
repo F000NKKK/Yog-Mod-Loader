@@ -230,6 +230,14 @@ impl Scope<'_> {
                 }
                 return Ok(format!("Vec<Ys{class}>"));
             }
+            if let Some(tuple) = collections::written_tuple_layout(item) {
+                if kind != yog_script_analyze::CollectionKind::List {
+                    return Err(
+                        "native owned tuple collections require concrete List storage".into(),
+                    );
+                }
+                return Ok(format!("Vec<{tuple}>"));
+            }
             let item = self.decl_type(item)?;
             if (item == "u8" && kind != yog_script_analyze::CollectionKind::List)
                 || item.starts_with("Vec<")
@@ -358,6 +366,14 @@ impl Scope<'_> {
                     );
                 }
                 return Ok(format!("Vec<Ys{class}>"));
+            }
+            if let Some(tuple) = collections::owned_tuple_layout(item) {
+                if kind != yog_script_analyze::CollectionKind::List {
+                    return Err(
+                        "native owned tuple collections require concrete List storage".into(),
+                    );
+                }
+                return Ok(format!("Vec<{tuple}>"));
             }
             if item == &Type::U8 && kind != yog_script_analyze::CollectionKind::List {
                 return Err("native byte collection requires concrete List storage".into());
@@ -856,6 +872,13 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             }
             if scope.class_name(ty(types, expr)?).is_some() {
                 return class_index(e, expr, index, types, scope);
+            }
+            if scope
+                .collections
+                .checked(ty(types, expr)?)
+                .is_some_and(|(_, item)| collections::owned_tuple_layout(item).is_some())
+            {
+                return Err("native tuple list element cannot escape its owned storage".into());
             }
             if !(matches!(ty(types, expr)?, Type::Array(_, 1))
                 || scope.collections.checked(ty(types, expr)?).is_some())

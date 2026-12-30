@@ -6,6 +6,97 @@ use yog_script_analyze::{
     ast::{Arg, Expr, ExprKind, Pass},
 };
 
+/// Exact owned tuple storage for concrete Lists. Unlike scalar Copy storage,
+/// text leaves own their contents; borrowing the list never copies those leaves.
+pub(super) fn owned_tuple_layout(item: &Type) -> Option<String> {
+    let Type::Tuple(items, _) = item else {
+        return None;
+    };
+    if !(2..=4).contains(&items.len()) {
+        return None;
+    }
+    let parts = items
+        .iter()
+        .map(|item| {
+            if item == &Type::String {
+                Some("::std::string::String".to_owned())
+            } else if matches!(item, Type::Tuple(..)) {
+                owned_tuple_layout(item)
+            } else {
+                super::local_scalar(item).ok().map(str::to_owned)
+            }
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(format!("({})", parts.join(", ")))
+}
+
+pub(super) fn written_tuple_layout(item: &yog_script_analyze::ast::Type) -> Option<String> {
+    use yog_script_analyze::ast::TypeKind;
+    let TypeKind::Tuple(items) = &item.kind else {
+        return None;
+    };
+    if !(2..=4).contains(&items.len()) {
+        return None;
+    }
+    let parts = items
+        .iter()
+        .map(|(item, _)| match &item.kind {
+            TypeKind::Tuple(_) => written_tuple_layout(item),
+            TypeKind::Path { path, args } if path.len() == 1 && args.is_empty() => {
+                let ty = yog_script_analyze::builtin_type(&path[0].text)
+                    .or_else(|| yog_script_analyze::system_type(&path[0].text))?;
+                if ty == Type::String {
+                    Some("::std::string::String".to_owned())
+                } else {
+                    super::local_scalar(&ty).ok().map(str::to_owned)
+                }
+            }
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(format!("({})", parts.join(", ")))
+}
+
+/// A tuple literal transfers newly created storage into the vector. Labels
+/// do not affect its positional native layout. Other tuple ownership paths
+/// stay unsupported rather than silently cloning or moving aliased values.
+fn owned_tuple_value(
+    value: &Expr,
+    wanted: &Type,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    if types.conversion(value).is_some() || types.recast(value).is_some() {
+        return Err("native tuple list requires exact element types".into());
+    }
+    if let Type::Tuple(items, _) = wanted {
+        let ExprKind::Tuple { items: values, .. } = &value.kind else {
+            return Err("native tuple list insertion requires a fresh tuple expression".into());
+        };
+        if owned_tuple_layout(wanted).is_none()
+            || items.len() != values.len()
+            || !matches!(types.of(value), Some(Type::Tuple(actual, _)) if actual.len() == items.len())
+        {
+            return Err("native tuple list element layout mismatch".into());
+        }
+        let parts = values
+            .iter()
+            .zip(items)
+            .map(|(value, item)| owned_tuple_value(value, item, types, scope))
+            .collect::<Result<Vec<_>>>()?;
+        return Ok(format!("({})", parts.join(", ")));
+    }
+    if types.of(value) != Some(wanted) {
+        return Err("native tuple list requires exact scalar width".into());
+    }
+    let value = expression(value, types, scope)?;
+    Ok(if wanted == &Type::String {
+        format!("({value}).to_owned()")
+    } else {
+        value
+    })
+}
+
 pub(super) fn construct(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
     let ExprKind::New {
         ty: Some(declared),
@@ -32,6 +123,12 @@ pub(super) fn construct(value: &Expr, types: &Types, scope: &Scope<'_>) -> Resul
             return Err("native owned class list requires fresh empty storage".into());
         }
         return Ok(format!("Vec::<Ys{class}>::new()"));
+    }
+    if let Some(tuple) = owned_tuple_layout(element) {
+        if !args.as_deref().unwrap_or_default().is_empty() {
+            return Err("native tuple list requires fresh empty storage".into());
+        }
+        return Ok(format!("Vec::<{tuple}>::new()"));
     }
     let scalar = scope.collection_item(element)?;
     match args.as_deref().unwrap_or_default() {
@@ -179,6 +276,9 @@ impl ListCall<'_, '_> {
         if self.scope.class_name(self.element).is_some() {
             return self.render_owned();
         }
+        if owned_tuple_layout(self.element).is_some() {
+            return self.render_tuple();
+        }
         let place = &self.place;
         match (self.name, self.args) {
             ("Add", [item]) => self.mutation(format!(
@@ -206,6 +306,37 @@ impl ListCall<'_, '_> {
             ("ToArray", []) => Ok(format!("({place}).to_vec()")),
             _ => Err("unsupported native list operation".into()),
         }
+    }
+
+    fn render_tuple(&self) -> Result<String> {
+        let place = &self.place;
+        let item = |arg: &Arg| {
+            if arg.pass.is_some() {
+                return Err("native tuple list cannot store a borrowed argument".into());
+            }
+            owned_tuple_value(&arg.value, self.element, self.types, self.scope)
+        };
+        let code = match (self.name, self.args) {
+            ("Add", [value]) => format!("({place}).push({})", item(value)?),
+            ("Insert", [index, value]) => format!(
+                "({place}).insert(({}) as usize, {})",
+                self.argument(index, &Type::I32)?,
+                item(value)?
+            ),
+            ("Clear", []) => format!("({place}).clear()"),
+            ("RemoveAt", [index]) => format!(
+                "{{ ({place}).remove(({}) as usize); }}",
+                self.argument(index, &Type::I32)?
+            ),
+            ("Reverse", []) => format!("({place}).reverse()"),
+            _ => {
+                return Err(
+                    "native tuple list operation requires a checked element ownership policy"
+                        .into(),
+                );
+            }
+        };
+        self.mutation(code)
     }
 
     fn render_owned(&self) -> Result<String> {

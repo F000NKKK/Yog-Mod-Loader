@@ -1666,6 +1666,10 @@ struct RootListEntry {
     label: String,
     amount: u64,
 }
+#[yog_api::yog_export]
+struct TupleListPayload {
+    values: Vec<(u8, (u16, bool), String, u64)>,
+}
 yog_api::import! {
     from "root-list-probe" {
         pub fn nullable_i8(value: Option<i8>) -> std::result::Result<i32, String>;
@@ -1680,6 +1684,8 @@ yog_api::import! {
         pub fn nullable_f64(value: Option<f64>) -> std::result::Result<i32, String>;
         pub fn nullable_bool(value: Option<bool>) -> std::result::Result<i32, String>;
         pub fn tuple_pair(value: (u8, u64)) -> std::result::Result<u64, String>;
+        pub fn lend_tuples(values: Vec<(u8, (u16, bool), String, u64)>, label: String) -> std::result::Result<u64, String>;
+        pub fn tuple_payload(payload: TupleListPayload, label: String) -> std::result::Result<u64, String>;
         pub fn tuple_nested(value: (String, (u16, bool), Option<u64>, RootListEntry), marker: String) -> std::result::Result<u64, String>;
         pub fn tuple_reply(mode: u8, value: u64, label: String) -> std::result::Result<Option<(u64, Vec<(u16, bool)>, RootListEntry)>, String>;
         pub fn tuple_reply_four(value: u64, marker: String, sequence: Option<u64>) -> std::result::Result<(u8, (String, bool), Option<u64>, Vec<u16>), String>;
@@ -1733,6 +1739,19 @@ mod Caller {
         if (single.IsErr() || pair.IsErr() || missing.IsErr() || missing.Unwrap() != 0u64
             || zero.IsErr() || zero.Unwrap() != 3u64) { return 7u64; }
         return single.Unwrap() + pair.Unwrap();
+    }
+    public static u64 AuthoredTuples(string label, u64 value) {
+        let mut values = new List<(u8, (u16, bool), string, u64)>();
+        let empty = Imports.LendTuples(in values, label);
+        if (empty.IsErr() || empty.Unwrap() != 0u64) { return 7u64; }
+        values.Add((255u8, (65535u16, true), label, value));
+        let first = Imports.LendTuples(in values, label);
+        if (first.IsErr() || first.Unwrap() != value) { return 7u64; }
+        let payload = new TupleListPayload(move values);
+        let second = Imports.TuplePayload(payload, label);
+        let third = Imports.TuplePayload(payload, label);
+        if (second.IsErr() || third.IsErr() || second.Unwrap() != value) { return 7u64; }
+        return third.Unwrap();
     }
     public static u64 TuplePair(u8 tag, u64 value) {
         let reply = Imports.TuplePair((tag, value));
@@ -1883,6 +1902,18 @@ mod Caller {
     let mut specs = vec![
         NativeImportSpec {
             metadata: &metadata,
+            address: "root-list-probe:lend_tuples",
+            class_name: "Imports",
+            optional_transport: false,
+        },
+        NativeImportSpec {
+            metadata: &metadata,
+            address: "root-list-probe:tuple_payload",
+            class_name: "Imports",
+            optional_transport: false,
+        },
+        NativeImportSpec {
+            metadata: &metadata,
             address: "root-list-probe:tuple_pair",
             class_name: "Imports",
             optional_transport: false,
@@ -2019,7 +2050,7 @@ mod Caller {
             String::from_utf8_lossy(&result.stderr)
         );
         let report = String::from_utf8_lossy(&result.stdout);
-        assert!(report.contains("PASS 831 exact collection, nullable and tuple provider calls"));
+        assert!(report.contains("PASS 903 exact collection, nullable and tuple provider calls"));
         println!("{profile:?}: {report}");
     }
 }
