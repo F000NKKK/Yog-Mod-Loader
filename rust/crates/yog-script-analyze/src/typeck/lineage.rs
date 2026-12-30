@@ -52,14 +52,25 @@ impl Checker<'_, '_, '_> {
     /// first, each once — with the arguments `name<args>` gives it.
     pub(super) fn lineage_of(&self, name: &str, args: &[Type]) -> Vec<(TypeKey, Vec<Type>)> {
         let mut out = vec![(TypeKey::new(name, args.len()), args.to_vec())];
+        // Closed base types can coexist, but a nominal inheritance cycle
+        // is invalid even when each step supplies different arguments.
+        let mut parents: Vec<Option<usize>> = vec![None];
         let mut i = 0;
         while let Some((key, args)) = out.get(i).cloned() {
             let bound: Bound = self.bound_of(&key.name, &args);
             for base in self.bases.get(&key).into_iter().flatten() {
                 if let Type::Own(n, a) = base.substitute(&bound) {
                     let k = TypeKey::new(n, a.len());
-                    if !out.iter().any(|(seen, _)| *seen == k) {
+                    let mut ancestor = Some(i);
+                    let cyclic = std::iter::from_fn(|| {
+                        let at = ancestor?;
+                        ancestor = parents[at];
+                        Some(&out[at].0)
+                    })
+                    .any(|seen| *seen == k);
+                    if !cyclic && !out.iter().any(|(seen, args)| *seen == k && *args == a) {
                         out.push((k, a));
+                        parents.push(Some(i));
                     }
                 }
             }

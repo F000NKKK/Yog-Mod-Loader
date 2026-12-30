@@ -935,3 +935,34 @@ fn public_nested_resource_types_are_resolved_without_guessing_other_types() {
         );
     }
 }
+
+#[test]
+fn closed_generic_bases_are_independent_conversion_targets() {
+    for bases in ["ILeft, IRight, ITwin", "IRight, ITwin, ILeft"] {
+        let src = format!(
+            "interface IBase<T> {{ T Read(); }}\n\
+             interface ILeft : IBase<i32> {{}}\n\
+             interface IRight : IBase<string> {{}}\n\
+             interface ITwin : IBase<i32> {{}}\n\
+             interface IBoth : {bases} {{}}\n\
+             i32 Number(IBoth value) {{ IBase<i32> view = move value; return view.Read(); }}\n\
+             string Text(IBoth value) {{ IBase<string> view = move value; return view.Read(); }}\n"
+        );
+        assert!(
+            codes(&src).is_empty(),
+            "{bases}: {:?}",
+            check("A.ys", &src).problems
+        );
+    }
+}
+
+#[test]
+fn expanding_generic_inheritance_does_not_create_new_conversion_targets() {
+    let source = "interface IRecursive<T> : IRecursive<List<T>> {}\n\
+                  void F(IRecursive<i32> value) { IRecursive<List<i32>> target = move value; }\n";
+    assert!(
+        codes(source).contains(&script_problem::TYPE_MISMATCH.to_string()),
+        "{:?}",
+        check("A.ys", source).problems
+    );
+}
