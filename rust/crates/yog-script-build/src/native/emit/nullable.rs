@@ -166,6 +166,40 @@ pub(super) fn owned_text_return(value: &Expr, types: &Types, scope: &Scope<'_>) 
     Err("native nullable text return requires an owned checked result or its owning local".into())
 }
 
+/// A synchronous text request borrows stable nullable storage. A checked
+/// owned result can instead transfer its string to the request without cloning.
+pub(in crate::native) fn request_text(
+    value: &Expr,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    if types.conversion(value).is_some() || types.recast(value).is_some() {
+        return Err("native nullable text request requires the exact checked type".into());
+    }
+    if matches!(value.kind, ExprKind::Null) {
+        return Ok("None".into());
+    }
+    if types.of(value) == Some(&Type::String) {
+        return super::expression(value, types, scope)
+            .map(|code| format!("Some(::std::borrow::Cow::Borrowed({code}))"));
+    }
+    if !matches!(types.of(value), Some(Type::Nullable(item)) if item.as_ref() == &Type::String) {
+        return Err("native nullable text request requires checked text".into());
+    }
+    if let Some((name, item)) = binding(value, types, scope)
+        && item == &Type::String
+    {
+        let local = ident("v", name)?;
+        return Ok(format!(
+            "({local}).as_deref().map(::std::borrow::Cow::Borrowed)"
+        ));
+    }
+    if let Some(owned) = owned_text(value, types, scope) {
+        return owned.map(|code| format!("({code}).map(::std::borrow::Cow::Owned)"));
+    }
+    Err("native nullable text request requires stable storage or an owned checked result".into())
+}
+
 /// A checked nullable scalar value preserves None and every representation
 /// of Some, including zero and floating-point sign bits. No implicit cast,
 /// provider wire widening or escape of a borrowed payload is introduced.

@@ -58,6 +58,10 @@ nullable_provider!(nullable_f32, f32, -0.0f32, f32::from_bits(0x7fc00001));
 nullable_provider!(nullable_f64, f64, -0.0f64, f64::from_bits(0x7ff8000000000001));
 nullable_provider!(nullable_bool, bool, false, true);
 #[yog_export]
+fn optional_text(value: Option<String>) -> Result<u64,String> {
+    Ok(value.map_or(0, |v| v.len() as u64 + 1))
+}
+#[yog_export]
 fn optional_value(value: Option<u64>) -> Result<u64,String> {
     Ok(value.map_or(0, |v| if v == 0 { 1 } else { 6 }))
 }
@@ -126,6 +130,8 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
             let request=EntriesRequest::from_bytes(frame).expect("exact provider request");
             assert_eq!(request.to_bytes(),frame);
             if request.mode==4 { return status::NO_HANDLER; }
+        } else if id==address("root-list-probe:optional_text") {
+            assert_eq!(Option::<String>::from_bytes(frame).unwrap().to_bytes(),frame);
         } else if id==address("root-list-probe:optional_value") {
             assert_eq!(Option::<u64>::from_bytes(frame).unwrap().to_bytes(),frame);
         } else if id==address("root-list-probe:optional_pair") {
@@ -164,9 +170,15 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
 fn main() {
     let mut registry=unsafe { Registry::from_raw(&API) };
     for entry in yog_api::__yog_export_registry().lock().iter() { registry.provide_export("root-list-probe",entry); }
-    // Registration publishes twenty-seven service descriptors; count only runtime requests below.
-    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),27);
+    // Registration publishes twenty-eight service descriptors; count only runtime requests below.
+    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),28);
     let mut calls=0;
+    for label in ["","@texture:foo","@@literal","世界🌍","a\0b","abc"] {
+        for present in [false,true] {
+            assert_eq!(ys_OptionalText(present,label),label.len() as u64+1+if present { 3 } else { 0 });
+            calls+=1;
+        }
+    }
     for value in [None, Some(0u64), Some(1u64), Some(u64::MAX)] {
         for flag in [None,Some(false),Some(true)] {
             let code = value.map_or(0, |v| if v == 0 { 1 } else { 6 });
@@ -236,7 +248,7 @@ fn main() {
             }
         }
     }
-    assert_eq!(calls,164);
-    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),299);
-    println!("PASS 299 exact collection and nullable provider calls");
+    assert_eq!(calls,176);
+    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),359);
+    println!("PASS 359 exact collection and nullable provider calls");
 }

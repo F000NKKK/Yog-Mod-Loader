@@ -49,6 +49,7 @@ import! {
     from "native-probe" {
         pub fn info(key: String) -> std::result::Result<Option<Reply>, String>;
         pub fn guessed() -> std::result::Result<Defaulted, String>;
+        pub fn optional_text(value: Option<String>) -> std::result::Result<u64, String>;
         pub fn optional_scalar(value: Option<u64>, flag: Option<bool>) -> std::result::Result<u64, String>;
         pub fn scalar() -> std::result::Result<u64, String>;
         pub fn values() -> std::result::Result<Vec<u16>, String>;
@@ -1053,4 +1054,55 @@ mod Caller {
     assert!(output.code.contains("invoke(Some("));
     assert!(output.prelude().contains("Option<u64>"));
     assert!(output.prelude().contains("Option<bool>"));
+}
+
+#[test]
+fn nullable_text_requests_borrow_or_transfer_checked_storage() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let output = lower_project_with_imports(
+        &[NativeSource {
+            name: "Caller.ys",
+            text: r#"
+mod Caller {
+    private static string? Source(bool present) {
+        if (present) { return ""; }
+        return null;
+    }
+    public static u64 Run(bool present, string text) {
+        let value = Source(present);
+        let first = Imports.OptionalText(value);
+        let second = Imports.OptionalText(value);
+        let third = Imports.OptionalText(Source(present));
+        let fourth = Imports.OptionalText(text);
+        let fifth = Imports.OptionalText(null);
+        if (first.IsErr() || second.IsErr() || third.IsErr() || fourth.IsErr() || fifth.IsErr()) { return 7u64; }
+        return first.Unwrap() + second.Unwrap() + third.Unwrap() + fourth.Unwrap() + fifth.Unwrap();
+    }
+}
+"#,
+        }],
+        &[NativeImportSpec {
+            metadata: &metadata,
+            address: "native-probe:optional_text",
+            class_name: "Imports",
+            optional_transport: false,
+        }],
+    )
+    .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(
+        output
+            .code
+            .matches("as_deref().map(::std::borrow::Cow::Borrowed)")
+            .count(),
+        2
+    );
+    assert!(output.code.contains(".map(::std::borrow::Cow::Owned)"));
+    assert!(
+        output
+            .code
+            .contains("Some(::std::borrow::Cow::Borrowed(v_text))")
+    );
+    assert!(output.code.contains("invoke(None)"));
+    assert!(!output.code.contains(".clone()"));
 }

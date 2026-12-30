@@ -1679,6 +1679,7 @@ yog_api::import! {
         pub fn nullable_f32(value: Option<f32>) -> std::result::Result<i32, String>;
         pub fn nullable_f64(value: Option<f64>) -> std::result::Result<i32, String>;
         pub fn nullable_bool(value: Option<bool>) -> std::result::Result<i32, String>;
+        pub fn optional_text(value: Option<String>) -> std::result::Result<u64, String>;
         pub fn optional_value(value: Option<u64>) -> std::result::Result<u64, String>;
         pub fn optional_pair(value: Option<u64>, flag: Option<bool>) -> std::result::Result<u64, String>;
         pub fn levels(mode: u8) -> std::result::Result<Vec<u16>, String>;
@@ -1704,6 +1705,20 @@ fn verified_root_list_provider_roundtrip() {
     let metadata = root_list_probe::__yog_import_metadata();
     let program = r#"using System.Collections.Generic;
 mod Caller {
+    private static string? TextSource(bool present) {
+        if (present) { return ""; }
+        return null;
+    }
+    public static u64 OptionalText(bool present, string text) {
+        let value = TextSource(present);
+        let first = Imports.OptionalText(value);
+        let second = Imports.OptionalText(value);
+        let third = Imports.OptionalText(TextSource(present));
+        let fourth = Imports.OptionalText(text);
+        let fifth = Imports.OptionalText(null);
+        if (first.IsErr() || second.IsErr() || third.IsErr() || fourth.IsErr() || fifth.IsErr()) { return 100u64; }
+        return first.Unwrap() + second.Unwrap() + third.Unwrap() + fourth.Unwrap() + fifth.Unwrap();
+    }
     public static u64 Optionals(u64? value, bool? flag) {
         let single = Imports.OptionalValue(value);
         let pair = Imports.OptionalPair(value, flag);
@@ -1809,6 +1824,12 @@ mod Caller {
     let mut specs = vec![
         NativeImportSpec {
             metadata: &metadata,
+            address: "root-list-probe:optional_text",
+            class_name: "Imports",
+            optional_transport: false,
+        },
+        NativeImportSpec {
+            metadata: &metadata,
             address: "root-list-probe:optional_value",
             class_name: "Imports",
             optional_transport: false,
@@ -1903,7 +1924,7 @@ mod Caller {
             String::from_utf8_lossy(&result.stderr)
         );
         let report = String::from_utf8_lossy(&result.stdout);
-        assert!(report.contains("PASS 299 exact collection and nullable provider calls"));
+        assert!(report.contains("PASS 359 exact collection and nullable provider calls"));
         println!("{profile:?}: {report}");
     }
 }

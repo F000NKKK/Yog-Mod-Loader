@@ -165,7 +165,7 @@ pub(super) fn call(
                     (RustLayout::Optional { of }, Type::Nullable(item)) => {
                         matches!(of.as_ref(), RustLayout::Scalar { scalar }
                             if scalar_type(*scalar).as_ref() == Some(item.as_ref())
-                            && emit::local_scalar(item).is_ok())
+                            && (emit::local_scalar(item).is_ok() || item.as_ref() == &Type::String))
                             && (actual == Some(item.as_ref()) || actual == Some(&Type::Null))
                     }
                     _ => false,
@@ -265,6 +265,9 @@ impl Arguments<'_, '_> {
                 };
                 let expected =
                     scalar_type(*scalar).ok_or("unsupported verified optional argument scalar")?;
+                if expected == Type::String {
+                    return emit::nullable::request_text(&arg.value, self.types, self.scope);
+                }
                 let layout = emit::local_scalar(&expected)?;
                 emit::nullable::scalar_value(&arg.value, layout, self.types, self.scope)
             }
