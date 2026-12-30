@@ -19,8 +19,14 @@ public final class YogObjectStore {
     private static final Map<Object, YogObjectStore> STORES = new IdentityHashMap<>();
 
     private record Entry(long object, String contract, Object value) {}
+    private static final class Identity {
+        final long object;
+        long leases;
+        Identity(long object) { this.object = object; }
+    }
 
     private final Map<Long, Entry> leases = new HashMap<>();
+    private final Map<Object, Identity> identities = new IdentityHashMap<>();
     private long space;
     private long next = 1;
     private boolean closed;
@@ -70,19 +76,26 @@ public final class YogObjectStore {
         }
     }
 
-    /** A new owned live implementation, independent of its value equality. */
+    /** Active exports of the same instance share its ID, not its lease or contract. */
     public ObjectLease publish(String contract, Object value) {
         Objects.requireNonNull(value);
         if (contract == null || contract.isEmpty() || !open()) return null;
         synchronized (this) {
-            if (closed || next >= Long.MAX_VALUE - 1) return null;
-            return lease(new Entry(next++, contract, value));
+            if (closed || next == Long.MAX_VALUE) return null;
+            Identity identity = identities.get(value);
+            if (identity == null) {
+                if (next == Long.MAX_VALUE - 1) return null;
+                identity = new Identity(next++);
+                identities.put(value, identity);
+            }
+            return lease(new Entry(identity.object, contract, value));
         }
     }
 
     private ObjectLease lease(Entry entry) {
         if (next == Long.MAX_VALUE) return null;
         long id = next++;
+        identities.get(entry.value()).leases++;
         leases.put(id, entry);
         return new ObjectLease(space, entry.object(), id, entry.contract());
     }
@@ -114,11 +127,17 @@ public final class YogObjectStore {
 
     /** Releasing a stale, duplicate or wrong-contract lease has no effect. */
     public synchronized boolean release(ObjectLease reference) {
-        return entry(reference) != null && leases.remove(reference.lease()) != null;
+        Entry entry = entry(reference);
+        if (entry == null) return false;
+        leases.remove(reference.lease());
+        Identity identity = identities.get(entry.value());
+        if (--identity.leases == 0) identities.remove(entry.value());
+        return true;
     }
 
     private synchronized void close() {
         closed = true;
         leases.clear();
+        identities.clear();
     }
 }

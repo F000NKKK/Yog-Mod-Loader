@@ -190,7 +190,12 @@ recycles one after exhaustion. No native pointer, Java class or Rust
 
 Each provider generation owns its own store. Publishing introduces an
 owned implementation; retaining a lease creates a separately releasable
-reference to that same instance. Dispatch checks all identifiers and the
+reference to that same instance. Concurrent exports of the same Java object
+or native concrete shared allocation have one instance ID across explicitly
+published interface contracts. Distinct equal objects never share IDs.
+The index exists only while exported leases exist; after the last lease
+is released, a later export obtains a fresh ID. The contract is validated
+per lease, so a caller cannot invent another interface view. Dispatch checks all identifiers and the
 expected closed contract before invoking a typed implementation outside
 the store lock. Releasing is idempotent. Retirement removes the provider's
 routes and closes its store, so a replacement generation cannot accept an
@@ -202,8 +207,8 @@ store through its lifecycle cleanup hook.
 This provider runtime does not assign a different protocol to every
 collection or infer identity from its serialized contents. It is the
 foundation for generated class/interface dispatch; automatic consumer
-lease ownership, multi-interface identity, declared-method generation and
-arbitrary generic import lowering are separate work. In particular,
+lease ownership, automatic interface discovery, declared-method generation
+and arbitrary generic import lowering are separate work. In particular,
 releasing a transport lease is not an implicit call to a user-defined
 `Dispose()` method.
 

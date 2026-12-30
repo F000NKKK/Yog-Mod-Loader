@@ -78,7 +78,27 @@ fn live_object_leases_cross_jvm_bus_and_retirement() {
         assert_eq!(alias.object, original.object);
         assert_ne!(alias.lease, original.lease);
         assert_eq!(alias.space, original.space);
-        let (st, frame) = request("test:object/next", &alias);
+        let (st, frame) = request("test:object/open", &());
+        assert_eq!(st, status::OK);
+        let reopened = ObjectLease::from_bytes(&frame).unwrap();
+        assert_eq!(reopened.object, original.object);
+        assert_ne!(reopened.lease, original.lease);
+        let (st, frame) = request("test:object/view", &());
+        assert_eq!(st, status::OK);
+        let view = ObjectLease::from_bytes(&frame).unwrap();
+        assert_eq!(view.object, original.object);
+        assert_ne!(view.lease, original.lease);
+        assert_ne!(view.contract, original.contract);
+        let forged_view = ObjectLease {
+            contract: view.contract.clone(),
+            ..alias.clone()
+        };
+        assert_eq!(
+            request("test:object/next-view", &forged_view).0,
+            status::NO_HANDLER
+        );
+        assert_eq!(request("test:object/next", &view).0, status::NO_HANDLER);
+        let (st, frame) = request("test:object/next-view", &view);
         assert_eq!(st, status::OK);
         assert_eq!(
             Row::from_bytes(&frame),
@@ -92,6 +112,10 @@ fn live_object_leases_cross_jvm_bus_and_retirement() {
         let (_, frame) = request("test:object/release", &alias);
         assert_eq!(bool::from_bytes(&frame), Some(false));
         assert_eq!(request("test:object/next", &alias).0, status::NO_HANDLER);
+        for lease in [&reopened, &view] {
+            let (_, frame) = request("test:object/release", lease);
+            assert_eq!(bool::from_bytes(&frame), Some(true));
+        }
         let (st, frame) = request("test:object/next", &original);
         assert_eq!(st, status::OK);
         assert_eq!(

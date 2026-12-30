@@ -8,13 +8,25 @@ use yog_sync::Mutex;
 struct Entry {
     object: i64,
     contract: String,
-    value: Box<dyn Any + Send + Sync>,
+    value: Arc<dyn Any + Send + Sync>,
+}
+
+// Local identity only: the address is never serialized. A strong lease
+// pins the allocation until its identity index is removed.
+fn identity(value: &Arc<dyn Any + Send + Sync>) -> usize {
+    Arc::as_ptr(value).cast::<()>() as usize
+}
+
+struct Identity {
+    object: i64,
+    leases: usize,
 }
 
 struct Live {
     space: i64,
     next: i64,
     leases: HashMap<i64, Arc<Entry>>,
+    identities: HashMap<usize, Identity>,
 }
 
 impl Live {
@@ -40,8 +52,21 @@ impl Live {
             lease,
             contract: entry.contract.clone(),
         };
+        self.identities.get_mut(&identity(&entry.value))?.leases += 1;
         self.leases.insert(lease, entry);
         Some(reference)
+    }
+
+    fn remove(&mut self, reference: &ObjectLease) -> Option<Arc<Entry>> {
+        self.entry(reference)?;
+        let entry = self.leases.remove(&reference.lease)?;
+        let key = identity(&entry.value);
+        let object = self.identities.get_mut(&key).expect("live identity");
+        object.leases -= 1;
+        if object.leases == 0 {
+            self.identities.remove(&key);
+        }
+        Some(entry)
     }
 }
 
@@ -76,6 +101,7 @@ impl ObjectStore {
                     space,
                     next: 1,
                     leases: HashMap::new(),
+                    identities: HashMap::new(),
                 });
             }
         }
@@ -83,8 +109,8 @@ impl ObjectStore {
     }
 
     /// Publish an owned live implementation under a closed contract.
-    /// Additional references to it are made with retain, not by publishing
-    /// snapshots. A generation-local object is never sent over the bus.
+    /// Use publish_shared for an already-owned reference implementation.
+    /// A generation-local object is never sent over the bus.
     pub fn publish<T: Send + Sync + 'static>(
         &self,
         contract: &str,
@@ -101,21 +127,54 @@ impl ObjectStore {
         value: T,
         allocate: impl FnOnce() -> Option<i64>,
     ) -> Option<ObjectLease> {
+        self.publish_shared_with(contract, Arc::new(value), allocate)
+    }
+
+    /// Export the same concrete instance under an explicitly supplied closed
+    /// contract. Concurrent leases of that instance share its object ID,
+    /// even across different interfaces. The contract still belongs to
+    /// each individual lease.
+    pub fn publish_shared<T: Send + Sync + 'static>(
+        &self,
+        contract: &str,
+        value: Arc<T>,
+    ) -> Option<ObjectLease> {
+        self.publish_shared_with(contract, value, || {
+            crate::call(&OpenObjectSpace {}).flatten()
+        })
+    }
+
+    fn publish_shared_with<T: Send + Sync + 'static>(
+        &self,
+        contract: &str,
+        value: Arc<T>,
+        allocate: impl FnOnce() -> Option<i64>,
+    ) -> Option<ObjectLease> {
         if contract.is_empty() {
             return None;
         }
         self.open(allocate)?;
-        // Prepare the allocation before entering the lock. On any failure
-        // the object is dropped after releasing the lock.
-        let value = Box::new(value);
+        let value: Arc<dyn Any + Send + Sync> = value;
+        let key = identity(&value);
         let mut state = self.0.lock();
         let State::Live(live) = &mut *state else {
             return None;
         };
-        let object = live.next_id()?;
+        // Reserve both IDs before inserting an identity so a failed lease
+        // cannot leave behind a stale address or an unowned allocation.
         if live.next == i64::MAX {
             return None;
         }
+        let object = if let Some(existing) = live.identities.get(&key) {
+            existing.object
+        } else {
+            if live.next == i64::MAX - 1 {
+                return None;
+            }
+            let object = live.next_id()?;
+            live.identities.insert(key, Identity { object, leases: 0 });
+            object
+        };
         live.lease(Arc::new(Entry {
             object,
             contract: contract.to_owned(),
@@ -161,10 +220,7 @@ impl ObjectStore {
             let State::Live(live) = &mut *state else {
                 return false;
             };
-            if live.entry(reference).is_none() {
-                return false;
-            }
-            live.leases.remove(&reference.lease)
+            live.remove(reference)
         };
         removed.is_some()
     }
@@ -260,6 +316,65 @@ mod tests {
         );
         assert!(objects.release(&original));
         assert_eq!(destroyed.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn one_instance_has_one_identity_across_closed_contracts() {
+        let objects = ObjectStore::new();
+        let value = Arc::new(AtomicUsize::new(0));
+        let a = objects
+            .publish_shared_with("Demo.IRead", value.clone(), || Some(3))
+            .unwrap();
+        let b = objects
+            .publish_shared_with("Demo.IWrite", value.clone(), || panic!("already open"))
+            .unwrap();
+        let c = objects
+            .publish_shared_with("Demo.IRead", value.clone(), || panic!("already open"))
+            .unwrap();
+        assert_eq!(a.object, b.object);
+        assert_eq!(a.object, c.object);
+        assert_ne!(a.lease, b.lease);
+        assert_ne!(a.lease, c.lease);
+        assert_eq!(
+            objects.with(&b, "Demo.IWrite", |n: &AtomicUsize| n
+                .fetch_add(7, Ordering::Relaxed)),
+            Some(0)
+        );
+        assert_eq!(
+            objects.with(&a, "Demo.IRead", |n: &AtomicUsize| n
+                .load(Ordering::Relaxed)),
+            Some(7)
+        );
+        let forged = ObjectLease {
+            contract: b.contract.clone(),
+            ..a.clone()
+        };
+        assert!(objects.retain(&forged).is_none());
+        let equal_but_distinct = objects
+            .publish_with("Demo.IRead", AtomicUsize::new(7), || panic!("already open"))
+            .unwrap();
+        assert_ne!(equal_but_distinct.object, a.object);
+        assert!(objects.release(&a));
+        assert!(objects.release(&b));
+        assert!(objects.release(&c));
+        assert!(objects.release(&equal_but_distinct));
+        {
+            let State::Live(live) = &*objects.0.lock() else {
+                panic!("closed")
+            };
+            assert!(live.identities.is_empty());
+        }
+        let fresh = objects
+            .publish_shared_with("Demo.IRead", value, || panic!("already open"))
+            .unwrap();
+        assert_ne!(fresh.object, a.object);
+        assert!(objects.retain(&a).is_none());
+        assert_eq!(
+            objects.with(&fresh, "Demo.IRead", |n: &AtomicUsize| n
+                .load(Ordering::Relaxed)),
+            Some(7)
+        );
+        assert!(objects.release(&fresh));
     }
 
     #[test]

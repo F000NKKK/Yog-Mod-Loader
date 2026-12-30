@@ -8,6 +8,7 @@ import java.util.List;
 /** A generic provider, reached by actual native bus frames. */
 public final class ObjectProbe {
     private static final String CONTRACT = "System.Collections.IEnumerator<Probe.Row>";
+    private static final String VIEW = "Probe.IReader<Probe.Row>";
     private static Object owner;
 
     private record Row(String name, long value) {}
@@ -22,28 +23,38 @@ public final class ObjectProbe {
         owner = new Object();
         Generations.within(owner, () -> {
             YogObjectStore objects = YogObjectStore.current();
+            Rows rows = new Rows();
             if (!YogBus.provide(YogBus.resolve("test:object/open"), (in, out) -> {
-                ObjectLease reference = objects.publish(CONTRACT, new Rows());
+                ObjectLease reference = objects.publish(CONTRACT, rows);
                 if (reference == null) return YogBus.FAILED;
                 reference.pack(out.frame());
                 return YogBus.OK;
             })) throw new AssertionError("open not registered");
+            if (!YogBus.provide(YogBus.resolve("test:object/view"), (in, out) -> {
+                ObjectLease reference = objects.publish(VIEW, rows);
+                if (reference == null) return YogBus.FAILED;
+                reference.pack(out.frame());
+                return YogBus.OK;
+            })) throw new AssertionError("view not registered");
             if (!YogBus.provide(YogBus.resolve("test:object/retain"), (in, out) -> {
                 ObjectLease reference = objects.retain(ObjectLease.fromFrame(in));
                 if (reference == null) return YogBus.BAD_PAYLOAD;
                 reference.pack(out.frame());
                 return YogBus.OK;
             })) throw new AssertionError("retain not registered");
-            if (!YogBus.provide(YogBus.resolve("test:object/next"), (in, out) -> {
-                Row row = objects.with(ObjectLease.fromFrame(in), CONTRACT, Rows.class, Rows::next);
-                if (row == null) return YogBus.NO_HANDLER;
-                YogFrame.Packer p = out.frame();
-                int at = p.begin();
-                p.putStr(row.name());
-                p.putI(row.value());
-                p.end(at);
-                return YogBus.OK;
-            })) throw new AssertionError("next not registered");
+            for (String contract : List.of(CONTRACT, VIEW)) {
+                String address = contract.equals(CONTRACT) ? "test:object/next" : "test:object/next-view";
+                if (!YogBus.provide(YogBus.resolve(address), (in, out) -> {
+                    Row row = objects.with(ObjectLease.fromFrame(in), contract, Rows.class, Rows::next);
+                    if (row == null) return YogBus.NO_HANDLER;
+                    YogFrame.Packer p = out.frame();
+                    int at = p.begin();
+                    p.putStr(row.name());
+                    p.putI(row.value());
+                    p.end(at);
+                    return YogBus.OK;
+                })) throw new AssertionError("next not registered");
+            }
             if (!YogBus.provide(YogBus.resolve("test:object/release"), (in, out) -> {
                 out.frame().putBool(objects.release(ObjectLease.fromFrame(in)));
                 return YogBus.OK;
