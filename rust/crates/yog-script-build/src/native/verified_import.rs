@@ -160,7 +160,17 @@ pub(super) fn call(
             .zip(&binding.parameters)
             .zip(&method.taken)
             .map(|((arg, field), wanted)| {
-                if types.of(&arg.value) != Some(wanted) {
+                let actual = types.of(&arg.value);
+                let optional_scalar = match (&field.layout, wanted) {
+                    (RustLayout::Optional { of }, Type::Nullable(item)) => {
+                        matches!(of.as_ref(), RustLayout::Scalar { scalar }
+                            if scalar_type(*scalar).as_ref() == Some(item.as_ref())
+                            && emit::local_scalar(item).is_ok())
+                            && (actual == Some(item.as_ref()) || actual == Some(&Type::Null))
+                    }
+                    _ => false,
+                };
+                if actual != Some(wanted) && !optional_scalar {
                     return Err("verified Rust import argument type mismatch".into());
                 }
                 generator.request_value(arg, field)
@@ -246,6 +256,17 @@ impl Arguments<'_, '_> {
                 } else {
                     value
                 })
+            }
+            RustLayout::Optional { of } => {
+                let RustLayout::Scalar { scalar } = of.as_ref() else {
+                    return Err(
+                        "verified optional request needs a checked native value layout".into(),
+                    );
+                };
+                let expected =
+                    scalar_type(*scalar).ok_or("unsupported verified optional argument scalar")?;
+                let layout = emit::local_scalar(&expected)?;
+                emit::nullable::scalar_value(&arg.value, layout, self.types, self.scope)
             }
             RustLayout::Record { name, .. } => {
                 let record = self

@@ -9,7 +9,7 @@ pub(super) mod dictionary;
 mod exchange;
 mod game_log;
 mod linq;
-mod nullable;
+pub(super) mod nullable;
 mod owned;
 mod registry;
 mod sdk_record;

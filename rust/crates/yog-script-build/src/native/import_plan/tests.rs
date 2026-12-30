@@ -49,6 +49,7 @@ import! {
     from "native-probe" {
         pub fn info(key: String) -> std::result::Result<Option<Reply>, String>;
         pub fn guessed() -> std::result::Result<Defaulted, String>;
+        pub fn optional_scalar(value: Option<u64>, flag: Option<bool>) -> std::result::Result<u64, String>;
         pub fn scalar() -> std::result::Result<u64, String>;
         pub fn values() -> std::result::Result<Vec<u16>, String>;
         pub fn consume_values(values: Vec<u16>) -> std::result::Result<u64, String>;
@@ -1012,4 +1013,44 @@ mod Caller {{
             "{ty}"
         );
     }
+}
+
+#[test]
+fn nullable_scalar_requests_keep_null_separate_from_zero() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let output = lower_project_with_imports(
+        &[NativeSource {
+            name: "Caller.ys",
+            text: r#"
+mod Caller {
+    public static u64 Run(u64? value, bool? flag) {
+        let reply = Imports.OptionalScalar(value, flag);
+        if (reply.IsErr()) { return 7u64; }
+        return reply.Unwrap();
+    }
+    public static u64 Missing() {
+        let reply = Imports.OptionalScalar(null, null);
+        return reply.IsErr() ? 7u64 : reply.Unwrap();
+    }
+    public static u64 Zero() {
+        let reply = Imports.OptionalScalar(0u64, false);
+        return reply.IsErr() ? 7u64 : reply.Unwrap();
+    }
+}
+"#,
+        }],
+        &[NativeImportSpec {
+            metadata: &metadata,
+            address: "native-probe:optional_scalar",
+            class_name: "Imports",
+            optional_transport: false,
+        }],
+    )
+    .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(output.code.contains("invoke(v_value, v_flag)"));
+    assert!(output.code.contains("invoke(None, None)"));
+    assert!(output.code.contains("invoke(Some("));
+    assert!(output.prelude().contains("Option<u64>"));
+    assert!(output.prelude().contains("Option<bool>"));
 }

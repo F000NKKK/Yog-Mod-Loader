@@ -166,17 +166,17 @@ pub(super) fn owned_text_return(value: &Expr, types: &Types, scope: &Scope<'_>) 
     Err("native nullable text return requires an owned checked result or its owning local".into())
 }
 
-/// A checked nullable scalar return preserves None and every representation
+/// A checked nullable scalar value preserves None and every representation
 /// of Some, including zero and floating-point sign bits. No implicit cast,
 /// provider wire widening or escape of a borrowed payload is introduced.
-pub(super) fn scalar_return(
+pub(in crate::native) fn scalar_value(
     value: &Expr,
     layout: &str,
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
     if types.conversion(value).is_some() || types.recast(value).is_some() {
-        return Err("native nullable scalar return requires the exact checked type".into());
+        return Err("native nullable scalar value requires the exact checked type".into());
     }
     if matches!(value.kind, ExprKind::Null) {
         return Ok("None".into());
@@ -186,7 +186,7 @@ pub(super) fn scalar_return(
         Some(item) if local_scalar(item)? == layout => {
             super::expression(value, types, scope).map(|code| format!("Some({code})"))
         }
-        _ => Err("native nullable scalar return requires the exact checked type".into()),
+        _ => Err("native nullable scalar value requires the exact checked type".into()),
     }
 }
 

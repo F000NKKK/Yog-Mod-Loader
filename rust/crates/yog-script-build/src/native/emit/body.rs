@@ -48,7 +48,7 @@ impl<'a> Body<'a> {
             .strip_prefix("Option<")
             .and_then(|ty| ty.strip_suffix('>'))
         {
-            let code = nullable::scalar_return(e, inner, self.types, &self.scope)?;
+            let code = nullable::scalar_value(e, inner, self.types, &self.scope)?;
             self.code.push_str(&format!("return {code};\n"));
             return Ok(());
         }

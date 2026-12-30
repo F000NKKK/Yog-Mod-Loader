@@ -1668,6 +1668,8 @@ struct RootListEntry {
 }
 yog_api::import! {
     from "root-list-probe" {
+        pub fn optional_value(value: Option<u64>) -> std::result::Result<u64, String>;
+        pub fn optional_pair(value: Option<u64>, flag: Option<bool>) -> std::result::Result<u64, String>;
         pub fn levels(mode: u8) -> std::result::Result<Vec<u16>, String>;
         pub fn forward_levels(levels: Vec<u16>) -> std::result::Result<u64, String>;
         pub fn lend_i8(values: Vec<i8>) -> std::result::Result<i32, String>;
@@ -1691,6 +1693,15 @@ fn verified_root_list_provider_roundtrip() {
     let metadata = root_list_probe::__yog_import_metadata();
     let program = r#"using System.Collections.Generic;
 mod Caller {
+    public static u64 Optionals(u64? value, bool? flag) {
+        let single = Imports.OptionalValue(value);
+        let pair = Imports.OptionalPair(value, flag);
+        let missing = Imports.OptionalPair(null, null);
+        let zero = Imports.OptionalPair(0u64, false);
+        if (single.IsErr() || pair.IsErr() || missing.IsErr() || missing.Unwrap() != 0u64
+            || zero.IsErr() || zero.Unwrap() != 3u64) { return 7u64; }
+        return single.Unwrap() + pair.Unwrap();
+    }
     public static u16 Levels(u8 mode, i32 index) {
         let reply = Imports.Levels(mode);
         if (reply.IsErr()) { return 7u16; }
@@ -1762,6 +1773,18 @@ mod Caller {
         .map(|ty| format!("root-list-probe:lend_{ty}"))
         .collect();
     let mut specs = vec![
+        NativeImportSpec {
+            metadata: &metadata,
+            address: "root-list-probe:optional_value",
+            class_name: "Imports",
+            optional_transport: false,
+        },
+        NativeImportSpec {
+            metadata: &metadata,
+            address: "root-list-probe:optional_pair",
+            class_name: "Imports",
+            optional_transport: false,
+        },
         NativeImportSpec {
             metadata: &metadata,
             address: "root-list-probe:levels",
@@ -1846,7 +1869,7 @@ mod Caller {
             String::from_utf8_lossy(&result.stderr)
         );
         let report = String::from_utf8_lossy(&result.stdout);
-        assert!(report.contains("PASS 185 exact collection provider calls"));
+        assert!(report.contains("PASS 233 exact collection and nullable provider calls"));
         println!("{profile:?}: {report}");
     }
 }
