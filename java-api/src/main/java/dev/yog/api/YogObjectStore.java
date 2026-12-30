@@ -4,6 +4,11 @@ import dev.yog.Generations;
 import dev.yog.YogBus;
 import dev.yog.YogNames;
 import dev.yog.data.YogData;
+import dev.yog.data.YogFrame;
+import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import dev.yog.bus.YogServices;
 import dev.yog.bus.YogTypes.ObjectLease;
 
@@ -52,6 +57,49 @@ public final class YogObjectStore {
             STORES.put(owner, store);
             return store;
         }
+    }
+
+    /** Lossless counterpart of yog-ids' closed interface member address. */
+    public static String methodAddress(String provider, String contract, String signature) {
+        if (provider == null || !provider.matches("[a-z0-9_.-]+")
+                || contract == null || contract.isEmpty() || signature == null || signature.isEmpty()
+                || !StandardCharsets.UTF_8.newEncoder().canEncode(contract)
+                || !StandardCharsets.UTF_8.newEncoder().canEncode(signature)) return null;
+        var hex = HexFormat.of();
+        return provider + YogNames.Sep.NAMESPACE + YogNames.ObjectLease.MEMBER
+                + YogNames.Sep.PATH + hex.formatHex(contract.getBytes(StandardCharsets.UTF_8))
+                + YogNames.Sep.PATH + hex.formatHex(signature.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Generated typed member registration, with independent admission and nullable result. */
+    public static <T, A, R> boolean provideMethod(String provider, String contract, String signature,
+            Class<T> implementation, Function<YogFrame.Unpacker, A> decode,
+            BiFunction<T, A, R> invoke, BiConsumer<YogFrame.Packer, R> encode) {
+        String address = methodAddress(provider, contract, signature);
+        if (address == null) return false;
+        YogObjectStore objects = current();
+        return YogBus.provide(YogBus.resolve(address), (in, out) -> {
+            ObjectLease reference;
+            A args;
+            try {
+                var u = in.frame();
+                int end = u.begin();
+                reference = ObjectLease.unpack(u);
+                args = decode.apply(u);
+                u.leave(end);
+                u.finish();
+            } catch (YogData.DecodeException e) {
+                return YogBus.BAD_PAYLOAD;
+            }
+            // Do not mistake a legitimate null method result for a revoked
+            // receiver. Only admission failure returns NO_HANDLER.
+            Boolean admitted = objects.with(reference, contract, implementation, instance -> {
+                R result = invoke.apply(instance, args);
+                encode.accept(out.frame(), result);
+                return true;
+            });
+            return admitted != null ? YogBus.OK : YogBus.NO_HANDLER;
+        });
     }
 
     /** One shared pair of routes for the generated provider's generation. */

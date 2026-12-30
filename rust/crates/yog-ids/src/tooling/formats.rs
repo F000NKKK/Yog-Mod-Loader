@@ -208,6 +208,24 @@ pub fn join(ns: &str, path: &str) -> String {
     format!("{ns}{}{path}", sep::NAMESPACE)
 }
 
+/// Lossless address for a closed interface member. Contract and signature
+/// are canonical compiler strings (including overload types), encoded as
+/// separate UTF-8 hex segments so names cannot collide or inject paths.
+pub fn object_method_address(provider: &str, contract: &str, signature: &str) -> Option<String> {
+    use std::fmt::Write;
+    if !valid_namespace(provider) || contract.is_empty() || signature.is_empty() {
+        return None;
+    }
+    let mut address = join(provider, crate::object_lease::MEMBER);
+    for segment in [contract, signature] {
+        address.push_str(sep::PATH);
+        for byte in segment.bytes() {
+            write!(address, "{byte:02x}").expect("writing to a String");
+        }
+    }
+    Some(address)
+}
+
 /// A namespace as the game takes it: `[a-z0-9_.-]+`.
 pub fn valid_namespace(s: &str) -> bool {
     !s.is_empty()

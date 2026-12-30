@@ -43,6 +43,7 @@ names! {
     object_lease {
         RETAIN = "object/lease/retain",
         RELEASE = "object/lease/release",
+        MEMBER = "object/member",
     }
 
     /// The bus's events (`docs/design/bus.md`): `yog:event/<plane>/<name>`

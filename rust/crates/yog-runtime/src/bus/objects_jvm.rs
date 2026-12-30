@@ -16,6 +16,24 @@ struct Row {
     value: i64,
 }
 
+#[derive(Schema)]
+struct ObjectCall<A: Schema> {
+    reference: ObjectLease,
+    args: A,
+}
+const MEMBER: &str = "Next(i64):Probe.Row?";
+const READY: &str = "Ready():bool";
+
+fn member(address: &str, reference: &ObjectLease, args: i64) -> (YogStatus, Vec<u8>) {
+    request(
+        address,
+        &ObjectCall {
+            reference: reference.clone(),
+            args,
+        },
+    )
+}
+
 fn request(address: &str, value: &impl Schema) -> (YogStatus, Vec<u8>) {
     ROUTER.call_vec(ROUTER.resolve(address), &value.to_bytes(), java::run)
 }
@@ -100,43 +118,60 @@ fn live_object_leases_cross_jvm_bus_and_retirement() {
         assert_eq!(view.object, original.object);
         assert_ne!(view.lease, original.lease);
         assert_ne!(view.contract, original.contract);
+        let next = yog_ids::object_method_address("test", &original.contract, MEMBER).unwrap();
+        let next_view = yog_ids::object_method_address("test", &view.contract, MEMBER).unwrap();
+        let ready = yog_ids::object_method_address("test", &original.contract, READY).unwrap();
+        assert_ne!(next, next_view);
+        assert!(yog_ids::valid_id(&next));
+        assert_eq!(
+            ROUTER.call_vec(ROUTER.resolve(&next), &[], java::run).0,
+            status::BAD_PAYLOAD
+        );
+        let (st, frame) = request(
+            &ready,
+            &ObjectCall {
+                reference: original.clone(),
+                args: (),
+            },
+        );
+        assert_eq!((st, bool::from_bytes(&frame)), (status::OK, Some(true)));
+        assert_eq!(member(&next, &original, -1).0, status::FAILED);
         let forged_view = ObjectLease {
             contract: view.contract.clone(),
             ..alias.clone()
         };
-        assert_eq!(
-            request("test:object/next-view", &forged_view).0,
-            status::NO_HANDLER
-        );
-        assert_eq!(request("test:object/next", &view).0, status::NO_HANDLER);
-        let (st, frame) = request("test:object/next-view", &view);
+        assert_eq!(member(&next_view, &forged_view, 0).0, status::NO_HANDLER);
+        assert_eq!(member(&next, &view, 0).0, status::NO_HANDLER);
+        let (st, frame) = member(&next_view, &view, 0);
         assert_eq!(st, status::OK);
         assert_eq!(
-            Row::from_bytes(&frame),
-            Some(Row {
+            Option::<Row>::from_bytes(&frame),
+            Some(Some(Row {
                 name: "first".into(),
                 value: i64::MIN
-            })
+            }))
         );
         let (_, frame) = request(&release, &alias);
         assert_eq!(bool::from_bytes(&frame), Some(true));
         let (_, frame) = request(&release, &alias);
         assert_eq!(bool::from_bytes(&frame), Some(false));
-        assert_eq!(request("test:object/next", &alias).0, status::NO_HANDLER);
+        assert_eq!(member(&next, &alias, 0).0, status::NO_HANDLER);
         for lease in [&reopened, &view] {
             let (_, frame) = request(&release, lease);
             assert_eq!(bool::from_bytes(&frame), Some(true));
         }
-        let (st, frame) = request("test:object/next", &original);
+        let (st, frame) = member(&next, &original, 0);
         assert_eq!(st, status::OK);
         assert_eq!(
-            Row::from_bytes(&frame),
-            Some(Row {
+            Option::<Row>::from_bytes(&frame),
+            Some(Some(Row {
                 name: "second".into(),
                 value: i64::MAX
-            })
+            }))
         );
-        assert_eq!(request("test:object/next", &original).0, status::NO_HANDLER);
+        let (st, frame) = member(&next, &original, 0);
+        assert_eq!(st, status::OK);
+        assert_eq!(Option::<Row>::from_bytes(&frame), Some(None));
         let forged = ObjectLease {
             contract: "Probe.Other".into(),
             ..original.clone()
@@ -155,7 +190,16 @@ fn live_object_leases_cross_jvm_bus_and_retirement() {
         let (st, frame) = request(&retain, &original);
         assert_eq!(st, status::OK);
         assert_eq!(Option::<ObjectLease>::from_bytes(&frame), Some(None));
-        assert_eq!(request("test:object/next", &new).0, status::OK);
+        assert_eq!(member(&next, &original, 0).0, status::NO_HANDLER);
+        let (st, frame) = member(&next, &new, 1);
+        assert_eq!(st, status::OK);
+        assert_eq!(
+            Option::<Row>::from_bytes(&frame),
+            Some(Some(Row {
+                name: "first".into(),
+                value: i64::MIN + 1
+            }))
+        );
         env.call_static_method(
             jni_str!("dev/yog/ObjectProbe"),
             jni_str!("consumerLifetime"),

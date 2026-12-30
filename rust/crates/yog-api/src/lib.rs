@@ -29,7 +29,7 @@ pub use messages::interop_result::{
     call_export_result, canonical_export_record,
 };
 #[doc(hidden)]
-pub use messages::objects::{__object_store, ObjectStore};
+pub use messages::objects::{__object_store, __yog_serve_object, ObjectCall, ObjectStore};
 #[doc(hidden)]
 pub use messages::remote_objects::RemoteObjectLease;
 #[doc(hidden)]

@@ -10,6 +10,8 @@ import java.util.List;
 public final class ObjectProbe {
     private static final String CONTRACT = "System.Collections.IEnumerator<Probe.Row>";
     private static final String VIEW = "Probe.IReader<Probe.Row>";
+    private static final String MEMBER = "Next(i64):Probe.Row?";
+    private static final String READY = "Ready():bool";
     private static Object owner;
 
     private record Row(String name, long value) {}
@@ -21,6 +23,11 @@ public final class ObjectProbe {
     }
 
     public static void register() {
+        if (!"test:object/member/492ed0a0d18fd0b43c543e/47657428693634293a543f".equals(
+                YogObjectStore.methodAddress("test", "I.Ряд<T>", "Get(i64):T?")))
+            throw new AssertionError("method address must match native UTF-8 bytes");
+        if (YogObjectStore.methodAddress("test", "I.\ud800", "M()") != null)
+            throw new AssertionError("invalid UTF-16 accepted");
         owner = new Object();
         Generations.within(owner, () -> {
             YogObjectStore objects = YogObjectStore.current();
@@ -40,17 +47,23 @@ public final class ObjectProbe {
             if (!YogObjectStore.provideLifetime("test")) throw new AssertionError("lifetime not registered");
             if (YogObjectStore.provideLifetime("test")) throw new AssertionError("duplicate lifetime registered");
             for (String contract : List.of(CONTRACT, VIEW)) {
-                String address = contract.equals(CONTRACT) ? "test:object/next" : "test:object/next-view";
-                if (!YogBus.provide(YogBus.resolve(address), (in, out) -> {
-                    Row row = objects.with(ObjectLease.fromFrame(in), contract, Rows.class, Rows::next);
-                    if (row == null) return YogBus.NO_HANDLER;
-                    YogFrame.Packer p = out.frame();
-                    int at = p.begin();
-                    p.putStr(row.name());
-                    p.putI(row.value());
-                    p.end(at);
-                    return YogBus.OK;
-                })) throw new AssertionError("next not registered");
+                if (!YogObjectStore.provideMethod("test", contract, MEMBER, Rows.class,
+                        YogFrame.Unpacker::getI, (instance, delta) -> {
+                            if (delta == -1) throw new IllegalStateException("intentional method failure");
+                            Row row = instance.next();
+                            return row == null ? null : new Row(row.name(), row.value() + delta);
+                        }, (p, row) -> {
+                            p.putBool(row != null);
+                            if (row != null) {
+                                int at = p.begin();
+                                p.putStr(row.name());
+                                p.putI(row.value());
+                                p.end(at);
+                            }
+                        })) throw new AssertionError("next not registered");
+                if (!YogObjectStore.provideMethod("test", contract, READY, Rows.class,
+                        u -> null, (instance, ignored) -> true, YogFrame.Packer::putBool))
+                    throw new AssertionError("ready not registered");
             }
             return null;
         });
@@ -69,8 +82,25 @@ public final class ObjectProbe {
         if (first == null || alias != first || second == null || second == first)
             throw new AssertionError("consumer alias identity");
         if (a.object() != b.object() || a.lease() == b.lease()) throw new AssertionError("provider identity");
+        YogMessage ready = first.callMethod("test", READY, p -> {});
+        if (!ready.ok() || !ready.frame().getBool()) throw new AssertionError("method not callable");
+        if (first.callMethod("other", READY, p -> {}).status() != YogBus.NO_HANDLER)
+            throw new AssertionError("wrong provider");
+        YogMessage next = first.callMethod("test", MEMBER, p -> p.putI(2));
+        if (!next.ok()) throw new AssertionError("typed argument call failed");
+        var u = next.frame();
+        if (!u.getBool()) throw new AssertionError("missing row");
+        int end = u.begin();
+        if (!"second".equals(u.getStr()) || u.getI() != Long.MIN_VALUE + 1)
+            throw new AssertionError("wrong row or argument");
+        u.leave(end);
+        u.finish();
+        next = first.callMethod("test", MEMBER, p -> p.putI(0));
+        if (!next.ok() || next.frame().getBool()) throw new AssertionError("nullable result lost");
         first.close();
         first.close();
+        if (first.callMethod("test", READY, p -> {}).status() != YogBus.NO_HANDLER)
+            throw new AssertionError("closed receiver callable");
         if (alias.reference() != null || second.reference() == null) throw new AssertionError("alias closure");
         YogMessage removed = YogBus.call(YogBus.resolve(release), a.packedFrame());
         if (!removed.ok() || removed.frame().getBool()) throw new AssertionError("first lease still live");

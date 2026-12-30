@@ -432,9 +432,10 @@ public final class YogNames {
 
         public static final String RETAIN = "object/lease/retain";
         public static final String RELEASE = "object/lease/release";
+        public static final String MEMBER = "object/member";
 
         /** Every name of the group, in order. */
-        public static final java.util.List<String> ALL_VALUES = java.util.List.of(RETAIN, RELEASE);
+        public static final java.util.List<String> ALL_VALUES = java.util.List.of(RETAIN, RELEASE, MEMBER);
     }
 
     public static final class Event {

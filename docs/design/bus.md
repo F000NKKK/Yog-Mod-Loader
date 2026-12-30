@@ -216,9 +216,21 @@ explicit close, and both revoke remaining leases on consumer-generation
 retirement. Each independent transfer is released separately. A release
 routes through the existing bus and a stale provider may reject it.
 Neither side assigns a different protocol to each collection or infers
-identity from serialized contents. This is the runtime foundation;
-automatic proxy adoption, interface discovery, declared-method generation
-and arbitrary generic import lowering are separate work. In particular,
+identity from serialized contents. A typed member request is one record
+containing the receiver lease and the ordinary typed argument value.
+Its address is provider-namespaced: the shared `object/member` prefix
+followed by separately encoded UTF-8 hex segments for the closed contract
+and canonical member signature (including overload types). Case, generic
+arguments and overloads do not collapse into the same address.
+Native and JVM provider helpers decode the same record, admit the receiver
+under the declared closed contract, and encode the declared result.
+A successful optional null result is distinct from NO_HANDLER for a stale
+or wrong-interface receiver; malformed requests are BAD_PAYLOAD and
+exceptions in an admitted method are FAILED. Consumer helpers issue
+typed member calls through the same lease and refuse closed references.
+This is the runtime foundation; automatic proxy adoption, interface
+discovery, declared-method generation and arbitrary generic import
+lowering are separate work. In particular,
 releasing a transport lease is not an implicit call to a user-defined
 `Dispose()` method.
 

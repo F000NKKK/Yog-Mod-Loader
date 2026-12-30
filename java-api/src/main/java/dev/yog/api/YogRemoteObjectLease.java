@@ -4,6 +4,9 @@ import dev.yog.Generations;
 import dev.yog.YogBus;
 import dev.yog.YogLog;
 import dev.yog.YogNames;
+import dev.yog.YogMessage;
+import dev.yog.data.YogFrame;
+import java.util.function.Consumer;
 import dev.yog.bus.YogTypes.ObjectLease;
 
 import java.lang.ref.Cleaner;
@@ -149,6 +152,28 @@ public final class YogRemoteObjectLease implements AutoCloseable {
 
     public ObjectLease reference() {
         return state.closed.get() ? null : state.reference;
+    }
+
+    /** The generated caller supplies its argument codec, then reads the typed reply. */
+    public YogMessage callMethod(String provider, String signature, Consumer<YogFrame.Packer> encode) {
+        ObjectLease reference = reference();
+        if (reference == null || !state.address.equals(provider + YogNames.Sep.NAMESPACE
+                + YogNames.ObjectLease.RELEASE)) return YogMessage.of(YogBus.NO_HANDLER);
+        String address = YogObjectStore.methodAddress(provider, reference.contract(), signature);
+        if (address == null) return YogMessage.of(YogBus.NO_HANDLER);
+        int target = YogBus.resolve(address);
+        var p = YogFrame.Packer.take();
+        try {
+            int at = p.begin();
+            reference.pack(p);
+            encode.accept(p);
+            p.end(at);
+        } catch (RuntimeException | Error failure) {
+            p.release();
+            throw failure;
+        }
+        // YogBus releases the packer after sending, including failures.
+        return YogBus.call(target, p);
     }
 
     /** Local aliases close together, independent remote leases do not. */

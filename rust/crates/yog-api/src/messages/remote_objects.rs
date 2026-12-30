@@ -65,6 +65,36 @@ impl RemoteObjectLease {
         (!self.0.closed.load(Ordering::Acquire)).then_some(&self.0.reference)
     }
 
+    /// Invoke a generated member through the common typed request frame.
+    /// The caller's outer Option denotes transport/admission failure, even
+    /// when the declared method itself returns an optional value.
+    #[doc(hidden)]
+    pub fn call_method<A: yog_data::Schema, R: yog_data::Schema>(
+        &self,
+        provider: &str,
+        signature: &str,
+        args: A,
+    ) -> Option<R> {
+        if self.0.address != yog_ids::join(provider, yog_ids::object_lease::RELEASE) {
+            return None;
+        }
+        let reference = self.reference()?;
+        let address = yog_ids::object_method_address(provider, &reference.contract, signature)?;
+        use crate::messages::service::call_at;
+        use crate::mods::registry::global_api;
+        use yog_event::Message;
+        if global_api().is_null() {
+            return None;
+        }
+        let request = crate::ObjectCall {
+            reference: reference.clone(),
+            args,
+        };
+        let address = yog_event::resolve(&address);
+        let reply = request.with_bytes(|payload| call_at(address, payload))?;
+        R::from_bytes(&reply)
+    }
+
     /// Releases the transport reference, not the user object's Dispose().
     /// Local aliases become closed together.
     pub fn close(&self) {

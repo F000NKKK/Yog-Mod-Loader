@@ -232,6 +232,49 @@ impl ObjectStore {
     }
 }
 
+/// A member invocation carries the receiver and its typed argument frame.
+#[doc(hidden)]
+#[derive(yog_data::Schema)]
+pub struct ObjectCall<A: yog_data::Schema> {
+    pub reference: ObjectLease,
+    pub args: A,
+}
+
+/// Shared generated handler boundary. A valid nullable reply is encoded as
+/// a value, distinct from a stale or wrong-contract receiver (NO_HANDLER).
+///
+/// # Safety
+/// The payload and reply must be valid for the duration of this bus call.
+#[doc(hidden)]
+pub unsafe fn __yog_serve_object<T, A, R>(
+    payload: yog_abi::YogBytes,
+    reply: *const yog_abi::YogReply,
+    contract: &str,
+    run: impl FnOnce(&T, A) -> R,
+) -> yog_abi::YogStatus
+where
+    T: Send + Sync + 'static,
+    A: yog_data::Schema,
+    R: yog_data::Schema,
+{
+    use crate::mods::registry::guard;
+    use yog_abi::status;
+    use yog_event::Message;
+    let Some(call) = ObjectCall::<A>::from_bytes(unsafe { payload.as_slice() }) else {
+        return status::BAD_PAYLOAD;
+    };
+    let Some(answer) = guard(None, || {
+        Some(OBJECTS.with(&call.reference, contract, |object| run(object, call.args)))
+    }) else {
+        return status::FAILED;
+    };
+    let Some(answer) = answer else {
+        return status::NO_HANDLER;
+    };
+    unsafe { yog_abi::YogReply::send(reply, &answer.to_bytes()) };
+    status::OK
+}
+
 // One pair of transport handlers per exporting generation, not one
 // handler per collection or object type. The generator registers these
 // before exposing any functions that transfer owned object leases.
@@ -260,6 +303,21 @@ unsafe extern "C" fn release_lease(
 }
 
 impl crate::Registry {
+    /// Internal registration of a generated, typed member handler.
+    #[doc(hidden)]
+    pub fn __provide_object_method(
+        &mut self,
+        contract: &str,
+        signature: &str,
+        handler: yog_abi::YogHandlerFn,
+    ) -> bool {
+        let Some(address) = yog_ids::object_method_address(crate::mod_id(), contract, signature)
+        else {
+            return false;
+        };
+        self.provide_raw(&address, handler)
+    }
+
     /// Internal registration used once by generated object providers.
     /// A collision fails registration; no existing route is replaced.
     #[doc(hidden)]

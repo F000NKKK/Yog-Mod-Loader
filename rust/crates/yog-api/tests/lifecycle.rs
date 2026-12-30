@@ -30,6 +30,24 @@ static OBJECT_DROPPED: AtomicUsize = AtomicUsize::new(0);
 static SPACES: AtomicUsize = AtomicUsize::new(0);
 static REMOTE_RELEASED: Mutex<Vec<i64>> = Mutex::new(Vec::new());
 struct Object;
+const OBJECT_CONTRACT: &str = "Test.IObject";
+const OBJECT_MEMBER: &str = "Twice(i64):i64?";
+unsafe extern "C" fn object_method(
+    _: *mut c_void,
+    payload: YogBytes,
+    reply: *const YogReply,
+) -> YogStatus {
+    unsafe {
+        yog_api::__yog_serve_object(payload, reply, OBJECT_CONTRACT, |_: &Object, value: i64| {
+            match value {
+                -1 => None,
+                -2 => panic!("intentional object method failure"),
+                _ => Some(value.wrapping_mul(2)),
+            }
+        })
+    }
+}
+
 impl Drop for Object {
     fn drop(&mut self) {
         OBJECT_DROPPED.fetch_add(1, Ordering::SeqCst);
@@ -79,7 +97,15 @@ unsafe extern "C" fn call(
         return status::OK;
     }
     if address != local::intern(OpenObjectSpace::ADDRESS) {
-        return status::NO_HANDLER;
+        let handler = PROVIDERS
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|p| p.get(&address).copied());
+        return match handler {
+            Some((ud, handler)) => unsafe { handler(ud as *mut c_void, payload, reply) },
+            None => status::NO_HANDLER,
+        };
     }
     if OpenObjectSpace::from_bytes(unsafe { payload.as_slice() }).is_none() {
         return status::BAD_PAYLOAD;
@@ -233,6 +259,8 @@ impl Mod for Demo {
     fn register(registry: &mut Registry) {
         assert!(registry.__provide_object_lifetime());
         assert!(!registry.__provide_object_lifetime());
+        assert!(registry.__provide_object_method(OBJECT_CONTRACT, OBJECT_MEMBER, object_method));
+        assert!(!registry.__provide_object_method(OBJECT_CONTRACT, OBJECT_MEMBER, object_method));
         let captured = Capture;
         registry.after::<Tick, _>(move |_, _| captured.use_it());
         let captured = Capture;
@@ -463,6 +491,47 @@ fn generation_lifecycle() {
         objects
             .with(&alias, "Test.IObject", |_: &Object| ())
             .is_some()
+    );
+
+    let address =
+        yog_api::yog_ids::object_method_address("test", OBJECT_CONTRACT, OBJECT_MEMBER).unwrap();
+    let path = address.split_once(':').unwrap().1;
+    let request = |reference: &yog_api::ObjectLease, args: i64| {
+        yog_api::ObjectCall {
+            reference: reference.clone(),
+            args,
+        }
+        .to_bytes()
+    };
+    assert_eq!(invoke(path, &[]).0, status::BAD_PAYLOAD);
+    assert_eq!(invoke(path, &request(&forged, 3)).0, status::NO_HANDLER);
+    assert_eq!(invoke(path, &request(&reference, 3)).0, status::NO_HANDLER);
+    let (st, frame) = invoke(path, &request(&alias, -1));
+    assert_eq!(st, status::OK);
+    assert_eq!(Option::<i64>::from_bytes(&frame), Some(None));
+    assert_eq!(invoke(path, &request(&alias, -2)).0, status::FAILED);
+    let owned = objects.retain(&alias).unwrap();
+    let proxy = yog_api::RemoteObjectLease::adopt_provider("test", owned).unwrap();
+    assert_eq!(
+        proxy.call_method::<_, Option<i64>>("test", OBJECT_MEMBER, i64::MAX),
+        Some(Some(-2))
+    );
+    assert_eq!(
+        proxy.call_method::<_, Option<i64>>("test", OBJECT_MEMBER, -1_i64),
+        Some(None)
+    );
+    assert_eq!(
+        proxy.call_method::<_, Option<i64>>("other", OBJECT_MEMBER, 3_i64),
+        None
+    );
+    assert_eq!(
+        proxy.call_method::<_, Option<i64>>("test", "Other(i64):i64?", 3_i64),
+        None
+    );
+    proxy.close();
+    assert_eq!(
+        proxy.call_method::<_, Option<i64>>("test", OBJECT_MEMBER, 3_i64),
+        None
     );
 
     let transferred = |id| yog_api::ObjectLease {

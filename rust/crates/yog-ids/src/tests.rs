@@ -14,6 +14,23 @@ fn ids_are_composed_from_their_namespace() {
     assert_eq!(Format::Anim.file("walk"), "walk.yanim");
 }
 
+#[test]
+fn object_methods_keep_exact_contract_and_overload_identity() {
+    let path = |contract, signature| object_method_address("test", contract, signature).unwrap();
+    let unicode = path("I.Ряд<T>", "Get(i64):T?");
+    assert_eq!(
+        unicode,
+        "test:object/member/492ed0a0d18fd0b43c543e/47657428693634293a543f"
+    );
+    assert!(valid_id(&unicode));
+    assert_ne!(path("I.Row", "Get(i64):T?"), path("I.Row", "Get(i32):T?"));
+    assert_ne!(path("I.Row", "Get(i64):T?"), path("I.row", "Get(i64):T?"));
+    assert_ne!(path("a/b", "c"), path("a", "b/c"));
+    assert!(object_method_address("bad:provider", "I", "M()").is_none());
+    assert!(object_method_address("test", "", "M()").is_none());
+    assert!(object_method_address("test", "I", "").is_none());
+}
+
 /// The hosts' copy (`java-common`), when this crate is in its repository.
 #[test]
 fn the_java_names_are_current() {
