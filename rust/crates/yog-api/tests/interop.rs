@@ -655,6 +655,7 @@ fn tuple_layout_uses_actual_element_schemas_without_inventing_records() {
         requests,
         result_contracts: contracts,
         result_layouts,
+        object_interfaces: None,
     };
     assert_eq!(
         ImportMetadata::from_bytes(&metadata.to_bytes()),

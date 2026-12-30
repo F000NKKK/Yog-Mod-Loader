@@ -92,6 +92,7 @@ fn write_contracts(
             requests: vec![],
             result_contracts: vec![],
             result_layouts: vec![],
+            object_interfaces: None,
         };
         return write_file(&destination, &yog_data::to_bytes(&metadata));
     }

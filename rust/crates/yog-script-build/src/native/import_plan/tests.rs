@@ -463,19 +463,51 @@ fn editor_reads_only_the_current_generated_dependency_cache() {
     let lock = obj.join("Cargo.lock");
     std::fs::write(&manifest, config).unwrap();
     std::fs::write(&lock, "resolved exact package identity").unwrap();
+    let source = "namespace Probe; public interface ICounter<T> { T Next(T delta); }";
+    let parsed = yog_script_analyze::parse("Counter.ys", source);
+    let closed = yog_script_analyze::describe_object_interface(
+        "Counter.ys",
+        source,
+        &parsed.file,
+        &[],
+        &yog_script_analyze::Type::Own("ICounter".into(), vec![yog_script_analyze::Type::I32]),
+    )
+    .unwrap();
+    let mut metadata = native_probe::__yog_import_metadata();
+    metadata.object_interfaces = Some(vec![closed.clone()]);
     let make = || DependencyImportSnapshot {
         mod_id: "native-probe".into(),
         package_id: "registry#native-probe-0.1.0".into(),
         api_package_id: None,
         features: vec![],
         api_features: vec![],
-        metadata: native_probe::__yog_import_metadata(),
+        metadata: metadata.clone(),
     };
     DependencyImportSnapshot::write_cache(&root, vec![make()]).unwrap();
     let imports = ProjectImports::read_manifest(&root).unwrap();
     assert!(imports.declarations().contains_key("NativeProbe.ys"));
+    let object = imports.object_imports("native-probe").unwrap();
+    assert_eq!(object.view(&closed.identity), Some(&closed));
+    let slot = "Probe.ICounter<i32>::Next(i32):i32";
+    assert_eq!(
+        object.address(&closed.identity, slot),
+        yog_ids::object_method_address("native-probe", &closed.identity, slot)
+    );
+    let mut imports = imports;
+    let mut altered = metadata.clone();
+    altered.object_interfaces = None;
+    assert!(imports.add_dependency("native-probe", &altered).is_err());
+    assert_eq!(
+        imports
+            .object_imports("native-probe")
+            .unwrap()
+            .view(&closed.identity),
+        Some(&closed)
+    );
     std::fs::write(&lock, "changed resolution").unwrap();
-    assert!(ProjectImports::read_manifest(&root).unwrap().is_empty());
+    let stale = ProjectImports::read_manifest(&root).unwrap();
+    assert!(stale.is_empty());
+    assert!(stale.object_imports("native-probe").is_none());
     DependencyImportSnapshot::write_cache(&root, vec![make()]).unwrap();
     std::fs::write(&manifest, "[mod]\nid='probe'\n").unwrap();
     assert!(ProjectImports::read_manifest(&root).unwrap().is_empty());

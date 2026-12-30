@@ -29,7 +29,7 @@
             gate.SetResult(instance);
             for(var task:tasks){
                 var value=task.Result().Value();
-                if(value.First()!=instance||value.Second().Value().Ticks()!=5)return "wrong keys";
+                if(value.First()!=instance||t.QualifiedProbeScript.QualifiedProbe.ReadTicks(value.Second())!=5)return "wrong keys";
             }
         }finally{pool.shutdownNow();}
         for(var scope:scopes)scope.DisposeAsync().Wait();
@@ -40,7 +40,7 @@
         builder.<t.IQualifiedClockScript.IQualifiedClock,t.PrimaryKeyScript.PrimaryKey>RegisterKeyed(service,primary,dev.yog.script.dependencyinjection.Lifetime.Singleton,()->new dev.yog.script.Shared<>(new t.QualifiedClockScript.QualifiedClock(9)));
         try{builder.RegisterModule(new t.QualifiedModuleScript.QualifiedModule());return "module duplicate";}catch(dev.yog.script.YsPanic expected){}
         var isolated=builder.Build();var scope=isolated.CreateScope();
-        if(scope.<t.IQualifiedClockScript.IQualifiedClock,t.PrimaryKeyScript.PrimaryKey>ResolveKeyed(service,primary).Value().Ticks()!=9)return "original lost";
+        if(t.QualifiedProbeScript.QualifiedProbe.ReadTicks(scope.<t.IQualifiedClockScript.IQualifiedClock,t.PrimaryKeyScript.PrimaryKey>ResolveKeyed(service,primary))!=9)return "original lost";
         try{scope.ResolveKeyed(service,secondary);return "partially merged";}catch(dev.yog.script.YsPanic expected){}
         try{scope.Resolve(service);return "default fallback";}catch(dev.yog.script.YsPanic expected){}
         scope.Dispose();isolated.Dispose();

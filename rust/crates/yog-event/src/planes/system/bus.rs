@@ -37,6 +37,9 @@ pub struct ImportContract {
     pub parameters: Vec<String>,
 }
 
+mod object_contract;
+pub use object_contract::{ObjectInterface, ObjectMember, ObjectMemberKind};
+
 mod result_contract;
 pub use result_contract::{ResultContractDescription, ResultContractProbe, ResultImportContract};
 
@@ -56,6 +59,10 @@ pub struct ImportMetadata {
     pub requests: Vec<ImportRequestLayout>,
     pub result_contracts: Vec<ResultImportContract>,
     pub result_layouts: Vec<ResultImportLayout>,
+    /// Checked closed interface contracts for live objects. Older compiled
+    /// function-only dependency snapshots have no object views. Omit the
+    /// field in function-only exports to preserve their exact encoded form.
+    pub object_interfaces: Option<Vec<ObjectInterface>>,
 }
 
 /// Every address under `prefix` (`pipes:`, `yog:event/player/`; empty: all).

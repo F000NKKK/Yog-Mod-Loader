@@ -2,6 +2,10 @@ using System.DependencyInjection;
 using System.Threading.Tasks;
 
 public class QualifiedProbe {
+    public static i32 ReadTicks(Shared<IQualifiedClock> clock) {
+        return clock.Value.Ticks();
+    }
+
     public static bool Lifetimes() {
         let mut builder = new ContainerBuilder();
         builder.Register<IQualifiedClock>(Lifetime.Singleton, () => new Shared<IQualifiedClock>(new QualifiedClock(1)));

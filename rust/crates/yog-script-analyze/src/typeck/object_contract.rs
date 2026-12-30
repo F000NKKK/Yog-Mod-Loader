@@ -7,65 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{Allowed, Checker, Editor, Type, builtin, check_with_editor, own::TypeKey};
 use crate::ast::{self, Decl, DeclKind, Modifier};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ObjectMemberKind {
-    Method,
-    PropertyGet,
-    PropertySet,
-    IndexGet,
-    IndexSet,
-}
-
-/// One callable member of a closed interface, in declared parameter order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ObjectMember {
-    /// Closed interface that actually declares this slot, not the receiver view.
-    pub declared_by: String,
-    pub kind: ObjectMemberKind,
-    pub name: String,
-    pub parameters: Vec<(String, String)>,
-    pub result: String,
-}
-
-impl ObjectMember {
-    /// A property accessor cannot collide with an authored method.
-    pub fn signature(&self) -> String {
-        let prefix = match self.kind {
-            ObjectMemberKind::Method => "",
-            ObjectMemberKind::PropertyGet => "get:",
-            ObjectMemberKind::PropertySet => "set:",
-            ObjectMemberKind::IndexGet => "index:get:",
-            ObjectMemberKind::IndexSet => "index:set:",
-        };
-        let args = self
-            .parameters
-            .iter()
-            .map(|(_, ty)| ty.as_str())
-            .collect::<Vec<_>>();
-        format!("{prefix}{}({}):{}", self.name, args.join(","), self.result)
-    }
-
-    /// Interface-qualified dispatch identity, independent of inheritance order.
-    pub fn dispatch_signature(&self) -> String {
-        format!("{}::{}", self.declared_by, self.signature())
-    }
-}
-
-/// A checked, fully closed interface view, including its inherited members.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ObjectInterface {
-    pub identity: String,
-    pub members: Vec<ObjectMember>,
-}
-
-impl ObjectInterface {
-    pub fn address(&self, provider: &str, member: &ObjectMember) -> Option<String> {
-        if !self.members.contains(member) {
-            return None;
-        }
-        yog_ids::object_method_address(provider, &self.identity, &member.dispatch_signature())
-    }
-}
+pub use yog_event::bus::{ObjectInterface, ObjectMember, ObjectMemberKind};
 
 pub(super) struct Probe {
     pub interface: Type,

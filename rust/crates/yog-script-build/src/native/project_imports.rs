@@ -5,7 +5,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use yog_codegen_ys::interop::{GeneratedImport, ImportMetadata, decode_import_metadata};
+use yog_codegen_ys::{
+    interop::{GeneratedImport, ImportMetadata, decode_import_metadata},
+    object_import::ObjectImports,
+};
 use yog_data::{Diagnostic, Schema};
 use yog_formats::manifest::{ManifestFile, ScriptImport};
 
@@ -125,6 +128,7 @@ impl DependencyImportSnapshot {
 #[derive(Default)]
 pub struct ProjectImports {
     plans: Vec<NativeImportPlan>,
+    objects: BTreeMap<String, ObjectImports>,
     local: super::LocalBindings,
     declarations: BTreeMap<String, String>,
     unsupported: BTreeMap<String, String>,
@@ -168,7 +172,7 @@ impl ProjectImports {
             plans,
             local,
             declarations,
-            unsupported: BTreeMap::new(),
+            ..Self::default()
         })
     }
 
@@ -182,6 +186,14 @@ impl ProjectImports {
         metadata: &ImportMetadata,
     ) -> Result<(), String> {
         let class = GeneratedImport::dependency_class(mod_id)?;
+        let objects = ObjectImports::from_metadata(mod_id, metadata)?;
+        if self
+            .objects
+            .get(mod_id)
+            .is_some_and(|prior| prior != &objects)
+        {
+            return Err(format!("resolved object contract for {mod_id} changed"));
+        }
         let mut addresses = std::collections::BTreeSet::new();
         let mut next = Vec::new();
         let mut unsupported = BTreeMap::new();
@@ -243,6 +255,7 @@ impl ProjectImports {
             Ok(declarations) => {
                 self.declarations = declarations;
                 self.unsupported.extend(unsupported);
+                self.objects.insert(mod_id.to_owned(), objects);
                 Ok(())
             }
             Err(error) => {
@@ -250,6 +263,13 @@ impl ProjectImports {
                 Err(error)
             }
         }
+    }
+
+    /// Exact live-object contract index from the same compiled dependency
+    /// snapshot used by value imports and editor discovery. No object proxy
+    /// is advertised to authored code until its lowering is implemented.
+    pub fn object_imports(&self, provider: &str) -> Option<&ObjectImports> {
+        self.objects.get(provider)
     }
 
     pub fn unsupported(&self) -> &BTreeMap<String, String> {

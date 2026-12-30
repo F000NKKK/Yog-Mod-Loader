@@ -236,9 +236,20 @@ A successful optional null result is distinct from NO_HANDLER for a stale
 or wrong-interface receiver; malformed requests are BAD_PAYLOAD and
 exceptions in an admitted method are FAILED. Consumer helpers issue
 typed member calls through the same lease and refuse closed references.
-This is the runtime foundation; automatic proxy adoption, interface
-discovery, declared-method generation and arbitrary generic import
-lowering are separate work. In particular,
+The checked closed interface identity, member kinds, declaration owner,
+parameter order and result now use the same Schema type in the language
+analyzer and the dependency's offline `ImportMetadata`. A compiled package
+can carry its closed views alongside its existing value contracts. The
+optional field is omitted for ordinary function-only metadata, keeping
+its existing binary and text representation. Dependency discovery indexes
+only the exact provider, receiver view and fully qualified declaring slot;
+identical inherited slots are shared, conflicting or duplicate declarations
+are rejected. The index comes from the same package-resolved snapshot and
+manifest/lock-validated cache as value imports. It does not grant live
+reference permissions or emit unsupported source declarations.
+
+Automatic proxy adoption, provider export discovery, declared-method
+generation and arbitrary generic import lowering are separate work. In particular,
 releasing a transport lease is not an implicit call to a user-defined
 `Dispose()` method.
 

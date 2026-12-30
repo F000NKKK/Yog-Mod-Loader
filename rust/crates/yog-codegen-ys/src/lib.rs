@@ -3,6 +3,7 @@
 //! Spelled as its reader reads it (`yog_script_analyze::spelling`).
 
 pub mod interop;
+pub mod object_import;
 
 use std::fmt::Write as _;
 

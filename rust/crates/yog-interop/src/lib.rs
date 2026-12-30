@@ -458,6 +458,7 @@ pub fn import(input: TokenStream) -> TokenStream {
                     requests: __yog_import_request_layouts(),
                     result_contracts: __yog_import_result_contracts(),
                     result_layouts: __yog_import_result_layouts(),
+                    object_interfaces: ::std::option::Option::None,
                 }
             }
         }
