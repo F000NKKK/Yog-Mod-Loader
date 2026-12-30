@@ -30,6 +30,27 @@ fn enum_entries(mode:u8, value:EnumEntry) -> Result<Vec<EnumEntry>, String> {
 struct RootListEntry { label: String, amount: u64 }
 #[derive(Schema)]
 #[data(crate = "::yog_api::yog_data")]
+struct RecordListPayload { entries: Vec<RootListEntry> }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct RecordListRequest { entries: Vec<RootListEntry>, label: String }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct RecordPayloadRequest { payload: RecordListPayload, label: String }
+#[yog_export]
+fn lend_records(entries: Vec<RootListEntry>, label: String) -> Result<u64,String> {
+    if entries.is_empty() { return Ok(0); }
+    assert_eq!(entries.len(),2);
+    assert_eq!((entries[0].label.as_str(), entries[0].amount),("单位🌍",0));
+    assert_eq!((entries[1].label.as_str(), entries[1].amount),(label.as_str(),u64::MAX));
+    Ok(entries[1].amount)
+}
+#[yog_export]
+fn record_payload(payload: RecordListPayload, label: String) -> Result<u64,String> {
+    lend_records(payload.entries,label)
+}
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
 struct TupleListPayload { values: Vec<(u8, (u16, bool), String, u64)> }
 #[derive(Schema)]
 #[data(crate = "::yog_api::yog_data")]
@@ -241,6 +262,10 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
             if request.mode==4 { return status::NO_HANDLER; }
         } else if id==address("root-list-probe:tuple_reply_four") {
             assert_eq!(FourRequest::from_bytes(frame).unwrap().to_bytes(),frame);
+        } else if id==address("root-list-probe:lend_records") {
+            assert_eq!(RecordListRequest::from_bytes(frame).unwrap().to_bytes(),frame);
+        } else if id==address("root-list-probe:record_payload") {
+            assert_eq!(RecordPayloadRequest::from_bytes(frame).unwrap().to_bytes(),frame);
         } else if id==address("root-list-probe:lend_tuples") {
             assert_eq!(TupleListRequest::from_bytes(frame).unwrap().to_bytes(),frame);
         } else if id==address("root-list-probe:tuple_payload") {
@@ -293,10 +318,13 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
 fn main() {
     let mut registry=unsafe { Registry::from_raw(&API) };
     for entry in yog_api::__yog_export_registry().lock().iter() { registry.provide_export("root-list-probe",entry); }
-    // Registration publishes thirty-eight service descriptors; count only runtime requests below.
-    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),38);
+    // Registration publishes forty service descriptors; count only runtime requests below.
+    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),40);
     let mut calls=0;
     for mode in 0..5 { assert!(ys_EnumRoundtrip(mode)); calls+=1; }
+    for label in ["","@texture:foo","@@literal","世界🌍","a\0b","abc"] {
+        assert!(ys_AuthoredRecords(label)); calls+=1;
+    }
 
     for label in ["","@texture:foo","@@literal","世界🌍","a\0b","abc"] {
         for present in [false,true] {
@@ -411,7 +439,7 @@ fn main() {
             calls+=1;
         }
     }
-    assert_eq!(calls,605);
-    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),918);
-    println!("PASS 918 exact collection, nullable, tuple and enum provider calls");
+    assert_eq!(calls,611);
+    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),942);
+    println!("PASS 942 exact collection, nullable, tuple, record and enum provider calls");
 }

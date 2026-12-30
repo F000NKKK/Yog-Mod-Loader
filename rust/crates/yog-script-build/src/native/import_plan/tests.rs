@@ -72,6 +72,7 @@ import! {
         pub fn received_payload() -> std::result::Result<Option<ForwardPayload>, String>;
         pub fn forward_payload(value: ForwardPayload) -> std::result::Result<u64, String>;
         pub fn lend_tuples(values: Vec<(u8, (u16, bool), String, u64)>) -> std::result::Result<u64, String>;
+        pub fn lend_records(values: Vec<BorrowedEnvelope>) -> std::result::Result<u64, String>;
         pub fn tuple_pair(value: (u8, u64)) -> std::result::Result<u64, String>;
         pub fn tuple_nested(value: (String, (u16, bool), Option<u64>, BorrowedPoint), marker: String) -> std::result::Result<u64, String>;
         pub fn tuple_reply() -> std::result::Result<(u8, u64), String>;
@@ -1441,7 +1442,7 @@ fn exact_unit_enum_contracts_use_wire_keys_and_shared_nominal_type() {
     let program = r#"
 mod Caller {
     public static bool Run() {
-        let active = ProbeMode.Active;
+        let active = true ? ProbeMode.Active : ProbeMode.Idle;
         let reply = Imports.EnumValue(active);
         if (reply.IsErr()) { return false; }
         let mode = reply.Unwrap();
@@ -1474,4 +1475,58 @@ mod Caller {
     assert!(output.code.contains("YogImportWireProbeMode::Case1"));
     assert!(!output.code.contains(".clone()"));
     assert!(generate(&program.replace("ProbeMode.Active", "ProbeMode.Unknown")).is_err());
+}
+
+#[test]
+fn authored_record_lists_lend_exact_owned_storage() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let specs = [NativeImportSpec {
+        metadata: &metadata,
+        address: "native-probe:lend_records",
+        class_name: "Imports",
+        optional_transport: false,
+    }];
+    let program = r#"
+using System.Collections.Generic;
+mod Caller {
+    public static u64 Run(string world) {
+        let mut values = new List<BorrowedEnvelope>();
+        values.Add(new BorrowedEnvelope(new BorrowedPoint(world, -64), 18446744073709551615u64));
+        values.Insert(0, new BorrowedEnvelope(new BorrowedPoint("λ", 30000000), 0u64));
+        let reply = Imports.LendRecords(in values);
+        if (reply.IsErr()) { return 0u64; }
+        values.Clear();
+        let empty = Imports.LendRecords(in values);
+        if (empty.IsErr()) { return 0u64; }
+        return empty.Unwrap();
+    }
+}
+"#;
+    let generate = |text: &str| {
+        lower_project_with_imports(
+            &[NativeSource {
+                name: "Caller.ys",
+                text,
+            }],
+            &specs,
+        )
+    };
+    let output = generate(program).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(output.code.contains(
+        "Vec::<yog_verified_records::YogImportWireBorrowedEnvelope<::std::string::String>>::new()"
+    ));
+    assert_eq!(
+        output
+            .code
+            .matches("Cow::Borrowed(&(v_values)[..])")
+            .count(),
+        2
+    );
+    assert!(!output.code.contains(".clone()"));
+    let escape = program.replace(
+        "values.Clear();",
+        "let escaped = values[0]; values.Clear();",
+    );
+    assert!(generate(&escape).is_err());
 }

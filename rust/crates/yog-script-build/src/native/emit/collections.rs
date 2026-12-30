@@ -124,6 +124,12 @@ pub(super) fn construct(value: &Expr, types: &Types, scope: &Scope<'_>) -> Resul
         }
         return Ok(format!("Vec::<Ys{class}>::new()"));
     }
+    if let Some(record) = crate::native::verified_import::construct_owned_list(element, scope) {
+        if !args.as_deref().unwrap_or_default().is_empty() {
+            return Err("native imported record list requires fresh empty storage".into());
+        }
+        return record;
+    }
     if let Some(tuple) = owned_tuple_layout(element) {
         if !args.as_deref().unwrap_or_default().is_empty() {
             return Err("native tuple list requires fresh empty storage".into());
@@ -276,8 +282,10 @@ impl ListCall<'_, '_> {
         if self.scope.class_name(self.element).is_some() {
             return self.render_owned();
         }
-        if owned_tuple_layout(self.element).is_some() {
-            return self.render_tuple();
+        if owned_tuple_layout(self.element).is_some()
+            || crate::native::verified_import::owned_list_item(self.element, self.scope).is_some()
+        {
+            return self.render_owned_value();
         }
         let place = &self.place;
         match (self.name, self.args) {
@@ -308,13 +316,22 @@ impl ListCall<'_, '_> {
         }
     }
 
-    fn render_tuple(&self) -> Result<String> {
+    fn render_owned_value(&self) -> Result<String> {
         let place = &self.place;
         let item = |arg: &Arg| {
             if arg.pass.is_some() {
-                return Err("native tuple list cannot store a borrowed argument".into());
+                return Err("native owned value list cannot store a borrowed argument".into());
             }
-            owned_tuple_value(&arg.value, self.element, self.types, self.scope)
+            if crate::native::verified_import::owned_list_item(self.element, self.scope).is_some() {
+                crate::native::verified_import::owned_list_value(
+                    &arg.value,
+                    self.element,
+                    self.types,
+                    self.scope,
+                )
+            } else {
+                owned_tuple_value(&arg.value, self.element, self.types, self.scope)
+            }
         };
         let code = match (self.name, self.args) {
             ("Add", [value]) => format!("({place}).push({})", item(value)?),
@@ -331,7 +348,7 @@ impl ListCall<'_, '_> {
             ("Reverse", []) => format!("({place}).reverse()"),
             _ => {
                 return Err(
-                    "native tuple list operation requires a checked element ownership policy"
+                    "native owned value list operation requires a checked element ownership policy"
                         .into(),
                 );
             }

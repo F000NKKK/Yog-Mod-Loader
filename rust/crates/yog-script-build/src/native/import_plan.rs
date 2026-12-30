@@ -121,26 +121,32 @@ pub(super) fn shared_record_name(record: &RecordBinding) -> String {
     format!("YogImportWire{}", record.name)
 }
 
-/// The project carrier instantiated with borrowed request text. The same
-/// layout is used for constructed locals and synchronous readonly parameters.
-pub(super) fn borrowed_record_type(record: &RecordBinding) -> String {
-    let name = shared_record_name(record);
-    let text = if record
-        .fields
-        .iter()
-        .any(|field| contains_text(&field.layout))
-    {
-        "<::std::borrow::Cow<'_, str>>"
-    } else {
-        ""
-    };
-    format!("yog_verified_records::{name}{text}")
+/// Authored values, request arguments and replies all instantiate the same
+/// recursive schema renderer. Ownership changes storage, not the wire type.
+pub(super) fn owned_record_type(plan: &NativeImportPlan, record: &RecordBinding) -> Result<String> {
+    Renderer(&plan.generated.binding, RecordPlacement::Authored).record_type(
+        &format!("yog_verified_records::{}", shared_record_name(record)),
+        &record.fields,
+        TextStorage::Owned,
+    )
+}
+
+pub(super) fn borrowed_record_type(
+    plan: &NativeImportPlan,
+    record: &RecordBinding,
+) -> Result<String> {
+    Renderer(&plan.generated.binding, RecordPlacement::Authored).record_type(
+        &format!("yog_verified_records::{}", shared_record_name(record)),
+        &record.fields,
+        TextStorage::Borrowed,
+    )
 }
 
 #[derive(Clone, Copy)]
 enum RecordPlacement {
     Standalone,
     Project,
+    Authored,
 }
 
 #[derive(Clone, Copy)]
@@ -527,6 +533,7 @@ impl Renderer<'_> {
         Ok(match self.1 {
             RecordPlacement::Standalone => name,
             RecordPlacement::Project => format!("super::yog_verified_records::{name}"),
+            RecordPlacement::Authored => format!("yog_verified_records::{name}"),
         })
     }
 
@@ -549,6 +556,9 @@ impl Renderer<'_> {
                 "super::yog_verified_records::{}",
                 shared_record_name(record)
             ),
+            RecordPlacement::Authored => {
+                format!("yog_verified_records::{}", shared_record_name(record))
+            }
         })
     }
 

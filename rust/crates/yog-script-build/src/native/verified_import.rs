@@ -129,6 +129,93 @@ fn find_record<'a>(
     })
 }
 
+/// A concrete imported record may own its text and nested finite values
+/// inside a vector. It is not a class reference or an unverified wire shape.
+fn owned_list_record<'a>(
+    name: &str,
+    scope: &Scope<'a>,
+) -> Option<(usize, &'a NativeImportPlan, &'a RecordBinding)> {
+    let found = find_record(name, scope.classes?.verified_imports)?;
+    found
+        .2
+        .fields
+        .iter()
+        .all(|field| loanable(&field.layout))
+        .then_some(found)
+}
+
+pub(super) fn owned_list_item(item: &Type, scope: &Scope<'_>) -> Option<String> {
+    let Type::Own(name, args) = item else {
+        return None;
+    };
+    if !args.is_empty() {
+        return None;
+    }
+    let (_, plan, record) = owned_list_record(name, scope)?;
+    super::import_plan::owned_record_type(plan, record).ok()
+}
+
+pub(super) fn written_owned_list_item(
+    item: &yog_script_analyze::ast::Type,
+    scope: &Scope<'_>,
+) -> Option<String> {
+    let TypeKind::Path { path, args } = &item.kind else {
+        return None;
+    };
+    let [name] = path.as_slice() else { return None };
+    if !args.is_empty() {
+        return None;
+    }
+    let (_, plan, record) = owned_list_record(&name.text, scope)?;
+    super::import_plan::owned_record_type(plan, record).ok()
+}
+
+pub(super) fn construct_owned_list(item: &Type, scope: &Scope<'_>) -> Option<Result<String>> {
+    let Type::Own(name, args) = item else {
+        return None;
+    };
+    if !args.is_empty() {
+        return None;
+    }
+    let (index, plan, record) = owned_list_record(name, scope)?;
+    Some((|| {
+        scope.require_sdk_dependency()?;
+        scope
+            .classes
+            .ok_or("verified record requires project scope")?
+            .used_verified_records
+            .borrow_mut()
+            .insert((index, record.name.clone()));
+        Ok(format!(
+            "Vec::<{}>::new()",
+            super::import_plan::owned_record_type(plan, record)?
+        ))
+    })())
+}
+
+pub(super) fn owned_list_value(
+    value: &Expr,
+    item: &Type,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    let Type::Own(name, args) = item else {
+        return Err("expected imported record".into());
+    };
+    if !args.is_empty() || types.of(value) != Some(item) {
+        return Err("imported record list requires its exact element type".into());
+    }
+    let (_, plan, record) = owned_list_record(name, scope)
+        .ok_or("imported record list requires finite owned layout")?;
+    Arguments {
+        plan,
+        types,
+        scope,
+        owned_text: true,
+    }
+    .construct(record, value)
+}
+
 pub(super) fn readonly_parameter<'a>(
     param: &Param,
     plans: &'a [NativeImportPlan],
@@ -187,7 +274,12 @@ pub(super) fn loan_argument(
                 format!("&{place}")
             });
         }
-        let generator = Arguments { plan, types, scope };
+        let generator = Arguments {
+            plan,
+            types,
+            scope,
+            owned_text: false,
+        };
         Ok(format!("&({})", generator.construct(record, &arg.value)?))
     })())
 }
@@ -224,7 +316,12 @@ pub(super) fn call(
         {
             return Err("verified Rust import requires its exact stateless signature".into());
         }
-        let generator = Arguments { plan, types, scope };
+        let generator = Arguments {
+            plan,
+            types,
+            scope,
+            owned_text: false,
+        };
         let values = args
             .iter()
             .zip(&binding.parameters)
@@ -278,6 +375,7 @@ struct Arguments<'a, 's> {
     plan: &'a NativeImportPlan,
     types: &'s Types,
     scope: &'s Scope<'a>,
+    owned_text: bool,
 }
 
 impl Arguments<'_, '_> {
@@ -334,7 +432,7 @@ impl Arguments<'_, '_> {
         else {
             return Err("verified list request requires an exact concrete List".into());
         };
-        let storage = authored_list_element(element, expected)
+        let storage = authored_list_element(element, expected, self.scope)
             .filter(|_| expected != &Type::String)
             .ok_or("verified list request needs a checked native element layout")?;
         if pass == Some(Pass::Move) {
@@ -370,7 +468,9 @@ impl Arguments<'_, '_> {
                     return Err("verified Rust scalar width mismatch".into());
                 }
                 let value = emit::expression(value, self.types, self.scope)?;
-                Ok(if expected == Type::String {
+                Ok(if expected == Type::String && self.owned_text {
+                    format!("({value}).to_owned()")
+                } else if expected == Type::String {
                     format!("::std::borrow::Cow::Borrowed({value})")
                 } else {
                     value
@@ -433,6 +533,9 @@ impl Arguments<'_, '_> {
                 if let Some(place) =
                     projection::borrow_record(value, record, self.types, self.scope)
                 {
+                    if self.owned_text {
+                        return Err("owned imported record requires fresh nested values".into());
+                    }
                     return self.borrow_record(record, &place?);
                 }
                 self.construct(record, value)
@@ -574,7 +677,12 @@ pub(super) fn constructed_local(
         {
             return Err("verified constructed record requires an immutable exact stateless local".into());
         }
-        let generator = Arguments { plan, types, scope };
+        let generator = Arguments {
+            plan,
+            types,
+            scope,
+            owned_text: false,
+        };
         let code = generator.construct(record, value)?;
         scope.require_sdk_dependency()?;
         classes
@@ -585,7 +693,7 @@ pub(super) fn constructed_local(
     })())
 }
 
-fn authored_list_element(layout: &RustLayout, item: &Type) -> Option<String> {
+fn authored_list_element(layout: &RustLayout, item: &Type, scope: &Scope<'_>) -> Option<String> {
     match (layout, item) {
         (RustLayout::Scalar { scalar }, item) if scalar_type(*scalar).as_ref() == Some(item) => {
             if item == &Type::String {
@@ -600,9 +708,16 @@ fn authored_list_element(layout: &RustLayout, item: &Type) -> Option<String> {
             let fields = items
                 .iter()
                 .zip(types)
-                .map(|(item, ty)| authored_list_element(&item.layout, ty))
+                .map(|(item, ty)| authored_list_element(&item.layout, ty, scope))
                 .collect::<Option<Vec<_>>>()?;
             Some(format!("({})", fields.join(", ")))
+        }
+        (RustLayout::Record { name, .. }, Type::Own(source, args)) if args.is_empty() => {
+            let (_, plan, record) = owned_list_record(source, scope)?;
+            if record.wire_name != *name {
+                return None;
+            }
+            super::import_plan::owned_record_type(plan, record).ok()
         }
         _ => None,
     }

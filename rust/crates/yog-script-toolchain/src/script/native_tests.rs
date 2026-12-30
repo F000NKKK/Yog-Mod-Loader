@@ -1681,6 +1681,11 @@ struct RootListEntry {
     amount: u64,
 }
 #[yog_api::yog_export]
+struct RecordListPayload {
+    entries: Vec<RootListEntry>,
+}
+
+#[yog_api::yog_export]
 struct TupleListPayload {
     values: Vec<(u8, (u16, bool), String, u64)>,
 }
@@ -1701,6 +1706,8 @@ yog_api::import! {
         pub fn nullable_bool(value: Option<bool>) -> std::result::Result<i32, String>;
         pub fn tuple_pair(value: (u8, u64)) -> std::result::Result<u64, String>;
         pub fn lend_tuples(values: Vec<(u8, (u16, bool), String, u64)>, label: String) -> std::result::Result<u64, String>;
+        pub fn lend_records(entries: Vec<RootListEntry>, label: String) -> std::result::Result<u64, String>;
+        pub fn record_payload(payload: RecordListPayload, label: String) -> std::result::Result<u64, String>;
         pub fn tuple_payload(payload: TupleListPayload, label: String) -> std::result::Result<u64, String>;
         pub fn tuple_nested(value: (String, (u16, bool), Option<u64>, RootListEntry), marker: String) -> std::result::Result<u64, String>;
         pub fn tuple_reply(mode: u8, value: u64, label: String) -> std::result::Result<Option<(u64, Vec<(u16, bool)>, RootListEntry)>, String>;
@@ -1733,6 +1740,20 @@ fn verified_root_list_provider_roundtrip() {
     let metadata = root_list_probe::__yog_import_metadata();
     let program = r#"using System.Collections.Generic;
 mod Caller {
+    public static bool AuthoredRecords(string label) {
+        let mut entries = new List<RootListEntry>();
+        let empty = Imports.LendRecords(in entries, label);
+        if (empty.IsErr() || empty.Unwrap() != 0u64) { return false; }
+        entries.Add(new RootListEntry(label, 18446744073709551615u64));
+        entries.Insert(0, new RootListEntry("单位🌍", 0u64));
+        let direct = Imports.LendRecords(in entries, label);
+        if (direct.IsErr() || direct.Unwrap() != 18446744073709551615u64) { return false; }
+        let payload = new RecordListPayload(move entries);
+        let one = Imports.RecordPayload(payload, label);
+        let two = Imports.RecordPayload(payload, label);
+        return !one.IsErr() && !two.IsErr() &&
+            one.Unwrap() == 18446744073709551615u64 && two.Unwrap() == one.Unwrap();
+    }
     public static bool EnumRoundtrip(u8 mode) {
         let standby = Imports.EnumEcho(EnumMode.Standby);
         let reply = Imports.EnumEcho(EnumMode.Active);
@@ -1935,6 +1956,18 @@ mod Caller {
     let mut specs = vec![
         NativeImportSpec {
             metadata: &metadata,
+            address: "root-list-probe:lend_records",
+            class_name: "Imports",
+            optional_transport: false,
+        },
+        NativeImportSpec {
+            metadata: &metadata,
+            address: "root-list-probe:record_payload",
+            class_name: "Imports",
+            optional_transport: false,
+        },
+        NativeImportSpec {
+            metadata: &metadata,
             address: "root-list-probe:lend_tuples",
             class_name: "Imports",
             optional_transport: false,
@@ -2097,9 +2130,9 @@ mod Caller {
             String::from_utf8_lossy(&result.stderr)
         );
         let report = String::from_utf8_lossy(&result.stdout);
-        assert!(
-            report.contains("PASS 918 exact collection, nullable, tuple and enum provider calls")
-        );
+        assert!(report.contains(
+            "PASS 942 exact collection, nullable, tuple, record and enum provider calls"
+        ));
         println!("{profile:?}: {report}");
     }
 }

@@ -230,6 +230,14 @@ impl Scope<'_> {
                 }
                 return Ok(format!("Vec<Ys{class}>"));
             }
+            if let Some(record) = super::verified_import::written_owned_list_item(item, self) {
+                if kind != yog_script_analyze::CollectionKind::List {
+                    return Err(
+                        "native imported record collections require concrete List storage".into(),
+                    );
+                }
+                return Ok(format!("Vec<{record}>"));
+            }
             if let Some(tuple) = collections::written_tuple_layout(item) {
                 if kind != yog_script_analyze::CollectionKind::List {
                     return Err(
@@ -366,6 +374,14 @@ impl Scope<'_> {
                     );
                 }
                 return Ok(format!("Vec<Ys{class}>"));
+            }
+            if let Some(record) = super::verified_import::owned_list_item(item, self) {
+                if kind != yog_script_analyze::CollectionKind::List {
+                    return Err(
+                        "native imported record collections require concrete List storage".into(),
+                    );
+                }
+                return Ok(format!("Vec<{record}>"));
             }
             if let Some(tuple) = collections::owned_tuple_layout(item) {
                 if kind != yog_script_analyze::CollectionKind::List {
@@ -743,7 +759,13 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             {
                 return Err("native conditional requires exact branch types".into());
             }
-            checked_type(ty(types, e)?)?;
+            // Imported unit enums use one exact Copy carrier, so choosing
+            // between two cases cannot move or alias an owned object.
+            if !matches!(ty(types, e)?, Type::Own(name, args) if args.is_empty()
+                && super::verified_import::enumeration(name, scope).is_some())
+            {
+                checked_type(ty(types, e)?)?;
+            }
             Ok(format!(
                 "(if {} {{ {} }} else {{ {} }})",
                 emit(cond)?,
@@ -880,9 +902,14 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             if scope
                 .collections
                 .checked(ty(types, expr)?)
-                .is_some_and(|(_, item)| collections::owned_tuple_layout(item).is_some())
+                .is_some_and(|(_, item)| {
+                    collections::owned_tuple_layout(item).is_some()
+                        || super::verified_import::owned_list_item(item, scope).is_some()
+                })
             {
-                return Err("native tuple list element cannot escape its owned storage".into());
+                return Err(
+                    "native owned value list element cannot escape its owned storage".into(),
+                );
             }
             if !(matches!(ty(types, expr)?, Type::Array(_, 1))
                 || scope.collections.checked(ty(types, expr)?).is_some())

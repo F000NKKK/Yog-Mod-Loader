@@ -170,8 +170,12 @@ impl<'a> Body<'a> {
         let [index] = indexes else {
             return Err("native indexed write requires one index".into());
         };
-        if super::collections::owned_tuple_layout(element).is_some() {
-            return Err("native tuple list replacement requires a checked ownership policy".into());
+        if super::collections::owned_tuple_layout(element).is_some()
+            || crate::native::verified_import::owned_list_item(element, &self.scope).is_some()
+        {
+            return Err(
+                "native owned value list replacement requires a checked ownership policy".into(),
+            );
         }
         if ty(self.types, index)? != &Type::I32 {
             return Err("native indexed write requires an i32 index".into());
