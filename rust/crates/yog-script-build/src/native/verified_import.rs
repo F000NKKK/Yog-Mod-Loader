@@ -328,14 +328,10 @@ impl Arguments<'_, '_> {
                     .iter()
                     .find(|r| &r.wire_name == name)
                     .ok_or("missing verified request record")?;
-                if let ExprKind::Ident(owner) = &value.kind
-                    && self
-                        .types
-                        .local_binding(value)
-                        .is_some_and(|id| self.scope.verified_record_locals.contains(&id))
-                    && matches!(self.types.of(value), Some(Type::Own(name,args)) if name == &record.name && args.is_empty())
+                if let Some(place) =
+                    projection::borrow_record(value, record, self.types, self.scope)
                 {
-                    return self.borrow_record(record, &emit::ident("v", owner)?);
+                    return self.borrow_record(record, &place?);
                 }
                 self.construct(record, value)
             }
@@ -372,7 +368,7 @@ impl Arguments<'_, '_> {
         let fields = args
             .iter()
             .zip(&record.fields)
-            .map(|(arg, field)| self.value(arg, &field.layout))
+            .map(|(arg, field)| self.request_value(arg, field))
             .collect::<Result<Vec<_>>>()?;
         Ok(record_literal(record, fields))
     }
@@ -382,7 +378,17 @@ impl Arguments<'_, '_> {
             .fields
             .iter()
             .enumerate()
-            .map(|(i, field)| self.borrow_field(&field.layout, &format!("({owner}).part_{i}")))
+            .map(|(i, field)| {
+                let place = format!("({owner}).part_{i}");
+                if let Some((_, _, optional)) = field.list_request() {
+                    return Ok(if optional {
+                        format!("({place}).as_ref().map(|list| ::std::borrow::Cow::Borrowed(list.as_ref()))")
+                    } else {
+                        format!("::std::borrow::Cow::Borrowed(({place}).as_ref())")
+                    });
+                }
+                self.borrow_field(&field.layout, &place)
+            })
             .collect::<Result<Vec<_>>>()?;
         Ok(record_literal(record, fields))
     }

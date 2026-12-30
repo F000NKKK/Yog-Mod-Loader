@@ -45,8 +45,16 @@ struct BorrowedEnvelope {
     sequence: u64,
 }
 
+#[yog_export]
+struct ForwardPayload {
+    data: Vec<u8>,
+    metadata: Vec<(String, String)>,
+}
+
 import! {
     from "native-probe" {
+        pub fn received_payload() -> std::result::Result<Option<ForwardPayload>, String>;
+        pub fn forward_payload(value: ForwardPayload) -> std::result::Result<u64, String>;
         pub fn tuple_pair(value: (u8, u64)) -> std::result::Result<u64, String>;
         pub fn tuple_nested(value: (String, (u16, bool), Option<u64>, BorrowedPoint), marker: String) -> std::result::Result<u64, String>;
         pub fn tuple_reply() -> std::result::Result<(u8, u64), String>;
@@ -1265,4 +1273,60 @@ mod Caller {
     assert!(output.code.contains("(v_nested).1"));
     assert!(!output.code.contains(".clone()"));
     assert!(compile(&text.replace("let pair =", "let mut pair =")).is_err());
+}
+
+#[test]
+fn verified_record_collections_are_lent_without_copying_elements() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let specs = [
+        "native-probe:received_payload",
+        "native-probe:forward_payload",
+    ]
+    .map(|address| NativeImportSpec {
+        metadata: &metadata,
+        address,
+        class_name: "Imports",
+        optional_transport: true,
+    });
+    let files = [NativeSource {
+        name: "Caller.ys",
+        text: r#"
+using System.Collections.Generic;
+mod Caller {
+    public static bool Forward() {
+        let reply = Imports.ReceivedPayload();
+        if (reply == null || reply.IsErr()) { return false; }
+        let payload = reply.Unwrap();
+        if (payload == null) { return false; }
+        let direct = Imports.ForwardPayload(payload);
+        if (direct == null || direct.IsErr()) { return false; }
+        let copy = new ForwardPayload(payload.Data, payload.Metadata);
+        let indirect = Imports.ForwardPayload(copy);
+        if (indirect == null || indirect.IsErr()) { return false; }
+        return direct.Unwrap() == indirect.Unwrap() && copy.Metadata[0].Item1 == payload.Metadata[0].Item1;
+    }
+}
+"#,
+    }];
+    let output = lower_project_with_imports(&files, &specs).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(
+        output
+            .code
+            .matches("pub struct YogImportWireForwardPayload")
+            .count(),
+        1
+    );
+    assert!(output.code.contains("Cow<'_, [u8]>"));
+    assert!(
+        output
+            .code
+            .contains("Cow<'_, [(::std::string::String, ::std::string::String)]>")
+    );
+    assert!(
+        output
+            .code
+            .contains("Vec<(::std::string::String, ::std::string::String)>")
+    );
+    assert!(!output.code.contains(".clone()"));
 }

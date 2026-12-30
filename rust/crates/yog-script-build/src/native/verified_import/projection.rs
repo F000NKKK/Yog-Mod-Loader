@@ -17,6 +17,22 @@ pub(in crate::native) fn read(
     project(e, types, scope).map(|p| p.and_then(Projection::terminal))
 }
 
+/// Lend any exact immutable record place, including a narrowed decoded
+/// record or a nested record in a list. Only checked lexical places qualify.
+pub(super) fn borrow_record(
+    e: &Expr,
+    expected: &RecordBinding,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    Some(project(e, types, scope)?.and_then(|projection| {
+        if !matches!(projection.kind, Kind::Record(actual) if actual == expected) {
+            return Err("verified record request requires its exact record layout".into());
+        }
+        Ok(projection.place)
+    }))
+}
+
 /// A decoded list can be lent directly to another exact provider contract.
 /// The owned reply storage remains alive for the synchronous request.
 pub(super) fn borrow_list(
@@ -27,14 +43,14 @@ pub(super) fn borrow_list(
     scope: &Scope<'_>,
 ) -> Option<Result<String>> {
     Some(project(e, types, scope)?.and_then(|projection| {
-        if projection.borrowed_text
-            || !matches!(projection.kind, Kind::Sequence { element: actual, shape: Some(actual_shape), bytes: false } if actual == element && actual_shape == shape)
+        if !matches!(projection.kind, Kind::Sequence { element: actual, shape: Some(actual_shape), bytes: false } if actual == element && actual_shape == shape)
         {
             return Err("verified list request requires its exact owned decoded element layout".into());
         }
         Ok(format!(
-            "::std::borrow::Cow::Borrowed(({}).as_slice())",
-            projection.place
+            "::std::borrow::Cow::Borrowed(({}).{}())",
+            projection.place,
+            if projection.borrowed_text { "as_ref" } else { "as_slice" }
         ))
     }))
 }
@@ -515,7 +531,7 @@ fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Proj
                     Projection {
                         kind,
                         place,
-                        borrowed_text: previous.borrowed_text,
+                        borrowed_text: false,
                     },
                     types,
                     scope,

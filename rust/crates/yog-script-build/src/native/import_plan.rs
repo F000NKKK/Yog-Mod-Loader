@@ -134,25 +134,56 @@ enum RecordStorage {
     Request,
 }
 
-fn record_generics(fields: &[FieldBinding], storage: RecordStorage) -> String {
+/// Collection fields are parameterized by storage rather than creating a
+/// second record type. The exact owned reply and borrowed request use the
+/// same schema keys, including collections inside nested records.
+fn contains_collection(layout: &RustLayout) -> bool {
+    match layout {
+        RustLayout::List { .. } => true,
+        RustLayout::Optional { of } => contains_collection(of),
+        RustLayout::Tuple { items } => items.iter().any(|item| contains_collection(&item.layout)),
+        RustLayout::Record { fields, .. } => fields
+            .iter()
+            .any(|field| contains_collection(&field.layout)),
+        RustLayout::Scalar { .. } => false,
+    }
+}
+
+fn field_slot(field: &FieldBinding, index: usize) -> Option<(String, bool)> {
+    if let Some((_, _, optional)) = field.list_request() {
+        Some((format!("List{index}"), optional))
+    } else if contains_collection(&field.layout) {
+        Some((format!("Field{index}"), false))
+    } else {
+        None
+    }
+}
+
+fn generic_text(fields: &[FieldBinding]) -> bool {
+    fields
+        .iter()
+        .enumerate()
+        .any(|(i, field)| field_slot(field, i).is_none() && contains_text(&field.layout))
+}
+
+fn record_generics(fields: &[FieldBinding]) -> String {
     let mut generics = Vec::new();
-    if fields.iter().any(|field| {
-        contains_text(&field.layout)
-            && !(matches!(storage, RecordStorage::Request) && field.list_request().is_some())
-    }) {
+    if generic_text(fields) {
         generics.push("Text: ::yog_api::yog_data::Schema".to_owned());
     }
-    if matches!(storage, RecordStorage::Request) {
-        for (i, field) in fields.iter().enumerate() {
-            if field.list_request().is_some() {
-                generics.push(format!("List{i}: ::yog_api::yog_data::Schema"));
-            }
+    for (i, field) in fields.iter().enumerate() {
+        if let Some((slot, _)) = field_slot(field, i) {
+            generics.push(format!("{slot}: ::yog_api::yog_data::Schema"));
         }
     }
+    with_generics("", generics)
+}
+
+fn with_generics(name: &str, generics: Vec<String>) -> String {
     if generics.is_empty() {
-        String::new()
+        name.to_owned()
     } else {
-        format!("<{}>", generics.join(", "))
+        format!("{name}<{}>", generics.join(", "))
     }
 }
 
@@ -386,7 +417,7 @@ impl Renderer<'_> {
         storage: RecordStorage,
         typed_reply: bool,
     ) -> Result<()> {
-        let generic = record_generics(fields, storage);
+        let generic = record_generics(fields);
         let clone = match storage {
             RecordStorage::Carrier => ", Clone",
             RecordStorage::Request => "",
@@ -400,13 +431,11 @@ impl Renderer<'_> {
                 return Err("native wire field has unsupported provider constraints".into());
             }
             let default = if field.required { "" } else { ", default" };
-            let ty = if matches!(storage, RecordStorage::Request)
-                && let Some((_, _, optional)) = field.list_request()
-            {
+            let ty = if let Some((slot, optional)) = field_slot(field, i) {
                 if optional {
-                    format!("::std::option::Option<List{i}>")
+                    format!("::std::option::Option<{slot}>")
                 } else {
-                    format!("List{i}")
+                    slot
                 }
             } else {
                 self.ty(&field.layout, TextStorage::Generic)?
@@ -420,11 +449,7 @@ impl Renderer<'_> {
         }
         source.push_str("}\n");
         if typed_reply {
-            let owned = if generic.is_empty() {
-                name.to_owned()
-            } else {
-                format!("{name}<::std::string::String>")
-            };
+            let owned = self.record_type(name, fields, TextStorage::Owned)?;
             writeln!(source, "impl ::yog_api::ExportResultValue for {owned} {{\n    fn canonical(value: &::yog_api::yog_data::ValueRef<'_>) -> bool {{\n        ::yog_api::canonical_export_record::<Self>(value, &[").unwrap();
             for field in fields {
                 let ty = self.ty(&field.layout, TextStorage::Owned)?;
@@ -462,6 +487,34 @@ impl Renderer<'_> {
         })
     }
 
+    fn record_type(
+        &self,
+        name: &str,
+        fields: &[FieldBinding],
+        text: TextStorage,
+    ) -> Result<String> {
+        let mut args = Vec::new();
+        if generic_text(fields) {
+            args.push(text.name().to_owned());
+        }
+        for (i, field) in fields.iter().enumerate() {
+            if field_slot(field, i).is_none() {
+                continue;
+            }
+            if let Some((element, _, _)) = field.list_request() {
+                let element = self.ty(element, TextStorage::Owned)?;
+                args.push(match text {
+                    TextStorage::Borrowed => format!("::std::borrow::Cow<'_, [{element}]>"),
+                    TextStorage::Owned => format!("::std::vec::Vec<{element}>"),
+                    TextStorage::Generic => return Err("unbound record collection storage".into()),
+                });
+            } else {
+                args.push(self.ty(&field.layout, text)?);
+            }
+        }
+        Ok(with_generics(name, args))
+    }
+
     fn ty(&self, layout: &RustLayout, text: TextStorage) -> Result<String> {
         match layout {
             RustLayout::Optional { of } => {
@@ -469,12 +522,13 @@ impl Renderer<'_> {
             }
             RustLayout::List { of } => Ok(format!("::std::vec::Vec<{}>", self.ty(of, text)?)),
             RustLayout::Record { name, .. } => {
-                let name = self.record_name(name)?;
-                Ok(if contains_text(layout) {
-                    format!("{name}<{}>", text.name())
-                } else {
-                    name
-                })
+                let record = self
+                    .0
+                    .records
+                    .iter()
+                    .find(|r| r.wire_name == *name)
+                    .ok_or("missing verified native wire record")?;
+                self.record_type(&self.record_name(name)?, &record.fields, text)
             }
             RustLayout::Tuple { items } => {
                 let items = items
