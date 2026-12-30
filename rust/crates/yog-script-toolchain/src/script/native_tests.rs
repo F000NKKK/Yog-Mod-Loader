@@ -1681,6 +1681,8 @@ yog_api::import! {
         pub fn nullable_bool(value: Option<bool>) -> std::result::Result<i32, String>;
         pub fn tuple_pair(value: (u8, u64)) -> std::result::Result<u64, String>;
         pub fn tuple_nested(value: (String, (u16, bool), Option<u64>, RootListEntry), marker: String) -> std::result::Result<u64, String>;
+        pub fn tuple_reply(mode: u8, value: u64, label: String) -> std::result::Result<Option<(u64, Vec<(u16, bool)>, RootListEntry)>, String>;
+        pub fn tuple_reply_four(value: u64, marker: String, sequence: Option<u64>) -> std::result::Result<(u8, (String, bool), Option<u64>, Vec<u16>), String>;
         pub fn nullable_levels(value: Option<Vec<u16>>) -> std::result::Result<u64, String>;
         pub fn nullable_entries(entries: Option<Vec<Vec<RootListEntry>>>, label: String) -> std::result::Result<u64, String>;
         pub fn optional_text(value: Option<String>) -> std::result::Result<u64, String>;
@@ -1739,6 +1741,27 @@ mod Caller {
     public static u64 TupleNested(string label, u64 value, u16 level, bool active, u64? sequence) {
         let reply = Imports.TupleNested((label, (level, active), sequence, new RootListEntry(label, value)), label);
         return reply.IsErr() ? 7u64 : reply.Unwrap();
+    }
+    public static u64 TupleReply(u8 mode, u64 value, string label) {
+        let reply = Imports.TupleReply(mode, value, label);
+        if (reply == null) { return 4u64; }
+        if (reply.IsErr()) { return 3u64; }
+        let result = reply.Unwrap();
+        if (result == null) { return 2u64; }
+        if (result.Item2.Count == 0) { return 1u64; }
+        if (result.Item1 != value || result.Item2.Count != 2 || result.Item2[0].Item1 != 0u16 ||
+            result.Item2[0].Item2 || result.Item2[1].Item1 != 65535u16 || !result.Item2[1].Item2 ||
+            result.Item3.Label != label) { return 5u64; }
+        return result.Item3.Amount;
+    }
+    public static u64 TupleReplyFour(u64 value, string marker, u64? sequence) {
+        let reply = Imports.TupleReplyFour(value, marker, sequence);
+        if (reply.IsErr()) { return 7u64; }
+        let result = reply.Unwrap();
+        let optional = result.Item3;
+        if (result.Item1 != 255u8 || result.Item2.Item1 != marker ||
+            !result.Item2.Item2 || result.Item4.Count != 1 || result.Item4[0] != 65535u16) { return 8u64; }
+        return optional ?? 0u64;
     }
     public static u64 OptionalList(u16 value) {
         let mut authored = new List<u16>();
@@ -1872,6 +1895,18 @@ mod Caller {
         },
         NativeImportSpec {
             metadata: &metadata,
+            address: "root-list-probe:tuple_reply",
+            class_name: "Imports",
+            optional_transport: true,
+        },
+        NativeImportSpec {
+            metadata: &metadata,
+            address: "root-list-probe:tuple_reply_four",
+            class_name: "Imports",
+            optional_transport: false,
+        },
+        NativeImportSpec {
+            metadata: &metadata,
             address: "root-list-probe:nullable_levels",
             class_name: "Imports",
             optional_transport: false,
@@ -1984,7 +2019,7 @@ mod Caller {
             String::from_utf8_lossy(&result.stderr)
         );
         let report = String::from_utf8_lossy(&result.stdout);
-        assert!(report.contains("PASS 669 exact collection, nullable and tuple provider calls"));
+        assert!(report.contains("PASS 831 exact collection, nullable and tuple provider calls"));
         println!("{profile:?}: {report}");
     }
 }

@@ -255,7 +255,7 @@ pub(super) fn read(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Res
             return Err("native nullable value read requires checked non-null narrowing".into());
         }
         if matches!(item, Type::Own(name,args) if args.is_empty() && crate::native::verified_import::record(name,scope).is_some())
-            || crate::native::verified_import::root_list(item, scope).is_some()
+            || crate::native::verified_import::root_compound(item, scope).is_some()
         {
             return Err(
                 "verified Rust record values cannot escape their lexical projections".into(),
@@ -300,6 +300,9 @@ pub(super) fn lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             return Err("native nullable value lookup requires the exact nullable binding".into());
         }
         return ident("v", name);
+    }
+    if let Some(result) = crate::native::verified_import::read(value, types, scope) {
+        return result;
     }
     if crate::native::rust_import::result::direct_optional(value, types, scope) {
         return super::call_result_import(value, types, scope);

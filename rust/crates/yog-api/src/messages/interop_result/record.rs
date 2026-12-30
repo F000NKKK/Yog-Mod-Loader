@@ -72,6 +72,30 @@ fn canonical_value(shape: &Shape, value: &ValueRef<'_>) -> bool {
 }
 
 fn record_value(record: &StructShape, value: &ValueRef<'_>) -> bool {
+    record_fields(record, value, |_, field, value| {
+        canonical_value(&(field.shape)(), value)
+    })
+}
+
+/// Generated carriers provide a validator for each field in Schema order.
+/// This retains heterogeneous tuple layouts that Shape::List(Any) erases.
+#[doc(hidden)]
+pub fn canonical_export_record<T: Schema>(
+    value: &ValueRef<'_>,
+    validators: &[fn(&ValueRef<'_>) -> bool],
+) -> bool {
+    let Shape::Struct(record) = T::shape() else {
+        return false;
+    };
+    validators.len() == record.fields.len()
+        && record_fields(&record, value, |index, _, value| validators[index](value))
+}
+
+fn record_fields(
+    record: &StructShape,
+    value: &ValueRef<'_>,
+    canonical: impl Fn(usize, &yog_data::schema::Field, &ValueRef<'_>) -> bool,
+) -> bool {
     let ValueRef::Map(entries) = value else {
         return false;
     };
@@ -82,13 +106,13 @@ fn record_value(record: &StructShape, value: &ValueRef<'_>) -> bool {
     {
         return false;
     }
-    record.fields.iter().all(|field| {
+    record.fields.iter().enumerate().all(|(index, field)| {
         let mut values = entries
             .iter()
             .filter_map(|(key, value)| (key == field.name).then_some(value));
         match values.next() {
             None => !field.required,
-            Some(value) => values.next().is_none() && canonical_value(&(field.shape)(), value),
+            Some(value) => values.next().is_none() && canonical(index, field, value),
         }
     })
 }

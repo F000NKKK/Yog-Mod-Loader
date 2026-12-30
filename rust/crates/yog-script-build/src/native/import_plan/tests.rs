@@ -50,6 +50,7 @@ import! {
         pub fn tuple_pair(value: (u8, u64)) -> std::result::Result<u64, String>;
         pub fn tuple_nested(value: (String, (u16, bool), Option<u64>, BorrowedPoint), marker: String) -> std::result::Result<u64, String>;
         pub fn tuple_reply() -> std::result::Result<(u8, u64), String>;
+        pub fn tuple_reply_nested() -> std::result::Result<(String, Vec<(u16, bool)>, BorrowedPoint, Option<u64>), String>;
         pub fn info(key: String) -> std::result::Result<Option<Reply>, String>;
         pub fn guessed() -> std::result::Result<Defaulted, String>;
         pub fn optional_text(value: Option<String>) -> std::result::Result<u64, String>;
@@ -943,7 +944,11 @@ mod Caller {
     assert!(output.code.contains("Cow::Borrowed((v_values).as_slice())"));
     assert!(output.code.contains("Cow::Borrowed(&(v_authored)[..])"));
     assert!(output.code.contains("Vec::<u16>::new()"));
-    assert!(output.code.contains("checked non-null Rust import list"));
+    assert!(
+        output
+            .code
+            .contains("checked non-null Rust import compound")
+    );
     assert!(output.prelude().contains("Cow<'_, [u16]>"));
     assert!(
         output
@@ -1199,13 +1204,9 @@ mod Caller {
     assert!(output.prelude().contains("part_0: (u8, u64)"));
     assert!(!output.code.contains(".clone()") && !output.code.contains(".to_owned()"));
     let reply =
-        NativeImportPlan::from_metadata(&metadata, "native-probe:tuple_reply", "Imports", false);
-    assert!(
-        reply
-            .err()
-            .unwrap()
-            .contains("tuple reply requires checked positional decoding")
-    );
+        NativeImportPlan::from_metadata(&metadata, "native-probe:tuple_reply", "Imports", false)
+            .unwrap();
+    assert!(reply.rust.contains("call_export_result::<_, (u8, u64),"));
     use yog_api::yog_data::Schema;
     let mut invalid = metadata;
     let request = invalid
@@ -1220,4 +1221,48 @@ mod Caller {
     let malformed =
         NativeImportPlan::from_metadata(&invalid, "native-probe:tuple_pair", "Imports", false);
     assert!(malformed.is_err());
+}
+
+#[test]
+fn tuple_replies_use_checked_lexical_projections() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let specs = [
+        "native-probe:tuple_reply",
+        "native-probe:tuple_reply_nested",
+    ]
+    .map(|address| NativeImportSpec {
+        metadata: &metadata,
+        address,
+        class_name: "Imports",
+        optional_transport: false,
+    });
+    let text = r#"
+mod Caller {
+    public static u64 Run(string marker) {
+        let reply = Imports.TupleReply();
+        let other = Imports.TupleReplyNested();
+        if (reply.IsErr() || other.IsErr()) { return 7u64; }
+        let pair = reply.Unwrap();
+        let nested = other.Unwrap();
+        if (nested.Item1 != marker || nested.Item2.Count != 1 || !nested.Item2[0].Item2) { return 8u64; }
+        let optional = nested.Item4;
+        return pair.Item2 + (u64)pair.Item1 + (u64)nested.Item2[0].Item1 + (optional ?? 0u64);
+    }
+}
+"#;
+    let compile = |text| {
+        lower_project_with_imports(
+            &[NativeSource {
+                name: "Caller.ys",
+                text,
+            }],
+            &specs,
+        )
+    };
+    let output = compile(text).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(output.code.contains("(v_pair).1"));
+    assert!(output.code.contains("(v_nested).1"));
+    assert!(!output.code.contains(".clone()"));
+    assert!(compile(&text.replace("let pair =", "let mut pair =")).is_err());
 }

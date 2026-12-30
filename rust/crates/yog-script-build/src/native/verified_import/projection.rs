@@ -1,7 +1,7 @@
 //! Borrowed paths through a verified Rust record owner. A collection or record is
 //! only a place in its immutable owner; it never becomes a movable YS value.
 use super::{Result, Scope, emit, record, scalar_type};
-use yog_codegen_ys::interop::{RecordBinding, RustLayout, RustScalar};
+use yog_codegen_ys::interop::{RecordBinding, RustLayout, RustScalar, RustTupleElement};
 use yog_data::schema::ShapeNode;
 use yog_script_analyze::{
     CollectionKind, Type, Types,
@@ -57,7 +57,7 @@ pub(super) fn borrow_optional_list(
     {
         return None;
     }
-    let (_, kind) = root_lists(scope).find(|(_, kind)| kind.checked(item, scope))?;
+    let (_, kind) = root_compounds(scope).find(|(_, kind)| kind.checked(item, scope))?;
     Some((|| {
         if !matches!(kind, Kind::Sequence { element: actual, shape: Some(actual_shape), bytes: false }
             if actual == element && actual_shape == shape)
@@ -80,6 +80,11 @@ enum Kind<'a> {
         element: &'a RustLayout,
         shape: Option<&'a ShapeNode>,
         bytes: bool,
+    },
+    Tuple(&'a [RustTupleElement]),
+    Nullable {
+        item: &'a RustLayout,
+        shape: &'a ShapeNode,
     },
     Count,
 }
@@ -127,12 +132,21 @@ impl<'a> Kind<'a> {
                 }
                 _ => Err("unverified native collection wire shape".into()),
             },
-            RustLayout::Tuple { .. } => {
-                Err("tuple projection requires checked native lowering".into())
+            RustLayout::Tuple { items } => {
+                if matches!(shape, Some(ShapeNode::List { of }) if matches!(of.as_ref(), ShapeNode::Any))
+                {
+                    Ok(Self::Tuple(items))
+                } else {
+                    Err("unverified native tuple wire shape".into())
+                }
             }
-            RustLayout::Optional { .. } => {
-                Err("nested nullable native record requires its own checked narrowing".into())
-            }
+            RustLayout::Optional { of } => match shape {
+                Some(ShapeNode::Optional { of: item_shape }) => Ok(Self::Nullable {
+                    item: of,
+                    shape: item_shape,
+                }),
+                _ => Err("unverified native nullable wire shape".into()),
+            },
         }
     }
 
@@ -165,6 +179,12 @@ impl<'a> Kind<'a> {
                     _ => false,
                 }
             }
+            Self::Tuple(items) => matches!(&value.kind, TypeKind::Tuple(types)
+                if types.len() == items.len() && items.iter().zip(types).all(|(item, (ty, _))|
+                    Self::layout(&item.layout, Some(&item.shape.root), scope)
+                        .is_ok_and(|kind| kind.written(ty, scope)))),
+            Self::Nullable { item, shape } => matches!(&value.kind, TypeKind::Nullable(ty)
+                if Self::layout(item, Some(shape), scope).is_ok_and(|kind| kind.written(ty, scope))),
             Self::Count => false,
         }
     }
@@ -176,6 +196,12 @@ impl<'a> Kind<'a> {
             }
             Self::Scalar(scalar) => scalar_type(scalar).as_ref() == Some(value),
             Self::Count => value == &Type::I32,
+            Self::Nullable { item, shape } => matches!(value, Type::Nullable(ty)
+                if Self::layout(item, Some(shape), scope).is_ok_and(|kind| kind.checked(ty, scope))),
+            Self::Tuple(items) => matches!(value, Type::Tuple(types, _)
+                if types.len() == items.len() && items.iter().zip(types).all(|(item, ty)|
+                    Self::layout(&item.layout, Some(&item.shape.root), scope)
+                        .is_ok_and(|kind| kind.checked(ty, scope)))),
             Self::Sequence {
                 element,
                 shape,
@@ -201,9 +227,9 @@ impl<'a> Kind<'a> {
     }
 }
 
-/// Every admitted root list comes from the same checked metadata used by its
-/// adapter. Match the exact checked collection kind and nested element types.
-fn root_lists<'a, 's>(
+/// Every admitted root compound comes from the same checked metadata used by its
+/// adapter. Match the exact checked compound kind and nested element types.
+fn root_compounds<'a, 's>(
     scope: &'s Scope<'a>,
 ) -> impl Iterator<Item = (&'a str, Kind<'a>)> + use<'a, 's> {
     scope
@@ -220,7 +246,10 @@ fn root_lists<'a, 's>(
             };
             if !matches!(
                 (layout, shape),
-                (RustLayout::List { .. }, ShapeNode::List { .. })
+                (
+                    RustLayout::List { .. } | RustLayout::Tuple { .. },
+                    ShapeNode::List { .. }
+                )
             ) {
                 return None;
             }
@@ -231,15 +260,15 @@ fn root_lists<'a, 's>(
         })
 }
 
-pub(in crate::native) fn root_list<'a>(value: &Type, scope: &Scope<'a>) -> Option<&'a str> {
-    root_lists(scope).find_map(|(name, kind)| kind.checked(value, scope).then_some(name))
+pub(in crate::native) fn root_compound<'a>(value: &Type, scope: &Scope<'a>) -> Option<&'a str> {
+    root_compounds(scope).find_map(|(name, kind)| kind.checked(value, scope).then_some(name))
 }
 
-pub(in crate::native) fn written_root_list<'a>(
+pub(in crate::native) fn written_root_compound<'a>(
     value: &AstType,
     scope: &Scope<'a>,
 ) -> Option<&'a str> {
-    root_lists(scope).find_map(|(name, kind)| kind.written(value, scope).then_some(name))
+    root_compounds(scope).find_map(|(name, kind)| kind.written(value, scope).then_some(name))
 }
 
 struct Projection<'a> {
@@ -257,8 +286,19 @@ impl Projection<'_> {
             )),
             Kind::Scalar(RustScalar::String) => Ok(format!("({}).as_str()", self.place)),
             Kind::Scalar(_) | Kind::Count => Ok(self.place),
-            Kind::Record(_) | Kind::Sequence { .. } => {
-                Err("verified Rust record or list cannot escape its lexical projections".into())
+            Kind::Nullable {
+                item:
+                    RustLayout::Scalar {
+                        scalar: RustScalar::String,
+                    },
+                ..
+            } => Ok(format!("({}).as_deref()", self.place)),
+            Kind::Nullable {
+                item: RustLayout::Scalar { scalar },
+                ..
+            } if scalar_type(*scalar).is_some() => Ok(self.place),
+            Kind::Record(_) | Kind::Sequence { .. } | Kind::Tuple(_) | Kind::Nullable { .. } => {
+                Err("verified Rust compound cannot escape its lexical projections".into())
             }
         }
     }
@@ -269,10 +309,11 @@ fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Proj
         ExprKind::Ident(owner) => {
             if types
                 .local_binding(e)
-                .is_some_and(|id| scope.verified_list_locals.contains(&id))
+                .is_some_and(|id| scope.verified_compound_locals.contains(&id))
             {
                 let value = types.of(e)?;
-                let (_, kind) = root_lists(scope).find(|(_, kind)| kind.checked(value, scope))?;
+                let (_, kind) =
+                    root_compounds(scope).find(|(_, kind)| kind.checked(value, scope))?;
                 return Some(emit::ident("v", owner).and_then(|place| {
                     checked(
                         e,
@@ -313,14 +354,14 @@ fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Proj
             let (binding, item) = scope.nullable_values.get(owner)?;
             if types.local_binding(e) == Some(*binding)
                 && let Some((_, kind)) =
-                    root_lists(scope).find(|(_, kind)| kind.checked(item, scope))
+                    root_compounds(scope).find(|(_, kind)| kind.checked(item, scope))
             {
                 return Some(emit::ident("v", owner).and_then(|place| {
                     checked(
                         e,
                         Projection {
                             place: format!(
-                                "({place}).as_ref().expect(\"checked non-null Rust import list\")"
+                                "({place}).as_ref().expect(\"checked non-null Rust import compound\")"
                             ),
                             kind,
                             borrowed_text: false,
@@ -382,6 +423,32 @@ fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Proj
                     };
                     (kind, format!("({}).part_{index}", previous.place))
                 }
+                Kind::Tuple(items) => {
+                    let Some(Type::Tuple(_, names)) = types.of(expr) else {
+                        return Some(Err(
+                            "verified tuple projection requires its checked tuple".into()
+                        ));
+                    };
+                    let by_name = names
+                        .iter()
+                        .position(|label| label.as_deref() == Some(name.text.as_str()));
+                    let by_number = name
+                        .text
+                        .strip_prefix(yog_script_ids::clr::TUPLE_ITEM)
+                        .and_then(|n| n.parse::<usize>().ok())
+                        .and_then(|n| n.checked_sub(1));
+                    let Some((index, item)) = by_name
+                        .or(by_number)
+                        .and_then(|i| items.get(i).map(|item| (i, item)))
+                    else {
+                        return Some(Err("unknown verified native tuple item".into()));
+                    };
+                    let kind = match Kind::layout(&item.layout, Some(&item.shape.root), scope) {
+                        Ok(kind) => kind,
+                        Err(error) => return Some(Err(error)),
+                    };
+                    (kind, format!("({}).{index}", previous.place))
+                }
                 Kind::Sequence { bytes, .. }
                     if name.text
                         == if bytes {
@@ -402,7 +469,7 @@ fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Proj
                     return Some(Err("unsupported verified native collection property".into()));
                 }
                 // Text and numeric operations use the existing typed emitters.
-                Kind::Scalar(_) | Kind::Count => return None,
+                Kind::Scalar(_) | Kind::Count | Kind::Nullable { .. } => return None,
             };
             Some(checked(
                 e,

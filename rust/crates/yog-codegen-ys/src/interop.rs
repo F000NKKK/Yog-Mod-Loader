@@ -14,7 +14,7 @@ use yog_data::{
 use yog_event::bus::{
     AddressKind, ImportContract, ImportRequestLayout, ResultImportContract, ResultImportLayout,
 };
-pub use yog_event::bus::{ImportMetadata, RustLayout, RustScalar};
+pub use yog_event::bus::{ImportMetadata, RustLayout, RustScalar, RustTupleElement};
 use yog_script_analyze::words;
 use yog_script_ids::{clr, system};
 

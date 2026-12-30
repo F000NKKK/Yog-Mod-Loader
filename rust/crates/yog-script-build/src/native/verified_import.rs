@@ -505,25 +505,28 @@ pub(super) fn local(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Option<Result<String>> {
-    if let Some(name) = root_list(item, scope) {
+    if let Some(name) = root_compound(item, scope) {
         return Some((|| {
             if mutable
                 || !types
                     .method(value)
                     .is_some_and(|m| m.name == yog_script_ids::members::UNWRAP)
             {
-                return Err("verified Rust list local requires immutable Result.Unwrap()".into());
+                return Err(
+                    "verified Rust compound local requires immutable Result.Unwrap()".into(),
+                );
             }
             if let Some(declared) = declared {
                 let TypeKind::Nullable(inner) = &declared.kind else {
-                    return Err("verified Rust list local requires exact nullable type".into());
+                    return Err("verified Rust compound local requires exact nullable type".into());
                 };
-                if written_root_list(inner, scope) != Some(name) {
-                    return Err("verified Rust list local type mismatch".into());
+                if written_root_compound(inner, scope) != Some(name) {
+                    return Err("verified Rust compound local type mismatch".into());
                 }
             }
-            super::rust_import::result::method(value, types, scope)
-                .ok_or_else(|| "verified Rust list local requires its checked Result".to_owned())?
+            super::rust_import::result::method(value, types, scope).ok_or_else(|| {
+                "verified Rust compound local requires its checked Result".to_owned()
+            })?
         })());
     }
     let Type::Own(name, args) = item else {
@@ -554,16 +557,16 @@ pub(super) fn local(
     })())
 }
 
-/// Borrow a non-null root collection from a checked Result local. Only this
+/// Borrow a non-null root compound from a checked Result local. Only this
 /// lexical view is emitted; generic native collection storage remains separate.
-pub(super) fn list_local(
+pub(super) fn compound_local(
     declared: Option<&yog_script_analyze::ast::Type>,
     value: &Expr,
     mutable: bool,
     types: &Types,
     scope: &Scope<'_>,
 ) -> Option<Result<String>> {
-    let name = root_list(types.of(value)?, scope)?;
+    let name = root_compound(types.of(value)?, scope)?;
     if !types
         .method(value)
         .is_some_and(|m| m.name == yog_script_ids::members::UNWRAP)
@@ -571,13 +574,13 @@ pub(super) fn list_local(
         return None;
     }
     Some((|| {
-        if mutable || declared.is_some_and(|ty| written_root_list(ty, scope) != Some(name)) {
-            return Err("verified Rust list local requires immutable exact type".into());
+        if mutable || declared.is_some_and(|ty| written_root_compound(ty, scope) != Some(name)) {
+            return Err("verified Rust compound local requires immutable exact type".into());
         }
         super::rust_import::result::method(value, types, scope)
-            .ok_or_else(|| "verified Rust list local requires its checked Result".to_owned())?
+            .ok_or_else(|| "verified Rust compound local requires its checked Result".to_owned())?
     })())
 }
 
-pub(super) use projection::{read, root_list, written_root_list};
+pub(super) use projection::{read, root_compound, written_root_compound};
 mod projection;

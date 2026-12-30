@@ -1,22 +1,22 @@
-//! Strict scalar and nullable scalar Result replies from native exports. The wire is the existing
+//! Strict typed Result replies from native exports. The wire is the existing
 //! Substrate Data tagged map, not a second result protocol.
 mod record;
-pub use record::{call_export_list_result, call_export_record_result};
+pub use record::{call_export_list_result, call_export_record_result, canonical_export_record};
 
 use yog_data::{
     Reader, Schema, Shape, Value, ValueRef,
     schema::{RESULT_ERR, RESULT_OK},
 };
 
-/// Canonical scalar or nullable scalar payloads of a native export Result.
+/// Canonical typed payloads of a native export Result.
 #[doc(hidden)]
-pub trait ExportResultScalar: Schema {
+pub trait ExportResultValue: Schema {
     fn canonical(value: &ValueRef<'_>) -> bool;
 }
 
 macro_rules! canonical {
     ($variant:ident; $($ty:ty),+ $(,)?) => {$(
-        impl ExportResultScalar for $ty {
+        impl ExportResultValue for $ty {
             fn canonical(value: &ValueRef<'_>) -> bool {
                 matches!(value, ValueRef::$variant(_))
             }
@@ -28,13 +28,13 @@ canonical!(Int; i8, i16, i32, i64, u8, u16, u32, u64);
 canonical!(Float; f32, f64);
 canonical!(Bool; bool);
 
-impl ExportResultScalar for () {
+impl ExportResultValue for () {
     fn canonical(value: &ValueRef<'_>) -> bool {
         matches!(value, ValueRef::Null)
     }
 }
 
-impl ExportResultScalar for String {
+impl ExportResultValue for String {
     fn canonical(value: &ValueRef<'_>) -> bool {
         let ValueRef::Str(text) = value else {
             return false;
@@ -45,23 +45,47 @@ impl ExportResultScalar for String {
     }
 }
 
-// Only non-null scalar payloads may be made optional: Option<()> and
-// nested Options collapse distinct cases in Substrate's tagged Value wire.
-macro_rules! canonical_optional {
-    ($($ty:ty),+ $(,)?) => {$(
-        impl ExportResultScalar for Option<$ty> {
-            fn canonical(value: &ValueRef<'_>) -> bool {
-                matches!(value, ValueRef::Null) || <$ty as ExportResultScalar>::canonical(value)
-            }
-        }
-    )+};
+// Keep the original name for existing generated callers.
+#[doc(hidden)]
+pub use ExportResultValue as ExportResultScalar;
+
+impl<T: ExportResultValue> ExportResultValue for Option<T> {
+    fn canonical(value: &ValueRef<'_>) -> bool {
+        !matches!(T::shape(), Shape::Any | Shape::Optional(_))
+            && (value.is_null() || T::canonical(value))
+    }
 }
 
-canonical_optional!(i8, i16, i32, i64, u8, u16, u32, u64, f32, f64, bool, String);
+impl<T: ExportResultValue> ExportResultValue for Vec<T> {
+    fn canonical(value: &ValueRef<'_>) -> bool {
+        match (Self::shape(), value) {
+            (Shape::Bytes, ValueRef::Bytes(_)) => true,
+            (Shape::List(_), ValueRef::List(values)) => values.iter().all(T::canonical),
+            _ => false,
+        }
+    }
+}
+
+macro_rules! canonical_tuple {
+    ($($ty:ident),+) => {
+        impl<$($ty: ExportResultValue),+> ExportResultValue for ($($ty,)+) {
+            #[allow(non_snake_case)]
+            fn canonical(value: &ValueRef<'_>) -> bool {
+                let ValueRef::List(values) = value else { return false };
+                let [$($ty),+] = *values else { return false };
+                $($ty::canonical($ty))&&+
+            }
+        }
+    };
+}
+
+canonical_tuple!(A, B);
+canonical_tuple!(A, B, C);
+canonical_tuple!(A, B, C, D);
 
 struct WireResult<T, E>(Result<T, E>);
 
-impl<T: ExportResultScalar, E: ExportResultScalar> Schema for WireResult<T, E> {
+impl<T: ExportResultValue, E: ExportResultValue> Schema for WireResult<T, E> {
     fn shape() -> Shape {
         Shape::Any
     }
@@ -92,7 +116,7 @@ impl<T: ExportResultScalar, E: ExportResultScalar> Schema for WireResult<T, E> {
 /// A checked Result reply; outer None is transport failure, not Ok(None) or Err.
 /// Read directly from the borrowed tagged payload, without an owned Value tree.
 #[doc(hidden)]
-pub fn call_export_result<A: Schema, T: ExportResultScalar, E: ExportResultScalar>(
+pub fn call_export_result<A: Schema, T: ExportResultValue, E: ExportResultValue>(
     mod_id: &str,
     name: &str,
     args: &A,

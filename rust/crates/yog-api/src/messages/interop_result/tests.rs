@@ -106,3 +106,49 @@ fn nullable_success_is_not_a_transport_failure_or_business_error() {
         assert!(WireResult::<Option<u8>, String>::from_bytes(&reply.to_bytes()).is_none());
     }
 }
+
+#[test]
+fn canonical_tuple_reply_validates_each_position() {
+    assert_eq!(
+        decoded(Ok::<_, String>((u8::MAX, u64::MAX))),
+        Ok((255, u64::MAX))
+    );
+    assert_eq!(
+        decoded(Ok::<_, String>((true, "@x".to_owned(), i16::MIN))),
+        Ok((true, "@x".to_owned(), i16::MIN))
+    );
+    let data = (
+        Some(u64::MAX),
+        vec![(true, -1i8)],
+        (1u16, "🌍".to_owned()),
+        None::<bool>,
+    );
+    assert_eq!(decoded(Ok::<_, String>(data.clone())), Ok(data));
+    let bad = [
+        vec![Value::Int(1)],
+        vec![Value::Int(1), Value::Int(2), Value::Int(3)],
+        vec![Value::Int(256), Value::Int(2)],
+        vec![Value::Float(1.0), Value::Int(2)],
+        vec![Value::Bool(true), Value::Int(2)],
+        vec![Value::Int(1), Value::Null],
+    ];
+    for values in bad {
+        let reply = Value::Map(
+            [(RESULT_OK.to_owned(), Value::List(values))]
+                .into_iter()
+                .collect(),
+        );
+        assert!(WireResult::<(u8, u64), String>::from_bytes(&reply.to_bytes()).is_none());
+    }
+    assert!(
+        decoded(Ok::<_, String>(None::<(u8, u64)>))
+            .unwrap()
+            .is_none()
+    );
+    assert!(!<Option<Option<u8>> as ExportResultValue>::canonical(
+        &ValueRef::Null
+    ));
+    assert!(!<Option<()> as ExportResultValue>::canonical(
+        &ValueRef::Null
+    ));
+}

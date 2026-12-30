@@ -319,3 +319,77 @@ fn root_lists_preserve_each_primitive_width() {
         decoded.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
     );
 }
+
+#[derive(Debug, Clone, PartialEq, yog_data::Schema)]
+#[data(crate = "yog_data")]
+struct Positional {
+    #[data(rename = "wire-position")]
+    position: (u8, u64),
+    entries: Vec<(String, Option<i16>)>,
+}
+impl super::super::ExportResultValue for Positional {
+    fn canonical(value: &ValueRef<'_>) -> bool {
+        super::canonical_export_record::<Self>(
+            value,
+            &[
+                <(u8, u64)>::canonical,
+                <Vec<(String, Option<i16>)>>::canonical,
+            ],
+        )
+    }
+}
+
+#[test]
+fn typed_record_checks_tuple_fields_and_nested_lists() {
+    let source = Positional {
+        position: (255, u64::MAX),
+        entries: vec![("@data".into(), Some(i16::MIN)), ("".into(), None)],
+    };
+    let reply = Ok::<_, String>((source.clone(), false)).to_bytes();
+    assert_eq!(
+        WireResult::<(Positional, bool), String>::from_bytes(&reply)
+            .unwrap()
+            .0,
+        Ok((source.clone(), false))
+    );
+    let Value::Map(fields) = source.write() else {
+        panic!("record")
+    };
+    for (name, value) in [
+        (
+            "wire-position",
+            Value::List(vec![Value::Int(256), Value::Int(0)]),
+        ),
+        ("wire-position", Value::List(vec![Value::Int(1)])),
+        (
+            "entries",
+            Value::List(vec![Value::List(vec![
+                Value::Str("@unescaped".into()),
+                Value::Null,
+            ])]),
+        ),
+        (
+            "entries",
+            Value::List(vec![Value::List(vec![
+                Value::Str("x".into()),
+                Value::Float(1.0),
+            ])]),
+        ),
+        ("unknown", Value::Null),
+    ] {
+        let mut malformed = fields.clone();
+        malformed.insert(name, value);
+        let reply = success(Value::List(vec![Value::Map(malformed), Value::Bool(false)]));
+        assert!(WireResult::<(Positional, bool), String>::from_bytes(&reply).is_none());
+    }
+    let mut missing = fields;
+    missing.remove("wire-position");
+    assert!(WireResult::<Positional, String>::from_bytes(&success(Value::Map(missing))).is_none());
+    let tuple = [ValueRef::Int(1), ValueRef::Int(2)];
+    let duplicate = [
+        ("wire-position", ValueRef::List(&tuple)),
+        ("wire-position", ValueRef::List(&tuple)),
+        ("entries", ValueRef::List(&[])),
+    ];
+    assert!(!Positional::canonical(&ValueRef::Map(MapRef(&duplicate))));
+}

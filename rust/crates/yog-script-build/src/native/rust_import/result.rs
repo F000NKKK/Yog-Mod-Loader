@@ -11,7 +11,7 @@ use super::{Result, emit, scalar};
 enum Payload {
     Scalar(&'static str),
     Record(String),
-    List(String),
+    Compound(String),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -35,9 +35,9 @@ impl Reply {
         }
     }
 
-    fn list(name: &str, nullable: bool) -> Self {
+    fn compound(name: &str, nullable: bool) -> Self {
         Self {
-            payload: Payload::List(name.into()),
+            payload: Payload::Compound(name.into()),
             nullable,
         }
     }
@@ -116,8 +116,8 @@ fn written_scoped(ty: &Type, types: &Types, scope: &emit::Scope<'_>) -> Option<R
         return Some(reply);
     }
     let (ok, nullable) = written_payload(ty, types)?;
-    if let Some(name) = crate::native::verified_import::written_root_list(ok, scope) {
-        return Some(Reply::list(name, nullable));
+    if let Some(name) = crate::native::verified_import::written_root_compound(ok, scope) {
+        return Some(Reply::compound(name, nullable));
     }
     let name = super::record_name(ok)?;
     crate::native::verified_import::record(name, scope)?;
@@ -154,8 +154,8 @@ fn checked(value: &CheckedType, types: &Types, scope: &emit::Scope<'_>) -> Optio
         CheckedType::Nullable(item) => (item.as_ref(), true),
         _ => (ok, false),
     };
-    if let Some(name) = crate::native::verified_import::root_list(ok, scope) {
-        return Some(Reply::list(name, nullable));
+    if let Some(name) = crate::native::verified_import::root_compound(ok, scope) {
+        return Some(Reply::compound(name, nullable));
     }
     if let CheckedType::Own(name, args) = ok
         && args.is_empty()
@@ -399,10 +399,11 @@ impl Receiver {
                     "({receiver}).as_ref().copied().unwrap_or({fallback})"
                 ))
             }
-            (members::UNWRAP, []) if matches!(self.reply.payload, Payload::List(_)) => {
+            (members::UNWRAP, []) if matches!(self.reply.payload, Payload::Compound(_)) => {
                 if self.owned {
                     return Err(
-                        "verified native list unwrap requires a borrowed immutable Result".into(),
+                        "verified native compound unwrap requires a borrowed immutable Result"
+                            .into(),
                     );
                 }
                 let value = if self.reply.nullable {

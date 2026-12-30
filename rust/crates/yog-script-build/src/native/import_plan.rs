@@ -55,13 +55,25 @@ pub(super) fn project_adapters(
 ) -> Result<String> {
     let mut records = String::new();
     let mut seen = BTreeSet::new();
+    let mut typed_records = BTreeSet::new();
+    for &index in used {
+        let layout = &plans[index].generated.binding.success_layout;
+        if contains_tuple(layout) {
+            collect_record_names(layout, &mut typed_records);
+        }
+    }
     let mut adapters = String::new();
     for &index in used {
         let binding = &plans[index].generated.binding;
         let renderer = Renderer(binding, RecordPlacement::Project);
         for record in &binding.records {
             if seen.insert(record.name.clone()) {
-                renderer.record(&mut records, &shared_record_name(record), &record.fields)?;
+                renderer.record(
+                    &mut records,
+                    &shared_record_name(record),
+                    &record.fields,
+                    typed_records.contains(record.wire_name.as_str()),
+                )?;
             }
         }
         let adapter = renderer.render(&plans[index].success_shape)?;
@@ -175,6 +187,24 @@ fn contains_tuple(layout: &RustLayout) -> bool {
     }
 }
 
+fn collect_record_names<'a>(layout: &'a RustLayout, names: &mut BTreeSet<&'a str>) {
+    match layout {
+        RustLayout::Record { name, fields } => {
+            names.insert(name);
+            for field in fields {
+                collect_record_names(&field.layout, names);
+            }
+        }
+        RustLayout::Optional { of } | RustLayout::List { of } => collect_record_names(of, names),
+        RustLayout::Tuple { items } => {
+            for item in items {
+                collect_record_names(&item.layout, names);
+            }
+        }
+        RustLayout::Scalar { .. } => {}
+    }
+}
+
 impl TextStorage {
     fn name(self) -> &'static str {
         match self {
@@ -193,11 +223,6 @@ impl Renderer<'_> {
         if !matches!(binding.error_layout, RustLayout::Scalar { .. }) {
             return Err("native compound Result error is not supported".into());
         }
-        // The tuple's outer List(Any) cannot validate the tagged reply
-        // elements through the ordinary list decoder. Do not silently use it.
-        if contains_tuple(&binding.success_layout) {
-            return Err("native tuple reply requires checked positional decoding".into());
-        }
         let payload = match &binding.success_layout {
             RustLayout::Optional { of } => of.as_ref(),
             value => value,
@@ -206,23 +231,34 @@ impl Renderer<'_> {
             ShapeNode::Optional { of } => of.as_ref(),
             value => value,
         };
-        let call = match payload {
-            RustLayout::Record { .. } => "call_export_record_result",
-            RustLayout::Scalar { .. } => "call_export_result",
-            RustLayout::List { .. } if matches!(shape, ShapeNode::List { .. }) => {
-                "call_export_list_result"
+        let call = if contains_tuple(&binding.success_layout) {
+            "call_export_result"
+        } else {
+            match payload {
+                RustLayout::Record { .. } => "call_export_record_result",
+                RustLayout::Scalar { .. } => "call_export_result",
+                RustLayout::List { .. } if matches!(shape, ShapeNode::List { .. }) => {
+                    "call_export_list_result"
+                }
+                _ => {
+                    return Err("native compound Result root must be a named record or list".into());
+                }
             }
-            _ => return Err("native compound Result root must be a named record or list".into()),
         };
         let success = self.ty(&binding.success_layout, TextStorage::Owned)?;
         let error = self.ty(&binding.error_layout, TextStorage::Owned)?;
         let mut source = String::new();
         if matches!(self.1, RecordPlacement::Standalone) {
+            let mut typed_records = BTreeSet::new();
+            if contains_tuple(&binding.success_layout) {
+                collect_record_names(&binding.success_layout, &mut typed_records);
+            }
             for record in &binding.records {
                 self.record(
                     &mut source,
                     &self.record_name(&record.wire_name)?,
                     &record.fields,
+                    typed_records.contains(record.wire_name.as_str()),
                 )?;
             }
         }
@@ -271,7 +307,7 @@ impl Renderer<'_> {
         if !seen.insert(record.name.clone()) {
             return Ok(());
         }
-        self.record(source, &shared_record_name(record), &record.fields)?;
+        self.record(source, &shared_record_name(record), &record.fields, false)?;
         for field in &record.fields {
             self.record_dependencies(source, seen, &field.layout)?;
         }
@@ -323,11 +359,23 @@ impl Renderer<'_> {
     }
 
     fn request_record(&self, source: &mut String, fields: &[FieldBinding]) -> Result<()> {
-        self.render_record(source, "YogImportRequest", fields, RecordStorage::Request)
+        self.render_record(
+            source,
+            "YogImportRequest",
+            fields,
+            RecordStorage::Request,
+            false,
+        )
     }
 
-    fn record(&self, source: &mut String, name: &str, fields: &[FieldBinding]) -> Result<()> {
-        self.render_record(source, name, fields, RecordStorage::Carrier)
+    fn record(
+        &self,
+        source: &mut String,
+        name: &str,
+        fields: &[FieldBinding],
+        typed_reply: bool,
+    ) -> Result<()> {
+        self.render_record(source, name, fields, RecordStorage::Carrier, typed_reply)
     }
 
     fn render_record(
@@ -336,6 +384,7 @@ impl Renderer<'_> {
         name: &str,
         fields: &[FieldBinding],
         storage: RecordStorage,
+        typed_reply: bool,
     ) -> Result<()> {
         let generic = record_generics(fields, storage);
         let clone = match storage {
@@ -370,6 +419,24 @@ impl Renderer<'_> {
             .unwrap();
         }
         source.push_str("}\n");
+        if typed_reply {
+            let owned = if generic.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{name}<::std::string::String>")
+            };
+            writeln!(source, "impl ::yog_api::ExportResultValue for {owned} {{\n    fn canonical(value: &::yog_api::yog_data::ValueRef<'_>) -> bool {{\n        ::yog_api::canonical_export_record::<Self>(value, &[").unwrap();
+            for field in fields {
+                let ty = self.ty(&field.layout, TextStorage::Owned)?;
+                writeln!(
+                    source,
+                    "            <{ty} as ::yog_api::ExportResultValue>::canonical,"
+                )
+                .unwrap();
+            }
+            source.push_str("        ])\n    }\n}\n");
+        }
+
         Ok(())
     }
 

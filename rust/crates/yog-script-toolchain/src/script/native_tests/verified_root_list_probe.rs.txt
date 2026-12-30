@@ -32,6 +32,26 @@ fn tuple_nested(value: (String, (u16, bool), Option<u64>, RootListEntry), marker
     Ok(entry.amount ^ sequence.unwrap_or(0) ^ u64::from(level))
 }
 
+#[yog_export]
+fn tuple_reply(mode: u8, value: u64, label: String) -> Result<Option<(u64, Vec<(u16, bool)>, RootListEntry)>, String> {
+    let entry = RootListEntry { label, amount: value };
+    match mode {
+        0 => Ok(Some((value, vec![(0,false),(u16::MAX,true)], entry))),
+        1 => Ok(Some((value, vec![], entry))),
+        2 => Ok(None),
+        3 => Err("provider error".into()),
+        _ => panic!("missing transport must not reach provider"),
+    }
+}
+
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct FourRequest { value: u64, marker: String, sequence: Option<u64> }
+#[yog_export]
+fn tuple_reply_four(value: u64, marker: String, sequence: Option<u64>) -> Result<(u8, (String, bool), Option<u64>, Vec<u16>), String> {
+    Ok((255, (marker, true), sequence.map(|v| v ^ value), vec![u16::MAX]))
+}
+
 // Compare exact frames rather than float equality (signed zero and NaN payload).
 macro_rules! lender {
     ($name:ident, $ty:ty, $first:expr, $second:expr) => {
@@ -158,10 +178,12 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
     let entry = PROVIDERS.lock().unwrap().iter().find(|(at, _, _)| *at == id).copied();
     if let Some((_, ctx, handler)) = entry {
         let frame=unsafe { bytes.as_slice() };
-        if id==address("root-list-probe:entries") {
+        if id==address("root-list-probe:entries") || id==address("root-list-probe:tuple_reply") {
             let request=EntriesRequest::from_bytes(frame).expect("exact provider request");
             assert_eq!(request.to_bytes(),frame);
             if request.mode==4 { return status::NO_HANDLER; }
+        } else if id==address("root-list-probe:tuple_reply_four") {
+            assert_eq!(FourRequest::from_bytes(frame).unwrap().to_bytes(),frame);
         } else if id==address("root-list-probe:tuple_pair") {
             assert_eq!(<(u8,u64)>::from_bytes(frame).unwrap().to_bytes(),frame);
         } else if id==address("root-list-probe:tuple_nested") {
@@ -210,8 +232,8 @@ unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply
 fn main() {
     let mut registry=unsafe { Registry::from_raw(&API) };
     for entry in yog_api::__yog_export_registry().lock().iter() { registry.provide_export("root-list-probe",entry); }
-    // Registration publishes thirty-two service descriptors; count only runtime requests below.
-    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),32);
+    // Registration publishes thirty-four service descriptors; count only runtime requests below.
+    assert_eq!(CALLS.swap(0,std::sync::atomic::Ordering::Relaxed),34);
     let mut calls=0;
     for label in ["","@texture:foo","@@literal","世界🌍","a\0b","abc"] {
         for present in [false,true] {
@@ -304,7 +326,23 @@ fn main() {
             }
         }
     }
-    assert_eq!(calls,420);
-    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),669);
-    println!("PASS 669 exact collection, nullable and tuple provider calls");
+    for label in ["","@texture:foo","@@literal","世界🌍","a\0b","abc"] {
+        for value in [0u64, 1<<63, u64::MAX] {
+            for mode in 0..5u8 {
+                assert_eq!(ys_TupleReply(mode,value,label),match mode {0=>value,1=>1,2=>2,3=>3,_=>4});
+                calls+=1;
+            }
+        }
+    }
+    for marker in ["","@texture:foo","@@literal","世界🌍","a\0b","abc"] {
+        for value in [0u64, 1<<63, u64::MAX] {
+            for sequence in [None, Some(0), Some(1), Some(u64::MAX)] {
+                assert_eq!(ys_TupleReplyFour(value,marker,sequence),sequence.map_or(0, |v| v ^ value));
+                calls+=1;
+            }
+        }
+    }
+    assert_eq!(calls,582);
+    assert_eq!(CALLS.load(std::sync::atomic::Ordering::Relaxed),831);
+    println!("PASS 831 exact collection, nullable and tuple provider calls");
 }

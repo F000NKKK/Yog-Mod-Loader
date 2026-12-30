@@ -271,7 +271,7 @@ impl<'a> Body<'a> {
                         .insert(name.text.clone(), (binding, item));
                     return Ok(());
                 }
-                if let Some(code) = crate::native::verified_import::list_local(
+                if let Some(code) = crate::native::verified_import::compound_local(
                     declared.as_ref(),
                     value,
                     *mutable,
@@ -281,7 +281,7 @@ impl<'a> Body<'a> {
                     self.code
                         .push_str(&format!("let {} = {};\n", ident("v", &name.text)?, code?));
                     self.scope
-                        .verified_list_locals
+                        .verified_compound_locals
                         .insert(Types::binding_id(name));
                     self.scope.nullable_values.remove(&name.text);
                     return Ok(());

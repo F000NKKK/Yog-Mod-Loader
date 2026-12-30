@@ -153,7 +153,7 @@ pub(super) struct Scope<'a> {
     pub(super) import_result_locals: BTreeSet<usize>,
     /// Immutable constructed imported records, keyed by checked local binding.
     pub(super) verified_record_locals: BTreeSet<usize>,
-    pub(super) verified_list_locals: BTreeSet<usize>,
+    pub(super) verified_compound_locals: BTreeSet<usize>,
     /// Exact immutable locals that own decoded nullable SDK text, not aliases.
     pub(super) owned_nullable_text: BTreeSet<usize>,
     pub(super) native_event_parameter: Option<(usize, &'a yog_script_analyze::yog::NativeEvent)>,
