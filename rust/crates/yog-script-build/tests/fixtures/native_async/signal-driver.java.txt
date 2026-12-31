@@ -1,0 +1,13 @@
+((java.util.function.Supplier<String>) () -> {
+    if(!t.SignalWorkScript.SignalWork.Manual().Result()) return "manual";
+    if(!t.SignalWorkScript.SignalWork.Automatic().Result()) return "automatic";
+    var gate = new dev.yog.script.threading.Signal(false,true);
+    var first = t.SignalWorkScript.SignalWork.Read(gate,10);
+    var second = t.SignalWorkScript.SignalWork.Forward(gate,20);
+    if(first.IsCompleted()||second.IsCompleted()) return "early";
+    gate.Set();
+    if(first.Result()!=10||second.IsCompleted()||gate.IsSet()) return "one";
+    gate.Set();
+    if(second.Result()!=20||gate.IsSet()) return "two";
+    return "PASS";
+}).get()

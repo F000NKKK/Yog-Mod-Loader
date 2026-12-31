@@ -18,6 +18,7 @@ pub const THREADING: [&str; 2] = [ROOT, "Threading"];
 pub const CANCELLATION_TOKEN: &str = "CancellationToken";
 pub const CANCELLATION_TOKEN_SOURCE: &str = "CancellationTokenSource";
 pub const SEMAPHORE: &str = "Semaphore";
+pub const SIGNAL: &str = "Signal";
 pub const TIME_SPAN: &str = "TimeSpan";
 
 /// The namespace of the bundled task and awaiter declarations.

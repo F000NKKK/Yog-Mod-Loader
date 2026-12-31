@@ -2033,3 +2033,54 @@ fn authored_pool_work_matches_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const SIGNAL_WORK: &str = include_str!("fixtures/native_async/SignalWork.ys");
+
+#[test]
+fn signal_preserves_shared_eager_waits_in_native_lowering() {
+    let source = [NativeSource {
+        name: "SignalWork.ys",
+        text: SIGNAL_WORK,
+    }];
+    lower_project(&source).unwrap();
+    let code = lower_project_with_runtime(&source).unwrap().code;
+    assert!(code.contains(".wait_async()"), "{code}");
+    assert!(code.contains(".await_set().await?"), "{code}");
+    assert!(code.contains(".clone()"), "{code}");
+    assert!(!code.contains("DriverPlan::Timers"), "{code}");
+    run_native(
+        "SignalWork.ys",
+        SIGNAL_WORK,
+        include_str!("fixtures/native_async/signal-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn signal_source_matches_real_jvm() {
+    let Some(result) = support::run(
+        &[("SignalWork.ys", SIGNAL_WORK)],
+        include_str!("fixtures/native_async/signal-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn signal_refuses_shadowed_contract_and_unchecked_or_mutable_alias() {
+    for source in [
+        "using System.Threading.Tasks; public sealed class Signal { public Task WaitAsync() => Task.CompletedTask; } public sealed class Use { public static async Task<i32> Read(Signal gate) { await gate.WaitAsync(); return 1; } }",
+        "using System.Threading; using System.Threading.Tasks; public sealed class Use { public static async Task<i32> Read(Signal gate) { let mut alias = gate; await alias.WaitAsync(); return 1; } }",
+        "using System.Threading; using System.Threading.Tasks; public sealed class Use { public static async Task<i32> Read(Signal gate) { let alias = gate; alias = new Signal(); await alias.WaitAsync(); return 1; } }",
+        "using System.Threading; using System.Threading.Tasks; public sealed class Use { public static async Task<i32> Read(Signal gate) { gate.Wait(); return 1; } }",
+    ] {
+        assert!(
+            lower_project_with_runtime(&[NativeSource {
+                name: "Use.ys",
+                text: source
+            }])
+            .is_err(),
+            "{source}"
+        );
+    }
+}

@@ -1,0 +1,28 @@
+fn main() {
+    use yog_script_runtime::{Signal, SignalReset};
+    let workers = NonZeroUsize::new(2).unwrap();
+    let plan = yog_scheduler_plan(workers);
+    assert_eq!(plan, SchedulerPlan::new(workers, DriverPlan::Compute));
+    let scheduler = Scheduler::from_plan(plan).unwrap();
+    assert!(*wait(YsSignalWork::ys_Manual().observe()).unwrap());
+    assert!(*wait(YsSignalWork::ys_Automatic().observe()).unwrap());
+    let gate = Signal::new(false, SignalReset::Automatic);
+    let first = scheduler.with_context(|| YsSignalWork::ys_Read(gate.clone(), 10));
+    let second = scheduler.with_context(|| YsSignalWork::ys_Forward(gate.clone(), 20));
+    assert!(!first.is_completed() && !second.is_completed());
+    let independent = TaskCompletionSource::<i32>::new();
+    let unrelated = scheduler.spawn({
+        let task = independent.task();
+        async move { task.observe().await }
+    });
+    independent.try_set_error(TaskError::fault("unrelated"));
+    assert!(matches!(wait(unrelated.task().observe()).unwrap().as_ref(), Err(TaskError::Fault(_))));
+    assert!(!first.is_completed() && !second.is_completed());
+    gate.set();
+    assert_eq!(*wait(first.observe()).unwrap(), 10);
+    assert!(!second.is_completed() && !gate.is_set());
+    gate.set();
+    assert_eq!(*wait(second.observe()).unwrap(), 20);
+    assert!(!gate.is_set());
+    scheduler.shutdown(Duration::from_secs(1));
+}

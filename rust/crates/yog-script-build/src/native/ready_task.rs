@@ -26,6 +26,7 @@ mod delay;
 mod join;
 mod pool;
 mod semaphore;
+mod signal;
 mod yield_task;
 use join::Materialized;
 
@@ -99,6 +100,7 @@ pub(super) fn render(
         delay_inputs: BTreeMap::new(),
         channel_bindings: BTreeMap::new(),
         semaphores: BTreeSet::new(),
+        signals: BTreeSet::new(),
         suspends: Cell::new(false),
         checks_failure: false,
         early_return: false,
@@ -259,6 +261,7 @@ struct ReadyBody<'a> {
     delay_inputs: BTreeMap<String, delay::DelayInput>,
     channel_bindings: BTreeMap<String, channel::Binding>,
     semaphores: BTreeSet<String>,
+    signals: BTreeSet<String>,
     suspends: Cell<bool>,
     checks_failure: bool,
     early_return: bool,
@@ -299,6 +302,7 @@ impl ReadyBody<'_> {
             || self.cancellation_statement(statement, code)?
             || self.completion_statement(statement, code)?
             || self.semaphore_statement(statement, code)?
+            || self.signal_statement(statement, code)?
         {
             return Ok(());
         }
@@ -320,6 +324,11 @@ impl ReadyBody<'_> {
                 return Ok(true);
             }
             if let Some(operation) = self.semaphore_await(expr)? {
+                self.suspends.set(true);
+                let _ = writeln!(code, "{operation};");
+                return Ok(true);
+            }
+            if let Some(operation) = self.signal_await(expr)? {
                 self.suspends.set(true);
                 let _ = writeln!(code, "{operation};");
                 return Ok(true);
@@ -398,6 +407,14 @@ impl ReadyBody<'_> {
                     self.semaphores.insert(p.name.text.clone());
                     self.checks_failure = true;
                     return Ok(format!("{}: ::yog_script_runtime::Semaphore", emit::ident("v", &p.name.text)?));
+                }
+                if signal::is_type(&p.ty) {
+                    if !self.runtime_linked || !self.types.library_signal() {
+                        return Err("native Signal requires bundled type and runtime-backed lowering".into());
+                    }
+                    self.signals.insert(p.name.text.clone());
+                    self.checks_failure = true;
+                    return Ok(format!("{}: ::yog_script_runtime::Signal", emit::ident("v", &p.name.text)?));
                 }
                 if let Some(input) = delay::DelayInput::from_source(&p.ty) {
                     if !self.runtime_linked || !input.bundled(self.types) {
@@ -575,6 +592,13 @@ impl ReadyBody<'_> {
         } else if let Some(rendered) = self.semaphore_task(value)? {
             self.materialized_tasks.insert(name.text.clone());
             rendered
+        } else if let Some(rendered) = self.signal_local(value)? {
+            self.signals.insert(name.text.clone());
+            self.checks_failure = true;
+            rendered
+        } else if let Some(rendered) = self.signal_task(value)? {
+            self.materialized_tasks.insert(name.text.clone());
+            rendered
         } else if let Some(rendered) = self.pool_task(value)? {
             self.materialized_tasks.insert(name.text.clone());
             rendered
@@ -658,6 +682,7 @@ impl ReadyBody<'_> {
             || self.delay_inputs.contains_key(name)
             || self.channel_bindings.contains_key(name)
             || self.semaphores.contains(name)
+            || self.signals.contains(name)
         {
             return Err("native ready task locals must not shadow one another".into());
         }
@@ -758,6 +783,9 @@ impl ReadyBody<'_> {
             return Ok(operation);
         }
         if let Some(operation) = self.semaphore_scalar(value)? {
+            return Ok(operation);
+        }
+        if let Some(operation) = self.signal_scalar(value)? {
             return Ok(operation);
         }
         if self.scope.instance_receiver && self.scope.instance_field(value, self.types).is_some() {
@@ -867,6 +895,9 @@ impl ReadyBody<'_> {
             return Ok(Some((task, Materialized::Value)));
         }
         if let Some(task) = self.semaphore_task(value)? {
+            return Ok(Some((task, Materialized::Void)));
+        }
+        if let Some(task) = self.signal_task(value)? {
             return Ok(Some((task, Materialized::Void)));
         }
         if let Some(task) = self.joined_task(value)? {
