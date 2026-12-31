@@ -341,21 +341,24 @@ fn command_property_combines_availability_and_rechecks_at_dispatch() {
     use yog_script_build::{JvmBuild, build_jar};
     let source = r#"<Screen id="demo:command" x:Language="YogScript" x:ViewModel="CommandViewModel">
       <Button enabled="{x:Bind Allowed}" command="{x:Bind SaveCommand}"/>
-      <Button command="{x:Bind ApplyCommand}" command_parameter="{x:Bind ReadParameter()}"/>
+      <Button enabled="{x:Bind Allowed}" command="{x:Bind ApplyCommand}" command_parameter="{x:Bind ReadParameter()}"/>
       <Label text="{x:Bind Text}"/>
     </Screen>"#;
     let vm = r#"using System.Input;
 public class CommandViewModel {
     public bool Allowed = true;
     public i32 Count = 0;
-    public readonly ICommand SaveCommand;
-    public readonly ICommand ApplyCommand;
+    private readonly ICommand save;
+    private readonly ICommand apply;
+    public i32 CommandReads = 0;
+    public ICommand SaveCommand { get { CommandReads += 1; return save; } }
+    public ICommand ApplyCommand { get { CommandReads += 1; return apply; } }
     public i32 Target = 7;
     public i32 Reads = 0;
     public string Applied = "";
     public CommandViewModel() {
-        SaveCommand = new RelayCommand(parameter => { Count += 1; }, parameter => Count < 2);
-        ApplyCommand = new RelayCommand(parameter => { Applied = parameter?.ToString() ?? "missing"; },
+        save = new RelayCommand(parameter => { Count += 1; }, parameter => Count < 2);
+        apply = new RelayCommand(parameter => { Applied = parameter?.ToString() ?? "missing"; },
             parameter => parameter != null && parameter.ToString() == "7");
     }
     public i32 ReadParameter() { Reads += 1; return Target; }
@@ -368,13 +371,13 @@ public class CommandViewModel {
             .script
             .contains("(vm.Allowed) && vm.SaveCommand.CanExecute(null)")
     );
-    assert!(generated.script.contains("System.Input.ICommand command = vm.SaveCommand; if ((vm.Allowed) && command.CanExecute(null)) { command.Execute(null); }"));
+    assert!(generated.script.contains("if (vm.Allowed) { System.Input.ICommand command = vm.SaveCommand; if (command.CanExecute(null)) { command.Execute(null); } }"));
     assert!(
         generated
             .script
-            .contains("(true) && vm.ApplyCommand.CanExecute(vm.ReadParameter())")
+            .contains("(vm.Allowed) && vm.ApplyCommand.CanExecute(vm.ReadParameter())")
     );
-    assert!(generated.script.contains("let parameter = vm.ReadParameter(); if (command.CanExecute(parameter)) { command.Execute(parameter); }"));
+    assert!(generated.script.contains("if (vm.Allowed) { System.Input.ICommand command = vm.ApplyCommand; let parameter = vm.ReadParameter(); if (command.CanExecute(parameter)) { command.Execute(parameter); } }"));
     assert!(!generated.rust.contains("command_parameter"));
     assert!(
         generated
@@ -430,8 +433,12 @@ public class Main {{
         var initial = (t.BridgeScript.{module}.Snapshot)method.invoke(null,0, "");
         if(!initial.Binding0() || !initial.Binding1() || !initial.Binding2().equals("0")) throw new AssertionError(initial);
         vm.Allowed = false;
+        var commandReads = vm.CommandReads;
+        var parameterReads = vm.Reads;
         var denied = (t.BridgeScript.{module}.Snapshot)method.invoke(null,1, "");
-        if(denied.Binding0() || !denied.Binding2().equals("0")) throw new AssertionError(denied);
+        var deniedParameter = (t.BridgeScript.{module}.Snapshot)method.invoke(null,2, "");
+        if(denied.Binding0() || !denied.Binding2().equals("0") || deniedParameter.Binding1()
+            || vm.CommandReads != commandReads || vm.Reads != parameterReads) throw new AssertionError("disabled dispatch evaluated command or parameter");
         vm.Allowed = true;
         var first = (t.BridgeScript.{module}.Snapshot)method.invoke(null,1, "");
         var second = (t.BridgeScript.{module}.Snapshot)method.invoke(null,1, "");

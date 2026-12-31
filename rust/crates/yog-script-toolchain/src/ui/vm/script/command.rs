@@ -80,17 +80,19 @@ impl ObjectCommand {
         )
     }
 
-    /// Keep the checked parameter type rather than erasing it into an owned
-    /// object: the checker rejects a non-copyable value used twice.
+    /// Recheck the enabled binding before resolving either the command or its
+    /// parameter. An event queued while enabled must not evaluate getters
+    /// after the control becomes disabled. Keep the same checked command and
+    /// parameter for CanExecute and Execute.
     pub(super) fn dispatch(&self) -> String {
         let command = &self.expression;
         let enabled = &self.enabled;
         match &self.parameter {
             Some(parameter) => format!(
-                "System.Input.ICommand command = {command}; if ({enabled}) {{ let parameter = {parameter}; if (command.CanExecute(parameter)) {{ command.Execute(parameter); }} }}"
+                "if ({enabled}) {{ System.Input.ICommand command = {command}; let parameter = {parameter}; if (command.CanExecute(parameter)) {{ command.Execute(parameter); }} }}"
             ),
             None => format!(
-                "System.Input.ICommand command = {command}; if (({enabled}) && command.CanExecute(null)) {{ command.Execute(null); }}"
+                "if ({enabled}) {{ System.Input.ICommand command = {command}; if (command.CanExecute(null)) {{ command.Execute(null); }} }}"
             ),
         }
     }
