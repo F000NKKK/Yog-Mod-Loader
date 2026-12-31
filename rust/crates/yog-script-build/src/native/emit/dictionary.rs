@@ -13,6 +13,7 @@ pub(in crate::native) fn layout(key: &Type, value: &Type, scope: &Scope<'_>) -> 
     let key = match key {
         Type::F32 => "u32".to_owned(),
         Type::F64 => "u64".to_owned(),
+        Type::String => "::std::string::String".to_owned(),
         _ => scope.copy_value_layout(key)?,
     };
     Ok(format!(
@@ -26,7 +27,11 @@ pub(in crate::native) fn declared_layout(ty: &ast::Type, scope: &Scope<'_>) -> R
         .collections
         .written_dictionary(ty)
         .ok_or("native dictionary declaration requires the bundled type")?;
-    let key = scope.copy_value_declaration(key)?;
+    let key = if super::text::written_string(key) {
+        "::std::string::String".to_owned()
+    } else {
+        scope.copy_value_declaration(key)?
+    };
     let key = match key.as_str() {
         "f32" => "u32",
         "f64" => "u64",
@@ -120,6 +125,20 @@ fn exact(value: &Expr, expected: &Type, types: &Types, scope: &Scope<'_>) -> Res
     expression(value, types, scope)
 }
 
+/// String keys belong to the dictionary; probes lend UTF-8 directly to
+/// HashMap's borrowed-key lookup. Scalar keys retain their exact encoding.
+fn lookup_key(ty: &Type) -> &'static str {
+    if ty == &Type::String { "key" } else { "&key" }
+}
+
+fn stored_key(ty: &Type) -> &'static str {
+    if ty == &Type::String {
+        "key.to_owned()"
+    } else {
+        "key"
+    }
+}
+
 pub(super) fn property(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<String>> {
     let ExprKind::Member {
         expr,
@@ -153,7 +172,8 @@ pub(super) fn index(
         .ok_or("expected native dictionary")?;
     let place = place(receiver, types, scope)?;
     let key = collection_scalar::key_expression(key_type, &exact(key, key_type, types, scope)?);
-    Ok(format!("{{ let key = {key}; {place}[&key] }}"))
+    let lookup = lookup_key(key_type);
+    Ok(format!("{{ let key = {key}; {place}[{lookup}] }}"))
 }
 
 pub(super) fn assign(
@@ -182,8 +202,9 @@ pub(super) fn assign(
         let receiver = mutable_place(expr, types, scope)?;
         let key = collection_scalar::key_expression(key_type, &exact(key, key_type, types, scope)?);
         let value = exact(value, value_type, types, scope)?;
+        let stored = stored_key(key_type);
         Ok(format!(
-            "{{ let key = {key}; let value = {value}; let _ = {receiver}.insert(key, value); }}\n"
+            "{{ let key = {key}; let value = {value}; let _ = {receiver}.insert({stored}, value); }}\n"
         ))
     })())
 }
@@ -293,22 +314,23 @@ impl DictionaryCall<'_, '_> {
 
     fn render(&self, nullable: bool) -> Result<String> {
         let place = &self.place;
+        let lookup = lookup_key(self.key);
         match (self.name, self.args) {
             ("Add" | "TryAdd", [key, item]) => self.add(key, item),
             ("TryGetValue", [key]) if nullable => Ok(format!(
-                "{{ let key = {}; {place}.get(&key).copied() }}",
+                "{{ let key = {}; {place}.get({lookup}).copied() }}",
                 self.key_argument(key)?
             )),
             ("ContainsKey", [key]) => Ok(format!(
-                "{{ let key = {}; {place}.contains_key(&key) }}",
+                "{{ let key = {}; {place}.contains_key({lookup}) }}",
                 self.key_argument(key)?
             )),
             ("Remove", [key]) => self.mutation(format!(
-                "{{ let key = {}; {place}.remove(&key).is_some() }}",
+                "{{ let key = {}; {place}.remove({lookup}).is_some() }}",
                 self.key_argument(key)?
             )),
             ("GetValueOrDefault", [key, fallback]) => Ok(format!(
-                "{{ let key = {}; let fallback = {}; {place}.get(&key).copied().unwrap_or(fallback) }}",
+                "{{ let key = {}; let fallback = {}; {place}.get({lookup}).copied().unwrap_or(fallback) }}",
                 self.key_argument(key)?,
                 self.argument(fallback, self.item)?
             )),
@@ -325,8 +347,9 @@ impl DictionaryCall<'_, '_> {
         let item = self.argument(item, self.item)?;
         let place = &self.place;
         let vacant = "::std::collections::hash_map::Entry::Vacant";
+        let stored = stored_key(self.key);
         let insert = format!(
-            "if let {vacant}(entry) = {place}.entry(key) {{ entry.insert(item); true }} else {{ false }}"
+            "if let {vacant}(entry) = {place}.entry({stored}) {{ entry.insert(item); true }} else {{ false }}"
         );
         let body = if self.name == "Add" {
             format!("assert!(({insert}), \"duplicate dictionary key\")")

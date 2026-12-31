@@ -1,0 +1,26 @@
+public sealed class TextDictionary {
+    private Dictionary<string, f64> _values = new Dictionary<string, f64>();
+
+    public void Put(string key, f64 value) { _values[key] = value; }
+    public bool TryAdd(string key, f64 value) => _values.TryAdd(key, value);
+    public readonly bool Contains(string key) => _values.ContainsKey(key);
+    public readonly f64 Get(string key) => _values[key];
+    public readonly f64 Lookup(string key, f64 fallback) => _values.TryGetValue(key) ?? fallback;
+    public readonly f64 GetOr(string key, f64 fallback) => _values.GetValueOrDefault(key, fallback);
+    public bool Remove(string key) => _values.Remove(key);
+    public readonly i32 Count => _values.Count;
+    public void Clear() { _values.Clear(); }
+
+    public static bool Local(string key) {
+        Dictionary<string, f64> map = new Dictionary<string, f64>();
+        map.Add(key, 1.5);
+        if (map.TryAdd(key, 2.5)) { return false; }
+        return map.ContainsValue(1.5) && map[key] == 1.5 && map.Count == 1;
+    }
+
+    public static void Duplicate(string key) {
+        let mut map = new Dictionary<string, f64>();
+        map.Add(key, 2.5);
+        map.Add(key, 3.5);
+    }
+}
