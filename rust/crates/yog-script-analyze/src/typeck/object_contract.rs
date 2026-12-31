@@ -165,6 +165,8 @@ pub fn describe_object_interface_slots(
 pub struct ObjectClassSlots {
     pub identity: String,
     pub views: Vec<ObjectInterfaceSlots>,
+    /// Implemented interfaces and the transitive declaration dependencies
+    /// mentioned by their signatures. Only `views` grants receiver authority.
     pub templates: Vec<ObjectInterfaceTemplate>,
 }
 
@@ -290,6 +292,24 @@ struct Declaration<'a> {
 }
 
 type Declarations<'a> = BTreeMap<(String, usize), Vec<Declaration<'a>>>;
+
+type TemplateKeys = BTreeSet<(String, usize)>;
+
+/// Collect dependencies from the same checked types used to write the
+/// contract. Only interfaces become templates; a reference is not a view.
+struct ContractScope<'a> {
+    open: BTreeSet<String>,
+    references: &'a mut TemplateKeys,
+}
+
+impl<'a> ContractScope<'a> {
+    fn closed(references: &'a mut TemplateKeys) -> Self {
+        Self {
+            open: BTreeSet::new(),
+            references,
+        }
+    }
+}
 type CollectedMembers = BTreeMap<(String, String), CollectedMember>;
 
 struct CollectedMember {
@@ -462,15 +482,15 @@ impl Checker<'_, '_, '_> {
             .filter(|d| matches!(d.kind, DeclKind::Method(_)))
             .count();
         let mut views = Vec::new();
-        let mut templates = BTreeMap::new();
+        let mut pending = TemplateKeys::new();
         for (key, arguments) in interfaces {
-            let template_key = (key.name.clone(), arguments.len());
-            if let std::collections::btree_map::Entry::Vacant(entry) = templates.entry(template_key)
-            {
-                entry.insert(self.object_template(&key.name, arguments.len(), file, others)?);
-            }
-            let view =
-                self.object_interface_slots(&Type::Own(key.name, arguments), file, others)?;
+            let receiver = Type::Own(key.name, arguments);
+            self.contract_type_in(
+                &receiver,
+                &definitions,
+                &mut ContractScope::closed(&mut pending),
+            )?;
+            let view = self.object_interface_slots(&receiver, file, others)?;
             for method in &view.methods {
                 if !(0..method_count).any(|index| {
                     self.types.interface_method(class, 0, index) == Some(&method.closed)
@@ -484,7 +504,21 @@ impl Checker<'_, '_, '_> {
             views.push(view);
         }
         views.sort_by(|a, b| a.identity.cmp(&b.identity));
-        let mut templates: Vec<_> = templates.into_values().collect();
+        // Traverse open declarations by nominal key, not expanded closed
+        // substitutions. Recursive INode<T[]> references therefore terminate.
+        let mut visited = TemplateKeys::new();
+        let mut templates = Vec::new();
+        while let Some((name, arity)) = pending.pop_first() {
+            if visited.insert((name.clone(), arity)) {
+                templates.push(self.object_template_recording(
+                    &name,
+                    arity,
+                    file,
+                    others,
+                    &mut pending,
+                )?);
+            }
+        }
         templates.sort_by(|a, b| a.identity.cmp(&b.identity));
         Ok(ObjectClassSlots {
             identity: self.contract_type(&Type::own(class), &definitions)?,
@@ -499,6 +533,17 @@ impl Checker<'_, '_, '_> {
         arity: usize,
         file: &[Decl],
         others: &[&[Decl]],
+    ) -> Result<ObjectInterfaceTemplate> {
+        self.object_template_recording(name, arity, file, others, &mut TemplateKeys::new())
+    }
+
+    fn object_template_recording(
+        &mut self,
+        name: &str,
+        arity: usize,
+        file: &[Decl],
+        others: &[&[Decl]],
+        references: &mut TemplateKeys,
     ) -> Result<ObjectInterfaceTemplate> {
         let definitions = contract_definitions(file, others);
         let decl = self.contract_decl(name, arity, &definitions)?;
@@ -521,14 +566,18 @@ impl Checker<'_, '_, '_> {
             .map(|i| Type::Param(format!("${i}")))
             .collect::<Vec<_>>();
         let interface = Type::Own(name.to_owned(), arguments.clone());
-        let identity = self.contract_type_in(&interface, &definitions, &parameters)?;
+        let mut scope = ContractScope {
+            open: parameters,
+            references,
+        };
+        let identity = self.contract_type_in(&interface, &definitions, &mut scope)?;
         let context = self.context_of(name, &arguments);
         let generics = self.in_context(&context, |c| {
             c.object_type_parameters(
                 &header.generics,
                 &header.constraints,
                 &definitions,
-                &parameters,
+                &mut scope,
             )
         })?;
         let key = TypeKey::new(name, arity);
@@ -539,13 +588,13 @@ impl Checker<'_, '_, '_> {
             .cloned()
             .unwrap_or_default()
             .into_iter()
-            .map(|base| self.contract_type_in(&base.substitute(&bound), &definitions, &parameters))
+            .map(|base| self.contract_type_in(&base.substitute(&bound), &definitions, &mut scope))
             .collect::<Result<Vec<_>>>()?;
         let mut members = Vec::new();
         let mut signatures = BTreeSet::new();
         for declaration in body {
             let entries = self.in_context(&context, |c| {
-                c.object_members_of(declaration, &identity, &definitions, &parameters, true)
+                c.object_members_of(declaration, &identity, &definitions, &mut scope, true)
             })?;
             for member in entries {
                 if !signatures.insert(member.signature()) {
@@ -571,7 +620,7 @@ impl Checker<'_, '_, '_> {
         generics: &[ast::Generic],
         constraints: &[ast::Where],
         defs: &Declarations<'_>,
-        open: &BTreeSet<String>,
+        scope: &mut ContractScope<'_>,
     ) -> Result<Vec<ObjectTypeParameter>> {
         let mut parameters = generics
             .iter()
@@ -596,7 +645,7 @@ impl Checker<'_, '_, '_> {
                     ast::Constraint::New => "new()".to_owned(),
                     ast::Constraint::Type(ty) if exact_written_type(ty) => {
                         let ty = self.type_of(ty);
-                        self.contract_type_in(&ty, defs, open)?
+                        self.contract_type_in(&ty, defs, scope)?
                     }
                     ast::Constraint::Type(_) => {
                         return Err("unsupported contract constraint".into());
@@ -632,19 +681,27 @@ impl Checker<'_, '_, '_> {
     }
 
     fn contract_type(&self, ty: &Type, defs: &Declarations<'_>) -> Result<String> {
-        self.contract_type_in(ty, defs, &BTreeSet::new())
+        self.contract_type_in(
+            ty,
+            defs,
+            &mut ContractScope::closed(&mut TemplateKeys::new()),
+        )
     }
 
     fn contract_type_in(
         &self,
         ty: &Type,
         defs: &Declarations<'_>,
-        parameters: &BTreeSet<String>,
+        scope: &mut ContractScope<'_>,
     ) -> Result<String> {
         match ty {
-            Type::Param(name) if parameters.contains(name) => Ok(name.clone()),
+            Type::Param(name) if scope.open.contains(name) => Ok(name.clone()),
             Type::Own(name, args) => {
                 let decl = self.contract_decl(name, args.len(), defs)?;
+                if matches!(&decl.decl.kind, DeclKind::Type { word, .. } if word.text == crate::words::interface::WORD.text)
+                {
+                    scope.references.insert((name.clone(), args.len()));
+                }
                 let mut id = decl
                     .namespace
                     .iter()
@@ -658,7 +715,7 @@ impl Checker<'_, '_, '_> {
                 if !args.is_empty() {
                     let args = args
                         .iter()
-                        .map(|t| self.contract_type_in(t, defs, parameters))
+                        .map(|t| self.contract_type_in(t, defs, scope))
                         .collect::<Result<Vec<_>>>()?;
                     id.push('<');
                     id.push_str(&args.join(","));
@@ -666,10 +723,7 @@ impl Checker<'_, '_, '_> {
                 }
                 Ok(id)
             }
-            Type::Nullable(inner) => Ok(format!(
-                "{}?",
-                self.contract_type_in(inner, defs, parameters)?
-            )),
+            Type::Nullable(inner) => Ok(format!("{}?", self.contract_type_in(inner, defs, scope)?)),
             // The language writes array ranks outermost first. Writing
             // inner-first would reconstruct a different mixed-rank type in
             // generated declarations and select the wrong closed view.
@@ -685,13 +739,13 @@ impl Checker<'_, '_, '_> {
                 }
                 Ok(format!(
                     "{}{ranks}",
-                    self.contract_type_in(item, defs, parameters)?
+                    self.contract_type_in(item, defs, scope)?
                 ))
             }
             Type::Tuple(items, _) => {
                 let items = items
                     .iter()
-                    .map(|t| self.contract_type_in(t, defs, parameters))
+                    .map(|t| self.contract_type_in(t, defs, scope))
                     .collect::<Result<Vec<_>>>()?;
                 Ok(format!("({})", items.join(",")))
             }
@@ -740,7 +794,13 @@ impl Checker<'_, '_, '_> {
         let mut method_index = 0;
         for declaration in body {
             let entries = self.in_context(&context, |c| {
-                c.object_members_of(declaration, &identity, defs, &BTreeSet::new(), false)
+                c.object_members_of(
+                    declaration,
+                    &identity,
+                    defs,
+                    &mut ContractScope::closed(&mut TemplateKeys::new()),
+                    false,
+                )
             })?;
             let slots = if matches!(declaration.kind, DeclKind::Method(_)) {
                 let index = method_index;
@@ -803,7 +863,7 @@ impl Checker<'_, '_, '_> {
         decl: &Decl,
         declared_by: &str,
         defs: &Declarations<'_>,
-        open: &BTreeSet<String>,
+        scope: &mut ContractScope<'_>,
         template: bool,
     ) -> Result<Vec<ObjectMember>> {
         if decl.has(Modifier::Private) {
@@ -818,7 +878,7 @@ impl Checker<'_, '_, '_> {
                 ObjectMemberKind::Method,
                 declared_by,
                 defs,
-                open,
+                scope,
                 template.then_some(decl),
             )?]),
             DeclKind::Property {
@@ -832,7 +892,7 @@ impl Checker<'_, '_, '_> {
                     return Err("unsupported borrowed property type".into());
                 }
                 let ty = self.type_of(ty);
-                let ty = self.contract_type_in(&ty, defs, open)?;
+                let ty = self.contract_type_in(&ty, defs, scope)?;
                 let mut members = Vec::new();
                 if value.is_some() && accessors.is_empty() {
                     members.push(ObjectMember {
@@ -883,7 +943,7 @@ impl Checker<'_, '_, '_> {
                             kind,
                             declared_by,
                             defs,
-                            open,
+                            scope,
                             template.then_some(decl),
                         )?);
                     }
@@ -900,7 +960,7 @@ impl Checker<'_, '_, '_> {
         kind: ObjectMemberKind,
         declared_by: &str,
         defs: &Declarations<'_>,
-        open: &BTreeSet<String>,
+        scope: &mut ContractScope<'_>,
         template: Option<&Decl>,
     ) -> Result<ObjectMember> {
         if m.generics
@@ -919,19 +979,23 @@ impl Checker<'_, '_, '_> {
         {
             return Err(format!("open generic or non-value member {}", m.name.text));
         }
-        let mut scope = open.clone();
+        let mut open = scope.open.clone();
         let method_bound = m
             .generics
             .iter()
             .enumerate()
             .map(|(index, g)| {
-                let placeholder = format!("${}", open.len() + index);
-                scope.insert(placeholder.clone());
+                let placeholder = format!("${}", scope.open.len() + index);
+                open.insert(placeholder.clone());
                 (g.name.text.clone(), Type::Param(placeholder))
             })
             .collect::<super::generics::Bound>();
+        let mut method_scope = ContractScope {
+            open,
+            references: scope.references,
+        };
         let generics = self.with_types(method_bound.clone(), |c| {
-            c.object_type_parameters(&m.generics, &m.constraints, defs, &scope)
+            c.object_type_parameters(&m.generics, &m.constraints, defs, &mut method_scope)
         })?;
         let (params, result) = self.signature_types(m);
         let params = params
@@ -946,11 +1010,11 @@ impl Checker<'_, '_, '_> {
             .map(|(p, ty)| {
                 Ok((
                     p.name.text.clone(),
-                    self.contract_type_in(&ty, defs, &scope)?,
+                    self.contract_type_in(&ty, defs, &mut method_scope)?,
                 ))
             })
             .collect::<Result<Vec<_>>>()?;
-        let result = self.contract_type_in(&result, defs, &scope)?;
+        let result = self.contract_type_in(&result, defs, &mut method_scope)?;
         let declaration = template.and_then(|decl| {
             let passes = m
                 .params

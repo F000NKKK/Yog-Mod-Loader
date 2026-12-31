@@ -710,3 +710,77 @@ fn method_projection_does_not_invent_slots_for_accessors_or_sdk_interfaces() {
     );
     assert!(describe_object_interface_slots(collection, others).is_err());
 }
+
+#[test]
+fn object_templates_include_transitive_references_without_granting_views() {
+    let contract = r#"
+namespace Probe;
+public interface ILeaf<T> { T Get(); }
+public interface IArgument {}
+public interface IConstraint {}
+public interface IProperty {}
+public interface IBranch<T> {
+    ILeaf<T>? GetLeaf();
+    IBranch<T[]>? Next();
+    IProperty Property { get; }
+    R Convert<R>(R value) where R : IConstraint;
+}
+public interface IUnused {}
+public interface ITransfer<T> {
+    void Accept(IBranch<T>[] values);
+}
+"#;
+    let implementation = r#"
+using Probe;
+public sealed class Transfer : ITransfer<IArgument> {
+    public void Accept(IBranch<IArgument>[] values) {}
+}
+"#;
+    let decls = crate::declarations("Contract.ys", contract, crate::Env::default());
+    let others = &[decls.as_slice()];
+    let parsed = crate::parse("Transfer.ys", implementation);
+    let class = describe_object_class_slots(
+        "Transfer.ys",
+        implementation,
+        &parsed.file,
+        others,
+        "Transfer",
+    )
+    .unwrap();
+    assert_eq!(
+        class
+            .templates
+            .iter()
+            .map(|t| t.identity.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Probe.IArgument",
+            "Probe.IBranch<$0>",
+            "Probe.IConstraint",
+            "Probe.ILeaf<$0>",
+            "Probe.IProperty",
+            "Probe.ITransfer<$0>"
+        ]
+    );
+    assert_eq!(
+        class
+            .views
+            .iter()
+            .map(|v| v.identity.as_str())
+            .collect::<Vec<_>>(),
+        ["Probe.ITransfer<Probe.IArgument>"]
+    );
+    let branch = &class.templates[1];
+    assert!(
+        branch
+            .members
+            .iter()
+            .any(|m| m.result == "Probe.IBranch<$0[]>?")
+    );
+    assert!(
+        branch
+            .members
+            .iter()
+            .any(|m| m.result == "Probe.ILeaf<$0>?")
+    );
+}
