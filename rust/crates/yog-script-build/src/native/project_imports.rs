@@ -15,7 +15,10 @@ use yog_formats::manifest::{ManifestFile, ScriptImport};
 
 use super::{
     NativeImportPlan, NativeSource, RustSource,
-    project::{lower_project_snapshot, project_declarations},
+    project::{
+        lower_project_snapshot, lower_project_snapshot_with_objects, project_declarations,
+        project_declarations_with_objects,
+    },
 };
 
 /// A dependency resolved by Cargo, with compiled metadata from that exact
@@ -248,6 +251,24 @@ impl ProjectImports {
                 }
                 continue;
             }
+            if let Some(result) = objects.result(address) {
+                let reason = match &object_requests[address] {
+                    Err(reason) => Some(reason.clone()),
+                    Ok(_) if result.nullable => Some(
+                        "nullable live object results require native ownership lowering".into(),
+                    ),
+                    Ok(request) if !request.records.is_empty() || !request.enums.is_empty() => {
+                        Some(
+                            "live object factory requires a shared verified request carrier".into(),
+                        )
+                    }
+                    Ok(_) => None,
+                };
+                if let Some(reason) = reason {
+                    unsupported.insert(address.clone(), reason);
+                }
+                continue;
+            }
             match NativeImportPlan::from_metadata(metadata, address, &class, true) {
                 Ok(plan) => next.push(plan),
                 Err(reason) => {
@@ -263,17 +284,31 @@ impl ProjectImports {
         });
         let old_len = self.plans.len();
         self.plans.extend(next);
-        match project_declarations(&self.plans, &self.local).and_then(|mut generated| {
-            object_declarations::extend(
-                &mut generated,
-                self.objects
-                    .iter()
-                    .filter(|(provider, _)| provider.as_str() != mod_id)
-                    .map(|(_, objects)| objects)
-                    .chain(std::iter::once(&objects)),
-            )?;
-            Ok(generated)
-        }) {
+        let factories = self
+            .objects
+            .iter()
+            .filter(|(provider, _)| provider.as_str() != mod_id)
+            .map(|(provider, objects)| (objects, &self.object_requests[provider]))
+            .chain(std::iter::once((&objects, &object_requests)))
+            .flat_map(|(objects, requests)| {
+                requests
+                    .values()
+                    .filter_map(|request| request.as_ref().ok())
+                    .map(move |request| (request, objects))
+            });
+        match project_declarations_with_objects(&self.plans, &self.local, factories).and_then(
+            |mut generated| {
+                object_declarations::extend(
+                    &mut generated,
+                    self.objects
+                        .iter()
+                        .filter(|(provider, _)| provider.as_str() != mod_id)
+                        .map(|(_, objects)| objects)
+                        .chain(std::iter::once(&objects)),
+                )?;
+                Ok(generated)
+            },
+        ) {
             Ok(declarations) => {
                 self.declarations = declarations;
                 self.unsupported.extend(unsupported);
@@ -316,6 +351,15 @@ impl ProjectImports {
         &self,
         providers: &[&str],
         files: &[NativeSource<'_>],
+    ) -> Result<super::NativeObjectConsumer, Vec<Diagnostic>> {
+        self.lower_object_consumers_inner(providers, files, false)
+    }
+
+    fn lower_object_consumers_inner(
+        &self,
+        providers: &[&str],
+        files: &[NativeSource<'_>],
+        ordinary: bool,
     ) -> Result<super::NativeObjectConsumer, Vec<Diagnostic>> {
         object_declarations::verify(files, &self.declarations, self.objects.values())
             .map_err(|detail| super::native_error("<object-proxies>", detail))?;
@@ -436,8 +480,14 @@ impl ProjectImports {
                 declarations.insert(name.clone(), source.clone());
             }
         }
-        let authored =
-            lower_project_snapshot(&sources, None, &self.plans, &self.local, &declarations)?;
+        let authored = lower_project_snapshot_with_objects(
+            &sources,
+            None,
+            &self.plans,
+            &self.local,
+            &declarations,
+            ordinary.then_some(&proxies),
+        )?;
         Ok(super::NativeObjectConsumer { authored, proxies })
     }
 
@@ -498,7 +548,25 @@ impl ProjectImports {
     pub fn lower(&self, files: &[NativeSource<'_>]) -> Result<RustSource, Vec<Diagnostic>> {
         object_declarations::verify(files, &self.declarations, self.objects.values())
             .map_err(|detail| super::native_error("<imports>", detail))?;
-        lower_project_snapshot(files, None, &self.plans, &self.local, &self.declarations)
+        match lower_project_snapshot(files, None, &self.plans, &self.local, &self.declarations) {
+            Ok(source) => Ok(source),
+            Err(original) => {
+                let providers = self
+                    .objects
+                    .iter()
+                    .filter(|(_, objects)| objects.results().next().is_some())
+                    .map(|(provider, _)| provider.as_str())
+                    .collect::<Vec<_>>();
+                if providers.is_empty() {
+                    return Err(original);
+                }
+                // Value-only projects keep the ordinary path. Only retry
+                // against live object contracts when native lowering needs
+                // them, without emitting unused SDK proxy adapters.
+                self.lower_object_consumers_inner(&providers, files, true)
+                    .map(|consumer| consumer.authored)
+            }
+        }
     }
 }
 

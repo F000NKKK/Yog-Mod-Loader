@@ -186,11 +186,16 @@ impl ResultBinding {
         class_name: &str,
         bindings: impl IntoIterator<Item = &'a Self>,
     ) -> String {
-        let methods = bindings
-            .into_iter()
-            .map(Self::method_source)
-            .collect::<Vec<_>>()
-            .join("\n");
+        Self::class_methods_source(class_name, bindings.into_iter().map(Self::method_source))
+    }
+
+    /// The same generated dependency class can contain ordinary value
+    /// imports and live-object results without shadowing another class.
+    pub fn class_methods_source(
+        class_name: &str,
+        methods: impl IntoIterator<Item = String>,
+    ) -> String {
+        let methods = methods.into_iter().collect::<Vec<_>>().join("\n");
         format!(
             "using Yog.Native;\n{}\npublic class {} {{\n    {}\n}}\n",
             collection_using(&methods),
@@ -368,6 +373,27 @@ pub struct RequestBinding {
 }
 
 impl RequestBinding {
+    /// Source counterpart of the verified object factory request. Object
+    /// nullability is independent of host/transport failure.
+    pub fn object_method_source(
+        &self,
+        objects: &crate::object_import::ObjectImports,
+    ) -> Result<String> {
+        let result = objects.result_source(&self.address)?;
+        let params = self
+            .parameters
+            .iter()
+            .map(FieldBinding::parameter_source)
+            .collect::<Vec<_>>()
+            .join(", ");
+        Ok(format!(
+            "[{}({})]\npublic static extern {result} {}({params});",
+            system::IMPORT,
+            Ys::string(&self.address),
+            Ys::ident(&self.method_name)
+        ))
+    }
+
     pub fn from_metadata(
         metadata: &ImportMetadata,
         address: &str,

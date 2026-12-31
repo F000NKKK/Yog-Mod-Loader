@@ -223,6 +223,37 @@ impl<'a> Body<'a> {
                 value: Some(value),
                 mutable,
             } => {
+                let transfer = match &value.kind {
+                    ExprKind::Move(source) if self.scope.owned_object(source, self.types) => {
+                        Some(source.as_ref())
+                    }
+                    _ => None,
+                };
+                if transfer.is_some()
+                    || super::super::verified_import::is_factory_result(
+                        value,
+                        self.types,
+                        &self.scope,
+                    )
+                {
+                    if declared.is_some() {
+                        return Err("native object reference requires an inferred binding".into());
+                    }
+                    // Transfer the instance reference, never clone it implicitly.
+                    let code = self.emit(transfer.unwrap_or(value))?;
+                    let keyword = if *mutable { "mut " } else { "" };
+                    self.code.push_str(&format!(
+                        "#[allow(unused_mut)] let {keyword}{} = {code};\n",
+                        ident("v", &name.text)?
+                    ));
+                    let binding = Types::binding_id(name);
+                    self.scope.owned_object_locals.insert(binding);
+                    if *mutable {
+                        self.scope.mutable_object_locals.insert(binding);
+                    }
+                    self.scope.nullable_values.remove(&name.text);
+                    return Ok(());
+                }
                 if let Some(code) = crate::native::rust_import::result::local(
                     declared.as_ref(),
                     value,

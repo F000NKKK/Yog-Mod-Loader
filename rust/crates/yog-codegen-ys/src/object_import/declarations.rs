@@ -26,7 +26,7 @@ fn name(value: &str) -> Result<String> {
 /// Canonical types contain only identifiers, generic/tuple/array delimiters,
 /// and positional variables. Reject source tokens outside that alphabet before
 /// handing the resulting declaration to the actual Yog Script reader.
-fn ty(value: &str, scope: &[String]) -> Result<String> {
+pub(super) fn ty(value: &str, scope: &[String]) -> Result<String> {
     let mut result = String::new();
     let mut chars = value.chars().peekable();
     while let Some(c) = chars.next() {

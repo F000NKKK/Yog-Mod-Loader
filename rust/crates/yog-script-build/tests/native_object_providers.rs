@@ -151,6 +151,24 @@ fn native_object_provider_generated_from_actual_class() {
     factory_imports
         .add_dependency("test", &factory_metadata)
         .unwrap();
+    assert!(!factory_imports.unsupported().contains_key("test:open"));
+    assert!(factory_imports.unsupported().contains_key("test:find"));
+    let generated_declarations = factory_imports.editor_sources();
+    let factory_decl = generated_declarations
+        .iter()
+        .find(|(_, source)| source.contains("extern ICombined Open("))
+        .expect("ordinary factory declaration");
+    assert!(factory_decl.1.contains("extern ICombined? Find("));
+    assert!(factory_decl.1.contains("[Import(\"test:open\")]"));
+    assert!(factory_decl.1.contains("[Import(\"test:find\")]"));
+    let unused = factory_imports
+        .lower(&[NativeSource {
+            name: "Unused.ys",
+            text: "mod Unused { public static i32 Run() => 5; }",
+        }])
+        .unwrap();
+    assert!(!unused.requires_sdk());
+    assert!(!unused.code.contains("RemoteObject"));
     let factory_consumer = factory_imports
         .lower_object_consumer("test", &[reader])
         .unwrap();
@@ -177,6 +195,17 @@ fn native_object_provider_generated_from_actual_class() {
         nullable: false,
     }]);
     factory_imports.add_dependency("second", &second).unwrap();
+    let ordinary = factory_imports.lower(&[NativeSource {
+        name: "Runner.ys",
+        text: "mod Runner { public static i32 Run(i32 seed) { let mut view = Test.Open(seed); let first = view.Echo(55); let mut next = move view; let second = Reader.Combined(ref next); return Reader.Count(in next) + first + second - 110; } public static i32 RunSecond(i32 seed) { let mut view = Second.Open(seed); let echoed = Reader.Combined(ref view); return view.Count() + echoed - 55; } }",
+    }, reader]).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(ordinary.requires_sdk());
+    assert!(ordinary.code.contains("let mut v_next = v_view;"));
+    assert!(!ordinary.code.contains("v_view.clone()"));
+    assert_eq!(
+        ordinary.code.matches("pub struct __YogView").count(),
+        factory_consumer.proxies.views.len()
+    );
     let union = factory_imports
         .lower_object_consumers(&["second", "test"], &[reader])
         .unwrap();
@@ -217,6 +246,12 @@ fn native_object_provider_generated_from_actual_class() {
     assert!(factory_imports.add_dependency("test", &wrong).is_err());
     let mut wrong_imports = ProjectImports::default();
     wrong_imports.add_dependency("test", &wrong).unwrap();
+    assert!(
+        wrong_imports
+            .editor_sources()
+            .iter()
+            .all(|(_, source)| !source.contains("extern ICombined? Find("))
+    );
     let wrong_consumer = wrong_imports
         .lower_object_consumer("test", &[reader])
         .unwrap();
@@ -282,12 +317,21 @@ fn native_object_provider_generated_from_actual_class() {
         .replace("COUNT_VIEW", count)
         .replace("// LOCAL_CALLS", &local_calls)
         .replace("// PRIMITIVE_CALLS", &calls)
-        .replace("// PROXY_CALLS", &proxy_calls);
+        .replace("// PROXY_CALLS", &proxy_calls)
+        .replace("// ORDINARY_TEST", "assert_eq!(ordinary::ys_Run(17), 19);")
+        .replace(
+            "// ORDINARY_SECOND",
+            "assert_eq!(ordinary::ys_RunSecond(17), 18);",
+        );
     fs::write(
         root.join("src/main.rs"),
         format!(
-            "{}\n{}\nmod consumer {{ {}\n{}\n{factory_code} }}\n{driver}",
-            generated.authored.code, generated.bindings, consumer.authored.code, proxies.code
+            "{}\n{}\nmod consumer {{ {}\n{}\n{factory_code} }}\nmod ordinary {{ {} }}\n{driver}",
+            generated.authored.code,
+            generated.bindings,
+            consumer.authored.code,
+            proxies.code,
+            ordinary.code
         ),
     )
     .unwrap();

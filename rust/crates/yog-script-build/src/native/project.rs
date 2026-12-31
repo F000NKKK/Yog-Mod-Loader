@@ -70,34 +70,68 @@ pub fn lower_project_with_imports(
 /// One class per dependency, with all selected methods in deterministic order.
 /// Identical shared records are emitted once; conflicting records, class
 /// owners or methods are rejected rather than overwritten.
+#[cfg(test)]
 pub(super) fn import_declarations(
     plans: &[NativeImportPlan],
+) -> Result<BTreeMap<String, String>, String> {
+    import_declarations_with_objects(plans, std::iter::empty())
+}
+
+fn import_declarations_with_objects<'a>(
+    plans: &'a [NativeImportPlan],
+    factories: impl IntoIterator<
+        Item = (
+            &'a yog_codegen_ys::interop::RequestBinding,
+            &'a yog_codegen_ys::object_import::ObjectImports,
+        ),
+    >,
 ) -> Result<BTreeMap<String, String>, String> {
     use yog_codegen_ys::interop::ResultBinding;
     let mut generated = BTreeMap::new();
     let mut record_contracts = BTreeMap::new();
     let mut enum_contracts = BTreeMap::new();
-    let mut classes: BTreeMap<&str, (&str, BTreeMap<&str, &ResultBinding>)> = BTreeMap::new();
-    for plan in plans {
+    let mut classes: BTreeMap<&str, (&str, BTreeMap<&str, String>)> = BTreeMap::new();
+    let value_methods = plans.iter().map(|plan| {
         let binding = &plan.generated.binding;
-        let (provider, _) = yog_ids::split(&binding.address);
+        Ok::<_, String>((
+            binding.address.as_str(),
+            binding.class_name.as_str(),
+            binding.method_name.as_str(),
+            binding.method_source(),
+            binding.enums.as_slice(),
+            binding.records.as_slice(),
+        ))
+    });
+    let object_methods = factories.into_iter().map(|(binding, objects)| {
+        Ok::<_, String>((
+            binding.address.as_str(),
+            binding.class_name.as_str(),
+            binding.method_name.as_str(),
+            binding.object_method_source(objects)?,
+            binding.enums.as_slice(),
+            binding.records.as_slice(),
+        ))
+    });
+    for method in value_methods.chain(object_methods) {
+        let (address, class, name, source, enums, records) = method?;
+        let (provider, _) = yog_ids::split(address);
         let (owner, methods) = classes
-            .entry(binding.class_name.as_str())
+            .entry(class)
             .or_insert_with(|| (provider, BTreeMap::new()));
         if *owner != provider {
             return Err("conflicting verified import class providers".into());
         }
-        if methods.insert(&binding.method_name, binding).is_some() {
+        if methods.insert(name, source).is_some() {
             return Err("duplicate verified import method".into());
         }
-        for enumeration in &binding.enums {
+        for enumeration in enums {
             if let Some(previous) = enum_contracts.insert(enumeration.name.as_str(), enumeration)
                 && previous != enumeration
             {
                 return Err("conflicting verified import enum contracts".into());
             }
         }
-        for record in &binding.records {
+        for record in records {
             if let Some(previous) = record_contracts.insert(record.name.as_str(), record)
                 && previous != record
             {
@@ -118,7 +152,7 @@ pub(super) fn import_declarations(
         if generated
             .insert(
                 format!("{name}.ys"),
-                ResultBinding::class_source(name, methods.into_values()),
+                ResultBinding::class_methods_source(name, methods.into_values()),
             )
             .is_some()
         {
@@ -134,7 +168,20 @@ pub(super) fn project_declarations(
     plans: &[NativeImportPlan],
     local: &super::LocalBindings,
 ) -> Result<BTreeMap<String, String>, String> {
-    let mut generated = import_declarations(plans)?;
+    project_declarations_with_objects(plans, local, std::iter::empty())
+}
+
+pub(super) fn project_declarations_with_objects<'a>(
+    plans: &'a [NativeImportPlan],
+    local: &super::LocalBindings,
+    factories: impl IntoIterator<
+        Item = (
+            &'a yog_codegen_ys::interop::RequestBinding,
+            &'a yog_codegen_ys::object_import::ObjectImports,
+        ),
+    >,
+) -> Result<BTreeMap<String, String>, String> {
+    let mut generated = import_declarations_with_objects(plans, factories)?;
     for (name, source) in local.declarations() {
         if generated.insert(name, source).is_some() {
             return Err("local native exports collide with a dependency import".into());
@@ -162,6 +209,17 @@ pub(super) fn lower_project_snapshot(
     plans: &[NativeImportPlan],
     local: &super::LocalBindings,
     generated: &BTreeMap<String, String>,
+) -> Result<RustSource, Vec<Diagnostic>> {
+    lower_project_snapshot_with_objects(files, force_runtime, plans, local, generated, None)
+}
+
+pub(super) fn lower_project_snapshot_with_objects(
+    files: &[NativeSource<'_>],
+    force_runtime: Option<bool>,
+    plans: &[NativeImportPlan],
+    local: &super::LocalBindings,
+    generated: &BTreeMap<String, String>,
+    objects: Option<&super::NativeObjectProxies>,
 ) -> Result<RustSource, Vec<Diagnostic>> {
     if files.is_empty() {
         return Err(native_error(
@@ -223,10 +281,10 @@ pub(super) fn lower_project_snapshot(
         return Err(problems);
     }
     match force_runtime {
-        Some(runtime) => lower_checked(&checked, runtime, plans, generated, local),
-        None => match lower_checked(&checked, false, plans, generated, local) {
+        Some(runtime) => lower_checked(&checked, runtime, plans, generated, local, objects),
+        None => match lower_checked(&checked, false, plans, generated, local, objects) {
             Ok(ready) => Ok(ready),
-            Err(_) => lower_checked(&checked, true, plans, generated, local),
+            Err(_) => lower_checked(&checked, true, plans, generated, local, objects),
         },
     }
 }
@@ -289,6 +347,7 @@ fn lower_checked(
     plans: &[NativeImportPlan],
     generated: &BTreeMap<String, String>,
     local: &super::LocalBindings,
+    objects: Option<&super::NativeObjectProxies>,
 ) -> Result<RustSource, Vec<Diagnostic>> {
     let mut code = String::new();
     let mut tasks = super::ready_task::Requirements::default();
@@ -314,6 +373,7 @@ fn lower_checked(
         pending_tasks,
         flat_symbol_conflicts: flat_symbol_conflicts(checked, generated),
         verified_imports: plans,
+        object_proxies: objects,
         local_bindings: local.owners(),
         ..Default::default()
     };
@@ -382,6 +442,19 @@ fn lower_checked(
             )
             .map_err(|detail| native_error("<imports>", detail))?,
         );
+        if let Some(objects) = objects {
+            let used = classes.used_object_factories.borrow();
+            if !used.is_empty() {
+                prelude.push_str(&objects.code);
+                for (index, _, _, _, source) in objects.checked_factories() {
+                    if used.contains(&index) {
+                        prelude.push_str(&format!(
+                            "mod yog_object_factory_{index} {{\n{source}\n}}\n"
+                        ));
+                    }
+                }
+            }
+        }
         for range in fragments.values_mut() {
             range.start += prelude.len();
             range.end += prelude.len();
@@ -398,6 +471,7 @@ fn lower_checked(
         });
         output.requires_sdk = classes.uses_sdk.get()
             || !classes.used_verified_imports.borrow().is_empty()
+            || !classes.used_object_factories.borrow().is_empty()
             || !local.is_empty();
         Ok(output.finish())
     } else {

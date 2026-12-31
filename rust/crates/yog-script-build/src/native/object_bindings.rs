@@ -324,6 +324,9 @@ type FactoryBinding = Result<(RequestBinding, String)>;
 /// types; all of them share the same SDK owner rather than own user state.
 pub struct NativeObjectProxies {
     factories: BTreeMap<String, FactoryBinding>,
+    factory_results: BTreeMap<String, (Type, bool)>,
+    view_types: BTreeMap<String, Type>,
+    view_lineage: Vec<(Type, Vec<Type>)>,
     pub code: String,
     pub views: BTreeMap<String, String>,
 }
@@ -338,6 +341,27 @@ impl NativeObjectProxies {
             .get(address)
             .cloned()
             .ok_or("missing checked live object result")?
+    }
+
+    pub(super) fn checked_factories(
+        &self,
+    ) -> impl Iterator<Item = (usize, &RequestBinding, &Type, bool, &str)> {
+        self.factories
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (address, binding))| {
+                let (request, source) = binding.as_ref().ok()?;
+                let (view, nullable) = self.factory_results.get(address)?;
+                Some((index, request, view, *nullable, source.as_str()))
+            })
+    }
+
+    /// A readonly loan to an inherited interface uses the same facade
+    /// and existing authority. It is not a request for an independent view.
+    pub(super) fn permits_readonly_loan(&self, receiver: &Type, target: &Type) -> bool {
+        self.view_lineage
+            .iter()
+            .any(|(view, bases)| view == receiver && bases.contains(target))
     }
 
     pub(super) fn attach_factories(
@@ -357,6 +381,12 @@ impl NativeObjectProxies {
                     super::import_plan::object_factory(provider, result, request, &self.views)?;
                 Ok((request.clone(), code))
             })();
+            if binding.is_ok()
+                && let Some(view) = self.view_types.get(&result.identity)
+            {
+                self.factory_results
+                    .insert(result.address.clone(), (view.clone(), result.nullable));
+            }
             self.factories.insert(result.address.clone(), binding);
         }
     }
@@ -416,6 +446,27 @@ pub(super) fn render_proxies(
     }
     Ok(NativeObjectProxies {
         factories: BTreeMap::new(),
+        factory_results: BTreeMap::new(),
+        view_types: plans
+            .iter()
+            .map(|(identity, plan)| (identity.clone(), plan.receiver.clone()))
+            .collect(),
+        view_lineage: plans
+            .values()
+            .map(|plan| {
+                let bases = plan
+                    .lineage
+                    .iter()
+                    .map(|identity| {
+                        lineage
+                            .get(identity)
+                            .cloned()
+                            .ok_or_else(|| "missing checked loan lineage".to_owned())
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Ok((plan.receiver.clone(), bases))
+            })
+            .collect::<Result<Vec<_>>>()?,
         code,
         views,
     })

@@ -55,6 +55,7 @@ fn find(tag: String, present: bool) -> Option<yog_api::ObjectLease> {
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("second") {
         assert!(unsafe { yog_mod_register_v2(&API, c"second".as_ptr()) });
+        // ORDINARY_SECOND
         assert!(consumer::open_factory::invoke(17).is_none());
         let mut view = consumer::second_factory::invoke(17).unwrap();
         assert_eq!(consumer::YsReader::ys_Count(&view), 17);
@@ -78,6 +79,7 @@ fn main() {
     let local = __yog_own_Echo(YsEcho::new());
     // LOCAL_CALLS
     assert!(unsafe { yog_mod_register_v2(&API, c"test".as_ptr()) });
+    // ORDINARY_TEST
     let local_export = RemoteObjectLease::adopt_provider("test", local.publish("IEcho<i32>").unwrap()).unwrap();
     let local_export_count = local_export.retain_view("test", "ICount").unwrap();
     assert_eq!(local_export_count.call_method::<_, i32>("test", "ICount::Count():i32", Empty {}), Some(11));

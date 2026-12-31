@@ -111,6 +111,18 @@ impl ObjectImports {
         self.results.values()
     }
 
+    /// Reconstruct the verified factory result spelling using the same
+    /// token validation as interface declarations. The project checker
+    /// separately resolves the exact closed nominal identity.
+    pub fn result_source(&self, address: &str) -> Result<String, String> {
+        let result = self.result(address).ok_or("unknown object factory")?;
+        let mut source = declarations::ty(&result.identity, &[])?;
+        if result.nullable {
+            source.push('?');
+        }
+        Ok(source)
+    }
+
     pub fn result(&self, address: &str) -> Option<&ObjectResultContract> {
         self.results.get(address)
     }

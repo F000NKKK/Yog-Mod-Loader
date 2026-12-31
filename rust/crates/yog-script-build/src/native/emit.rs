@@ -163,6 +163,9 @@ pub(super) struct Scope<'a> {
     pub(super) borrowed_text: BTreeSet<usize>,
     pub(super) vector_locals: BTreeSet<usize>,
     pub(super) import_result_locals: BTreeSet<usize>,
+    /// Owned object references keep one SDK instance across lexical aliases.
+    pub(super) owned_object_locals: BTreeSet<usize>,
+    pub(super) mutable_object_locals: BTreeSet<usize>,
     /// Immutable constructed imported records, keyed by checked local binding.
     pub(super) verified_record_locals: BTreeSet<usize>,
     pub(super) verified_compound_locals: BTreeSet<usize>,
@@ -445,6 +448,32 @@ impl Scope<'_> {
                 .collect::<Result<Vec<_>>>()
                 .map(|args| trait_layout(&name.text, &args, false)),
         )
+    }
+
+    pub(super) fn owned_object(&self, expr: &Expr, types: &Types) -> bool {
+        types
+            .local_binding(expr)
+            .is_some_and(|binding| self.owned_object_locals.contains(&binding))
+    }
+
+    /// Only a checked owned facade can lend an inherited readonly view.
+    /// Both argument lowering and final call validation use this same rule.
+    fn object_loan_matches(&self, arg: &ast::Arg, wanted: &Type, types: &Types) -> bool {
+        self.owned_object(&arg.value, types)
+            && types.of(&arg.value).is_some_and(|actual| {
+                actual == wanted
+                    || arg.pass == Some(Pass::In)
+                        && self
+                            .classes
+                            .and_then(|classes| classes.object_proxies)
+                            .is_some_and(|proxies| proxies.permits_readonly_loan(actual, wanted))
+            })
+    }
+
+    fn mutable_object(&self, expr: &Expr, types: &Types) -> bool {
+        types
+            .local_binding(expr)
+            .is_some_and(|binding| self.mutable_object_locals.contains(&binding))
     }
 
     fn borrowed_interface<'a>(
@@ -1323,6 +1352,11 @@ fn call(
     {
         return result;
     }
+    if let Some(result) =
+        super::verified_import::factory_call(expression_node, callee, args, types, scope)
+    {
+        return result;
+    }
     if let Some(result) = super::rust_import::result::method(expression_node, types, scope) {
         return result;
     }
@@ -1400,6 +1434,25 @@ fn call(
             }
             if let Some(argument) = super::di::argument(arg, types, scope) {
                 return argument;
+            }
+            if scope.owned_object(&arg.value, types) {
+                let wanted = resolved
+                    .and_then(|m| m.taken.get(index))
+                    .ok_or("missing checked object loan contract")?;
+                if !scope.object_loan_matches(arg, wanted, types) {
+                    return Err(
+                        "native object loan requires an exact or inherited readonly contract"
+                            .into(),
+                    );
+                }
+                let place = expression(&arg.value, types, scope)?;
+                return match arg.pass {
+                    Some(Pass::Ref) if scope.mutable_object(&arg.value, types) => {
+                        Ok(format!("&mut {place}"))
+                    }
+                    Some(Pass::In) => Ok(format!("&{place}")),
+                    _ => Err("native object loan requires explicit access mode".into()),
+                };
             }
             if scope.borrowed_interface(&arg.value, types).is_some() {
                 if resolved.and_then(|m| m.taken.get(index)) != types.of(&arg.value) {
@@ -1592,7 +1645,7 @@ fn call(
         );
     }
     if let Some(expr) = receiver
-        && scope.borrowed_interface(expr, types).is_some()
+        && (scope.borrowed_interface(expr, types).is_some() || scope.owned_object(expr, types))
     {
         // The resolver chose the declaring contract, which may be an
         // inherited interface rather than the receiver's outer view.
@@ -1636,10 +1689,17 @@ fn call(
             return Err("native interface call does not match the resolved result".into());
         }
         let (symbol, readonly) = super::class::interfaces::call_slot(declaration, slot)?;
-        if !readonly && !scope.mutable_borrowed_parameter(expr, types) {
+        let owned = scope.owned_object(expr, types);
+        if !readonly
+            && !scope.mutable_object(expr, types)
+            && !scope.mutable_borrowed_parameter(expr, types)
+        {
             return Err("native readonly interface loan cannot call a mutating method".into());
         }
-        let value = expression(expr, types, scope)?;
+        let mut value = expression(expr, types, scope)?;
+        if owned {
+            value = format!("{}{value}", if readonly { "&" } else { "&mut " });
+        }
         let interface = scope.interface_layout(owner, interface_args, true)?;
         return Ok(format!(
             "{interface}::{symbol}({value}{})",
@@ -1794,6 +1854,7 @@ fn call(
         || args.iter().zip(&method.taken).any(|(arg, expected)| {
             types.of(&arg.value) != Some(expected)
                 && collections::borrowed_view(arg, expected, types, scope).is_none()
+                && !scope.object_loan_matches(arg, expected, types)
         })
         || result_type != &method.ret
     {

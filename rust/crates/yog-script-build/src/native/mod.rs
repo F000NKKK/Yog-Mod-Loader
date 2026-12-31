@@ -62,6 +62,8 @@ struct PublicClassMembers<'a> {
     flat_symbol_conflicts: BTreeSet<(FlatSymbolKind, &'a str)>,
     stateless_value_borrows: BTreeMap<(&'a str, &'a str), BTreeSet<usize>>,
     verified_imports: &'a [NativeImportPlan],
+    object_proxies: Option<&'a NativeObjectProxies>,
+    used_object_factories: std::cell::RefCell<BTreeSet<usize>>,
     used_verified_imports: std::cell::RefCell<BTreeSet<usize>>,
     used_verified_records: std::cell::RefCell<BTreeSet<(usize, String)>>,
     rust_imports: BTreeMap<&'a str, BTreeSet<&'a str>>,

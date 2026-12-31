@@ -207,12 +207,13 @@ pub(super) fn owned_list_value(
     }
     let (_, plan, record) = owned_list_record(name, scope)
         .ok_or("imported record list requires finite owned layout")?;
-    Arguments {
-        plan,
+    Arguments::new(
+        &plan.generated.binding.records,
+        &plan.generated.binding.enums,
         types,
         scope,
-        owned_text: true,
-    }
+        true,
+    )
     .construct(record, value)
 }
 
@@ -274,12 +275,13 @@ pub(super) fn loan_argument(
                 format!("&{place}")
             });
         }
-        let generator = Arguments {
-            plan,
+        let generator = Arguments::new(
+            &plan.generated.binding.records,
+            &plan.generated.binding.enums,
             types,
             scope,
-            owned_text: false,
-        };
+            false,
+        );
         Ok(format!("&({})", generator.construct(record, &arg.value)?))
     })())
 }
@@ -316,18 +318,150 @@ pub(super) fn call(
         {
             return Err("verified Rust import requires its exact stateless signature".into());
         }
-        let generator = Arguments {
-            plan,
+        let generator = Arguments::new(
+            &plan.generated.binding.records,
+            &plan.generated.binding.enums,
             types,
             scope,
-            owned_text: false,
+            false,
+        );
+        let values = generator.checked_values(args, &binding.parameters, &method.taken)?;
+        scope
+            .host_services
+            .ok_or("verified import requires SDK")?
+            .set(true);
+        scope
+            .classes
+            .ok_or("verified import requires project scope")?
+            .used_verified_imports
+            .borrow_mut()
+            .insert(index);
+        Ok(format!(
+            "yog_verified_import_{index}::invoke({})",
+            values.join(", ")
+        ))
+    })())
+}
+
+/// Select the factory through the ordinary checked method use. The identity
+/// comes from the resolved interface, not the factory's untrusted spelling.
+pub(super) fn factory_call(
+    e: &Expr,
+    callee: &Expr,
+    args: &[Arg],
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    let method = types.method(e)?;
+    let classes = scope.classes?;
+    let (index, request, view, nullable, _) =
+        classes
+            .object_proxies?
+            .checked_factories()
+            .find(|(_, request, _, _, _)| {
+                method.owner.as_deref() == Some(request.class_name.as_str())
+                    && method.name == request.method_name
+            })?;
+    Some((|| {
+        let ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } = &callee.kind
+        else {
+            return Err("object factory requires its generated class receiver".into());
         };
-        let values = args
+        if scope.host_services.is_none()
+            || scope.stateless_mod.is_none()
+            || method.owner_arity != 0
+            || method.overload != 0
+            || method.generics != 0
+            || method.extension
+            || method.rest_from.is_some()
+            || !matches!(&expr.kind, ExprKind::Ident(owner) if owner == &request.class_name && !types.is_local(expr))
+            || name.text != request.method_name
+            || method.taken_result != *view
+            || types.of(e) != Some(view)
+            || nullable
+        {
+            return Err("object factory requires an exact nonnullable stateless signature".into());
+        }
+        // Project-owned record carriers must be unified before they can
+        // cross this path. Never silently clone or reinterpret them.
+        if !request.records.is_empty() || !request.enums.is_empty() {
+            return Err("object factory request requires a shared verified carrier".into());
+        }
+        let generator = Arguments::new(&request.records, &request.enums, types, scope, false);
+        let values = generator.checked_values(args, &request.parameters, &method.taken)?;
+        scope.require_sdk_dependency()?;
+        scope.host_services.unwrap().set(true);
+        classes.used_object_factories.borrow_mut().insert(index);
+        Ok(format!(
+            "yog_object_factory_{index}::invoke({}).expect(\"object transport failed\")",
+            values.join(", ")
+        ))
+    })())
+}
+
+pub(super) fn is_factory_result(value: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
+    let Some(method) = types.method(value) else {
+        return false;
+    };
+    scope
+        .classes
+        .and_then(|classes| classes.object_proxies)
+        .is_some_and(|proxies| {
+            proxies
+                .checked_factories()
+                .any(|(_, request, view, nullable, _)| {
+                    !nullable
+                        && method.owner.as_deref() == Some(request.class_name.as_str())
+                        && method.name == request.method_name
+                        && types.of(value) == Some(view)
+                })
+        })
+}
+
+struct Arguments<'a, 's> {
+    records: &'a [RecordBinding],
+    enums: &'a [EnumBinding],
+    types: &'s Types,
+    scope: &'s Scope<'a>,
+    owned_text: bool,
+}
+
+impl<'a, 's> Arguments<'a, 's> {
+    fn new(
+        records: &'a [RecordBinding],
+        enums: &'a [EnumBinding],
+        types: &'s Types,
+        scope: &'s Scope<'a>,
+        owned_text: bool,
+    ) -> Self {
+        Self {
+            records,
+            enums,
+            types,
+            scope,
+            owned_text,
+        }
+    }
+
+    fn checked_values(
+        &self,
+        args: &[Arg],
+        parameters: &[FieldBinding],
+        taken: &[Type],
+    ) -> Result<Vec<String>> {
+        if args.len() != parameters.len() || args.len() != taken.len() {
+            return Err("verified Rust import argument count mismatch".into());
+        }
+        args
             .iter()
-            .zip(&binding.parameters)
-            .zip(&method.taken)
+            .zip(parameters)
+            .zip(taken)
             .map(|((arg, field), wanted)| {
-                let actual = types.of(&arg.value);
+                let actual = self.types.of(&arg.value);
                 let optional_value = match (&field.layout, wanted) {
                     (RustLayout::Optional { of }, Type::Nullable(item)) => {
                         (actual == Some(item.as_ref()) || actual == Some(&Type::Null))
@@ -351,34 +485,11 @@ pub(super) fn call(
                 if actual != Some(wanted) && !optional_value && !tuple_expression {
                     return Err("verified Rust import argument type mismatch".into());
                 }
-                generator.request_value(arg, field)
+                self.request_value(arg, field)
             })
-            .collect::<Result<Vec<_>>>()?;
-        scope
-            .host_services
-            .ok_or("verified import requires SDK")?
-            .set(true);
-        scope
-            .classes
-            .ok_or("verified import requires project scope")?
-            .used_verified_imports
-            .borrow_mut()
-            .insert(index);
-        Ok(format!(
-            "yog_verified_import_{index}::invoke({})",
-            values.join(", ")
-        ))
-    })())
-}
+            .collect::<Result<Vec<_>>>()
+    }
 
-struct Arguments<'a, 's> {
-    plan: &'a NativeImportPlan,
-    types: &'s Types,
-    scope: &'s Scope<'a>,
-    owned_text: bool,
-}
-
-impl Arguments<'_, '_> {
     fn request_value(&self, arg: &Arg, field: &FieldBinding) -> Result<String> {
         if let Some((element, shape, optional)) = field.list_request() {
             if arg.name.is_some()
@@ -478,9 +589,6 @@ impl Arguments<'_, '_> {
             }
             RustLayout::UnitEnum { name, .. } => {
                 let enumeration = self
-                    .plan
-                    .generated
-                    .binding
                     .enums
                     .iter()
                     .find(|e| &e.wire_name == name)
@@ -523,9 +631,6 @@ impl Arguments<'_, '_> {
             }
             RustLayout::Record { name, .. } => {
                 let record = self
-                    .plan
-                    .generated
-                    .binding
                     .records
                     .iter()
                     .find(|r| &r.wire_name == name)
@@ -611,9 +716,6 @@ impl Arguments<'_, '_> {
             RustLayout::UnitEnum { .. } => Ok(place.to_owned()),
             RustLayout::Record { name, .. } => {
                 let record = self
-                    .plan
-                    .generated
-                    .binding
                     .records
                     .iter()
                     .find(|r| &r.wire_name == name)
@@ -677,12 +779,13 @@ pub(super) fn constructed_local(
         {
             return Err("verified constructed record requires an immutable exact stateless local".into());
         }
-        let generator = Arguments {
-            plan,
+        let generator = Arguments::new(
+            &plan.generated.binding.records,
+            &plan.generated.binding.enums,
             types,
             scope,
-            owned_text: false,
-        };
+            false,
+        );
         let code = generator.construct(record, value)?;
         scope.require_sdk_dependency()?;
         classes
