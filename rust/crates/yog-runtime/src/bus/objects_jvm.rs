@@ -6,7 +6,7 @@ use jni::{jni_sig, jni_str};
 use yog_abi::{YogStatus, status};
 use yog_data::Schema;
 use yog_event::Message;
-use yog_event::bus::{ObjectLease, OpenObjectSpace};
+use yog_event::bus::{ObjectArgument, ObjectLease, OpenObjectSpace};
 
 use super::{ROUTER, java};
 
@@ -147,6 +147,47 @@ fn live_object_leases_cross_jvm_bus_and_retirement() {
                 (status::OK, Some(None))
             );
         }
+        // The native caller serializes the shared ObjectArgument shape.
+        // A separate JVM consumer generation retains the actual provider's
+        // live object without adopting the caller's lease.
+        env.call_static_method(
+            jni_str!("dev/yog/ObjectProbe"),
+            jni_str!("registerArgumentConsumer"),
+            jni_sig!("()V"),
+            &[],
+        )
+        .unwrap();
+        let (_, frame) = request("test:object/open", &());
+        let sender = ObjectLease::from_bytes(&frame).unwrap();
+        let argument = ObjectArgument {
+            provider: "test".into(),
+            reference: sender.clone(),
+        };
+        let (st, frame) = request("test:object/accept-argument", &argument);
+        assert_eq!(st, status::OK);
+        let recipient = Option::<ObjectLease>::from_bytes(&frame).unwrap().unwrap();
+        assert_eq!(
+            (recipient.space, recipient.object, &recipient.contract),
+            (sender.space, sender.object, &sender.contract)
+        );
+        assert_ne!(recipient.lease, sender.lease);
+        let (_, frame) = request(&release, &sender);
+        assert_eq!(bool::from_bytes(&frame), Some(true));
+        let (st, frame) = request("test:object/accept-argument", &argument);
+        assert_eq!(
+            (st, Option::<ObjectLease>::from_bytes(&frame)),
+            (status::OK, Some(None))
+        );
+        env.call_static_method(
+            jni_str!("dev/yog/ObjectProbe"),
+            jni_str!("checkArgument"),
+            jni_sig!("()V"),
+            &[],
+        )
+        .unwrap();
+        let (_, frame) = request(&release, &recipient);
+        assert_eq!(bool::from_bytes(&frame), Some(false));
+
         let next = yog_ids::object_method_address("test", &original.contract, MEMBER).unwrap();
         let next_view = yog_ids::object_method_address("test", &view.contract, MEMBER).unwrap();
         let ready = yog_ids::object_method_address("test", &original.contract, READY).unwrap();

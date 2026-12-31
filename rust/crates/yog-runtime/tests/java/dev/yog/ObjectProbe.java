@@ -3,6 +3,7 @@ package dev.yog;
 import dev.yog.api.YogObjectStore;
 import dev.yog.api.YogRemoteObjectLease;
 import dev.yog.bus.YogTypes.ObjectLease;
+import dev.yog.bus.YogTypes.ObjectArgument;
 import dev.yog.data.YogFrame;
 import java.util.List;
 
@@ -13,6 +14,8 @@ public final class ObjectProbe {
     private static final String MEMBER = "Next(i64):Probe.Row?";
     private static final String READY = "Ready():bool";
     private static Object owner;
+    private static Object argumentConsumer;
+    private static YogRemoteObjectLease receivedArgument;
 
     private record Row(String name, long value) {}
     private interface Cursor<T> { T next(); }
@@ -67,6 +70,34 @@ public final class ObjectProbe {
             }
             return null;
         });
+    }
+
+    public static void registerArgumentConsumer() {
+        argumentConsumer = new Object();
+        Generations.within(argumentConsumer, () -> {
+            if (!YogBus.provide(YogBus.resolve("test:object/accept-argument"), (in, out) -> {
+                var argument = ObjectArgument.fromFrame(in);
+                var received = YogRemoteObjectLease.retainArgument(argument, CONTRACT);
+                var reply = out.frame();
+                reply.putBool(received != null);
+                if (received != null) {
+                    if (receivedArgument != null) receivedArgument.close();
+                    receivedArgument = received;
+                    received.reference().pack(reply);
+                }
+                return YogBus.OK;
+            })) throw new AssertionError("argument route not registered");
+            return null;
+        });
+    }
+
+    public static void checkArgument() {
+        var received = receivedArgument;
+        if (received == null || !received.callMethod("test", READY, p -> {}).ok())
+            throw new AssertionError("independent recipient lost caller's object");
+        Generations.retire(argumentConsumer);
+        if (received.reference() != null) throw new AssertionError("recipient did not release its lease");
+        receivedArgument = null;
     }
 
     public static void consumerLifetime() {

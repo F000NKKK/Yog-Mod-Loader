@@ -9,6 +9,7 @@ import dev.yog.data.YogFrame;
 import dev.yog.data.YogData;
 import java.util.function.Consumer;
 import dev.yog.bus.YogTypes.ObjectLease;
+import dev.yog.bus.YogTypes.ObjectArgument;
 
 import java.lang.ref.Cleaner;
 import java.lang.ref.WeakReference;
@@ -183,6 +184,26 @@ public final class YogRemoteObjectLease implements AutoCloseable {
         if (reference == null || contract == null || contract.isEmpty()
                 || !state.address.equals(provider + YogNames.Sep.NAMESPACE
                 + YogNames.ObjectLease.RELEASE)) return null;
+        ObjectLease owned = retainReference(provider, reference, contract);
+        // A cast retains the consumer that owns the source reference,
+        // even when an async continuation runs outside its entry point.
+        return owned == null ? null : state.scope.adopt(state.address, owned);
+    }
+
+    /** Retain a caller-owned argument in the receiving generation. Never
+     * adopt its existing lease: the sender still owns that lease. */
+    public static YogRemoteObjectLease retainArgument(ObjectArgument argument, String contract) {
+        if (argument == null || argument.reference() == null || contract == null
+                || !contract.equals(argument.reference().contract())) return null;
+        ObjectLease owned = retainReference(argument.provider(), argument.reference(), contract);
+        return owned == null ? null : adoptProvider(argument.provider(), owned);
+    }
+
+    private static ObjectLease retainReference(String provider, ObjectLease reference, String contract) {
+        if (provider == null || !provider.matches("[a-z0-9_.-]+")
+                || reference == null || reference.space() <= 0 || reference.object() <= 0
+                || reference.lease() <= 0 || reference.contract() == null
+                || reference.contract().isEmpty() || contract == null || contract.isEmpty()) return null;
         int target = YogBus.resolve(provider + YogNames.Sep.NAMESPACE + YogNames.ObjectLease.VIEW);
         var p = YogFrame.Packer.take();
         try {
@@ -207,9 +228,7 @@ public final class YogRemoteObjectLease implements AutoCloseable {
             if (owned.space() != reference.space() || owned.object() != reference.object()
                     || owned.lease() <= 0 || owned.lease() == reference.lease()
                     || !owned.contract().equals(contract)) return null;
-            // A cast retains the consumer that owns the source reference,
-            // even when an async continuation runs outside its entry point.
-            return state.scope.adopt(state.address, owned);
+            return owned;
         } catch (YogData.DecodeException e) {
             return null;
         }

@@ -119,3 +119,12 @@ pub struct ObjectLease {
     /// Fully qualified, closed interface/type contract.
     pub contract: String,
 }
+
+/// A borrowed live object argument, carrying its actual provider and view.
+/// The sender retains the lease during dispatch; a receiver must acquire
+/// independent authority before keeping the instance.
+#[derive(Debug, Clone, PartialEq, Eq, Schema)]
+pub struct ObjectArgument {
+    pub provider: String,
+    pub reference: ObjectLease,
+}

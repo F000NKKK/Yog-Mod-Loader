@@ -5068,6 +5068,95 @@ public final class YogTypes {
         }
     }
 
+    /** A borrowed live object argument, carrying its actual provider and view. The sender retains the lease during dispatch; a receiver must acquire independent authority before keeping the instance. */
+    public record ObjectArgument(String provider, YogTypes.ObjectLease reference) {
+        public java.util.Map<String, Object> toData() {
+            java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+            m.put("provider", provider);
+            m.put("reference", reference.toData());
+            return m;
+        }
+
+        public static ObjectArgument fromData(Object data) {
+            java.util.Map<String, Object> m = YogData.map(data);
+            return new ObjectArgument(YogData.str(m.get("provider"), ""), YogTypes.ObjectLease.fromData(m.get("reference")));
+        }
+
+        public static ObjectArgument fromBytes(byte[] bytes) {
+            return fromData(YogData.decode(bytes));
+        }
+
+        public void pack(YogFrame.Packer p) {
+            int at = p.begin();
+            p.putStr(this.provider);
+            this.reference.pack(p);
+            p.end(at);
+        }
+
+        public static ObjectArgument unpack(YogFrame.Unpacker u) {
+            int end = u.begin();
+            String f_provider = u.more(end) ? u.getStr() : "";
+            YogTypes.ObjectLease f_reference = u.more(end) ? YogTypes.ObjectLease.unpack(u) : null;
+            u.leave(end);
+            return new ObjectArgument(f_provider, f_reference);
+        }
+
+        public byte[] toFrame() {
+            YogFrame.Packer p = new YogFrame.Packer();
+            pack(p);
+            return p.finish();
+        }
+
+        /** Packed by one of this thread's packers: what the bus sends in place. */
+        public YogFrame.Packer packedFrame() {
+            YogFrame.Packer p = YogFrame.Packer.take();
+            pack(p);
+            return p;
+        }
+
+        public static ObjectArgument fromFrame(byte[] bytes) {
+            return readFrame(new YogFrame.Unpacker(bytes));
+        }
+
+        /** Read where the message is (the arena, in place). */
+        public static ObjectArgument fromFrame(YogMessage m) {
+            return readFrame(m.frame());
+        }
+
+        private static ObjectArgument readFrame(YogFrame.Unpacker u) {
+            ObjectArgument v = unpack(u);
+            u.finish();
+            return v;
+        }
+
+        /** {@code ObjectArgument} read where its frame is, each field when it's asked for ({@code yog-event}'s {@code java/views.rs}). */
+        public static final class View {
+            private final YogFrame.Unpacker u;
+            private final int o0;
+            private final int o1;
+
+            public View(YogFrame.Unpacker u) {
+                this.u = u;
+                int end = u.begin();
+                if (u.more(end)) { o0 = u.position(); u.getU(); } else { o0 = -1; }
+                if (u.more(end)) { o1 = u.position(); { int r0 = u.begin(); u.leave(r0); } } else { o1 = -1; }
+                u.leave(end);
+            }
+
+            public String provider() {
+                if (o0 < 0) return "";
+                u.seek(o0);
+                return u.getStr();
+            }
+
+            public YogTypes.ObjectLease.View reference() {
+                if (o1 < 0) return null;
+                u.seek(o1);
+                return new YogTypes.ObjectLease.View(u);
+            }
+        }
+    }
+
     /** How a hanging entity hangs: on which side, how big, and the item it was placed from (what it drops) — its entity data `yog:hanging` (`yog_ids::yog::HANGING`), which the host keeps up to date. */
     public record Hanging(String facing, long width, long height, String item, String nbt) {
         public java.util.Map<String, Object> toData() {

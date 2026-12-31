@@ -301,6 +301,7 @@ fn unique(records: &[StructShape]) {
 /// Java builds them too.
 const PAYLOADS: &[fn() -> Shape] = &[
     <crate::bus::ObjectLease as yog_data::Schema>::shape,
+    <crate::bus::ObjectArgument as yog_data::Schema>::shape,
     <crate::entity::Hanging as yog_data::Schema>::shape,
     // The content the runtime hands the hosts at registration (`content_blob`).
     <crate::content::Content as yog_data::Schema>::shape,

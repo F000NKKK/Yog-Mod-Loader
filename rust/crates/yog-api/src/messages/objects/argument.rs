@@ -3,16 +3,7 @@
 //! independent authority before retaining the object beyond the call.
 use super::{__object_store, ObjectInstance, ObjectStore};
 use crate::{RemoteObject, RemoteObjectLease};
-use yog_event::bus::ObjectLease;
-
-/// Wire data only: never implicitly adopt or release this reference.
-/// The contract is selected by the checked method parameter.
-#[doc(hidden)]
-#[derive(Clone, Debug, PartialEq, Eq, yog_data::Schema)]
-pub struct ObjectArgument {
-    pub provider: String,
-    pub reference: ObjectLease,
-}
+use yog_event::bus::{ObjectArgument, ObjectLease};
 
 enum Pin {
     Local,
