@@ -4,7 +4,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
 };
-use yog_codegen_ys::interop::ImportMetadata;
+use yog_codegen_ys::{
+    interop::{ImportMetadata, RequestBinding},
+    object_import::ObjectImports,
+};
 use yog_data::Diagnostic;
 use yog_script_analyze::{
     Env, ObjectClassSlots, ObjectInterface, ObjectMethodSlot, Type, ast::DeclKind,
@@ -315,11 +318,52 @@ pub struct NativeObjectConsumer {
     pub proxies: NativeObjectProxies,
 }
 
+type FactoryBinding = Result<(RequestBinding, String)>;
+
 /// Compiler-only native consumer fragments. View names are internal Rust
 /// types; all of them share the same SDK owner rather than own user state.
 pub struct NativeObjectProxies {
+    provider: String,
+    factories: BTreeMap<String, FactoryBinding>,
     pub code: String,
     pub views: BTreeMap<String, String>,
+}
+
+impl NativeObjectProxies {
+    /// Generate a typed factory against this exact checked dependency.
+    /// The caller emits it as a child module of the generated compilation
+    /// unit. Successful replies contain the ordinary interface facade.
+    #[doc(hidden)]
+    pub fn factory(&self, address: &str) -> FactoryBinding {
+        self.factories
+            .get(address)
+            .cloned()
+            .ok_or("missing checked live object result")?
+    }
+
+    pub(super) fn attach_factories(
+        &mut self,
+        objects: &ObjectImports,
+        requests: &super::project_imports::ObjectRequests,
+    ) {
+        for result in objects.results() {
+            let binding = (|| {
+                let request = requests
+                    .get(&result.address)
+                    .ok_or("missing verified object request")?
+                    .as_ref()
+                    .map_err(Clone::clone)?;
+                let code = super::import_plan::object_factory(
+                    &self.provider,
+                    result,
+                    request,
+                    &self.views,
+                )?;
+                Ok((request.clone(), code))
+            })();
+            self.factories.insert(result.address.clone(), binding);
+        }
+    }
 }
 
 pub(super) fn render_proxies(
@@ -372,7 +416,12 @@ pub(super) fn render_proxies(
         );
         render_view_impls(&mut code, root, name, &members, lineage)?;
     }
-    Ok(NativeObjectProxies { code, views })
+    Ok(NativeObjectProxies {
+        provider: provider.to_owned(),
+        factories: BTreeMap::new(),
+        code,
+        views,
+    })
 }
 
 fn render_view_impls(

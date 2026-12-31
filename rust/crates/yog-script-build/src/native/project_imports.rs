@@ -7,7 +7,7 @@ use std::{
 };
 
 use yog_codegen_ys::{
-    interop::{GeneratedImport, ImportMetadata, decode_import_metadata},
+    interop::{GeneratedImport, ImportMetadata, RequestBinding, decode_import_metadata},
     object_import::ObjectImports,
 };
 use yog_data::{Diagnostic, Schema};
@@ -125,11 +125,16 @@ impl DependencyImportSnapshot {
     }
 }
 
+/// The resolved request side of a live export, independently checked against
+/// the actual compiled Schema. Unsupported shapes stay explicit.
+pub(super) type ObjectRequests = BTreeMap<String, Result<RequestBinding, String>>;
+
 /// A verified immutable snapshot of the native import selections.
 #[derive(Default)]
 pub struct ProjectImports {
     plans: Vec<NativeImportPlan>,
     objects: BTreeMap<String, ObjectImports>,
+    object_requests: BTreeMap<String, ObjectRequests>,
     local: super::LocalBindings,
     declarations: BTreeMap<String, String>,
     unsupported: BTreeMap<String, String>,
@@ -189,6 +194,24 @@ impl ProjectImports {
             .is_some_and(|prior| prior != &objects)
         {
             return Err(format!("resolved object contract for {mod_id} changed"));
+        }
+        let object_requests: ObjectRequests = objects
+            .results()
+            .map(|result| {
+                (
+                    result.address.clone(),
+                    RequestBinding::from_metadata(metadata, &result.address, &class),
+                )
+            })
+            .collect();
+        if self
+            .object_requests
+            .get(mod_id)
+            .is_some_and(|prior| prior != &object_requests)
+        {
+            return Err(format!(
+                "resolved object request contract for {mod_id} changed"
+            ));
         }
         let mut addresses = std::collections::BTreeSet::new();
         let mut next = Vec::new();
@@ -255,6 +278,8 @@ impl ProjectImports {
                 self.declarations = declarations;
                 self.unsupported.extend(unsupported);
                 self.objects.insert(mod_id.to_owned(), objects);
+                self.object_requests
+                    .insert(mod_id.to_owned(), object_requests);
                 Ok(())
             }
             Err(error) => {
@@ -360,10 +385,13 @@ impl ProjectImports {
                 }
                 selected.insert(path);
             }
-            Ok((
-                super::object_bindings::render_proxies(provider, &plans, &lineage)?,
-                selected,
-            ))
+            let mut proxies = super::object_bindings::render_proxies(provider, &plans, &lineage)?;
+            let requests = self
+                .object_requests
+                .get(provider)
+                .ok_or("missing verified object request snapshot")?;
+            proxies.attach_factories(objects, requests);
+            Ok((proxies, selected))
         };
         let (proxies, selected) =
             plan().map_err(|detail| super::native_error("<object-proxies>", detail))?;

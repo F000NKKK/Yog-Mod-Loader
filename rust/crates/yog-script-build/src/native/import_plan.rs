@@ -2,8 +2,8 @@
 //! and tagged Result retain the provider's actual Schema keys and types.
 use std::{collections::BTreeSet, fmt::Write as _};
 use yog_codegen_ys::interop::{
-    EnumBinding, FieldBinding, GeneratedImport, ImportMetadata, RecordBinding, ResultBinding,
-    RustLayout, RustScalar,
+    EnumBinding, FieldBinding, GeneratedImport, ImportMetadata, RecordBinding, RequestBinding,
+    ResultBinding, RustLayout, RustScalar,
 };
 
 use super::Result;
@@ -35,14 +35,73 @@ impl NativeImportPlan {
             .success
             .root
             .clone();
-        let rust =
-            Renderer(&generated.binding, RecordPlacement::Standalone).render(&success_shape)?;
+        let rust = Renderer::value(&generated.binding, RecordPlacement::Standalone)
+            .render(&generated.binding, &success_shape)?;
         Ok(Self {
             generated,
             rust,
             success_shape,
         })
     }
+}
+
+/// Emit the ordinary export acquisition using the same exact request schema
+/// as value imports. The SDK owns the resulting object; no lease is exposed.
+pub(super) fn object_factory(
+    provider: &str,
+    result: &yog_codegen_ys::interop::ObjectResultContract,
+    request: &RequestBinding,
+    views: &std::collections::BTreeMap<String, String>,
+) -> Result<String> {
+    if request.address != result.address {
+        return Err("unmatched live object request".into());
+    }
+    let facade = views
+        .get(&result.identity)
+        .ok_or("missing checked native object result facade")?;
+    let renderer = Renderer::request(request, RecordPlacement::Standalone);
+    let mut source = String::new();
+    for enumeration in &request.enums {
+        renderer.enumeration(&mut source, &shared_enum_name(enumeration), enumeration);
+    }
+    for record in &request.records {
+        renderer.record(
+            &mut source,
+            &renderer.record_name(&record.wire_name)?,
+            &record.fields,
+            false,
+        )?;
+    }
+    let (parameters, args) = renderer.request_source(&mut source, &request.parameters)?;
+    let (_, symbol) = yog_ids::split(&result.address);
+    let receive = format!(
+        "::yog_api::RemoteObject::receive_export({provider:?}, {symbol:?}, {:?}, &{args})",
+        result.identity
+    );
+    let convert = format!("super::{facade}::from_owner");
+    let (reply, body) = if result.nullable {
+        let receive = format!(
+            "::yog_api::RemoteObject::receive_optional_export({provider:?}, {symbol:?}, {:?}, &{args})",
+            result.identity
+        );
+        (
+            format!("Option<Option<super::{facade}>>"),
+            format!(
+                "match {receive}? {{ Some(owner) => Some(Some({convert}(owner)?)), None => Some(None) }}"
+            ),
+        )
+    } else {
+        (
+            format!("Option<super::{facade}>"),
+            format!("{receive}.and_then({convert})"),
+        )
+    };
+    writeln!(
+        source,
+        "pub fn invoke({parameters}) -> {reply} {{\n    {body}\n}}"
+    )
+    .unwrap();
+    Ok(source)
 }
 
 /// Project declarations have already verified exact equality of every
@@ -65,7 +124,7 @@ pub(super) fn project_adapters(
     let mut adapters = String::new();
     for &index in used {
         let binding = &plans[index].generated.binding;
-        let renderer = Renderer(binding, RecordPlacement::Project);
+        let renderer = Renderer::value(binding, RecordPlacement::Project);
         for enumeration in &binding.enums {
             if seen.insert(enumeration.name.clone()) {
                 renderer.enumeration(&mut records, &shared_enum_name(enumeration), enumeration);
@@ -81,7 +140,7 @@ pub(super) fn project_adapters(
                 )?;
             }
         }
-        let adapter = renderer.render(&plans[index].success_shape)?;
+        let adapter = renderer.render(binding, &plans[index].success_shape)?;
         writeln!(
             adapters,
             "mod yog_verified_import_{index} {{\n{adapter}\n}}"
@@ -90,7 +149,7 @@ pub(super) fn project_adapters(
     }
     for (index, name) in local_records {
         let binding = &plans[*index].generated.binding;
-        let renderer = Renderer(binding, RecordPlacement::Project);
+        let renderer = Renderer::value(binding, RecordPlacement::Project);
         if let Some(enumeration) = binding.enums.iter().find(|e| &e.name == name) {
             if seen.insert(name.clone()) {
                 renderer.enumeration(&mut records, &shared_enum_name(enumeration), enumeration);
@@ -124,7 +183,7 @@ pub(super) fn shared_record_name(record: &RecordBinding) -> String {
 /// Authored values, request arguments and replies all instantiate the same
 /// recursive schema renderer. Ownership changes storage, not the wire type.
 pub(super) fn owned_record_type(plan: &NativeImportPlan, record: &RecordBinding) -> Result<String> {
-    Renderer(&plan.generated.binding, RecordPlacement::Authored).record_type(
+    Renderer::value(&plan.generated.binding, RecordPlacement::Authored).record_type(
         &format!("yog_verified_records::{}", shared_record_name(record)),
         &record.fields,
         TextStorage::Owned,
@@ -135,7 +194,7 @@ pub(super) fn borrowed_record_type(
     plan: &NativeImportPlan,
     record: &RecordBinding,
 ) -> Result<String> {
-    Renderer(&plan.generated.binding, RecordPlacement::Authored).record_type(
+    Renderer::value(&plan.generated.binding, RecordPlacement::Authored).record_type(
         &format!("yog_verified_records::{}", shared_record_name(record)),
         &record.fields,
         TextStorage::Borrowed,
@@ -208,7 +267,34 @@ fn with_generics(name: &str, generics: Vec<String>) -> String {
     }
 }
 
-struct Renderer<'a>(&'a ResultBinding, RecordPlacement);
+struct Carriers<'a> {
+    records: &'a [RecordBinding],
+    enums: &'a [EnumBinding],
+}
+
+struct Renderer<'a>(Carriers<'a>, RecordPlacement);
+
+impl<'a> Renderer<'a> {
+    fn value(binding: &'a ResultBinding, placement: RecordPlacement) -> Self {
+        Self(
+            Carriers {
+                records: &binding.records,
+                enums: &binding.enums,
+            },
+            placement,
+        )
+    }
+
+    fn request(binding: &'a RequestBinding, placement: RecordPlacement) -> Self {
+        Self(
+            Carriers {
+                records: &binding.records,
+                enums: &binding.enums,
+            },
+            placement,
+        )
+    }
+}
 
 #[derive(Clone, Copy)]
 enum TextStorage {
@@ -269,8 +355,7 @@ impl TextStorage {
 }
 
 impl Renderer<'_> {
-    fn render(&self, success_shape: &ShapeNode) -> Result<String> {
-        let binding = self.0;
+    fn render(&self, binding: &ResultBinding, success_shape: &ShapeNode) -> Result<String> {
         // Compound replies retain their generated record/list Schema,
         // while errors still use the checked scalar decoder.
         if !matches!(binding.error_layout, RustLayout::Scalar { .. }) {
@@ -318,25 +403,7 @@ impl Renderer<'_> {
                 )?;
             }
         }
-        if binding.parameters.len() != 1 {
-            self.request_record(&mut source, &binding.parameters)?;
-        }
-        let parameters = binding
-            .parameters
-            .iter()
-            .enumerate()
-            .map(|(i, field)| Ok(format!("part_{i}: {}", self.request_type(field)?)))
-            .collect::<Result<Vec<_>>>()?
-            .join(", ");
-        let request = if binding.parameters.len() == 1 {
-            "part_0".into()
-        } else {
-            let fields = (0..binding.parameters.len())
-                .map(|i| format!("part_{i}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("YogImportRequest {{ {fields} }}")
-        };
+        let (parameters, request) = self.request_source(&mut source, &binding.parameters)?;
         let reply = format!("::std::result::Result<{success}, {error}>");
         let (reply, required) = if binding.optional_transport {
             (format!("::std::option::Option<{reply}>"), String::new())
@@ -352,6 +419,32 @@ impl Renderer<'_> {
         let (mod_id, symbol) = yog_ids::split(&binding.address);
         writeln!(source, "pub fn invoke({parameters}) -> {reply} {{\n    ::yog_api::{call}::<_, {success}, {error}>({mod_id:?}, {symbol:?}, &{request}){required}\n}}").unwrap();
         Ok(source)
+    }
+
+    fn request_source(
+        &self,
+        source: &mut String,
+        fields: &[FieldBinding],
+    ) -> Result<(String, String)> {
+        if fields.len() != 1 {
+            self.request_record(source, fields)?;
+        }
+        let parameters = fields
+            .iter()
+            .enumerate()
+            .map(|(i, field)| Ok(format!("part_{i}: {}", self.request_type(field)?)))
+            .collect::<Result<Vec<_>>>()?
+            .join(", ");
+        let request = if fields.len() == 1 {
+            "part_0".into()
+        } else {
+            let fields = (0..fields.len())
+                .map(|i| format!("part_{i}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("YogImportRequest {{ {fields} }}")
+        };
+        Ok((parameters, request))
     }
 
     fn record_tree(

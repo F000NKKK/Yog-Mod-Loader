@@ -38,6 +38,20 @@ struct Args<T: Schema> { value: T }
 #[data(crate = "::yog_api::yog_data")]
 struct Empty {}
 
+#[yog_api::yog_export]
+fn open(value: i32) -> yog_api::ObjectLease {
+    let owner = __yog_own_Echo(YsEcho::new());
+    let mut view = LOCAL_COMBINED_VIEW::from_instance(owner.clone()).unwrap();
+    for _ in 0..value { YsReader::ys_Combined(&mut view); }
+    owner.publish("ICombined").unwrap()
+}
+#[yog_api::yog_export]
+fn find(tag: String, present: bool) -> Option<yog_api::ObjectLease> {
+    if !present { assert_eq!(tag, "none"); return None; }
+    assert_eq!(tag, "タグ");
+    Some(open(1))
+}
+
 fn main() {
     // All local views work before there is any registered host.
     let local = __yog_own_Echo(YsEcho::new());

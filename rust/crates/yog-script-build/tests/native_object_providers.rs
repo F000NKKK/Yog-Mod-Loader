@@ -3,6 +3,15 @@
 use std::{fs, path::Path, process::Command};
 use yog_script_build::native::{NativeSource, ProjectImports, lower_object_providers};
 
+// Compiled SDK request metadata, not request shapes inferred from source.
+use yog_api::{ObjectLease, import};
+import! {
+    from "test" {
+        pub fn open(value: i32) -> ObjectLease;
+        pub fn find(tag: String, present: bool) -> Option<ObjectLease>;
+    }
+}
+
 #[test]
 fn native_object_provider_generated_from_actual_class() {
     let cases = [
@@ -118,7 +127,56 @@ fn native_object_provider_generated_from_actual_class() {
     }
     let local_count = &generated.views["ICount"];
     local_calls.push_str(&format!("let local_count = {local_count}::from_instance(local.clone()).unwrap(); assert_eq!(YsReader::ys_Count(&local_count), 11); assert!({local_count}::from_instance(__yog_own_Other(YsOther::new())).is_none());"));
-    let proxies = &consumer.proxies;
+    let mut factory_metadata = test::__yog_import_metadata();
+    factory_metadata.object_interfaces = decoded.object_interfaces.clone();
+    factory_metadata.object_templates = decoded.object_templates.clone();
+    factory_metadata.object_results = Some(vec![
+        yog_api::event::bus::ObjectResultContract {
+            address: "test:open".into(),
+            identity: "ICombined".into(),
+            nullable: false,
+        },
+        yog_api::event::bus::ObjectResultContract {
+            address: "test:find".into(),
+            identity: "ICombined".into(),
+            nullable: true,
+        },
+    ]);
+    let mut factory_imports = ProjectImports::default();
+    factory_imports
+        .add_dependency("test", &factory_metadata)
+        .unwrap();
+    let factory_consumer = factory_imports
+        .lower_object_consumer("test", &[reader])
+        .unwrap();
+    assert_eq!(consumer.proxies.code, factory_consumer.proxies.code);
+    let proxies = &factory_consumer.proxies;
+    let (open, open_code) = proxies.factory("test:open").unwrap();
+    let (find, find_code) = proxies.factory("test:find").unwrap();
+    assert_eq!(open.parameters[0].ty, "i32");
+    assert_eq!(find.parameters.len(), 2);
+    let mut wrong = factory_metadata.clone();
+    wrong
+        .requests
+        .iter_mut()
+        .find(|r| r.address == "test:find")
+        .unwrap()
+        .parameters
+        .reverse();
+    assert!(factory_imports.add_dependency("test", &wrong).is_err());
+    let mut wrong_imports = ProjectImports::default();
+    wrong_imports.add_dependency("test", &wrong).unwrap();
+    let wrong_consumer = wrong_imports
+        .lower_object_consumer("test", &[reader])
+        .unwrap();
+    assert!(wrong_consumer.proxies.factory("test:find").is_err());
+    assert!(wrong_consumer.proxies.factory("test:open").is_ok());
+    assert!(proxies.factory("other:open").is_err());
+    assert!(consumer.proxies.factory("test:open").is_err());
+
+    let factory_code = format!(
+        "pub(super) mod open_factory {{ {open_code} }}\npub(super) mod find_factory {{ {find_code} }}"
+    );
     let mut proxy_calls = String::new();
     for (i, (ty, value)) in cases.iter().copied().enumerate() {
         let proxy = &proxies.views[&format!("IEcho<{ty}>")];
@@ -126,6 +184,7 @@ fn native_object_provider_generated_from_actual_class() {
     }
     let count = &proxies.views["ICount"];
     let combined = &proxies.views["ICombined"];
+    proxy_calls.push_str("let mut view = consumer::open_factory::invoke(17).unwrap(); assert_eq!(consumer::YsReader::ys_Count(&view), 17); assert_eq!(consumer::YsReader::ys_Combined(&mut view), 55); assert_eq!(consumer::YsReader::ys_Count(&view), 18); assert!(consumer::find_factory::invoke(::std::borrow::Cow::Borrowed(\"none\"), false).unwrap().is_none()); let found_view = consumer::find_factory::invoke(::std::borrow::Cow::Borrowed(\"タグ\"), true).unwrap().unwrap(); assert!(!found_view.owner().same_instance(view.owner())); assert_eq!(consumer::YsReader::ys_Count(&found_view), 1); drop(found_view); drop(view);");
     let marker = &proxies.views["IMarker"];
     proxy_calls.push_str(&format!("let count = consumer::{count}::from_owner(owner.clone()).unwrap(); assert_eq!(consumer::YsReader::ys_Count(&count), 278); let mut combined = consumer::{combined}::from_owner(owner.clone()).unwrap(); assert_eq!(consumer::YsReader::ys_Combined(&mut combined), 55); assert_eq!(consumer::YsReader::ys_Count(&count), 279); let marker = consumer::{marker}::from_owner(owner.clone()).unwrap(); assert!(marker.owner().same_instance(combined.owner())); assert!(consumer::{count}::from_owner(other_owner.clone()).is_none()); drop(marker); drop(count); drop(combined); drop(owner); drop(other_owner);"));
     let probe = NativeSource {
@@ -168,13 +227,14 @@ fn native_object_provider_generated_from_actual_class() {
     fs::write(root.join("Cargo.toml"), format!("[package]\nname='native-object-probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nyog-api={{path={:?}}}\nyog-abi={{path={:?}}}\n", api.to_string_lossy(), abi.to_string_lossy())).unwrap();
     fs::copy(crates.join("../Cargo.lock"), root.join("Cargo.lock")).unwrap();
     let driver = include_str!("fixtures/native_objects/host.rs.txt")
+        .replace("LOCAL_COMBINED_VIEW", &generated.views["ICombined"])
         .replace("// LOCAL_CALLS", &local_calls)
         .replace("// PRIMITIVE_CALLS", &calls)
         .replace("// PROXY_CALLS", &proxy_calls);
     fs::write(
         root.join("src/main.rs"),
         format!(
-            "{}\n{}\nmod consumer {{ {}\n{} }}\n{driver}",
+            "{}\n{}\nmod consumer {{ {}\n{}\n{factory_code} }}\n{driver}",
             generated.authored.code, generated.bindings, consumer.authored.code, proxies.code
         ),
     )

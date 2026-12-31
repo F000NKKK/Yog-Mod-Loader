@@ -15,7 +15,7 @@ use yog_event::bus::{
     AddressKind, ImportContract, ImportRequestLayout, ResultImportContract, ResultImportLayout,
 };
 pub use yog_event::bus::{
-    ImportMetadata, RustEnumVariant, RustLayout, RustScalar, RustTupleElement,
+    ImportMetadata, ObjectResultContract, RustEnumVariant, RustLayout, RustScalar, RustTupleElement,
 };
 use yog_script_analyze::words;
 use yog_script_ids::{clr, system};
@@ -334,6 +334,80 @@ pub fn result_binding(
     {
         return Err("unmatched Rust Result import contracts".into());
     }
+    let (class_name, method_name, parameters, mut builder) =
+        checked_request(import, request, class_name)?;
+    let success = builder.ty(&layout.success, &reply.success, &reply.success.root, true)?;
+    let error = builder.ty(&layout.error, &reply.error, &reply.error.root, false)?;
+    if builder.records.contains_key(&class_name) || builder.enums.contains_key(&class_name) {
+        return Err("binding class collides with dependency type".into());
+    }
+    Ok(ResultBinding {
+        address: descriptor.address.clone(),
+        class_name,
+        method_name,
+        parameters,
+        success,
+        error,
+        success_layout: layout.success.clone(),
+        error_layout: layout.error.clone(),
+        optional_transport,
+        records: builder.records.into_values().collect(),
+        enums: builder.enums.into_values().collect(),
+    })
+}
+
+/// Verified request layout shared by value and live-object results.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RequestBinding {
+    pub address: String,
+    pub class_name: String,
+    pub method_name: String,
+    pub parameters: Vec<FieldBinding>,
+    pub records: Vec<RecordBinding>,
+    pub enums: Vec<EnumBinding>,
+}
+
+impl RequestBinding {
+    pub fn from_metadata(
+        metadata: &ImportMetadata,
+        address: &str,
+        class_name: &str,
+    ) -> Result<Self> {
+        let import = unique(
+            &metadata.contracts,
+            |c| c.descriptor.address == address,
+            "import",
+        )?;
+        let request = unique(
+            &metadata.requests,
+            |c| c.address == address,
+            "request layout",
+        )?;
+        let (class_name, method_name, parameters, builder) =
+            checked_request(import, request, class_name)?;
+        if builder.records.contains_key(&class_name) || builder.enums.contains_key(&class_name) {
+            return Err("binding class collides with dependency type".into());
+        }
+        Ok(Self {
+            address: address.to_owned(),
+            class_name,
+            method_name,
+            parameters,
+            records: builder.records.into_values().collect(),
+            enums: builder.enums.into_values().collect(),
+        })
+    }
+}
+
+fn checked_request(
+    import: &ImportContract,
+    request: &ImportRequestLayout,
+    class_name: &str,
+) -> Result<(String, String, Vec<FieldBinding>, Builder)> {
+    let descriptor = &import.descriptor;
+    if descriptor.kind != AddressKind::Service || descriptor.address != request.address {
+        return Err("unmatched Rust request contracts".into());
+    }
     let (namespace, symbol) = descriptor
         .address
         .split_once(yog_ids::sep::NAMESPACE)
@@ -397,24 +471,7 @@ pub fn result_binding(
             range,
         });
     }
-    let success = builder.ty(&layout.success, &reply.success, &reply.success.root, true)?;
-    let error = builder.ty(&layout.error, &reply.error, &reply.error.root, false)?;
-    if builder.records.contains_key(&class_name) || builder.enums.contains_key(&class_name) {
-        return Err("binding class collides with dependency type".into());
-    }
-    Ok(ResultBinding {
-        address: descriptor.address.clone(),
-        class_name,
-        method_name,
-        parameters,
-        success,
-        error,
-        success_layout: layout.success.clone(),
-        error_layout: layout.error.clone(),
-        optional_transport,
-        records: builder.records.into_values().collect(),
-        enums: builder.enums.into_values().collect(),
-    })
+    Ok((class_name, method_name, parameters, builder))
 }
 
 #[derive(Default)]
