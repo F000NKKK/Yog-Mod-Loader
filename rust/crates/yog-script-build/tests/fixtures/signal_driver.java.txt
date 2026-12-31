@@ -1,0 +1,23 @@
+((java.util.function.Supplier<String>) () -> {
+    for (boolean auto : new boolean[] {false, true}) {
+        var signal = new dev.yog.script.threading.Signal(false, auto);
+        var alias = signal;
+        var first = signal.WaitAsync();
+        var second = alias.WaitAsync();
+        if (first.IsCompleted() || second.IsCompleted()) return "eager pending";
+        alias.Set();
+        if (!first.IsCompletedSuccessfully() || second.IsCompleted() == auto || signal.IsSet() == auto) return "first admission";
+        signal.Set();
+        if (!second.IsCompletedSuccessfully()) return "second admission";
+        signal.Reset();
+        if (signal.IsSet()) return "reset";
+        signal.Set();
+        signal.Set();
+        if (!signal.WaitAsync().IsCompletedSuccessfully() || signal.IsSet() == auto) return "binary flag";
+        var next = signal.WaitAsync();
+        if (next.IsCompleted() == auto) return "next admission";
+        signal.Reset();
+        if (signal.WaitAsync().IsCompleted()) return "pending after reset";
+    }
+    return "PASS";
+}).get()

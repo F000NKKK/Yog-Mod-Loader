@@ -282,3 +282,10 @@ destructor of a retired input result panics. Losing subscriptions are
 detached, retained input results are released independently, and downstream
 observers receive the selected outcome before the first cleanup panic is
 propagated; unrelated inputs are not cancelled.
+
+Native `Signal` supports eager manual-reset broadcast and automatic-reset FIFO
+admission via the shared task completion state. The flag is binary, repeated
+sets do not accumulate; a ready direct await does not allocate a task. Reset
+cannot revoke a wait already admitted, and queued observers wake outside the
+flag lock. This runtime primitive does not yet imply authored native lowering
+or blocking/timed Signal.Wait support.

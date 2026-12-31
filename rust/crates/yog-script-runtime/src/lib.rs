@@ -15,6 +15,7 @@ mod publication;
 mod scheduler;
 mod semaphore;
 mod shared;
+mod signal;
 mod task;
 mod time_span;
 
@@ -27,5 +28,6 @@ pub use error::{TaskError, TaskStatus};
 pub use plan::{DriverPlan, SchedulerPlan};
 pub use scheduler::{ScheduledTask, Scheduler};
 pub use semaphore::Semaphore;
+pub use signal::{Signal, SignalReset};
 pub use task::{Task, TaskCompletionFuture, TaskFuture, TaskOutcome, TaskValueFuture};
 pub use time_span::TimeSpan;
