@@ -256,6 +256,15 @@ impl GeneratedImport {
         class_name: &str,
         optional_transport: bool,
     ) -> Result<Self> {
+        if metadata
+            .object_results
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .any(|result| result.address == address)
+        {
+            return Err("live object result requires object import lowering".into());
+        }
         let import = unique(
             &metadata.contracts,
             |c| c.descriptor.address == address,

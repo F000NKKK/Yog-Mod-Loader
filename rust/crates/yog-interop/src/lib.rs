@@ -460,6 +460,7 @@ pub fn import(input: TokenStream) -> TokenStream {
                     result_layouts: __yog_import_result_layouts(),
                     object_interfaces: ::std::option::Option::None,
                     object_templates: ::std::option::Option::None,
+                    object_results: ::std::option::Option::None,
                 }
             }
         }

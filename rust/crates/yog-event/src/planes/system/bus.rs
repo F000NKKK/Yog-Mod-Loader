@@ -53,6 +53,16 @@ pub use result_layout::{
     RustLayoutProbe, RustParameterLayout, RustScalar, RustTupleElement,
 };
 
+/// The checked logical result of an ordinary export which transfers a live
+/// instance. Its wire reply is ObjectLease (or Option<ObjectLease>), not a
+/// user-visible value record. Only the exact closed view may be adopted.
+#[derive(Debug, Clone, PartialEq, Eq, Schema)]
+pub struct ObjectResultContract {
+    pub address: String,
+    pub identity: String,
+    pub nullable: bool,
+}
+
 /// Offline snapshot of a compiled Rust import module. The separate lists
 /// preserve unsupported layouts rather than pretending every contract is
 /// representable in another language.
@@ -69,6 +79,9 @@ pub struct ImportMetadata {
     /// Open declaration templates for source generation, never dispatch routes.
     /// Omitted by function-only and older packages.
     pub object_templates: Option<Vec<ObjectInterfaceTemplate>>,
+    /// Logical results of exported functions transferring live instances.
+    /// Omitted for snapshots containing only values or interface declarations.
+    pub object_results: Option<Vec<ObjectResultContract>>,
 }
 
 /// Every address under `prefix` (`pipes:`, `yog:event/player/`; empty: all).

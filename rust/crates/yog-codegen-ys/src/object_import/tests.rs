@@ -34,6 +34,7 @@ fn snapshot() -> ImportMetadata {
         result_layouts: vec![],
         object_interfaces: Some(compiled_views()),
         object_templates: None,
+        object_results: None,
     }
 }
 
@@ -156,6 +157,125 @@ fn previous_function_only_metadata_still_decodes_without_object_views() {
             0
         );
     }
+}
+
+fn factory_snapshot() -> ImportMetadata {
+    use yog_event::bus::Descriptor;
+    let mut metadata = snapshot();
+    let result = |name: &str, identity: &str, nullable| ObjectResultContract {
+        address: format!("probe:{name}"),
+        identity: identity.into(),
+        nullable,
+    };
+    let results = vec![
+        result("open", "Probe.ILeft", false),
+        result("find", "Probe.IDiamond", true),
+    ];
+    metadata.contracts = results
+        .iter()
+        .map(|r| ImportContract {
+            descriptor: Descriptor {
+                address: r.address.clone(),
+                kind: AddressKind::Service,
+                doc: String::new(),
+                shape: bool::shape().describe(),
+                reply: Some(if r.nullable {
+                    Option::<ObjectLease>::shape().describe()
+                } else {
+                    ObjectLease::shape().describe()
+                }),
+                interfaces: vec![],
+            },
+            parameters: vec!["present".into()],
+        })
+        .collect();
+    metadata.object_results = Some(results);
+    metadata
+}
+
+#[test]
+fn object_results_bind_the_closed_view_and_not_a_wire_record() {
+    use crate::interop::GeneratedImport;
+    let metadata = factory_snapshot();
+    for bytes in [
+        yog_data::to_bytes(&metadata),
+        yog_data::to_text(&metadata).into_bytes(),
+    ] {
+        let decoded = decode_import_metadata(&bytes).unwrap();
+        assert_eq!(decoded, metadata);
+        let index = ObjectImports::from_metadata("probe", &decoded).unwrap();
+        assert_eq!(index.results().count(), 2);
+        let open = index.result("probe:open").unwrap();
+        assert_eq!(open.identity, "Probe.ILeft");
+        assert!(!open.nullable);
+        let find = index.result("probe:find").unwrap();
+        assert_eq!(find.identity, "Probe.IDiamond");
+        assert!(find.nullable);
+        assert!(index.result("other:find").is_none());
+        assert!(index.result("probe:unknown").is_none());
+        for address in ["probe:open", "probe:find"] {
+            assert!(
+                GeneratedImport::from_metadata(&decoded, address, "Probe", true)
+                    .unwrap_err()
+                    .contains("live object result")
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_object_result_contracts_are_rejected_before_codegen() {
+    let candidate = factory_snapshot();
+    let rejected = |change: fn(&mut ImportMetadata)| {
+        let mut metadata = candidate.clone();
+        change(&mut metadata);
+        assert!(ObjectImports::from_metadata("probe", &metadata).is_err());
+    };
+    rejected(|m| m.object_results.as_mut().unwrap()[0].identity = "Probe.IRoot<i32>".into());
+    rejected(|m| m.object_results.as_mut().unwrap()[0].identity = "Probe.I<$0>".into());
+    rejected(|m| m.object_results.as_mut().unwrap()[0].address = "other:open".into());
+    rejected(|m| m.object_results.as_mut().unwrap()[0].address = "probe:".into());
+    rejected(|m| m.object_results.as_mut().unwrap()[0].nullable = true);
+    rejected(|m| m.object_results.as_mut().unwrap()[1].nullable = false);
+    rejected(|m| m.contracts[0].descriptor.reply = Some(String::shape().describe()));
+    rejected(|m| m.contracts[0].descriptor.kind = AddressKind::Event);
+    rejected(|m| {
+        m.contracts.remove(0);
+    });
+    rejected(|m| m.contracts.push(m.contracts[0].clone()));
+    rejected(|m| {
+        let results = m.object_results.as_mut().unwrap();
+        results.push(results[0].clone());
+    });
+}
+
+#[test]
+fn previous_object_view_metadata_remains_byte_identical() {
+    #[derive(Schema)]
+    #[data(crate = "yog_data")]
+    struct PreviousObjectMetadata {
+        contracts: Vec<ImportContract>,
+        requests: Vec<ImportRequestLayout>,
+        result_contracts: Vec<ResultImportContract>,
+        result_layouts: Vec<ResultImportLayout>,
+        object_interfaces: Option<Vec<ObjectInterface>>,
+        object_templates: Option<Vec<ObjectInterfaceTemplate>>,
+    }
+    let metadata = snapshot();
+    let previous = PreviousObjectMetadata {
+        contracts: metadata.contracts.clone(),
+        requests: metadata.requests.clone(),
+        result_contracts: metadata.result_contracts.clone(),
+        result_layouts: metadata.result_layouts.clone(),
+        object_interfaces: metadata.object_interfaces.clone(),
+        object_templates: metadata.object_templates.clone(),
+    };
+    assert_eq!(yog_data::to_bytes(&metadata), yog_data::to_bytes(&previous));
+    assert_eq!(yog_data::to_text(&metadata), yog_data::to_text(&previous));
+    assert_eq!(
+        decode_import_metadata(&yog_data::to_bytes(&previous)).unwrap(),
+        metadata
+    );
 }
 
 fn collection_templates() -> Vec<ObjectInterfaceTemplate> {

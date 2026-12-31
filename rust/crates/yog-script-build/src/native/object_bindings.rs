@@ -95,6 +95,7 @@ fn metadata(plans: &[ObjectClassSlots]) -> Result<ImportMetadata> {
         result_layouts: Vec::new(),
         object_interfaces: Some(views.into_values().collect()),
         object_templates: Some(templates.into_values().collect()),
+        object_results: None,
     })
 }
 

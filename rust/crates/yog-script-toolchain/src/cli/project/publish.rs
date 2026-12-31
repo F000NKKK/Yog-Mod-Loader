@@ -94,6 +94,7 @@ fn write_contracts(
             result_layouts: vec![],
             object_interfaces: None,
             object_templates: None,
+            object_results: None,
         };
         return write_file(&destination, &yog_data::to_bytes(&metadata));
     }

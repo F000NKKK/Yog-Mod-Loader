@@ -6,7 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod declarations;
 
-use yog_event::bus::{ImportMetadata, ObjectInterface, ObjectInterfaceTemplate, ObjectMember};
+use yog_data::Schema;
+use yog_event::bus::{
+    AddressKind, ImportMetadata, ObjectInterface, ObjectInterfaceTemplate, ObjectLease,
+    ObjectMember, ObjectResultContract,
+};
 
 /// Indexed, checked contract declarations for one resolved dependency.
 /// The provider is supplied by the dependency resolver, not the snapshot.
@@ -15,6 +19,7 @@ pub struct ObjectImports {
     provider: String,
     views: BTreeMap<String, ObjectInterface>,
     templates: BTreeMap<String, ObjectInterfaceTemplate>,
+    results: BTreeMap<String, ObjectResultContract>,
 }
 
 impl ObjectImports {
@@ -51,10 +56,45 @@ impl ObjectImports {
                 ));
             }
         }
+        let mut results = BTreeMap::new();
+        for result in metadata.object_results.as_deref().unwrap_or_default() {
+            let address = &result.address;
+            let (owner, name) = yog_ids::split(address);
+            if owner != provider
+                || yog_ids::join(owner, name) != *address
+                || name.is_empty()
+                || name.contains(':')
+                || !views.contains_key(&result.identity)
+            {
+                return Err(format!("invalid live object result {address}"));
+            }
+            let mut matching = metadata
+                .contracts
+                .iter()
+                .filter(|contract| contract.descriptor.address == *address);
+            let export = matching
+                .next()
+                .ok_or_else(|| format!("missing object export {address}"))?;
+            let reply = if result.nullable {
+                Option::<ObjectLease>::shape().describe()
+            } else {
+                ObjectLease::shape().describe()
+            };
+            if matching.next().is_some()
+                || export.descriptor.kind != AddressKind::Service
+                || export.descriptor.reply.as_ref() != Some(&reply)
+            {
+                return Err(format!("incompatible object export {address}"));
+            }
+            if results.insert(address.clone(), result.clone()).is_some() {
+                return Err(format!("duplicate object result {address}"));
+            }
+        }
         Ok(Self {
             provider: provider.to_owned(),
             views,
             templates,
+            results,
         })
     }
 
@@ -64,6 +104,15 @@ impl ObjectImports {
 
     pub fn view(&self, identity: &str) -> Option<&ObjectInterface> {
         self.views.get(identity)
+    }
+
+    /// Logical object-returning exports must use the shared ownership path.
+    pub fn results(&self) -> impl Iterator<Item = &ObjectResultContract> {
+        self.results.values()
+    }
+
+    pub fn result(&self, address: &str) -> Option<&ObjectResultContract> {
+        self.results.get(address)
     }
 
     /// Source declarations are indexed separately from closed dispatch views.
