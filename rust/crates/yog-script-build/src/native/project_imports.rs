@@ -251,12 +251,9 @@ impl ProjectImports {
                 }
                 continue;
             }
-            if let Some(result) = objects.result(address) {
+            if objects.result(address).is_some() {
                 let reason = match &object_requests[address] {
                     Err(reason) => Some(reason.clone()),
-                    Ok(_) if result.nullable => Some(
-                        "nullable live object results require native ownership lowering".into(),
-                    ),
                     Ok(request) if !request.records.is_empty() || !request.enums.is_empty() => {
                         Some(
                             "live object factory requires a shared verified request carrier".into(),

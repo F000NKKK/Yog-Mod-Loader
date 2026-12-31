@@ -3,6 +3,7 @@ use std::{collections::HashMap, ffi::c_void, ptr, sync::{Arc, Mutex}};
 use yog_abi::{ABI_VERSION, YogApi, YogBus, YogBytes, YogGfxApi, YogHandlerFn, YogReply, YogStatus, YogStr, status};
 use yog_api::{Message, Service, Mod, Registry, RemoteObjectLease, Schema, ObjectCell, event::bus::OpenObjectSpace, yog_data::atom::local};
 
+static FIND_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static PROVIDERS: Mutex<Option<HashMap<u32, (usize, YogHandlerFn)>>> = Mutex::new(None);
 unsafe extern "C" fn atom(_: *mut c_void, name: YogStr) -> u32 { local::intern(unsafe { name.as_str() }) }
 unsafe extern "C" fn atom_name(_: *mut c_void, id: u32) -> YogStr { local::name(id).map_or(YogStr::EMPTY, YogStr::from_str) }
@@ -47,6 +48,7 @@ fn open(value: i32) -> yog_api::ObjectLease {
 }
 #[yog_api::yog_export]
 fn find(tag: String, present: bool) -> Option<yog_api::ObjectLease> {
+    FIND_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if !present { assert_eq!(tag, "none"); return None; }
     assert_eq!(tag, "タグ");
     Some(open(1))

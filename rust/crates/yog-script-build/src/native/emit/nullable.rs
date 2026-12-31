@@ -251,6 +251,9 @@ fn authored_scalar_call(value: &Expr, types: &Types, scope: &Scope<'_>) -> Optio
 pub(super) fn read(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<String>> {
     let (name, item) = binding(value, types, scope)?;
     Some((|| {
+        if scope.owned_object(value, types) {
+            return Err("native nullable object can only be read through a checked loan".into());
+        }
         if types.of(value) != Some(item) || types.recast(value).is_some() {
             return Err("native nullable value read requires checked non-null narrowing".into());
         }
@@ -291,6 +294,13 @@ pub(super) fn lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         || types.operator(value).is_some()
     {
         return Err("native nullable value lookup cannot erase a conversion".into());
+    }
+    if let ExprKind::Call { callee, args } = &value.kind
+        && matches!(types.of(value), Some(Type::Nullable(_)))
+        && let Some(result) =
+            crate::native::verified_import::factory_call(value, callee, args, types, scope)
+    {
+        return result;
     }
     if let Some(result) = super::slots::lookup(value, types, scope) {
         return result;

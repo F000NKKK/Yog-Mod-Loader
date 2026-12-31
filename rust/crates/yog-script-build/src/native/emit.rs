@@ -164,8 +164,8 @@ pub(super) struct Scope<'a> {
     pub(super) vector_locals: BTreeSet<usize>,
     pub(super) import_result_locals: BTreeSet<usize>,
     /// Owned object references keep one SDK instance across lexical aliases.
-    pub(super) owned_object_locals: BTreeSet<usize>,
-    pub(super) mutable_object_locals: BTreeSet<usize>,
+    // The local binding identifies the owner; the flag records mutable access.
+    pub(super) owned_object_locals: BTreeMap<usize, bool>,
     /// Immutable constructed imported records, keyed by checked local binding.
     pub(super) verified_record_locals: BTreeSet<usize>,
     pub(super) verified_compound_locals: BTreeSet<usize>,
@@ -453,7 +453,7 @@ impl Scope<'_> {
     pub(super) fn owned_object(&self, expr: &Expr, types: &Types) -> bool {
         types
             .local_binding(expr)
-            .is_some_and(|binding| self.owned_object_locals.contains(&binding))
+            .is_some_and(|binding| self.owned_object_locals.contains_key(&binding))
     }
 
     /// Only a checked owned facade can lend an inherited readonly view.
@@ -473,7 +473,35 @@ impl Scope<'_> {
     fn mutable_object(&self, expr: &Expr, types: &Types) -> bool {
         types
             .local_binding(expr)
-            .is_some_and(|binding| self.mutable_object_locals.contains(&binding))
+            .is_some_and(|binding| self.owned_object_locals.get(&binding) == Some(&true))
+    }
+
+    /// One loan path for method receivers and explicit arguments. A
+    /// checked non-null local lends its existing facade, never its Option
+    /// or a cloned owner. The access mode remains part of the proof.
+    fn object_loan(&self, expr: &Expr, types: &Types, mutable: bool) -> Result<String> {
+        if !self.owned_object(expr, types)
+            || mutable && !self.mutable_object(expr, types)
+            || !matches!(types.of(expr), Some(Type::Own(..)))
+            || types.conversion(expr).is_some()
+            || types.recast(expr).is_some()
+        {
+            return Err(
+                "native object loan requires a checked non-null owner and access mode".into(),
+            );
+        }
+        if let Some((name, item)) = nullable::binding(expr, types, self) {
+            if types.of(expr) != Some(item) {
+                return Err("native object loan requires checked non-null narrowing".into());
+            }
+            let access = if mutable { "as_mut" } else { "as_ref" };
+            return Ok(format!(
+                r#"({}).{access}().expect("checked non-null object")"#,
+                ident("v", name)?
+            ));
+        }
+        let place = expression(expr, types, self)?;
+        Ok(format!("{}{place}", if mutable { "&mut " } else { "&" }))
     }
 
     fn borrowed_interface<'a>(
@@ -1445,12 +1473,9 @@ fn call(
                             .into(),
                     );
                 }
-                let place = expression(&arg.value, types, scope)?;
                 return match arg.pass {
-                    Some(Pass::Ref) if scope.mutable_object(&arg.value, types) => {
-                        Ok(format!("&mut {place}"))
-                    }
-                    Some(Pass::In) => Ok(format!("&{place}")),
+                    Some(Pass::Ref) => scope.object_loan(&arg.value, types, true),
+                    Some(Pass::In) => scope.object_loan(&arg.value, types, false),
                     _ => Err("native object loan requires explicit access mode".into()),
                 };
             }
@@ -1696,10 +1721,11 @@ fn call(
         {
             return Err("native readonly interface loan cannot call a mutating method".into());
         }
-        let mut value = expression(expr, types, scope)?;
-        if owned {
-            value = format!("{}{value}", if readonly { "&" } else { "&mut " });
-        }
+        let value = if owned {
+            scope.object_loan(expr, types, !readonly)?
+        } else {
+            expression(expr, types, scope)?
+        };
         let interface = scope.interface_layout(owner, interface_args, true)?;
         return Ok(format!(
             "{interface}::{symbol}({value}{})",

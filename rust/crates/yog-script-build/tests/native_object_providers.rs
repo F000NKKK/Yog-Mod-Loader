@@ -158,7 +158,7 @@ fn native_object_provider_generated_from_actual_class() {
         .add_dependency("test", &factory_metadata)
         .unwrap();
     assert!(!factory_imports.unsupported().contains_key("test:open"));
-    assert!(factory_imports.unsupported().contains_key("test:find"));
+    assert!(!factory_imports.unsupported().contains_key("test:find"));
     let generated_declarations = factory_imports.editor_sources();
     let factory_decl = generated_declarations
         .iter()
@@ -260,11 +260,39 @@ fn native_object_provider_generated_from_actual_class() {
 
     let ordinary = factory_imports.lower(&[NativeSource {
         name: "Runner.ys",
-        text: "mod Runner { public static i32 Run(i32 seed) { let mut view = Test.Open(seed); let first = view.Echo(55); let mut next = move view; let second = Reader.Combined(ref next); return Reader.Count(in next) + first + second - 110; } public static i32 RunSecond(i32 seed) { let mut view = Second.Open(seed); let echoed = Reader.Combined(ref view); return view.Count() + echoed - 55; } }",
+        text: "mod Runner { public static i32 Run(i32 seed) { let mut view = Test.Open(seed); let first = view.Echo(55); let mut next = move view; let second = Reader.Combined(ref next); return Reader.Count(in next) + first + second - 110; } public static i32 RunSecond(i32 seed) { let mut view = Second.Open(seed); let echoed = Reader.Combined(ref view); return view.Count() + echoed - 55; } public static i32 RunOptional(string tag, bool present) { let view = Test.Find(tag, present); let mut next = move view; if (next != null) { let echoed = Reader.Combined(ref next); return Reader.Count(in next) + next.Count() + echoed - 57; } return -1; } public static bool Missing() => Test.Find(\"none\", false) == null; }",
     }, reader]).unwrap_or_else(|e| panic!("{e:#?}"));
     assert!(ordinary.requires_sdk());
     assert!(ordinary.code.contains("let mut v_next = v_view;"));
     assert!(!ordinary.code.contains("v_view.clone()"));
+    assert!(
+        ordinary
+            .code
+            .contains("as_mut().expect(\"checked non-null object\")")
+    );
+    assert!(
+        ordinary
+            .code
+            .contains("as_ref().expect(\"checked non-null object\")")
+    );
+    for text in [
+        "mod Refuse { public static i32 Run() { let view = Test.Find(\"none\", false); return view.Count(); } }",
+        "mod Refuse { public static i32 Run() { let view = Test.Find(\"none\", false); let alias = view; return 0; } }",
+        "mod Refuse { public static i32 Run() { let view = Test.Find(\"none\", false); if (view != null) { return Reader.Combined(ref view); } return 0; } }",
+    ] {
+        assert!(
+            factory_imports
+                .lower(&[
+                    NativeSource {
+                        name: "Refuse.ys",
+                        text
+                    },
+                    reader
+                ])
+                .is_err(),
+            "{text}"
+        );
+    }
     assert!(!ordinary.code.contains("IUnrelated"));
     assert!(!ordinary.code.contains("unrelated:open"));
     assert_eq!(ordinary.code.matches("pub struct __YogView").count(), 1);
@@ -380,10 +408,10 @@ fn native_object_provider_generated_from_actual_class() {
         .replace("// LOCAL_CALLS", &local_calls)
         .replace("// PRIMITIVE_CALLS", &calls)
         .replace("// PROXY_CALLS", &proxy_calls)
-        .replace("// ORDINARY_TEST", "assert_eq!(ordinary::ys_Run(17), 19);")
+        .replace("// ORDINARY_TEST", "assert_eq!(ordinary::ys_Run(17), 19); assert_eq!(ordinary::ys_RunOptional(\"none\", false), -1); assert_eq!(ordinary::ys_RunOptional(\"タグ\", true), 2); assert!(ordinary::ys_Missing()); assert_eq!(FIND_CALLS.load(std::sync::atomic::Ordering::Relaxed), 3);")
         .replace(
             "// ORDINARY_SECOND",
-            "assert_eq!(ordinary::ys_RunSecond(17), 18);",
+            "assert_eq!(ordinary::ys_RunSecond(17), 18); assert!(std::panic::catch_unwind(ordinary::ys_Missing).is_err()); assert_eq!(FIND_CALLS.load(std::sync::atomic::Ordering::Relaxed), 0);",
         );
     fs::write(
         root.join("src/main.rs"),

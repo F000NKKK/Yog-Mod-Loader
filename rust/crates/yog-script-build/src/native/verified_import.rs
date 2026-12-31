@@ -343,6 +343,14 @@ pub(super) fn call(
     })())
 }
 
+fn factory_value_type(view: &Type, nullable: bool) -> Type {
+    if nullable {
+        Type::Nullable(Box::new(view.clone()))
+    } else {
+        view.clone()
+    }
+}
+
 /// Select the factory through the ordinary checked method use. The identity
 /// comes from the resolved interface, not the factory's untrusted spelling.
 pub(super) fn factory_call(
@@ -380,11 +388,10 @@ pub(super) fn factory_call(
             || method.rest_from.is_some()
             || !matches!(&expr.kind, ExprKind::Ident(owner) if owner == &request.class_name && !types.is_local(expr))
             || name.text != request.method_name
-            || method.taken_result != *view
-            || types.of(e) != Some(view)
-            || nullable
+            || method.taken_result != factory_value_type(view, nullable)
+            || types.of(e) != Some(&method.taken_result)
         {
-            return Err("object factory requires an exact nonnullable stateless signature".into());
+            return Err("object factory requires an exact stateless signature".into());
         }
         // Project-owned record carriers must be unified before they can
         // cross this path. Never silently clone or reinterpret them.
@@ -414,10 +421,10 @@ pub(super) fn is_factory_result(value: &Expr, types: &Types, scope: &Scope<'_>) 
             proxies
                 .checked_factories()
                 .any(|(_, request, view, nullable, _)| {
-                    !nullable
-                        && method.owner.as_deref() == Some(request.class_name.as_str())
+                    method.owner.as_deref() == Some(request.class_name.as_str())
                         && method.name == request.method_name
-                        && types.of(value) == Some(view)
+                        && method.taken_result == factory_value_type(view, nullable)
+                        && types.of(value) == Some(&method.taken_result)
                 })
         })
 }
