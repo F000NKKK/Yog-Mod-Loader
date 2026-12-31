@@ -179,6 +179,53 @@ impl RemoteObject {
         })))
     }
 
+    /// Receive an owned object from an ordinary exported function. The
+    /// compiler supplies the provider and exact closed result contract.
+    /// No user code needs to handle lease tokens.
+    #[doc(hidden)]
+    pub fn receive_export<A: yog_data::Schema>(
+        provider: &str,
+        name: &str,
+        contract: &str,
+        args: &A,
+    ) -> Option<Self> {
+        Self::valid_export(provider, name, contract).then_some(())?;
+        let reference = crate::call_export(provider, name, args)?;
+        Self::accept_export(provider, contract, reference)
+    }
+
+    /// Keep a valid nullable result separate from transport or contract
+    /// failure, just as ordinary typed imports do.
+    #[doc(hidden)]
+    pub fn receive_optional_export<A: yog_data::Schema>(
+        provider: &str,
+        name: &str,
+        contract: &str,
+        args: &A,
+    ) -> Option<Option<Self>> {
+        Self::valid_export(provider, name, contract).then_some(())?;
+        match crate::call_export::<_, Option<ObjectLease>>(provider, name, args)? {
+            Some(reference) => Some(Some(Self::accept_export(provider, contract, reference)?)),
+            None => Some(None),
+        }
+    }
+
+    fn valid_export(provider: &str, name: &str, contract: &str) -> bool {
+        yog_ids::valid_namespace(provider)
+            && !name.is_empty()
+            && !name.contains(':')
+            && !contract.is_empty()
+            && !contract.contains('$')
+    }
+
+    fn accept_export(provider: &str, contract: &str, reference: ObjectLease) -> Option<Self> {
+        // Adopt before checking the result contract: a newly transferred
+        // wrong view must still be released. The shared lease registry
+        // protects any independently held exact alias from premature release.
+        let owner = Self::adopt(provider, reference)?;
+        (owner.reference()?.contract == contract).then_some(owner)
+    }
+
     /// Independently transferred aliases may own different leases, yet
     /// compare as the same live instance across all their interface views.
     #[doc(hidden)]

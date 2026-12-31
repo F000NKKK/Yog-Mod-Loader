@@ -591,6 +591,11 @@ fn generation_lifecycle() {
     );
 
     bound_objects::exercise();
+    // A partial registration deliberately stops before export_mod publishes
+    // ordinary function exports. Test factory transfer after a valid setup.
+    if case != "panic" {
+        bound_objects::exercise_factory();
+    }
 
     let transferred = |id| yog_api::ObjectLease {
         space: 88,

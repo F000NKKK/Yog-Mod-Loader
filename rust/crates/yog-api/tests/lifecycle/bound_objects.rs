@@ -31,6 +31,109 @@ impl Counter {
         Some((self.0.fetch_add(n as usize, Ordering::SeqCst) + n as usize) as i64)
     }
 }
+// A normal exported factory transfers an existing instance. The caller
+// never constructs or passes an ObjectLease itself.
+struct Factory {
+    instance: std::sync::Arc<Counter>,
+    bindings: yog_api::ObjectBindings<Counter>,
+}
+
+fn factory() -> &'static Factory {
+    static FACTORY: std::sync::OnceLock<Factory> = std::sync::OnceLock::new();
+    FACTORY.get_or_init(|| {
+        let mut bindings = yog_api::ObjectBindings::<Counter>::default();
+        assert!(bindings.view(COUNTER));
+        assert!(bindings.view(READER));
+        assert!(bindings.bind(COUNTER, CHANGE, Counter::add));
+        assert!(bindings.bind(READER, READ, |o, ()| o.0.load(Ordering::SeqCst) as i64));
+        Factory {
+            instance: std::sync::Arc::new(Counter(AtomicUsize::new(0))),
+            bindings,
+        }
+    })
+}
+
+static FACTORY_CALLS: AtomicUsize = AtomicUsize::new(0);
+static REPLAY: Mutex<Option<yog_api::ObjectLease>> = Mutex::new(None);
+
+#[yog_api::yog_export]
+pub fn acquire_counter(reader: bool) -> yog_api::ObjectLease {
+    FACTORY_CALLS.fetch_add(1, Ordering::SeqCst);
+    let factory = factory();
+    yog_api::__object_store()
+        .publish_bound(
+            if reader { READER } else { COUNTER },
+            factory.instance.clone(),
+            &factory.bindings,
+        )
+        .unwrap()
+}
+
+#[yog_api::yog_export]
+pub fn find_counter(present: bool) -> Option<yog_api::ObjectLease> {
+    present.then(|| acquire_counter(false))
+}
+
+#[yog_api::yog_export]
+pub fn replay_counter() -> yog_api::ObjectLease {
+    REPLAY.lock().unwrap().clone().unwrap()
+}
+
+pub(super) fn exercise_factory() {
+    use std::sync::Arc;
+    use yog_api::RemoteObject;
+
+    assert_eq!(Arc::strong_count(&factory().instance), 1);
+    let start = FACTORY_CALLS.load(Ordering::SeqCst);
+    assert!(
+        RemoteObject::receive_export("test:other", "acquire_counter", COUNTER, &false).is_none()
+    );
+    assert!(
+        RemoteObject::receive_export("test", "acquire_counter", "Test.I<$0>", &false).is_none()
+    );
+    assert!(RemoteObject::receive_export("test", "acquire_counter", "", &false).is_none());
+    assert_eq!(FACTORY_CALLS.load(Ordering::SeqCst), start);
+    assert!(RemoteObject::receive_export("other", "acquire_counter", COUNTER, &false).is_none());
+    assert!(RemoteObject::receive_optional_export("test", "not_found", COUNTER, &true).is_none());
+    assert!(matches!(
+        RemoteObject::receive_optional_export("test", "find_counter", COUNTER, &false),
+        Some(None)
+    ));
+    // A provider that returns the wrong view after allocating a lease must
+    // have that lease released, without accidentally retaining another view.
+    assert!(RemoteObject::receive_export("test", "acquire_counter", COUNTER, &true).is_none());
+    assert!(RemoteObject::receive_optional_export("test", "find_counter", READER, &true).is_none());
+    assert_eq!(Arc::strong_count(&factory().instance), 1);
+
+    let a = RemoteObject::receive_export("test", "acquire_counter", COUNTER, &false).unwrap();
+    let b = RemoteObject::receive_optional_export("test", "find_counter", COUNTER, &true)
+        .unwrap()
+        .unwrap();
+    assert!(a.same_instance(&b));
+    assert_ne!(a.reference().unwrap().lease, b.reference().unwrap().lease);
+    assert_eq!(
+        a.call_method::<_, Option<i64>>(COUNTER, CHANGE, 5_i64),
+        Some(Some(5))
+    );
+    assert_eq!(b.call_method::<_, i64>(READER, READ, ()), Some(5));
+    assert_eq!(Arc::strong_count(&factory().instance), 4);
+
+    // Reject a repeated exact lease with an incompatible requested result.
+    // Rejecting it must not close the live owner of the previous transfer.
+    *REPLAY.lock().unwrap() = Some(a.reference().unwrap().clone());
+    assert!(RemoteObject::receive_export("test", "replay_counter", READER, &()).is_none());
+    assert_eq!(
+        a.call_method::<_, Option<i64>>(COUNTER, CHANGE, 2_i64),
+        Some(Some(7))
+    );
+    *REPLAY.lock().unwrap() = None;
+
+    drop(a);
+    assert_eq!(b.call_method::<_, i64>(READER, READ, ()), Some(7));
+    drop(b);
+    assert_eq!(Arc::strong_count(&factory().instance), 1);
+}
+
 // This class is Send, but not Sync: the generated instance cell owns the lock.
 struct OtherCounter(std::cell::Cell<i64>);
 
