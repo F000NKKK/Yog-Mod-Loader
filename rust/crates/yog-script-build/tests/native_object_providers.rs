@@ -73,7 +73,7 @@ fn native_object_provider_generated_from_actual_class() {
             implementation.push_str(&format!(", IEcho<{ty}>"));
         }
     }
-    implementation.push_str(" { private i32 _calls = 0; public readonly i32 Count() => _calls;");
+    implementation.push_str(" { private i32 _calls = 0; public readonly i32 Count() => _calls; public readonly i32 Combine(i32 left, i32 right) => left * 100 + right;");
     let mut calls = String::new();
     let mut reader = String::from("public sealed class Reader {");
     for (index, (ty, value)) in cases.iter().copied().enumerate() {
@@ -86,7 +86,7 @@ fn native_object_provider_generated_from_actual_class() {
         calls.push_str(&format!("let view = root.retain_view(\"test\", \"IEcho<{ty}>\").unwrap(); assert_eq!(root.reference().unwrap().object, view.reference().unwrap().object); assert_eq!(view.call_method::<_, {ty}>(\"test\", \"IEcho<{ty}>::Echo({ty}):{ty}\", Args {{ value: {value} }}), Some({value})); view.close();\n"));
     }
     implementation.push('}');
-    reader.push_str("public static i32 Count(in ICount view) => view.Count(); public static i32 Combined(ref ICombined view) => view.Echo(55); }");
+    reader.push_str("public static i32 Count(in ICount view) => view.Count(); public static i32 Combine(in ICount view, i32 left, i32 right) => view.Combine(left, right); public static i32 Combined(ref ICombined view) => view.Echo(55); }");
     let sources = [
         NativeSource {
             name: "IEcho.ys",
@@ -94,7 +94,7 @@ fn native_object_provider_generated_from_actual_class() {
         },
         NativeSource {
             name: "ICount.ys",
-            text: "public interface ICount { readonly i32 Count(); }",
+            text: "public interface ICount { readonly i32 Count(); readonly i32 Combine(i32 left, i32 right); }",
         },
         NativeSource {
             name: "IMarker.ys",
@@ -124,7 +124,7 @@ fn native_object_provider_generated_from_actual_class() {
             .bindings
             .matches("__provide_bound_object_method")
             .count(),
-        14
+        16
     );
     assert_eq!(generated.bindings.matches("OnceLock").count(), 4);
     // No authored import listing. The same compiled snapshot goes through
@@ -439,14 +439,24 @@ mod Compound {
         "pub(super) mod open_factory {{ {open_code} }}\npub(super) mod find_factory {{ {find_code} }}\npub(super) mod second_factory {{ {second_code} }}"
     );
     let mut proxy_calls = String::new();
+    let mut cross_unit_calls = String::from("let cross = __yog_own_Echo(YsEcho::new());");
     for (i, (ty, value)) in cases.iter().copied().enumerate() {
         let proxy = &proxies.views[&format!("IEcho<{ty}>")];
-        proxy_calls.push_str(&format!("let mut view = consumer::{proxy}::from_owner(owner.clone()).unwrap(); assert_eq!(consumer::YsReader::ys_Read{i}(&mut view, {value}), {value}); assert!(view.owner().same_instance(&owner));\n"));
+        cross_unit_calls.push_str(&format!("let mut view = consumer::{proxy}::from_instance(cross.clone()).unwrap(); assert_eq!(consumer::YsReader::ys_Read{i}(&mut view, {value}), {value}); assert!(view.owner().same_instance(&cross));\n"));
+    }
+    let cross_count = &proxies.views["ICount"];
+    cross_unit_calls.push_str(&format!("let view = consumer::{cross_count}::from_instance(cross.clone()).unwrap(); assert_eq!(consumer::YsReader::ys_Count(&view), 11); assert_eq!(consumer::YsReader::ys_Combine(&view, 7, 42), 742); assert!(consumer::{cross_count}::from_instance(__yog_own_Other(YsOther::new())).is_none());"));
+    local_calls.push_str(&cross_unit_calls);
+    for (i, (ty, value)) in cases.iter().copied().enumerate() {
+        let proxy = &proxies.views[&format!("IEcho<{ty}>")];
+        proxy_calls.push_str(&format!("let mut view = consumer::{proxy}::from_owner(owner.clone()).unwrap(); assert_eq!(consumer::YsReader::ys_Read{i}(&mut view, {value}), {value}); assert!(view.owner().same_instance(&yog_api::ObjectInstance::remote(owner.clone())));\n"));
     }
     let count = &proxies.views["ICount"];
     let combined = &proxies.views["ICombined"];
     proxy_calls.push_str("assert!(consumer::second_factory::invoke(17).is_none()); let mut view = consumer::open_factory::invoke(17).unwrap(); assert_eq!(consumer::YsReader::ys_Count(&view), 17); assert_eq!(consumer::YsReader::ys_Combined(&mut view), 55); assert_eq!(consumer::YsReader::ys_Count(&view), 18); assert!(consumer::find_factory::invoke(::std::borrow::Cow::Borrowed(\"none\"), false).unwrap().is_none()); let found_view = consumer::find_factory::invoke(::std::borrow::Cow::Borrowed(\"タグ\"), true).unwrap().unwrap(); assert!(!found_view.owner().same_instance(view.owner())); assert_eq!(consumer::YsReader::ys_Count(&found_view), 1); drop(found_view); drop(view);");
     let marker = &proxies.views["IMarker"];
+    let remote_local = &generated.views["ICombined"];
+    proxy_calls.push_str(&format!("let cross_remote = yog_api::ObjectInstance::remote(yog_api::RemoteObject::adopt(\"test\", open(2)).unwrap()); let mut local_view = {remote_local}::from_instance(cross_remote.clone()).unwrap(); assert_eq!(YsReader::ys_Combined(&mut local_view), 55); assert_eq!(YsReader::ys_Count(&local_view), 3); assert_eq!(YsReader::ys_Combine(&local_view, 7, 42), 742); assert!(local_view.owner().same_instance(&cross_remote)); drop(local_view); drop(cross_remote);"));
     proxy_calls.push_str(&format!("let count = consumer::{count}::from_owner(owner.clone()).unwrap(); assert_eq!(consumer::YsReader::ys_Count(&count), 278); let mut combined = consumer::{combined}::from_owner(owner.clone()).unwrap(); assert_eq!(consumer::YsReader::ys_Combined(&mut combined), 55); assert_eq!(consumer::YsReader::ys_Count(&count), 279); let marker = consumer::{marker}::from_owner(owner.clone()).unwrap(); assert!(marker.owner().same_instance(combined.owner())); assert!(consumer::{count}::from_owner(other_owner.clone()).is_none()); drop(marker); drop(count); drop(combined); drop(owner); drop(other_owner);"));
     let probe = NativeSource {
         name: "Probe.ys",

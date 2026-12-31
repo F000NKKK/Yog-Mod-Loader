@@ -158,7 +158,7 @@ fn main() {
         // ICount methods are inherited through ICombined, but the
         // second dependency did not publish an independent ICount view.
         assert!(view.owner().supports_view("ICount"));
-        assert!(consumer::COUNT_VIEW::from_owner(view.owner().clone()).is_none());
+        assert!(consumer::COUNT_VIEW::from_owner(view.owner().remote_owner().unwrap().clone()).is_none());
         drop(alias);
         drop(view);
         PROVIDERS.lock().unwrap().take();

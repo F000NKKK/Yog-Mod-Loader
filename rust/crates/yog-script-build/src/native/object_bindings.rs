@@ -196,6 +196,27 @@ impl Member {
     }
 }
 
+impl Member {
+    // The local carrier is structural: independent generated units use
+    // the same Rust types even when their private Schema names differ.
+    fn local_type(&self) -> String {
+        self.tuple(self.parameters.iter().map(|(_, ty)| ty.clone()))
+    }
+
+    fn local_args(&self) -> String {
+        self.tuple((0..self.parameters.len()).map(|index| format!("arg_{index}")))
+    }
+
+    fn tuple(&self, parts: impl Iterator<Item = String>) -> String {
+        let parts = parts.collect::<Vec<_>>();
+        if parts.is_empty() {
+            "()".into()
+        } else {
+            format!("({},)", parts.join(", "))
+        }
+    }
+}
+
 fn render_requests(code: &mut String, members: &BTreeMap<String, Member>) {
     for member in members.values() {
         let _ = writeln!(
@@ -210,6 +231,32 @@ fn render_requests(code: &mut String, members: &BTreeMap<String, Member>) {
             );
         }
         code.push_str("}\n");
+        let local = member.local_type();
+        let tuple = member.local_args();
+        let fields = (0..member.parameters.len())
+            .map(|index| format!("arg_{index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let unpack = if member.parameters.is_empty() {
+            String::new()
+        } else {
+            format!("let {tuple} = value; ")
+        };
+        let value = if member.parameters.is_empty() {
+            "_value"
+        } else {
+            "value"
+        };
+        let destructure = if member.parameters.is_empty() {
+            String::new()
+        } else {
+            format!("let Self {{ {fields} }} = value; ")
+        };
+        let _ = writeln!(
+            code,
+            "impl ::yog_api::ObjectArguments for {} {{\n    type Local = {local};\n    type Wire = Self;\n    type Pin = ();\n    fn encode({value}: Self::Local) -> Option<(Self, ())> {{ {unpack}Some((Self {{ {fields} }}, ())) }}\n    fn decode({value}: Self) -> Option<Self::Local> {{ {destructure}Some({tuple}) }}\n}}",
+            member.request,
+        );
     }
 }
 
@@ -246,7 +293,7 @@ fn render(plans: &[ObjectClassSlots]) -> Result<(String, BTreeMap<String, String
         let member = &members[&signature];
         let _ = writeln!(
             code,
-            "    if !registry.__provide_bound_object_method::<{}, {}>({receiver:?}, {signature:?}) {{ return false; }}",
+            "    if !registry.__provide_bound_object_method_with::<{}, {}>({receiver:?}, {signature:?}) {{ return false; }}",
             member.request, member.reply
         );
     }
@@ -271,13 +318,16 @@ fn render(plans: &[ObjectClassSlots]) -> Result<(String, BTreeMap<String, String
                 let signature = slot.member.dispatch_signature();
                 let member = &members[&signature];
                 let args = (0..member.parameters.len())
-                    .map(|index| format!(", args.arg_{index}"))
+                    .map(|index| format!(", args.{index}"))
                     .collect::<String>();
                 let binding = if args.is_empty() { "_args" } else { "args" };
                 let _ = writeln!(
                     code,
                     "        assert!(table.bind_mut::<{}, {}>({receiver:?}, {signature:?}, |instance, {binding}| <{class} as {}>::{}(instance{args})));",
-                    member.request, member.reply, member.trait_name, member.symbol
+                    member.local_type(),
+                    member.reply,
+                    member.trait_name,
+                    member.symbol
                 );
             }
         }
@@ -303,7 +353,7 @@ fn render(plans: &[ObjectClassSlots]) -> Result<(String, BTreeMap<String, String
         }
         let _ = writeln!(
             code,
-            "#[derive(Clone)]\npub struct {name}(::yog_api::ObjectInstance);\nimpl {name} {{\n    pub fn from_instance(owner: ::yog_api::ObjectInstance) -> Option<Self> {{\n        (owner.is_local() && owner.supports_view({identity:?})).then_some(Self(owner))\n    }}\n    pub fn owner(&self) -> &::yog_api::ObjectInstance {{ &self.0 }}\n}}"
+            "#[derive(Clone)]\npub struct {name}(::yog_api::ObjectInstance);\nimpl {name} {{\n    pub fn from_instance(owner: ::yog_api::ObjectInstance) -> Option<Self> {{\n        owner.supports_view({identity:?}).then_some(Self(owner))\n    }}\n    pub fn owner(&self) -> &::yog_api::ObjectInstance {{ &self.0 }}\n}}"
         );
         render_view_impls(&mut code, root, &name, &members, &lineage)?;
         views.insert(identity, name);
@@ -482,7 +532,7 @@ pub(super) fn render_proxies(
             .join(" || ");
         let _ = writeln!(
             code,
-            "#[derive(Clone)]\npub struct {name}(::yog_api::ObjectInstance);\nimpl {name} {{\n    pub fn from_owner(owner: ::yog_api::RemoteObject) -> Option<Self> {{\n        (({allowed}) && owner.supports_view({identity:?})).then_some(Self(::yog_api::ObjectInstance::remote(owner)))\n    }}\n    pub fn owner(&self) -> &::yog_api::RemoteObject {{ self.0.remote_owner().expect(\"remote facade owner\") }}\n}}"
+            "#[derive(Clone)]\npub struct {name}(::yog_api::ObjectInstance);\nimpl {name} {{\n    pub fn from_owner(owner: ::yog_api::RemoteObject) -> Option<Self> {{\n        if !({allowed}) {{ return None; }}\n        Self::from_instance(::yog_api::ObjectInstance::remote(owner))\n    }}\n    pub fn from_instance(instance: ::yog_api::ObjectInstance) -> Option<Self> {{\n        instance.supports_view({identity:?}).then_some(Self(instance))\n    }}\n    pub fn owner(&self) -> &::yog_api::ObjectInstance {{ &self.0 }}\n}}"
         );
         render_view_impls(&mut code, root, name, &members, lineage)?;
     }
@@ -548,14 +598,11 @@ fn render_view_impls(
                 .enumerate()
                 .map(|(index, (_, ty))| format!(", arg_{index}: {ty}"))
                 .collect::<String>();
-            let args = (0..member.parameters.len())
-                .map(|index| format!("arg_{index}"))
-                .collect::<Vec<_>>()
-                .join(", ");
+            let args = member.local_args();
             let _ = writeln!(
                 code,
-                "    fn {}({receiver}{params}) -> {} {{\n        self.0.call_method::<{}, {}>({identity:?}, {signature:?}, {} {{ {args} }}).expect(\"object call failed\")\n    }}",
-                member.symbol, member.reply, member.request, member.reply, member.request
+                "    fn {}({receiver}{params}) -> {} {{\n        self.0.call_method_with::<{}, {}>({identity:?}, {signature:?}, {args}).expect(\"object call failed\")\n    }}",
+                member.symbol, member.reply, member.request, member.reply
             );
         }
         code.push_str("}\n");

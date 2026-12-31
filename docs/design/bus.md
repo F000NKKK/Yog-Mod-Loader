@@ -278,7 +278,13 @@ pairs and lists compose recursively without serializing the object itself.
 Local calls admit the typed slot without encoding; remote calls keep all
 argument pins through the reply. The receiver and typed slot are checked
 before obtaining authority for any live argument. Invalid or stale
-references are not turned into default objects.
+references are not turned into default objects. Independently generated
+native provider and consumer facades share the same structural local
+argument tuple; the private named Schema request retains the existing
+wire field names and order. The same facade can dispatch an admitted
+local or remote owner without converting local arguments into a wire
+record. Dependency factory acquisition still checks the exact provider
+set; an already acquired owner is selected by its closed view.
 
 Native proxy adoption and provider export discovery support selected
 closed interfaces; arbitrary authored live parameters, live results and

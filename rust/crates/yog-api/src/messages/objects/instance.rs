@@ -89,7 +89,7 @@ impl ObjectInstance {
     }
 
     /// Invoke an exact checked slot using the generated request/result type.
-    /// Local types must come from the same generated unit as the table.
+    /// Local types must match the table's structural carrier exactly.
     pub fn call_method<A: yog_data::Schema + 'static, R: yog_data::Schema + 'static>(
         &self,
         contract: &str,
