@@ -1,0 +1,216 @@
+//! Generate immutable typed tables from actual checked native classes.
+//! Receiver views share their owning instance and the same declaring slots.
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
+use yog_data::Diagnostic;
+use yog_script_analyze::{Env, ObjectClassSlots, ObjectMethodSlot, Type, ast::DeclKind};
+
+use super::{NativeSource, Result, RustSource, emit, lower_project, native_error};
+
+/// Private compiler output: authored native fragments remain unchanged; the
+/// host glue is kept separate, just like service/event registration.
+pub struct NativeObjectUnit {
+    pub authored: RustSource,
+    pub bindings: String,
+}
+
+/// Lower selected concrete exported classes in one checked native unit.
+/// The provider selection is internal to the toolchain, not authored import
+/// metadata. Until cross-host reentry is supported, only synchronous native
+/// units without SDK calls or runtime tasks can expose mutable objects.
+#[doc(hidden)]
+pub fn lower_object_providers(
+    files: &[NativeSource<'_>],
+    classes: &[&str],
+) -> std::result::Result<NativeObjectUnit, Vec<Diagnostic>> {
+    let authored = lower_project(files)?;
+    if authored.requires_sdk()
+        || authored.requires_di()
+        || authored.requires_runtime()
+        || !authored.providers().is_empty()
+        || !authored.subscriptions().is_empty()
+    {
+        return Err(native_error(
+            "<object-providers>",
+            "object provider currently requires a synchronous native-only compilation unit",
+        ));
+    }
+    let bindings = checked_bindings(files, classes)
+        .and_then(|plans| render(&plans))
+        .map_err(|detail| native_error("<object-providers>", detail))?;
+    Ok(NativeObjectUnit { authored, bindings })
+}
+
+fn checked_bindings(files: &[NativeSource<'_>], classes: &[&str]) -> Result<Vec<ObjectClassSlots>> {
+    let declared: Vec<_> = files
+        .iter()
+        .map(|file| yog_script_analyze::declarations(file.name, file.text, Env::default()))
+        .collect();
+    let selected: BTreeSet<_> = classes.iter().copied().collect();
+    if selected.is_empty() || selected.len() != classes.len() {
+        return Err("object providers require distinct selected classes".into());
+    }
+    selected.into_iter().map(|identity| {
+        let simple = identity.rsplit('.').next().ok_or("missing class name")?;
+        let (index, file) = files.iter().enumerate().find(|(index, _)| declared[*index].iter().any(|decl| matches!(&decl.kind, DeclKind::Type { name, word, .. } if name.text == simple && word.text == "class"))).ok_or("object provider must be an authored class")?;
+        let parsed = yog_script_analyze::parse(file.name, file.text);
+        let others: Vec<_> = declared.iter().enumerate().filter_map(|(i, decls)| (i != index).then_some(decls.as_slice())).collect();
+        let plan = yog_script_analyze::describe_object_class_slots(file.name, file.text, &parsed.file, &others, simple)?;
+        if plan.identity != identity || plan.views.is_empty() {
+            return Err("object provider must name the exact canonical class with implemented interfaces".into());
+        }
+        Ok(plan)
+    }).collect()
+}
+
+/// Reuse native checked scalar layouts; unsupported ownership or nominal
+/// storage is refused, never approximated with an untyped payload.
+fn wire(ty: &Type, result: bool) -> Result<String> {
+    match ty {
+        Type::Void if result => Ok("()".into()),
+        Type::Nullable(inner) if result => Ok(format!("Option<{}>", emit::local_scalar(inner)?)),
+        Type::Array(inner, 1) => Ok(format!("Vec<{}>", emit::local_scalar(inner)?)),
+        _ => Ok(emit::local_scalar(ty)?.into()),
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct Member {
+    request: String,
+    parameters: Vec<(String, String)>,
+    reply: String,
+    trait_name: String,
+    symbol: String,
+}
+
+impl Member {
+    fn new(request: String, slot: &ObjectMethodSlot) -> Result<Self> {
+        let method = &slot.closed;
+        if method.generics != 0
+            || method.library
+            || method.passes.iter().any(Option::is_some)
+            || method.parameters.len() != slot.member.parameters.len()
+        {
+            return Err("unsupported native object method ownership or generic parameters".into());
+        }
+        let Type::Own(owner, generic_args) = &method.declaring_interface else {
+            return Err("missing checked native object declaring interface".into());
+        };
+        let simple = owner
+            .rsplit('.')
+            .next()
+            .ok_or("missing native interface name")?;
+        let trait_name = format!("Ys{simple}");
+        let trait_name = if generic_args.is_empty() {
+            trait_name
+        } else {
+            let args = generic_args
+                .iter()
+                .map(|ty| wire(ty, false))
+                .collect::<Result<Vec<_>>>()?;
+            format!("{trait_name}<{}>", args.join(", "))
+        };
+        let symbol = super::class::interfaces::slot_name(&slot.declaration);
+        Ok(Self {
+            request,
+            parameters: slot
+                .member
+                .parameters
+                .iter()
+                .zip(&method.parameters)
+                .map(|((name, _), ty)| Ok((name.clone(), wire(ty, false)?)))
+                .collect::<Result<Vec<_>>>()?,
+            reply: wire(&method.result, true)?,
+            trait_name,
+            symbol,
+        })
+    }
+}
+
+fn render(plans: &[ObjectClassSlots]) -> Result<String> {
+    let mut code = String::new();
+    let mut members = BTreeMap::<String, Member>::new();
+    let mut routes = BTreeSet::new();
+    for plan in plans {
+        for view in &plan.views {
+            for slot in &view.methods {
+                let signature = slot.member.dispatch_signature();
+                let index = members.len();
+                use std::collections::btree_map::Entry;
+                match members.entry(signature.clone()) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(Member::new(format!("__YogObjectRequest{index}"), slot)?);
+                    }
+                    Entry::Occupied(entry) => {
+                        let expected = entry.get();
+                        if &Member::new(expected.request.clone(), slot)? != expected {
+                            return Err(format!("conflicting native object slot {signature}"));
+                        }
+                    }
+                }
+                routes.insert((view.identity.as_str(), signature));
+            }
+        }
+    }
+    for member in members.values() {
+        let _ = writeln!(
+            code,
+            "#[derive(::yog_api::yog_data::Schema)]\n#[data(crate = \"::yog_api::yog_data\")]\nstruct {} {{",
+            member.request
+        );
+        for (index, (name, ty)) in member.parameters.iter().enumerate() {
+            let _ = writeln!(
+                code,
+                "    #[data(rename = {name:?})]\n    arg_{index}: {ty},"
+            );
+        }
+        code.push_str("}\n");
+    }
+    code.push_str(
+        "pub fn __yog_register_object_methods(registry: &mut ::yog_api::Registry) -> bool {\n    if !registry.__provide_object_lifetime() { return false; }\n",
+    );
+    for (receiver, signature) in routes {
+        let member = &members[&signature];
+        let _ = writeln!(
+            code,
+            "    if !registry.__provide_bound_object_method::<{}, {}>({receiver:?}, {signature:?}) {{ return false; }}",
+            member.request, member.reply
+        );
+    }
+    code.push_str("    true\n}\n");
+    for plan in plans {
+        let simple = plan
+            .identity
+            .rsplit('.')
+            .next()
+            .ok_or("missing native class name")?;
+        let class = format!("Ys{simple}");
+        let cell = format!("::yog_api::ObjectCell<{class}>");
+        let table = format!("::yog_api::ObjectBindings<{cell}>");
+        let _ = writeln!(
+            code,
+            "#[allow(non_snake_case)]\npub fn __yog_publish_{simple}(contract: &str, instance: ::std::sync::Arc<{cell}>) -> Option<::yog_api::ObjectLease> {{\n    static TABLE: ::std::sync::OnceLock<{table}> = ::std::sync::OnceLock::new();\n    let table = TABLE.get_or_init(|| {{\n        let mut table = <{table}>::default();"
+        );
+        for view in &plan.views {
+            let receiver = &view.identity;
+            let _ = writeln!(code, "        assert!(table.view({receiver:?}));");
+            for slot in &view.methods {
+                let signature = slot.member.dispatch_signature();
+                let member = &members[&signature];
+                let args = (0..member.parameters.len())
+                    .map(|index| format!(", args.arg_{index}"))
+                    .collect::<String>();
+                let binding = if args.is_empty() { "_args" } else { "args" };
+                let _ = writeln!(
+                    code,
+                    "        assert!(table.bind_mut::<{}, {}>({receiver:?}, {signature:?}, |instance, {binding}| <{class} as {}>::{}(instance{args})));",
+                    member.request, member.reply, member.trait_name, member.symbol
+                );
+            }
+        }
+        code.push_str("        table\n    });\n    ::yog_api::__object_store().publish_bound(contract, instance, table)\n}\n");
+    }
+    Ok(code)
+}

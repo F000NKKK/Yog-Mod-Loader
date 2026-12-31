@@ -39,7 +39,7 @@ fn generic_parameters(declaration: &Decl) -> Vec<&str> {
         .collect()
 }
 
-fn slot_name(slot: &yog_script_analyze::InterfaceMethodSlot) -> String {
+pub(in crate::native) fn slot_name(slot: &yog_script_analyze::InterfaceMethodSlot) -> String {
     format!("__yog_interface_{}", slot.symbol_suffix())
 }
 

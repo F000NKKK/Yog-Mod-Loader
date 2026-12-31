@@ -1,0 +1,63 @@
+// Actual SDK host ABI; only the transport is a test host, not the provider.
+use std::{collections::HashMap, ffi::c_void, ptr, sync::{Arc, Mutex}};
+use yog_abi::{ABI_VERSION, YogApi, YogBus, YogBytes, YogGfxApi, YogHandlerFn, YogReply, YogStatus, YogStr, status};
+use yog_api::{Message, Service, Mod, Registry, RemoteObjectLease, Schema, ObjectCell, event::bus::OpenObjectSpace, yog_data::atom::local};
+
+static PROVIDERS: Mutex<Option<HashMap<u32, (usize, YogHandlerFn)>>> = Mutex::new(None);
+unsafe extern "C" fn atom(_: *mut c_void, name: YogStr) -> u32 { local::intern(unsafe { name.as_str() }) }
+unsafe extern "C" fn atom_name(_: *mut c_void, id: u32) -> YogStr { local::name(id).map_or(YogStr::EMPTY, YogStr::from_str) }
+unsafe extern "C" fn call(_: *mut c_void, address: u32, payload: YogBytes, reply: *const YogReply) -> YogStatus {
+    if address == local::intern(OpenObjectSpace::ADDRESS) {
+        assert!(OpenObjectSpace::from_bytes(unsafe { payload.as_slice() }).is_some());
+        unsafe { YogReply::send(reply, &Some(1i64).to_bytes()) };
+        return status::OK;
+    }
+    let handler = PROVIDERS.lock().unwrap().as_ref().and_then(|p| p.get(&address).copied());
+    match handler { Some((ud, handler)) => unsafe { handler(ud as *mut c_void, payload, reply) }, None => status::NO_HANDLER }
+}
+unsafe extern "C" fn emit(_: *mut c_void, _: u32, _: YogBytes, _: *const YogReply) -> YogStatus { status::OK }
+unsafe extern "C" fn on(_: *mut c_void, _: u32, _: i32, _: *mut c_void, _: YogHandlerFn) {}
+unsafe extern "C" fn provide(_: *mut c_void, address: u32, ud: *mut c_void, f: YogHandlerFn) -> YogStatus {
+    use std::collections::hash_map::Entry;
+    match PROVIDERS.lock().unwrap().get_or_insert_with(HashMap::new).entry(address) {
+        Entry::Vacant(e) => { e.insert((ud as usize, f)); status::OK }, Entry::Occupied(_) => status::FAILED,
+    }
+}
+unsafe extern "C" fn provided(_: *mut c_void, address: u32) -> bool { PROVIDERS.lock().unwrap().as_ref().is_some_and(|p| p.contains_key(&address)) }
+unsafe extern "C" fn gfx() -> *const YogGfxApi { ptr::null() }
+static BUS: YogBus = YogBus { abi_version: ABI_VERSION, size: size_of::<YogBus>() as u32, ctx: ptr::null_mut(), resolve: atom, call, emit, on, provide, provided, atom, atom_name };
+static API: YogApi = YogApi { abi_version: ABI_VERSION, size: size_of::<YogApi>() as u32, bus: &BUS, gfx };
+struct Demo;
+impl Mod for Demo { fn register(registry: &mut Registry) { assert!(__yog_register_object_methods(registry)); } }
+yog_api::export_mod!(Demo);
+
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct Args<T: Schema> { value: T }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct Empty {}
+
+fn main() {
+    assert!(unsafe { yog_mod_register_v2(&API, c"test".as_ptr()) });
+    let instance = Arc::new(ObjectCell::new(YsEcho::new()));
+    let root = RemoteObjectLease::adopt_provider("test", __yog_publish_Echo("ICount", instance.clone()).unwrap()).unwrap();
+    let again = RemoteObjectLease::adopt_provider("test", __yog_publish_Echo("IEcho<i32>", instance).unwrap()).unwrap();
+    assert_eq!(root.reference().unwrap().object, again.reference().unwrap().object);
+    // Same route, distinct class and instance; registration is shared.
+    let other = RemoteObjectLease::adopt_provider("test", __yog_publish_Other("IEcho<i32>", Arc::new(ObjectCell::new(YsOther::new()))).unwrap()).unwrap();
+    assert_ne!(other.reference().unwrap().object, again.reference().unwrap().object);
+    assert_eq!(other.call_method::<_, i32>("test", "IEcho<i32>::Echo(i32):i32", Args { value: 10i32 }), Some(20));
+    // PRIMITIVE_CALLS
+    assert_eq!(root.call_method::<_, i32>("test", "ICount::Count():i32", Empty {}), Some(11));
+    root.close();
+    let count = again.retain_view("test", "ICount").unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..4 { scope.spawn(|| for _ in 0..64 { assert_eq!(again.call_method::<_, i32>("test", "IEcho<i32>::Echo(i32):i32", Args { value: 1i32 }), Some(1)); }); }
+    });
+    assert_eq!(count.call_method::<_, i32>("test", "ICount::Count():i32", Empty {}), Some(267));
+    assert!(other.retain_view("test", "ICount").is_none());
+    again.close(); count.close(); other.close();
+    PROVIDERS.lock().unwrap().take();
+    assert!(unsafe { yog_mod_teardown() });
+}
