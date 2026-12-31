@@ -84,7 +84,9 @@ pub use model::Type;
 pub use nulls::leaves;
 pub(crate) use signature::signature_help;
 pub use templates::{MessageTemplate, holes};
-pub use types::{InterfaceMethodSlot, Message, MethodUse, OperatorUse, Quoted, Types};
+pub use types::{
+    InterfaceLoan, InterfaceMethodSlot, Message, MethodUse, OperatorUse, Quoted, Types,
+};
 
 use crate::ast::File;
 use crate::index::{ClassIndex, Lookup, Side};

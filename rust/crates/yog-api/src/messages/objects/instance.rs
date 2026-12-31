@@ -88,6 +88,23 @@ impl ObjectInstance {
         }
     }
 
+    /// Access original concrete storage for a generated local class handle.
+    /// A recovered or remote lease is only an interface capability; it must
+    /// never be used to acquire concrete implementation access.
+    #[doc(hidden)]
+    pub fn access_local<T: Send + 'static, R>(
+        &self,
+        invoke: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
+        let Owner::Local {
+            value, views: None, ..
+        } = &self.0
+        else {
+            return None;
+        };
+        value.downcast_ref::<super::ObjectCell<T>>()?.access(invoke)
+    }
+
     /// Invoke an exact checked slot using the generated request/result type.
     /// Local types must match the table's structural carrier exactly.
     pub fn call_method<A: yog_data::Schema + 'static, R: yog_data::Schema + 'static>(
@@ -204,6 +221,32 @@ mod tests {
         );
         let alias = owner.clone();
         assert!(owner.same_instance(&alias));
+        assert_eq!(owner.access_local::<State, _>(|s| s.count), Some(0));
+        assert_eq!(
+            alias.access_local::<i32, _>(|_| panic!("wrong concrete type")),
+            None::<()>
+        );
+        assert_eq!(
+            owner.access_local::<State, _>(|s| {
+                s.count += 2;
+                assert_eq!(
+                    alias.call_method::<_, i32>("ICount", "ICount::Count():i32", ()),
+                    None
+                );
+                s.count
+            }),
+            Some(2)
+        );
+        assert_eq!(
+            alias.call_method::<_, i32>("ICount", "ICount::Count():i32", ()),
+            Some(2)
+        );
+        assert_eq!(
+            owner.access_local::<State, _>(|s| {
+                s.count = 0;
+            }),
+            Some(())
+        );
         assert!(!table.view("Other"));
         assert!(!owner.supports_view("Other"));
         assert_eq!(
@@ -221,6 +264,23 @@ mod tests {
             .publish_with(&store, "IWrite", || panic!("already open"))
             .unwrap();
         assert_eq!(count.object, write.object);
+        let recovered = {
+            let state = store.0.lock();
+            let super::super::State::Live(live) = &*state else {
+                panic!("opened store")
+            };
+            ObjectInstance::from_entry(live.entry(&count).unwrap()).unwrap()
+        };
+        assert!(owner.same_instance(&recovered));
+        assert_eq!(
+            recovered.access_local::<State, _>(|_| panic!("lease cannot access concrete storage")),
+            None::<()>
+        );
+        assert_eq!(
+            recovered.call_method::<_, i32>("ICount", "ICount::Count():i32", ()),
+            Some(0)
+        );
+        drop(recovered);
         assert_eq!(
             alias.call_method::<_, i32>("IWrite", "IWrite::Add(i32):i32", 3i32),
             Some(3)

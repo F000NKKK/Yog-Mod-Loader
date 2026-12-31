@@ -7,11 +7,15 @@ use yog_script_build::native::{Provider, Subscription};
 pub(super) fn render(
     providers: &BTreeMap<String, Provider>,
     subscriptions: &[Subscription],
+    object_owners: bool,
 ) -> Result<String, String> {
     let mut code = String::new();
     let mut register = String::from(
         "\n/// Registers this unit's native Yog Script services and events.\npub fn register(registry: &mut ::yog_api::Registry) {\n",
     );
+    if object_owners {
+        register.push_str("    assert!(__yog_authored_owners::__yog_register_object_methods(registry), \"native object route registration failed\");\n");
+    }
     for (index, (address, provider)) in providers.iter().enumerate() {
         let (namespace, name) = address
             .split_once(':')
@@ -106,5 +110,27 @@ fn render_events(register: &mut String, subscriptions: &[Subscription]) {
                 "    registry.after::<{event}, ()>(|{event_parameter}, _cx| {symbol}({arguments}));"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authored_object_owner_routes_register_even_without_service_exports() {
+        let registration = render(&BTreeMap::new(), &[], true).unwrap();
+        assert_eq!(
+            registration
+                .matches("__yog_authored_owners::__yog_register_object_methods(registry)")
+                .count(),
+            1
+        );
+        assert!(registration.contains("assert!("));
+        assert!(
+            !render(&BTreeMap::new(), &[], false)
+                .unwrap()
+                .contains("__yog_authored_owners")
+        );
     }
 }

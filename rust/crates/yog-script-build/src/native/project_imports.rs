@@ -16,7 +16,7 @@ use yog_formats::manifest::{ManifestFile, ScriptImport};
 use super::{
     NativeImportPlan, NativeSource, RustSource,
     project::{
-        check_snapshot, lower_checked_snapshot, project_declarations,
+        ObjectLowering, check_snapshot, lower_checked_snapshot, project_declarations,
         project_declarations_with_objects,
     },
 };
@@ -479,6 +479,22 @@ impl ProjectImports {
                 }
             }
             let mut proxies = super::object_bindings::render_proxies(&plans, &allowed, &lineage)?;
+            let local_owners = super::object_bindings::local::plan(
+                snapshot,
+                &plans,
+                &lineage,
+                &self.declarations,
+            )?;
+            for (simple, identity) in &local_owners.owners {
+                if proxies
+                    .owners
+                    .insert(simple.clone(), identity.clone())
+                    .is_some_and(|previous| previous != *identity)
+                {
+                    return Err("conflicting local and dependency owner interfaces".into());
+                }
+            }
+            proxies.code.push_str(&local_owners.code);
             for (provider, addresses) in providers {
                 let objects = &self.objects[*provider];
                 let requests = self
@@ -487,9 +503,9 @@ impl ProjectImports {
                     .ok_or("missing verified object request snapshot")?;
                 proxies.attach_factories(provider, objects, requests, addresses.as_ref());
             }
-            Ok((proxies, selected))
+            Ok((proxies, selected, local_owners))
         };
-        let (proxies, selected) =
+        let (proxies, selected, local_owners) =
             plan().map_err(|detail| super::native_error("<object-proxies>", detail))?;
         // Promote the exact selected interface files for native trait
         // emission. Their checked syntax and types do not change.
@@ -505,8 +521,12 @@ impl ProjectImports {
             &self.plans,
             &declarations,
             &self.local,
-            ordinary.then_some(&proxies),
-            &proxies.owners,
+            ObjectLowering {
+                proxies: ordinary.then_some(&proxies),
+                interfaces: Some(&proxies.owners),
+                promoted: Some(&local_owners),
+                generated_interfaces: Some(&selected),
+            },
         )?;
         Ok(super::NativeObjectConsumer { authored, proxies })
     }
@@ -607,8 +627,7 @@ impl ProjectImports {
                 &self.plans,
                 &self.declarations,
                 &self.local,
-                None,
-                &BTreeMap::new(),
+                ObjectLowering::default(),
             );
         }
         self.lower_selected_objects(&snapshot, &providers, true)

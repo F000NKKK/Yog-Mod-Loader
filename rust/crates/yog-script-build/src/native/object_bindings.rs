@@ -16,6 +16,7 @@ use yog_script_analyze::{
 
 use super::{NativeSource, Result, RustSource, emit, native_error};
 
+pub(super) mod local;
 mod request;
 use request::{RequestField, tuple};
 

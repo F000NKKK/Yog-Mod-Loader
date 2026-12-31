@@ -1,0 +1,25 @@
+// Both native library instances register with distinct mod namespaces.
+fn main() {
+    type Register = unsafe extern "C" fn(*const YogApi, *const std::ffi::c_char) -> bool;
+    let mut args = std::env::args_os().skip(1);
+    let provider = unsafe { libloading::Library::new(args.next().unwrap()) }.unwrap();
+    let consumer = unsafe { libloading::Library::new(args.next().unwrap()) }.unwrap();
+    let register_provider = unsafe { provider.get::<Register>(b"yog_mod_register_v2") }.unwrap();
+    let register_consumer = unsafe { consumer.get::<Register>(b"yog_mod_register_v2") }.unwrap();
+    assert!(unsafe { register_provider(&API, c"test".as_ptr()) });
+    assert!(unsafe { register_consumer(&API, c"consumer".as_ptr()) });
+    let run = unsafe { consumer.get::<extern "C" fn() -> i32>(b"yog_test_run") }.unwrap();
+    assert_eq!(run(), 735);
+    assert_eq!(run(), 735);
+    let calls = CALLS.lock().unwrap();
+    let count = |address: &str| calls.as_ref().and_then(|calls| calls.get(&local::intern(address))).copied().unwrap_or_default();
+    let route = yog_api::yog_ids::object_method_address("consumer", "ITarget", "ITarget::Read():i32").unwrap();
+    assert_eq!(count(&route), 4, "must make real callbacks into the consumer's independently registered object store");
+    let original = yog_api::yog_ids::object_method_address("test", "IUse", "IUse::Add(in ITarget,i32):i32").unwrap();
+    assert_eq!(count(&original), 4);
+    assert_eq!(count(&yog_api::yog_ids::join("consumer", yog_api::yog_ids::object_lease::VIEW)), 4, "each argument acquires an independent authorized lease");
+    assert_eq!(count(&yog_api::yog_ids::join("consumer", yog_api::yog_ids::object_lease::RELEASE)), 4, "each remote argument releases its acquired lease");
+    drop(calls);
+    // No dispatch after the native code is unloaded.
+    PROVIDERS.lock().unwrap().take();
+}

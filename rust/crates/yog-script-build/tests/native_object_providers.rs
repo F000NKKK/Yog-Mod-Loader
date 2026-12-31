@@ -667,6 +667,57 @@ fn authored_live_input_uses_exact_owner_through_generated_provider_and_consumer(
     let target_view = &generated.views["ITarget"];
     let remote_target = &consumer.proxies.views["ITarget"];
     let remote_receiver = &consumer.proxies.views["IUse"];
+    let authored_local = imports.lower_object_consumer("test", &[
+        NativeSource { name: "LocalTarget.ys", text: "public sealed class LocalTarget : ITarget { private i32 value = 5; public readonly i32 Read() => value; public void Increment(i32 delta) { value += delta; } }" },
+        NativeSource { name: "LocalReader.ys", text: "public sealed class LocalReader { public static i32 Run(ref IUse receiver) { let mut target = new LocalTarget(); let first = receiver.Add(in target, 2); target.Increment(4); return first * 100 + receiver.Add(in target, 3); } }" },
+    ]).unwrap_or_else(|e| panic!("authored local instance must lower: {e:#?}"));
+    let local_receiver = &authored_local.proxies.views["IUse"];
+    // Ordinary imported factories select the exact receiver contract. The
+    // concrete class needs no manual interface wrapper or registration.
+    let mut factory_metadata = test::__yog_import_metadata();
+    factory_metadata.object_interfaces = receiver_only.metadata.object_interfaces.clone();
+    factory_metadata.object_templates = receiver_only.metadata.object_templates.clone();
+    factory_metadata.object_results = Some(vec![yog_api::event::bus::ObjectResultContract {
+        address: "test:open".into(),
+        identity: "IUse".into(),
+        nullable: false,
+    }]);
+    let mut factory_imports = ProjectImports::default();
+    factory_imports
+        .add_dependency("test", &factory_metadata)
+        .unwrap();
+    let ordinary = factory_imports.lower(&[
+        NativeSource { name: "LocalTarget.ys", text: "public sealed class LocalTarget : ITarget { private i32 value = 5; public readonly i32 Read() => value; public void Increment(i32 delta) { value += delta; } }" },
+        NativeSource { name: "Runner.ys", text: "mod Runner { public static i32 Run() { let mut receiver = Test.Open(0); let mut target = new LocalTarget(); let mut plain = new LocalTarget(); plain.Increment(10); let first = receiver.Add(in target, 2); target.Increment(target.Read()); return first * 100 + receiver.Add(in target, 3) + plain.Read(); } }" },
+    ]).unwrap_or_else(|e| panic!("ordinary authored owner must lower: {e:#?}"));
+    assert!(ordinary.registers_object_owners());
+    assert!(ordinary.requires_sdk());
+    assert!(ordinary.prelude().contains("mod __yog_authored_owners"));
+    assert!(ordinary.prelude().contains("pub trait YsITarget"));
+    assert!(
+        ordinary
+            .fragments()
+            .map(|(name, _)| name)
+            .eq(["LocalTarget.ys", "Runner.ys"])
+    );
+    assert!(
+        ordinary
+            .code
+            .contains("let mut v_plain = YsLocalTarget::new()")
+    );
+    assert!(
+        ordinary
+            .code
+            .contains("let v_target = __yog_authored_owners::__yog_own_LocalTarget(")
+    );
+    let unused = factory_imports
+        .lower(&[NativeSource {
+            name: "Unused.ys",
+            text: "mod Unused { public static i32 Run() => 5; }",
+        }])
+        .unwrap();
+    assert!(!unused.registers_object_owners());
+    assert!(!unused.requires_sdk());
     let driver = format!(
         r#"
 struct Demo;
@@ -676,6 +727,11 @@ impl yog_api::Mod for Demo {{
     }}
 }}
 yog_api::export_mod!(Demo);
+#[yog_api::yog_export]
+fn open(value: i32) -> yog_api::ObjectLease {{
+    assert_eq!(value, 0);
+    __yog_own_Receiver(YsReceiver::new()).publish("IUse").unwrap()
+}}
 fn main() {{
     let target = __yog_own_Target(YsTarget::new());
     let owner = __yog_own_Receiver(YsReceiver::new());
@@ -691,15 +747,26 @@ fn main() {{
     assert_eq!(consumer::YsReader::ys_Run(&mut receiver, &input, 4), 24);
     assert!(input.owner().same_instance(&target));
     assert!(consumer::{remote_target}::from_instance(owner).is_none());
+    let new_owner = __yog_own_Receiver(YsReceiver::new());
+    let mut local_receiver = authored_local::{local_receiver}::from_instance(new_owner.clone()).unwrap();
+    assert_eq!(authored_local::YsLocalReader::ys_Run(&mut local_receiver), 719);
+    let other_owner = __yog_own_Receiver(YsReceiver::new());
+    let remote = yog_api::RemoteObject::adopt("test", other_owner.publish("IUse").unwrap()).unwrap();
+    let mut remote_receiver = authored_local::{local_receiver}::from_owner(remote).unwrap();
+    assert_eq!(authored_local::YsLocalReader::ys_Run(&mut remote_receiver), 719);
+    assert_eq!(ordinary::ys_Run(), 735);
 }}
 "#
     );
     let code = format!(
-        "{}\n{}\nmod consumer {{ {}\n{} }}\n{}\n{driver}",
+        "{}\n{}\nmod consumer {{ {}\n{} }}\nmod authored_local {{ {}\n{} }}\nmod ordinary {{ {} }}\n{}\n{driver}",
         generated.authored.code,
         generated.bindings,
         consumer.authored.code,
         consumer.proxies.code,
+        authored_local.authored.code,
+        authored_local.proxies.code,
+        ordinary.code,
         include_str!("fixtures/native_objects/transport.rs.txt")
     );
     let root = std::env::temp_dir().join(format!("yog-live-input-{}", std::process::id()));
@@ -716,7 +783,7 @@ fn main() {{
         .join("native-object-probe");
     let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         .current_dir(&root)
-        .env("CARGO_TARGET_DIR", target)
+        .env("CARGO_TARGET_DIR", &target)
         .args(["run", "--offline", "--quiet"])
         .output()
         .unwrap();
@@ -726,5 +793,119 @@ fn main() {{
         String::from_utf8_lossy(&output.stderr),
         code
     );
+    verify_separate_sdk_instances(&root, &api, &abi, &target, &generated, &ordinary);
     fs::remove_dir_all(root).unwrap();
+}
+
+/// Load two genuinely separate native libraries. Each links its own SDK
+/// statics; only the transport ABI is shared by the test host.
+fn verify_separate_sdk_instances(
+    root: &Path,
+    api: &Path,
+    abi: &Path,
+    target: &Path,
+    provider: &yog_script_build::native::NativeObjectUnit,
+    consumer: &yog_script_build::native::RustSource,
+) {
+    let provider_code = format!(
+        "{}\n{}\n{}",
+        provider.authored.code,
+        provider.bindings,
+        r#"
+struct Demo;
+impl yog_api::Mod for Demo {
+    fn register(registry: &mut yog_api::Registry) {
+        assert!(__yog_register_object_methods(registry));
+    }
+}
+yog_api::export_mod!(Demo);
+#[yog_api::yog_export]
+fn open(value: i32) -> yog_api::ObjectLease {
+    assert_eq!(value, 0);
+    __yog_own_Receiver(YsReceiver::new()).publish("IUse").unwrap()
+}
+"#
+    );
+    let consumer_code = format!(
+        "{}\n{}",
+        consumer.code,
+        r#"
+struct Demo;
+impl yog_api::Mod for Demo {
+    fn register(registry: &mut yog_api::Registry) {
+        assert!(__yog_authored_owners::__yog_register_object_methods(registry));
+    }
+}
+yog_api::export_mod!(Demo);
+#[unsafe(no_mangle)]
+pub extern "C" fn yog_test_run() -> i32 {
+    std::panic::catch_unwind(ys_Run).unwrap_or(-1)
+}
+"#
+    );
+    for (name, code) in [("provider", provider_code), ("consumer", consumer_code)] {
+        let directory = root.join(name);
+        fs::create_dir_all(directory.join("src")).unwrap();
+        fs::write(directory.join("Cargo.toml"), format!(
+            "[package]\nname='yog-live-{name}'\nversion='0.1.0'\nedition='2024'\n[lib]\ncrate-type=['cdylib']\n[dependencies]\nyog-api={{path={:?}}}\n",
+            api.to_string_lossy()
+        )).unwrap();
+        fs::write(directory.join("src/lib.rs"), code).unwrap();
+    }
+    fs::write(root.join("Cargo.toml"), format!(
+        "[workspace]\nmembers=['provider','consumer']\nresolver='3'\n[package]\nname='native-object-live-input-probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nyog-api={{path={:?}}}\nyog-abi={{path={:?}}}\nlibloading='0.9'\n",
+        api.to_string_lossy(), abi.to_string_lossy()
+    )).unwrap();
+    let transport = include_str!("fixtures/native_objects/transport.rs.txt")
+        .replace("static PROVIDERS:", "static CALLS: Mutex<Option<HashMap<u32, usize>>> = Mutex::new(None);\nstatic SPACES: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1);\nstatic PROVIDERS:")
+        .replace("Some(1i64).to_bytes()", "Some(SPACES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)).to_bytes()")
+        .replace("    let handler = PROVIDERS", "    *CALLS.lock().unwrap().get_or_insert_with(HashMap::new).entry(address).or_default() += 1;\n    let handler = PROVIDERS");
+    fs::write(
+        root.join("src/main.rs"),
+        format!(
+            "{transport}\n{}",
+            include_str!("fixtures/native_objects/separate.rs.txt")
+        ),
+    )
+    .unwrap();
+    let cargo = || {
+        let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+        command.current_dir(root).env("CARGO_TARGET_DIR", target);
+        command
+    };
+    let built = cargo()
+        .args([
+            "build",
+            "--offline",
+            "--quiet",
+            "-p",
+            "yog-live-provider",
+            "-p",
+            "yog-live-consumer",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let library = |name| {
+        target.join("debug").join(format!(
+            "{}yog_live_{name}{}",
+            std::env::consts::DLL_PREFIX,
+            std::env::consts::DLL_SUFFIX
+        ))
+    };
+    let run = cargo()
+        .args(["run", "--offline", "--quiet", "--"])
+        .arg(library("provider"))
+        .arg(library("consumer"))
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }

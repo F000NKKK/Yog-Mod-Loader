@@ -217,8 +217,7 @@ pub(super) fn lower_project_snapshot(
         plans,
         generated,
         local,
-        None,
-        &BTreeMap::new(),
+        ObjectLowering::default(),
     )
 }
 
@@ -234,8 +233,10 @@ pub(super) fn lower_object_project(
         &[],
         &generated,
         &super::LocalBindings::default(),
-        None,
-        owners,
+        ObjectLowering {
+            interfaces: Some(owners),
+            ..Default::default()
+        },
     )
 }
 
@@ -313,44 +314,29 @@ pub(super) fn check_snapshot<'a>(
     })
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct ObjectLowering<'a> {
+    pub proxies: Option<&'a super::NativeObjectProxies>,
+    pub interfaces: Option<&'a BTreeMap<String, String>>,
+    pub promoted: Option<&'a super::object_bindings::local::LocalOwners>,
+    /// Dependency declarations selected for native trait emission are part
+    /// of the generated prelude, not independently authored source files.
+    pub generated_interfaces: Option<&'a std::collections::BTreeSet<String>>,
+}
+
 pub(super) fn lower_checked_snapshot(
     checked: &[(NativeSource<'_>, Checked)],
     force_runtime: Option<bool>,
     plans: &[NativeImportPlan],
     generated: &BTreeMap<String, String>,
     local: &super::LocalBindings,
-    objects: Option<&super::NativeObjectProxies>,
-    owner_interfaces: &BTreeMap<String, String>,
+    objects: ObjectLowering<'_>,
 ) -> Result<RustSource, Vec<Diagnostic>> {
     match force_runtime {
-        Some(runtime) => lower_checked(
-            checked,
-            runtime,
-            plans,
-            generated,
-            local,
-            objects,
-            owner_interfaces,
-        ),
-        None => match lower_checked(
-            checked,
-            false,
-            plans,
-            generated,
-            local,
-            objects,
-            owner_interfaces,
-        ) {
+        Some(runtime) => lower_checked(checked, runtime, plans, generated, local, objects),
+        None => match lower_checked(checked, false, plans, generated, local, objects) {
             Ok(ready) => Ok(ready),
-            Err(_) => lower_checked(
-                checked,
-                true,
-                plans,
-                generated,
-                local,
-                objects,
-                owner_interfaces,
-            ),
+            Err(_) => lower_checked(checked, true, plans, generated, local, objects),
         },
     }
 }
@@ -413,10 +399,10 @@ fn lower_checked(
     plans: &[NativeImportPlan],
     generated: &BTreeMap<String, String>,
     local: &super::LocalBindings,
-    objects: Option<&super::NativeObjectProxies>,
-    owner_interfaces: &BTreeMap<String, String>,
+    objects: ObjectLowering<'_>,
 ) -> Result<RustSource, Vec<Diagnostic>> {
     let mut code = String::new();
+    let mut generated_traits = String::new();
     let mut tasks = super::ready_task::Requirements::default();
     let mut providers = BTreeMap::new();
     let mut subscriptions = Vec::new();
@@ -445,12 +431,14 @@ fn lower_checked(
             .map(|plan| super::import_plan::Carriers::value(&plan.generated.binding))
             .chain(
                 objects
+                    .proxies
                     .into_iter()
                     .flat_map(|objects| objects.factory_carriers()),
             )
             .collect(),
-        object_proxies: objects,
-        owner_interfaces: Some(owner_interfaces),
+        object_proxies: objects.proxies,
+        owner_interfaces: objects.interfaces,
+        local_owners: objects.promoted,
         local_bindings: local.owners(),
         ..Default::default()
     };
@@ -489,10 +477,18 @@ fn lower_checked(
             Ok(output) => {
                 tasks.merge(output.tasks);
                 subscriptions.extend(output.subscriptions);
-                let start = code.len();
-                code.push_str(&output.code);
-                fragments.insert(file.name.to_owned(), start..code.len());
-                code.push('\n');
+                if objects
+                    .generated_interfaces
+                    .is_some_and(|files| files.contains(file.name))
+                {
+                    generated_traits.push_str(&output.code);
+                    generated_traits.push('\n');
+                } else {
+                    let start = code.len();
+                    code.push_str(&output.code);
+                    fragments.insert(file.name.to_owned(), start..code.len());
+                    code.push('\n');
+                }
                 for (address, provider) in output.providers {
                     if providers.insert(address.clone(), provider).is_some() {
                         problems.extend(native_error(
@@ -511,6 +507,7 @@ fn lower_checked(
         // adapters. Keep them in the shared prelude used by both flat and
         // split compilation units, shifting authored fragment offsets.
         let mut prelude = local.native_source();
+        prelude.push_str(&generated_traits);
         prelude.push_str(
             &super::import_plan::project_adapters(
                 plans,
@@ -521,14 +518,18 @@ fn lower_checked(
             )
             .map_err(|detail| native_error("<imports>", detail))?,
         );
-        if let Some(objects) = objects {
+        if let Some(proxies) = objects.proxies {
             let used = classes.used_object_factories.borrow();
-            if !used.is_empty() {
-                prelude.push_str(&objects.code);
-                for (index, _, _, _, factory) in objects.checked_factories() {
+            if !used.is_empty()
+                || objects
+                    .promoted
+                    .is_some_and(|plan| !plan.bindings.is_empty())
+            {
+                prelude.push_str(&proxies.code);
+                for (index, _, _, _, factory) in proxies.checked_factories() {
                     if used.contains(&index) {
                         let source = factory
-                            .project_source(&objects.views)
+                            .project_source(&proxies.views)
                             .map_err(|detail| native_error("<imports>", detail))?;
                         prelude.push_str(&format!(
                             "mod yog_object_factory_{index} {{\n{source}\n}}\n"
@@ -551,6 +552,10 @@ fn lower_checked(
         output.script_entrypoint = checked.iter().any(|(file, unit)| {
             file.name == yog_ids::project::SCRIPT_ROOT && super::entrypoint::checked(unit)
         });
+        output.registers_object_owners = objects.proxies.is_some()
+            && objects
+                .promoted
+                .is_some_and(|plan| !plan.bindings.is_empty());
         output.requires_sdk = classes.uses_sdk.get()
             || !classes.used_verified_imports.borrow().is_empty()
             || !classes.used_object_factories.borrow().is_empty()

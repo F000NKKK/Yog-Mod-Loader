@@ -1155,3 +1155,37 @@ fn same_name_does_not_implement_an_interface_with_a_different_signature() {
         assert!(checked.types.interface_method("Sample", 0, 0).is_none());
     }
 }
+
+#[test]
+fn readonly_nominal_loan_sites_keep_canonical_contract_and_binding_identity() {
+    use yog_script_analyze::Type;
+    let source = r#"
+        namespace Example.Contracts;
+        public interface ITarget<T> { readonly T Read(); }
+        public interface IUse { i32 Add(in ITarget<i32> target, i32 seed); }
+        public sealed class Target : ITarget<i32> { public readonly i32 Read() => 5; }
+        public sealed class Reader {
+            public static i32 Run(ref IUse receiver) {
+                let a = new Target();
+                let b = new Target();
+                let first = receiver.Add(in a, 2);
+                let second = receiver.Add(in a, 3);
+                return first + second + receiver.Add(in b, 4);
+            }
+        }
+    "#;
+    let result = check("Loan.ys", source);
+    assert!(result.problems.is_empty(), "{:#?}", result.problems);
+    let loans = result.types.interface_loans();
+    assert_eq!(loans.len(), 3, "{loans:#?}");
+    for loan in loans {
+        assert_eq!(loan.actual, Type::own("Example.Contracts.Target"));
+        assert_eq!(
+            loan.contract,
+            Type::Own("Example.Contracts.ITarget".into(), vec![Type::I32])
+        );
+        assert_eq!(loan.callee, Type::own("Example.Contracts.IUse"));
+    }
+    assert_eq!(loans[0].binding, loans[1].binding);
+    assert_ne!(loans[0].binding, loans[2].binding);
+}

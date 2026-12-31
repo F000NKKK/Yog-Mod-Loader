@@ -166,6 +166,8 @@ pub(super) struct Scope<'a> {
     /// Owned object references keep one SDK instance across lexical aliases.
     // The local binding identifies the owner; the flag records mutable access.
     pub(super) owned_object_locals: BTreeMap<usize, bool>,
+    /// Authored concrete bindings promoted to the shared instance cell.
+    pub(super) promoted_classes: BTreeMap<usize, bool>,
     /// Immutable constructed imported records, keyed by checked local binding.
     pub(super) verified_record_locals: BTreeSet<usize>,
     pub(super) verified_compound_locals: BTreeSet<usize>,
@@ -459,15 +461,18 @@ impl Scope<'_> {
     /// Only a checked owned facade can lend an inherited readonly view.
     /// Both argument lowering and final call validation use this same rule.
     fn object_loan_matches(&self, arg: &ast::Arg, wanted: &Type, types: &Types) -> bool {
-        self.owned_object(&arg.value, types)
-            && types.of(&arg.value).is_some_and(|actual| {
-                actual == wanted
-                    || arg.pass == Some(Pass::In)
-                        && self
-                            .classes
-                            .and_then(|classes| classes.object_proxies)
-                            .is_some_and(|proxies| proxies.permits_readonly_loan(actual, wanted))
-            })
+        self.promoted_loan_view(arg, types).is_some()
+            || self.owned_object(&arg.value, types)
+                && types.of(&arg.value).is_some_and(|actual| {
+                    actual == wanted
+                        || arg.pass == Some(Pass::In)
+                            && self
+                                .classes
+                                .and_then(|classes| classes.object_proxies)
+                                .is_some_and(|proxies| {
+                                    proxies.permits_readonly_loan(actual, wanted)
+                                })
+                })
     }
 
     fn mutable_object(&self, expr: &Expr, types: &Types) -> bool {
@@ -817,6 +822,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                 .is_some_and(|id| scope.borrowed_values.contains(&id)) =>
         {
             Ok(format!("(*{})", ident("v", name)?))
+        }
+        ExprKind::Ident(_) if scope.promoted_class(e, types).is_some() => {
+            Err("native promoted class needs a checked instance access".into())
         }
         ExprKind::Ident(name) if types.is_local(e) => ident("v", name),
         ExprKind::Ident(_) | ExprKind::Member { .. }
@@ -1463,6 +1471,12 @@ fn call(
             if let Some(argument) = super::di::argument(arg, types, scope) {
                 return argument;
             }
+            if scope.promoted_class(&arg.value, types).is_some() {
+                let view = scope.promoted_loan_view(arg, types)
+                    .ok_or("native authored instance requires an exact readonly interface loan")?;
+                let place = scope.promoted_place(&arg.value)?;
+                return Ok(format!(r#"&{view}::from_instance({place}.clone()).expect("checked authored interface view")"#));
+            }
             if scope.owned_object(&arg.value, types) {
                 let wanted = resolved
                     .and_then(|m| m.taken.get(index))
@@ -1670,6 +1684,20 @@ fn call(
         );
     }
     if let Some(expr) = receiver
+        && let Some(class) = scope.promoted_class(expr, types)
+    {
+        return scope.promoted_call(
+            expr,
+            class,
+            name,
+            method,
+            args,
+            &arguments,
+            result_type,
+            types,
+        );
+    }
+    if let Some(expr) = receiver
         && (scope.borrowed_interface(expr, types).is_some() || scope.owned_object(expr, types))
     {
         // The resolver chose the declaring contract, which may be an
@@ -1684,10 +1712,9 @@ fn call(
             || method.extension
             || method.rest_from.is_some()
             || method.taken.len() != args.len()
-            || args
-                .iter()
-                .zip(&method.taken)
-                .any(|(arg, want)| types.of(&arg.value) != Some(want))
+            || args.iter().zip(&method.taken).any(|(arg, want)| {
+                types.of(&arg.value) != Some(want) && !scope.object_loan_matches(arg, want, types)
+            })
         {
             return Err("unsupported native interface call contract".into());
         }

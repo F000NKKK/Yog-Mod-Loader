@@ -65,6 +65,7 @@ struct PublicClassMembers<'a> {
     carriers: Vec<import_plan::Carriers<'a>>,
     object_proxies: Option<&'a NativeObjectProxies>,
     owner_interfaces: Option<&'a BTreeMap<String, String>>,
+    local_owners: Option<&'a object_bindings::local::LocalOwners>,
     used_object_factories: std::cell::RefCell<BTreeSet<usize>>,
     used_verified_imports: std::cell::RefCell<BTreeSet<usize>>,
     used_verified_records: std::cell::RefCell<BTreeSet<(usize, String)>>,
@@ -124,6 +125,7 @@ pub struct RustSource {
     runtime_plan: bool,
     requires_di: bool,
     requires_sdk: bool,
+    registers_object_owners: bool,
     script_entrypoint: bool,
     fragments: BTreeMap<String, std::ops::Range<usize>>,
 }
@@ -143,6 +145,7 @@ impl RustSource {
             runtime_plan: false,
             requires_di: false,
             requires_sdk: false,
+            registers_object_owners: false,
             script_entrypoint: false,
             fragments: BTreeMap::new(),
         }
@@ -179,6 +182,11 @@ impl RustSource {
     /// Native functions call the actual SDK, even without subscriptions.
     pub fn requires_sdk(&self) -> bool {
         self.requires_sdk
+    }
+
+    /// The native unit exports checked authored instance routes and lease lifetime.
+    pub fn registers_object_owners(&self) -> bool {
+        self.registers_object_owners
     }
 
     /// The canonical authored entry point has the checked SDK lifecycle contract.

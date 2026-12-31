@@ -25,8 +25,8 @@ mod typeck;
 
 pub use typeck::commands::command_arg;
 pub use typeck::{
-    InterfaceMethodSlot, Message, MessageTemplate, MethodUse, ObjectClassSlots, ObjectInterface,
-    ObjectInterfaceSlots, ObjectInterfaceTemplate, ObjectMember, ObjectMemberKind,
+    InterfaceLoan, InterfaceMethodSlot, Message, MessageTemplate, MethodUse, ObjectClassSlots,
+    ObjectInterface, ObjectInterfaceSlots, ObjectInterfaceTemplate, ObjectMember, ObjectMemberKind,
     ObjectMethodDeclaration, ObjectMethodSlot, ObjectPass, ObjectTypeParameter, ObjectVariance,
     OperatorUse, Quoted, Type, Types, body_yields, builtin_type, content_path,
     describe_object_class_slots, describe_object_interface, describe_object_interface_identity,

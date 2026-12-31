@@ -81,9 +81,42 @@ impl Checker<'_, '_, '_> {
             self.crossing_call(&used, &args);
             self.call_meets(&used, callee.span);
             self.check_ownership_exchange(e, &used, written);
+            self.record_interface_loans(&used, written);
             self.types.set_method(e, used);
         }
         t
+    }
+
+    /// Keep a nominal readonly loan's complete resolved identity for
+    /// ownership-boundary planning, not the spelling of an alias.
+    fn record_interface_loans(&mut self, used: &MethodUse, written: &[Arg]) {
+        if used.extension {
+            return;
+        }
+        let Some(owner) = &used.owner else { return };
+        let callee =
+            self.qualified_slot_type(&Type::Own(owner.clone(), used.owner_arguments.clone()));
+        for (arg, contract) in written.iter().zip(&used.taken) {
+            if arg.pass != Some(crate::ast::Pass::In) {
+                continue;
+            }
+            let (Some(binding), Some(actual @ Type::Own(..))) = (
+                self.types.local_binding(&arg.value),
+                self.types.of(&arg.value),
+            ) else {
+                continue;
+            };
+            if actual == contract || !matches!(contract, Type::Own(..)) {
+                continue;
+            }
+            self.types.add_interface_loan(
+                &arg.value,
+                binding,
+                self.qualified_slot_type(actual),
+                self.qualified_slot_type(contract),
+                callee.clone(),
+            );
+        }
     }
 
     /// Own `target` called with `args` (typed `given`): its result; the

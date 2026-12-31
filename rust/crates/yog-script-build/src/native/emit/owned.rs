@@ -1,6 +1,6 @@
 //! Narrow owned-class lowering: inline sealed objects, explicit transfers
 //! and checked borrowing. Class references never become general Rust values.
-use super::{Result, Scope, expression, ty};
+use super::{Result, Scope, expression, ident, ty};
 use yog_script_analyze::{
     CollectionKind, Type, Types,
     ast::{Arg, Expr, ExprKind, Param, Pass},
@@ -18,10 +18,106 @@ impl Scope<'_> {
         .then_some(name.as_str())
     }
 
+    pub(super) fn promoted_class<'t>(&self, e: &Expr, types: &'t Types) -> Option<&'t str> {
+        let binding = types.local_binding(e)?;
+        let name = self.class_name(types.of(e)?)?;
+        (self.promoted_classes.contains_key(&binding)
+            && self.classes?.local_owners?.bindings.get(&binding)?.as_str() == name)
+            .then_some(name)
+    }
+
+    pub(super) fn promoted_place(&self, e: &Expr) -> Result<String> {
+        let ExprKind::Ident(name) = &e.kind else {
+            return Err("native authored owner requires a local binding".into());
+        };
+        ident("v", name)
+    }
+
+    pub(super) fn promoted_loan_view(&self, arg: &Arg, types: &Types) -> Option<&str> {
+        self.promoted_class(&arg.value, types)?;
+        if arg.pass != Some(Pass::In) {
+            return None;
+        }
+        let loan = types.interface_loan_at(&arg.value)?;
+        if types.local_binding(&arg.value) != Some(loan.binding) {
+            return None;
+        }
+        self.classes?
+            .local_owners?
+            .views
+            .iter()
+            .find_map(|(contract, view)| (contract == &loan.contract).then_some(view.as_str()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn promoted_call(
+        &self,
+        receiver: &Expr,
+        class: &str,
+        name: &str,
+        method: &yog_script_analyze::MethodUse,
+        args: &[Arg],
+        arguments: &[String],
+        result: &Type,
+        types: &Types,
+    ) -> Result<String> {
+        let classes = self.classes.ok_or("missing native class members")?;
+        let readonly = classes
+            .readonly_methods
+            .get(class)
+            .is_some_and(|names| names.contains(name));
+        let mutable = classes
+            .mutating_methods
+            .get(class)
+            .is_some_and(|names| names.contains(name));
+        if method.owner.as_deref() != Some(class)
+            || method.owner_arity != 0
+            || method.overload != 0
+            || method.generics != 0
+            || method.extension
+            || method.rest_from.is_some()
+            || (!readonly && !mutable)
+            || (!readonly
+                && types
+                    .local_binding(receiver)
+                    .and_then(|id| self.promoted_classes.get(&id))
+                    != Some(&true))
+            || method.taken.len() != args.len()
+            || args.iter().zip(&method.taken).any(|(arg, want)| {
+                arg.pass.is_some()
+                    || types.of(&arg.value) != Some(want)
+                    || super::local_scalar(want).is_err()
+            })
+            || result != &method.ret
+            || (!matches!(result, Type::Void) && super::local_scalar(result).is_err())
+        {
+            return Err("unsupported native authored concrete instance call".into());
+        }
+        let owner = self.promoted_place(receiver)?;
+        let symbol = ident("ys", name)?;
+        let names = (0..arguments.len())
+            .map(|i| format!("__yog_arg_{i}"))
+            .collect::<Vec<_>>();
+        let evaluate = if arguments.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "let ({},) = ({},); ",
+                names.join(", "),
+                arguments.join(", ")
+            )
+        };
+        Ok(format!(
+            r#"{{ {evaluate}{owner}.access_local::<Ys{class}, _>(|instance| instance.{symbol}({})).expect("checked authored concrete instance") }}"#,
+            names.join(", ")
+        ))
+    }
+
     pub(in crate::native) fn owned_local(&self, e: &Expr, types: &Types) -> bool {
         matches!(e.kind, ExprKind::Ident(_))
             && types.is_local(e)
             && !self.borrowed_parameter(e, types)
+            && self.promoted_class(e, types).is_none()
             && types.of(e).is_some_and(|ty| self.class_name(ty).is_some())
     }
 
@@ -127,7 +223,7 @@ pub(super) fn is_owned_class_call(value: &Expr, types: &Types, scope: &Scope<'_>
         return false;
     };
     matches!(&callee.kind, ExprKind::Member { expr, safe: false, .. }
-        if scope.owned_class_place(expr, types).is_some())
+        if scope.owned_class_place(expr, types).is_some() || scope.promoted_class(expr, types).is_some())
 }
 
 /// A fresh object can only invoke one known public constructor with exact

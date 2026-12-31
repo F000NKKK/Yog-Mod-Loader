@@ -2136,3 +2136,64 @@ mod Caller {
         println!("{profile:?}: {report}");
     }
 }
+
+yog_api::import! {
+    from "owner-probe" {
+        pub fn open(value: i32) -> yog_api::ObjectLease;
+    }
+}
+
+#[test]
+fn ordinary_native_project_registers_authored_object_owner_routes() {
+    use yog_script_build::native::{NativeSource, lower_object_providers};
+    let provider = lower_object_providers(
+        &[
+            NativeSource { name: "ITarget.ys", text: "public interface ITarget { readonly i32 Read(); }" },
+            NativeSource { name: "IUse.ys", text: "public interface IUse { i32 Add(in ITarget target, i32 seed); }" },
+            NativeSource { name: "Receiver.ys", text: "public sealed class Receiver : IUse { public i32 Add(in ITarget target, i32 seed) => target.Read() + seed; }" },
+        ],
+        &["Receiver"],
+    ).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let mut metadata = owner_probe::__yog_import_metadata();
+    metadata.object_interfaces = provider.metadata.object_interfaces;
+    metadata.object_templates = provider.metadata.object_templates;
+    metadata.object_results = Some(vec![yog_event::bus::ObjectResultContract {
+        address: "owner-probe:open".into(),
+        identity: "IUse".into(),
+        nullable: false,
+    }]);
+    let f = Fixture::new();
+    fs::write(f.0.join("src/CellState.ys"), "public sealed class LocalTarget : ITarget { private i32 value = 5; public readonly i32 Read() => value; }").unwrap();
+    fs::write(f.0.join("src/Runner.ys"), "mod Runner { public static i32 Run() { let mut receiver = OwnerProbe.Open(0); let target = new LocalTarget(); return receiver.Add(in target, 2); } }").unwrap();
+    let config = format!("{CONFIG}'src/Runner.ys'='rust'\n");
+    fs::write(f.0.join("yog.toml"), &config).unwrap();
+    let meta = parse_yog_toml(&config).unwrap();
+    let mut plan = TargetPlan::read(&f.0, &meta).unwrap();
+    plan.imports
+        .add_dependency("owner-probe", &metadata)
+        .unwrap();
+    let unit = generate(&f.0, &meta, &plan).unwrap();
+    assert!(matches!(unit, NativeUnit::Registered));
+    let obj = f.0.join(yog_ids::project::OBJ);
+    let generated = fs::read_to_string(obj.join(CRATE).join(SOURCE)).unwrap();
+    assert!(generated.contains("mod __yog_authored_owners"));
+    assert!(generated.contains("pub trait YsITarget"));
+    assert!(!generated.contains("include!(\"../script-generated/rust/interfaces/"));
+    assert!(
+        f.0.join(yog_ids::project::SCRIPT_GENERATED)
+            .join("rust/src/Runner.g.rs")
+            .is_file()
+    );
+    assert_eq!(
+        generated
+            .matches("__yog_authored_owners::__yog_register_object_methods(registry)")
+            .count(),
+        1
+    );
+    let manifest = fs::read_to_string(obj.join(CRATE).join(MANIFEST)).unwrap();
+    assert!(manifest.contains("yog-api"));
+    assert_eq!(
+        unit.registration(),
+        Some("yog_script_native::register(registry);")
+    );
+}

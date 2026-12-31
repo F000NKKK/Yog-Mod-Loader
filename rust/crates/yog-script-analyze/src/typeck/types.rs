@@ -74,6 +74,8 @@ pub struct Types {
     pub(super) interface_instances: HashMap<(String, usize), Vec<Type>>,
     /// The method each call chose, by the call.
     methods: HashMap<usize, MethodUse>,
+    /// Explicit readonly interface loans, keyed by their local owner binding.
+    interface_loans: Vec<InterfaceLoan>,
     /// Checked ownership exchanges, not arbitrary calls named Replace.
     pub(super) ownership_exchanges: std::collections::HashSet<usize>,
     /// Moved exchanges require a visit by the flow-sensitive borrow checker.
@@ -228,6 +230,17 @@ pub struct MethodUse {
     pub rest_from: Option<usize>,
     /// Checked element type of an expanded params array, including empty calls.
     pub rest_item: Option<Type>,
+}
+
+/// A nominal readonly conversion at a resolved call site. The native
+/// backend verifies the exact interface lineage and ownership boundary.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InterfaceLoan {
+    pub(super) site: usize,
+    pub binding: usize,
+    pub actual: Type,
+    pub contract: Type,
+    pub callee: Type,
 }
 
 type AttributeDetails = (crate::token::Span, String, Option<String>, String);
@@ -704,6 +717,36 @@ impl Types {
 
     pub(super) fn set_method(&mut self, e: &Expr, used: MethodUse) {
         self.methods.insert(key(e), used);
+    }
+
+    pub(super) fn add_interface_loan(
+        &mut self,
+        expr: &Expr,
+        binding: usize,
+        actual: Type,
+        contract: Type,
+        callee: Type,
+    ) {
+        self.interface_loans.push(InterfaceLoan {
+            site: key(expr),
+            binding,
+            actual,
+            contract,
+            callee,
+        });
+    }
+
+    /// Each distinct explicit readonly loan retains the full resolved types.
+    pub fn interface_loans(&self) -> &[InterfaceLoan] {
+        &self.interface_loans
+    }
+
+    /// Retrieve the exact argument expression's checked loan, not another
+    /// use of a local with a different interface contract.
+    pub fn interface_loan_at(&self, expr: &Expr) -> Option<&InterfaceLoan> {
+        self.interface_loans
+            .iter()
+            .find(|loan| loan.site == key(expr))
     }
 
     /// The catalog name of a checked written SDK payload, not a homonymous user type.

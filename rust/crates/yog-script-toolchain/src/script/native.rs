@@ -88,12 +88,16 @@ pub(crate) fn generate(
             yog_ids::project::SCRIPT_ROOT
         ));
     }
-    let registration = if output.providers().is_empty() && output.subscriptions().is_empty() {
+    let registration = if output.providers().is_empty()
+        && output.subscriptions().is_empty()
+        && !output.registers_object_owners()
+    {
         None
     } else {
         Some(super::native_services::render(
             output.providers(),
             output.subscriptions(),
+            output.registers_object_owners(),
         )?)
     };
     let identity = meta

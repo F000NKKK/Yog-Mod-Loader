@@ -223,6 +223,34 @@ impl<'a> Body<'a> {
                 value: Some(value),
                 mutable,
             } => {
+                let binding = Types::binding_id(name);
+                if let Some(class) = self
+                    .scope
+                    .classes
+                    .and_then(|classes| classes.local_owners)
+                    .and_then(|owners| owners.bindings.get(&binding))
+                {
+                    if !matches!(value.kind, ExprKind::New { .. })
+                        || self.scope.class_name(ty(self.types, value)?) != Some(class.as_str())
+                        || declared.as_ref().is_some_and(|t| {
+                            self.scope.sealed_class_decl(t) != Some(class.as_str())
+                        })
+                    {
+                        return Err(
+                            "native authored owner requires exact fresh concrete construction"
+                                .into(),
+                        );
+                    }
+                    self.scope.require_sdk_dependency()?;
+                    let code = self.emit(value)?;
+                    self.code.push_str(&format!(
+                        "let {} = __yog_authored_owners::__yog_own_{class}({code});\n",
+                        ident("v", &name.text)?
+                    ));
+                    self.scope.promoted_classes.insert(binding, *mutable);
+                    self.scope.nullable_values.remove(&name.text);
+                    return Ok(());
+                }
                 let transfer = match &value.kind {
                     ExprKind::Move(source) if self.scope.owned_object(source, self.types) => {
                         Some(source.as_ref())
