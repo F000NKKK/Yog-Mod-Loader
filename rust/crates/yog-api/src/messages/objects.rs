@@ -7,6 +7,11 @@ mod argument;
 pub use argument::ObjectArgumentGuard;
 mod bindings;
 mod cell;
+mod codec;
+pub use codec::{
+    ListArguments, LiveArgument, ObjectArguments, ObjectContract, OptionalArgument, PairArguments,
+    ValueArguments,
+};
 mod instance;
 use bindings::Bindings;
 pub use bindings::ObjectBindings;
@@ -348,12 +353,23 @@ impl ObjectStore {
 
     /// Select the implementation from the admitted object, not the route.
     /// The entry pins both the instance and its member table through invocation.
+    #[cfg(test)]
     fn call_bound<A: 'static, R: 'static>(
         &self,
         reference: &ObjectLease,
         contract: &str,
         signature: &str,
         args: A,
+    ) -> Option<R> {
+        self.call_bound_with(reference, contract, signature, || Some(args))
+    }
+
+    fn call_bound_with<A: 'static, R: 'static>(
+        &self,
+        reference: &ObjectLease,
+        contract: &str,
+        signature: &str,
+        decode: impl FnOnce() -> Option<A>,
     ) -> Option<R> {
         if contract != reference.contract {
             return None;
@@ -368,7 +384,7 @@ impl ObjectStore {
         entry
             .bindings
             .as_ref()?
-            .call(contract, signature, entry.value.as_ref(), args)
+            .call_with(contract, signature, entry.value.as_ref(), decode)
     }
 
     /// Releases exactly one lease. Repeated or foreign releases do nothing.
@@ -439,8 +455,24 @@ where
     R: yog_data::Schema + 'static,
 {
     unsafe {
-        serve_object_call(payload, reply, |reference, args| {
-            OBJECTS.call_bound::<A, R>(reference, contract, signature, args)
+        __yog_serve_bound_object_with::<ValueArguments<A>, R>(payload, reply, contract, signature)
+    }
+}
+
+/// Decode transferred arguments only after the actual receiver and slot
+/// have been admitted. Local dispatch does not use this codec.
+/// # Safety
+/// The payload and reply must be valid for the duration of this bus call.
+#[doc(hidden)]
+pub unsafe fn __yog_serve_bound_object_with<C: ObjectArguments, R: yog_data::Schema + 'static>(
+    payload: yog_abi::YogBytes,
+    reply: *const yog_abi::YogReply,
+    contract: &str,
+    signature: &str,
+) -> yog_abi::YogStatus {
+    unsafe {
+        serve_object_call::<C::Wire, R>(payload, reply, |reference, args| {
+            OBJECTS.call_bound_with(reference, contract, signature, || C::decode(args))
         })
     }
 }
@@ -513,13 +545,15 @@ struct BoundRoute {
 }
 
 /// One typed handler per Schema pair, reused across all matching slots.
-unsafe extern "C" fn serve_bound<A: yog_data::Schema + 'static, R: yog_data::Schema + 'static>(
+unsafe extern "C" fn serve_bound<C: ObjectArguments, R: yog_data::Schema + 'static>(
     data: *mut std::ffi::c_void,
     payload: yog_abi::YogBytes,
     reply: *const yog_abi::YogReply,
 ) -> yog_abi::YogStatus {
     let route = unsafe { &*data.cast::<BoundRoute>() };
-    unsafe { __yog_serve_bound_object::<A, R>(payload, reply, &route.contract, &route.signature) }
+    unsafe {
+        __yog_serve_bound_object_with::<C, R>(payload, reply, &route.contract, &route.signature)
+    }
 }
 
 impl crate::Registry {
@@ -546,6 +580,16 @@ impl crate::Registry {
         A: yog_data::Schema + 'static,
         R: yog_data::Schema + 'static,
     {
+        self.__provide_bound_object_method_with::<ValueArguments<A>, R>(contract, signature)
+    }
+
+    /// Register the shared route for arguments whose local types differ from their wire shape.
+    #[doc(hidden)]
+    pub fn __provide_bound_object_method_with<C: ObjectArguments, R: yog_data::Schema + 'static>(
+        &mut self,
+        contract: &str,
+        signature: &str,
+    ) -> bool {
         if contract.contains('$') || signature.contains('$') {
             return false;
         }
@@ -561,7 +605,7 @@ impl crate::Registry {
                     contract: contract.to_owned(),
                     signature: signature.to_owned(),
                 },
-                serve_bound::<A, R>,
+                serve_bound::<C, R>,
             )
         }
     }

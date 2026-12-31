@@ -30,8 +30,10 @@ pub use messages::interop_result::{
 };
 #[doc(hidden)]
 pub use messages::objects::{
-    __object_store, __yog_serve_bound_object, __yog_serve_object, ObjectArgumentGuard,
-    ObjectBindings, ObjectCall, ObjectCell, ObjectInstance, ObjectStore,
+    __object_store, __yog_serve_bound_object, __yog_serve_bound_object_with, __yog_serve_object,
+    ListArguments, LiveArgument, ObjectArgumentGuard, ObjectArguments, ObjectBindings, ObjectCall,
+    ObjectCell, ObjectContract, ObjectInstance, ObjectStore, OptionalArgument, PairArguments,
+    ValueArguments,
 };
 #[doc(hidden)]
 pub use messages::remote_objects::{RemoteObject, RemoteObjectLease};

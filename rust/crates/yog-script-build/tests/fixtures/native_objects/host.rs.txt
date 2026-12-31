@@ -29,7 +29,12 @@ unsafe extern "C" fn gfx() -> *const YogGfxApi { ptr::null() }
 static BUS: YogBus = YogBus { abi_version: ABI_VERSION, size: size_of::<YogBus>() as u32, ctx: ptr::null_mut(), resolve: atom, call, emit, on, provide, provided, atom, atom_name };
 static API: YogApi = YogApi { abi_version: ABI_VERSION, size: size_of::<YogApi>() as u32, bus: &BUS, gfx };
 struct Demo;
-impl Mod for Demo { fn register(registry: &mut Registry) { assert!(__yog_register_object_methods(registry)); } }
+impl Mod for Demo {
+    fn register(registry: &mut Registry) {
+        assert!(__yog_register_object_methods(registry));
+        assert!(registry.__provide_bound_object_method_with::<NestedArguments, i32>("ITransfer", "Apply(List):i32"));
+    }
+}
 yog_api::export_mod!(Demo);
 
 #[derive(Schema)]
@@ -99,6 +104,44 @@ fn from_only(value: FactoryOnly) -> yog_api::ObjectLease {
     open(5)
 }
 
+// SDK-level composition: the authored object uses the same allocation,
+ // but the argument's local and wire shapes are different.
+struct CountContract;
+impl yog_api::ObjectContract for CountContract { const ID: &'static str = "ICount"; }
+type NestedArguments = yog_api::ListArguments<yog_api::OptionalArgument<
+    yog_api::PairArguments<yog_api::LiveArgument<CountContract>, yog_api::ValueArguments<u8>>>>;
+
+fn nested_argument_probe() {
+    use yog_api::{ObjectArguments, ObjectBindings, ObjectInstance};
+    let mut bindings = ObjectBindings::<()>::default();
+    assert!(bindings.view("ITransfer"));
+    assert!(bindings.bind("ITransfer", "Apply(List):i32", |_, values: <NestedArguments as ObjectArguments>::Local| {
+        assert_eq!(values.len(), 3);
+        assert!(values[1].is_none());
+        let (a, tag_a) = values[0].as_ref().unwrap();
+        let (b, tag_b) = values[2].as_ref().unwrap();
+        assert_eq!((*tag_a, *tag_b), (255, 7));
+        assert!(a.same_instance(b));
+        let mut a = LOCAL_COMBINED_VIEW::from_instance(a.clone()).unwrap();
+        let b = LOCAL_COMBINED_VIEW::from_instance(b.clone()).unwrap();
+        let before = YsReader::ys_Count(&b);
+        YsReader::ys_Combined(&mut a);
+        assert_eq!(YsReader::ys_Count(&b), before + 1);
+        before + 1
+    }));
+    let receiver = ObjectInstance::local((), &bindings);
+    let value = __yog_own_Echo(YsEcho::new());
+    let args = || vec![Some((value.clone(), 255)), None, Some((value.clone(), 7))];
+    assert_eq!(receiver.call_method_with::<NestedArguments, i32>("ITransfer", "Apply(List):i32", args()), Some(1));
+    let remote = ObjectInstance::remote(yog_api::RemoteObject::adopt("test", receiver.publish("ITransfer").unwrap()).unwrap());
+    assert_eq!(remote.call_method_with::<NestedArguments, i32>("ITransfer", "Apply(List):i32", args()), Some(2));
+    let wrong = __yog_own_Other(YsOther::new());
+    let invalid = || vec![Some((value.clone(), 255)), None, Some((wrong.clone(), 7))];
+    assert_eq!(receiver.call_method_with::<NestedArguments, i32>("ITransfer", "Apply(List):i32", invalid()), None);
+    assert_eq!(remote.call_method_with::<NestedArguments, i32>("ITransfer", "Apply(List):i32", invalid()), None);
+    assert_eq!(remote.call_method_with::<NestedArguments, i32>("ITransfer", "Apply(List):i32", args()), Some(3));
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("second") {
         assert!(unsafe { yog_mod_register_v2(&API, c"second".as_ptr()) });
@@ -127,6 +170,7 @@ fn main() {
     // LOCAL_CALLS
     assert!(unsafe { yog_mod_register_v2(&API, c"test".as_ptr()) });
     // ORDINARY_TEST
+    nested_argument_probe();
     let local_export = RemoteObjectLease::adopt_provider("test", local.publish("IEcho<i32>").unwrap()).unwrap();
     let local_export_count = local_export.retain_view("test", "ICount").unwrap();
     assert_eq!(local_export_count.call_method::<_, i32>("test", "ICount::Count():i32", Empty {}), Some(11));

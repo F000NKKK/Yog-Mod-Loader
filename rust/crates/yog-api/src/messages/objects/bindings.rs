@@ -23,19 +23,19 @@ impl Bindings {
         self.0.keys().map(String::as_str).collect()
     }
 
-    pub(super) fn call<A: 'static, R: 'static>(
+    pub(super) fn call_with<A: 'static, R: 'static>(
         &self,
         contract: &str,
         signature: &str,
         object: &Erased,
-        args: A,
+        decode: impl FnOnce() -> Option<A>,
     ) -> Option<R> {
         let member = self
             .0
             .get(contract)?
             .get(signature)?
             .downcast_ref::<Member<A, R>>()?;
-        (member.0)(object, args)
+        (member.0)(object, decode()?)
     }
 }
 
@@ -74,7 +74,7 @@ impl<T: Send + Sync + 'static> ObjectBindings<T> {
     }
 
     /// Bind one canonical slot of an already declared receiver view.
-    pub fn bind<A: yog_data::Schema + 'static, R: yog_data::Schema + 'static>(
+    pub fn bind<A: 'static, R: 'static>(
         &mut self,
         contract: &str,
         signature: &str,
@@ -85,7 +85,7 @@ impl<T: Send + Sync + 'static> ObjectBindings<T> {
         })
     }
 
-    fn bind_checked<A: yog_data::Schema + 'static, R: yog_data::Schema + 'static>(
+    fn bind_checked<A: 'static, R: 'static>(
         &mut self,
         contract: &str,
         signature: &str,
@@ -121,7 +121,7 @@ impl<T: Send + Sync + 'static> ObjectBindings<T> {
 impl<T: Send + 'static> ObjectBindings<ObjectCell<T>> {
     /// Register a synchronous method on the one owned instance. The outer
     /// transport failure stays distinct from a legitimate nullable result.
-    pub fn bind_mut<A: yog_data::Schema + 'static, R: yog_data::Schema + 'static>(
+    pub fn bind_mut<A: 'static, R: 'static>(
         &mut self,
         contract: &str,
         signature: &str,

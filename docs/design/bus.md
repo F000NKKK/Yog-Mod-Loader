@@ -259,10 +259,32 @@ nor any open type can be used as a live dispatch view. Old function-only
 packages still omit both optional fields. This does not grant live
 reference permissions or yet emit source declarations.
 
-Automatic proxy adoption, provider export discovery, declared-method
-generation and arbitrary generic import lowering are separate work. In particular,
-releasing a transport lease is not an implicit call to a user-defined
-`Dispose()` method.
+A live argument is not an independently owned result. Its shared
+`ObjectArgument` record contains the original provider namespace and the
+sender's exact lease. The sender pins that authority until dispatch
+returns. A receiver within the original provider generation admits the
+lease and obtains the same local allocation with the same allowed views,
+without calling back through the bus. A receiver in another generation
+retains a new lease on the original provider, not an alias of the
+sender's lease. Releasing the sender's pin does not release the receiver.
+Forwarding does not publish an imported object under a new identity.
+
+Rust's `ObjectInstance` and the JVM's `YogObjectInstance` distinguish local
+allocation from remote ownership and cache exact views on the same
+remote instance. The native generated dispatch API separates local
+argument types from their Schema wire types through composable codecs.
+A value codec preserves the existing ABI; live arguments, nullable values,
+pairs and lists compose recursively without serializing the object itself.
+Local calls admit the typed slot without encoding; remote calls keep all
+argument pins through the reply. The receiver and typed slot are checked
+before obtaining authority for any live argument. Invalid or stale
+references are not turned into default objects.
+
+Native proxy adoption and provider export discovery support selected
+closed interfaces; arbitrary authored live parameters, live results and
+JVM proxy/provider lowering are not yet fully integrated with the
+compiler. In particular, releasing a transport lease is not an implicit
+call to a user-defined `Dispose()` method.
 
 ### Calling a Rust export from native Yog Script
 

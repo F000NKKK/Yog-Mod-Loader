@@ -1,7 +1,7 @@
 //! Shared owner for compiler-generated local and imported object views.
 //! Local calls use the same checked dispatch table as the wire handler,
 //! without acquiring a host lease or serializing their arguments.
-use super::{Bindings, ObjectBindings, ObjectStore};
+use super::{Bindings, ObjectArguments, ObjectBindings, ObjectStore, ValueArguments};
 use crate::RemoteObject;
 use std::{any::Any, sync::Arc};
 use yog_event::bus::{ObjectLease, OpenObjectSpace};
@@ -96,14 +96,32 @@ impl ObjectInstance {
         signature: &str,
         args: A,
     ) -> Option<R> {
+        self.call_method_with::<ValueArguments<A>, R>(contract, signature, args)
+    }
+
+    /// Local arguments never cross the wire or need to implement Schema.
+    /// For remote dispatch, keep every composed pin through the reply.
+    pub fn call_method_with<C: ObjectArguments, R: yog_data::Schema + 'static>(
+        &self,
+        contract: &str,
+        signature: &str,
+        args: C::Local,
+    ) -> Option<R> {
         match &self.0 {
             Owner::Local {
                 value, bindings, ..
             } => {
                 self.supports_view(contract).then_some(())?;
-                bindings.call(contract, signature, value.as_ref(), args)
+                bindings.call_with(contract, signature, value.as_ref(), || {
+                    C::valid(&args).then_some(args)
+                })
             }
-            Owner::Remote(owner) => owner.call_method(contract, signature, args),
+            Owner::Remote(owner) => {
+                let (wire, pin) = C::encode(args)?;
+                let answer = owner.call_method(contract, signature, wire);
+                drop(pin);
+                answer
+            }
         }
     }
 
