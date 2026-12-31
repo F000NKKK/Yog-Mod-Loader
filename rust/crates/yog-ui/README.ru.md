@@ -11,7 +11,7 @@ Retained-mode UI с flexbox и сеткой в стиле WPF, рендер че
 ## Подключение
 
 ```sh
-cargo add yog-ui@0.54.0
+cargo add yog-ui@0.54.1
 ```
 
 Модам обычно достаточно фасада [yog-api](https://crates.io/crates/yog-api).

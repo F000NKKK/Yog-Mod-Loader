@@ -671,6 +671,21 @@ fn authored_live_input_uses_exact_owner_through_generated_provider_and_consumer(
         NativeSource { name: "LocalTarget.ys", text: "public sealed class LocalTarget : ITarget { private i32 value = 5; public readonly i32 Read() => value; public void Increment(i32 delta) { value += delta; } }" },
         NativeSource { name: "LocalReader.ys", text: "public sealed class LocalReader { public static i32 Run(ref IUse receiver) { let mut target = new LocalTarget(); let first = receiver.Add(in target, 2); target.Increment(4); return first * 100 + receiver.Add(in target, 3); } }" },
     ]).unwrap_or_else(|e| panic!("authored local instance must lower: {e:#?}"));
+    // A concrete local class is promoted to a locked owner when it crosses
+    // the configured interface boundary. The inline-class permission to call
+    // other modules must not accidentally apply while its owner is locked.
+    let locked_module_call = imports.lower_object_consumer("test", &[
+        NativeSource { name: "Helper.ys", text: "mod Helper { public static i32 Read(i32 value) => value; }" },
+        NativeSource { name: "LocalTarget.ys", text: "public sealed class LocalTarget : ITarget { private i32 value = 5; public readonly i32 Read() => Helper.Read(value); public void Increment(i32 delta) { value += delta; } }" },
+        NativeSource { name: "LocalReader.ys", text: "public sealed class LocalReader { public static i32 Run(ref IUse receiver) { let mut target = new LocalTarget(); let first = receiver.Add(in target, 2); target.Increment(4); return first * 100 + receiver.Add(in target, 3); } }" },
+    ]);
+    let diagnostics = locked_module_call
+        .err()
+        .expect("promoted owners must reject unchecked module calls");
+    assert!(
+        format!("{diagnostics:?}").contains("unsupported native call receiver"),
+        "{diagnostics:#?}"
+    );
     let local_receiver = &authored_local.proxies.views["IUse"];
     // Ordinary imported factories select the exact receiver contract. The
     // concrete class needs no manual interface wrapper or registration.

@@ -11,7 +11,7 @@ Minecraft 真实 Container/Menu 界面，含服务器槽位、玩家库存、拖
 ## 依赖
 
 ```sh
-cargo add yog-inventory@0.29.0
+cargo add yog-inventory@0.29.1
 ```
 
 普通模组通常只需 [yog-api](https://crates.io/crates/yog-api) facade。

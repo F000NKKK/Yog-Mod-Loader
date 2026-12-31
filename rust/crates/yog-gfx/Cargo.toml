@@ -2,7 +2,7 @@
 readme = "README.md"
 repository = { workspace = true }
 name = "yog-gfx"
-version = "0.39.0"
+version = "0.39.1"
 edition = { workspace = true }
 rust-version = { workspace = true }
 authors = { workspace = true }

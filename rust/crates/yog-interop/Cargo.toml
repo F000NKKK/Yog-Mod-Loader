@@ -2,7 +2,7 @@
 readme = "README.md"
 repository = { workspace = true }
 name = "yog-interop"
-version = "0.30.3"
+version = "0.30.4"
 edition = { workspace = true }
 rust-version = { workspace = true }
 authors = ["Yog Team"]

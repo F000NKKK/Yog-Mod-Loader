@@ -30,6 +30,14 @@ mod Bus {
 }
 "#;
 
+const CONSUMER: &str = r#"
+public sealed class Consumer {
+    public static string? Read(bool fail) => Signal.Error(fail);
+    public readonly u8 Clamp(u8 level) => Signal.Clamp(level);
+    public readonly string? Check(bool fail) => Signal.CheckError(fail);
+}
+"#;
+
 #[test]
 fn stateless_mod_calls_use_selected_native_functions_with_stable_symbols() {
     let output = lower_project(&[
@@ -40,6 +48,10 @@ fn stateless_mod_calls_use_selected_native_functions_with_stable_symbols() {
         NativeSource {
             name: "Bus.ys",
             text: BUS,
+        },
+        NativeSource {
+            name: "Consumer.ys",
+            text: CONSUMER,
         },
     ])
     .unwrap_or_else(|e| panic!("{e:#?}"));
@@ -55,7 +67,11 @@ fn stateless_mod_calls_use_selected_native_functions_with_stable_symbols() {
         format!(
             r#"{}
 fn main() {{
-    for value in 0u8..=255 {{ assert_eq!(ys_Send(value), value.min(15)); }}
+    let consumer = YsConsumer::new();
+    for value in 0u8..=255 {{
+        assert_eq!(ys_Send(value), value.min(15));
+        assert_eq!(consumer.ys_Clamp(value), value.min(15));
+    }}
     for value in [-100i32, 0, 100] {{ assert_eq!(ys_Check(value), value + 2); }}
     assert!(ys_Text("@世界"));
     assert!(!ys_Text(""));
@@ -63,6 +79,8 @@ fn main() {{
         assert_eq!(ys_Forward(fail).as_deref(), fail.then_some("@世界"));
         assert_eq!(ys_Local(fail).as_deref(), fail.then_some("@世界"));
         assert_eq!(ys_HasError(fail), fail);
+        assert_eq!(YsConsumer::ys_Read(fail).as_deref(), fail.then_some("@世界"));
+        assert_eq!(consumer.ys_Check(fail).as_deref(), fail.then_some("@世界"));
     }}
 }}
 "#,
@@ -90,13 +108,14 @@ fn main() {{
 }
 
 #[test]
-fn stateless_calls_do_not_grant_private_or_locked_class_access() {
+fn stateless_calls_do_not_grant_private_or_unchecked_class_access() {
     for source in [
         "mod Consumer { public static i32 Read() => Signal.Bias(1); }",
         "mod Consumer { public static string? Read() => Signal.PrivateError(true); }",
         "mod Consumer { public static string? Read() { let owned = Signal.Error(true); let alias = owned; return alias; } }",
-        "public sealed class Consumer { public static string? Read() => Signal.Error(true); }",
-        "public sealed class Consumer { public static u8 Read(u8 n) => Signal.Clamp(n); }",
+        "public sealed class Consumer { public static string? Read() => Signal.PrivateError(true); }",
+        "public sealed class Consumer { public readonly i32 Read() => Signal.Bias(1); }",
+        "public class Consumer { public static u8 Read(u8 n) => Signal.Clamp(n); }",
         "mod Consumer { public static i32 Read() => Missing.Other(1); }",
         "mod Signal { public static i32 Other(i32 n) => n; }",
     ] {
@@ -120,15 +139,24 @@ fn stateless_calls_do_not_grant_private_or_locked_class_access() {
 #[test]
 fn same_authored_stateless_module_calls_execute_on_the_jvm() {
     let Some(value) = support::run(
-        &[("Signal.ys", SIGNAL), ("Bus.ys", BUS)],
+        &[
+            ("Signal.ys", SIGNAL),
+            ("Bus.ys", BUS),
+            ("Consumer.ys", CONSUMER),
+        ],
         r#"((java.util.function.Supplier<String>) () -> {
-            for(int n=0;n<256;n++) if(t.BusScript.Bus.Send(n)!=Math.min(n,15)) return "byte";
+            var consumer = new t.ConsumerScript.Consumer();
+            for(int n=0;n<256;n++) {
+                if(t.BusScript.Bus.Send(n)!=Math.min(n,15) || consumer.Clamp(n)!=Math.min(n,15)) return "byte";
+            }
             if(t.BusScript.Bus.Check(100)!=102 || !t.BusScript.Bus.Text("@世界") || t.BusScript.Bus.Text("")) return "value";
             for(boolean fail:new boolean[]{false,true}) {
                 String expected=fail?"@世界":null;
                 if(!java.util.Objects.equals(t.BusScript.Bus.Forward(fail),expected) ||
                    !java.util.Objects.equals(t.BusScript.Bus.Local(fail),expected) ||
-                   t.BusScript.Bus.HasError(fail)!=fail) return "nullable";
+                   t.BusScript.Bus.HasError(fail)!=fail ||
+                   !java.util.Objects.equals(t.ConsumerScript.Consumer.Read(fail),expected) ||
+                   !java.util.Objects.equals(consumer.Check(fail),expected)) return "nullable";
             }
             return "PASS";
         }).get()"#,

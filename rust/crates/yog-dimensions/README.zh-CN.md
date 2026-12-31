@@ -11,7 +11,7 @@ Minecraft 维度及维度类型、物理和区块生成定义，在 Registry 生
 ## 依赖
 
 ```sh
-cargo add yog-dimensions@0.22.0
+cargo add yog-dimensions@0.22.1
 ```
 
 普通模组通常只需 [yog-api](https://crates.io/crates/yog-api) facade。

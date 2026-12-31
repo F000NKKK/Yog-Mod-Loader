@@ -11,7 +11,7 @@
 ## Подключение
 
 ```sh
-cargo add yog-network@0.10.0
+cargo add yog-network@0.10.1
 ```
 
 Модам обычно достаточно фасада [yog-api](https://crates.io/crates/yog-api).

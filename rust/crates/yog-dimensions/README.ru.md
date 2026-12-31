@@ -11,7 +11,7 @@
 ## Подключение
 
 ```sh
-cargo add yog-dimensions@0.22.0
+cargo add yog-dimensions@0.22.1
 ```
 
 Модам обычно достаточно фасада [yog-api](https://crates.io/crates/yog-api).

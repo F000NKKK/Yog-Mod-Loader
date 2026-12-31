@@ -2,7 +2,7 @@
 readme = "README.md"
 repository = { workspace = true }
 name = "yog-script-ids"
-version = "0.5.4"
+version = "0.5.5"
 edition = { workspace = true }
 rust-version = { workspace = true }
 authors = { workspace = true }

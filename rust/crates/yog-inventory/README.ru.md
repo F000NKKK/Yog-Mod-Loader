@@ -11,7 +11,7 @@
 ## Подключение
 
 ```sh
-cargo add yog-inventory@0.29.0
+cargo add yog-inventory@0.29.1
 ```
 
 Модам обычно достаточно фасада [yog-api](https://crates.io/crates/yog-api).
