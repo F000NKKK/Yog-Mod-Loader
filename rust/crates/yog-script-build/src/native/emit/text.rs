@@ -1,4 +1,4 @@
-//! The read-only native text subset. Rust borrows UTF-8 without allocating;
+//! Native immutable text reads borrow UTF-8 without allocating;
 //! positions and comparisons preserve the JVM's UTF-16 code-unit contract.
 use yog_script_analyze::{
     Type, Types,
@@ -9,7 +9,7 @@ use yog_script_ids::{clr, members};
 use super::{Result, Scope, expression, ident};
 
 /// Only the unambiguous built-in `string` syntax; this does not add text to
-/// the provider/owned-field/async return ABI.
+/// the provider or async return ABI.
 pub(in crate::native) fn written_string(ty: &Written) -> bool {
     matches!(&ty.kind, TypeKind::Path { path, args } if args.is_empty() && path.len() == 1 && path[0].text == yog_script_analyze::words::string::WORD.text)
 }
@@ -25,6 +25,9 @@ pub(in crate::native) fn written_optional_string(ty: &Written) -> bool {
 pub(super) fn read(e: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<String>> {
     if types.of(e)? != &Type::String {
         return None;
+    }
+    if let Some(field) = scope.instance_field(e, types) {
+        return Some(ident("f", field).map(|name| format!("self.{name}.as_str()")));
     }
     match &e.kind {
         ExprKind::Ident(name) if types.is_local(e) => Some(

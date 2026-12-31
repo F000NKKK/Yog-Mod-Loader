@@ -177,10 +177,95 @@ fn class_text_does_not_expand_owned_or_escaping_abi() {
     for source in [
         "public sealed class C { private string _value = \"\"; public readonly i32 Size() => _value.Length; }",
         "public sealed class C { public readonly string Escape(string value) => value; }",
-        "public sealed class C { public C(string value) {} public readonly i32 Size() => 0; }",
         "public sealed class C { public readonly i32 Size(ref string value) => value.Length; }",
         "public sealed class C { public readonly i32 Size(string value = \"\") => value.Length; }",
     ] {
         assert!(lower("Refusal.ys", source).is_err(), "{source}");
     }
+}
+
+const OWNED_TEXT: &str = r#"
+public sealed class TextOwner {
+    private readonly string _name;
+    private readonly string _constant = "α😀";
+    public TextOwner(string name) { _name = name; }
+    public readonly bool Matches(string other) => _name == other;
+    public readonly i32 Units() => _name.Length;
+    public readonly i32 ConstantUnits() => _constant.Length;
+    public readonly void Visit(Action<string> visit) { visit(this._name); }
+    public static i32 Measure(string value) {
+        let owner = new TextOwner(value);
+        return owner.Units();
+    }
+}
+"#;
+
+#[test]
+fn class_owns_immutable_text_and_lends_the_same_storage() {
+    let generated = lower("TextOwner.ys", OWNED_TEXT).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(generated.code.contains("f__name: String"));
+    assert!(generated.code.contains("String::from(v_name)"));
+    assert!(generated.code.contains("self.f__name.as_str()"));
+    let work = std::env::temp_dir().join(format!("yog-owned-text-{}", std::process::id()));
+    fs::create_dir_all(&work).unwrap();
+    let source = work.join("probe.rs");
+    fs::write(
+        &source,
+        format!(
+            r#"{}
+fn main() {{
+    for value in ["", "alpha", "α😀", "a\0b", "é", "e\u{{301}}"] {{
+        let owner = {{ let source = String::from(value); YsTextOwner::new(&source) }};
+        assert_eq!(owner.ys_Units(), value.encode_utf16().count() as i32);
+        assert_eq!(owner.ys_ConstantUnits(), 3);
+        assert_eq!(YsTextOwner::ys_Measure(value), value.encode_utf16().count() as i32);
+        assert!(owner.ys_Matches(value));
+        let mut address = None;
+        owner.ys_Visit(|text| {{ assert_eq!(text, value); address = Some(text.as_ptr()); }});
+        for _ in 0..100 {{ owner.ys_Visit(|text| assert_eq!(Some(text.as_ptr()), address)); }}
+    }}
+}}
+"#,
+            generated.code
+        ),
+    )
+    .unwrap();
+    let exe = work.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for profile in [&[][..], &["-O"][..]] {
+        let output = Command::new(&rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(profile)
+            .arg(&source)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(Command::new(&exe).status().unwrap().success());
+    }
+    fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
+fn class_owned_immutable_text_jvm_matches_native() {
+    let Some(result) = support::run(
+        &[("TextOwner.ys", OWNED_TEXT)],
+        r#"((java.util.function.Supplier<String>) () -> {
+            for (String value : new String[]{"", "alpha", "α😀", "a\0b", "é", "e\u0301"}) {
+                var owner = new t.TextOwnerScript.TextOwner(value);
+                if (!owner.Matches(value) || owner.Units() != value.length() ||
+                    owner.ConstantUnits() != 3 || t.TextOwnerScript.TextOwner.Measure(value) != value.length()) return "FAIL";
+                owner.Visit(text -> { if (text != value) throw new AssertionError(); });
+            }
+            return "PASS";
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
 }

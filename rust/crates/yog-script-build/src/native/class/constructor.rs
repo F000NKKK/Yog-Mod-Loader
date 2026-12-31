@@ -103,7 +103,9 @@ impl<'a> Fields<'a> {
         let expected = types
             .of(value)
             .ok_or("native constructor value has no checked type")?;
-        let actual = if let Some((key, item)) = scope.collections.dictionary(expected) {
+        let actual = if expected == &Type::String && declared == "String" {
+            "String".into()
+        } else if let Some((key, item)) = scope.collections.dictionary(expected) {
             emit::dictionary::layout(key, item, scope)?
         } else if let Some(class) = scope.class_name(expected) {
             format!("Ys{class}")
@@ -112,6 +114,14 @@ impl<'a> Fields<'a> {
         };
         if actual != *declared || !self.initialized.insert(name) {
             return Err("native constructor requires exact, single field initialization".into());
+        }
+        if declared == "String" {
+            let rendered = emit::expression(value, types, scope)?;
+            self.expressions.push(format!(
+                "{}: String::from({rendered})",
+                emit::ident("f", name)?
+            ));
+            return Ok(());
         }
         let value = if scope.collections.dictionary(expected).is_some() {
             if !matches!(value.kind, ExprKind::New { .. }) {
@@ -226,6 +236,13 @@ impl<'a> Fields<'a> {
                 &mut constructor_scope,
             )? {
                 params.push(rendered);
+            } else if emit::text::written_string(&param.ty) {
+                params.extend(super::method_parameters(
+                    std::slice::from_ref(param),
+                    &mut constructor_scope,
+                    &checked.types,
+                    false,
+                )?);
             } else {
                 params.push(method_parameter(param, &constructor_scope, false)?);
             }
@@ -342,7 +359,8 @@ fn literal(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> bool {
     matches!(
         value.kind,
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_)
-    ) || emit::typed_numeric_literal(value, types).is_some()
+    ) || matches!(&value.kind, ExprKind::Str(parts) if parts.iter().all(|part| matches!(part, yog_script_analyze::ast::StrSeg::Text(_))))
+        || emit::typed_numeric_literal(value, types).is_some()
         || constant_i32(value, types, scope)
         || matches!(&value.kind, ExprKind::NewArray { sizes, .. } if sizes.iter().all(|size| constant_i32(size, types, scope)))
 }

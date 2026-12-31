@@ -228,6 +228,11 @@ impl<'a> ClassSource<'a> {
             emit::dictionary::declared_layout(&field.ty, &self.scope)?
         } else if let Some(class) = self.scope.sealed_class_decl(&field.ty) {
             format!("Ys{class}")
+        } else if emit::text::written_string(&field.ty) {
+            if !declaration.has(Modifier::Private) || !declaration.has(Modifier::Readonly) {
+                return Err("native string fields require private readonly ownership".into());
+            }
+            "String".into()
         } else {
             self.scope.decl_type(&field.ty)?
         };

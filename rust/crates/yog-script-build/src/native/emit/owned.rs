@@ -277,7 +277,10 @@ pub(super) fn new_class(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<St
         if arg.name.is_some() || param.params || param.default.is_some() || arg.pass != param.pass {
             return Err("native class constructor needs exact arguments".into());
         }
-        if param.pass == Some(Pass::In)
+        if param.pass.is_none() && actual == &Type::String && super::text::written_string(&param.ty)
+        {
+            values.push(expression(&arg.value, types, scope)?);
+        } else if param.pass == Some(Pass::In)
             && matches!(actual, Type::Array(_, 1))
             && scope.decl_type(&param.ty)? == scope.checked_type(actual)?
             && (types.is_local(&arg.value) || scope.instance_field(&arg.value, types).is_some())
