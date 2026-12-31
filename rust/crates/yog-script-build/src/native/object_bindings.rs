@@ -15,6 +15,9 @@ use yog_script_analyze::{
 
 use super::{NativeSource, Result, RustSource, emit, lower_project, native_error};
 
+mod request;
+use request::{RequestField, tuple};
+
 /// Private compiler output: authored native fragments remain unchanged; the
 /// host glue is kept separate, just like service/event registration.
 pub struct NativeObjectUnit {
@@ -162,7 +165,7 @@ fn trait_layout(ty: &Type) -> Result<String> {
 #[derive(PartialEq, Eq)]
 struct Member {
     request: String,
-    parameters: Vec<(String, String)>,
+    parameters: Vec<RequestField>,
     reply: String,
     trait_name: String,
     symbol: String,
@@ -187,7 +190,7 @@ impl Member {
                 .parameters
                 .iter()
                 .zip(&method.parameters)
-                .map(|((name, _), ty)| Ok((name.clone(), wire(ty, false)?)))
+                .map(|((name, _), ty)| Ok(RequestField::value(name.clone(), wire(ty, false)?)))
                 .collect::<Result<Vec<_>>>()?,
             reply: wire(&method.result, true)?,
             trait_name,
@@ -197,66 +200,19 @@ impl Member {
 }
 
 impl Member {
-    // The local carrier is structural: independent generated units use
-    // the same Rust types even when their private Schema names differ.
+    // Independent generated units share the structural local carrier.
     fn local_type(&self) -> String {
-        self.tuple(self.parameters.iter().map(|(_, ty)| ty.clone()))
+        tuple(self.parameters.iter().map(|field| field.local.clone()))
     }
 
     fn local_args(&self) -> String {
-        self.tuple((0..self.parameters.len()).map(|index| format!("arg_{index}")))
-    }
-
-    fn tuple(&self, parts: impl Iterator<Item = String>) -> String {
-        let parts = parts.collect::<Vec<_>>();
-        if parts.is_empty() {
-            "()".into()
-        } else {
-            format!("({},)", parts.join(", "))
-        }
+        tuple((0..self.parameters.len()).map(|index| format!("arg_{index}")))
     }
 }
 
 fn render_requests(code: &mut String, members: &BTreeMap<String, Member>) {
     for member in members.values() {
-        let _ = writeln!(
-            code,
-            "#[derive(::yog_api::yog_data::Schema)]\n#[data(crate = \"::yog_api::yog_data\")]\nstruct {} {{",
-            member.request
-        );
-        for (index, (name, ty)) in member.parameters.iter().enumerate() {
-            let _ = writeln!(
-                code,
-                "    #[data(rename = {name:?})]\n    arg_{index}: {ty},"
-            );
-        }
-        code.push_str("}\n");
-        let local = member.local_type();
-        let tuple = member.local_args();
-        let fields = (0..member.parameters.len())
-            .map(|index| format!("arg_{index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let unpack = if member.parameters.is_empty() {
-            String::new()
-        } else {
-            format!("let {tuple} = value; ")
-        };
-        let value = if member.parameters.is_empty() {
-            "_value"
-        } else {
-            "value"
-        };
-        let destructure = if member.parameters.is_empty() {
-            String::new()
-        } else {
-            format!("let Self {{ {fields} }} = value; ")
-        };
-        let _ = writeln!(
-            code,
-            "impl ::yog_api::ObjectArguments for {} {{\n    type Local = {local};\n    type Wire = Self;\n    type Pin = ();\n    fn encode({value}: Self::Local) -> Option<(Self, ())> {{ {unpack}Some((Self {{ {fields} }}, ())) }}\n    fn decode({value}: Self) -> Option<Self::Local> {{ {destructure}Some({tuple}) }}\n}}",
-            member.request,
-        );
+        request::render(code, &member.request, &member.parameters);
     }
 }
 
@@ -596,7 +552,7 @@ fn render_view_impls(
                 .parameters
                 .iter()
                 .enumerate()
-                .map(|(index, (_, ty))| format!(", arg_{index}: {ty}"))
+                .map(|(index, field)| format!(", arg_{index}: {}", field.local))
                 .collect::<String>();
             let args = member.local_args();
             let _ = writeln!(

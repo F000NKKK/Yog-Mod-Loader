@@ -1,0 +1,29 @@
+// Actual SDK host ABI; only the transport is a test host, not the provider.
+use std::{collections::HashMap, ffi::c_void, ptr, sync::Mutex};
+use yog_abi::{ABI_VERSION, YogApi, YogBus, YogBytes, YogGfxApi, YogHandlerFn, YogReply, YogStatus, YogStr, status};
+use yog_api::{Message, Service, event::bus::OpenObjectSpace, yog_data::atom::local};
+
+static PROVIDERS: Mutex<Option<HashMap<u32, (usize, YogHandlerFn)>>> = Mutex::new(None);
+unsafe extern "C" fn atom(_: *mut c_void, name: YogStr) -> u32 { local::intern(unsafe { name.as_str() }) }
+unsafe extern "C" fn atom_name(_: *mut c_void, id: u32) -> YogStr { local::name(id).map_or(YogStr::EMPTY, YogStr::from_str) }
+unsafe extern "C" fn call(_: *mut c_void, address: u32, payload: YogBytes, reply: *const YogReply) -> YogStatus {
+    if address == local::intern(OpenObjectSpace::ADDRESS) {
+        assert!(OpenObjectSpace::from_bytes(unsafe { payload.as_slice() }).is_some());
+        unsafe { YogReply::send(reply, &Some(1i64).to_bytes()) };
+        return status::OK;
+    }
+    let handler = PROVIDERS.lock().unwrap().as_ref().and_then(|p| p.get(&address).copied());
+    match handler { Some((ud, handler)) => unsafe { handler(ud as *mut c_void, payload, reply) }, None => status::NO_HANDLER }
+}
+unsafe extern "C" fn emit(_: *mut c_void, _: u32, _: YogBytes, _: *const YogReply) -> YogStatus { status::OK }
+unsafe extern "C" fn on(_: *mut c_void, _: u32, _: i32, _: *mut c_void, _: YogHandlerFn) {}
+unsafe extern "C" fn provide(_: *mut c_void, address: u32, ud: *mut c_void, f: YogHandlerFn) -> YogStatus {
+    use std::collections::hash_map::Entry;
+    match PROVIDERS.lock().unwrap().get_or_insert_with(HashMap::new).entry(address) {
+        Entry::Vacant(e) => { e.insert((ud as usize, f)); status::OK }, Entry::Occupied(_) => status::FAILED,
+    }
+}
+unsafe extern "C" fn provided(_: *mut c_void, address: u32) -> bool { PROVIDERS.lock().unwrap().as_ref().is_some_and(|p| p.contains_key(&address)) }
+unsafe extern "C" fn gfx() -> *const YogGfxApi { ptr::null() }
+static BUS: YogBus = YogBus { abi_version: ABI_VERSION, size: size_of::<YogBus>() as u32, ctx: ptr::null_mut(), resolve: atom, call, emit, on, provide, provided, atom, atom_name };
+static API: YogApi = YogApi { abi_version: ABI_VERSION, size: size_of::<YogApi>() as u32, bus: &BUS, gfx };

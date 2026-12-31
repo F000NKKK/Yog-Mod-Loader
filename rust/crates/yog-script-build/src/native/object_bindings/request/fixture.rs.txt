@@ -1,0 +1,60 @@
+
+
+use yog_api::{Mod, Registry, ObjectArguments, ObjectBindings, ObjectCell, ObjectContract, ObjectInstance, Schema};
+struct ExactContract;
+impl ObjectContract for ExactContract {
+    const ID: &'static str = "Demo.ICount<i32>";
+}
+
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct Expected {
+    seed: u64,
+}
+
+struct Demo;
+impl Mod for Demo {
+    fn register(registry: &mut Registry) {
+        assert!(registry.__provide_object_lifetime());
+        assert!(registry.__provide_bound_object_method_with::<Mixed, i32>("Demo.IConsumer", "Use"));
+    }
+}
+yog_api::export_mod!(Demo);
+
+fn main() {
+    assert!(unsafe { yog_mod_register_v2(&API, c"test".as_ptr()) });
+    let (wire, _pin) = <Ordinary as ObjectArguments>::encode((u64::MAX,)).unwrap();
+    assert_eq!(wire.to_bytes(), Expected { seed: u64::MAX }.to_bytes());
+    assert_eq!(<Ordinary as ObjectArguments>::decode(wire), Some((u64::MAX,)));
+
+    let mut counters = ObjectBindings::<ObjectCell<i32>>::default();
+    assert!(counters.view(ExactContract::ID));
+    assert!(counters.bind_mut(ExactContract::ID, "Add", |state, n: i32| {
+        *state += n;
+        *state
+    }));
+    let owner = ObjectInstance::local(ObjectCell::new(0), &counters);
+
+    let mut receivers = ObjectBindings::<()>::default();
+    assert!(receivers.view("Demo.IConsumer"));
+    let expected = owner.clone();
+    assert!(receivers.bind(
+        "Demo.IConsumer",
+        "Use",
+        move |_, (n, target, enabled): <Mixed as ObjectArguments>::Local| {
+            assert!(target.same_instance(&expected));
+            assert!(enabled);
+            target.call_method::<_, i32>(ExactContract::ID, "Add", n as i32).unwrap()
+        }
+    ));
+    let receiver = ObjectInstance::local((), &receivers);
+
+    assert_eq!(receiver.call_method_with::<Mixed, i32>("Demo.IConsumer", "Use", (5, owner.clone(), true)), Some(5));
+    assert_eq!(receiver.call_method_with::<Independent, i32>("Demo.IConsumer", "Use", (7, owner.clone(), true)), Some(12));
+    assert!(receiver.call_method_with::<Mixed, i32>("Demo.IConsumer", "Use", (99, receiver.clone(), true)).is_none());
+    let remote = ObjectInstance::remote(yog_api::RemoteObject::adopt("test", receiver.publish("Demo.IConsumer").unwrap()).unwrap());
+    assert_eq!(remote.call_method_with::<Independent, i32>("Demo.IConsumer", "Use", (9, owner.clone(), true)), Some(21));
+    assert!(remote.call_method_with::<Independent, i32>("Demo.IConsumer", "Use", (99, receiver.clone(), true)).is_none());
+    assert_eq!(owner.call_method::<_, i32>(ExactContract::ID, "Add", 0), Some(21));
+    drop(remote);
+}

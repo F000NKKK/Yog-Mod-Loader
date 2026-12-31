@@ -497,7 +497,7 @@ mod Compound {
     let abi = crates.join("yog-abi").canonicalize().unwrap();
     fs::write(root.join("Cargo.toml"), format!("[package]\nname='native-object-probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nyog-api={{path={:?}}}\nyog-abi={{path={:?}}}\n", api.to_string_lossy(), abi.to_string_lossy())).unwrap();
     fs::copy(crates.join("../Cargo.lock"), root.join("Cargo.lock")).unwrap();
-    let driver = include_str!("fixtures/native_objects/host.rs.txt")
+    let driver = concat!(include_str!("fixtures/native_objects/transport.rs.txt"), include_str!("fixtures/native_objects/host.rs.txt"))
         .replace("LOCAL_COMBINED_VIEW", &generated.views["ICombined"])
         .replace("COUNT_VIEW", count)
         .replace("// LOCAL_CALLS", &local_calls)
