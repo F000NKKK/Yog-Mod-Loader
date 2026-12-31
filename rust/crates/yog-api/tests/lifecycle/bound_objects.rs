@@ -36,7 +36,7 @@ struct OtherCounter(std::cell::Cell<i64>);
 
 pub(super) fn exercise() {
     use std::sync::Arc;
-    use yog_api::{ObjectBindings, ObjectCell, RemoteObjectLease};
+    use yog_api::{ObjectBindings, ObjectCell, RemoteObject, RemoteObjectLease};
     let store = yog_api::__object_store();
 
     let mut bindings = ObjectBindings::<Counter>::default();
@@ -239,5 +239,100 @@ pub(super) fn exercise() {
     reader.close();
     b.close();
     other_reader.close();
+    // Generated consumer proxies retain receiver views lazily on one owner,
+    // share those references across aliases, and compare identity independently
+    // of the contract or lease that originally transferred the object.
+    assert_eq!(Arc::strong_count(&instance), 1);
+    let primary = RemoteObject::adopt(
+        "test",
+        store
+            .publish_bound(COUNTER, instance.clone(), &bindings)
+            .unwrap(),
+    )
+    .unwrap();
+    let secondary = RemoteObject::adopt(
+        "test",
+        store
+            .publish_bound(READER, instance.clone(), &bindings)
+            .unwrap(),
+    )
+    .unwrap();
+    let distinct = RemoteObject::adopt(
+        "test",
+        store
+            .publish_bound(COUNTER, Arc::new(Counter(AtomicUsize::new(0))), &bindings)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(primary.same_instance(&secondary));
+    assert!(!primary.same_instance(&distinct));
+    assert_ne!(
+        primary.reference().unwrap().lease,
+        secondary.reference().unwrap().lease
+    );
+    assert!(!primary.supports_view("Test.Unknown"));
+    let alias = primary.clone();
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for _ in 0..64 {
+                    assert!(alias.supports_view(COMBINED));
+                    assert!(
+                        alias
+                            .call_method::<_, Option<i64>>(COMBINED, CHANGE, 1_i64)
+                            .flatten()
+                            .is_some()
+                    );
+                }
+            });
+        }
+    });
+    assert!(alias.supports_view("Test.IMarker"));
+    assert!(alias.supports_view(READER));
+    // Two root transfers, three cached views, and the original local owner.
+    // Racing casts must release all redundant leases before returning.
+    assert_eq!(Arc::strong_count(&instance), 6);
+    assert_eq!(alias.call_method::<_, i64>(READER, READ, ()), Some(521));
+    assert_eq!(secondary.call_method::<_, i64>(READER, READ, ()), Some(521));
+    assert_eq!(
+        alias.call_method::<_, Option<i64>>(COMBINED, OTHER_CHANGE, 1_i64),
+        Some(Some(520))
+    );
+    assert_eq!(
+        alias.call_method::<_, Option<i64>>(COMBINED, CHANGE, -1_i64),
+        Some(None)
+    );
+    assert_eq!(
+        alias.call_method::<_, Option<i64>>(READER, CHANGE, 1_i64),
+        None
+    );
+    drop(primary);
+    assert_eq!(alias.call_method::<_, i64>(READER, READ, ()), Some(521));
+    drop((alias, secondary, distinct));
+    assert_eq!(Arc::strong_count(&instance), 1);
     assert!(bindings.view("Test.INew"));
+
+    // Equality is not authority: two transfers of the same instance may
+    // have different view permissions. Their caches must stay independent.
+    let restricted_instance = Arc::new(0u8);
+    let limited = RemoteObject::adopt(
+        "test",
+        store
+            .publish_shared_views("Test.IRead", restricted_instance.clone(), &[])
+            .unwrap(),
+    )
+    .unwrap();
+    let broad = RemoteObject::adopt(
+        "test",
+        store
+            .publish_shared_views("Test.IRead", restricted_instance.clone(), &["Test.IWrite"])
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(limited.same_instance(&broad));
+    assert!(broad.supports_view("Test.IWrite"));
+    assert!(!limited.supports_view("Test.IWrite"));
+    assert_eq!(Arc::strong_count(&restricted_instance), 4);
+    drop((limited, broad));
+    assert_eq!(Arc::strong_count(&restricted_instance), 1);
 }

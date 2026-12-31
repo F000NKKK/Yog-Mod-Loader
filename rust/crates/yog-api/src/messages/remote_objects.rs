@@ -155,6 +155,86 @@ impl RemoteObjectLease {
     }
 }
 
+/// A generated proxy owns an object instance, not an interface. The initial
+/// transfer and any lazily acquired receiver views belong to this shared
+/// owner. Local aliases clone the owner rather than retaining each view.
+#[derive(Clone)]
+pub struct RemoteObject(Arc<ObjectOwner>);
+
+struct ObjectOwner {
+    provider: String,
+    root: RemoteObjectLease,
+    views: Mutex<HashMap<String, RemoteObjectLease>>,
+}
+
+impl RemoteObject {
+    /// Adopt an owned transfer from this exact provider. A view is not a
+    /// separate object identity; the provider's space and object identify it.
+    #[doc(hidden)]
+    pub fn adopt(provider: &str, reference: ObjectLease) -> Option<Self> {
+        Some(Self(Arc::new(ObjectOwner {
+            provider: provider.to_owned(),
+            root: RemoteObjectLease::adopt_provider(provider, reference)?,
+            views: Mutex::new(HashMap::new()),
+        })))
+    }
+
+    /// Independently transferred aliases may own different leases, yet
+    /// compare as the same live instance across all their interface views.
+    #[doc(hidden)]
+    pub fn same_instance(&self, other: &Self) -> bool {
+        self.0.provider == other.0.provider
+            && matches!((self.reference(), other.reference()), (Some(a), Some(b))
+                if a.space == b.space && a.object == b.object)
+    }
+
+    #[doc(hidden)]
+    pub fn reference(&self) -> Option<&ObjectLease> {
+        self.0.root.reference()
+    }
+
+    fn view(&self, contract: &str) -> Option<RemoteObjectLease> {
+        if self.reference()?.contract == contract {
+            return Some(self.0.root.clone());
+        }
+        if let Some(view) = self.0.views.lock().get(contract).cloned() {
+            return view.reference().is_some().then_some(view);
+        }
+        // Never call a provider or release a racing retained lease while
+        // holding the proxy cache lock. Provider code may reenter the host.
+        let acquired = self.0.root.retain_view(&self.0.provider, contract)?;
+        let chosen = self
+            .0
+            .views
+            .lock()
+            .entry(contract.to_owned())
+            .or_insert_with(|| acquired.clone())
+            .clone();
+        drop(acquired);
+        chosen.reference().is_some().then_some(chosen)
+    }
+
+    /// A cast asks for the exact closed receiver, only if not already held.
+    /// No new user object or independent state is constructed.
+    #[doc(hidden)]
+    pub fn supports_view(&self, contract: &str) -> bool {
+        self.view(contract).is_some()
+    }
+
+    /// The caller selects the receiver and its fully qualified declaring
+    /// slot separately. All views share the same remote instance.
+    #[doc(hidden)]
+    pub fn call_method<A: yog_data::Schema, R: yog_data::Schema>(
+        &self,
+        receiver: &str,
+        signature: &str,
+        args: A,
+    ) -> Option<R> {
+        self.view(receiver)?
+            .call_method(&self.0.provider, signature, args)
+    }
+}
+
 struct RemoteScope {
     entries: Mutex<Option<Entries>>,
     release: Arc<Release>,

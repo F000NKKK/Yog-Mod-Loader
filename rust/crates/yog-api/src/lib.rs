@@ -34,7 +34,7 @@ pub use messages::objects::{
     ObjectCell, ObjectStore,
 };
 #[doc(hidden)]
-pub use messages::remote_objects::RemoteObjectLease;
+pub use messages::remote_objects::{RemoteObject, RemoteObjectLease};
 #[doc(hidden)]
 pub use mods::lifecycle::{__begin_registration, __register_services, __teardown};
 pub use mods::registry::{Mod, ModInfo, Registry, UiHandled, close_ui, installed_mods, open_ui};
