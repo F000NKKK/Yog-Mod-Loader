@@ -63,6 +63,10 @@ fn native_object_provider_generated_from_actual_class() {
             name: "Other.ys",
             text: "public sealed class Other : IEcho<i32> { public i32 Echo(i32 value) => value * 2; }",
         },
+        NativeSource {
+            name: "Reader.ys",
+            text: &reader,
+        },
     ];
     let generated =
         lower_object_providers(&sources, &["Echo", "Other"]).unwrap_or_else(|e| panic!("{e:#?}"));
@@ -107,6 +111,13 @@ fn native_object_provider_generated_from_actual_class() {
     let consumer = imports
         .lower_object_consumer("test", &[reader])
         .unwrap_or_else(|e| panic!("{e:#?}"));
+    let mut local_calls = String::new();
+    for (i, (ty, value)) in cases.iter().copied().enumerate() {
+        let local = &generated.views[&format!("IEcho<{ty}>")];
+        local_calls.push_str(&format!("let mut view = {local}::from_instance(local.clone()).unwrap(); assert_eq!(YsReader::ys_Read{i}(&mut view, {value}), {value}); assert!(view.owner().same_instance(&local));\n"));
+    }
+    let local_count = &generated.views["ICount"];
+    local_calls.push_str(&format!("let local_count = {local_count}::from_instance(local.clone()).unwrap(); assert_eq!(YsReader::ys_Count(&local_count), 11); assert!({local_count}::from_instance(__yog_own_Other(YsOther::new())).is_none());"));
     let proxies = &consumer.proxies;
     let mut proxy_calls = String::new();
     for (i, (ty, value)) in cases.iter().copied().enumerate() {
@@ -157,6 +168,7 @@ fn native_object_provider_generated_from_actual_class() {
     fs::write(root.join("Cargo.toml"), format!("[package]\nname='native-object-probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nyog-api={{path={:?}}}\nyog-abi={{path={:?}}}\n", api.to_string_lossy(), abi.to_string_lossy())).unwrap();
     fs::copy(crates.join("../Cargo.lock"), root.join("Cargo.lock")).unwrap();
     let driver = include_str!("fixtures/native_objects/host.rs.txt")
+        .replace("// LOCAL_CALLS", &local_calls)
         .replace("// PRIMITIVE_CALLS", &calls)
         .replace("// PROXY_CALLS", &proxy_calls);
     fs::write(

@@ -17,6 +17,9 @@ use super::{NativeSource, Result, RustSource, emit, lower_project, native_error}
 pub struct NativeObjectUnit {
     pub authored: RustSource,
     pub bindings: String,
+    /// Exact checked local facades share the same owner and request types
+    /// as the generated provider table.
+    pub views: BTreeMap<String, String>,
     /// The compiler derives the dependency snapshot from the same checked
     /// slots as the provider table, never from a second manual declaration.
     pub metadata: ImportMetadata,
@@ -45,11 +48,12 @@ pub fn lower_object_providers(
     }
     let compile = || -> Result<NativeObjectUnit> {
         let plans = checked_bindings(files, classes)?;
-        let bindings = render(&plans)?;
+        let (bindings, views) = render(&plans)?;
         let metadata = metadata(&plans)?;
         Ok(NativeObjectUnit {
             authored,
             bindings,
+            views,
             metadata,
         })
     };
@@ -206,7 +210,7 @@ fn render_requests(code: &mut String, members: &BTreeMap<String, Member>) {
     }
 }
 
-fn render(plans: &[ObjectClassSlots]) -> Result<String> {
+fn render(plans: &[ObjectClassSlots]) -> Result<(String, BTreeMap<String, String>)> {
     let mut code = String::new();
     let mut members = BTreeMap::<String, Member>::new();
     let mut routes = BTreeSet::new();
@@ -255,7 +259,7 @@ fn render(plans: &[ObjectClassSlots]) -> Result<String> {
         let table = format!("::yog_api::ObjectBindings<{cell}>");
         let _ = writeln!(
             code,
-            "#[allow(non_snake_case)]\npub fn __yog_publish_{simple}(contract: &str, instance: ::std::sync::Arc<{cell}>) -> Option<::yog_api::ObjectLease> {{\n    static TABLE: ::std::sync::OnceLock<{table}> = ::std::sync::OnceLock::new();\n    let table = TABLE.get_or_init(|| {{\n        let mut table = <{table}>::default();"
+            "#[allow(non_snake_case)]\nfn __yog_table_{simple}() -> &'static {table} {{\n    static TABLE: ::std::sync::OnceLock<{table}> = ::std::sync::OnceLock::new();\n    TABLE.get_or_init(|| {{\n        let mut table = <{table}>::default();"
         );
         for view in &plan.views {
             let receiver = &view.identity;
@@ -274,9 +278,34 @@ fn render(plans: &[ObjectClassSlots]) -> Result<String> {
                 );
             }
         }
-        code.push_str("        table\n    });\n    ::yog_api::__object_store().publish_bound(contract, instance, table)\n}\n");
+        code.push_str("        table\n    })\n}\n");
+        let _ = writeln!(
+            code,
+            "#[allow(non_snake_case)]\npub fn __yog_publish_{simple}(contract: &str, instance: ::std::sync::Arc<{cell}>) -> Option<::yog_api::ObjectLease> {{\n    ::yog_api::__object_store().publish_bound(contract, instance, __yog_table_{simple}())\n}}\n#[allow(non_snake_case)]\npub fn __yog_own_{simple}(instance: {class}) -> ::yog_api::ObjectInstance {{\n    ::yog_api::ObjectInstance::local(<{cell}>::new(instance), __yog_table_{simple}())\n}}"
+        );
     }
-    Ok(code)
+    let mut views = BTreeMap::new();
+    let mut checked = BTreeMap::new();
+    let mut lineage = BTreeMap::new();
+    for plan in plans {
+        for view in &plan.views {
+            checked.insert(view.identity.clone(), view);
+            lineage.insert(view.identity.clone(), view.receiver.clone());
+        }
+    }
+    for (identity, root) in checked {
+        let mut name = "__YogLocalView".to_owned();
+        for byte in identity.bytes() {
+            let _ = write!(name, "{byte:02x}");
+        }
+        let _ = writeln!(
+            code,
+            "#[derive(Clone)]\npub struct {name}(::yog_api::ObjectInstance);\nimpl {name} {{\n    pub fn from_instance(owner: ::yog_api::ObjectInstance) -> Option<Self> {{\n        (owner.is_local() && owner.supports_view({identity:?})).then_some(Self(owner))\n    }}\n    pub fn owner(&self) -> &::yog_api::ObjectInstance {{ &self.0 }}\n}}"
+        );
+        render_view_impls(&mut code, root, &name, &members, &lineage)?;
+        views.insert(identity, name);
+    }
+    Ok((code, views))
 }
 
 /// A native consumer compilation with the checked dependency interface
@@ -339,46 +368,58 @@ pub(super) fn render_proxies(
         let root = plans[identity];
         let _ = writeln!(
             code,
-            "#[derive(Clone)]\npub struct {name}(::yog_api::RemoteObject);\nimpl {name} {{\n    pub fn from_owner(owner: ::yog_api::RemoteObject) -> Option<Self> {{\n        (owner.is_from({provider:?}) && owner.supports_view({identity:?})).then_some(Self(owner))\n    }}\n    pub fn owner(&self) -> &::yog_api::RemoteObject {{ &self.0 }}\n}}"
+            "#[derive(Clone)]\npub struct {name}(::yog_api::ObjectInstance);\nimpl {name} {{\n    pub fn from_owner(owner: ::yog_api::RemoteObject) -> Option<Self> {{\n        (owner.is_from({provider:?}) && owner.supports_view({identity:?})).then_some(Self(::yog_api::ObjectInstance::remote(owner)))\n    }}\n    pub fn owner(&self) -> &::yog_api::RemoteObject {{ self.0.remote_owner().expect(\"remote facade owner\") }}\n}}"
         );
-        // Each facade implements its exact closed trait and every inherited
-        // trait, including empty markers. Calls use the root receiver's
-        // authority (a derived view need not independently cast to its base).
-        for inherited in &root.lineage {
-            let ty = lineage.get(inherited).ok_or_else(|| {
-                format!("missing checked inherited object declaration {inherited}")
-            })?;
-            let trait_name = trait_layout(ty)?;
-            let _ = writeln!(
-                code,
-                "#[allow(non_snake_case)]\nimpl {trait_name} for {name} {{"
-            );
-            for slot in root
-                .methods
-                .iter()
-                .filter(|slot| &slot.member.declared_by == inherited)
-            {
-                let signature = slot.member.dispatch_signature();
-                let member = &members[&signature];
-                let receiver = if slot.readonly { "&self" } else { "&mut self" };
-                let params = member
-                    .parameters
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (_, ty))| format!(", arg_{index}: {ty}"))
-                    .collect::<String>();
-                let args = (0..member.parameters.len())
-                    .map(|index| format!("arg_{index}"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let _ = writeln!(
-                    code,
-                    "    fn {}({receiver}{params}) -> {} {{\n        self.0.call_method::<{}, {}>({identity:?}, {signature:?}, {} {{ {args} }}).expect(\"remote object call failed\")\n    }}",
-                    member.symbol, member.reply, member.request, member.reply, member.request
-                );
-            }
-            code.push_str("}\n");
-        }
+        render_view_impls(&mut code, root, name, &members, lineage)?;
     }
     Ok(NativeObjectProxies { code, views })
+}
+
+fn render_view_impls(
+    code: &mut String,
+    root: &yog_script_analyze::ObjectInterfaceSlots,
+    name: &str,
+    members: &BTreeMap<String, Member>,
+    lineage: &BTreeMap<String, Type>,
+) -> Result<()> {
+    let identity = &root.identity;
+    // Each facade implements its exact closed trait and every inherited
+    // trait, including empty markers. Calls use the root receiver's
+    // authority (a derived view need not independently cast to its base).
+    for inherited in &root.lineage {
+        let ty = lineage
+            .get(inherited)
+            .ok_or_else(|| format!("missing checked inherited object declaration {inherited}"))?;
+        let trait_name = trait_layout(ty)?;
+        let _ = writeln!(
+            code,
+            "#[allow(non_snake_case)]\nimpl {trait_name} for {name} {{"
+        );
+        for slot in root
+            .methods
+            .iter()
+            .filter(|slot| &slot.member.declared_by == inherited)
+        {
+            let signature = slot.member.dispatch_signature();
+            let member = &members[&signature];
+            let receiver = if slot.readonly { "&self" } else { "&mut self" };
+            let params = member
+                .parameters
+                .iter()
+                .enumerate()
+                .map(|(index, (_, ty))| format!(", arg_{index}: {ty}"))
+                .collect::<String>();
+            let args = (0..member.parameters.len())
+                .map(|index| format!("arg_{index}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = writeln!(
+                code,
+                "    fn {}({receiver}{params}) -> {} {{\n        self.0.call_method::<{}, {}>({identity:?}, {signature:?}, {} {{ {args} }}).expect(\"object call failed\")\n    }}",
+                member.symbol, member.reply, member.request, member.reply, member.request
+            );
+        }
+        code.push_str("}\n");
+    }
+    Ok(())
 }

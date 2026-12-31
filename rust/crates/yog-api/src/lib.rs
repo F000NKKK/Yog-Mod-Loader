@@ -31,7 +31,7 @@ pub use messages::interop_result::{
 #[doc(hidden)]
 pub use messages::objects::{
     __object_store, __yog_serve_bound_object, __yog_serve_object, ObjectBindings, ObjectCall,
-    ObjectCell, ObjectStore,
+    ObjectCell, ObjectInstance, ObjectStore,
 };
 #[doc(hidden)]
 pub use messages::remote_objects::{RemoteObject, RemoteObjectLease};

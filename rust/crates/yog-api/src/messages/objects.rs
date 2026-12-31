@@ -5,9 +5,11 @@ use std::{any::Any, collections::HashMap, sync::Arc};
 
 mod bindings;
 mod cell;
+mod instance;
 use bindings::Bindings;
 pub use bindings::ObjectBindings;
 pub use cell::ObjectCell;
+pub use instance::ObjectInstance;
 use yog_event::bus::{ObjectLease, OpenObjectSpace};
 use yog_sync::Mutex;
 
@@ -213,6 +215,17 @@ impl ObjectStore {
         bindings: Option<Arc<Bindings>>,
         allocate: impl FnOnce() -> Option<i64>,
     ) -> Option<ObjectLease> {
+        self.publish_erased_with(contract, value, views, bindings, allocate)
+    }
+
+    fn publish_erased_with(
+        &self,
+        contract: &str,
+        value: Arc<dyn Any + Send + Sync>,
+        views: &[&str],
+        bindings: Option<Arc<Bindings>>,
+        allocate: impl FnOnce() -> Option<i64>,
+    ) -> Option<ObjectLease> {
         if contract.is_empty() || views.iter().any(|view| view.is_empty()) {
             return None;
         }
@@ -223,7 +236,6 @@ impl ObjectStore {
         views.sort_unstable();
         views.dedup();
         self.open(allocate)?;
-        let value: Arc<dyn Any + Send + Sync> = value;
         let key = identity(&value);
         let mut state = self.0.lock();
         let State::Live(live) = &mut *state else {
@@ -298,6 +310,17 @@ impl ObjectStore {
             value: entry.value.clone(),
             bindings: entry.bindings.clone(),
         }))
+    }
+
+    /// Match a valid loopback lease to an already owned local allocation.
+    /// No new view authority or reference is acquired by comparing identity.
+    fn owns(&self, reference: &ObjectLease, value: &Arc<dyn Any + Send + Sync>) -> bool {
+        let state = self.0.lock();
+        let State::Live(live) = &*state else {
+            return false;
+        };
+        live.entry(reference)
+            .is_some_and(|entry| Arc::ptr_eq(&entry.value, value))
     }
 
     /// Dispatch through a typed local borrow. The lock is released before

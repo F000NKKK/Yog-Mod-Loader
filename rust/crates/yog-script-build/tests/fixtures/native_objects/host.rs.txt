@@ -39,7 +39,27 @@ struct Args<T: Schema> { value: T }
 struct Empty {}
 
 fn main() {
+    // All local views work before there is any registered host.
+    let local = __yog_own_Echo(YsEcho::new());
+    // LOCAL_CALLS
     assert!(unsafe { yog_mod_register_v2(&API, c"test".as_ptr()) });
+    let local_export = RemoteObjectLease::adopt_provider("test", local.publish("IEcho<i32>").unwrap()).unwrap();
+    let local_export_count = local_export.retain_view("test", "ICount").unwrap();
+    assert_eq!(local_export_count.call_method::<_, i32>("test", "ICount::Count():i32", Empty {}), Some(11));
+    assert_eq!(local_export.call_method::<_, i32>("test", "IEcho<i32>::Echo(i32):i32", Args { value: 9i32 }), Some(9));
+    assert_eq!(YsReader::ys_Count(&local_count), 12);
+    let same_local = local.publish("ICount").unwrap();
+    assert_eq!(same_local.object, local_export.reference().unwrap().object);
+    let imported = yog_api::ObjectInstance::remote(yog_api::RemoteObject::adopt("test", same_local).unwrap());
+    assert!(!imported.is_local());
+    assert!(local.same_instance(&imported));
+    assert!(imported.same_instance(&local));
+    assert!(!imported.same_instance(&__yog_own_Echo(YsEcho::new())));
+    assert!(imported.publish("ICount").is_none());
+    drop(imported);
+    local_export.close();
+    local_export_count.close();
+    assert_eq!(YsReader::ys_Count(&local_count), 12);
     let instance = Arc::new(ObjectCell::new(YsEcho::new()));
     let root = RemoteObjectLease::adopt_provider("test", __yog_publish_Echo("ICount", instance.clone()).unwrap()).unwrap();
     let owner = yog_api::RemoteObject::adopt("test", __yog_publish_Echo("ICombined", instance.clone()).unwrap()).unwrap();

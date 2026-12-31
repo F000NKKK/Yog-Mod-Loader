@@ -15,6 +15,14 @@ struct Member<A, R>(Box<Invoke<A, R>>);
 pub(super) struct Bindings(HashMap<String, View>);
 
 impl Bindings {
+    pub(super) fn supports_view(&self, contract: &str) -> bool {
+        self.0.contains_key(contract)
+    }
+
+    pub(super) fn views(&self) -> Vec<&str> {
+        self.0.keys().map(String::as_str).collect()
+    }
+
     pub(super) fn call<A: 'static, R: 'static>(
         &self,
         contract: &str,
@@ -102,7 +110,7 @@ impl<T: Send + Sync + 'static> ObjectBindings<T> {
     }
 
     pub(super) fn views(&self) -> Vec<&str> {
-        self.inner.0.keys().map(String::as_str).collect()
+        self.inner.views()
     }
 
     pub(super) fn shared(&self) -> Arc<Bindings> {
