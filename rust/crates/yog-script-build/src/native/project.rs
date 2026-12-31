@@ -625,7 +625,7 @@ impl<'a> PublicClassMembers<'a> {
                         })
                         .collect();
                     if !borrows.is_empty() {
-                        self.stateless_value_borrows
+                        self.value_borrows
                             .insert((name.text.as_str(), method.name.text.as_str()), borrows);
                     }
                 }
@@ -693,6 +693,21 @@ impl<'a> PublicClassMembers<'a> {
             self.constructors.insert(class, public);
         }
         for member in body {
+            if let DeclKind::Method(method) = &member.kind {
+                let borrows: BTreeSet<_> = method
+                    .params
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, param)| {
+                        super::verified_import::readonly_parameter(param, &self.carriers)
+                            .map(|_| index)
+                    })
+                    .collect();
+                if !borrows.is_empty() {
+                    self.value_borrows
+                        .insert((class, method.name.text.as_str()), borrows);
+                }
+            }
             if let DeclKind::Method(method) = &member.kind
                 && super::rust_import::declared(member)
             {

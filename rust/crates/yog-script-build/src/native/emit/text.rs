@@ -14,8 +14,8 @@ pub(in crate::native) fn written_string(ty: &Written) -> bool {
     matches!(&ty.kind, TypeKind::Path { path, args } if args.is_empty() && path.len() == 1 && path[0].text == yog_script_analyze::words::string::WORD.text)
 }
 
-/// A nullable owned SDK result is allowed only at the stateless linked
-/// Rust boundary, never as an ordinary borrowed text return or provider.
+/// An owned nullable text result is distinct from an escaped borrowed
+/// text return or a provider wire type.
 pub(in crate::native) fn written_optional_string(ty: &Written) -> bool {
     matches!(&ty.kind, TypeKind::Nullable(item) if written_string(item))
 }

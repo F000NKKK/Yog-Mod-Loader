@@ -105,7 +105,7 @@ pub(super) fn owned_text(value: &Expr, types: &Types, scope: &Scope<'_>) -> Opti
     }
     let method = types.method(value)?;
     let owner = method.owner.as_deref()?;
-    if scope.stateless_mod.is_none() || method.owner_arity != 0 {
+    if method.owner_arity != 0 {
         return None;
     }
     let selected = match &callee.kind {

@@ -233,6 +233,31 @@ pub(super) fn readonly_parameter<'a>(
         .then_some((index, record))
 }
 
+/// Register the same checked immutable carrier and binding for every authored
+/// synchronous method, independent of whether it belongs to a class or module.
+pub(super) fn borrowed_parameter(param: &Param, scope: &mut Scope<'_>) -> Option<Result<String>> {
+    let classes = scope.classes?;
+    let (index, record) = readonly_parameter(param, &classes.carriers)?;
+    Some((|| {
+        if param.extension || param.params || param.default.is_some() || param.lifetime.is_some() {
+            return Err("verified record loan requires an ordinary readonly parameter".into());
+        }
+        scope.require_sdk_dependency()?;
+        classes
+            .used_verified_records
+            .borrow_mut()
+            .insert((index, record.name.clone()));
+        let id = Types::binding_id(&param.name);
+        scope.verified_record_locals.insert(id);
+        scope.borrowed_values.insert(id);
+        let layout = super::import_plan::borrowed_record_type(classes.carriers[index], record)?;
+        Ok(format!(
+            "{}: &{layout}",
+            emit::ident("v", &param.name.text)?
+        ))
+    })())
+}
+
 /// Borrow a checked dependency record at an authored synchronous call.
 /// A forwarded loan stays a reference; an owned lexical local is borrowed
 /// in place. No generated DTO conversion, clone or heap allocation.
@@ -257,7 +282,7 @@ pub(super) fn loan_argument(
             || types.recast(&arg.value).is_some()
             || !record.fields.iter().all(|field| loanable(&field.layout))
         {
-            return Err("verified record loan requires its exact immutable stateless type".into());
+            return Err("verified record loan requires its exact immutable type".into());
         }
         if let ExprKind::Ident(owner) = &arg.value.kind
             && let Some(id) = types.local_binding(&arg.value)
@@ -752,11 +777,12 @@ pub(super) fn constructed_local(
     let classes = scope.classes?;
     let (index, carrier, record) = find_record(name, &classes.carriers)?;
     Some((|| {
-        if mutable || scope.stateless_mod.is_none() ||
+        if mutable || (scope.stateless_mod.is_none() &&
+            !scope.owner.is_some_and(|owner| classes.sealed.contains(owner))) ||
             declared.is_some_and(|declared| !matches!(&declared.kind,
                 TypeKind::Path {path,args} if path.len()==1 && args.is_empty() && path[0].text==record.name))
         {
-            return Err("verified constructed record requires an immutable exact stateless local".into());
+            return Err("verified constructed record requires an immutable exact authored local".into());
         }
         let generator = Arguments::new(carrier.records, carrier.enums, types, scope, false);
         let code = generator.construct(record, value)?;

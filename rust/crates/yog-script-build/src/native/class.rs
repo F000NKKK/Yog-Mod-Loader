@@ -448,6 +448,9 @@ impl<'a> ClassSource<'a> {
                     self.scope.require_sdk_dependency()?;
                     return Ok(layout.into());
                 }
+                if emit::text::written_optional_string(t) {
+                    return Ok("Option<String>".into());
+                }
                 emit::optional_scalar_type(t).map_or_else(|| self.scope.decl_type(t), Ok)
             })
             .transpose()?
@@ -717,6 +720,9 @@ fn method_parameters(
     params
         .iter()
         .map(|param| {
+            if let Some(loan) = super::verified_import::borrowed_parameter(param, scope) {
+                return loan;
+            }
             if let Some(callback) = emit::callbacks::Callback::read(&param.ty, types, scope) {
                 if param.pass.is_some()
                     || param.extension

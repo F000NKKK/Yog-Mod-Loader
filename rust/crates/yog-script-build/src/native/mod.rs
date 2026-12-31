@@ -60,7 +60,7 @@ struct PublicClassMembers<'a> {
     static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     stateless_mod_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     flat_symbol_conflicts: BTreeSet<(FlatSymbolKind, &'a str)>,
-    stateless_value_borrows: BTreeMap<(&'a str, &'a str), BTreeSet<usize>>,
+    value_borrows: BTreeMap<(&'a str, &'a str), BTreeSet<usize>>,
     verified_imports: &'a [NativeImportPlan],
     carriers: Vec<import_plan::Carriers<'a>>,
     object_proxies: Option<&'a NativeObjectProxies>,
@@ -408,20 +408,10 @@ fn source<'a>(
                 .iter()
                 .map(|p| {
                     if p.pass == Some(Pass::In) {
-                        if let Some((index, record)) =
-                            verified_import::readonly_parameter(p, &classes.carriers)
+                        if let Some(loan) =
+                            verified_import::borrowed_parameter(p, &mut method_scope)
                         {
-                            method_scope.require_sdk_dependency()?;
-                            classes
-                                .used_verified_records
-                                .borrow_mut()
-                                .insert((index, record.name.clone()));
-                            let id = yog_script_analyze::Types::binding_id(&p.name);
-                            method_scope.verified_record_locals.insert(id);
-                            method_scope.borrowed_values.insert(id);
-                            let layout =
-                                import_plan::borrowed_record_type(classes.carriers[index], record)?;
-                            return Ok(format!("{}: &{layout}", emit::ident("v", &p.name.text)?));
+                            return loan;
                         }
                         let layout = readonly_value_parameter(p, &checked.types, records)
                             .ok_or("native in parameter requires a checked immutable value")?;

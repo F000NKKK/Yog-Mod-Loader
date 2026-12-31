@@ -1517,7 +1517,7 @@ fn call(
                 && let Some(owner) = method.owner.as_deref()
                 && scope.classes.is_some_and(|classes| {
                     classes
-                        .stateless_value_borrows
+                        .value_borrows
                         .get(&(owner, method.name.as_str()))
                         .is_some_and(|indices| indices.contains(&index))
                 })
@@ -1797,7 +1797,15 @@ fn call(
                 "Self::".to_owned()
             }
             ExprKind::Ident(owner)
-                if scope.stateless_mod.is_some()
+                if (scope.stateless_mod.is_some()
+                    || scope.owner.is_some_and(|class| {
+                        scope.classes.is_some_and(|classes| {
+                            classes.sealed.contains(class)
+                                && !classes.local_owners.is_some_and(|owners| {
+                                    owners.bindings.values().any(|owner| owner == class)
+                                })
+                        })
+                    }))
                     && !types.is_local(expr)
                     && method.owner_arity == 0
                     && method.owner.as_deref() == Some(owner.as_str())
