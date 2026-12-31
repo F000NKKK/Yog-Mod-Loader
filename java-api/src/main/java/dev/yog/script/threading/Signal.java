@@ -45,7 +45,7 @@ public final class Signal {
                 waiting.clear();
             }
         }
-        woken.forEach(Task::finish);
+        Task.publishObservers(woken, Task::finish);
     }
 
     public synchronized void Reset() {

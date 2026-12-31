@@ -19,5 +19,35 @@
         signal.Reset();
         if (signal.WaitAsync().IsCompleted()) return "pending after reset";
     }
+
+    // A throwing continuation must not strand other already admitted tasks.
+    var broadcast = new dev.yog.script.threading.Signal();
+    var one = broadcast.WaitAsync();
+    var two = broadcast.WaitAsync();
+    var three = broadcast.WaitAsync();
+    var failure = new IllegalStateException("first observer");
+    var other = new IllegalArgumentException("second observer");
+    var next = new java.util.concurrent.atomic.AtomicReference<dev.yog.script.threading.tasks.Task>();
+    var callbacks = new java.util.concurrent.atomic.AtomicInteger();
+    one.onDoneUncaptured(() -> {
+        if (Thread.holdsLock(broadcast)) throw new AssertionError("signal lock");
+        broadcast.Reset();
+        next.set(broadcast.WaitAsync());
+        throw failure;
+    });
+    two.onDoneUncaptured(() -> { throw other; });
+    three.onDoneUncaptured(callbacks::incrementAndGet);
+    try {
+        broadcast.Set();
+        return "missing observer exception";
+    } catch (IllegalStateException observed) {
+        if (observed != failure || observed.getSuppressed().length != 1
+                || observed.getSuppressed()[0] != other) return "observer failures";
+    }
+    if (!one.IsCompletedSuccessfully() || !two.IsCompletedSuccessfully()
+            || !three.IsCompletedSuccessfully() || callbacks.get() != 1) return "stranded admission";
+    if (broadcast.IsSet() || next.get() == null || next.get().IsCompleted()) return "reentrant reset";
+    broadcast.Set();
+    if (!next.get().IsCompletedSuccessfully()) return "reentrant waiter";
     return "PASS";
 }).get()
