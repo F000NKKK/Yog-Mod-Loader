@@ -17,6 +17,12 @@ import! {
     }
 }
 
+import! {
+    from "unrelated" {
+        pub fn open(value: i32) -> ObjectLease;
+    }
+}
+
 #[test]
 fn native_object_provider_generated_from_actual_class() {
     let cases = [
@@ -195,6 +201,63 @@ fn native_object_provider_generated_from_actual_class() {
         nullable: false,
     }]);
     factory_imports.add_dependency("second", &second).unwrap();
+    // A real checked declaration with a valid factory carrier but a
+    // currently unsupported native member. It must not block unrelated
+    // factory calls, or change ordinary source diagnostics.
+    let text = "public interface IUnrelated { readonly string Text(); }";
+    let parsed = yog_script_analyze::parse("IUnrelated.ys", text);
+    let declarations =
+        yog_script_analyze::declarations("IUnrelated.ys", text, yog_script_analyze::Env::default());
+    let mut unrelated = unrelated::__yog_import_metadata();
+    unrelated.object_templates = Some(vec![
+        yog_script_analyze::describe_object_interface_template(
+            "IUnrelated.ys",
+            text,
+            &parsed.file,
+            &[],
+            "IUnrelated",
+            0,
+        )
+        .unwrap(),
+    ]);
+    unrelated.object_interfaces = Some(vec![
+        yog_script_analyze::describe_object_interface_identity("IUnrelated", &[&declarations])
+            .unwrap(),
+    ]);
+    unrelated.object_results = Some(vec![yog_api::event::bus::ObjectResultContract {
+        address: "unrelated:open".into(),
+        identity: "IUnrelated".into(),
+        nullable: false,
+    }]);
+    factory_imports
+        .add_dependency("unrelated", &unrelated)
+        .unwrap();
+    let wrong_source = NativeSource {
+        name: "Typo.ys",
+        text: "mod Typo { public static i32 Run() => missing; }",
+    };
+    let expected = ProjectImports::default()
+        .lower(&[wrong_source])
+        .err()
+        .expect("invalid source");
+    let actual = factory_imports
+        .lower(&[wrong_source])
+        .err()
+        .expect("invalid source");
+    assert_eq!(format!("{expected:?}"), format!("{actual:?}"));
+    let unsupported = NativeSource {
+        name: "Unsupported.ys",
+        text: "mod Unsupported { public static i32 Run() { let view = Unrelated.Open(5); return 5; } }",
+    };
+    let error = factory_imports
+        .lower(&[unsupported])
+        .err()
+        .expect("unsupported selected interface");
+    assert!(
+        format!("{error:?}").contains("<object-proxies>"),
+        "{error:?}"
+    );
+
     let ordinary = factory_imports.lower(&[NativeSource {
         name: "Runner.ys",
         text: "mod Runner { public static i32 Run(i32 seed) { let mut view = Test.Open(seed); let first = view.Echo(55); let mut next = move view; let second = Reader.Combined(ref next); return Reader.Count(in next) + first + second - 110; } public static i32 RunSecond(i32 seed) { let mut view = Second.Open(seed); let echoed = Reader.Combined(ref view); return view.Count() + echoed - 55; } }",
@@ -202,10 +265,9 @@ fn native_object_provider_generated_from_actual_class() {
     assert!(ordinary.requires_sdk());
     assert!(ordinary.code.contains("let mut v_next = v_view;"));
     assert!(!ordinary.code.contains("v_view.clone()"));
-    assert_eq!(
-        ordinary.code.matches("pub struct __YogView").count(),
-        factory_consumer.proxies.views.len()
-    );
+    assert!(!ordinary.code.contains("IUnrelated"));
+    assert!(!ordinary.code.contains("unrelated:open"));
+    assert_eq!(ordinary.code.matches("pub struct __YogView").count(), 1);
     let union = factory_imports
         .lower_object_consumers(&["second", "test"], &[reader])
         .unwrap();

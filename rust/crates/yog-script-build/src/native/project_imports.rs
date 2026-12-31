@@ -1,7 +1,7 @@
 //! Shared project-level Rust import discovery for the build and editor.
 mod object_declarations;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -16,7 +16,7 @@ use yog_formats::manifest::{ManifestFile, ScriptImport};
 use super::{
     NativeImportPlan, NativeSource, RustSource,
     project::{
-        lower_project_snapshot, lower_project_snapshot_with_objects, project_declarations,
+        check_snapshot, lower_checked_snapshot, project_declarations,
         project_declarations_with_objects,
     },
 };
@@ -352,46 +352,32 @@ impl ProjectImports {
         providers: &[&str],
         files: &[NativeSource<'_>],
     ) -> Result<super::NativeObjectConsumer, Vec<Diagnostic>> {
-        self.lower_object_consumers_inner(providers, files, false)
+        let snapshot = check_snapshot(files, &self.declarations)?;
+        object_declarations::verify(&snapshot, &self.declarations, self.objects.values())
+            .map_err(|detail| super::native_error("<object-proxies>", detail))?;
+        let selection = providers.iter().map(|provider| (*provider, None)).collect();
+        self.lower_selected_objects(&snapshot, &selection, false)
     }
 
-    fn lower_object_consumers_inner(
+    /// An absent address set is reserved for explicit consumers which
+    /// request every view of a provider. Ordinary code uses exact checked
+    /// factory addresses, never all exports of a dependency.
+    fn lower_selected_objects(
         &self,
-        providers: &[&str],
-        files: &[NativeSource<'_>],
+        snapshot: &super::project::CheckedSnapshot<'_>,
+        providers: &BTreeMap<&str, Option<BTreeSet<&str>>>,
         ordinary: bool,
     ) -> Result<super::NativeObjectConsumer, Vec<Diagnostic>> {
-        object_declarations::verify(files, &self.declarations, self.objects.values())
-            .map_err(|detail| super::native_error("<object-proxies>", detail))?;
         let plan = || -> Result<_, String> {
-            if files.is_empty() || providers.is_empty() {
-                return Err(
-                    "native object consumer requires authored sources and providers".into(),
-                );
+            if providers.is_empty() {
+                return Err("native object consumer requires providers".into());
             }
-            let providers: std::collections::BTreeSet<_> = providers.iter().copied().collect();
-            let declarations: Vec<_> = files
-                .iter()
-                .map(|file| (file.name, file.text))
-                .chain(
-                    self.declarations
-                        .iter()
-                        .map(|(name, source)| (name.as_str(), source.as_str())),
-                )
-                .map(|(name, source)| {
-                    yog_script_analyze::declarations(
-                        name,
-                        source,
-                        yog_script_analyze::Env::default(),
-                    )
-                })
-                .collect();
-            let all: Vec<_> = declarations.iter().map(Vec::as_slice).collect();
+            let all: Vec<_> = snapshot.declarations.iter().map(Vec::as_slice).collect();
             let mut plans = BTreeMap::new();
             let mut allowed = BTreeMap::<_, std::collections::BTreeSet<_>>::new();
             let mut lineage = BTreeMap::new();
             let mut selected = std::collections::BTreeSet::new();
-            for provider in &providers {
+            for (provider, addresses) in providers {
                 let objects = self
                     .objects
                     .get(*provider)
@@ -399,7 +385,14 @@ impl ProjectImports {
                 if objects.views().next().is_none() {
                     return Err("dependency does not publish live object contracts".into());
                 }
-                for view in objects.views() {
+                for view in objects.views().filter(|view| {
+                    addresses.as_ref().is_none_or(|addresses| {
+                        objects.results().any(|result| {
+                            result.identity == view.identity
+                                && addresses.contains(result.address.as_str())
+                        })
+                    })
+                }) {
                     let plan = match plans.entry(view.identity.clone()) {
                         std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                         std::collections::btree_map::Entry::Vacant(entry) => {
@@ -456,36 +449,32 @@ impl ProjectImports {
                 }
             }
             let mut proxies = super::object_bindings::render_proxies(&plans, &allowed, &lineage)?;
-            for provider in providers {
-                let objects = &self.objects[provider];
+            for (provider, addresses) in providers {
+                let objects = &self.objects[*provider];
                 let requests = self
                     .object_requests
-                    .get(provider)
+                    .get(*provider)
                     .ok_or("missing verified object request snapshot")?;
-                proxies.attach_factories(provider, objects, requests);
+                proxies.attach_factories(provider, objects, requests, addresses.as_ref());
             }
             Ok((proxies, selected))
         };
         let (proxies, selected) =
             plan().map_err(|detail| super::native_error("<object-proxies>", detail))?;
-        let mut sources = files.to_vec();
-        let mut declarations = BTreeMap::new();
-        // Promote the exact selected interface files from declaration-only
-        // context into native trait emission. Other imports keep their
-        // existing verified lowering and never emit duplicate types.
-        for (name, source) in &self.declarations {
-            if selected.contains(name) {
-                sources.push(NativeSource { name, text: source });
-            } else {
-                declarations.insert(name.clone(), source.clone());
-            }
-        }
-        let authored = lower_project_snapshot_with_objects(
-            &sources,
+        // Promote the exact selected interface files for native trait
+        // emission. Their checked syntax and types do not change.
+        let declarations = self
+            .declarations
+            .iter()
+            .filter(|(name, _)| !selected.contains(*name))
+            .map(|(name, source)| (name.clone(), source.clone()))
+            .collect();
+        let authored = lower_checked_snapshot(
+            &snapshot.checked,
             None,
             &self.plans,
-            &self.local,
             &declarations,
+            &self.local,
             ordinary.then_some(&proxies),
         )?;
         Ok(super::NativeObjectConsumer { authored, proxies })
@@ -546,27 +535,52 @@ impl ProjectImports {
     }
 
     pub fn lower(&self, files: &[NativeSource<'_>]) -> Result<RustSource, Vec<Diagnostic>> {
-        object_declarations::verify(files, &self.declarations, self.objects.values())
+        let snapshot = check_snapshot(files, &self.declarations)?;
+        object_declarations::verify(&snapshot, &self.declarations, self.objects.values())
             .map_err(|detail| super::native_error("<imports>", detail))?;
-        match lower_project_snapshot(files, None, &self.plans, &self.local, &self.declarations) {
-            Ok(source) => Ok(source),
-            Err(original) => {
-                let providers = self
-                    .objects
-                    .iter()
-                    .filter(|(_, objects)| objects.results().next().is_some())
-                    .map(|(provider, _)| provider.as_str())
-                    .collect::<Vec<_>>();
-                if providers.is_empty() {
-                    return Err(original);
-                }
-                // Value-only projects keep the ordinary path. Only retry
-                // against live object contracts when native lowering needs
-                // them, without emitting unused SDK proxy adapters.
-                self.lower_object_consumers_inner(&providers, files, true)
-                    .map(|consumer| consumer.authored)
+        // Resolve via checked method identity, not source text or a failed
+        // native emission. Other providers/views remain declaration-only.
+        let called: BTreeSet<_> = snapshot
+            .checked
+            .iter()
+            .filter(|(file, _)| !self.declarations.contains_key(file.name))
+            .flat_map(|(_, unit)| unit.types.method_uses())
+            .filter(|method| {
+                method.owner_arity == 0
+                    && method.overload == 0
+                    && method.generics == 0
+                    && !method.extension
+                    && method.rest_from.is_none()
+            })
+            .filter_map(|method| Some((method.owner.as_deref()?, method.name.as_str())))
+            .collect();
+        let mut providers = BTreeMap::new();
+        for (provider, requests) in &self.object_requests {
+            let addresses: BTreeSet<_> = requests
+                .iter()
+                .filter_map(|(address, request)| {
+                    let request = request.as_ref().ok()?;
+                    called
+                        .contains(&(request.class_name.as_str(), request.method_name.as_str()))
+                        .then_some(address.as_str())
+                })
+                .collect();
+            if !addresses.is_empty() {
+                providers.insert(provider.as_str(), Some(addresses));
             }
         }
+        if providers.is_empty() {
+            return lower_checked_snapshot(
+                &snapshot.checked,
+                None,
+                &self.plans,
+                &self.declarations,
+                &self.local,
+                None,
+            );
+        }
+        self.lower_selected_objects(&snapshot, &providers, true)
+            .map(|consumer| consumer.authored)
     }
 }
 

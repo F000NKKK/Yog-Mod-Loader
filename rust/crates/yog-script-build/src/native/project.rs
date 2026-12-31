@@ -8,7 +8,7 @@ use yog_codegen_ys::interop::ImportMetadata;
 use yog_data::Diagnostic;
 use yog_script_analyze::{
     Checked, Env,
-    ast::{DeclKind, Modifier, Pass, TypeKind},
+    ast::{Decl, DeclKind, Modifier, Pass, TypeKind},
 };
 
 use super::{
@@ -210,17 +210,26 @@ pub(super) fn lower_project_snapshot(
     local: &super::LocalBindings,
     generated: &BTreeMap<String, String>,
 ) -> Result<RustSource, Vec<Diagnostic>> {
-    lower_project_snapshot_with_objects(files, force_runtime, plans, local, generated, None)
+    let snapshot = check_snapshot(files, generated)?;
+    lower_checked_snapshot(
+        &snapshot.checked,
+        force_runtime,
+        plans,
+        generated,
+        local,
+        None,
+    )
 }
 
-pub(super) fn lower_project_snapshot_with_objects(
-    files: &[NativeSource<'_>],
-    force_runtime: Option<bool>,
-    plans: &[NativeImportPlan],
-    local: &super::LocalBindings,
-    generated: &BTreeMap<String, String>,
-    objects: Option<&super::NativeObjectProxies>,
-) -> Result<RustSource, Vec<Diagnostic>> {
+pub(super) struct CheckedSnapshot<'a> {
+    pub checked: Vec<(NativeSource<'a>, Checked)>,
+    pub declarations: Vec<Vec<Decl>>,
+}
+
+pub(super) fn check_snapshot<'a>(
+    files: &[NativeSource<'a>],
+    generated: &'a BTreeMap<String, String>,
+) -> Result<CheckedSnapshot<'a>, Vec<Diagnostic>> {
     if files.is_empty() {
         return Err(native_error(
             "<project>",
@@ -280,11 +289,25 @@ pub(super) fn lower_project_snapshot_with_objects(
     if !problems.is_empty() {
         return Err(problems);
     }
+    Ok(CheckedSnapshot {
+        checked,
+        declarations: declared,
+    })
+}
+
+pub(super) fn lower_checked_snapshot(
+    checked: &[(NativeSource<'_>, Checked)],
+    force_runtime: Option<bool>,
+    plans: &[NativeImportPlan],
+    generated: &BTreeMap<String, String>,
+    local: &super::LocalBindings,
+    objects: Option<&super::NativeObjectProxies>,
+) -> Result<RustSource, Vec<Diagnostic>> {
     match force_runtime {
-        Some(runtime) => lower_checked(&checked, runtime, plans, generated, local, objects),
-        None => match lower_checked(&checked, false, plans, generated, local, objects) {
+        Some(runtime) => lower_checked(checked, runtime, plans, generated, local, objects),
+        None => match lower_checked(checked, false, plans, generated, local, objects) {
             Ok(ready) => Ok(ready),
-            Err(_) => lower_checked(&checked, true, plans, generated, local, objects),
+            Err(_) => lower_checked(checked, true, plans, generated, local, objects),
         },
     }
 }

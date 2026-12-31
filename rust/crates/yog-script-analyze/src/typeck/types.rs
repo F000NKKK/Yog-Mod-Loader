@@ -555,6 +555,12 @@ impl Types {
         self.methods.get(&key(e))
     }
 
+    /// All resolved method uses in this checked unit. Consumers that need
+    /// deterministic output must order the selected nominal contracts.
+    pub fn method_uses(&self) -> impl Iterator<Item = &MethodUse> {
+        self.methods.values()
+    }
+
     /// The checked getter selected for an index expression (not an array).
     pub fn indexer(&self, e: &Expr) -> Option<&MethodUse> {
         self.indexers.get(&key(e))

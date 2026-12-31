@@ -138,7 +138,7 @@ pub(super) fn extend<'a>(
 /// a source which would shadow a dependency interface in the current flat
 /// nominal index. Source order is not member identity.
 pub(super) fn verify<'a>(
-    authored: &[super::NativeSource<'_>],
+    snapshot: &super::super::project::CheckedSnapshot<'_>,
     generated: &BTreeMap<String, String>,
     dependencies: impl IntoIterator<Item = &'a ObjectImports>,
 ) -> Result<(), String> {
@@ -161,32 +161,23 @@ pub(super) fn verify<'a>(
     {
         return Ok(());
     }
-    let sources: Vec<_> = authored
-        .iter()
-        .map(|file| (file.name, file.text))
-        .chain(
-            generated
-                .iter()
-                .map(|(name, source)| (name.as_str(), source.as_str())),
-        )
-        .map(|(name, source)| {
-            (
-                name,
-                yog_script_analyze::declarations(name, source, yog_script_analyze::Env::default()),
-            )
-        })
-        .collect();
     for (path, (template, source)) in templates {
-        let parsed = parse(&path, source);
-        let others: Vec<_> = sources
+        let index = snapshot
+            .checked
             .iter()
-            .filter(|(name, _)| *name != path)
-            .map(|(_, declarations)| declarations.as_slice())
+            .position(|(file, _)| file.name == path)
+            .ok_or("missing checked generated declaration")?;
+        let (_, unit) = &snapshot.checked[index];
+        let others: Vec<_> = snapshot
+            .declarations
+            .iter()
+            .enumerate()
+            .filter_map(|(other, declarations)| (other != index).then_some(declarations.as_slice()))
             .collect();
         let mut actual = describe_object_interface_template(
             &path,
             source,
-            &parsed.file,
+            &unit.file,
             &others,
             &template.name,
             template.generics.len(),
@@ -207,10 +198,7 @@ pub(super) fn verify<'a>(
             ));
         }
     }
-    let all: Vec<_> = sources
-        .iter()
-        .map(|(_, declarations)| declarations.as_slice())
-        .collect();
+    let all: Vec<_> = snapshot.declarations.iter().map(Vec::as_slice).collect();
     let mut checked = BTreeMap::new();
     for objects in dependencies {
         for expected in objects.views() {

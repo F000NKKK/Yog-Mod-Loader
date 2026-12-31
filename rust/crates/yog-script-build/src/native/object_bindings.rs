@@ -369,8 +369,11 @@ impl NativeObjectProxies {
         provider: &str,
         objects: &ObjectImports,
         requests: &super::project_imports::ObjectRequests,
+        addresses: Option<&BTreeSet<&str>>,
     ) {
-        for result in objects.results() {
+        for result in objects.results().filter(|result| {
+            addresses.is_none_or(|addresses| addresses.contains(result.address.as_str()))
+        }) {
             let binding = (|| {
                 let request = requests
                     .get(&result.address)
