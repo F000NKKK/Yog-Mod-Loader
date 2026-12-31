@@ -18,19 +18,26 @@ fn native_object_provider_generated_from_actual_class() {
         ("f64", "1001.5f64"),
         ("bool", "true"),
     ];
-    let mut implementation = String::from("public sealed class Echo : ICount");
+    let mut implementation = String::from("public sealed class Echo : ICombined");
     for (ty, _) in cases {
-        implementation.push_str(&format!(", IEcho<{ty}>"));
+        if ty != "i32" {
+            implementation.push_str(&format!(", IEcho<{ty}>"));
+        }
     }
     implementation.push_str(" { private i32 _calls = 0; public readonly i32 Count() => _calls;");
     let mut calls = String::new();
-    for (ty, value) in cases {
+    let mut reader = String::from("public sealed class Reader {");
+    for (index, (ty, value)) in cases.iter().copied().enumerate() {
+        reader.push_str(&format!(
+            "public static {ty} Read{index}(ref IEcho<{ty}> view, {ty} value) => view.Echo(value);"
+        ));
         implementation.push_str(&format!(
             "{ty} IEcho<{ty}>.Echo({ty} value) {{ _calls += 1; return value; }}"
         ));
         calls.push_str(&format!("let view = root.retain_view(\"test\", \"IEcho<{ty}>\").unwrap(); assert_eq!(root.reference().unwrap().object, view.reference().unwrap().object); assert_eq!(view.call_method::<_, {ty}>(\"test\", \"IEcho<{ty}>::Echo({ty}):{ty}\", Args {{ value: {value} }}), Some({value})); view.close();\n"));
     }
     implementation.push('}');
+    reader.push_str("public static i32 Count(in ICount view) => view.Count(); public static i32 Combined(ref ICombined view) => view.Echo(55); }");
     let sources = [
         NativeSource {
             name: "IEcho.ys",
@@ -39,6 +46,14 @@ fn native_object_provider_generated_from_actual_class() {
         NativeSource {
             name: "ICount.ys",
             text: "public interface ICount { readonly i32 Count(); }",
+        },
+        NativeSource {
+            name: "IMarker.ys",
+            text: "public interface IMarker {}",
+        },
+        NativeSource {
+            name: "ICombined.ys",
+            text: "public interface ICombined : IMarker, ICount, IEcho<i32> {}",
         },
         NativeSource {
             name: "Echo.ys",
@@ -56,7 +71,7 @@ fn native_object_provider_generated_from_actual_class() {
             .bindings
             .matches("__provide_bound_object_method")
             .count(),
-        12
+        14
     );
     assert_eq!(generated.bindings.matches("OnceLock").count(), 4);
     // No authored import listing. The same compiled snapshot goes through
@@ -67,9 +82,9 @@ fn native_object_provider_generated_from_actual_class() {
     let mut imports = ProjectImports::default();
     imports.add_dependency("test", &decoded).unwrap();
     let objects = imports.object_imports("test").unwrap();
-    assert_eq!(objects.views().count(), 12);
-    assert_eq!(objects.templates().count(), 2);
-    assert_eq!(imports.editor_sources().len(), 2);
+    assert_eq!(objects.views().count(), 14);
+    assert_eq!(objects.templates().count(), 4);
+    assert_eq!(imports.editor_sources().len(), 4);
     for (ty, _) in cases {
         let identity = format!("IEcho<{ty}>");
         let signature = format!("{identity}::Echo({ty}):{ty}");
@@ -83,6 +98,53 @@ fn native_object_provider_generated_from_actual_class() {
             }])
             .is_ok()
     );
+    let reader = NativeSource {
+        name: "Reader.ys",
+        text: &reader,
+    };
+    // Compile the consumer separately, including dependency declarations.
+    // No provider Rust traits or hand-written proxy implementations are used.
+    let consumer = imports
+        .lower_object_consumer("test", &[reader])
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    let proxies = &consumer.proxies;
+    let mut proxy_calls = String::new();
+    for (i, (ty, value)) in cases.iter().copied().enumerate() {
+        let proxy = &proxies.views[&format!("IEcho<{ty}>")];
+        proxy_calls.push_str(&format!("let mut view = consumer::{proxy}::from_owner(owner.clone()).unwrap(); assert_eq!(consumer::YsReader::ys_Read{i}(&mut view, {value}), {value}); assert!(view.owner().same_instance(&owner));\n"));
+    }
+    let count = &proxies.views["ICount"];
+    let combined = &proxies.views["ICombined"];
+    let marker = &proxies.views["IMarker"];
+    proxy_calls.push_str(&format!("let count = consumer::{count}::from_owner(owner.clone()).unwrap(); assert_eq!(consumer::YsReader::ys_Count(&count), 278); let mut combined = consumer::{combined}::from_owner(owner.clone()).unwrap(); assert_eq!(consumer::YsReader::ys_Combined(&mut combined), 55); assert_eq!(consumer::YsReader::ys_Count(&count), 279); let marker = consumer::{marker}::from_owner(owner.clone()).unwrap(); assert!(marker.owner().same_instance(combined.owner())); assert!(consumer::{count}::from_owner(other_owner.clone()).is_none()); drop(marker); drop(count); drop(combined); drop(owner); drop(other_owner);"));
+    let probe = NativeSource {
+        name: "Probe.ys",
+        text: "mod Probe { public static i32 Run() => 1; }",
+    };
+    assert!(imports.lower_object_consumer("missing", &[probe]).is_err());
+    let mut missing_marker = decoded.clone();
+    missing_marker
+        .object_interfaces
+        .as_mut()
+        .unwrap()
+        .retain(|view| view.identity != "IMarker");
+    let mut incomplete = ProjectImports::default();
+    incomplete.add_dependency("test", &missing_marker).unwrap();
+    let derived_only = incomplete.lower_object_consumer("test", &[probe]).unwrap();
+    assert!(!derived_only.proxies.views.contains_key("IMarker"));
+    assert!(derived_only.proxies.code.contains("impl YsIMarker for "));
+    assert!(derived_only.proxies.views.contains_key("ICombined"));
+    let mut unverified = decoded.clone();
+    unverified.object_templates = None;
+    let mut incomplete = ProjectImports::default();
+    incomplete.add_dependency("test", &unverified).unwrap();
+    // Even exact authored declarations cannot substitute for dependency
+    // declaration metadata when generating an owned proxy.
+    assert!(
+        incomplete
+            .lower_object_consumer("test", &sources[..4])
+            .is_err()
+    );
     let reversed = lower_object_providers(&sources, &["Other", "Echo"]).unwrap();
     assert_eq!(yog_data::to_bytes(&reversed.metadata), bytes);
     assert_eq!(reversed.bindings, generated.bindings);
@@ -94,13 +156,14 @@ fn native_object_provider_generated_from_actual_class() {
     let abi = crates.join("yog-abi").canonicalize().unwrap();
     fs::write(root.join("Cargo.toml"), format!("[package]\nname='native-object-probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nyog-api={{path={:?}}}\nyog-abi={{path={:?}}}\n", api.to_string_lossy(), abi.to_string_lossy())).unwrap();
     fs::copy(crates.join("../Cargo.lock"), root.join("Cargo.lock")).unwrap();
-    let driver =
-        include_str!("fixtures/native_objects/host.rs.txt").replace("// PRIMITIVE_CALLS", &calls);
+    let driver = include_str!("fixtures/native_objects/host.rs.txt")
+        .replace("// PRIMITIVE_CALLS", &calls)
+        .replace("// PROXY_CALLS", &proxy_calls);
     fs::write(
         root.join("src/main.rs"),
         format!(
-            "{}\n{}\n{driver}",
-            generated.authored.code, generated.bindings
+            "{}\n{}\nmod consumer {{ {}\n{} }}\n{driver}",
+            generated.authored.code, generated.bindings, consumer.authored.code, proxies.code
         ),
     )
     .unwrap();

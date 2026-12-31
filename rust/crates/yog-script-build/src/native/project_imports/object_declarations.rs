@@ -71,7 +71,7 @@ fn sdk_owned(template: &ObjectInterfaceTemplate) -> Result<bool, String> {
 /// Paths are derived from complete nominal identities, independent of the
 /// order or provider through which an interface was first discovered. Prefix
 /// each identifier segment so filenames cannot become reserved device names.
-fn declaration_path(template: &ObjectInterfaceTemplate) -> String {
+pub(super) fn declaration_path(template: &ObjectInterfaceTemplate) -> String {
     let namespace = template
         .namespace
         .iter()

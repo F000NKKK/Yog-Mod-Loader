@@ -42,12 +42,14 @@ fn main() {
     assert!(unsafe { yog_mod_register_v2(&API, c"test".as_ptr()) });
     let instance = Arc::new(ObjectCell::new(YsEcho::new()));
     let root = RemoteObjectLease::adopt_provider("test", __yog_publish_Echo("ICount", instance.clone()).unwrap()).unwrap();
+    let owner = yog_api::RemoteObject::adopt("test", __yog_publish_Echo("ICombined", instance.clone()).unwrap()).unwrap();
     let again = RemoteObjectLease::adopt_provider("test", __yog_publish_Echo("IEcho<i32>", instance).unwrap()).unwrap();
     assert_eq!(root.reference().unwrap().object, again.reference().unwrap().object);
     // Same route, distinct class and instance; registration is shared.
     let other = RemoteObjectLease::adopt_provider("test", __yog_publish_Other("IEcho<i32>", Arc::new(ObjectCell::new(YsOther::new()))).unwrap()).unwrap();
     assert_ne!(other.reference().unwrap().object, again.reference().unwrap().object);
     assert_eq!(other.call_method::<_, i32>("test", "IEcho<i32>::Echo(i32):i32", Args { value: 10i32 }), Some(20));
+    let other_owner = yog_api::RemoteObject::adopt("test", __yog_publish_Other("IEcho<i32>", Arc::new(ObjectCell::new(YsOther::new()))).unwrap()).unwrap();
     // PRIMITIVE_CALLS
     assert_eq!(root.call_method::<_, i32>("test", "ICount::Count():i32", Empty {}), Some(11));
     root.close();
@@ -58,6 +60,7 @@ fn main() {
     assert_eq!(count.call_method::<_, i32>("test", "ICount::Count():i32", Empty {}), Some(267));
     assert!(other.retain_view("test", "ICount").is_none());
     again.close(); count.close(); other.close();
+    // PROXY_CALLS
     PROVIDERS.lock().unwrap().take();
     assert!(unsafe { yog_mod_teardown() });
 }

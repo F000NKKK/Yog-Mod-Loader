@@ -118,6 +118,7 @@ pub struct ObjectMethodSlot {
     pub member: ObjectMember,
     pub declaration: InterfaceMethodSlot,
     pub closed: InterfaceMethodSlot,
+    pub readonly: bool,
 }
 
 /// Method-only binding information for a checked closed authored interface.
@@ -126,6 +127,10 @@ pub struct ObjectMethodSlot {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObjectInterfaceSlots {
     pub identity: String,
+    /// Checked closed receiver, including marker interfaces without methods.
+    pub receiver: Type,
+    /// The exact closed receiver and its complete inherited interface lineage.
+    pub lineage: BTreeSet<String>,
     pub methods: Vec<ObjectMethodSlot>,
 }
 
@@ -290,6 +295,7 @@ type CollectedMembers = BTreeMap<(String, String), CollectedMember>;
 struct CollectedMember {
     member: ObjectMember,
     slots: Option<(InterfaceMethodSlot, InterfaceMethodSlot)>,
+    readonly: bool,
 }
 
 fn nominal_segment(name: &str) -> String {
@@ -388,11 +394,12 @@ impl Checker<'_, '_, '_> {
         let definitions = contract_definitions(file, others);
         let identity = self.contract_type(interface, &definitions)?;
         let mut members = BTreeMap::new();
+        let mut lineage = BTreeSet::new();
         self.collect_object_members(
             interface,
             &definitions,
             &mut members,
-            &mut BTreeSet::new(),
+            &mut lineage,
             &mut Vec::new(),
             true,
         )?;
@@ -409,10 +416,16 @@ impl Checker<'_, '_, '_> {
                     member: entry.member,
                     declaration,
                     closed,
+                    readonly: entry.readonly,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(ObjectInterfaceSlots { identity, methods })
+        Ok(ObjectInterfaceSlots {
+            identity,
+            receiver: self.qualified_slot_type(interface),
+            lineage,
+            methods,
+        })
     }
 
     fn object_class_slots(
@@ -760,6 +773,7 @@ impl Checker<'_, '_, '_> {
                         CollectedMember {
                             member,
                             slots: slots.clone(),
+                            readonly: declaration.has(Modifier::Readonly),
                         },
                     )
                     .is_some()

@@ -214,6 +214,12 @@ impl RemoteObject {
         chosen.reference().is_some().then_some(chosen)
     }
 
+    /// Generated dependency bindings may only use their own provider's owner.
+    #[doc(hidden)]
+    pub fn is_from(&self, provider: &str) -> bool {
+        self.0.provider == provider
+    }
+
     /// A cast asks for the exact closed receiver, only if not already held.
     /// No new user object or independent state is constructed.
     #[doc(hidden)]

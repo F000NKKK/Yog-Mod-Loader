@@ -23,7 +23,9 @@ pub use event::Subscription;
 pub use files::{lower_paths, lower_paths_with_runtime};
 pub use import_plan::NativeImportPlan;
 pub use local_bindings::LocalBindings;
-pub use object_bindings::{NativeObjectUnit, lower_object_providers};
+pub use object_bindings::{
+    NativeObjectConsumer, NativeObjectProxies, NativeObjectUnit, lower_object_providers,
+};
 pub use project::{
     NativeImportSpec, NativeSource, lower_project, lower_project_with_imports,
     lower_project_with_runtime,

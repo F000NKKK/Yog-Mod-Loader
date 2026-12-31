@@ -271,6 +271,119 @@ impl ProjectImports {
         self.objects.get(provider)
     }
 
+    /// Compile native consumers with proxy implementations from the same
+    /// verified dependency snapshot as CLI/editor declaration discovery.
+    /// The toolchain selects the dependency, never the individual signatures.
+    #[doc(hidden)]
+    pub fn lower_object_consumer(
+        &self,
+        provider: &str,
+        files: &[NativeSource<'_>],
+    ) -> Result<super::NativeObjectConsumer, Vec<Diagnostic>> {
+        object_declarations::verify(files, &self.declarations, self.objects.values())
+            .map_err(|detail| super::native_error("<object-proxies>", detail))?;
+        let plan = || -> Result<_, String> {
+            if files.is_empty() {
+                return Err("native object consumer requires authored sources".into());
+            }
+            let objects = self
+                .objects
+                .get(provider)
+                .ok_or("missing object provider")?;
+            let declarations: Vec<_> = files
+                .iter()
+                .map(|file| (file.name, file.text))
+                .chain(
+                    self.declarations
+                        .iter()
+                        .map(|(name, source)| (name.as_str(), source.as_str())),
+                )
+                .map(|(name, source)| {
+                    yog_script_analyze::declarations(
+                        name,
+                        source,
+                        yog_script_analyze::Env::default(),
+                    )
+                })
+                .collect();
+            let all: Vec<_> = declarations.iter().map(Vec::as_slice).collect();
+            let plans = objects
+                .views()
+                .map(|view| {
+                    yog_script_analyze::describe_object_interface_slots(&view.identity, &all)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            if plans.is_empty() {
+                return Err("dependency does not publish live object contracts".into());
+            }
+            // Inherited contracts are required declarations, not necessarily
+            // independently exported/authorized live receiver views.
+            let mut lineage = BTreeMap::new();
+            for plan in &plans {
+                lineage.insert(plan.identity.clone(), plan.receiver.clone());
+            }
+            for plan in &plans {
+                for inherited in &plan.lineage {
+                    if !lineage.contains_key(inherited) {
+                        let base =
+                            yog_script_analyze::describe_object_interface_slots(inherited, &all)?;
+                        lineage.insert(inherited.clone(), base.receiver);
+                    }
+                }
+            }
+            // Closed metadata by itself does not prove a method's readonly
+            // receiver or generic declaration shape. Require the exact
+            // verified source template from this same dependency.
+            let mut selected = std::collections::BTreeSet::new();
+            for (identity, ty) in &lineage {
+                let yog_script_analyze::Type::Own(owner, args) = ty else {
+                    return Err("missing checked object receiver".into());
+                };
+                let template = objects
+                    .templates()
+                    .find(|template| {
+                        let qualified = template
+                            .namespace
+                            .iter()
+                            .chain(std::iter::once(&template.name))
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(".");
+                        &qualified == owner && template.generics.len() == args.len()
+                    })
+                    .ok_or_else(|| format!("missing dependency declaration for {identity}"))?;
+                let path = object_declarations::declaration_path(template);
+                if !self.declarations.contains_key(&path) {
+                    return Err(format!(
+                        "native object proxy requires an authored interface: {identity}"
+                    ));
+                }
+                selected.insert(path);
+            }
+            Ok((
+                super::object_bindings::render_proxies(provider, &plans, &lineage)?,
+                selected,
+            ))
+        };
+        let (proxies, selected) =
+            plan().map_err(|detail| super::native_error("<object-proxies>", detail))?;
+        let mut sources = files.to_vec();
+        let mut declarations = BTreeMap::new();
+        // Promote the exact selected interface files from declaration-only
+        // context into native trait emission. Other imports keep their
+        // existing verified lowering and never emit duplicate types.
+        for (name, source) in &self.declarations {
+            if selected.contains(name) {
+                sources.push(NativeSource { name, text: source });
+            } else {
+                declarations.insert(name.clone(), source.clone());
+            }
+        }
+        let authored =
+            lower_project_snapshot(&sources, None, &self.plans, &self.local, &declarations)?;
+        Ok(super::NativeObjectConsumer { authored, proxies })
+    }
+
     pub fn unsupported(&self) -> &BTreeMap<String, String> {
         &self.unsupported
     }

@@ -131,6 +131,26 @@ fn wire(ty: &Type, result: bool) -> Result<String> {
     }
 }
 
+fn trait_layout(ty: &Type) -> Result<String> {
+    let Type::Own(owner, generic_args) = ty else {
+        return Err("missing checked native object declaring interface".into());
+    };
+    let simple = owner
+        .rsplit('.')
+        .next()
+        .ok_or("missing native interface name")?;
+    let trait_name = format!("Ys{simple}");
+    if generic_args.is_empty() {
+        Ok(trait_name)
+    } else {
+        let args = generic_args
+            .iter()
+            .map(|ty| wire(ty, false))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(format!("{trait_name}<{}>", args.join(", ")))
+    }
+}
+
 #[derive(PartialEq, Eq)]
 struct Member {
     request: String,
@@ -150,23 +170,7 @@ impl Member {
         {
             return Err("unsupported native object method ownership or generic parameters".into());
         }
-        let Type::Own(owner, generic_args) = &method.declaring_interface else {
-            return Err("missing checked native object declaring interface".into());
-        };
-        let simple = owner
-            .rsplit('.')
-            .next()
-            .ok_or("missing native interface name")?;
-        let trait_name = format!("Ys{simple}");
-        let trait_name = if generic_args.is_empty() {
-            trait_name
-        } else {
-            let args = generic_args
-                .iter()
-                .map(|ty| wire(ty, false))
-                .collect::<Result<Vec<_>>>()?;
-            format!("{trait_name}<{}>", args.join(", "))
-        };
+        let trait_name = trait_layout(&method.declaring_interface)?;
         let symbol = super::class::interfaces::slot_name(&slot.declaration);
         Ok(Self {
             request,
@@ -181,6 +185,23 @@ impl Member {
             trait_name,
             symbol,
         })
+    }
+}
+
+fn render_requests(code: &mut String, members: &BTreeMap<String, Member>) {
+    for member in members.values() {
+        let _ = writeln!(
+            code,
+            "#[derive(::yog_api::yog_data::Schema)]\n#[data(crate = \"::yog_api::yog_data\")]\nstruct {} {{",
+            member.request
+        );
+        for (index, (name, ty)) in member.parameters.iter().enumerate() {
+            let _ = writeln!(
+                code,
+                "    #[data(rename = {name:?})]\n    arg_{index}: {ty},"
+            );
+        }
+        code.push_str("}\n");
     }
 }
 
@@ -209,20 +230,7 @@ fn render(plans: &[ObjectClassSlots]) -> Result<String> {
             }
         }
     }
-    for member in members.values() {
-        let _ = writeln!(
-            code,
-            "#[derive(::yog_api::yog_data::Schema)]\n#[data(crate = \"::yog_api::yog_data\")]\nstruct {} {{",
-            member.request
-        );
-        for (index, (name, ty)) in member.parameters.iter().enumerate() {
-            let _ = writeln!(
-                code,
-                "    #[data(rename = {name:?})]\n    arg_{index}: {ty},"
-            );
-        }
-        code.push_str("}\n");
-    }
+    render_requests(&mut code, &members);
     code.push_str(
         "pub fn __yog_register_object_methods(registry: &mut ::yog_api::Registry) -> bool {\n    if !registry.__provide_object_lifetime() { return false; }\n",
     );
@@ -268,4 +276,108 @@ fn render(plans: &[ObjectClassSlots]) -> Result<String> {
         code.push_str("        table\n    });\n    ::yog_api::__object_store().publish_bound(contract, instance, table)\n}\n");
     }
     Ok(code)
+}
+
+/// A native consumer compilation with the checked dependency interface
+/// declarations emitted as actual traits alongside its own authored code.
+pub struct NativeObjectConsumer {
+    pub authored: RustSource,
+    pub proxies: NativeObjectProxies,
+}
+
+/// Compiler-only native consumer fragments. View names are internal Rust
+/// types; all of them share the same SDK owner rather than own user state.
+pub struct NativeObjectProxies {
+    pub code: String,
+    pub views: BTreeMap<String, String>,
+}
+
+pub(super) fn render_proxies(
+    provider: &str,
+    plans: &[yog_script_analyze::ObjectInterfaceSlots],
+    lineage: &BTreeMap<String, Type>,
+) -> Result<NativeObjectProxies> {
+    let mut members = BTreeMap::<String, Member>::new();
+    let mut views = BTreeMap::new();
+    let mut code = String::new();
+    // Exact provider + closed receiver makes generated symbols independent
+    // of dependency ordering and distinct even for equal interface contracts.
+    let prefix = format!("{provider}:");
+    for plan in plans {
+        let identity = &plan.identity;
+        let mut name = "__YogView".to_owned();
+        for byte in prefix.bytes().chain(identity.bytes()) {
+            let _ = write!(name, "{byte:02x}");
+        }
+        views.insert(identity.clone(), name);
+        for slot in &plan.methods {
+            let signature = slot.member.dispatch_signature();
+            let index = members.len();
+            use std::collections::btree_map::Entry;
+            match members.entry(signature.clone()) {
+                Entry::Vacant(entry) => {
+                    let mut request = "__YogProxyRequest".to_owned();
+                    for byte in provider.bytes() {
+                        let _ = write!(request, "{byte:02x}");
+                    }
+                    let _ = write!(request, "N{index}");
+                    entry.insert(Member::new(request, slot)?);
+                }
+                Entry::Occupied(entry) => {
+                    let expected = entry.get();
+                    if &Member::new(expected.request.clone(), slot)? != expected {
+                        return Err(format!("conflicting native object slot {signature}"));
+                    }
+                }
+            }
+        }
+    }
+    render_requests(&mut code, &members);
+    let plans: BTreeMap<_, _> = plans.iter().map(|plan| (&plan.identity, plan)).collect();
+    for (identity, name) in &views {
+        let root = plans[identity];
+        let _ = writeln!(
+            code,
+            "#[derive(Clone)]\npub struct {name}(::yog_api::RemoteObject);\nimpl {name} {{\n    pub fn from_owner(owner: ::yog_api::RemoteObject) -> Option<Self> {{\n        (owner.is_from({provider:?}) && owner.supports_view({identity:?})).then_some(Self(owner))\n    }}\n    pub fn owner(&self) -> &::yog_api::RemoteObject {{ &self.0 }}\n}}"
+        );
+        // Each facade implements its exact closed trait and every inherited
+        // trait, including empty markers. Calls use the root receiver's
+        // authority (a derived view need not independently cast to its base).
+        for inherited in &root.lineage {
+            let ty = lineage.get(inherited).ok_or_else(|| {
+                format!("missing checked inherited object declaration {inherited}")
+            })?;
+            let trait_name = trait_layout(ty)?;
+            let _ = writeln!(
+                code,
+                "#[allow(non_snake_case)]\nimpl {trait_name} for {name} {{"
+            );
+            for slot in root
+                .methods
+                .iter()
+                .filter(|slot| &slot.member.declared_by == inherited)
+            {
+                let signature = slot.member.dispatch_signature();
+                let member = &members[&signature];
+                let receiver = if slot.readonly { "&self" } else { "&mut self" };
+                let params = member
+                    .parameters
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (_, ty))| format!(", arg_{index}: {ty}"))
+                    .collect::<String>();
+                let args = (0..member.parameters.len())
+                    .map(|index| format!("arg_{index}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let _ = writeln!(
+                    code,
+                    "    fn {}({receiver}{params}) -> {} {{\n        self.0.call_method::<{}, {}>({identity:?}, {signature:?}, {} {{ {args} }}).expect(\"remote object call failed\")\n    }}",
+                    member.symbol, member.reply, member.request, member.reply, member.request
+                );
+            }
+            code.push_str("}\n");
+        }
+    }
+    Ok(NativeObjectProxies { code, views })
 }
