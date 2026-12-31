@@ -602,3 +602,129 @@ fn provider_selection_and_unsupported_ownership_are_checked() {
         "{errors:#?}"
     );
 }
+
+#[test]
+fn authored_live_input_uses_exact_owner_through_generated_provider_and_consumer() {
+    let sources = [
+        NativeSource {
+            name: "ITarget.ys",
+            text: "public interface ITarget { readonly i32 Read(); }",
+        },
+        NativeSource {
+            name: "IUse.ys",
+            text: "public interface IUse { i32 Add(in ITarget target, i32 seed); }",
+        },
+        NativeSource {
+            name: "Target.ys",
+            text: "public sealed class Target : ITarget { public readonly i32 Read() => 5; }",
+        },
+        NativeSource {
+            name: "Receiver.ys",
+            text: "public sealed class Receiver : IUse { private i32 total = 0; public i32 Add(in ITarget target, i32 seed) { total += target.Read() + seed; return total; } }",
+        },
+    ];
+    // A parameter-only contract is generated from verified metadata, not
+    // advertised as an independently obtainable receiver.
+    let receiver_only = lower_object_providers(&sources, &["Receiver"]).unwrap();
+    let mut restricted = ProjectImports::default();
+    restricted
+        .add_dependency("test", &receiver_only.metadata)
+        .unwrap();
+    assert_eq!(
+        restricted.object_imports("test").unwrap().views().count(),
+        1
+    );
+    let referenced = restricted
+        .lower_object_consumer(
+            "test",
+            &[NativeSource {
+                name: "Probe.ys",
+                text: "mod Probe { public static i32 Run() => 1; }",
+            }],
+        )
+        .unwrap();
+    let target_only = &referenced.proxies.views["ITarget"];
+    assert!(
+        referenced
+            .proxies
+            .code
+            .contains(&format!("impl {target_only} {{"))
+    );
+    assert!(
+        !referenced
+            .proxies
+            .code
+            .contains(&format!("impl {target_only} {{\n    pub fn from_owner"))
+    );
+    let generated = lower_object_providers(&sources, &["Receiver", "Target"])
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    let mut imports = ProjectImports::default();
+    imports.add_dependency("test", &generated.metadata).unwrap();
+    let consumer = imports.lower_object_consumer("test", &[NativeSource {
+        name: "Reader.ys",
+        text: "public sealed class Reader { public static i32 Run(ref IUse receiver, in ITarget target, i32 seed) => receiver.Add(in target, seed); }",
+    }]).unwrap_or_else(|e| panic!("{e:#?}"));
+    let target_view = &generated.views["ITarget"];
+    let remote_target = &consumer.proxies.views["ITarget"];
+    let remote_receiver = &consumer.proxies.views["IUse"];
+    let driver = format!(
+        r#"
+struct Demo;
+impl yog_api::Mod for Demo {{
+    fn register(registry: &mut yog_api::Registry) {{
+        assert!(__yog_register_object_methods(registry));
+    }}
+}}
+yog_api::export_mod!(Demo);
+fn main() {{
+    let target = __yog_own_Target(YsTarget::new());
+    let owner = __yog_own_Receiver(YsReceiver::new());
+    let local_target = {target_view}::from_instance(target.clone()).unwrap();
+    assert!(local_target.owner().same_instance(&target));
+    let input = consumer::{remote_target}::from_instance(target.clone()).unwrap();
+    let mut receiver = consumer::{remote_receiver}::from_instance(owner.clone()).unwrap();
+    assert_eq!(consumer::YsReader::ys_Run(&mut receiver, &input, 2), 7);
+    assert_eq!(consumer::YsReader::ys_Run(&mut receiver, &input, 3), 15);
+    assert!(unsafe {{ yog_mod_register_v2(&API, c"test".as_ptr()) }});
+    let remote = yog_api::RemoteObject::adopt("test", owner.publish("IUse").unwrap()).unwrap();
+    let mut receiver = consumer::{remote_receiver}::from_owner(remote).unwrap();
+    assert_eq!(consumer::YsReader::ys_Run(&mut receiver, &input, 4), 24);
+    assert!(input.owner().same_instance(&target));
+    assert!(consumer::{remote_target}::from_instance(owner).is_none());
+}}
+"#
+    );
+    let code = format!(
+        "{}\n{}\nmod consumer {{ {}\n{} }}\n{}\n{driver}",
+        generated.authored.code,
+        generated.bindings,
+        consumer.authored.code,
+        consumer.proxies.code,
+        include_str!("fixtures/native_objects/transport.rs.txt")
+    );
+    let root = std::env::temp_dir().join(format!("yog-live-input-{}", std::process::id()));
+    fs::create_dir_all(root.join("src")).unwrap();
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let api = crates.join("yog-api").canonicalize().unwrap();
+    let abi = crates.join("yog-abi").canonicalize().unwrap();
+    fs::write(root.join("Cargo.toml"), format!("[package]\nname='native-object-live-input-probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nyog-api={{path={:?}}}\nyog-abi={{path={:?}}}\n", api.to_string_lossy(), abi.to_string_lossy())).unwrap();
+    fs::copy(crates.join("../Cargo.lock"), root.join("Cargo.lock")).unwrap();
+    fs::write(root.join("src/main.rs"), &code).unwrap();
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| root.join("target"))
+        .join("native-object-probe");
+    let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+        .current_dir(&root)
+        .env("CARGO_TARGET_DIR", target)
+        .args(["run", "--offline", "--quiet"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        code
+    );
+    fs::remove_dir_all(root).unwrap();
+}

@@ -287,10 +287,35 @@ record. Dependency factory acquisition still checks the exact provider
 set; an already acquired owner is selected by its closed view.
 
 Native proxy adoption and provider export discovery support selected
-closed interfaces; arbitrary authored live parameters, live results and
-JVM proxy/provider lowering are not yet fully integrated with the
-compiler. In particular, releasing a transport lease is not an implicit
-call to a user-defined `Dispose()` method.
+closed interfaces. A borrowed interface argument can now use an existing
+shared object owner directly from authored Yog Script, for example:
+
+```csharp
+public interface ITarget { readonly i32 Read(); }
+public interface IUse { i32 Add(in ITarget target, i32 seed); }
+
+public sealed class Receiver : IUse {
+    private i32 total = 0;
+    public i32 Add(in ITarget target, i32 seed) {
+        total += target.Read() + seed;
+        return total;
+    }
+}
+```
+
+A checked call such as `receiver.Add(in target, seed)` uses the generated
+native proxy and exact borrowed contract. A contract referenced only in an
+argument can generate a view from verified dependency metadata, but does
+not become an independently obtainable factory. No user-authored wrapper
+is needed. The current native fixture separately generates provider and
+consumer code and runs both local dispatch and the SDK transport in one
+host, preserving the original target owner. Automatic promotion of an
+ordinary unshared class instance, arbitrary nested authored live values,
+live results and JVM proxy/provider lowering remain separate work. An
+argument without a shared owner fails at the adapter boundary rather than
+being silently copied.
+Releasing a transport lease is not an implicit call to a user-defined
+`Dispose()` method.
 
 ### Calling a Rust export from native Yog Script
 

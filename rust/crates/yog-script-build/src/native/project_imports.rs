@@ -440,6 +440,44 @@ impl ProjectImports {
                     }
                 }
             }
+            super::object_bindings::argument_views(&mut plans, &all)?;
+            // Emit the exact checked authored contracts referenced by inputs,
+            // without treating them as independently published factories.
+            for plan in plans.values() {
+                for inherited in &plan.lineage {
+                    let ty = match lineage.entry(inherited.clone()) {
+                        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                        std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
+                            yog_script_analyze::describe_object_interface_slots(inherited, &all)?
+                                .receiver,
+                        ),
+                    };
+                    let yog_script_analyze::Type::Own(owner, args) = ty else {
+                        return Err("missing checked object receiver".into());
+                    };
+                    let template = providers
+                        .keys()
+                        .flat_map(|provider| self.objects[*provider].templates())
+                        .find(|template| {
+                            let qualified = template
+                                .namespace
+                                .iter()
+                                .chain(std::iter::once(&template.name))
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join(".");
+                            &qualified == owner && template.generics.len() == args.len()
+                        })
+                        .ok_or_else(|| format!("missing dependency declaration for {inherited}"))?;
+                    let path = object_declarations::declaration_path(template);
+                    if !self.declarations.contains_key(&path) {
+                        return Err(format!(
+                            "native object proxy requires an authored interface: {inherited}"
+                        ));
+                    }
+                    selected.insert(path);
+                }
+            }
             let mut proxies = super::object_bindings::render_proxies(&plans, &allowed, &lineage)?;
             for (provider, addresses) in providers {
                 let objects = &self.objects[*provider];
@@ -468,6 +506,7 @@ impl ProjectImports {
             &declarations,
             &self.local,
             ordinary.then_some(&proxies),
+            &proxies.owners,
         )?;
         Ok(super::NativeObjectConsumer { authored, proxies })
     }
@@ -569,6 +608,7 @@ impl ProjectImports {
                 &self.declarations,
                 &self.local,
                 None,
+                &BTreeMap::new(),
             );
         }
         self.lower_selected_objects(&snapshot, &providers, true)

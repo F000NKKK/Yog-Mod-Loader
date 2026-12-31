@@ -34,6 +34,7 @@ fn mixed_fields() -> [RequestField; 3] {
             local: "::yog_api::ObjectInstance".into(),
             wire: "::yog_api::ObjectArgument".into(),
             codec: "::yog_api::LiveArgument<ExactContract>".into(),
+            live: None,
         },
         RequestField::value("enabled".into(), "bool".into()),
     ]

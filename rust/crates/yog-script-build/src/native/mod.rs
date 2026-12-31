@@ -64,6 +64,7 @@ struct PublicClassMembers<'a> {
     verified_imports: &'a [NativeImportPlan],
     carriers: Vec<import_plan::Carriers<'a>>,
     object_proxies: Option<&'a NativeObjectProxies>,
+    owner_interfaces: Option<&'a BTreeMap<String, String>>,
     used_object_factories: std::cell::RefCell<BTreeSet<usize>>,
     used_verified_imports: std::cell::RefCell<BTreeSet<usize>>,
     used_verified_records: std::cell::RefCell<BTreeSet<(usize, String)>>,

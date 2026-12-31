@@ -131,4 +131,17 @@ impl<T: Send + 'static> ObjectBindings<ObjectCell<T>> {
             object.access(|value| invoke(value, args))
         })
     }
+    /// A generated argument adapter may refuse an invalid borrowed view
+    /// before entering the authored method.
+    #[doc(hidden)]
+    pub fn bind_mut_checked<A: 'static, R: 'static>(
+        &mut self,
+        contract: &str,
+        signature: &str,
+        invoke: impl Fn(&mut T, A) -> Option<R> + Send + Sync + 'static,
+    ) -> bool {
+        self.bind_checked(contract, signature, move |object, args| {
+            object.access(|value| invoke(value, args)).flatten()
+        })
+    }
 }

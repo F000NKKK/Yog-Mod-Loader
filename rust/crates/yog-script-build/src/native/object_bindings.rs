@@ -10,13 +10,108 @@ use yog_codegen_ys::{
 };
 use yog_data::Diagnostic;
 use yog_script_analyze::{
-    Env, ObjectClassSlots, ObjectInterface, ObjectMethodSlot, Type, ast::DeclKind,
+    Env, ObjectClassSlots, ObjectInterface, ObjectInterfaceSlots, ObjectMethodSlot, Type,
+    ast::{Decl, DeclKind, Pass},
 };
 
-use super::{NativeSource, Result, RustSource, emit, lower_project, native_error};
+use super::{NativeSource, Result, RustSource, emit, native_error};
 
 mod request;
 use request::{RequestField, tuple};
+
+type CheckedViews = BTreeMap<String, ObjectInterfaceSlots>;
+
+pub(super) fn encoded_name(prefix: &str, identity: &str) -> String {
+    let mut name = prefix.to_owned();
+    for byte in identity.bytes() {
+        let _ = write!(name, "{byte:02x}");
+    }
+    name
+}
+
+pub(super) fn owner_accessor(owner: &str) -> String {
+    encoded_name("__yog_owner_", owner)
+}
+
+/// Resolve all live inputs through the same checked declaration graph. A
+/// referenced contract does not by itself grant factory or receiver authority.
+pub(super) fn argument_views(views: &mut CheckedViews, declarations: &[&[Decl]]) -> Result<()> {
+    let mut pending = views.keys().cloned().collect::<BTreeSet<_>>();
+    let mut checked = BTreeSet::new();
+    while let Some(identity) = pending.pop_first() {
+        if !checked.insert(identity.clone()) {
+            continue;
+        }
+        // Refuse an expanding recursive closed graph rather than hang.
+        if checked.len() > 256 {
+            return Err("native live input contract graph exceeds finite closure".into());
+        }
+        let references = views[&identity]
+            .methods
+            .iter()
+            .flat_map(|slot| {
+                slot.closed
+                    .passes
+                    .iter()
+                    .zip(&slot.member.parameters)
+                    .filter_map(|(pass, (_, ty))| (*pass == Some(Pass::In)).then_some(ty.clone()))
+            })
+            .collect::<BTreeSet<_>>();
+        for reference in references {
+            if !views.contains_key(&reference) {
+                let view =
+                    yog_script_analyze::describe_object_interface_slots(&reference, declarations)
+                        .map_err(|detail| {
+                        format!("unsupported native object method ownership: {detail}")
+                    })?;
+                views.insert(reference.clone(), view);
+            }
+            pending.insert(reference);
+        }
+    }
+    Ok(())
+}
+
+fn owner_interfaces(
+    views: &CheckedViews,
+    lineage: &BTreeMap<String, Type>,
+) -> Result<BTreeMap<String, String>> {
+    let mut owners = BTreeMap::new();
+    for view in views.values() {
+        for identity in &view.lineage {
+            let Some(Type::Own(owner, _)) = lineage.get(identity) else {
+                return Err("missing checked owner interface".into());
+            };
+            let simple = owner.rsplit('.').next().ok_or("missing interface name")?;
+            if let Some(previous) = owners.insert(simple.to_owned(), owner.clone())
+                && previous != *owner
+            {
+                return Err("conflicting native owner interfaces".into());
+            }
+        }
+    }
+    Ok(owners)
+}
+
+fn checked_lineage(
+    views: &CheckedViews,
+    declarations: &[&[Decl]],
+) -> Result<BTreeMap<String, Type>> {
+    let mut lineage = BTreeMap::new();
+    for view in views.values() {
+        lineage.insert(view.identity.clone(), view.receiver.clone());
+        for identity in &view.lineage {
+            if !lineage.contains_key(identity) {
+                lineage.insert(
+                    identity.clone(),
+                    yog_script_analyze::describe_object_interface_slots(identity, declarations)?
+                        .receiver,
+                );
+            }
+        }
+    }
+    Ok(lineage)
+}
 
 /// Private compiler output: authored native fragments remain unchanged; the
 /// host glue is kept separate, just like service/event registration.
@@ -40,7 +135,25 @@ pub fn lower_object_providers(
     files: &[NativeSource<'_>],
     classes: &[&str],
 ) -> std::result::Result<NativeObjectUnit, Vec<Diagnostic>> {
-    let authored = lower_project(files)?;
+    let plans = checked_bindings(files, classes)
+        .map_err(|detail| native_error("<object-providers>", detail))?;
+    let declared: Vec<_> = files
+        .iter()
+        .map(|file| yog_script_analyze::declarations(file.name, file.text, Env::default()))
+        .collect();
+    let declarations: Vec<_> = declared.iter().map(Vec::as_slice).collect();
+    let mut views = plans
+        .iter()
+        .flat_map(|plan| plan.views.iter())
+        .map(|view| (view.identity.clone(), view.clone()))
+        .collect::<CheckedViews>();
+    argument_views(&mut views, &declarations)
+        .map_err(|detail| native_error("<object-providers>", detail))?;
+    let lineage = checked_lineage(&views, &declarations)
+        .map_err(|detail| native_error("<object-providers>", detail))?;
+    let owners = owner_interfaces(&views, &lineage)
+        .map_err(|detail| native_error("<object-providers>", detail))?;
+    let authored = super::project::lower_object_project(files, &owners)?;
     if authored.requires_sdk()
         || authored.requires_di()
         || authored.requires_runtime()
@@ -53,8 +166,7 @@ pub fn lower_object_providers(
         ));
     }
     let compile = || -> Result<NativeObjectUnit> {
-        let plans = checked_bindings(files, classes)?;
-        let (bindings, views) = render(&plans)?;
+        let (bindings, views) = render(&plans, &views, &lineage)?;
         let metadata = metadata(&plans)?;
         Ok(NativeObjectUnit {
             authored,
@@ -172,12 +284,16 @@ struct Member {
 }
 
 impl Member {
-    fn new(request: String, slot: &ObjectMethodSlot) -> Result<Self> {
+    fn new(request: String, slot: &ObjectMethodSlot, views: &CheckedViews) -> Result<Self> {
         let method = &slot.closed;
         if method.generics != 0
             || method.library
-            || method.passes.iter().any(Option::is_some)
+            || method
+                .passes
+                .iter()
+                .any(|pass| !matches!(pass, None | Some(Pass::In)))
             || method.parameters.len() != slot.member.parameters.len()
+            || method.passes.len() != method.parameters.len()
         {
             return Err("unsupported native object method ownership or generic parameters".into());
         }
@@ -190,7 +306,28 @@ impl Member {
                 .parameters
                 .iter()
                 .zip(&method.parameters)
-                .map(|((name, _), ty)| Ok(RequestField::value(name.clone(), wire(ty, false)?)))
+                .zip(&method.passes)
+                .map(|(((name, identity), ty), pass)| {
+                    if *pass == Some(Pass::In) {
+                        let view = views
+                            .get(identity)
+                            .ok_or("missing checked live input contract")?;
+                        let Type::Own(owner, _) = ty else {
+                            return Err("native live input must be an interface".into());
+                        };
+                        if view.receiver != *ty {
+                            return Err("checked live input type mismatch".into());
+                        }
+                        Ok(RequestField::live(
+                            name.clone(),
+                            identity.clone(),
+                            trait_layout(ty)?,
+                            owner_accessor(owner),
+                        ))
+                    } else {
+                        Ok(RequestField::value(name.clone(), wire(ty, false)?))
+                    }
+                })
                 .collect::<Result<Vec<_>>>()?,
             reply: wire(&method.result, true)?,
             trait_name,
@@ -206,38 +343,65 @@ impl Member {
     }
 
     fn local_args(&self) -> String {
-        tuple((0..self.parameters.len()).map(|index| format!("arg_{index}")))
+        tuple(
+            self.parameters
+                .iter()
+                .enumerate()
+                .map(|(index, field)| field.caller_argument(index)),
+        )
     }
 }
 
 fn render_requests(code: &mut String, members: &BTreeMap<String, Member>) {
+    let mut declared = BTreeSet::new();
     for member in members.values() {
+        for live in member
+            .parameters
+            .iter()
+            .filter_map(|field| field.live.as_ref())
+        {
+            if declared.insert(&live.identity) {
+                live.render_marker(code);
+            }
+        }
         request::render(code, &member.request, &member.parameters);
     }
 }
 
-fn render(plans: &[ObjectClassSlots]) -> Result<(String, BTreeMap<String, String>)> {
+fn render(
+    plans: &[ObjectClassSlots],
+    checked: &CheckedViews,
+    lineage: &BTreeMap<String, Type>,
+) -> Result<(String, BTreeMap<String, String>)> {
     let mut code = String::new();
     let mut members = BTreeMap::<String, Member>::new();
     let mut routes = BTreeSet::new();
+    for view in checked.values() {
+        for slot in &view.methods {
+            let signature = slot.member.dispatch_signature();
+            let index = members.len();
+            use std::collections::btree_map::Entry;
+            match members.entry(signature.clone()) {
+                Entry::Vacant(entry) => {
+                    entry.insert(Member::new(
+                        format!("__YogObjectRequest{index}"),
+                        slot,
+                        checked,
+                    )?);
+                }
+                Entry::Occupied(entry) => {
+                    let expected = entry.get();
+                    if &Member::new(expected.request.clone(), slot, checked)? != expected {
+                        return Err(format!("conflicting native object slot {signature}"));
+                    }
+                }
+            }
+        }
+    }
     for plan in plans {
         for view in &plan.views {
             for slot in &view.methods {
-                let signature = slot.member.dispatch_signature();
-                let index = members.len();
-                use std::collections::btree_map::Entry;
-                match members.entry(signature.clone()) {
-                    Entry::Vacant(entry) => {
-                        entry.insert(Member::new(format!("__YogObjectRequest{index}"), slot)?);
-                    }
-                    Entry::Occupied(entry) => {
-                        let expected = entry.get();
-                        if &Member::new(expected.request.clone(), slot)? != expected {
-                            return Err(format!("conflicting native object slot {signature}"));
-                        }
-                    }
-                }
-                routes.insert((view.identity.as_str(), signature));
+                routes.insert((view.identity.as_str(), slot.member.dispatch_signature()));
             }
         }
     }
@@ -254,6 +418,10 @@ fn render(plans: &[ObjectClassSlots]) -> Result<(String, BTreeMap<String, String
         );
     }
     code.push_str("    true\n}\n");
+    let views = checked
+        .keys()
+        .map(|identity| (identity.clone(), encoded_name("__YogLocalView", identity)))
+        .collect::<BTreeMap<_, _>>();
     for plan in plans {
         let simple = plan
             .identity
@@ -273,17 +441,43 @@ fn render(plans: &[ObjectClassSlots]) -> Result<(String, BTreeMap<String, String
             for slot in &view.methods {
                 let signature = slot.member.dispatch_signature();
                 let member = &members[&signature];
-                let args = (0..member.parameters.len())
-                    .map(|index| format!(", args.{index}"))
-                    .collect::<String>();
+                let mut prepare = String::new();
+                let mut args = String::new();
+                for (index, field) in member.parameters.iter().enumerate() {
+                    if let Some(live) = &field.live {
+                        let view = &views[&live.identity];
+                        let _ = write!(
+                            prepare,
+                            "let arg_{index} = {view}::from_instance(args.{index})?; "
+                        );
+                        let _ = write!(args, ", &arg_{index}");
+                    } else {
+                        let _ = write!(args, ", args.{index}");
+                    }
+                }
                 let binding = if args.is_empty() { "_args" } else { "args" };
+                let (bind, invoke) = if prepare.is_empty() {
+                    (
+                        "bind_mut",
+                        format!(
+                            "<{class} as {}>::{}(instance{args})",
+                            member.trait_name, member.symbol
+                        ),
+                    )
+                } else {
+                    (
+                        "bind_mut_checked",
+                        format!(
+                            "{{ {prepare}Some(<{class} as {}>::{}(instance{args})) }}",
+                            member.trait_name, member.symbol
+                        ),
+                    )
+                };
                 let _ = writeln!(
                     code,
-                    "        assert!(table.bind_mut::<{}, {}>({receiver:?}, {signature:?}, |instance, {binding}| <{class} as {}>::{}(instance{args})));",
+                    "        assert!(table.{bind}::<{}, {}>({receiver:?}, {signature:?}, |instance, {binding}| {invoke}));",
                     member.local_type(),
-                    member.reply,
-                    member.trait_name,
-                    member.symbol
+                    member.reply
                 );
             }
         }
@@ -293,26 +487,13 @@ fn render(plans: &[ObjectClassSlots]) -> Result<(String, BTreeMap<String, String
             "#[allow(non_snake_case)]\npub fn __yog_publish_{simple}(contract: &str, instance: ::std::sync::Arc<{cell}>) -> Option<::yog_api::ObjectLease> {{\n    ::yog_api::__object_store().publish_bound(contract, instance, __yog_table_{simple}())\n}}\n#[allow(non_snake_case)]\npub fn __yog_own_{simple}(instance: {class}) -> ::yog_api::ObjectInstance {{\n    ::yog_api::ObjectInstance::local(<{cell}>::new(instance), __yog_table_{simple}())\n}}"
         );
     }
-    let mut views = BTreeMap::new();
-    let mut checked = BTreeMap::new();
-    let mut lineage = BTreeMap::new();
-    for plan in plans {
-        for view in &plan.views {
-            checked.insert(view.identity.clone(), view);
-            lineage.insert(view.identity.clone(), view.receiver.clone());
-        }
-    }
     for (identity, root) in checked {
-        let mut name = "__YogLocalView".to_owned();
-        for byte in identity.bytes() {
-            let _ = write!(name, "{byte:02x}");
-        }
+        let name = &views[identity];
         let _ = writeln!(
             code,
             "#[derive(Clone)]\npub struct {name}(::yog_api::ObjectInstance);\nimpl {name} {{\n    pub fn from_instance(owner: ::yog_api::ObjectInstance) -> Option<Self> {{\n        owner.supports_view({identity:?}).then_some(Self(owner))\n    }}\n    pub fn owner(&self) -> &::yog_api::ObjectInstance {{ &self.0 }}\n}}"
         );
-        render_view_impls(&mut code, root, &name, &members, &lineage)?;
-        views.insert(identity, name);
+        render_view_impls(&mut code, root, name, &members, lineage)?;
     }
     Ok((code, views))
 }
@@ -346,6 +527,7 @@ pub struct NativeObjectProxies {
     view_lineage: Vec<(Type, Vec<Type>)>,
     pub code: String,
     pub views: BTreeMap<String, String>,
+    pub(super) owners: BTreeMap<String, String>,
 }
 
 impl NativeObjectProxies {
@@ -464,11 +646,11 @@ pub(super) fn render_proxies(
             match members.entry(signature.clone()) {
                 Entry::Vacant(entry) => {
                     let request = format!("__YogProxyRequest{index}");
-                    entry.insert(Member::new(request, slot)?);
+                    entry.insert(Member::new(request, slot, plans)?);
                 }
                 Entry::Occupied(entry) => {
                     let expected = entry.get();
-                    if &Member::new(expected.request.clone(), slot)? != expected {
+                    if &Member::new(expected.request.clone(), slot, plans)? != expected {
                         return Err(format!("conflicting native object slot {signature}"));
                     }
                 }
@@ -480,15 +662,21 @@ pub(super) fn render_proxies(
         let root = &plans[identity];
         let allowed = providers
             .get(identity)
-            .filter(|providers| !providers.is_empty())
-            .ok_or("missing verified object providers")?
-            .iter()
+            .into_iter()
+            .flatten()
             .map(|provider| format!("owner.is_from({provider:?})"))
             .collect::<Vec<_>>()
             .join(" || ");
+        let factory = if allowed.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "    pub fn from_owner(owner: ::yog_api::RemoteObject) -> Option<Self> {{\n        if !({allowed}) {{ return None; }}\n        Self::from_instance(::yog_api::ObjectInstance::remote(owner))\n    }}\n"
+            )
+        };
         let _ = writeln!(
             code,
-            "#[derive(Clone)]\npub struct {name}(::yog_api::ObjectInstance);\nimpl {name} {{\n    pub fn from_owner(owner: ::yog_api::RemoteObject) -> Option<Self> {{\n        if !({allowed}) {{ return None; }}\n        Self::from_instance(::yog_api::ObjectInstance::remote(owner))\n    }}\n    pub fn from_instance(instance: ::yog_api::ObjectInstance) -> Option<Self> {{\n        instance.supports_view({identity:?}).then_some(Self(instance))\n    }}\n    pub fn owner(&self) -> &::yog_api::ObjectInstance {{ &self.0 }}\n}}"
+            "#[derive(Clone)]\npub struct {name}(::yog_api::ObjectInstance);\nimpl {name} {{\n{factory}    pub fn from_instance(instance: ::yog_api::ObjectInstance) -> Option<Self> {{\n        instance.supports_view({identity:?}).then_some(Self(instance))\n    }}\n    pub fn owner(&self) -> &::yog_api::ObjectInstance {{ &self.0 }}\n}}"
         );
         render_view_impls(&mut code, root, name, &members, lineage)?;
     }
@@ -517,6 +705,7 @@ pub(super) fn render_proxies(
             .collect::<Result<Vec<_>>>()?,
         code,
         views,
+        owners: owner_interfaces(plans, lineage)?,
     })
 }
 
@@ -540,6 +729,14 @@ fn render_view_impls(
             code,
             "#[allow(non_snake_case)]\nimpl {trait_name} for {name} {{"
         );
+        let Type::Own(owner, _) = ty else {
+            return Err("missing interface owner".into());
+        };
+        let accessor = owner_accessor(owner);
+        let _ = writeln!(
+            code,
+            "    fn {accessor}(&self) -> Option<&::yog_api::ObjectInstance> {{ Some(&self.0) }}"
+        );
         for slot in root
             .methods
             .iter()
@@ -552,7 +749,7 @@ fn render_view_impls(
                 .parameters
                 .iter()
                 .enumerate()
-                .map(|(index, field)| format!(", arg_{index}: {}", field.local))
+                .map(|(index, field)| format!(", arg_{index}: {}", field.parameter_type()))
                 .collect::<String>();
             let args = member.local_args();
             let _ = writeln!(

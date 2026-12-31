@@ -218,6 +218,24 @@ pub(super) fn lower_project_snapshot(
         generated,
         local,
         None,
+        &BTreeMap::new(),
+    )
+}
+
+pub(super) fn lower_object_project(
+    files: &[NativeSource<'_>],
+    owners: &BTreeMap<String, String>,
+) -> Result<RustSource, Vec<Diagnostic>> {
+    let generated = BTreeMap::new();
+    let snapshot = check_snapshot(files, &generated)?;
+    lower_checked_snapshot(
+        &snapshot.checked,
+        None,
+        &[],
+        &generated,
+        &super::LocalBindings::default(),
+        None,
+        owners,
     )
 }
 
@@ -302,12 +320,37 @@ pub(super) fn lower_checked_snapshot(
     generated: &BTreeMap<String, String>,
     local: &super::LocalBindings,
     objects: Option<&super::NativeObjectProxies>,
+    owner_interfaces: &BTreeMap<String, String>,
 ) -> Result<RustSource, Vec<Diagnostic>> {
     match force_runtime {
-        Some(runtime) => lower_checked(checked, runtime, plans, generated, local, objects),
-        None => match lower_checked(checked, false, plans, generated, local, objects) {
+        Some(runtime) => lower_checked(
+            checked,
+            runtime,
+            plans,
+            generated,
+            local,
+            objects,
+            owner_interfaces,
+        ),
+        None => match lower_checked(
+            checked,
+            false,
+            plans,
+            generated,
+            local,
+            objects,
+            owner_interfaces,
+        ) {
             Ok(ready) => Ok(ready),
-            Err(_) => lower_checked(checked, true, plans, generated, local, objects),
+            Err(_) => lower_checked(
+                checked,
+                true,
+                plans,
+                generated,
+                local,
+                objects,
+                owner_interfaces,
+            ),
         },
     }
 }
@@ -371,6 +414,7 @@ fn lower_checked(
     generated: &BTreeMap<String, String>,
     local: &super::LocalBindings,
     objects: Option<&super::NativeObjectProxies>,
+    owner_interfaces: &BTreeMap<String, String>,
 ) -> Result<RustSource, Vec<Diagnostic>> {
     let mut code = String::new();
     let mut tasks = super::ready_task::Requirements::default();
@@ -406,6 +450,7 @@ fn lower_checked(
             )
             .collect(),
         object_proxies: objects,
+        owner_interfaces: Some(owner_interfaces),
         local_bindings: local.owners(),
         ..Default::default()
     };

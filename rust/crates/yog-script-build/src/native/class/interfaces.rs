@@ -1,6 +1,7 @@
 //! Native trait contracts use the analyzer's selected declaring slots.
 //! A view borrows the same instance; no separate storage or identity is emitted.
 use super::*;
+use std::fmt::Write;
 
 fn methods(body: &[Decl]) -> impl Iterator<Item = (&Decl, &Method)> {
     body.iter().filter_map(|decl| match &decl.kind {
@@ -140,6 +141,13 @@ pub(in crate::native) fn source<'a>(
     };
     let mut code =
         format!("#[allow(non_snake_case)]\npub trait Ys{name}{generic_layout}{supertraits} {{\n");
+    if let Some(owner) = classes.owner_interfaces.and_then(|owners| owners.get(name)) {
+        let accessor = crate::native::object_bindings::owner_accessor(owner);
+        let _ = writeln!(
+            code,
+            "    #[doc(hidden)] fn {accessor}(&self) -> Option<&::yog_api::ObjectInstance> {{ None }}"
+        );
+    }
     for (ordinal, (decl, method)) in methods(body).enumerate() {
         let slot = checked
             .types

@@ -8,6 +8,29 @@ pub(super) struct RequestField {
     pub(super) local: String,
     pub(super) wire: String,
     pub(super) codec: String,
+    pub(super) live: Option<LiveField>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct LiveField {
+    pub(super) identity: String,
+    pub(super) trait_name: String,
+    pub(super) accessor: String,
+}
+
+impl LiveField {
+    fn marker(&self) -> String {
+        super::encoded_name("__YogArgumentContract", &self.identity)
+    }
+
+    pub(super) fn render_marker(&self, code: &mut String) {
+        let marker = self.marker();
+        let identity = &self.identity;
+        let _ = writeln!(
+            code,
+            "struct {marker};\nimpl ::yog_api::ObjectContract for {marker} {{ const ID: &'static str = {identity:?}; }}"
+        );
+    }
 }
 
 impl RequestField {
@@ -17,6 +40,44 @@ impl RequestField {
             local: ty.clone(),
             codec: format!("::yog_api::ValueArguments<{ty}>"),
             wire: ty,
+            live: None,
+        }
+    }
+
+    pub(super) fn live(
+        name: String,
+        identity: String,
+        trait_name: String,
+        accessor: String,
+    ) -> Self {
+        let live = LiveField {
+            identity,
+            trait_name,
+            accessor,
+        };
+        Self {
+            name,
+            local: "::yog_api::ObjectInstance".into(),
+            wire: "::yog_api::ObjectArgument".into(),
+            codec: format!("::yog_api::LiveArgument<{}>", live.marker()),
+            live: Some(live),
+        }
+    }
+
+    pub(super) fn parameter_type(&self) -> String {
+        match &self.live {
+            Some(live) => format!("&dyn {}", live.trait_name),
+            None => self.local.clone(),
+        }
+    }
+
+    pub(super) fn caller_argument(&self, index: usize) -> String {
+        match &self.live {
+            Some(live) => format!(
+                "<dyn {}>::{}(arg_{index}).expect(\"object argument has no shared owner\").clone()",
+                live.trait_name, live.accessor
+            ),
+            None => format!("arg_{index}"),
         }
     }
 
