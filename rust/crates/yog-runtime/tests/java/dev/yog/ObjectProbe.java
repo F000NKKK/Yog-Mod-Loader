@@ -1,6 +1,7 @@
 package dev.yog;
 
 import dev.yog.api.YogObjectStore;
+import dev.yog.api.YogObjectInstance;
 import dev.yog.api.YogRemoteObjectLease;
 import dev.yog.bus.YogTypes.ObjectLease;
 import dev.yog.bus.YogTypes.ObjectArgument;
@@ -98,6 +99,77 @@ public final class ObjectProbe {
         Generations.retire(argumentConsumer);
         if (received.reference() != null) throw new AssertionError("recipient did not release its lease");
         receivedArgument = null;
+    }
+
+    public static void instanceOwnership() {
+        Object consumer = new Object();
+        Object recipient = new Object();
+        Rows rows = new Rows();
+        Generations.within(owner, () -> {
+            var store = YogObjectStore.current();
+            var full = store.publishViews(CONTRACT, rows, VIEW);
+            var narrow = store.publish(VIEW, rows);
+            var fullArg = new ObjectArgument("test", full);
+            var narrowArg = new ObjectArgument("test", narrow);
+            var authored = YogObjectInstance.local("test", rows, java.util.Set.of(CONTRACT, VIEW));
+            var local = YogObjectInstance.receiveArgument(fullArg, CONTRACT);
+            var limited = YogObjectInstance.receiveArgument(narrowArg, VIEW);
+            if (authored == null || local == null || limited == null || !local.isLocal()
+                    || !local.sameInstance(authored) || !local.sameInstance(limited)
+                    || !local.supportsView(VIEW) || limited.supportsView(CONTRACT)
+                    || limited.argument(CONTRACT) != null)
+                throw new AssertionError("local identity or view authority lost");
+            if (YogObjectInstance.receiveArgument(narrowArg, CONTRACT) != null
+                    || YogObjectInstance.receiveArgument(new ObjectArgument("test",
+                        new ObjectLease(narrow.space(), narrow.object(), narrow.lease(), CONTRACT)), CONTRACT) != null)
+                throw new AssertionError("forged view accepted");
+            if (local.withLocal(CONTRACT, Rows.class, instance -> instance) != rows)
+                throw new AssertionError("local instance was copied");
+            try (var outbound = local.argument(CONTRACT)) {
+                if (outbound == null) throw new AssertionError("local argument unavailable");
+                var remote = Generations.within(consumer,
+                        () -> YogObjectInstance.receiveArgument(outbound.wire(), CONTRACT));
+                if (remote == null || remote.isLocal() || !remote.sameInstance(local)
+                        || !remote.supportsView(VIEW) || remote.supportsView("Probe.Other"))
+                    throw new AssertionError("remote owner identity or views");
+                var originalArgument = outbound.wire();
+                outbound.close();
+                if (outbound.wire() != null || YogObjectInstance.receiveArgument(originalArgument, CONTRACT) != null)
+                    throw new AssertionError("closed sender argument remains admitted");
+                Row localRow = local.withLocal(CONTRACT, Rows.class, Rows::next);
+                if (localRow == null || !"first".equals(localRow.name()))
+                    throw new AssertionError("local state lost");
+                var next = remote.callRemote(VIEW, MEMBER, p -> p.putI(0));
+                if (!next.ok()) throw new AssertionError("remote state call failed");
+                var decoded = next.frame();
+                if (!decoded.getBool()) throw new AssertionError("remote did not see local state");
+                int end = decoded.begin();
+                if (!"second".equals(decoded.getStr()) || decoded.getI() != Long.MAX_VALUE)
+                    throw new AssertionError("local and remote own different state");
+                decoded.leave(end);
+                decoded.finish();
+                try (var first = remote.argument(VIEW); var second = remote.argument(VIEW)) {
+                    if (first == null || second == null || !first.wire().equals(second.wire()))
+                        throw new AssertionError("view cache allocated twice");
+                    var forwarded = Generations.within(recipient,
+                            () -> YogObjectInstance.receiveArgument(first.wire(), VIEW));
+                    if (forwarded == null || !forwarded.sameInstance(remote))
+                        throw new AssertionError("forwarding changed identity");
+                    Generations.retire(consumer);
+                    if (first.wire() != null || !forwarded.callRemote(VIEW, READY, ignored -> {}).ok())
+                        throw new AssertionError("retirement invalidated independent receiver");
+                    Generations.retire(recipient);
+                    if (forwarded.callRemote(VIEW, READY, ignored -> {}).status() != YogBus.NO_HANDLER)
+                        throw new AssertionError("retired instance callable");
+                }
+            }
+            if (!store.release(full) || !store.release(narrow)
+                    || YogObjectInstance.receiveArgument(fullArg, CONTRACT) != null)
+                throw new AssertionError("expired local authority accepted");
+            if (local.withLocal(CONTRACT, Rows.class, instance -> instance) != rows)
+                throw new AssertionError("admitted owner lost local instance");
+            return null;
+        });
     }
 
     public static void consumerLifetime() {

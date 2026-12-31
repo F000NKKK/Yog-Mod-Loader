@@ -40,6 +40,7 @@ public final class YogObjectStore {
     private long space;
     private long next = 1;
     private boolean closed;
+    private String provider;
 
     private YogObjectStore() {}
 
@@ -59,6 +60,28 @@ public final class YogObjectStore {
             STORES.put(owner, store);
             return store;
         }
+    }
+
+    /** Existing local provider only. Receiving an argument must not allocate a store. */
+    static YogObjectStore existing() {
+        synchronized (STORES) {
+            return STORES.get(Generations.current());
+        }
+    }
+
+    synchronized boolean isProvider(String name) {
+        return !closed && name != null && name.equals(provider);
+    }
+
+    synchronized boolean owns(ObjectLease reference, Object value) {
+        Entry entry = entry(reference);
+        return entry != null && entry.value() == value;
+    }
+
+    synchronized YogObjectInstance receive(ObjectLease reference) {
+        Entry entry = entry(reference);
+        return entry == null ? null
+                : YogObjectInstance.local(this, provider, entry.value(), entry.views());
     }
 
     /** Lossless counterpart of yog-ids' closed interface member address. */
@@ -108,10 +131,14 @@ public final class YogObjectStore {
     public static boolean provideLifetime(String provider) {
         if (provider == null || !provider.matches("[a-z0-9_.-]+")) return false;
         YogObjectStore objects = current();
+        synchronized (objects) {
+            if (objects.closed || (objects.provider != null && !objects.provider.equals(provider))) return false;
+            objects.provider = provider;
+        }
         String retain = provider + YogNames.Sep.NAMESPACE + YogNames.ObjectLease.RETAIN;
         String release = provider + YogNames.Sep.NAMESPACE + YogNames.ObjectLease.RELEASE;
         String view = provider + YogNames.Sep.NAMESPACE + YogNames.ObjectLease.VIEW;
-        return YogBus.provide(YogBus.resolve(retain), (in, out) -> {
+        boolean registered = YogBus.provide(YogBus.resolve(retain), (in, out) -> {
             try {
                 ObjectLease reference = ObjectLease.fromFrame(in);
                 ObjectLease owned = objects.retain(reference);
@@ -147,6 +174,7 @@ public final class YogObjectStore {
                 return YogBus.BAD_PAYLOAD;
             }
         });
+        return registered;
     }
 
     /** Called by generation retirement after removing bus handlers. */
