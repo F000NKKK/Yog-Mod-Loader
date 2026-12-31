@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+mod declarations;
+
 use yog_event::bus::{ImportMetadata, ObjectInterface, ObjectInterfaceTemplate, ObjectMember};
 
 /// Indexed, checked contract declarations for one resolved dependency.
@@ -71,6 +73,15 @@ impl ObjectImports {
 
     pub fn template(&self, identity: &str) -> Option<&ObjectInterfaceTemplate> {
         self.templates.get(identity)
+    }
+
+    /// Reconstruct the authored interface declaration without a live binding.
+    /// The caller resolves dependencies and avoids redeclaring SDK-owned types.
+    pub fn declaration(&self, identity: &str) -> Result<crate::interop::GeneratedFile, String> {
+        let template = self
+            .template(identity)
+            .ok_or("unknown object interface template")?;
+        declarations::emit(template)
     }
 
     /// Lookup uses the exact compiler-selected declaring interface and

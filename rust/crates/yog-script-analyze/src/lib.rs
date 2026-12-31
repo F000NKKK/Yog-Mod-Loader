@@ -40,6 +40,15 @@ pub mod spelling {
     pub use crate::lexer::VERBATIM;
     pub use crate::lexer::string::{CLOSE, ESCAPE, ESCAPES, OPEN, QUOTE, UNICODE_OPEN};
 
+    /// Whether the reader accepts this unescaped identifier spelling.
+    /// Reserved words are valid names after escaping.
+    #[must_use]
+    pub fn is_identifier(name: &str) -> bool {
+        let mut chars = name.chars();
+        chars.next().is_some_and(crate::lexer::is_ident_start)
+            && chars.all(crate::lexer::is_ident_char)
+    }
+
     /// Whether `name` is reserved: a keyword, written `@name` as a name.
     #[must_use]
     pub fn is_keyword(name: &str) -> bool {

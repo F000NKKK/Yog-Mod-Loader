@@ -351,3 +351,173 @@ fn old_closed_member_encoding_is_unchanged() {
     assert_eq!(yog_data::to_bytes(&current), yog_data::to_bytes(&legacy));
     assert_eq!(yog_data::to_text(&current), yog_data::to_text(&legacy));
 }
+
+fn declaration_template(source: &str, name: &str, arity: usize) -> ObjectInterfaceTemplate {
+    let parsed = parse("Contract.ys", source);
+    assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+    yog_script_analyze::describe_object_interface_template(
+        "Contract.ys",
+        source,
+        &parsed.file,
+        &[],
+        name,
+        arity,
+    )
+    .unwrap()
+}
+
+fn generated_declaration(
+    template: ObjectInterfaceTemplate,
+) -> Result<crate::interop::GeneratedFile, String> {
+    let identity = template.identity.clone();
+    let mut snapshot = snapshot();
+    snapshot.object_templates = Some(vec![template]);
+    ObjectImports::from_metadata("probe", &snapshot)?.declaration(&identity)
+}
+
+#[test]
+fn generated_authored_generic_declaration_roundtrips_with_real_checker() {
+    let dependency = r#"
+namespace Probe;
+public interface IMarker<T> {}
+public interface IParent<T> {}
+"#;
+    let source = format!(
+        r#"{dependency}
+public interface IStore<T> : IParent<System.Collections.Generic.List<T>> {{
+    readonly R Convert<R>(in T value, ref R target) where R : class, IMarker<T>;
+    T Convert(T value);
+    void Take(out T result);
+    void Replace(move T value);
+    i32 Count(params T[] values);
+    async System.Threading.Tasks.Task<T> Fetch();
+    T Current {{ get; set; }}
+    T this[i32 index] {{ get; set; }}
+    T this[i64 index] {{ get; }}
+    (i32, T?) Nested(T[,] values);
+}}
+"#
+    );
+    let mut original = declaration_template(&source, "IStore", 1);
+    let generated = generated_declaration(original.clone()).unwrap();
+    assert_eq!(generated.name, "IStore.g.ys");
+    assert!(generated.source.contains("T this[i32 index] { get; set; }"));
+    assert!(generated.source.contains("T this[i64 index] { get; }"));
+    assert!(generated.source.contains(
+        "readonly R Convert<R>(in T value, ref R target) where R : class, Probe.IMarker<T>;"
+    ));
+    assert!(
+        generated
+            .source
+            .contains("async System.Threading.Tasks.Task<T> Fetch();")
+    );
+    assert!(generated.source.contains("i32 Count(params T[] values);"));
+    let sibling = parse("Dependencies.ys", dependency);
+    let parsed = parse(&generated.name, &generated.source);
+    assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+    let mut checked = yog_script_analyze::describe_object_interface_template(
+        &generated.name,
+        &generated.source,
+        &parsed.file,
+        &[&sibling.file.decls],
+        "IStore",
+        1,
+    )
+    .unwrap();
+    original.members.sort_by_key(ObjectMember::signature);
+    checked.members.sort_by_key(ObjectMember::signature);
+    assert_eq!(checked, original);
+}
+
+#[test]
+fn generated_variance_constraints_and_keyword_names_roundtrip() {
+    let source = r#"
+namespace Probe;
+public interface IMarker {}
+public interface IValue<out T> where T : class, IMarker {
+    T @new();
+}
+"#;
+    let original = declaration_template(source, "IValue", 1);
+    let generated = generated_declaration(original.clone()).unwrap();
+    assert!(
+        generated
+            .source
+            .contains("IValue<out T> where T : class, Probe.IMarker")
+    );
+    assert!(generated.source.contains("T @new();"));
+    let sibling = parse("Marker.ys", "namespace Probe; public interface IMarker {}");
+    let parsed = parse(&generated.name, &generated.source);
+    let checked = yog_script_analyze::describe_object_interface_template(
+        &generated.name,
+        &generated.source,
+        &parsed.file,
+        &[&sibling.file.decls],
+        "IValue",
+        1,
+    )
+    .unwrap();
+    assert_eq!(checked, original);
+}
+
+#[test]
+fn generated_declarations_refuse_source_injection_and_inconsistent_accessors() {
+    let source = "public interface IStore<T> { T Current { get; set; } T Fetch(); }";
+    let template = declaration_template(source, "IStore", 1);
+    let mut bad = template.clone();
+    bad.members
+        .iter_mut()
+        .find(|m| m.name == "Fetch")
+        .unwrap()
+        .result = "i32; } public interface Injected { i32".into();
+    assert!(generated_declaration(bad).is_err());
+    let mut bad = template.clone();
+    bad.members
+        .iter_mut()
+        .find(|m| m.name == "Fetch")
+        .unwrap()
+        .result = "Prefix$0".into();
+    assert!(generated_declaration(bad).is_err());
+    let mut bad = template.clone();
+    bad.members
+        .iter_mut()
+        .find(|m| m.name == "Fetch")
+        .unwrap()
+        .name = "Bad;".into();
+    assert!(generated_declaration(bad).is_err());
+    let mut bad = template;
+    bad.members
+        .iter_mut()
+        .find(|m| m.kind == yog_event::bus::ObjectMemberKind::PropertySet)
+        .unwrap()
+        .parameters[0]
+        .1 = "i32".into();
+    assert!(generated_declaration(bad).is_err());
+}
+
+#[test]
+fn actual_sdk_collection_templates_emit_readable_declarations() {
+    let source = "public record struct Row(i64 Id);";
+    for contract in [
+        "ICollection",
+        "IEnumerable",
+        "IEnumerator",
+        "IReadOnlySet",
+        "IAsyncEnumerator",
+    ] {
+        let template = declaration_template(source, contract, 1);
+        let file = generated_declaration(template).unwrap_or_else(|e| panic!("{contract}: {e}"));
+        assert!(parse(&file.name, &file.source).problems.is_empty());
+        assert!(
+            file.source
+                .contains(&format!("public interface {contract}<"))
+        );
+        if contract == "IReadOnlySet" {
+            assert!(
+                file.source.contains(
+                    "readonly bool IsSubsetOf(in System.Collections.Generic.IEnumerable<T>"
+                )
+            );
+        }
+    }
+}
