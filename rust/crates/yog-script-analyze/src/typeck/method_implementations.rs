@@ -300,7 +300,10 @@ impl Checker<'_, '_, '_> {
         self.own.of_key(key).is_some_and(|own| own.interface)
     }
 
-    fn implementation_class_chain(&self, start: Instance) -> Option<Vec<Instance>> {
+    pub(in crate::typeck) fn implementation_class_chain(
+        &self,
+        start: Instance,
+    ) -> Option<Vec<Instance>> {
         let mut chain = Vec::new();
         let mut seen = HashSet::new();
         let mut at = start;
@@ -334,7 +337,10 @@ impl Checker<'_, '_, '_> {
         )
     }
 
-    fn introduced_interface_instances(&self, start: &Instance) -> Option<Vec<Instance>> {
+    pub(in crate::typeck) fn introduced_interface_instances(
+        &self,
+        start: &Instance,
+    ) -> Option<Vec<Instance>> {
         let mut pending = self
             .implementation_bases(start)?
             .into_iter()

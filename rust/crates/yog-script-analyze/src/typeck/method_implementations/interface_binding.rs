@@ -224,7 +224,7 @@ impl Checker<'_, '_, '_> {
         }
     }
 
-    fn qualified_slot_type(&self, ty: &Type) -> Type {
+    pub(in crate::typeck) fn qualified_slot_type(&self, ty: &Type) -> Type {
         match ty {
             Type::Own(name, args) => {
                 let mut path = self.ns_of(name);

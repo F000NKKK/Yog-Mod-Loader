@@ -574,3 +574,126 @@ public class Other {}
         );
     }
 }
+
+#[test]
+fn checked_object_slots_match_source_implementations_not_sorted_members() {
+    let contract = r#"
+namespace Probe;
+public interface ILeft<T> {
+    T Zed(T value);
+    T Read(T value);
+}
+public interface IRight<T> { T Read(T value); }
+public interface ITop : ILeft<i32>, IRight<i32> {}
+public interface IMarker {}
+"#;
+    let implementation = r#"
+using Probe;
+public sealed class Counter : ITop, IMarker {
+    public i32 Zed(i32 value) => value;
+    i32 ILeft<i32>.Read(i32 value) => value + 1;
+    public i32 Read(i32 value) => value + 2;
+}
+"#;
+    let decls = crate::declarations("Contract.ys", contract, crate::Env::default());
+    let others = &[decls.as_slice()];
+    let checked = crate::check_in(
+        "Counter.ys",
+        implementation,
+        crate::Env {
+            others,
+            ..crate::Env::default()
+        },
+    );
+    assert!(
+        checked.problems.iter().all(|d| !d.is_error()),
+        "{:?}",
+        checked.problems
+    );
+    let parsed = crate::parse("Counter.ys", implementation);
+    let class = describe_object_class_slots(
+        "Counter.ys",
+        implementation,
+        &parsed.file,
+        others,
+        "Counter",
+    )
+    .unwrap();
+    assert_eq!(class.identity, "Counter");
+    assert_eq!(
+        class
+            .views
+            .iter()
+            .map(|view| view.identity.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Probe.ILeft<i32>",
+            "Probe.IMarker",
+            "Probe.IRight<i32>",
+            "Probe.ITop"
+        ]
+    );
+    let plan = describe_object_interface_slots("Probe.ITop", others).unwrap();
+    assert_eq!(class.views.last(), Some(&plan));
+    let metadata = describe_object_interface_identity("Probe.ITop", others).unwrap();
+    assert_eq!(plan.identity, metadata.identity);
+    assert_eq!(
+        plan.methods
+            .iter()
+            .map(|m| m.member.clone())
+            .collect::<Vec<_>>(),
+        metadata.members
+    );
+    assert_eq!(plan.methods.len(), 3);
+    for (wire, implementation_index, declaration_index) in [
+        ("Probe.ILeft<i32>::Read(i32):i32", 1, 1),
+        ("Probe.IRight<i32>::Read(i32):i32", 2, 0),
+        ("Probe.ILeft<i32>::Zed(i32):i32", 0, 0),
+    ] {
+        let binding = plan
+            .methods
+            .iter()
+            .find(|m| m.member.dispatch_signature() == wire)
+            .unwrap();
+        assert_eq!(binding.declaration.declaration_index, declaration_index);
+        assert_eq!(
+            checked
+                .types
+                .interface_method("Counter", 0, implementation_index),
+            Some(&binding.closed)
+        );
+    }
+    assert!(
+        describe_object_interface_slots("Probe.IMarker", others)
+            .unwrap()
+            .methods
+            .is_empty()
+    );
+    assert!(describe_object_interface_slots("ITop", others).is_err());
+}
+
+#[test]
+fn method_projection_does_not_invent_slots_for_accessors_or_sdk_interfaces() {
+    let decls = crate::declarations(
+        "Contract.ys",
+        "public interface IProperty { i32 Count { get; } }",
+        crate::Env::default(),
+    );
+    let others = &[decls.as_slice()];
+    assert_eq!(
+        describe_object_interface_identity("IProperty", others)
+            .unwrap()
+            .members
+            .len(),
+        1
+    );
+    assert!(describe_object_interface_slots("IProperty", others).is_err());
+    let collection = "System.Collections.Generic.ICollection<i32>";
+    assert!(
+        !describe_object_interface_identity(collection, others)
+            .unwrap()
+            .members
+            .is_empty()
+    );
+    assert!(describe_object_interface_slots(collection, others).is_err());
+}
