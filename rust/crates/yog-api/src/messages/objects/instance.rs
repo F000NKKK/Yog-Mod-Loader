@@ -11,6 +11,7 @@ enum Owner {
     Local {
         value: Arc<dyn Any + Send + Sync>,
         bindings: Arc<Bindings>,
+        views: Option<Arc<[String]>>,
     },
     Remote(RemoteObject),
 }
@@ -28,7 +29,17 @@ impl ObjectInstance {
         Self(Owner::Local {
             value: Arc::new(value),
             bindings: bindings.shared(),
+            views: None,
         })
+    }
+
+    /// Recover the existing local allocation through a checked live lease.
+    pub(super) fn from_entry(entry: &super::Entry) -> Option<Self> {
+        Some(Self(Owner::Local {
+            value: entry.value.clone(),
+            bindings: entry.bindings.clone()?,
+            views: Some(entry.views.clone()),
+        }))
     }
 
     pub fn remote(owner: RemoteObject) -> Self {
@@ -65,7 +76,14 @@ impl ObjectInstance {
 
     pub fn supports_view(&self, contract: &str) -> bool {
         match &self.0 {
-            Owner::Local { bindings, .. } => bindings.supports_view(contract),
+            Owner::Local {
+                bindings, views, ..
+            } => {
+                bindings.supports_view(contract)
+                    && views
+                        .as_ref()
+                        .is_none_or(|views| views.iter().any(|view| view == contract))
+            }
             Owner::Remote(owner) => owner.supports_view(contract),
         }
     }
@@ -79,7 +97,10 @@ impl ObjectInstance {
         args: A,
     ) -> Option<R> {
         match &self.0 {
-            Owner::Local { value, bindings } => {
+            Owner::Local {
+                value, bindings, ..
+            } => {
+                self.supports_view(contract).then_some(())?;
                 bindings.call(contract, signature, value.as_ref(), args)
             }
             Owner::Remote(owner) => owner.call_method(contract, signature, args),
@@ -101,16 +122,25 @@ impl ObjectInstance {
         contract: &str,
         allocate: impl FnOnce() -> Option<i64>,
     ) -> Option<ObjectLease> {
-        let Owner::Local { value, bindings } = &self.0 else {
+        let Owner::Local {
+            value,
+            bindings,
+            views,
+        } = &self.0
+        else {
             return None;
         };
-        if !bindings.supports_view(contract) {
+        if !self.supports_view(contract) {
             return None;
         }
+        let allowed = match views {
+            Some(views) => views.iter().map(String::as_str).collect(),
+            None => bindings.views(),
+        };
         store.publish_erased_with(
             contract,
             value.clone(),
-            &bindings.views(),
+            &allowed,
             Some(bindings.clone()),
             allocate,
         )

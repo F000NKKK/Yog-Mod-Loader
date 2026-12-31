@@ -3,6 +3,8 @@
 
 use std::{any::Any, collections::HashMap, sync::Arc};
 
+mod argument;
+pub use argument::{ObjectArgument, ObjectArgumentGuard};
 mod bindings;
 mod cell;
 mod instance;

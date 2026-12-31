@@ -104,11 +104,27 @@ impl RemoteObjectLease {
         {
             return None;
         }
-        let reference = self.reference()?;
+        Self::retain_reference(provider, self.reference()?, contract)
+    }
+
+    /// Retain a caller-owned reference without adopting or releasing its
+    /// existing lease. Forwarded object arguments use this same operation.
+    pub(super) fn retain_reference(
+        provider: &str,
+        reference: &ObjectLease,
+        contract: &str,
+    ) -> Option<Self> {
         use crate::messages::service::call_at;
         use crate::mods::registry::global_api;
         use yog_event::Message;
-        if global_api().is_null() {
+        if !yog_ids::valid_namespace(provider)
+            || reference.space <= 0
+            || reference.object <= 0
+            || reference.lease <= 0
+            || contract.is_empty()
+            || reference.contract.is_empty()
+            || global_api().is_null()
+        {
             return None;
         }
         let request = crate::ObjectCall {
@@ -172,11 +188,32 @@ impl RemoteObject {
     /// separate object identity; the provider's space and object identify it.
     #[doc(hidden)]
     pub fn adopt(provider: &str, reference: ObjectLease) -> Option<Self> {
-        Some(Self(Arc::new(ObjectOwner {
+        Some(Self::from_owned_lease(
+            provider,
+            RemoteObjectLease::adopt_provider(provider, reference)?,
+        ))
+    }
+
+    fn from_owned_lease(provider: &str, root: RemoteObjectLease) -> Self {
+        Self(Arc::new(ObjectOwner {
             provider: provider.to_owned(),
-            root: RemoteObjectLease::adopt_provider(provider, reference)?,
+            root,
             views: Mutex::new(HashMap::new()),
-        })))
+        }))
+    }
+
+    /// Receive authority independently of the sender's live argument.
+    pub(super) fn retain_argument(
+        provider: &str,
+        reference: &ObjectLease,
+        contract: &str,
+    ) -> Option<Self> {
+        let root = RemoteObjectLease::retain_reference(provider, reference, contract)?;
+        Some(Self::from_owned_lease(provider, root))
+    }
+
+    pub(super) fn argument_view(&self, contract: &str) -> Option<(&str, RemoteObjectLease)> {
+        Some((&self.0.provider, self.view(contract)?))
     }
 
     /// Receive an owned object from an ordinary exported function. The

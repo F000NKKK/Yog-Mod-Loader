@@ -85,6 +85,33 @@ unsafe extern "C" fn call(
     if address
         == local::intern(&yog_api::yog_ids::join(
             "remote",
+            yog_api::yog_ids::object_lease::VIEW,
+        ))
+    {
+        let Some(request) =
+            yog_api::ObjectCall::<String>::from_bytes(unsafe { payload.as_slice() })
+        else {
+            return status::BAD_PAYLOAD;
+        };
+        let reference = request.reference;
+        // Test host simulates an independent remote provider. A stale sender
+        // reference must not be used to mint a new independent lease.
+        let valid = reference.space == 88
+            && reference.object == 7
+            && reference.lease == 3
+            && reference.contract == "Remote.IExample"
+            && request.args == "Remote.IExample"
+            && !REMOTE_RELEASED.lock().unwrap().contains(&3);
+        let result = valid.then_some(yog_api::ObjectLease {
+            lease: 4,
+            ..reference
+        });
+        unsafe { YogReply::send(reply, &result.to_bytes()) };
+        return status::OK;
+    }
+    if address
+        == local::intern(&yog_api::yog_ids::join(
+            "remote",
             yog_api::yog_ids::object_lease::RELEASE,
         ))
     {
@@ -609,6 +636,31 @@ fn generation_lifecycle() {
     assert!(REMOTE_RELEASED.lock().unwrap().is_empty());
     drop(share);
     assert_eq!(*REMOTE_RELEASED.lock().unwrap(), [1]);
+
+    let sender = yog_api::ObjectInstance::remote(
+        yog_api::RemoteObject::adopt("remote", transferred(3)).unwrap(),
+    );
+    let guard = sender.argument("Remote.IExample").unwrap();
+    let wire = yog_api::ObjectArgument::from_bytes(&guard.wire().unwrap().to_bytes()).unwrap();
+    assert_eq!(wire.reference.lease, 3);
+    let receiver = yog_api::ObjectInstance::receive_argument(&wire, "Remote.IExample").unwrap();
+    assert!(sender.same_instance(&receiver));
+    assert_eq!(
+        receiver.remote_owner().unwrap().reference().unwrap().lease,
+        4
+    );
+    assert!(yog_api::ObjectInstance::receive_argument(&wire, "Remote.Other").is_none());
+    drop(sender);
+    assert_eq!(*REMOTE_RELEASED.lock().unwrap(), [1]);
+    drop(guard);
+    assert_eq!(*REMOTE_RELEASED.lock().unwrap(), [1, 3]);
+    assert!(yog_api::ObjectInstance::receive_argument(&wire, "Remote.IExample").is_none());
+    assert_eq!(
+        receiver.remote_owner().unwrap().reference().unwrap().lease,
+        4
+    );
+    drop(receiver);
+    assert_eq!(*REMOTE_RELEASED.lock().unwrap(), [1, 3, 4]);
     let remote = yog_api::RemoteObjectLease::adopt_provider("remote", transferred(2)).unwrap();
 
     // The host removes every pointer before teardown: it won't call them
@@ -623,9 +675,9 @@ fn generation_lifecycle() {
     );
     if case != "pin" {
         assert!(remote.reference().is_none());
-        assert_eq!(*REMOTE_RELEASED.lock().unwrap(), [1, 2]);
+        assert_eq!(*REMOTE_RELEASED.lock().unwrap(), [1, 3, 4, 2]);
         drop(remote);
-        assert_eq!(*REMOTE_RELEASED.lock().unwrap(), [1, 2]);
+        assert_eq!(*REMOTE_RELEASED.lock().unwrap(), [1, 3, 4, 2]);
         assert!(
             objects
                 .with(&alias, "Test.IObject", |_: &Object| ())
