@@ -4,8 +4,10 @@
 use std::{any::Any, collections::HashMap, sync::Arc};
 
 mod bindings;
+mod cell;
 use bindings::Bindings;
 pub use bindings::ObjectBindings;
+pub use cell::ObjectCell;
 use yog_event::bus::{ObjectLease, OpenObjectSpace};
 use yog_sync::Mutex;
 

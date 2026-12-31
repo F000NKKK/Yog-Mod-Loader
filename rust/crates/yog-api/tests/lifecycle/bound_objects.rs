@@ -31,11 +31,12 @@ impl Counter {
         Some((self.0.fetch_add(n as usize, Ordering::SeqCst) + n as usize) as i64)
     }
 }
-struct OtherCounter(Mutex<i64>);
+// This class is Send, but not Sync: the generated instance cell owns the lock.
+struct OtherCounter(std::cell::Cell<i64>);
 
 pub(super) fn exercise() {
     use std::sync::Arc;
-    use yog_api::{ObjectBindings, RemoteObjectLease};
+    use yog_api::{ObjectBindings, ObjectCell, RemoteObjectLease};
     let store = yog_api::__object_store();
 
     let mut bindings = ObjectBindings::<Counter>::default();
@@ -76,17 +77,27 @@ pub(super) fn exercise() {
             .is_none()
     );
 
-    let mut other = ObjectBindings::<OtherCounter>::default();
+    let mut other = ObjectBindings::<ObjectCell<OtherCounter>>::default();
     assert!(other.view(COUNTER));
     assert!(other.view(READER));
-    assert!(other.bind(COUNTER, CHANGE, |o, n: i64| {
-        let mut v = o.0.lock().unwrap();
+    assert!(other.bind_mut(COUNTER, CHANGE, |o, n: i64| {
+        if n == -2 {
+            panic!("intentional mutable object failure");
+        }
+        if n < 0 {
+            return None;
+        }
+        let v = o.0.get_mut();
         *v += n * 2;
         Some(*v)
     }));
-    assert!(other.bind(READER, READ, |o, ()| *o.0.lock().unwrap()));
+    assert!(other.bind_mut(READER, READ, |o, ()| o.0.get()));
     let second = store
-        .publish_bound(COUNTER, Arc::new(OtherCounter(Mutex::new(10))), &other)
+        .publish_bound(
+            COUNTER,
+            Arc::new(ObjectCell::new(OtherCounter(std::cell::Cell::new(10)))),
+            &other,
+        )
         .unwrap();
     assert_ne!(first.object, second.object);
 
@@ -190,6 +201,37 @@ pub(super) fn exercise() {
         other_reader.call_method::<_, i64>("test", READ, ()),
         Some(16)
     );
+    // The mutable concrete class shares its state through both views and
+    // does not require the authored implementation to contain its own lock.
+    assert_eq!(
+        b.call_method::<_, Option<i64>>("test", CHANGE, -1_i64),
+        Some(None)
+    );
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for _ in 0..64 {
+                    assert!(
+                        b.call_method::<_, Option<i64>>("test", CHANGE, 1_i64)
+                            .flatten()
+                            .is_some()
+                    );
+                }
+            });
+        }
+    });
+    assert_eq!(
+        other_reader.call_method::<_, i64>("test", READ, ()),
+        Some(528)
+    );
+    assert_eq!(
+        b.call_method::<_, Option<i64>>("test", CHANGE, -2_i64),
+        None
+    );
+    // A poisoned mutable class fails closed across all its views. A distinct
+    // live instance using the same route continues to work normally.
+    assert_eq!(other_reader.call_method::<_, i64>("test", READ, ()), None);
+    assert_eq!(reader.call_method::<_, i64>("test", READ, ()), Some(265));
     assert!(store.release(&repeated));
     again.close();
     marker.close();

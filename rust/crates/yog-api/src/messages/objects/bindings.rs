@@ -3,6 +3,8 @@
 
 use std::{any::Any, collections::HashMap, marker::PhantomData, sync::Arc};
 
+use super::ObjectCell;
+
 type Erased = dyn Any + Send + Sync;
 type Slot = Box<Erased>;
 type View = HashMap<String, Slot>;
@@ -70,6 +72,17 @@ impl<T: Send + Sync + 'static> ObjectBindings<T> {
         signature: &str,
         invoke: impl Fn(&T, A) -> R + Send + Sync + 'static,
     ) -> bool {
+        self.bind_checked(contract, signature, move |object, args| {
+            Some(invoke(object, args))
+        })
+    }
+
+    fn bind_checked<A: yog_data::Schema + 'static, R: yog_data::Schema + 'static>(
+        &mut self,
+        contract: &str,
+        signature: &str,
+        invoke: impl Fn(&T, A) -> Option<R> + Send + Sync + 'static,
+    ) -> bool {
         if signature.is_empty() || signature.contains('$') {
             return false;
         }
@@ -82,7 +95,7 @@ impl<T: Send + Sync + 'static> ObjectBindings<T> {
         view.insert(
             signature.to_owned(),
             Box::new(Member::<A, R>(Box::new(move |object, args| {
-                Some(invoke(object.downcast_ref::<T>()?, args))
+                invoke(object.downcast_ref::<T>()?, args)
             }))),
         );
         true
@@ -94,5 +107,20 @@ impl<T: Send + Sync + 'static> ObjectBindings<T> {
 
     pub(super) fn shared(&self) -> Arc<Bindings> {
         self.inner.clone()
+    }
+}
+
+impl<T: Send + 'static> ObjectBindings<ObjectCell<T>> {
+    /// Register a synchronous method on the one owned instance. The outer
+    /// transport failure stays distinct from a legitimate nullable result.
+    pub fn bind_mut<A: yog_data::Schema + 'static, R: yog_data::Schema + 'static>(
+        &mut self,
+        contract: &str,
+        signature: &str,
+        invoke: impl Fn(&mut T, A) -> R + Send + Sync + 'static,
+    ) -> bool {
+        self.bind_checked(contract, signature, move |object, args| {
+            object.access(|value| invoke(value, args))
+        })
     }
 }
