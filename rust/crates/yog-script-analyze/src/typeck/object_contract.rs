@@ -879,7 +879,7 @@ impl Checker<'_, '_, '_> {
                 declared_by,
                 defs,
                 scope,
-                template.then_some(decl),
+                (decl, template),
             )?]),
             DeclKind::Property {
                 ty,
@@ -944,7 +944,7 @@ impl Checker<'_, '_, '_> {
                             declared_by,
                             defs,
                             scope,
-                            template.then_some(decl),
+                            (decl, template),
                         )?);
                     }
                 }
@@ -961,8 +961,10 @@ impl Checker<'_, '_, '_> {
         declared_by: &str,
         defs: &Declarations<'_>,
         scope: &mut ContractScope<'_>,
-        template: Option<&Decl>,
+        source: (&Decl, bool),
     ) -> Result<ObjectMember> {
+        let (decl, template) = source;
+        let borrowed = m.params.iter().any(|p| p.pass == Some(ast::Pass::In));
         if m.generics
             .iter()
             .any(|g| g.lifetime || g.variance.is_some())
@@ -970,11 +972,14 @@ impl Checker<'_, '_, '_> {
                 p.extension
                     || p.lifetime.is_some()
                     || !exact_written_type(&p.ty)
-                    || (template.is_none() && (p.pass.is_some() || p.params))
-                    || (template.is_some() && p.default.is_some())
+                    || (!template && (p.params || p.pass.is_some_and(|pass| pass != ast::Pass::In)))
+                    || ((template || borrowed) && p.default.is_some())
             })
-            || (template.is_none() && !m.generics.is_empty())
-            || (template.is_some() && m.requires.is_some())
+            || (!template && !m.generics.is_empty())
+            || ((template || borrowed) && m.requires.is_some())
+            || (!template
+                && borrowed
+                && (kind != ObjectMemberKind::Method || decl.has(Modifier::Async)))
             || m.ret.as_ref().is_some_and(|ty| !exact_written_type(ty))
         {
             return Err(format!("open generic or non-value member {}", m.name.text));
@@ -1015,33 +1020,35 @@ impl Checker<'_, '_, '_> {
             })
             .collect::<Result<Vec<_>>>()?;
         let result = self.contract_type_in(&result, defs, &mut method_scope)?;
-        let declaration = template.and_then(|decl| {
-            let passes = m
-                .params
-                .iter()
-                .map(|p| {
-                    p.pass.map(|pass| match pass {
-                        ast::Pass::In => ObjectPass::In,
-                        ast::Pass::Ref => ObjectPass::Ref,
-                        ast::Pass::Out => ObjectPass::Out,
-                        ast::Pass::Move => ObjectPass::Move,
+        let declaration = (template || borrowed)
+            .then(|| {
+                let passes = m
+                    .params
+                    .iter()
+                    .map(|p| {
+                        p.pass.map(|pass| match pass {
+                            ast::Pass::In => ObjectPass::In,
+                            ast::Pass::Ref => ObjectPass::Ref,
+                            ast::Pass::Out => ObjectPass::Out,
+                            ast::Pass::Move => ObjectPass::Move,
+                        })
                     })
-                })
-                .collect::<Vec<_>>();
-            let shape = ObjectMethodDeclaration {
-                generics,
-                passes,
-                variadic: m.params.last().is_some_and(|p| p.params),
-                readonly: decl.has(Modifier::Readonly),
-                asynchronous: decl.has(Modifier::Async),
-            };
-            (!shape.generics.is_empty()
-                || shape.passes.iter().any(Option::is_some)
-                || shape.variadic
-                || shape.readonly
-                || shape.asynchronous)
-                .then_some(shape)
-        });
+                    .collect::<Vec<_>>();
+                ObjectMethodDeclaration {
+                    generics,
+                    passes,
+                    variadic: m.params.last().is_some_and(|p| p.params),
+                    readonly: decl.has(Modifier::Readonly),
+                    asynchronous: decl.has(Modifier::Async),
+                }
+            })
+            .filter(|shape| {
+                !shape.generics.is_empty()
+                    || shape.passes.iter().any(Option::is_some)
+                    || shape.variadic
+                    || shape.readonly
+                    || shape.asynchronous
+            });
         Ok(ObjectMember {
             declared_by: declared_by.to_owned(),
             kind,

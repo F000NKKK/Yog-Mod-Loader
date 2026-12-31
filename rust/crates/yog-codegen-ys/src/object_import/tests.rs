@@ -641,3 +641,62 @@ fn actual_sdk_collection_templates_emit_readable_declarations() {
         }
     }
 }
+
+#[test]
+fn closed_input_slot_roundtrip_and_reject_malformed_shapes() {
+    use yog_event::bus::{ObjectMemberKind, ObjectPass};
+    let source = r#"
+namespace Probe;
+public interface IArg {}
+public interface IConsumer { i32 Read(in IArg arg, i32 count); }
+"#;
+    let parsed = parse("Contract.ys", source);
+    let view = describe_object_interface(
+        "Contract.ys",
+        source,
+        &parsed.file,
+        &[],
+        &Type::own("IConsumer"),
+    )
+    .unwrap();
+    let mut metadata = snapshot();
+    metadata.object_interfaces = Some(vec![view.clone()]);
+    let signature = "Probe.IConsumer::Read(in Probe.IArg,i32):i32";
+    let binary = yog_data::to_bytes(&metadata);
+    let text = yog_data::to_text(&metadata);
+    for bytes in [binary.as_slice(), text.as_bytes()] {
+        let decoded = decode_import_metadata(bytes).unwrap();
+        assert_eq!(decoded, metadata);
+        let index = ObjectImports::from_metadata("probe", &decoded).unwrap();
+        assert_eq!(
+            index.address(&view.identity, signature),
+            view.address("probe", &view.members[0])
+        );
+        assert!(index.address(&view.identity, signature).is_some());
+        assert!(
+            index
+                .address(&view.identity, "Probe.IConsumer::Read(Probe.IArg,i32):i32")
+                .is_none()
+        );
+    }
+    for case in 0..6 {
+        let mut bad = metadata.clone();
+        let view = &mut bad.object_interfaces.as_mut().unwrap()[0];
+        let member = &mut view.members[0];
+        let declaration = member.declaration.as_mut().unwrap();
+        match case {
+            0 => {
+                declaration.passes.pop();
+            }
+            1 => declaration.passes[0] = Some(ObjectPass::Ref),
+            2 => declaration.variadic = true,
+            3 => declaration.asynchronous = true,
+            4 => member.kind = ObjectMemberKind::IndexGet,
+            5 => member.parameters[0].1 = "$0".into(),
+            _ => unreachable!(),
+        }
+        assert!(!member.is_closed_slot());
+        assert!(view.address("probe", &view.members[0]).is_none());
+        assert!(ObjectImports::from_metadata("probe", &bad).is_err());
+    }
+}

@@ -20,7 +20,7 @@ pub struct ObjectMember {
     pub name: String,
     pub parameters: Vec<(String, String)>,
     pub result: String,
-    /// Optional source-only method shape. Closed transport slots never carry it.
+    /// Optional method shape. Closed slots retain explicit readonly input passes.
     pub declaration: Option<ObjectMethodDeclaration>,
 }
 
@@ -54,6 +54,32 @@ impl ObjectPass {
 }
 
 impl ObjectMember {
+    /// A closed dispatch identity can retain input borrowing, but not open
+    /// method generics or ownership-changing, variadic, or async shapes.
+    /// This does not imply a particular backend implements its argument codec.
+    pub fn is_closed_slot(&self) -> bool {
+        let closed = |ty: &str| !ty.is_empty() && !ty.contains('$');
+        closed(&self.declared_by)
+            && !self.name.is_empty()
+            && closed(&self.result)
+            && self
+                .parameters
+                .iter()
+                .all(|(name, ty)| !name.is_empty() && closed(ty))
+            && self.declaration.as_ref().is_none_or(|shape| {
+                self.kind == ObjectMemberKind::Method
+                    && shape.generics.is_empty()
+                    && shape.passes.len() == self.parameters.len()
+                    && shape.passes.contains(&Some(ObjectPass::In))
+                    && shape
+                        .passes
+                        .iter()
+                        .all(|pass| matches!(pass, None | Some(ObjectPass::In)))
+                    && !shape.variadic
+                    && !shape.asynchronous
+            })
+    }
+
     /// A property accessor cannot collide with an authored method.
     pub fn signature(&self) -> String {
         let prefix = match self.kind {
@@ -96,11 +122,9 @@ pub struct ObjectInterface {
 
 impl ObjectInterface {
     pub fn address(&self, provider: &str, member: &ObjectMember) -> Option<String> {
-        if member.declaration.is_some()
+        if self.identity.is_empty()
             || self.identity.contains('$')
-            || member.declared_by.contains('$')
-            || member.result.contains('$')
-            || member.parameters.iter().any(|(_, ty)| ty.contains('$'))
+            || !member.is_closed_slot()
             || !self.members.contains(member)
         {
             return None;

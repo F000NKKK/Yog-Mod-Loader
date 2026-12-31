@@ -594,5 +594,11 @@ fn provider_selection_and_unsupported_ownership_are_checked() {
         text: "public sealed class Reader : IRead { public i32 Count(in i32[] values) => values[0]; }",
     };
     assert!(yog_script_build::native::lower_project(&[contract, reader]).is_ok());
-    assert!(lower_object_providers(&[contract, reader], &["Reader"]).is_err());
+    let errors = lower_object_providers(&[contract, reader], &["Reader"])
+        .err()
+        .unwrap();
+    assert!(
+        format!("{errors:?}").contains("unsupported native object method ownership"),
+        "{errors:#?}"
+    );
 }

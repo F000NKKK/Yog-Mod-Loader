@@ -166,15 +166,7 @@ fn validate_view(view: &ObjectInterface) -> Result<(), String> {
     }
     let mut slots = BTreeSet::new();
     for member in &view.members {
-        if member.declaration.is_some()
-            || !closed_type(&member.declared_by)
-            || member.name.is_empty()
-            || !closed_type(&member.result)
-            || member
-                .parameters
-                .iter()
-                .any(|(name, ty)| name.is_empty() || !closed_type(ty))
-        {
+        if !member.is_closed_slot() {
             return Err(format!("incomplete object member in {}", view.identity));
         }
         if !slots.insert(member.dispatch_signature()) {

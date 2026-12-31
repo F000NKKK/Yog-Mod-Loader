@@ -784,3 +784,39 @@ public sealed class Transfer : ITransfer<IArgument> {
             .any(|m| m.result == "Probe.ILeaf<$0>?")
     );
 }
+
+#[test]
+fn closed_input_slots_keep_declaring_interface_and_pass_mode() {
+    let source = r#"
+namespace Probe;
+public interface IArg {}
+public interface IConsumer<T> {
+    readonly i32 Read(in T value);
+    i32 ReadValue(T value);
+}
+public interface IChild : IConsumer<IArg> {}
+"#;
+    let contract = describe(source, Type::own("IChild")).unwrap();
+    let member = contract.members.iter().find(|m| m.name == "Read").unwrap();
+    assert_eq!(
+        member.dispatch_signature(),
+        "Probe.IConsumer<Probe.IArg>::Read(in Probe.IArg):i32"
+    );
+    assert!(member.is_closed_slot());
+    assert_eq!(
+        member.declaration.as_ref().unwrap().passes,
+        [Some(ObjectPass::In)]
+    );
+    assert!(member.declaration.as_ref().unwrap().readonly);
+    assert!(contract.address("probe", member).is_some());
+    let decls = crate::declarations("Contract.ys", source, crate::Env::default());
+    let plan = describe_object_interface_slots("Probe.IChild", &[decls.as_slice()]).unwrap();
+    let slot = plan
+        .methods
+        .iter()
+        .find(|m| m.member.name == "Read")
+        .unwrap();
+    assert_eq!(&slot.member, member);
+    assert_eq!(slot.closed.passes, [Some(ast::Pass::In)]);
+    assert!(slot.readonly);
+}
