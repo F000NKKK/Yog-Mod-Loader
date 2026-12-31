@@ -8,8 +8,8 @@ use super::{Allowed, Checker, Editor, Type, builtin, check_with_editor, own::Typ
 use crate::ast::{self, Decl, DeclKind, Modifier};
 
 pub use yog_event::bus::{
-    ObjectInterface, ObjectInterfaceTemplate, ObjectMember, ObjectMemberKind, ObjectTypeParameter,
-    ObjectVariance,
+    ObjectInterface, ObjectInterfaceTemplate, ObjectMember, ObjectMemberKind,
+    ObjectMethodDeclaration, ObjectPass, ObjectTypeParameter, ObjectVariance,
 };
 
 enum Query {
@@ -256,39 +256,14 @@ impl Checker<'_, '_, '_> {
         let interface = Type::Own(name.to_owned(), arguments.clone());
         let identity = self.contract_type_in(&interface, &definitions, &parameters)?;
         let context = self.context_of(name, &arguments);
-        let mut generics = header
-            .generics
-            .iter()
-            .map(|g| ObjectTypeParameter {
-                name: g.name.text.clone(),
-                variance: g.variance.map(|v| match v {
-                    ast::Variance::In => ObjectVariance::In,
-                    ast::Variance::Out => ObjectVariance::Out,
-                }),
-                constraints: Vec::new(),
-            })
-            .collect::<Vec<_>>();
-        for where_clause in &header.constraints {
-            let param = generics
-                .iter_mut()
-                .find(|g| g.name == where_clause.name.text)
-                .ok_or_else(|| format!("unknown interface generic {}", where_clause.name.text))?;
-            for constraint in &where_clause.bounds {
-                let bound = match constraint {
-                    ast::Constraint::Class => "class".to_owned(),
-                    ast::Constraint::Struct => "struct".to_owned(),
-                    ast::Constraint::New => "new()".to_owned(),
-                    ast::Constraint::Type(ty) if exact_written_type(ty) => {
-                        let ty = self.in_context(&context, |c| c.type_of(ty));
-                        self.contract_type_in(&ty, &definitions, &parameters)?
-                    }
-                    ast::Constraint::Type(_) => {
-                        return Err("unsupported interface constraint".into());
-                    }
-                };
-                param.constraints.push(bound);
-            }
-        }
+        let generics = self.in_context(&context, |c| {
+            c.object_type_parameters(
+                &header.generics,
+                &header.constraints,
+                &definitions,
+                &parameters,
+            )
+        })?;
         let key = TypeKey::new(name, arity);
         let bound = self.bound_of(name, &arguments);
         let bases = self
@@ -303,7 +278,7 @@ impl Checker<'_, '_, '_> {
         let mut signatures = BTreeSet::new();
         for declaration in body {
             let entries = self.in_context(&context, |c| {
-                c.object_members_of(declaration, &identity, &definitions, &parameters)
+                c.object_members_of(declaration, &identity, &definitions, &parameters, true)
             })?;
             for member in entries {
                 if !signatures.insert(member.signature()) {
@@ -320,6 +295,50 @@ impl Checker<'_, '_, '_> {
             bases,
             members,
         })
+    }
+
+    /// Canonicalize bounds in the owning declaration's checked type context.
+    /// Both interface and method generics use this path.
+    fn object_type_parameters(
+        &mut self,
+        generics: &[ast::Generic],
+        constraints: &[ast::Where],
+        defs: &Declarations<'_>,
+        open: &BTreeSet<String>,
+    ) -> Result<Vec<ObjectTypeParameter>> {
+        let mut parameters = generics
+            .iter()
+            .map(|g| ObjectTypeParameter {
+                name: g.name.text.clone(),
+                variance: g.variance.map(|v| match v {
+                    ast::Variance::In => ObjectVariance::In,
+                    ast::Variance::Out => ObjectVariance::Out,
+                }),
+                constraints: Vec::new(),
+            })
+            .collect::<Vec<_>>();
+        for where_clause in constraints {
+            let param = parameters
+                .iter_mut()
+                .find(|g| g.name == where_clause.name.text)
+                .ok_or_else(|| format!("unknown contract generic {}", where_clause.name.text))?;
+            for constraint in &where_clause.bounds {
+                let bound = match constraint {
+                    ast::Constraint::Class => "class".to_owned(),
+                    ast::Constraint::Struct => "struct".to_owned(),
+                    ast::Constraint::New => "new()".to_owned(),
+                    ast::Constraint::Type(ty) if exact_written_type(ty) => {
+                        let ty = self.type_of(ty);
+                        self.contract_type_in(&ty, defs, open)?
+                    }
+                    ast::Constraint::Type(_) => {
+                        return Err("unsupported contract constraint".into());
+                    }
+                };
+                param.constraints.push(bound);
+            }
+        }
+        Ok(parameters)
     }
 
     fn contract_decl<'a>(
@@ -439,7 +458,7 @@ impl Checker<'_, '_, '_> {
         let context = self.context_of(name, args);
         for declaration in body {
             let entries = self.in_context(&context, |c| {
-                c.object_members_of(declaration, &identity, defs, &BTreeSet::new())
+                c.object_members_of(declaration, &identity, defs, &BTreeSet::new(), false)
             })?;
             for member in entries {
                 let slot = (member.signature(), member.declared_by.clone());
@@ -463,6 +482,7 @@ impl Checker<'_, '_, '_> {
         declared_by: &str,
         defs: &Declarations<'_>,
         open: &BTreeSet<String>,
+        template: bool,
     ) -> Result<Vec<ObjectMember>> {
         if decl.has(Modifier::Private) {
             return Ok(Vec::new());
@@ -477,6 +497,7 @@ impl Checker<'_, '_, '_> {
                 declared_by,
                 defs,
                 open,
+                template.then_some(decl),
             )?]),
             DeclKind::Property {
                 ty,
@@ -498,6 +519,7 @@ impl Checker<'_, '_, '_> {
                         name: name.text.clone(),
                         parameters: Vec::new(),
                         result: ty.clone(),
+                        declaration: None,
                     });
                 }
                 for a in accessors {
@@ -519,6 +541,7 @@ impl Checker<'_, '_, '_> {
                         name: name.text.clone(),
                         parameters,
                         result,
+                        declaration: None,
                     });
                 }
                 Ok(members)
@@ -533,7 +556,14 @@ impl Checker<'_, '_, '_> {
                     (ix.setter(), ObjectMemberKind::IndexSet),
                 ] {
                     if let Some(m) = method {
-                        members.push(self.object_method(m, kind, declared_by, defs, open)?);
+                        members.push(self.object_method(
+                            m,
+                            kind,
+                            declared_by,
+                            defs,
+                            open,
+                            template.then_some(decl),
+                        )?);
                     }
                 }
                 Ok(members)
@@ -549,29 +579,90 @@ impl Checker<'_, '_, '_> {
         declared_by: &str,
         defs: &Declarations<'_>,
         open: &BTreeSet<String>,
+        template: Option<&Decl>,
     ) -> Result<ObjectMember> {
-        if !m.generics.is_empty()
-            || m.params
-                .iter()
-                .any(|p| p.pass.is_some() || p.params || p.extension || !exact_written_type(&p.ty))
+        if m.generics
+            .iter()
+            .any(|g| g.lifetime || g.variance.is_some())
+            || m.params.iter().any(|p| {
+                p.extension
+                    || p.lifetime.is_some()
+                    || !exact_written_type(&p.ty)
+                    || (template.is_none() && (p.pass.is_some() || p.params))
+                    || (template.is_some() && p.default.is_some())
+            })
+            || (template.is_none() && !m.generics.is_empty())
+            || (template.is_some() && m.requires.is_some())
             || m.ret.as_ref().is_some_and(|ty| !exact_written_type(ty))
         {
             return Err(format!("open generic or non-value member {}", m.name.text));
         }
+        let mut scope = open.clone();
+        let method_bound = m
+            .generics
+            .iter()
+            .enumerate()
+            .map(|(index, g)| {
+                let placeholder = format!("${}", open.len() + index);
+                scope.insert(placeholder.clone());
+                (g.name.text.clone(), Type::Param(placeholder))
+            })
+            .collect::<super::generics::Bound>();
+        let generics = self.with_types(method_bound.clone(), |c| {
+            c.object_type_parameters(&m.generics, &m.constraints, defs, &scope)
+        })?;
         let (params, result) = self.signature_types(m);
+        let params = params
+            .iter()
+            .map(|ty| ty.substitute(&method_bound))
+            .collect::<Vec<_>>();
+        let result = result.substitute(&method_bound);
         let parameters = m
             .params
             .iter()
             .zip(params)
-            .map(|(p, ty)| Ok((p.name.text.clone(), self.contract_type_in(&ty, defs, open)?)))
+            .map(|(p, ty)| {
+                Ok((
+                    p.name.text.clone(),
+                    self.contract_type_in(&ty, defs, &scope)?,
+                ))
+            })
             .collect::<Result<Vec<_>>>()?;
-        let result = self.contract_type_in(&result, defs, open)?;
+        let result = self.contract_type_in(&result, defs, &scope)?;
+        let declaration = template.and_then(|decl| {
+            let passes = m
+                .params
+                .iter()
+                .map(|p| {
+                    p.pass.map(|pass| match pass {
+                        ast::Pass::In => ObjectPass::In,
+                        ast::Pass::Ref => ObjectPass::Ref,
+                        ast::Pass::Out => ObjectPass::Out,
+                        ast::Pass::Move => ObjectPass::Move,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let shape = ObjectMethodDeclaration {
+                generics,
+                passes,
+                variadic: m.params.last().is_some_and(|p| p.params),
+                readonly: decl.has(Modifier::Readonly),
+                asynchronous: decl.has(Modifier::Async),
+            };
+            (!shape.generics.is_empty()
+                || shape.passes.iter().any(Option::is_some)
+                || shape.variadic
+                || shape.readonly
+                || shape.asynchronous)
+                .then_some(shape)
+        });
         Ok(ObjectMember {
             declared_by: declared_by.to_owned(),
             kind,
             name: m.name.text.clone(),
             parameters,
             result,
+            declaration,
         })
     }
 }

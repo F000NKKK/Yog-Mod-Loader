@@ -39,8 +39,8 @@ pub struct ImportContract {
 
 mod object_contract;
 pub use object_contract::{
-    ObjectInterface, ObjectInterfaceTemplate, ObjectMember, ObjectMemberKind, ObjectTypeParameter,
-    ObjectVariance,
+    ObjectInterface, ObjectInterfaceTemplate, ObjectMember, ObjectMemberKind,
+    ObjectMethodDeclaration, ObjectPass, ObjectTypeParameter, ObjectVariance,
 };
 
 mod result_contract;

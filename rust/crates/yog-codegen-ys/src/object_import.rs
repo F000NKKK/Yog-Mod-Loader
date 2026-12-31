@@ -94,7 +94,8 @@ fn validate_view(view: &ObjectInterface) -> Result<(), String> {
     }
     let mut slots = BTreeSet::new();
     for member in &view.members {
-        if !closed_type(&member.declared_by)
+        if member.declaration.is_some()
+            || !closed_type(&member.declared_by)
             || member.name.is_empty()
             || !closed_type(&member.result)
             || member
@@ -180,13 +181,32 @@ fn validate_template(template: &ObjectInterfaceTemplate) -> Result<(), String> {
     }
     let mut slots = BTreeSet::new();
     for member in &template.members {
+        let member_arity = arity + member.declaration.as_ref().map_or(0, |d| d.generics.len());
+        if let Some(declaration) = &member.declaration {
+            let mut method_parameters = BTreeSet::new();
+            if declaration.passes.len() != member.parameters.len()
+                || declaration.generics.iter().any(|g| {
+                    g.name.is_empty()
+                        || g.variance.is_some()
+                        || !method_parameters.insert(&g.name)
+                        || g.constraints
+                            .iter()
+                            .any(|bound| !template_type(bound, member_arity))
+                })
+                || (declaration.variadic && member.parameters.is_empty())
+                || (!declaration.generics.is_empty()
+                    && member.kind != yog_event::bus::ObjectMemberKind::Method)
+            {
+                return Err(invalid());
+            }
+        }
         if member.declared_by != template.identity
             || member.name.is_empty()
-            || !template_type(&member.result, arity)
+            || !template_type(&member.result, member_arity)
             || member
                 .parameters
                 .iter()
-                .any(|(name, ty)| name.is_empty() || !template_type(ty, arity))
+                .any(|(name, ty)| name.is_empty() || !template_type(ty, member_arity))
             || !slots.insert(member.signature())
         {
             return Err(invalid());

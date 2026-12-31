@@ -20,6 +20,37 @@ pub struct ObjectMember {
     pub name: String,
     pub parameters: Vec<(String, String)>,
     pub result: String,
+    /// Optional source-only method shape. Closed transport slots never carry it.
+    pub declaration: Option<ObjectMethodDeclaration>,
+}
+
+/// Language-level method shape, distinct from a concrete dispatch slot.
+#[derive(Debug, Clone, PartialEq, Eq, Schema)]
+pub struct ObjectMethodDeclaration {
+    pub generics: Vec<ObjectTypeParameter>,
+    pub passes: Vec<Option<ObjectPass>>,
+    pub variadic: bool,
+    pub readonly: bool,
+    pub asynchronous: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Schema)]
+pub enum ObjectPass {
+    In,
+    Ref,
+    Out,
+    Move,
+}
+
+impl ObjectPass {
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Self::In => "in",
+            Self::Ref => "ref",
+            Self::Out => "out",
+            Self::Move => "move",
+        }
+    }
 }
 
 impl ObjectMember {
@@ -35,9 +66,19 @@ impl ObjectMember {
         let args = self
             .parameters
             .iter()
-            .map(|(_, ty)| ty.as_str())
+            .enumerate()
+            .map(|(index, (_, ty))| {
+                self.declaration
+                    .as_ref()
+                    .and_then(|d| d.passes.get(index).copied().flatten())
+                    .map_or_else(|| ty.clone(), |pass| format!("{} {ty}", pass.keyword()))
+            })
             .collect::<Vec<_>>();
-        format!("{prefix}{}({}):{}", self.name, args.join(","), self.result)
+        let name = match &self.declaration {
+            Some(d) if !d.generics.is_empty() => format!("{}<{}>", self.name, d.generics.len()),
+            _ => self.name.clone(),
+        };
+        format!("{prefix}{name}({}):{}", args.join(","), self.result)
     }
 
     /// Interface-qualified dispatch identity, independent of inheritance order.
@@ -55,7 +96,8 @@ pub struct ObjectInterface {
 
 impl ObjectInterface {
     pub fn address(&self, provider: &str, member: &ObjectMember) -> Option<String> {
-        if self.identity.contains('$')
+        if member.declaration.is_some()
+            || self.identity.contains('$')
             || member.declared_by.contains('$')
             || member.result.contains('$')
             || member.parameters.iter().any(|(_, ty)| ty.contains('$'))

@@ -382,3 +382,106 @@ public interface IValue<out T> where T : class, IMarker { T Get(); }
     assert_eq!(contract.generics[0].constraints, ["class", "Probe.IMarker"]);
     assert_eq!(contract.members[0].signature(), "Get():$0");
 }
+
+#[test]
+fn template_retains_generic_method_scope_and_parameter_passing_without_live_route() {
+    let source = r#"
+namespace Probe;
+public interface IMarker<T> {}
+public interface IStore<T> {
+    readonly R Convert<R>(in T value, ref R target) where R : class, IMarker<T>;
+    T Convert(T value);
+    void Take(out T result);
+}
+"#;
+    let parsed = crate::parse("Contract.ys", source);
+    assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+    let contract =
+        describe_object_interface_template("Contract.ys", source, &parsed.file, &[], "IStore", 1)
+            .unwrap();
+    let method = &contract.members[0];
+    assert_eq!(method.signature(), "Convert<1>(in $0,ref $1):$1");
+    let shape = method.declaration.as_ref().unwrap();
+    assert!(shape.readonly);
+    assert_eq!(shape.passes, [Some(ObjectPass::In), Some(ObjectPass::Ref)]);
+    assert_eq!(shape.generics[0].name, "R");
+    assert_eq!(
+        shape.generics[0].constraints,
+        ["class", "Probe.IMarker<$0>"]
+    );
+    assert_eq!(contract.members[1].signature(), "Convert($0):$0");
+    assert_eq!(contract.members[2].signature(), "Take(out $0):void");
+    assert!(describe(source, Type::Own("IStore".into(), vec![Type::I32])).is_err());
+}
+
+#[test]
+fn actual_read_only_set_template_preserves_borrowed_collection_contract() {
+    let source = "public record struct Row(i64 Id);";
+    let parsed = crate::parse("Contract.ys", source);
+    let contract = describe_object_interface_template(
+        "Contract.ys",
+        source,
+        &parsed.file,
+        &[],
+        "IReadOnlySet",
+        1,
+    )
+    .unwrap();
+    let subset = contract
+        .members
+        .iter()
+        .find(|m| m.name == "IsSubsetOf")
+        .unwrap();
+    assert_eq!(
+        subset.signature(),
+        "IsSubsetOf(in System.Collections.Generic.IEnumerable<$0>):bool"
+    );
+    assert!(subset.declaration.as_ref().unwrap().readonly);
+}
+
+#[test]
+fn template_retains_move_and_variadic_declarations_and_actual_async_collection() {
+    let source = r#"
+namespace Probe;
+public interface IStore<T> {
+    void Replace(move T value);
+    i32 Count(params T[] values);
+    async System.Threading.Tasks.Task<T> Fetch();
+}
+"#;
+    let parsed = crate::parse("Contract.ys", source);
+    assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+    let contract =
+        describe_object_interface_template("Contract.ys", source, &parsed.file, &[], "IStore", 1)
+            .unwrap();
+    assert_eq!(contract.members[0].signature(), "Replace(move $0):void");
+    assert!(contract.members[1].declaration.as_ref().unwrap().variadic);
+    assert_eq!(contract.members[1].signature(), "Count($0[]):i32");
+    assert_eq!(
+        contract.members[2].signature(),
+        "Fetch():System.Threading.Tasks.Task<$0>"
+    );
+    assert!(
+        contract.members[2]
+            .declaration
+            .as_ref()
+            .unwrap()
+            .asynchronous
+    );
+    let async_cursor = describe_object_interface_template(
+        "Contract.ys",
+        source,
+        &parsed.file,
+        &[],
+        "IAsyncEnumerator",
+        1,
+    )
+    .unwrap();
+    assert_eq!(async_cursor.bases, ["System.IAsyncDisposable"]);
+    assert!(
+        async_cursor
+            .members
+            .iter()
+            .any(|m| m.signature() == "MoveNextAsync():System.Threading.Tasks.Task<bool>")
+    );
+}

@@ -48,8 +48,9 @@ mod nulls;
 mod object_contract;
 mod operators;
 pub use object_contract::{
-    ObjectInterface, ObjectInterfaceTemplate, ObjectMember, ObjectMemberKind, ObjectTypeParameter,
-    ObjectVariance, describe_object_interface, describe_object_interface_template,
+    ObjectInterface, ObjectInterfaceTemplate, ObjectMember, ObjectMemberKind,
+    ObjectMethodDeclaration, ObjectPass, ObjectTypeParameter, ObjectVariance,
+    describe_object_interface, describe_object_interface_template,
 };
 mod overloads;
 mod own;

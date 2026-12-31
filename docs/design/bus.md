@@ -249,7 +249,11 @@ manifest/lock-validated cache as value imports. Open generic declarations
 are represented separately as optional interface templates: the actual
 declaration's namespace, direct bases, own members, variance and type
 constraints are extracted by the same checker. Type parameters use
-canonical positional placeholders, not author-specific names. A template
+canonical positional placeholders, not author-specific names. Method-local
+parameters follow the owning interface's parameters within each member's
+independent scope. Declaration-only metadata preserves generic method
+bounds, parameter passing modes, variadic parameters and readonly/async
+modifiers without assigning an open call address. A template
 can be cached and indexed for source generation, but neither a template
 nor any open type can be used as a live dispatch view. Old function-only
 packages still omit both optional fields. This does not grant live
@@ -684,8 +688,10 @@ semantic contract only: a
 subsequent generator must select value codecs or reference leases for each
 parameter and result, and emit the actual provider registration and consumer
 proxy. Open generic interface declarations are available as templates;
-open member dispatch, generic methods, unsupported passing modes and
-ambiguous type declarations are refused rather than silently exported. The checker shares
+open member dispatch, unspecialized generic methods and unverified passing
+modes are refused for live calls rather than silently exported; these
+can be captured as declarations separately from live views. Ambiguous
+type declarations remain errors. The checker shares
 immutable file directives by declaration identity, so aliases are resolved
 in the declaration file, including inherited generic bases, rather than in
 the consumer. Cyclic aliases and aliases that erase unsupported passing

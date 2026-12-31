@@ -261,3 +261,93 @@ fn malformed_template_and_open_dispatch_are_refused() {
     snapshot.object_interfaces = Some(vec![open]);
     assert!(ObjectImports::from_metadata("probe", &snapshot).is_err());
 }
+
+#[test]
+fn method_templates_keep_scoped_generic_contracts_and_reject_open_dispatch() {
+    let source = r#"
+namespace Probe;
+public interface IStore<T> {
+    readonly R Convert<R>(in T value, ref R target) where R : class;
+}
+"#;
+    let parsed = parse("Contract.ys", source);
+    let template = yog_script_analyze::describe_object_interface_template(
+        "Contract.ys",
+        source,
+        &parsed.file,
+        &[],
+        "IStore",
+        1,
+    )
+    .unwrap();
+    let mut snapshot = snapshot();
+    snapshot.object_templates = Some(vec![template.clone()]);
+    for encoded in [
+        yog_data::to_bytes(&snapshot),
+        yog_data::to_text(&snapshot).into_bytes(),
+    ] {
+        let decoded = decode_import_metadata(&encoded).unwrap();
+        assert_eq!(decoded, snapshot);
+        let index = ObjectImports::from_metadata("probe", &decoded).unwrap();
+        assert_eq!(index.template(&template.identity), Some(&template));
+    }
+    let mut invalid = template.clone();
+    invalid.members[0].result = "$2".into();
+    snapshot.object_templates = Some(vec![invalid]);
+    assert!(ObjectImports::from_metadata("probe", &snapshot).is_err());
+    let mut invalid = template.clone();
+    invalid.members[0]
+        .declaration
+        .as_mut()
+        .unwrap()
+        .passes
+        .pop();
+    snapshot.object_templates = Some(vec![invalid]);
+    assert!(ObjectImports::from_metadata("probe", &snapshot).is_err());
+
+    let mut member = template.members[0].clone();
+    member.declared_by = "Probe.IStore<i32>".into();
+    member.parameters = vec![
+        ("value".into(), "i32".into()),
+        ("target".into(), "i64".into()),
+    ];
+    member.result = "i64".into();
+    let view = ObjectInterface {
+        identity: member.declared_by.clone(),
+        members: vec![member.clone()],
+    };
+    assert!(view.address("probe", &member).is_none());
+    snapshot.object_templates = None;
+    snapshot.object_interfaces = Some(vec![view]);
+    assert!(ObjectImports::from_metadata("probe", &snapshot).is_err());
+}
+
+#[test]
+fn old_closed_member_encoding_is_unchanged() {
+    #[derive(yog_data::Schema)]
+    #[data(crate = "yog_data")]
+    struct LegacyMember {
+        declared_by: String,
+        kind: yog_event::bus::ObjectMemberKind,
+        name: String,
+        parameters: Vec<(String, String)>,
+        result: String,
+    }
+    let legacy = LegacyMember {
+        declared_by: "Probe.IFoo".into(),
+        kind: yog_event::bus::ObjectMemberKind::Method,
+        name: "Run".into(),
+        parameters: vec![("value".into(), "i32".into())],
+        result: "bool".into(),
+    };
+    let current = ObjectMember {
+        declared_by: legacy.declared_by.clone(),
+        kind: legacy.kind,
+        name: legacy.name.clone(),
+        parameters: legacy.parameters.clone(),
+        result: legacy.result.clone(),
+        declaration: None,
+    };
+    assert_eq!(yog_data::to_bytes(&current), yog_data::to_bytes(&legacy));
+    assert_eq!(yog_data::to_text(&current), yog_data::to_text(&legacy));
+}
