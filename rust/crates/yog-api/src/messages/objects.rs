@@ -2,6 +2,10 @@
 //! No Rust pointer, TypeId or allocator ownership crosses the ABI.
 
 use std::{any::Any, collections::HashMap, sync::Arc};
+
+mod bindings;
+use bindings::Bindings;
+pub use bindings::ObjectBindings;
 use yog_event::bus::{ObjectLease, OpenObjectSpace};
 use yog_sync::Mutex;
 
@@ -10,6 +14,7 @@ struct Entry {
     contract: String,
     views: Arc<[String]>,
     value: Arc<dyn Any + Send + Sync>,
+    bindings: Option<Arc<Bindings>>,
 }
 
 // Local identity only: the address is never serialized. A strong lease
@@ -21,6 +26,7 @@ fn identity(value: &Arc<dyn Any + Send + Sync>) -> usize {
 struct Identity {
     object: i64,
     leases: usize,
+    bindings: Option<Arc<Bindings>>,
 }
 
 struct Live {
@@ -176,6 +182,35 @@ impl ObjectStore {
         views: &[&str],
         allocate: impl FnOnce() -> Option<i64>,
     ) -> Option<ObjectLease> {
+        self.publish_shared_bound_with(contract, value, views, None, allocate)
+    }
+
+    /// Publish an instance with generated member implementations. A route
+    /// describes the interface, not a particular Rust implementation.
+    #[doc(hidden)]
+    pub fn publish_bound<T: Send + Sync + 'static>(
+        &self,
+        contract: &str,
+        value: Arc<T>,
+        bindings: &ObjectBindings<T>,
+    ) -> Option<ObjectLease> {
+        let views = bindings.views();
+        if !views.contains(&contract) {
+            return None;
+        }
+        self.publish_shared_bound_with(contract, value, &views, Some(bindings.shared()), || {
+            crate::call(&OpenObjectSpace {}).flatten()
+        })
+    }
+
+    fn publish_shared_bound_with<T: Send + Sync + 'static>(
+        &self,
+        contract: &str,
+        value: Arc<T>,
+        views: &[&str],
+        bindings: Option<Arc<Bindings>>,
+        allocate: impl FnOnce() -> Option<i64>,
+    ) -> Option<ObjectLease> {
         if contract.is_empty() || views.iter().any(|view| view.is_empty()) {
             return None;
         }
@@ -198,13 +233,27 @@ impl ObjectStore {
             return None;
         }
         let object = if let Some(existing) = live.identities.get(&key) {
+            // Different transfers may have different permissions, but an
+            // active instance cannot gain a different dispatch implementation.
+            match (&existing.bindings, &bindings) {
+                (Some(previous), Some(current)) if Arc::ptr_eq(previous, current) => {}
+                (None, None) => {}
+                _ => return None,
+            }
             existing.object
         } else {
             if live.next == i64::MAX - 1 {
                 return None;
             }
             let object = live.next_id()?;
-            live.identities.insert(key, Identity { object, leases: 0 });
+            live.identities.insert(
+                key,
+                Identity {
+                    object,
+                    leases: 0,
+                    bindings: bindings.clone(),
+                },
+            );
             object
         };
         live.lease(Arc::new(Entry {
@@ -212,6 +261,7 @@ impl ObjectStore {
             contract: contract.to_owned(),
             views: views.into(),
             value,
+            bindings,
         }))
     }
 
@@ -244,6 +294,7 @@ impl ObjectStore {
             contract: contract.to_owned(),
             views: entry.views.clone(),
             value: entry.value.clone(),
+            bindings: entry.bindings.clone(),
         }))
     }
 
@@ -266,6 +317,31 @@ impl ObjectStore {
             live.entry(reference)?.clone()
         };
         Some(run(entry.value.downcast_ref::<T>()?))
+    }
+
+    /// Select the implementation from the admitted object, not the route.
+    /// The entry pins both the instance and its member table through invocation.
+    fn call_bound<A: 'static, R: 'static>(
+        &self,
+        reference: &ObjectLease,
+        contract: &str,
+        signature: &str,
+        args: A,
+    ) -> Option<R> {
+        if contract != reference.contract {
+            return None;
+        }
+        let entry = {
+            let state = self.0.lock();
+            let State::Live(live) = &*state else {
+                return None;
+            };
+            live.entry(reference)?.clone()
+        };
+        entry
+            .bindings
+            .as_ref()?
+            .call(contract, signature, entry.value.as_ref(), args)
     }
 
     /// Releases exactly one lease. Repeated or foreign releases do nothing.
@@ -312,15 +388,50 @@ where
     A: yog_data::Schema,
     R: yog_data::Schema,
 {
+    unsafe {
+        serve_object_call(payload, reply, |reference, args| {
+            OBJECTS.with(reference, contract, |object| run(object, args))
+        })
+    }
+}
+
+/// Shared typed route for all implementations of one closed interface slot.
+/// The generated route supplies the exact argument/result Schema types.
+///
+/// # Safety
+/// The payload and reply must be valid for the duration of this bus call.
+#[doc(hidden)]
+pub unsafe fn __yog_serve_bound_object<A, R>(
+    payload: yog_abi::YogBytes,
+    reply: *const yog_abi::YogReply,
+    contract: &str,
+    signature: &str,
+) -> yog_abi::YogStatus
+where
+    A: yog_data::Schema + 'static,
+    R: yog_data::Schema + 'static,
+{
+    unsafe {
+        serve_object_call(payload, reply, |reference, args| {
+            OBJECTS.call_bound::<A, R>(reference, contract, signature, args)
+        })
+    }
+}
+
+/// Both generated and legacy typed routes use the same decoding, admission,
+/// panic containment and nullable-reply semantics.
+unsafe fn serve_object_call<A: yog_data::Schema, R: yog_data::Schema>(
+    payload: yog_abi::YogBytes,
+    reply: *const yog_abi::YogReply,
+    run: impl FnOnce(&ObjectLease, A) -> Option<R>,
+) -> yog_abi::YogStatus {
     use crate::mods::registry::guard;
     use yog_abi::status;
     use yog_event::Message;
     let Some(call) = ObjectCall::<A>::from_bytes(unsafe { payload.as_slice() }) else {
         return status::BAD_PAYLOAD;
     };
-    let Some(answer) = guard(None, || {
-        Some(OBJECTS.with(&call.reference, contract, |object| run(object, call.args)))
-    }) else {
+    let Some(answer) = guard(None, || Some(run(&call.reference, call.args))) else {
         return status::FAILED;
     };
     let Some(answer) = answer else {
@@ -369,6 +480,21 @@ unsafe extern "C" fn release_lease(
     }
 }
 
+struct BoundRoute {
+    contract: String,
+    signature: String,
+}
+
+/// One typed handler per Schema pair, reused across all matching slots.
+unsafe extern "C" fn serve_bound<A: yog_data::Schema + 'static, R: yog_data::Schema + 'static>(
+    data: *mut std::ffi::c_void,
+    payload: yog_abi::YogBytes,
+    reply: *const yog_abi::YogReply,
+) -> yog_abi::YogStatus {
+    let route = unsafe { &*data.cast::<BoundRoute>() };
+    unsafe { __yog_serve_bound_object::<A, R>(payload, reply, &route.contract, &route.signature) }
+}
+
 impl crate::Registry {
     /// Internal registration of a generated, typed member handler.
     #[doc(hidden)]
@@ -383,6 +509,34 @@ impl crate::Registry {
             return false;
         };
         self.provide_raw(&address, handler)
+    }
+
+    /// Register the closed, typed slot once, independently of its concrete
+    /// implementations. No per-method extern wrapper is needed.
+    #[doc(hidden)]
+    pub fn __provide_bound_object_method<A, R>(&mut self, contract: &str, signature: &str) -> bool
+    where
+        A: yog_data::Schema + 'static,
+        R: yog_data::Schema + 'static,
+    {
+        if contract.contains('$') || signature.contains('$') {
+            return false;
+        }
+        let Some(address) = yog_ids::object_method_address(crate::mod_id(), contract, signature)
+        else {
+            return false;
+        };
+        // serve_bound reads precisely BoundRoute, pinned by the generation.
+        unsafe {
+            self.provide_captured(
+                &address,
+                BoundRoute {
+                    contract: contract.to_owned(),
+                    signature: signature.to_owned(),
+                },
+                serve_bound::<A, R>,
+            )
+        }
     }
 
     /// Internal registration used once by generated object providers.

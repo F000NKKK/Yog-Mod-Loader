@@ -97,23 +97,14 @@ impl Registry {
     where
         F: Fn(&S, &EventCx) -> S::Reply + Send + Sync + 'static,
     {
-        if !self.require_registration() {
-            return false;
-        }
-        let api = self.api();
-        let bus = unsafe { &*api.bus };
-        let Some((capture, sub)) =
-            lifecycle::keep(Subscription::<S, F>::new(handler, EventPhase::Post))
-        else {
-            return false;
-        };
-        let st = unsafe {
-            let at = (bus.resolve)(bus.ctx, YogStr::from_str(address));
-            (bus.provide)(bus.ctx, at, sub.cast::<c_void>(), on_call::<S, F>)
-        };
-        if st != status::OK {
-            lifecycle::discard(capture);
-            crate::error!("{address}: someone provides it already");
+        // The handler reads exactly the captured Subscription<S, F>.
+        if !unsafe {
+            self.provide_captured(
+                address,
+                Subscription::<S, F>::new(handler, EventPhase::Post),
+                on_call::<S, F>,
+            )
+        } {
             return false;
         }
         let doc = match S::shape() {
@@ -122,6 +113,35 @@ impl Registry {
         };
         self.declare(S::ADDRESS, doc, &S::shape(), &S::Reply::shape(), Vec::new());
         true
+    }
+
+    /// Own the route's captured data for exactly the admitted generation.
+    ///
+    /// # Safety
+    /// The handler must read the captured pointer as T and not retain it
+    /// after host admission ends.
+    pub(crate) unsafe fn provide_captured<T: Send + Sync + 'static>(
+        &mut self,
+        address: &str,
+        data: T,
+        handler: yog_abi::YogHandlerFn,
+    ) -> bool {
+        if !self.require_registration() {
+            return false;
+        }
+        let bus = unsafe { &*self.api().bus };
+        let Some((capture, data)) = lifecycle::keep(data) else {
+            return false;
+        };
+        let st = unsafe {
+            let at = (bus.resolve)(bus.ctx, YogStr::from_str(address));
+            (bus.provide)(bus.ctx, at, data.cast::<c_void>(), handler)
+        };
+        if st != status::OK {
+            lifecycle::discard(capture);
+            crate::error!("{address}: someone provides it already");
+        }
+        st == status::OK
     }
 }
 

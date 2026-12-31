@@ -1,0 +1,98 @@
+//! Immutable, reusable dispatch tables generated for concrete object types.
+//! No wire encoding or concrete implementation type is part of the route.
+
+use std::{any::Any, collections::HashMap, marker::PhantomData, sync::Arc};
+
+type Erased = dyn Any + Send + Sync;
+type Slot = Box<Erased>;
+type View = HashMap<String, Slot>;
+type Invoke<A, R> = dyn Fn(&Erased, A) -> Option<R> + Send + Sync;
+struct Member<A, R>(Box<Invoke<A, R>>);
+
+#[derive(Default)]
+pub(super) struct Bindings(HashMap<String, View>);
+
+impl Bindings {
+    pub(super) fn call<A: 'static, R: 'static>(
+        &self,
+        contract: &str,
+        signature: &str,
+        object: &Erased,
+        args: A,
+    ) -> Option<R> {
+        let member = self
+            .0
+            .get(contract)?
+            .get(signature)?
+            .downcast_ref::<Member<A, R>>()?;
+        (member.0)(object, args)
+    }
+}
+
+/// Internal generator input for an instance's implemented closed views.
+/// The concrete type is checked before a typed method can be registered.
+/// While any published object uses it, the table cannot be edited.
+#[doc(hidden)]
+pub struct ObjectBindings<T> {
+    inner: Arc<Bindings>,
+    owner: PhantomData<fn() -> T>,
+}
+
+impl<T: Send + Sync + 'static> Default for ObjectBindings<T> {
+    fn default() -> Self {
+        Self {
+            inner: Arc::new(Bindings::default()),
+            owner: PhantomData,
+        }
+    }
+}
+
+impl<T: Send + Sync + 'static> ObjectBindings<T> {
+    /// Declare an implemented view, including an empty marker interface.
+    pub fn view(&mut self, contract: &str) -> bool {
+        if contract.is_empty() || contract.contains('$') {
+            return false;
+        }
+        let Some(inner) = Arc::get_mut(&mut self.inner) else {
+            return false;
+        };
+        if inner.0.contains_key(contract) {
+            return false;
+        }
+        inner.0.insert(contract.to_owned(), HashMap::new());
+        true
+    }
+
+    /// Bind one canonical slot of an already declared receiver view.
+    pub fn bind<A: yog_data::Schema + 'static, R: yog_data::Schema + 'static>(
+        &mut self,
+        contract: &str,
+        signature: &str,
+        invoke: impl Fn(&T, A) -> R + Send + Sync + 'static,
+    ) -> bool {
+        if signature.is_empty() || signature.contains('$') {
+            return false;
+        }
+        let Some(view) = Arc::get_mut(&mut self.inner).and_then(|b| b.0.get_mut(contract)) else {
+            return false;
+        };
+        if view.contains_key(signature) {
+            return false;
+        }
+        view.insert(
+            signature.to_owned(),
+            Box::new(Member::<A, R>(Box::new(move |object, args| {
+                Some(invoke(object.downcast_ref::<T>()?, args))
+            }))),
+        );
+        true
+    }
+
+    pub(super) fn views(&self) -> Vec<&str> {
+        self.inner.0.keys().map(String::as_str).collect()
+    }
+
+    pub(super) fn shared(&self) -> Arc<Bindings> {
+        self.inner.clone()
+    }
+}

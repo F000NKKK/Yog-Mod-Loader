@@ -48,6 +48,9 @@ unsafe extern "C" fn object_method(
     }
 }
 
+#[path = "lifecycle/bound_objects.rs"]
+mod bound_objects;
+
 impl Drop for Object {
     fn drop(&mut self) {
         OBJECT_DROPPED.fetch_add(1, Ordering::SeqCst);
@@ -261,6 +264,7 @@ impl Mod for Demo {
         assert!(!registry.__provide_object_lifetime());
         assert!(registry.__provide_object_method(OBJECT_CONTRACT, OBJECT_MEMBER, object_method));
         assert!(!registry.__provide_object_method(OBJECT_CONTRACT, OBJECT_MEMBER, object_method));
+        bound_objects::register(registry);
         let captured = Capture;
         registry.after::<Tick, _>(move |_, _| captured.use_it());
         let captured = Capture;
@@ -585,6 +589,8 @@ fn generation_lifecycle() {
         proxy.call_method::<_, Option<i64>>("test", OBJECT_MEMBER, 3_i64),
         None
     );
+
+    bound_objects::exercise();
 
     let transferred = |id| yog_api::ObjectLease {
         space: 88,
