@@ -485,3 +485,92 @@ public interface IStore<T> {
             .any(|m| m.signature() == "MoveNextAsync():System.Threading.Tasks.Task<bool>")
     );
 }
+
+#[test]
+fn canonical_identity_rechecks_closed_collection_and_user_types() {
+    let source = r#"
+namespace Probe;
+public record struct Row(i64 Id);
+public interface IStore<T> { T Get(); }
+public interface IRows : IStore<System.Collections.Generic.List<Row>> {}
+"#;
+    let parsed = crate::parse("Contract.ys", source);
+    assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+    let declarations = &[parsed.file.decls.as_slice()];
+    for ty in [
+        Type::own("IRows"),
+        Type::Own(
+            "ICollection".into(),
+            vec![Type::Own("List".into(), vec![Type::own("Row")])],
+        ),
+        Type::Own(
+            "IStore".into(),
+            vec![Type::Array(
+                Box::new(Type::Nullable(Box::new(Type::I32))),
+                1,
+            )],
+        ),
+        Type::Own(
+            "IStore".into(),
+            vec![Type::Array(
+                Box::new(Type::Array(Box::new(Type::I32), 2)),
+                1,
+            )],
+        ),
+        Type::Own(
+            "IStore".into(),
+            vec![Type::Tuple(vec![Type::I32, Type::String], vec![None, None])],
+        ),
+    ] {
+        let expected = describe(source, ty).unwrap();
+        assert_eq!(
+            describe_object_interface_identity(&expected.identity, declarations).unwrap(),
+            expected
+        );
+    }
+    for bad in [
+        "IRows",
+        "Other.IRows",
+        "Probe.IStore",
+        "Probe.IStore<object>",
+        "Probe.IStore<i32>;",
+        "Probe.IStore<i32> /* trailing */",
+        "Probe.IStore<ref i32>",
+        "Probe.Row",
+        "Probe.IStore<i32> & Probe.IRows",
+    ] {
+        assert!(
+            describe_object_interface_identity(bad, declarations).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn canonical_identity_checks_constraints_and_rejects_foreign_names() {
+    let source = r#"
+namespace Probe;
+public interface IMarker {}
+public interface IValue<T> where T : class, IMarker { T Get(); }
+public class Value : IMarker {}
+public class Other {}
+"#;
+    let parsed = crate::parse("Contract.ys", source);
+    assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+    let declarations = &[parsed.file.decls.as_slice()];
+    let expected = describe(source, Type::Own("IValue".into(), vec![Type::own("Value")])).unwrap();
+    assert_eq!(
+        describe_object_interface_identity(&expected.identity, declarations).unwrap(),
+        expected
+    );
+    for bad in [
+        "Probe.IValue<Probe.Other>",
+        "Probe.IValue<i32>",
+        "Probe.IValue<Other.Value>",
+    ] {
+        assert!(
+            describe_object_interface_identity(bad, declarations).is_err(),
+            "{bad}"
+        );
+    }
+}

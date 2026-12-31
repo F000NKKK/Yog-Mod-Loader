@@ -75,3 +75,37 @@ fn the_best_overload_is_chosen() {
                }\n";
     assert_eq!(codes(src), Vec::<String>::new());
 }
+
+#[test]
+fn written_type_constraints_use_the_declaration_namespace_and_aliases() {
+    use yog_script_analyze::{Env, check_in, declarations};
+    let contract = r#"
+using Bound = Probe.IMarker;
+namespace Probe;
+public interface IMarker {}
+public interface IValue<T> where T : class, Bound { T Get(); }
+public class Value : IMarker {}
+public class Other {}
+"#;
+    let declarations = declarations("Contract.ys", contract, Env::default());
+    let siblings = &[declarations.as_slice()];
+    let env = Env {
+        others: siblings,
+        ..Env::default()
+    };
+    let consumer = |arg| {
+        format!(
+            "using Bound = Probe.Other; namespace Caller; void Run(Probe.IValue<Probe.{arg}> value) {{}}"
+        )
+    };
+    let ok = check_in("Caller.ys", &consumer("Value"), env);
+    assert!(ok.problems.is_empty(), "{:?}", ok.problems);
+    let bad = check_in("Caller.ys", &consumer("Other"), env);
+    assert_eq!(
+        bad.problems
+            .iter()
+            .filter_map(|d| d.code.map(|c| c.to_string()))
+            .collect::<Vec<_>>(),
+        [script_problem::CONSTRAINT]
+    );
+}

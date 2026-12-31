@@ -28,8 +28,9 @@ pub use typeck::{
     InterfaceMethodSlot, Message, MessageTemplate, MethodUse, ObjectInterface,
     ObjectInterfaceTemplate, ObjectMember, ObjectMemberKind, ObjectMethodDeclaration, ObjectPass,
     ObjectTypeParameter, ObjectVariance, OperatorUse, Quoted, Type, Types, body_yields,
-    builtin_type, content_path, describe_object_interface, describe_object_interface_template,
-    holes, item_of, leaves, list_item, system_name, system_type,
+    builtin_type, content_path, describe_object_interface, describe_object_interface_identity,
+    describe_object_interface_template, holes, item_of, leaves, list_item, system_name,
+    system_type,
 };
 pub mod versions;
 pub mod words;

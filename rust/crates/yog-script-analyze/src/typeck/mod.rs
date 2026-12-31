@@ -50,7 +50,8 @@ mod operators;
 pub use object_contract::{
     ObjectInterface, ObjectInterfaceTemplate, ObjectMember, ObjectMemberKind,
     ObjectMethodDeclaration, ObjectPass, ObjectTypeParameter, ObjectVariance,
-    describe_object_interface, describe_object_interface_template,
+    describe_object_interface, describe_object_interface_identity,
+    describe_object_interface_template,
 };
 mod overloads;
 mod own;

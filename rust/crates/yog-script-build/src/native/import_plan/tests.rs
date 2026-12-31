@@ -1752,3 +1752,87 @@ fn object_declaration_conflicts_are_transactional_and_sdk_is_not_redeclared() {
         old
     );
 }
+
+#[test]
+fn closed_object_imports_must_match_the_checked_qualified_slots() {
+    use crate::native::{NativeSource, ProjectImports};
+    let source = r#"
+namespace Probe;
+public interface IBase<T> { T Current { get; set; } T Next(T delta); }
+public interface ICounter : IBase<i32> { i64 Next(i64 delta); }
+"#;
+    let parsed = yog_script_analyze::parse("Counter.ys", source);
+    let template = |name, arity| object_template(source, name, arity);
+    let valid = yog_script_analyze::describe_object_interface(
+        "Counter.ys",
+        source,
+        &parsed.file,
+        &[],
+        &yog_script_analyze::Type::own("ICounter"),
+    )
+    .unwrap();
+    let mut metadata = object_only(vec![template("ICounter", 0), template("IBase", 1)]);
+    let authored = [NativeSource {
+        name: "Unused.ys",
+        text: "mod Unused { public static i32 Run() => 5; }",
+    }];
+    let lower = |view| metadata_with_view(&metadata, view).lower(&authored);
+    assert!(lower(valid.clone()).is_ok());
+    let mut reordered = valid.clone();
+    reordered.members.reverse();
+    assert!(
+        lower(reordered).is_ok(),
+        "physical metadata order is not member identity"
+    );
+    let mut missing = valid.clone();
+    missing.members.pop();
+    assert!(lower(missing).is_err());
+    let mut wrong_slot = valid.clone();
+    let member = wrong_slot
+        .members
+        .iter_mut()
+        .find(|m| m.declared_by == "Probe.IBase<i32>")
+        .unwrap();
+    member.declared_by = "Probe.IBase<i64>".into();
+    assert!(lower(wrong_slot).is_err());
+    let mut wrong_result = valid.clone();
+    wrong_result.members[0].result = "i8".into();
+    assert!(lower(wrong_result).is_err());
+    let mut wrong_receiver = valid.clone();
+    wrong_receiver.identity = "Other.ICounter".into();
+    assert!(lower(wrong_receiver).is_err());
+
+    // SDK-only closed views have no generated declaration to trigger checking.
+    let sdk = yog_script_analyze::describe_object_interface(
+        "Sdk.ys",
+        "",
+        &yog_script_analyze::parse("Sdk.ys", "").file,
+        &[],
+        &yog_script_analyze::Type::Own("ICollection".into(), vec![yog_script_analyze::Type::I32]),
+    )
+    .unwrap();
+    metadata.object_templates = None;
+    assert!(
+        metadata_with_view(&metadata, sdk.clone())
+            .lower(&authored)
+            .is_ok()
+    );
+    let mut wrong_sdk = sdk;
+    wrong_sdk.members.clear();
+    assert!(
+        metadata_with_view(&metadata, wrong_sdk)
+            .lower(&authored)
+            .is_err()
+    );
+
+    fn metadata_with_view(
+        metadata: &yog_codegen_ys::interop::ImportMetadata,
+        view: yog_script_analyze::ObjectInterface,
+    ) -> ProjectImports {
+        let mut metadata = metadata.clone();
+        metadata.object_interfaces = Some(vec![view]);
+        let mut imports = ProjectImports::default();
+        imports.add_dependency("counter", &metadata).unwrap();
+        imports
+    }
+}

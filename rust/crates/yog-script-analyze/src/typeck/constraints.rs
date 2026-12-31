@@ -116,7 +116,13 @@ impl Checker<'_, '_, '_> {
             return;
         };
         let (generics, wheres) = (own.generics.clone(), own.wheres.clone());
-        self.meets((&generics, &wheres), args, at);
+        // Bounds are written in the generic's declaration, not in the file
+        // which closes it. In particular a dependency's alias and namespace
+        // must never be replaced by an identically named consumer alias.
+        let context = self.context_of(name, args);
+        self.in_context(&context, |checker| {
+            checker.meets((&generics, &wheres), args, at);
+        });
     }
 
     /// The type arguments call `used` gives its method meeting its constraints.

@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use yog_codegen_ys::object_import::ObjectImports;
 use yog_script_analyze::{
-    ObjectInterfaceTemplate, ast::DeclKind, describe_object_interface_template, parse, system,
+    ObjectInterfaceTemplate, ast::DeclKind, describe_object_interface_identity,
+    describe_object_interface_template, parse, system,
 };
 
 /// An SDK declaration is already present in every checker. Re-use it only
@@ -141,8 +142,10 @@ pub(super) fn verify<'a>(
     generated: &BTreeMap<String, String>,
     dependencies: impl IntoIterator<Item = &'a ObjectImports>,
 ) -> Result<(), String> {
+    let dependencies: Vec<_> = dependencies.into_iter().collect();
     let templates: BTreeMap<_, _> = dependencies
-        .into_iter()
+        .iter()
+        .copied()
         .flat_map(ObjectImports::templates)
         .filter_map(|template| {
             let path = declaration_path(template);
@@ -151,7 +154,11 @@ pub(super) fn verify<'a>(
                 .map(|source| (path, (template, source)))
         })
         .collect();
-    if templates.is_empty() {
+    if templates.is_empty()
+        && dependencies
+            .iter()
+            .all(|objects| objects.views().next().is_none())
+    {
         return Ok(());
     }
     let sources: Vec<_> = authored
@@ -198,6 +205,40 @@ pub(super) fn verify<'a>(
                 "generated interface {} differs from its dependency contract",
                 template.identity
             ));
+        }
+    }
+    let all: Vec<_> = sources
+        .iter()
+        .map(|(_, declarations)| declarations.as_slice())
+        .collect();
+    let mut checked = BTreeMap::new();
+    for objects in dependencies {
+        for expected in objects.views() {
+            let actual = if let Some(actual) = checked.get(&expected.identity) {
+                actual
+            } else {
+                let mut actual = describe_object_interface_identity(&expected.identity, &all)
+                    .map_err(|detail| {
+                        format!(
+                            "cannot resolve closed interface {}: {detail}",
+                            expected.identity
+                        )
+                    })?;
+                actual
+                    .members
+                    .sort_by_key(|member| member.dispatch_signature());
+                checked.entry(expected.identity.clone()).or_insert(actual)
+            };
+            let mut expected = expected.clone();
+            expected
+                .members
+                .sort_by_key(|member| member.dispatch_signature());
+            if actual != &expected {
+                return Err(format!(
+                    "closed interface {} differs from its dependency contract",
+                    expected.identity
+                ));
+            }
         }
     }
     Ok(())

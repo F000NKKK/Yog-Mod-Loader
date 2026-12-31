@@ -14,6 +14,7 @@ pub use yog_event::bus::{
 
 enum Query {
     Closed(Type),
+    Identity(ast::Type),
     Template { name: String, arity: usize },
 }
 
@@ -38,6 +39,12 @@ impl Probe {
             Query::Closed(interface) => checker
                 .object_interface(interface, file, others)
                 .map(Checked::Closed),
+            Query::Identity(written) => {
+                let interface = checker.type_of(written);
+                checker
+                    .object_interface(&interface, file, others)
+                    .map(Checked::Closed)
+            }
             Query::Template { name, arity } => checker
                 .object_template(name, *arity, file, others)
                 .map(Checked::Template),
@@ -60,6 +67,39 @@ pub fn describe_object_interface(
         Checked::Closed(value) => Ok(value),
         Checked::Template(_) => Err("expected closed object contract".into()),
     }
+}
+
+/// Resolve a canonical closed identity supplied by a dependency, using the
+/// language's parser and checker (including generic constraints). A short
+/// alias, a non-interface, or a different spelling is not a wire identity.
+pub fn describe_object_interface_identity(
+    identity: &str,
+    others: &[&[Decl]],
+) -> Result<ObjectInterface, String> {
+    let name = "<object-contract>";
+    let mut report = yog_analysis::Report::new(name, identity);
+    let tokens = crate::lexer::lex(identity, &mut report);
+    let mut parser = crate::parser::Parser::new(&tokens, &mut report, false);
+    let written = parser
+        .ty()
+        .map_err(|_| "invalid object interface identity")?;
+    if *parser.tok() != crate::token::Tok::Eof
+        || !report.out.is_empty()
+        || !exact_written_type(&written)
+    {
+        return Err("invalid object interface identity".into());
+    }
+    let file = crate::parse(name, "").file;
+    let Checked::Closed(value) = describe(name, identity, &file, others, Query::Identity(written))?
+    else {
+        return Err("expected closed object contract".into());
+    };
+    if value.identity != identity {
+        return Err(format!(
+            "non-canonical object interface identity: {identity}"
+        ));
+    }
+    Ok(value)
 }
 
 /// Read the actual open interface declaration, not a reconstruction from
@@ -403,11 +443,24 @@ impl Checker<'_, '_, '_> {
                 "{}?",
                 self.contract_type_in(inner, defs, parameters)?
             )),
-            Type::Array(inner, rank) if *rank > 0 => Ok(format!(
-                "{}[{}]",
-                self.contract_type_in(inner, defs, parameters)?,
-                ",".repeat(rank - 1)
-            )),
+            // The language writes array ranks outermost first. Writing
+            // inner-first would reconstruct a different mixed-rank type in
+            // generated declarations and select the wrong closed view.
+            Type::Array(..) => {
+                let mut item = ty;
+                let mut ranks = String::new();
+                while let Type::Array(inner, rank) = item {
+                    if *rank == 0 {
+                        return Err("invalid contract array rank".into());
+                    }
+                    ranks.push_str(&format!("[{}]", ",".repeat(rank - 1)));
+                    item = inner;
+                }
+                Ok(format!(
+                    "{}{ranks}",
+                    self.contract_type_in(item, defs, parameters)?
+                ))
+            }
             Type::Tuple(items, _) => {
                 let items = items
                     .iter()
