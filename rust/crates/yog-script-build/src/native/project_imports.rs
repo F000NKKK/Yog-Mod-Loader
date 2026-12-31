@@ -305,16 +305,27 @@ impl ProjectImports {
         provider: &str,
         files: &[NativeSource<'_>],
     ) -> Result<super::NativeObjectConsumer, Vec<Diagnostic>> {
+        self.lower_object_consumers(&[provider], files)
+    }
+
+    /// Build a single typed facade for each closed interface across all
+    /// selected dependencies. Provider identity remains with the owner,
+    /// never in the language's nominal interface type.
+    #[doc(hidden)]
+    pub fn lower_object_consumers(
+        &self,
+        providers: &[&str],
+        files: &[NativeSource<'_>],
+    ) -> Result<super::NativeObjectConsumer, Vec<Diagnostic>> {
         object_declarations::verify(files, &self.declarations, self.objects.values())
             .map_err(|detail| super::native_error("<object-proxies>", detail))?;
         let plan = || -> Result<_, String> {
-            if files.is_empty() {
-                return Err("native object consumer requires authored sources".into());
+            if files.is_empty() || providers.is_empty() {
+                return Err(
+                    "native object consumer requires authored sources and providers".into(),
+                );
             }
-            let objects = self
-                .objects
-                .get(provider)
-                .ok_or("missing object provider")?;
+            let providers: std::collections::BTreeSet<_> = providers.iter().copied().collect();
             let declarations: Vec<_> = files
                 .iter()
                 .map(|file| (file.name, file.text))
@@ -332,65 +343,83 @@ impl ProjectImports {
                 })
                 .collect();
             let all: Vec<_> = declarations.iter().map(Vec::as_slice).collect();
-            let plans = objects
-                .views()
-                .map(|view| {
-                    yog_script_analyze::describe_object_interface_slots(&view.identity, &all)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            if plans.is_empty() {
-                return Err("dependency does not publish live object contracts".into());
-            }
-            // Inherited contracts are required declarations, not necessarily
-            // independently exported/authorized live receiver views.
+            let mut plans = BTreeMap::new();
+            let mut allowed = BTreeMap::<_, std::collections::BTreeSet<_>>::new();
             let mut lineage = BTreeMap::new();
-            for plan in &plans {
-                lineage.insert(plan.identity.clone(), plan.receiver.clone());
-            }
-            for plan in &plans {
-                for inherited in &plan.lineage {
-                    if !lineage.contains_key(inherited) {
-                        let base =
-                            yog_script_analyze::describe_object_interface_slots(inherited, &all)?;
-                        lineage.insert(inherited.clone(), base.receiver);
+            let mut selected = std::collections::BTreeSet::new();
+            for provider in &providers {
+                let objects = self
+                    .objects
+                    .get(*provider)
+                    .ok_or("missing object provider")?;
+                if objects.views().next().is_none() {
+                    return Err("dependency does not publish live object contracts".into());
+                }
+                for view in objects.views() {
+                    let plan = match plans.entry(view.identity.clone()) {
+                        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                        std::collections::btree_map::Entry::Vacant(entry) => {
+                            entry.insert(yog_script_analyze::describe_object_interface_slots(
+                                &view.identity,
+                                &all,
+                            )?)
+                        }
+                    };
+                    allowed
+                        .entry(view.identity.clone())
+                        .or_default()
+                        .insert((*provider).to_owned());
+                    lineage.insert(plan.identity.clone(), plan.receiver.clone());
+                    // Inheritance does not grant an independent receiver.
+                    // Require this provider's exact checked template for
+                    // each interface in its declaring lineage.
+                    for inherited in &plan.lineage {
+                        let ty = match lineage.entry(inherited.clone()) {
+                            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
+                                yog_script_analyze::describe_object_interface_slots(
+                                    inherited, &all,
+                                )?
+                                .receiver,
+                            ),
+                        };
+                        let yog_script_analyze::Type::Own(owner, args) = ty else {
+                            return Err("missing checked object receiver".into());
+                        };
+                        let template = objects
+                            .templates()
+                            .find(|template| {
+                                let qualified = template
+                                    .namespace
+                                    .iter()
+                                    .chain(std::iter::once(&template.name))
+                                    .cloned()
+                                    .collect::<Vec<_>>()
+                                    .join(".");
+                                &qualified == owner && template.generics.len() == args.len()
+                            })
+                            .ok_or_else(|| {
+                                format!("missing dependency declaration for {inherited}")
+                            })?;
+                        let path = object_declarations::declaration_path(template);
+                        if !self.declarations.contains_key(&path) {
+                            return Err(format!(
+                                "native object proxy requires an authored interface: {inherited}"
+                            ));
+                        }
+                        selected.insert(path);
                     }
                 }
             }
-            // Closed metadata by itself does not prove a method's readonly
-            // receiver or generic declaration shape. Require the exact
-            // verified source template from this same dependency.
-            let mut selected = std::collections::BTreeSet::new();
-            for (identity, ty) in &lineage {
-                let yog_script_analyze::Type::Own(owner, args) = ty else {
-                    return Err("missing checked object receiver".into());
-                };
-                let template = objects
-                    .templates()
-                    .find(|template| {
-                        let qualified = template
-                            .namespace
-                            .iter()
-                            .chain(std::iter::once(&template.name))
-                            .cloned()
-                            .collect::<Vec<_>>()
-                            .join(".");
-                        &qualified == owner && template.generics.len() == args.len()
-                    })
-                    .ok_or_else(|| format!("missing dependency declaration for {identity}"))?;
-                let path = object_declarations::declaration_path(template);
-                if !self.declarations.contains_key(&path) {
-                    return Err(format!(
-                        "native object proxy requires an authored interface: {identity}"
-                    ));
-                }
-                selected.insert(path);
+            let mut proxies = super::object_bindings::render_proxies(&plans, &allowed, &lineage)?;
+            for provider in providers {
+                let objects = &self.objects[provider];
+                let requests = self
+                    .object_requests
+                    .get(provider)
+                    .ok_or("missing verified object request snapshot")?;
+                proxies.attach_factories(provider, objects, requests);
             }
-            let mut proxies = super::object_bindings::render_proxies(provider, &plans, &lineage)?;
-            let requests = self
-                .object_requests
-                .get(provider)
-                .ok_or("missing verified object request snapshot")?;
-            proxies.attach_factories(objects, requests);
             Ok((proxies, selected))
         };
         let (proxies, selected) =

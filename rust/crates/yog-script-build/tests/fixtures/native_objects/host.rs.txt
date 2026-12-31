@@ -53,6 +53,27 @@ fn find(tag: String, present: bool) -> Option<yog_api::ObjectLease> {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("second") {
+        assert!(unsafe { yog_mod_register_v2(&API, c"second".as_ptr()) });
+        assert!(consumer::open_factory::invoke(17).is_none());
+        let mut view = consumer::second_factory::invoke(17).unwrap();
+        assert_eq!(consumer::YsReader::ys_Count(&view), 17);
+        let mut alias = view.clone();
+        assert_eq!(consumer::YsReader::ys_Combined(&mut alias), 55);
+        assert_eq!(consumer::YsReader::ys_Count(&view), 18);
+        assert_eq!(consumer::YsReader::ys_Combined(&mut view), 55);
+        assert_eq!(consumer::YsReader::ys_Count(&alias), 19);
+        assert!(alias.owner().same_instance(view.owner()));
+        // ICount methods are inherited through ICombined, but the
+        // second dependency did not publish an independent ICount view.
+        assert!(view.owner().supports_view("ICount"));
+        assert!(consumer::COUNT_VIEW::from_owner(view.owner().clone()).is_none());
+        drop(alias);
+        drop(view);
+        PROVIDERS.lock().unwrap().take();
+        assert!(unsafe { yog_mod_teardown() });
+        return;
+    }
     // All local views work before there is any registered host.
     let local = __yog_own_Echo(YsEcho::new());
     // LOCAL_CALLS

@@ -323,7 +323,6 @@ type FactoryBinding = Result<(RequestBinding, String)>;
 /// Compiler-only native consumer fragments. View names are internal Rust
 /// types; all of them share the same SDK owner rather than own user state.
 pub struct NativeObjectProxies {
-    provider: String,
     factories: BTreeMap<String, FactoryBinding>,
     pub code: String,
     pub views: BTreeMap<String, String>,
@@ -343,6 +342,7 @@ impl NativeObjectProxies {
 
     pub(super) fn attach_factories(
         &mut self,
+        provider: &str,
         objects: &ObjectImports,
         requests: &super::project_imports::ObjectRequests,
     ) {
@@ -353,12 +353,8 @@ impl NativeObjectProxies {
                     .ok_or("missing verified object request")?
                     .as_ref()
                     .map_err(Clone::clone)?;
-                let code = super::import_plan::object_factory(
-                    &self.provider,
-                    result,
-                    request,
-                    &self.views,
-                )?;
+                let code =
+                    super::import_plan::object_factory(provider, result, request, &self.views)?;
                 Ok((request.clone(), code))
             })();
             self.factories.insert(result.address.clone(), binding);
@@ -367,20 +363,19 @@ impl NativeObjectProxies {
 }
 
 pub(super) fn render_proxies(
-    provider: &str,
-    plans: &[yog_script_analyze::ObjectInterfaceSlots],
+    plans: &BTreeMap<String, yog_script_analyze::ObjectInterfaceSlots>,
+    providers: &BTreeMap<String, BTreeSet<String>>,
     lineage: &BTreeMap<String, Type>,
 ) -> Result<NativeObjectProxies> {
     let mut members = BTreeMap::<String, Member>::new();
     let mut views = BTreeMap::new();
     let mut code = String::new();
-    // Exact provider + closed receiver makes generated symbols independent
-    // of dependency ordering and distinct even for equal interface contracts.
-    let prefix = format!("{provider}:");
-    for plan in plans {
-        let identity = &plan.identity;
+    // The closed nominal view determines the facade type, regardless of
+    // which dependency supplied the instance. Provider authorization is
+    // checked separately against the exact verified set for that view.
+    for (identity, plan) in plans {
         let mut name = "__YogView".to_owned();
-        for byte in prefix.bytes().chain(identity.bytes()) {
+        for byte in identity.bytes() {
             let _ = write!(name, "{byte:02x}");
         }
         views.insert(identity.clone(), name);
@@ -390,11 +385,7 @@ pub(super) fn render_proxies(
             use std::collections::btree_map::Entry;
             match members.entry(signature.clone()) {
                 Entry::Vacant(entry) => {
-                    let mut request = "__YogProxyRequest".to_owned();
-                    for byte in provider.bytes() {
-                        let _ = write!(request, "{byte:02x}");
-                    }
-                    let _ = write!(request, "N{index}");
+                    let request = format!("__YogProxyRequest{index}");
                     entry.insert(Member::new(request, slot)?);
                 }
                 Entry::Occupied(entry) => {
@@ -407,17 +398,23 @@ pub(super) fn render_proxies(
         }
     }
     render_requests(&mut code, &members);
-    let plans: BTreeMap<_, _> = plans.iter().map(|plan| (&plan.identity, plan)).collect();
     for (identity, name) in &views {
-        let root = plans[identity];
+        let root = &plans[identity];
+        let allowed = providers
+            .get(identity)
+            .filter(|providers| !providers.is_empty())
+            .ok_or("missing verified object providers")?
+            .iter()
+            .map(|provider| format!("owner.is_from({provider:?})"))
+            .collect::<Vec<_>>()
+            .join(" || ");
         let _ = writeln!(
             code,
-            "#[derive(Clone)]\npub struct {name}(::yog_api::ObjectInstance);\nimpl {name} {{\n    pub fn from_owner(owner: ::yog_api::RemoteObject) -> Option<Self> {{\n        (owner.is_from({provider:?}) && owner.supports_view({identity:?})).then_some(Self(::yog_api::ObjectInstance::remote(owner)))\n    }}\n    pub fn owner(&self) -> &::yog_api::RemoteObject {{ self.0.remote_owner().expect(\"remote facade owner\") }}\n}}"
+            "#[derive(Clone)]\npub struct {name}(::yog_api::ObjectInstance);\nimpl {name} {{\n    pub fn from_owner(owner: ::yog_api::RemoteObject) -> Option<Self> {{\n        (({allowed}) && owner.supports_view({identity:?})).then_some(Self(::yog_api::ObjectInstance::remote(owner)))\n    }}\n    pub fn owner(&self) -> &::yog_api::RemoteObject {{ self.0.remote_owner().expect(\"remote facade owner\") }}\n}}"
         );
         render_view_impls(&mut code, root, name, &members, lineage)?;
     }
     Ok(NativeObjectProxies {
-        provider: provider.to_owned(),
         factories: BTreeMap::new(),
         code,
         views,
