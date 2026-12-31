@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 use yog_api::{import, yog_export};
 
 #[yog_export]
@@ -496,6 +497,13 @@ fn editor_reads_only_the_current_generated_dependency_cache() {
     DependencyImportSnapshot::write_cache(&root, vec![make()]).unwrap();
     let imports = ProjectImports::read_manifest(&root).unwrap();
     assert!(imports.declarations().contains_key("NativeProbe.ys"));
+    let generated = "interfaces/ns-Probe/type-ICounter.1.ys";
+    assert!(imports.declarations()[generated].contains("public interface ICounter<T>"));
+    assert!(imports.editor_sources().iter().any(|(path, source)| {
+        path.ends_with("interfaces/ns-Probe/type-ICounter.1.g.ys")
+            && source == imports.declarations()[generated]
+    }));
+
     let object = imports.object_imports("native-probe").unwrap();
     assert_eq!(object.view(&closed.identity), Some(&closed));
     assert_eq!(object.template(&template.identity), Some(&template));
@@ -1580,4 +1588,167 @@ mod Caller {
         "let escaped = values[0]; values.Clear();",
     );
     assert!(generate(&escape).is_err());
+}
+
+fn object_template(
+    source: &str,
+    name: &str,
+    arity: usize,
+) -> yog_script_analyze::ObjectInterfaceTemplate {
+    let file = "Contract.ys";
+    let parsed = yog_script_analyze::parse(file, source);
+    yog_script_analyze::describe_object_interface_template(
+        file,
+        source,
+        &parsed.file,
+        &[],
+        name,
+        arity,
+    )
+    .unwrap()
+}
+
+fn object_only(
+    templates: Vec<yog_script_analyze::ObjectInterfaceTemplate>,
+) -> yog_codegen_ys::interop::ImportMetadata {
+    let mut metadata = native_probe::__yog_import_metadata();
+    metadata.contracts.clear();
+    metadata.requests.clear();
+    metadata.result_contracts.clear();
+    metadata.result_layouts.clear();
+    metadata.object_interfaces = None;
+    metadata.object_templates = Some(templates);
+    metadata
+}
+
+#[test]
+fn object_declarations_are_shared_by_import_snapshot_and_native_check() {
+    use crate::native::{NativeSource, ProjectImports};
+    let template = object_template(
+        "namespace Probe; public interface ICounter<T> { T Next(T delta); }",
+        "ICounter",
+        1,
+    );
+    let metadata = object_only(vec![template.clone()]);
+    let mut imports = ProjectImports::default();
+    imports.add_dependency("counter", &metadata).unwrap();
+    assert!(!imports.is_empty());
+    let path = "interfaces/ns-Probe/type-ICounter.1.ys";
+    let declaration = imports.declarations()[path].to_owned();
+    assert_eq!(imports.declarations().len(), 1);
+    assert_eq!(object_template(&declaration, "ICounter", 1), template);
+
+    // Re-importing the same type through another resolved provider does not
+    // manufacture another nominal declaration or live transport.
+    imports.add_dependency("other-counter", &metadata).unwrap();
+    assert_eq!(imports.declarations().len(), 1);
+    assert_eq!(imports.declarations()[path], declaration);
+    let output = imports
+        .lower(&[NativeSource {
+            name: "Unused.ys",
+            text: "mod Unused { public static i32 Run() => 5; }",
+        }])
+        .unwrap();
+    assert!(!output.code.contains("ICounter"));
+    assert!(!output.requires_sdk());
+
+    let collision = imports.lower(&[NativeSource {
+        name: path,
+        text: "mod Unused { public static i32 Run() => 5; }",
+    }]);
+    assert!(collision.is_err());
+    let shadowed = imports.lower(&[NativeSource {
+        name: "Counter.ys",
+        text: "namespace Other; public interface ICounter<T> { T Next(T delta); }",
+    }]);
+    assert!(
+        shadowed.is_err(),
+        "authored interface must not shadow the canonical import"
+    );
+    let live_call = imports.lower(&[NativeSource {
+        name: "Caller.ys", text: "using Probe; mod Caller { public static i32 Run(ICounter<i32> counter) { return counter.Next(3); } }",
+    }]);
+    assert!(
+        live_call.is_err(),
+        "declaration alone cannot authorize an object call"
+    );
+}
+
+#[test]
+fn object_declaration_conflicts_are_transactional_and_sdk_is_not_redeclared() {
+    use crate::native::ProjectImports;
+    let sdk = object_template("", "ICollection", 1);
+    let custom = object_template(
+        "namespace System.Custom; public interface IWidget { i32 Count(); }",
+        "IWidget",
+        0,
+    );
+    let mut imports = ProjectImports::default();
+    imports
+        .add_dependency("widgets", &object_only(vec![sdk.clone(), custom.clone()]))
+        .unwrap();
+    assert_eq!(imports.declarations().len(), 1);
+    assert!(
+        imports
+            .declarations()
+            .contains_key("interfaces/ns-System/ns-Custom/type-IWidget.0.ys")
+    );
+    let old = imports
+        .declarations()
+        .into_iter()
+        .map(|(n, s)| (n.to_owned(), s.to_owned()))
+        .collect::<BTreeMap<_, _>>();
+    let mut altered = custom.clone();
+    altered.members[0].result = "i64".into();
+    assert!(
+        imports
+            .add_dependency("conflicting", &object_only(vec![altered]))
+            .is_err()
+    );
+    assert!(imports.object_imports("conflicting").is_none());
+    let mut malformed_sdk = sdk;
+    malformed_sdk.members[0].result = "i64".into();
+    assert!(
+        imports
+            .add_dependency("bad-sdk", &object_only(vec![malformed_sdk]))
+            .is_err()
+    );
+    let distinct = object_template(
+        "namespace Other; public interface IWidget { i32 Count(); }",
+        "IWidget",
+        0,
+    );
+    let error = imports
+        .add_dependency("other-widgets", &object_only(vec![distinct]))
+        .unwrap_err();
+    assert!(error.contains("ambiguous dependency interface identity"));
+    let different_arity = object_template(
+        "namespace Other; public interface IWidget<T> { i32 Count(); }",
+        "IWidget",
+        1,
+    );
+    assert!(
+        imports
+            .add_dependency("generic-other", &object_only(vec![different_arity]))
+            .is_err()
+    );
+    let sdk_shadow = object_template(
+        "namespace Other; public interface ICollection { i32 Count(); }",
+        "ICollection",
+        0,
+    );
+    assert!(
+        imports
+            .add_dependency("sdk-shadow", &object_only(vec![sdk_shadow]))
+            .is_err()
+    );
+
+    assert_eq!(
+        imports
+            .declarations()
+            .into_iter()
+            .map(|(n, s)| (n.to_owned(), s.to_owned()))
+            .collect::<BTreeMap<_, _>>(),
+        old
+    );
 }

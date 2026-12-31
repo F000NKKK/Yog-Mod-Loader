@@ -128,11 +128,40 @@ pub(super) fn import_declarations(
     Ok(generated)
 }
 
+/// Prepare the declarations once for all project consumers. Local native
+/// declarations must never overwrite a dependency's generated contract.
+pub(super) fn project_declarations(
+    plans: &[NativeImportPlan],
+    local: &super::LocalBindings,
+) -> Result<BTreeMap<String, String>, String> {
+    let mut generated = import_declarations(plans)?;
+    for (name, source) in local.declarations() {
+        if generated.insert(name, source).is_some() {
+            return Err("local native exports collide with a dependency import".into());
+        }
+    }
+    Ok(generated)
+}
+
 pub(super) fn lower_project_inner(
     files: &[NativeSource<'_>],
     force_runtime: Option<bool>,
     plans: &[NativeImportPlan],
     local: &super::LocalBindings,
+) -> Result<RustSource, Vec<Diagnostic>> {
+    let generated =
+        project_declarations(plans, local).map_err(|detail| native_error("<imports>", detail))?;
+    lower_project_snapshot(files, force_runtime, plans, local, &generated)
+}
+
+/// Consume the exact declaration snapshot already prepared for the editor
+/// and artifact publication, rather than regenerating a second view.
+pub(super) fn lower_project_snapshot(
+    files: &[NativeSource<'_>],
+    force_runtime: Option<bool>,
+    plans: &[NativeImportPlan],
+    local: &super::LocalBindings,
+    generated: &BTreeMap<String, String>,
 ) -> Result<RustSource, Vec<Diagnostic>> {
     if files.is_empty() {
         return Err(native_error(
@@ -141,16 +170,6 @@ pub(super) fn lower_project_inner(
         ));
     }
     let mut files = files.to_vec();
-    let mut generated =
-        import_declarations(plans).map_err(|detail| native_error("<imports>", detail))?;
-    for (name, source) in local.declarations() {
-        if generated.insert(name, source).is_some() {
-            return Err(native_error(
-                "<imports>",
-                "local native exports collide with a dependency import",
-            ));
-        }
-    }
     if files.iter().any(|file| generated.contains_key(file.name)) {
         return Err(native_error(
             "<imports>",
@@ -204,10 +223,10 @@ pub(super) fn lower_project_inner(
         return Err(problems);
     }
     match force_runtime {
-        Some(runtime) => lower_checked(&checked, runtime, plans, &generated, local),
-        None => match lower_checked(&checked, false, plans, &generated, local) {
+        Some(runtime) => lower_checked(&checked, runtime, plans, generated, local),
+        None => match lower_checked(&checked, false, plans, generated, local) {
             Ok(ready) => Ok(ready),
-            Err(_) => lower_checked(&checked, true, plans, &generated, local),
+            Err(_) => lower_checked(&checked, true, plans, generated, local),
         },
     }
 }
@@ -305,6 +324,17 @@ fn lower_checked(
         return Err(native_error("<project>", detail));
     }
     for (file, unit) in checked {
+        // Source-only imported interfaces never define a native symbol.
+        // Preserve the existing collision check for all emitted Rust types
+        // and generated value adapters.
+        let declaration_only_interface = generated.contains_key(file.name)
+            && unit.file.decls.iter().any(|d| {
+                matches!(&d.kind,
+                DeclKind::Type { word, .. } if word.text == "interface")
+            });
+        if declaration_only_interface {
+            continue;
+        }
         for name in global_names(unit) {
             if let Some(previous) = names.insert(name, file.name)
                 && previous != file.name

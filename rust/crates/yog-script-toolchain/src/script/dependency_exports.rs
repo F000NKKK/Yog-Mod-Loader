@@ -477,14 +477,19 @@ yog-api = {{ path = {:?} }}
         imports
             .add_dependency("yog-pipes", &snapshot.metadata)
             .unwrap();
-        let source =
-            fs::read_to_string(vlsi.join("src/cables/services/CableNetworkService.ys")).unwrap();
-        let output = imports
-            .lower(&[NativeSource {
-                name: "CableNetworkService.ys",
-                text: &source,
-            }])
-            .unwrap();
+        // The real service now uses an authored value object for the face
+        // offset. Include its checked declaration, not a synthetic stub.
+        let cable_files = [
+            "src/cables/models/CableFaceOffset.ys",
+            "src/cables/services/CableNetworkService.ys",
+        ];
+        let cable_sources = cable_files.map(|name| fs::read_to_string(vlsi.join(name)).unwrap());
+        let sources = cable_files
+            .iter()
+            .zip(&cable_sources)
+            .map(|(name, text)| NativeSource { name, text })
+            .collect::<Vec<_>>();
+        let output = imports.lower(&sources).unwrap();
         assert!(output.code.contains("yog_verified_import_"));
         verify(
             &graph(&obj, &dependencies, true).unwrap(),

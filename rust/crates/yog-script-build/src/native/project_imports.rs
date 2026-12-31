@@ -1,4 +1,5 @@
 //! Shared project-level Rust import discovery for the build and editor.
+mod object_declarations;
 use std::{
     collections::BTreeMap,
     fs, io,
@@ -14,7 +15,7 @@ use yog_formats::manifest::{ManifestFile, ScriptImport};
 
 use super::{
     NativeImportPlan, NativeSource, RustSource,
-    project::{import_declarations, lower_project_inner},
+    project::{lower_project_snapshot, project_declarations},
 };
 
 /// A dependency resolved by Cargo, with compiled metadata from that exact
@@ -162,12 +163,7 @@ impl ProjectImports {
                 .map_err(|error| format!("script.imports: {}: {error}", entry.address))?,
             );
         }
-        let mut declarations = import_declarations(&plans)?;
-        for (name, source) in local.declarations() {
-            if declarations.insert(name, source).is_some() {
-                return Err("local native exports collide with a dependency import".into());
-            }
-        }
+        let declarations = project_declarations(&plans, &local)?;
         Ok(Self {
             plans,
             local,
@@ -244,13 +240,16 @@ impl ProjectImports {
         });
         let old_len = self.plans.len();
         self.plans.extend(next);
-        match import_declarations(&self.plans).and_then(|mut declarations| {
-            for (name, source) in self.local.declarations() {
-                if declarations.insert(name, source).is_some() {
-                    return Err("local native exports collide with a dependency import".into());
-                }
-            }
-            Ok(declarations)
+        match project_declarations(&self.plans, &self.local).and_then(|mut generated| {
+            object_declarations::extend(
+                &mut generated,
+                self.objects
+                    .iter()
+                    .filter(|(provider, _)| provider.as_str() != mod_id)
+                    .map(|(_, objects)| objects)
+                    .chain(std::iter::once(&objects)),
+            )?;
+            Ok(generated)
         }) {
             Ok(declarations) => {
                 self.declarations = declarations;
@@ -266,8 +265,8 @@ impl ProjectImports {
     }
 
     /// Exact live-object contract index from the same compiled dependency
-    /// snapshot used by value imports and editor discovery. No object proxy
-    /// is advertised to authored code until its lowering is implemented.
+    /// snapshot used by value imports and editor discovery. Declarations
+    /// carry no live proxy or dispatch implementation on their own.
     pub fn object_imports(&self, provider: &str) -> Option<&ObjectImports> {
         self.objects.get(provider)
     }
@@ -301,7 +300,7 @@ impl ProjectImports {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.plans.is_empty() && self.local.is_empty()
+        self.declarations.is_empty()
     }
 
     pub fn declarations(&self) -> BTreeMap<&str, &str> {
@@ -327,7 +326,9 @@ impl ProjectImports {
     }
 
     pub fn lower(&self, files: &[NativeSource<'_>]) -> Result<RustSource, Vec<Diagnostic>> {
-        lower_project_inner(files, None, &self.plans, &self.local)
+        object_declarations::verify(files, &self.declarations, self.objects.values())
+            .map_err(|detail| super::native_error("<imports>", detail))?;
+        lower_project_snapshot(files, None, &self.plans, &self.local, &self.declarations)
     }
 }
 
