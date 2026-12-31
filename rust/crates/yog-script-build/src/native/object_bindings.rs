@@ -4,8 +4,11 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
 };
+use yog_codegen_ys::interop::ImportMetadata;
 use yog_data::Diagnostic;
-use yog_script_analyze::{Env, ObjectClassSlots, ObjectMethodSlot, Type, ast::DeclKind};
+use yog_script_analyze::{
+    Env, ObjectClassSlots, ObjectInterface, ObjectMethodSlot, Type, ast::DeclKind,
+};
 
 use super::{NativeSource, Result, RustSource, emit, lower_project, native_error};
 
@@ -14,6 +17,9 @@ use super::{NativeSource, Result, RustSource, emit, lower_project, native_error}
 pub struct NativeObjectUnit {
     pub authored: RustSource,
     pub bindings: String,
+    /// The compiler derives the dependency snapshot from the same checked
+    /// slots as the provider table, never from a second manual declaration.
+    pub metadata: ImportMetadata,
 }
 
 /// Lower selected concrete exported classes in one checked native unit.
@@ -37,10 +43,59 @@ pub fn lower_object_providers(
             "object provider currently requires a synchronous native-only compilation unit",
         ));
     }
-    let bindings = checked_bindings(files, classes)
-        .and_then(|plans| render(&plans))
-        .map_err(|detail| native_error("<object-providers>", detail))?;
-    Ok(NativeObjectUnit { authored, bindings })
+    let compile = || -> Result<NativeObjectUnit> {
+        let plans = checked_bindings(files, classes)?;
+        let bindings = render(&plans)?;
+        let metadata = metadata(&plans)?;
+        Ok(NativeObjectUnit {
+            authored,
+            bindings,
+            metadata,
+        })
+    };
+    compile().map_err(|detail| native_error("<object-providers>", detail))
+}
+
+/// Deduplicate declarations and live views of multiple concrete providers
+/// without changing their checked method ordering or slot identity.
+fn metadata(plans: &[ObjectClassSlots]) -> Result<ImportMetadata> {
+    let mut views = BTreeMap::new();
+    let mut templates = BTreeMap::new();
+    for plan in plans {
+        for view in &plan.views {
+            let contract = ObjectInterface {
+                identity: view.identity.clone(),
+                members: view
+                    .methods
+                    .iter()
+                    .map(|slot| slot.member.clone())
+                    .collect(),
+            };
+            if let Some(previous) = views.insert(view.identity.clone(), contract.clone())
+                && previous != contract
+            {
+                return Err(format!("conflicting checked object view {}", view.identity));
+            }
+        }
+        for template in &plan.templates {
+            if let Some(previous) = templates.insert(template.identity.clone(), template.clone())
+                && previous != *template
+            {
+                return Err(format!(
+                    "conflicting checked object template {}",
+                    template.identity
+                ));
+            }
+        }
+    }
+    Ok(ImportMetadata {
+        contracts: Vec::new(),
+        requests: Vec::new(),
+        result_contracts: Vec::new(),
+        result_layouts: Vec::new(),
+        object_interfaces: Some(views.into_values().collect()),
+        object_templates: Some(templates.into_values().collect()),
+    })
 }
 
 fn checked_bindings(files: &[NativeSource<'_>], classes: &[&str]) -> Result<Vec<ObjectClassSlots>> {

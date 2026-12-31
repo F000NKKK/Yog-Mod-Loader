@@ -1,7 +1,7 @@
 //! Generated native object tables dispatch actual authored Yog Script methods
 //! through the real SDK, across closed generic views of one class allocation.
 use std::{fs, path::Path, process::Command};
-use yog_script_build::native::{NativeSource, lower_object_providers};
+use yog_script_build::native::{NativeSource, ProjectImports, lower_object_providers};
 
 #[test]
 fn native_object_provider_generated_from_actual_class() {
@@ -59,6 +59,34 @@ fn native_object_provider_generated_from_actual_class() {
         12
     );
     assert_eq!(generated.bindings.matches("OnceLock").count(), 4);
+    // No authored import listing. The same compiled snapshot goes through
+    // dependency discovery and the real checker used by CLI and editor.
+    let bytes = yog_data::to_bytes(&generated.metadata);
+    let decoded = yog_codegen_ys::interop::decode_import_metadata(&bytes).unwrap();
+    assert_eq!(yog_data::to_bytes(&decoded), bytes);
+    let mut imports = ProjectImports::default();
+    imports.add_dependency("test", &decoded).unwrap();
+    let objects = imports.object_imports("test").unwrap();
+    assert_eq!(objects.views().count(), 12);
+    assert_eq!(objects.templates().count(), 2);
+    assert_eq!(imports.editor_sources().len(), 2);
+    for (ty, _) in cases {
+        let identity = format!("IEcho<{ty}>");
+        let signature = format!("{identity}::Echo({ty}):{ty}");
+        assert!(objects.address(&identity, &signature).is_some());
+    }
+    assert!(
+        imports
+            .lower(&[NativeSource {
+                name: "Consumer.ys",
+                text: "mod Consumer { public static i32 Run() => 1; }"
+            }])
+            .is_ok()
+    );
+    let reversed = lower_object_providers(&sources, &["Other", "Echo"]).unwrap();
+    assert_eq!(yog_data::to_bytes(&reversed.metadata), bytes);
+    assert_eq!(reversed.bindings, generated.bindings);
+
     let root = std::env::temp_dir().join(format!("yog-native-object-{}", std::process::id()));
     fs::create_dir_all(root.join("src")).unwrap();
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -109,6 +137,17 @@ fn provider_selection_and_unsupported_ownership_are_checked() {
     let generated =
         lower_object_providers(&files, &["Marker"]).unwrap_or_else(|e| panic!("{e:#?}"));
     assert!(generated.bindings.contains("table.view(\"IMarker\")"));
+    let mut imports = ProjectImports::default();
+    imports.add_dependency("test", &generated.metadata).unwrap();
+    assert_eq!(imports.object_imports("test").unwrap().views().count(), 1);
+    assert!(
+        imports
+            .lower(&[NativeSource {
+                name: "Consumer.ys",
+                text: "mod Consumer { public static i32 Run() => 1; }"
+            }])
+            .is_ok()
+    );
     assert!(generated.bindings.contains("__provide_object_lifetime()"));
     assert!(!generated.bindings.contains("__provide_bound_object_method"));
     for selection in [

@@ -160,6 +160,7 @@ pub fn describe_object_interface_slots(
 pub struct ObjectClassSlots {
     pub identity: String,
     pub views: Vec<ObjectInterfaceSlots>,
+    pub templates: Vec<ObjectInterfaceTemplate>,
 }
 
 /// Project all implemented views of a checked authored class. The class
@@ -448,7 +449,13 @@ impl Checker<'_, '_, '_> {
             .filter(|d| matches!(d.kind, DeclKind::Method(_)))
             .count();
         let mut views = Vec::new();
+        let mut templates = BTreeMap::new();
         for (key, arguments) in interfaces {
+            let template_key = (key.name.clone(), arguments.len());
+            if let std::collections::btree_map::Entry::Vacant(entry) = templates.entry(template_key)
+            {
+                entry.insert(self.object_template(&key.name, arguments.len(), file, others)?);
+            }
             let view =
                 self.object_interface_slots(&Type::Own(key.name, arguments), file, others)?;
             for method in &view.methods {
@@ -464,9 +471,12 @@ impl Checker<'_, '_, '_> {
             views.push(view);
         }
         views.sort_by(|a, b| a.identity.cmp(&b.identity));
+        let mut templates: Vec<_> = templates.into_values().collect();
+        templates.sort_by(|a, b| a.identity.cmp(&b.identity));
         Ok(ObjectClassSlots {
             identity: self.contract_type(&Type::own(class), &definitions)?,
             views,
+            templates,
         })
     }
 

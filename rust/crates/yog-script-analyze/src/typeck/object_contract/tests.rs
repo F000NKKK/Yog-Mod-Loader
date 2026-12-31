@@ -622,6 +622,19 @@ public sealed class Counter : ITop, IMarker {
     assert_eq!(class.identity, "Counter");
     assert_eq!(
         class
+            .templates
+            .iter()
+            .map(|t| t.identity.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Probe.ILeft<$0>",
+            "Probe.IMarker",
+            "Probe.IRight<$0>",
+            "Probe.ITop"
+        ]
+    );
+    assert_eq!(
+        class
             .views
             .iter()
             .map(|view| view.identity.as_str())
