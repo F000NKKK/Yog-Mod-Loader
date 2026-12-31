@@ -5,7 +5,7 @@ use std::{
     fmt::Write,
 };
 use yog_codegen_ys::{
-    interop::{ImportMetadata, RequestBinding},
+    interop::{ImportMetadata, ObjectResultContract, RequestBinding},
     object_import::ObjectImports,
 };
 use yog_data::Diagnostic;
@@ -319,11 +319,22 @@ pub struct NativeObjectConsumer {
 }
 
 type FactoryBinding = Result<(RequestBinding, String)>;
+pub(super) struct ObjectFactory {
+    provider: String,
+    result: ObjectResultContract,
+    request: RequestBinding,
+}
+
+impl ObjectFactory {
+    pub(super) fn project_source(&self, views: &BTreeMap<String, String>) -> Result<String> {
+        super::import_plan::object_factory(&self.provider, &self.result, &self.request, views, true)
+    }
+}
 
 /// Compiler-only native consumer fragments. View names are internal Rust
 /// types; all of them share the same SDK owner rather than own user state.
 pub struct NativeObjectProxies {
-    factories: BTreeMap<String, FactoryBinding>,
+    factories: BTreeMap<String, Result<ObjectFactory>>,
     factory_results: BTreeMap<String, (Type, bool)>,
     view_types: BTreeMap<String, Type>,
     view_lineage: Vec<(Type, Vec<Type>)>,
@@ -337,22 +348,45 @@ impl NativeObjectProxies {
     /// unit. Successful replies contain the ordinary interface facade.
     #[doc(hidden)]
     pub fn factory(&self, address: &str) -> FactoryBinding {
-        self.factories
+        let factory = self
+            .factories
             .get(address)
-            .cloned()
             .ok_or("missing checked live object result")?
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let source = super::import_plan::object_factory(
+            &factory.provider,
+            &factory.result,
+            &factory.request,
+            &self.views,
+            false,
+        )?;
+        Ok((factory.request.clone(), source))
+    }
+
+    pub(super) fn factory_carriers(
+        &self,
+    ) -> impl Iterator<Item = super::import_plan::Carriers<'_>> {
+        self.factories.values().map(|binding| {
+            binding
+                .as_ref()
+                .ok()
+                .map_or_else(Default::default, |factory| {
+                    super::import_plan::Carriers::request(&factory.request)
+                })
+        })
     }
 
     pub(super) fn checked_factories(
         &self,
-    ) -> impl Iterator<Item = (usize, &RequestBinding, &Type, bool, &str)> {
+    ) -> impl Iterator<Item = (usize, &RequestBinding, &Type, bool, &ObjectFactory)> {
         self.factories
             .iter()
             .enumerate()
             .filter_map(|(index, (address, binding))| {
-                let (request, source) = binding.as_ref().ok()?;
+                let factory = binding.as_ref().ok()?;
                 let (view, nullable) = self.factory_results.get(address)?;
-                Some((index, request, view, *nullable, source.as_str()))
+                Some((index, &factory.request, view, *nullable, factory))
             })
     }
 
@@ -380,9 +414,14 @@ impl NativeObjectProxies {
                     .ok_or("missing verified object request")?
                     .as_ref()
                     .map_err(Clone::clone)?;
-                let code =
-                    super::import_plan::object_factory(provider, result, request, &self.views)?;
-                Ok((request.clone(), code))
+                if request.address != result.address || !self.views.contains_key(&result.identity) {
+                    return Err("unmatched live object request or result facade".into());
+                }
+                Ok(ObjectFactory {
+                    provider: provider.to_owned(),
+                    result: result.clone(),
+                    request: request.clone(),
+                })
             })();
             if binding.is_ok()
                 && let Some(view) = self.view_types.get(&result.identity)

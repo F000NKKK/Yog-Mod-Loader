@@ -54,6 +54,51 @@ fn find(tag: String, present: bool) -> Option<yog_api::ObjectLease> {
     Some(open(1))
 }
 
+#[yog_api::yog_export]
+enum FactoryMode {
+    Idle,
+    #[data(rename = "wire-active")]
+    Active,
+}
+#[yog_api::yog_export]
+struct FactoryHeader {
+    #[data(rename = "display-name")]
+    name: String,
+    mode: FactoryMode,
+}
+#[yog_api::yog_export]
+struct FactoryPacket {
+    header: FactoryHeader,
+    data: Vec<u8>,
+}
+#[yog_api::yog_export]
+struct FactoryOnly {
+    header: FactoryHeader,
+    sequence: u64,
+}
+fn verify_header(header: &FactoryHeader) {
+    assert_eq!(header.name, "タグ");
+    assert!(matches!(header.mode, FactoryMode::Active));
+}
+#[yog_api::yog_export]
+fn inspect(packet: FactoryPacket) -> Result<u64, String> {
+    verify_header(&packet.header);
+    assert_eq!(packet.data, vec![255, 7]);
+    Ok(packet.data.iter().map(|v| u64::from(*v)).sum())
+}
+#[yog_api::yog_export]
+fn from_packet(packet: FactoryPacket, marker: String) -> yog_api::ObjectLease {
+    assert_eq!(marker, "marker");
+    assert_eq!(inspect(packet), Ok(262));
+    open(3)
+}
+#[yog_api::yog_export]
+fn from_only(value: FactoryOnly) -> yog_api::ObjectLease {
+    verify_header(&value.header);
+    assert_eq!(value.sequence, u64::MAX);
+    open(5)
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("second") {
         assert!(unsafe { yog_mod_register_v2(&API, c"second".as_ptr()) });

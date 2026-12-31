@@ -3,6 +3,7 @@
 use super::{
     NativeImportPlan, Result,
     emit::{self, Scope},
+    import_plan::Carriers,
 };
 use yog_codegen_ys::interop::{EnumBinding, FieldBinding, RecordBinding, RustLayout};
 use yog_data::schema::ShapeNode;
@@ -30,18 +31,18 @@ pub(super) fn selected<'a>(
 pub(super) fn record<'a>(name: &str, scope: &Scope<'a>) -> Option<&'a RecordBinding> {
     scope
         .classes?
-        .verified_imports
+        .carriers
         .iter()
-        .flat_map(|plan| &plan.generated.binding.records)
+        .flat_map(|carrier| carrier.records)
         .find(|record| record.name == name)
 }
 
 pub(super) fn enumeration<'a>(name: &str, scope: &Scope<'a>) -> Option<&'a EnumBinding> {
     scope
         .classes?
-        .verified_imports
+        .carriers
         .iter()
-        .flat_map(|plan| &plan.generated.binding.enums)
+        .flat_map(|carrier| carrier.enums)
         .find(|enumeration| enumeration.name == name)
 }
 
@@ -72,19 +73,17 @@ pub(super) fn enum_literal(
         return None;
     }
     let classes = scope.classes?;
-    let (index, enumeration) =
-        classes
-            .verified_imports
-            .iter()
-            .enumerate()
-            .find_map(|(i, plan)| {
-                plan.generated
-                    .binding
-                    .enums
-                    .iter()
-                    .find(|e| &e.name == owner)
-                    .map(|e| (i, e))
-            })?;
+    let (index, enumeration) = classes
+        .carriers
+        .iter()
+        .enumerate()
+        .find_map(|(i, carrier)| {
+            carrier
+                .enums
+                .iter()
+                .find(|e| &e.name == owner)
+                .map(|e| (i, e))
+        })?;
     Some((|| {
         if types.conversion(value).is_some() || types.recast(value).is_some() {
             return Err("verified enum requires its exact checked type".into());
@@ -117,16 +116,19 @@ fn loanable(layout: &RustLayout) -> bool {
 
 fn find_record<'a>(
     name: &str,
-    plans: &'a [NativeImportPlan],
-) -> Option<(usize, &'a NativeImportPlan, &'a RecordBinding)> {
-    plans.iter().enumerate().find_map(|(i, plan)| {
-        plan.generated
-            .binding
-            .records
-            .iter()
-            .find(|r| r.name == name)
-            .map(|record| (i, plan, record))
-    })
+    carriers: &[Carriers<'a>],
+) -> Option<(usize, Carriers<'a>, &'a RecordBinding)> {
+    carriers
+        .iter()
+        .copied()
+        .enumerate()
+        .find_map(|(i, carrier)| {
+            carrier
+                .records
+                .iter()
+                .find(|r| r.name == name)
+                .map(|record| (i, carrier, record))
+        })
 }
 
 /// A concrete imported record may own its text and nested finite values
@@ -134,8 +136,8 @@ fn find_record<'a>(
 fn owned_list_record<'a>(
     name: &str,
     scope: &Scope<'a>,
-) -> Option<(usize, &'a NativeImportPlan, &'a RecordBinding)> {
-    let found = find_record(name, scope.classes?.verified_imports)?;
+) -> Option<(usize, Carriers<'a>, &'a RecordBinding)> {
+    let found = find_record(name, &scope.classes?.carriers)?;
     found
         .2
         .fields
@@ -151,8 +153,8 @@ pub(super) fn owned_list_item(item: &Type, scope: &Scope<'_>) -> Option<String> 
     if !args.is_empty() {
         return None;
     }
-    let (_, plan, record) = owned_list_record(name, scope)?;
-    super::import_plan::owned_record_type(plan, record).ok()
+    let (_, carrier, record) = owned_list_record(name, scope)?;
+    super::import_plan::owned_record_type(carrier, record).ok()
 }
 
 pub(super) fn written_owned_list_item(
@@ -166,8 +168,8 @@ pub(super) fn written_owned_list_item(
     if !args.is_empty() {
         return None;
     }
-    let (_, plan, record) = owned_list_record(&name.text, scope)?;
-    super::import_plan::owned_record_type(plan, record).ok()
+    let (_, carrier, record) = owned_list_record(&name.text, scope)?;
+    super::import_plan::owned_record_type(carrier, record).ok()
 }
 
 pub(super) fn construct_owned_list(item: &Type, scope: &Scope<'_>) -> Option<Result<String>> {
@@ -177,7 +179,7 @@ pub(super) fn construct_owned_list(item: &Type, scope: &Scope<'_>) -> Option<Res
     if !args.is_empty() {
         return None;
     }
-    let (index, plan, record) = owned_list_record(name, scope)?;
+    let (index, carrier, record) = owned_list_record(name, scope)?;
     Some((|| {
         scope.require_sdk_dependency()?;
         scope
@@ -188,7 +190,7 @@ pub(super) fn construct_owned_list(item: &Type, scope: &Scope<'_>) -> Option<Res
             .insert((index, record.name.clone()));
         Ok(format!(
             "Vec::<{}>::new()",
-            super::import_plan::owned_record_type(plan, record)?
+            super::import_plan::owned_record_type(carrier, record)?
         ))
     })())
 }
@@ -205,21 +207,14 @@ pub(super) fn owned_list_value(
     if !args.is_empty() || types.of(value) != Some(item) {
         return Err("imported record list requires its exact element type".into());
     }
-    let (_, plan, record) = owned_list_record(name, scope)
+    let (_, carrier, record) = owned_list_record(name, scope)
         .ok_or("imported record list requires finite owned layout")?;
-    Arguments::new(
-        &plan.generated.binding.records,
-        &plan.generated.binding.enums,
-        types,
-        scope,
-        true,
-    )
-    .construct(record, value)
+    Arguments::new(carrier.records, carrier.enums, types, scope, true).construct(record, value)
 }
 
 pub(super) fn readonly_parameter<'a>(
     param: &Param,
-    plans: &'a [NativeImportPlan],
+    carriers: &[Carriers<'a>],
 ) -> Option<(usize, &'a RecordBinding)> {
     let TypeKind::Path { path, args } = &param.ty.kind else {
         return None;
@@ -230,7 +225,7 @@ pub(super) fn readonly_parameter<'a>(
     if param.pass != Some(Pass::In) || !args.is_empty() {
         return None;
     }
-    let (index, _, record) = find_record(&name.text, plans)?;
+    let (index, _, record) = find_record(&name.text, carriers)?;
     record
         .fields
         .iter()
@@ -253,7 +248,7 @@ pub(super) fn loan_argument(
     if !generic.is_empty() {
         return None;
     }
-    let (_, plan, record) = find_record(name, scope.classes?.verified_imports)?;
+    let (_, carrier, record) = find_record(name, &scope.classes?.carriers)?;
     Some((|| {
         if arg.name.is_some()
             || !matches!(arg.pass, None | Some(Pass::In))
@@ -275,13 +270,7 @@ pub(super) fn loan_argument(
                 format!("&{place}")
             });
         }
-        let generator = Arguments::new(
-            &plan.generated.binding.records,
-            &plan.generated.binding.enums,
-            types,
-            scope,
-            false,
-        );
+        let generator = Arguments::new(carrier.records, carrier.enums, types, scope, false);
         Ok(format!("&({})", generator.construct(record, &arg.value)?))
     })())
 }
@@ -392,11 +381,6 @@ pub(super) fn factory_call(
             || types.of(e) != Some(&method.taken_result)
         {
             return Err("object factory requires an exact stateless signature".into());
-        }
-        // Project-owned record carriers must be unified before they can
-        // cross this path. Never silently clone or reinterpret them.
-        if !request.records.is_empty() || !request.enums.is_empty() {
-            return Err("object factory request requires a shared verified carrier".into());
         }
         let generator = Arguments::new(&request.records, &request.enums, types, scope, false);
         let values = generator.checked_values(args, &request.parameters, &method.taken)?;
@@ -766,19 +750,7 @@ pub(super) fn constructed_local(
         return None;
     }
     let classes = scope.classes?;
-    let (index, plan, record) =
-        classes
-            .verified_imports
-            .iter()
-            .enumerate()
-            .find_map(|(i, plan)| {
-                plan.generated
-                    .binding
-                    .records
-                    .iter()
-                    .find(|r| &r.name == name)
-                    .map(|r| (i, plan, r))
-            })?;
+    let (index, carrier, record) = find_record(name, &classes.carriers)?;
     Some((|| {
         if mutable || scope.stateless_mod.is_none() ||
             declared.is_some_and(|declared| !matches!(&declared.kind,
@@ -786,13 +758,7 @@ pub(super) fn constructed_local(
         {
             return Err("verified constructed record requires an immutable exact stateless local".into());
         }
-        let generator = Arguments::new(
-            &plan.generated.binding.records,
-            &plan.generated.binding.enums,
-            types,
-            scope,
-            false,
-        );
+        let generator = Arguments::new(carrier.records, carrier.enums, types, scope, false);
         let code = generator.construct(record, value)?;
         scope.require_sdk_dependency()?;
         classes
@@ -823,11 +789,11 @@ fn authored_list_element(layout: &RustLayout, item: &Type, scope: &Scope<'_>) ->
             Some(format!("({})", fields.join(", ")))
         }
         (RustLayout::Record { name, .. }, Type::Own(source, args)) if args.is_empty() => {
-            let (_, plan, record) = owned_list_record(source, scope)?;
+            let (_, carrier, record) = owned_list_record(source, scope)?;
             if record.wire_name != *name {
                 return None;
             }
-            super::import_plan::owned_record_type(plan, record).ok()
+            super::import_plan::owned_record_type(carrier, record).ok()
         }
         _ => None,
     }

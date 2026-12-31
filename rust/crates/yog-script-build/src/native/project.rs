@@ -396,6 +396,15 @@ fn lower_checked(
         pending_tasks,
         flat_symbol_conflicts: flat_symbol_conflicts(checked, generated),
         verified_imports: plans,
+        carriers: plans
+            .iter()
+            .map(|plan| super::import_plan::Carriers::value(&plan.generated.binding))
+            .chain(
+                objects
+                    .into_iter()
+                    .flat_map(|objects| objects.factory_carriers()),
+            )
+            .collect(),
         object_proxies: objects,
         local_bindings: local.owners(),
         ..Default::default()
@@ -462,6 +471,8 @@ fn lower_checked(
                 plans,
                 &classes.used_verified_imports.borrow(),
                 &classes.used_verified_records.borrow(),
+                &classes.carriers,
+                &classes.used_object_factories.borrow(),
             )
             .map_err(|detail| native_error("<imports>", detail))?,
         );
@@ -469,8 +480,11 @@ fn lower_checked(
             let used = classes.used_object_factories.borrow();
             if !used.is_empty() {
                 prelude.push_str(&objects.code);
-                for (index, _, _, _, source) in objects.checked_factories() {
+                for (index, _, _, _, factory) in objects.checked_factories() {
                     if used.contains(&index) {
+                        let source = factory
+                            .project_source(&objects.views)
+                            .map_err(|detail| native_error("<imports>", detail))?;
                         prelude.push_str(&format!(
                             "mod yog_object_factory_{index} {{\n{source}\n}}\n"
                         ));
@@ -543,19 +557,14 @@ impl<'a> PublicClassMembers<'a> {
                     .iter()
                     .filter(|member| member.has(Modifier::Public))
                     .filter_map(|decl| {
-                        super::stateless_callable(
-                            decl,
-                            &checked.types,
-                            records,
-                            self.verified_imports,
-                        )
+                        super::stateless_callable(decl, &checked.types, records, &self.carriers)
                     })
                     .map(|method| method.name.text.as_str())
                     .collect();
                 self.stateless_mod_methods
                     .insert(name.text.as_str(), public);
                 for method in body.iter().filter_map(|decl| {
-                    super::stateless_callable(decl, &checked.types, records, self.verified_imports)
+                    super::stateless_callable(decl, &checked.types, records, &self.carriers)
                 }) {
                     let borrows: BTreeSet<_> = method
                         .params

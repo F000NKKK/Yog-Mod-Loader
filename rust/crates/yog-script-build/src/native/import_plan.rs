@@ -52,6 +52,7 @@ pub(super) fn object_factory(
     result: &yog_codegen_ys::interop::ObjectResultContract,
     request: &RequestBinding,
     views: &std::collections::BTreeMap<String, String>,
+    project: bool,
 ) -> Result<String> {
     if request.address != result.address {
         return Err("unmatched live object request".into());
@@ -59,18 +60,27 @@ pub(super) fn object_factory(
     let facade = views
         .get(&result.identity)
         .ok_or("missing checked native object result facade")?;
-    let renderer = Renderer::request(request, RecordPlacement::Standalone);
+    let renderer = Renderer::request(
+        request,
+        if project {
+            RecordPlacement::Project
+        } else {
+            RecordPlacement::Standalone
+        },
+    );
     let mut source = String::new();
-    for enumeration in &request.enums {
-        renderer.enumeration(&mut source, &shared_enum_name(enumeration), enumeration);
-    }
-    for record in &request.records {
-        renderer.record(
-            &mut source,
-            &renderer.record_name(&record.wire_name)?,
-            &record.fields,
-            false,
-        )?;
+    if !project {
+        for enumeration in &request.enums {
+            renderer.enumeration(&mut source, &shared_enum_name(enumeration), enumeration);
+        }
+        for record in &request.records {
+            renderer.record(
+                &mut source,
+                &renderer.record_name(&record.wire_name)?,
+                &record.fields,
+                false,
+            )?;
+        }
     }
     let (parameters, args) = renderer.request_source(&mut source, &request.parameters)?;
     let (_, symbol) = yog_ids::split(&result.address);
@@ -111,6 +121,8 @@ pub(super) fn project_adapters(
     plans: &[NativeImportPlan],
     used: &BTreeSet<usize>,
     local_records: &BTreeSet<(usize, String)>,
+    carriers: &[Carriers<'_>],
+    used_factories: &BTreeSet<usize>,
 ) -> Result<String> {
     let mut records = String::new();
     let mut seen = BTreeSet::new();
@@ -121,16 +133,19 @@ pub(super) fn project_adapters(
             collect_record_names(layout, &mut typed_records);
         }
     }
-    let mut adapters = String::new();
-    for &index in used {
-        let binding = &plans[index].generated.binding;
-        let renderer = Renderer::value(binding, RecordPlacement::Project);
-        for enumeration in &binding.enums {
+    for index in used
+        .iter()
+        .copied()
+        .chain(used_factories.iter().map(|index| plans.len() + index))
+    {
+        let binding = carriers[index];
+        let renderer = Renderer(binding, RecordPlacement::Project);
+        for enumeration in binding.enums {
             if seen.insert(enumeration.name.clone()) {
                 renderer.enumeration(&mut records, &shared_enum_name(enumeration), enumeration);
             }
         }
-        for record in &binding.records {
+        for record in binding.records {
             if seen.insert(record.name.clone()) {
                 renderer.record(
                     &mut records,
@@ -140,6 +155,11 @@ pub(super) fn project_adapters(
                 )?;
             }
         }
+    }
+    let mut adapters = String::new();
+    for &index in used {
+        let binding = &plans[index].generated.binding;
+        let renderer = Renderer::value(binding, RecordPlacement::Project);
         let adapter = renderer.render(binding, &plans[index].success_shape)?;
         writeln!(
             adapters,
@@ -148,8 +168,8 @@ pub(super) fn project_adapters(
         .unwrap();
     }
     for (index, name) in local_records {
-        let binding = &plans[*index].generated.binding;
-        let renderer = Renderer::value(binding, RecordPlacement::Project);
+        let binding = carriers[*index];
+        let renderer = Renderer(binding, RecordPlacement::Project);
         if let Some(enumeration) = binding.enums.iter().find(|e| &e.name == name) {
             if seen.insert(name.clone()) {
                 renderer.enumeration(&mut records, &shared_enum_name(enumeration), enumeration);
@@ -182,8 +202,8 @@ pub(super) fn shared_record_name(record: &RecordBinding) -> String {
 
 /// Authored values, request arguments and replies all instantiate the same
 /// recursive schema renderer. Ownership changes storage, not the wire type.
-pub(super) fn owned_record_type(plan: &NativeImportPlan, record: &RecordBinding) -> Result<String> {
-    Renderer::value(&plan.generated.binding, RecordPlacement::Authored).record_type(
+pub(super) fn owned_record_type(carrier: Carriers<'_>, record: &RecordBinding) -> Result<String> {
+    Renderer(carrier, RecordPlacement::Authored).record_type(
         &format!("yog_verified_records::{}", shared_record_name(record)),
         &record.fields,
         TextStorage::Owned,
@@ -191,10 +211,10 @@ pub(super) fn owned_record_type(plan: &NativeImportPlan, record: &RecordBinding)
 }
 
 pub(super) fn borrowed_record_type(
-    plan: &NativeImportPlan,
+    carrier: Carriers<'_>,
     record: &RecordBinding,
 ) -> Result<String> {
-    Renderer::value(&plan.generated.binding, RecordPlacement::Authored).record_type(
+    Renderer(carrier, RecordPlacement::Authored).record_type(
         &format!("yog_verified_records::{}", shared_record_name(record)),
         &record.fields,
         TextStorage::Borrowed,
@@ -267,32 +287,37 @@ fn with_generics(name: &str, generics: Vec<String>) -> String {
     }
 }
 
-struct Carriers<'a> {
-    records: &'a [RecordBinding],
-    enums: &'a [EnumBinding],
+#[derive(Clone, Copy, Default)]
+pub(super) struct Carriers<'a> {
+    pub records: &'a [RecordBinding],
+    pub enums: &'a [EnumBinding],
+}
+
+impl<'a> Carriers<'a> {
+    pub(super) fn value(binding: &'a ResultBinding) -> Self {
+        Self {
+            records: &binding.records,
+            enums: &binding.enums,
+        }
+    }
+
+    pub(super) fn request(binding: &'a RequestBinding) -> Self {
+        Self {
+            records: &binding.records,
+            enums: &binding.enums,
+        }
+    }
 }
 
 struct Renderer<'a>(Carriers<'a>, RecordPlacement);
 
 impl<'a> Renderer<'a> {
     fn value(binding: &'a ResultBinding, placement: RecordPlacement) -> Self {
-        Self(
-            Carriers {
-                records: &binding.records,
-                enums: &binding.enums,
-            },
-            placement,
-        )
+        Self(Carriers::value(binding), placement)
     }
 
     fn request(binding: &'a RequestBinding, placement: RecordPlacement) -> Self {
-        Self(
-            Carriers {
-                records: &binding.records,
-                enums: &binding.enums,
-            },
-            placement,
-        )
+        Self(Carriers::request(binding), placement)
     }
 }
 

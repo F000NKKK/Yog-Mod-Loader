@@ -254,11 +254,6 @@ impl ProjectImports {
             if objects.result(address).is_some() {
                 let reason = match &object_requests[address] {
                     Err(reason) => Some(reason.clone()),
-                    Ok(request) if !request.records.is_empty() || !request.enums.is_empty() => {
-                        Some(
-                            "live object factory requires a shared verified request carrier".into(),
-                        )
-                    }
                     Ok(_) => None,
                 };
                 if let Some(reason) = reason {

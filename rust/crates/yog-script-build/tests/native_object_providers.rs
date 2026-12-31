@@ -4,11 +4,40 @@ use std::{fs, path::Path, process::Command};
 use yog_script_build::native::{NativeSource, ProjectImports, lower_object_providers};
 
 // Compiled SDK request metadata, not request shapes inferred from source.
-use yog_api::{ObjectLease, import};
+use yog_api::{ObjectLease, import, yog_export};
+
+#[yog_export]
+enum FactoryMode {
+    Idle,
+    #[data(rename = "wire-active")]
+    Active,
+}
+
+#[yog_export]
+struct FactoryHeader {
+    #[data(rename = "display-name")]
+    name: String,
+    mode: FactoryMode,
+}
+
+#[yog_export]
+struct FactoryPacket {
+    header: FactoryHeader,
+    data: Vec<u8>,
+}
+
+#[yog_export]
+struct FactoryOnly {
+    header: FactoryHeader,
+    sequence: u64,
+}
 import! {
     from "test" {
         pub fn open(value: i32) -> ObjectLease;
         pub fn find(tag: String, present: bool) -> Option<ObjectLease>;
+        pub fn from_packet(packet: FactoryPacket, marker: String) -> ObjectLease;
+        pub fn from_only(value: FactoryOnly) -> ObjectLease;
+        pub fn inspect(packet: FactoryPacket) -> std::result::Result<u64, String>;
     }
 }
 import! {
@@ -152,6 +181,16 @@ fn native_object_provider_generated_from_actual_class() {
             identity: "ICombined".into(),
             nullable: true,
         },
+        yog_api::event::bus::ObjectResultContract {
+            address: "test:from_packet".into(),
+            identity: "ICombined".into(),
+            nullable: false,
+        },
+        yog_api::event::bus::ObjectResultContract {
+            address: "test:from_only".into(),
+            identity: "ICombined".into(),
+            nullable: false,
+        },
     ]);
     let mut factory_imports = ProjectImports::default();
     factory_imports
@@ -159,6 +198,12 @@ fn native_object_provider_generated_from_actual_class() {
         .unwrap();
     assert!(!factory_imports.unsupported().contains_key("test:open"));
     assert!(!factory_imports.unsupported().contains_key("test:find"));
+    assert!(
+        !factory_imports
+            .unsupported()
+            .contains_key("test:from_packet")
+    );
+    assert!(!factory_imports.unsupported().contains_key("test:from_only"));
     let generated_declarations = factory_imports.editor_sources();
     let factory_decl = generated_declarations
         .iter()
@@ -258,11 +303,51 @@ fn native_object_provider_generated_from_actual_class() {
         "{error:?}"
     );
 
+    let compound = NativeSource {
+        name: "Compound.ys",
+        text: r#"using System.Collections.Generic;
+mod Compound {
+    public static i32 RunCompound(string name) {
+        let mut data = new List<u8>();
+        data.Add(255u8);
+        data.Add(7u8);
+        let packet = new FactoryPacket(new FactoryHeader(name, FactoryMode.Active), move data);
+        let inspected = Test.Inspect(packet);
+        if (inspected == null || inspected.IsErr() || inspected.Unwrap() != 262u64) { return -1; }
+        let mut owner = Test.FromPacket(packet, "marker");
+        let reflected = Reader.Combined(ref owner);
+        return Reader.Count(in owner) + reflected - 55;
+    }
+    public static i32 FactoryOnlyValue(string name) {
+        let value = new FactoryOnly(new FactoryHeader(name, FactoryMode.Active), 18446744073709551615u64);
+        let owner = Test.FromOnly(value);
+        return Reader.Count(in owner);
+    }
+}"#,
+    };
     let ordinary = factory_imports.lower(&[NativeSource {
         name: "Runner.ys",
         text: "mod Runner { public static i32 Run(i32 seed) { let mut view = Test.Open(seed); let first = view.Echo(55); let mut next = move view; let second = Reader.Combined(ref next); return Reader.Count(in next) + first + second - 110; } public static i32 RunSecond(i32 seed) { let mut view = Second.Open(seed); let echoed = Reader.Combined(ref view); return view.Count() + echoed - 55; } public static i32 RunOptional(string tag, bool present) { let view = Test.Find(tag, present); let mut next = move view; if (next != null) { let echoed = Reader.Combined(ref next); return Reader.Count(in next) + next.Count() + echoed - 57; } return -1; } public static bool Missing() => Test.Find(\"none\", false) == null; }",
-    }, reader]).unwrap_or_else(|e| panic!("{e:#?}"));
+    }, reader, compound]).unwrap_or_else(|e| panic!("{e:#?}"));
     assert!(ordinary.requires_sdk());
+    for name in ["FactoryHeader", "FactoryPacket", "FactoryOnly"] {
+        assert_eq!(
+            ordinary
+                .code
+                .matches(&format!("pub struct YogImportWire{name}"))
+                .count(),
+            1
+        );
+    }
+    assert_eq!(
+        ordinary
+            .code
+            .matches("pub enum YogImportWireFactoryMode")
+            .count(),
+        1
+    );
+    assert!(!ordinary.code.contains("v_packet.clone()"));
+
     assert!(ordinary.code.contains("let mut v_next = v_view;"));
     assert!(!ordinary.code.contains("v_view.clone()"));
     assert!(
@@ -408,7 +493,7 @@ fn native_object_provider_generated_from_actual_class() {
         .replace("// LOCAL_CALLS", &local_calls)
         .replace("// PRIMITIVE_CALLS", &calls)
         .replace("// PROXY_CALLS", &proxy_calls)
-        .replace("// ORDINARY_TEST", "assert_eq!(ordinary::ys_Run(17), 19); assert_eq!(ordinary::ys_RunOptional(\"none\", false), -1); assert_eq!(ordinary::ys_RunOptional(\"タグ\", true), 2); assert!(ordinary::ys_Missing()); assert_eq!(FIND_CALLS.load(std::sync::atomic::Ordering::Relaxed), 3);")
+        .replace("// ORDINARY_TEST", "assert_eq!(ordinary::ys_Run(17), 19); assert_eq!(ordinary::ys_RunOptional(\"none\", false), -1); assert_eq!(ordinary::ys_RunOptional(\"タグ\", true), 2); assert!(ordinary::ys_Missing()); assert_eq!(FIND_CALLS.load(std::sync::atomic::Ordering::Relaxed), 3); assert_eq!(ordinary::ys_RunCompound(\"タグ\"), 4); assert_eq!(ordinary::ys_FactoryOnlyValue(\"タグ\"), 5);")
         .replace(
             "// ORDINARY_SECOND",
             "assert_eq!(ordinary::ys_RunSecond(17), 18); assert!(std::panic::catch_unwind(ordinary::ys_Missing).is_err()); assert_eq!(FIND_CALLS.load(std::sync::atomic::Ordering::Relaxed), 0);",
