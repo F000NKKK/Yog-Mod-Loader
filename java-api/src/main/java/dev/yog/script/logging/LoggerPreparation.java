@@ -6,19 +6,30 @@ public final class LoggerPreparation implements dev.yog.script.IDisposable {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void $describe(dev.yog.script.reflection.TypeDescription d) {
         d.Interface(dev.yog.script.Type.Of(dev.yog.script.IDisposable.class));
-        d.Field("_active", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Atomic.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) }), o -> ((dev.yog.script.logging.LoggerPreparation) o)._active, null);
-        d.Constructor(0, a -> new dev.yog.script.logging.LoggerPreparation((dev.yog.script.threading.Atomic) a[0])).Takes("active", dev.yog.script.Type.Of(dev.yog.script.threading.Atomic.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class) }), false);
+        d.Field("_finished", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Signal.class), o -> ((dev.yog.script.logging.LoggerPreparation) o)._finished, null);
+        d.Field("_owner", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.host.Int32.class), o -> ((dev.yog.script.logging.LoggerPreparation) o)._owner, null);
+        d.Property("IsCompleted", 0, dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class), o -> ((dev.yog.script.logging.LoggerPreparation) o).IsCompleted(), null);
+        d.Method("Wait", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.logging.LoggerPreparation) o).Wait(); return null; }).Returns(dev.yog.script.Type.Of(Void.class));
         d.Method("Dispose", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.logging.LoggerPreparation) o).Dispose(); return null; }).Returns(dev.yog.script.Type.Of(Void.class));
+        d.Constructor(0, a -> new dev.yog.script.logging.LoggerPreparation());
     }
-    public dev.yog.script.threading.Atomic<Boolean> _active;
-    public LoggerPreparation(dev.yog.script.threading.Atomic<Boolean> active) {
+    public dev.yog.script.threading.Signal _finished;
+    public int _owner;
+    public LoggerPreparation() {
         super();
-        _active = active;
-        if (_active.CompareExchange(false, true, dev.yog.script.threading.MemoryOrder.SeqCst)) {
-            dev.yog.script.Ys.panic(String.valueOf("the logger factory is creating provider loggers"), "LoggerPreparation.ys:14");
+        this._finished = new dev.yog.script.threading.Signal(false, false);
+        this._owner = dev.yog.script.threading.Thread.CurrentThread().ManagedThreadId();
+    }
+    public boolean IsCompleted() {
+        return _finished.IsSet();
+    }
+    public void Wait() {
+        if (((((int) (_owner)) == ((int) (dev.yog.script.threading.Thread.CurrentThread().ManagedThreadId()))) && (!_finished.IsSet()))) {
+            dev.yog.script.Ys.panic(String.valueOf("the logger factory is creating provider loggers"), "LoggerPreparation.ys:15");
         }
+        _finished.Wait();
     }
     public void Dispose() {
-        _active.Store(false, dev.yog.script.threading.MemoryOrder.SeqCst);
+        _finished.Set();
     }
 }

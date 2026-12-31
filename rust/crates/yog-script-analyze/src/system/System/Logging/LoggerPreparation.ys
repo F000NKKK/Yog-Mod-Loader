@@ -2,18 +2,20 @@ namespace System.Logging;
 
 using System.Threading;
 
-/// A factory's provider initialization transaction is not reentrant.
-/// The caller holds the state lock; this lease is released even on failure.
-/// Cached category reads do not enter a new transaction.
-internal sealed class LoggerPreparation : IDisposable {
-    private readonly Atomic<bool> _active;
+/// One reserved factory mutation, independent of the state lock. Cached
+/// category reads can proceed while user callbacks prepare attachments.
+internal readonly sealed class LoggerPreparation : IDisposable {
+    private readonly Signal _finished = new Signal();
+    private readonly i32 _owner = Thread.CurrentThread.ManagedThreadId;
 
-    public LoggerPreparation(Atomic<bool> active) {
-        _active = active;
-        if (_active.CompareExchange(false, true)) {
+    public readonly bool IsCompleted => _finished.IsSet;
+
+    public readonly void Wait() {
+        if (_owner == Thread.CurrentThread.ManagedThreadId && !_finished.IsSet) {
             panic!("the logger factory is creating provider loggers");
         }
+        _finished.Wait();
     }
 
-    public void Dispose() => _active.Store(false);
+    public void Dispose() => _finished.Set();
 }

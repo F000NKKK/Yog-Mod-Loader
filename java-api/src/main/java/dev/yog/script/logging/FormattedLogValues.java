@@ -38,23 +38,25 @@ public final class FormattedLogValues implements dev.yog.script.collections.gene
     }
     private static dev.yog.script.logging.LogValuesFormatter Formatter(String format) {
         dev.yog.script.logging.LogValuesFormatter found = null;
-        var $t2 = _formatters.Enter();
-        dev.yog.script.collections.generic.Dictionary<String, dev.yog.script.logging.LogValuesFormatter> cache = $t2.Value();
-        try {
-            found = cache.TryGetValue(format);
-            if (java.util.Objects.equals(found, null)) {
-                final var made = new dev.yog.script.logging.LogValuesFormatter(format);
-                if ((cache.Count() < MaxCachedFormatters)) {
-                    var $t3 = cache;
-                    var $t4 = format;
-                    $t3.set_Item($t4, made);
+         {
+            var $t2 = _formatters.Enter();
+            dev.yog.script.collections.generic.Dictionary<String, dev.yog.script.logging.LogValuesFormatter> cache = $t2.Value();
+            try {
+                found = cache.TryGetValue(format);
+                if (java.util.Objects.equals(found, null)) {
+                    final var made = new dev.yog.script.logging.LogValuesFormatter(format);
+                    if ((cache.Count() < MaxCachedFormatters)) {
+                        var $t3 = cache;
+                        var $t4 = format;
+                        $t3.set_Item($t4, made);
+                    }
+                    found = made;
                 }
-                found = made;
             }
-        }
-        finally {
-            $t2.set_Value(cache);
-            $t2.Dispose();
+            finally {
+                $t2.set_Value(cache);
+                $t2.Dispose();
+            }
         }
         return (((Object) (found) instanceof dev.yog.script.logging.LogValuesFormatter $t5) ? $t5 : new dev.yog.script.logging.LogValuesFormatter(format));
     }

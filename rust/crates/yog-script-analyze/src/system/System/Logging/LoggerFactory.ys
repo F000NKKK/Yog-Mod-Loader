@@ -17,7 +17,7 @@ public readonly sealed class LoggerFactory : ILoggerFactory, IAsyncDisposable {
         public readonly Dictionary<string, AggregateLogger> Loggers = new Dictionary<string, AggregateLogger>();
         public LoggerFilterOptions Options = new LoggerFilterOptions();
         public Task? Closing;
-        public readonly Atomic<bool> Preparing = new Atomic<bool>(false);
+        public LoggerPreparation? Preparing;
     }
 
     public LoggerFactory() {
@@ -52,51 +52,76 @@ public readonly sealed class LoggerFactory : ILoggerFactory, IAsyncDisposable {
                 panic!("the logger factory is disposed");
             }
             let made = s.Loggers.TryGetValue(categoryName);
-            if (made != null) {
-                return made;
+            if (made != null) { return made; }
+        }
+        using (let mut preparation = BeginPreparation()) {
+            let mut providers = new List<ILoggerProvider>();
+            let mut options: LoggerFilterOptions? = null;
+            lock (_state, ref let s) {
+                // A competing creation may have published while we waited.
+                let made = s.Loggers.TryGetValue(categoryName);
+                if (made != null) { return made; }
+                providers.AddRange(s.Providers);
+                options = s.Options;
             }
-            using (let mut preparation = new LoggerPreparation(s.Preparing)) {
-                let logger = new AggregateLogger(categoryName, s.Options.CaptureScopes ? _scopes : null);
-                foreach (let p in s.Providers) {
-                    logger.Add(new ProviderLogger(in p, categoryName, in s.Options));
-                }
+            if (options == null) { panic!("missing factory options"); }
+            let logger = new AggregateLogger(categoryName, options.CaptureScopes ? _scopes : null);
+            foreach (let p in providers) {
+                logger.Add(new ProviderLogger(in p, categoryName, in options));
+            }
+            lock (_state, ref let s) {
                 s.Loggers[categoryName] = logger;
-                return logger;
             }
+            return logger;
         }
     }
 
     public readonly void AddProvider(ILoggerProvider provider) {
-        if (provider is ISupportExternalScope supports) {
-            // Reject reentrant mutation before giving a provider scopes,
-            // but invoke SetScopeProvider outside the factory state lock.
-            lock (_state, ref let admission) {
-                if (admission.Closing != null) {
-                    panic!("the logger factory is disposed");
-                }
-                if (admission.Preparing.Load()) {
-                    panic!("the logger factory is creating provider loggers");
-                }
+        using (let mut preparation = BeginPreparation()) {
+            if (provider is ISupportExternalScope supports) {
+                supports.SetScopeProvider(_scopes);
             }
-            supports.SetScopeProvider(_scopes);
-        }
-        lock (_state, ref let s) {
-            if (s.Closing != null) {
-                panic!("the logger factory is disposed");
-            }
-            using (let mut preparation = new LoggerPreparation(s.Preparing)) {
-                // Prepare every category before publishing any attachment. A
-                // provider that fails while creating one logger must not leak
-                // into earlier categories or be owned by this factory.
-                let mut pending = new List<(AggregateLogger, ProviderLogger)>();
+            let mut categories = new List<(string, AggregateLogger)>();
+            let mut options: LoggerFilterOptions? = null;
+            lock (_state, ref let s) {
                 foreach (let entry in s.Loggers) {
-                    pending.Add((entry.Value, new ProviderLogger(in provider, entry.Key, in s.Options)));
+                    categories.Add((entry.Key, entry.Value));
                 }
+                options = s.Options;
+            }
+            if (options == null) { panic!("missing factory options"); }
+            // Prepare every category before publishing any attachment.
+            let mut pending = new List<(AggregateLogger, ProviderLogger)>();
+            foreach (let entry in categories) {
+                pending.Add((entry.Item2, new ProviderLogger(in provider, entry.Item1, in options)));
+            }
+            lock (_state, ref let s) {
                 foreach (let attachment in pending) {
                     attachment.Item1.Add(attachment.Item2);
                 }
                 s.Providers.Add(move provider);
             }
+        }
+    }
+
+    /// Reserve exactly one mutation; wait for its predecessor outside the
+    /// state lock, then check admission again. A callback can read cached
+    /// categories, but cannot recursively start a preparation on its thread.
+    private readonly LoggerPreparation BeginPreparation() {
+        while (true) {
+            let mut predecessor: LoggerPreparation? = null;
+            lock (_state, ref let s) {
+                if (s.Closing != null) {
+                    panic!("the logger factory is disposed");
+                }
+                if (s.Preparing == null || s.Preparing.IsCompleted) {
+                    let next = new LoggerPreparation();
+                    s.Preparing = next;
+                    return next;
+                }
+                predecessor = s.Preparing;
+            }
+            if (predecessor != null) { predecessor.Wait(); }
         }
     }
 
@@ -109,7 +134,7 @@ public readonly sealed class LoggerFactory : ILoggerFactory, IAsyncDisposable {
         let mut completion: Task? = null;
         lock (_state, ref let s) {
             if (s.Closing != null) { return s.Closing; }
-            if (s.Preparing.Load()) {
+            if (s.Preparing != null && !s.Preparing.IsCompleted) {
                 panic!("the logger factory is creating provider loggers");
             }
             if (s.Providers.Count == 0) {

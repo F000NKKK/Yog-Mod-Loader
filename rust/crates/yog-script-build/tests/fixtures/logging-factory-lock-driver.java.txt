@@ -29,6 +29,37 @@
             local.Dispose();
         });
         if (!onWorker.Wait(dev.yog.script.TimeSpan.FromSeconds(4))) return "sync worker blocked";
+        // Both provider creation paths call arbitrary user code. The provider
+        // synchronously waits for a separate worker to read an existing logger.
+        var preparing = new dev.yog.script.logging.LoggerFactory();
+        var cached = preparing.CreateLogger("cached");
+        var creations = new java.util.concurrent.atomic.AtomicInteger();
+        var provider = new dev.yog.script.logging.ILoggerProvider() {
+            public dev.yog.script.logging.ILogger CreateLogger(String category) {
+                try {
+                    var existing = pool.submit(() -> preparing.CreateLogger("cached"));
+                    if (existing.get(2, java.util.concurrent.TimeUnit.SECONDS) != cached)
+                        throw new IllegalStateException("cached logger identity changed");
+                    var rejected = pool.submit(() -> {
+                        try { preparing.Dispose(); return false; }
+                        catch (RuntimeException expected) { return true; }
+                    });
+                    if (!rejected.get(2, java.util.concurrent.TimeUnit.SECONDS))
+                        throw new IllegalStateException("close admitted during preparation");
+                    creations.incrementAndGet();
+                    return dev.yog.script.logging.NullLogger.Instance;
+                } catch (Exception failure) {
+                    throw new IllegalStateException("provider creation held admission lock", failure);
+                }
+            }
+            public void Dispose() {}
+        };
+        preparing.AddProvider(provider);
+        if (creations.get() != 1) return "attachment preparation";
+        var created = preparing.CreateLogger("new");
+        if (creations.get() != 2 || preparing.CreateLogger("new") != created)
+            return "category preparation";
+        preparing.Dispose();
         return "PASS";
     } finally { pool.shutdownNow(); }
 }).get()

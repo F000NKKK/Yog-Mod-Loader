@@ -458,13 +458,15 @@ fn lock_statements_hold_and_write_back() {
                        lock (l) { }\n\
                        let mut seen = 0;\n\
                        lock (l, ref let n) { seen = n; }\n\
+                       lock (l, ref let n) { n += 5; }\n\
+                       lock (l, ref let n) { seen = n; }\n\
                        return after + \" \" + seen;\n\
                    }\n\
                }\n";
     let Some(out) = support::run(&[("K.ys", src)], "t.KScript.K.Run()") else {
         return;
     };
-    assert_eq!(out, "1001 1001");
+    assert_eq!(out, "1001 1006");
 }
 
 /// A constructor's `params`: the arguments past the others packed, an

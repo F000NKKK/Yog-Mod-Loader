@@ -57,6 +57,7 @@
     provider.fail=false;
     var retry=(dev.yog.script.logging.AggregateLogger)factory.CreateLogger("failed");
     if(retry.Loggers().length!=2)return "failed reservation remained active";
+    var callsBeforeConcurrent=provider.calls;
     var workers=java.util.concurrent.Executors.newFixedThreadPool(4);
     try {
         var requests=new java.util.ArrayList<java.util.concurrent.Future<dev.yog.script.logging.ILogger>>();
@@ -66,6 +67,8 @@
             return "concurrent category identity";
         if(((dev.yog.script.logging.AggregateLogger)reference).Loggers().length!=2)
             return "concurrent providers missing";
+        if(provider.calls!=callsBeforeConcurrent+1)
+            return "duplicate category preparation: "+(provider.calls-callsBeforeConcurrent);
     } catch(Exception failure) {return failure.toString();}
     finally {workers.shutdownNow();}
     factory.Dispose();

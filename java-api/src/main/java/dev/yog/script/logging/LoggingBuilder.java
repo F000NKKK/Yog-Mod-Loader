@@ -21,49 +21,57 @@ public final class LoggingBuilder implements dev.yog.script.logging.ILoggingBuil
         this.Filters = dev.yog.script.Type.made(new dev.yog.script.threading.Lock<dev.yog.script.logging.LoggerFilterOptions>(new dev.yog.script.logging.LoggerFilterOptions()), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.LoggerFilterOptions.class) });
     }
     public void AddProvider(dev.yog.script.logging.ILoggerProvider provider) {
-        var $t1 = _providers.Enter();
-        dev.yog.script.collections.generic.List<dev.yog.script.logging.ILoggerProvider> all = $t1.Value();
-        try {
-            all.Add(provider);
-        }
-        finally {
-            $t1.set_Value(all);
-            $t1.Dispose();
+         {
+            var $t1 = _providers.Enter();
+            dev.yog.script.collections.generic.List<dev.yog.script.logging.ILoggerProvider> all = $t1.Value();
+            try {
+                all.Add(provider);
+            }
+            finally {
+                $t1.set_Value(all);
+                $t1.Dispose();
+            }
         }
     }
     public void ClearProviders() {
-        var $t2 = _providers.Enter();
-        dev.yog.script.collections.generic.List<dev.yog.script.logging.ILoggerProvider> all = $t2.Value();
-        try {
-            all.Clear();
-        }
-        finally {
-            $t2.set_Value(all);
-            $t2.Dispose();
+         {
+            var $t2 = _providers.Enter();
+            dev.yog.script.collections.generic.List<dev.yog.script.logging.ILoggerProvider> all = $t2.Value();
+            try {
+                all.Clear();
+            }
+            finally {
+                $t2.set_Value(all);
+                $t2.Dispose();
+            }
         }
     }
     public dev.yog.script.logging.LoggerFactory Build() {
         var providers = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.logging.ILoggerProvider>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.ILoggerProvider.class) });
-        var $t3 = _providers.Enter();
-        dev.yog.script.collections.generic.List<dev.yog.script.logging.ILoggerProvider> all = $t3.Value();
-        try {
-            providers.AddRange(all);
-        }
-        finally {
-            $t3.set_Value(all);
-            $t3.Dispose();
+         {
+            var $t3 = _providers.Enter();
+            dev.yog.script.collections.generic.List<dev.yog.script.logging.ILoggerProvider> all = $t3.Value();
+            try {
+                providers.AddRange(all);
+            }
+            finally {
+                $t3.set_Value(all);
+                $t3.Dispose();
+            }
         }
         var options = new dev.yog.script.logging.LoggerFilterOptions();
-        var $t4 = Filters().Enter();
-        dev.yog.script.logging.LoggerFilterOptions o = $t4.Value();
-        try {
-            options.MinLevel = o.MinLevel;
-            options.CaptureScopes = o.CaptureScopes;
-            options.Rules.AddRange(o.Rules);
-        }
-        finally {
-            $t4.set_Value(o);
-            $t4.Dispose();
+         {
+            var $t4 = Filters().Enter();
+            dev.yog.script.logging.LoggerFilterOptions o = $t4.Value();
+            try {
+                options.MinLevel = o.MinLevel;
+                options.CaptureScopes = o.CaptureScopes;
+                options.Rules.AddRange(o.Rules);
+            }
+            finally {
+                $t4.set_Value(o);
+                $t4.Dispose();
+            }
         }
         return new dev.yog.script.logging.LoggerFactory(providers, options);
     }

@@ -13,6 +13,9 @@ use yog_script_ids::members::{DISPOSE, ENTER, VALUE};
 
 impl Gen<'_> {
     pub(crate) fn lock_stmt(&mut self, target: &Expr, value: Option<&Name>, body: &Stmt) {
+        // The acquired value is scoped to this statement, not its containing
+        // method. In particular a later lock may declare the same YS name.
+        self.code.open("");
         let lock = self.expr(target);
         let guard = self.temp();
         self.code.line(format!("{VAR} {guard} = {lock}.{ENTER}();"));
@@ -40,6 +43,7 @@ impl Gen<'_> {
             ));
         }
         self.code.line(format!("{guard}.{DISPOSE}();"));
+        self.code.close("");
         self.code.close("");
     }
 }

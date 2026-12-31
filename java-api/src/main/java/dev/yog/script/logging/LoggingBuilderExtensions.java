@@ -17,14 +17,16 @@ public class LoggingBuilderExtensions {
         super();
     }
     public static dev.yog.script.logging.ILoggingBuilder SetMinimumLevel(dev.yog.script.logging.ILoggingBuilder builder, dev.yog.script.logging.LogLevel level) {
-        var $t1 = builder.Filters().Enter();
-        dev.yog.script.logging.LoggerFilterOptions o = $t1.Value();
-        try {
-            o.MinLevel = level;
-        }
-        finally {
-            $t1.set_Value(o);
-            $t1.Dispose();
+         {
+            var $t1 = builder.Filters().Enter();
+            dev.yog.script.logging.LoggerFilterOptions o = $t1.Value();
+            try {
+                o.MinLevel = level;
+            }
+            finally {
+                $t1.set_Value(o);
+                $t1.Dispose();
+            }
         }
         return builder;
     }
@@ -48,14 +50,16 @@ public class LoggingBuilderExtensions {
         return dev.yog.script.logging.LoggingBuilderExtensions.Rule(builder, $typeTProvider.FullName(), category, level, null);
     }
     private static dev.yog.script.logging.ILoggingBuilder Rule(dev.yog.script.logging.ILoggingBuilder builder, String provider, String category, dev.yog.script.logging.LogLevel level, dev.yog.script.Func4<String, String, dev.yog.script.logging.LogLevel, Boolean> filter) {
-        var $t2 = builder.Filters().Enter();
-        dev.yog.script.logging.LoggerFilterOptions o = $t2.Value();
-        try {
-            o.Rules.Add(new dev.yog.script.logging.LoggerFilterRule(provider, category, level, filter));
-        }
-        finally {
-            $t2.set_Value(o);
-            $t2.Dispose();
+         {
+            var $t2 = builder.Filters().Enter();
+            dev.yog.script.logging.LoggerFilterOptions o = $t2.Value();
+            try {
+                o.Rules.Add(new dev.yog.script.logging.LoggerFilterRule(provider, category, level, filter));
+            }
+            finally {
+                $t2.set_Value(o);
+                $t2.Dispose();
+            }
         }
         return builder;
     }
