@@ -91,8 +91,23 @@ public final class AsyncDisposal {
     }
 
     private boolean dependsOnCompletion(Task task) {
-        return task.observationTarget() == completion.observationTarget()
-                || task.sharesPendingWaitGuard(completion);
+        if (dependsOn(task, completion)) {
+            return true;
+        }
+        // A nested drain may be the task awaited by an enclosing disposal.
+        // Returning that ancestor's terminal (or its guarded continuation)
+        // would create the same dependency cycle as returning our own.
+        for (Invocation active = ACTIVE.Value(); active != null; active = active.parent) {
+            if (active.isPending() && dependsOn(task, active.owner)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean dependsOn(Task task, Task owner) {
+        return task.observationTarget() == owner.observationTarget()
+                || task.sharesPendingWaitGuard(owner);
     }
 
     private static final class Invocation {

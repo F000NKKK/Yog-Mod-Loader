@@ -17,7 +17,8 @@ public final class LoggerFactory implements dev.yog.script.logging.ILoggerFactor
         d.Method("AddProvider", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.logging.LoggerFactory) o).AddProvider((dev.yog.script.logging.ILoggerProvider) a[0]); return null; }).Returns(dev.yog.script.Type.Of(Void.class)).Takes("provider", dev.yog.script.Type.Of(dev.yog.script.logging.ILoggerProvider.class), false);
         d.Method("BeginPreparation", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LoggerFactory) o).BeginPreparation()).Returns(dev.yog.script.Type.Of(dev.yog.script.logging.LoggerPreparation.class));
         d.Method("DisposeAsync", 0, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LoggerFactory) o).DisposeAsync()).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class));
-        d.Method("Close", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LoggerFactory) o).Close((dev.yog.script.Func2) a[0], (dev.yog.script.Action1) a[1])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class)).Takes("closeProvider", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.ILoggerProvider.class), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }), false).Takes("start", dev.yog.script.Type.Of(dev.yog.script.Action1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.AsyncDisposal.class) }), false);
+        d.Method("Close", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LoggerFactory) o).Close((dev.yog.script.Func2) a[0], (dev.yog.script.Action1) a[1], (Boolean) a[2])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class)).Takes("closeProvider", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.ILoggerProvider.class), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }), false).Takes("start", dev.yog.script.Type.Of(dev.yog.script.Action1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.AsyncDisposal.class) }), false).Takes("asynchronous", dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class), false);
+        d.Method("ClosePrepared", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LoggerFactory) o).ClosePrepared((dev.yog.script.Func2) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class)).Takes("closeProvider", dev.yog.script.Type.Of(dev.yog.script.Func2.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.logging.ILoggerProvider.class), dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }), false);
         d.Method("DisposeProvider", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LoggerFactory) o).DisposeProvider((dev.yog.script.logging.ILoggerProvider) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class)).Takes("provider", dev.yog.script.Type.Of(dev.yog.script.logging.ILoggerProvider.class), false);
         d.Method("DisposeProviderSynchronously", dev.yog.script.reflection.MemberInfo.PRIVATE, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LoggerFactory) o).DisposeProviderSynchronously((dev.yog.script.logging.ILoggerProvider) a[0])).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class)).Takes("provider", dev.yog.script.Type.Of(dev.yog.script.logging.ILoggerProvider.class), false);
         d.Method("Dispose", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.logging.LoggerFactory) o).Dispose(); return null; }).Returns(dev.yog.script.Type.Of(Void.class));
@@ -270,29 +271,44 @@ public final class LoggerFactory implements dev.yog.script.logging.ILoggerFactor
     return DisposeProvider(p);
 }, (drain) -> {
     drain.StartOnPool();
-});
+}, true);
     }
-    private dev.yog.script.threading.tasks.Task Close(dev.yog.script.Func2<dev.yog.script.logging.ILoggerProvider, dev.yog.script.threading.tasks.Task> closeProvider, dev.yog.script.Action1<dev.yog.script.threading.tasks.AsyncDisposal> start) {
+    private dev.yog.script.threading.tasks.Task Close(dev.yog.script.Func2<dev.yog.script.logging.ILoggerProvider, dev.yog.script.threading.tasks.Task> closeProvider, dev.yog.script.Action1<dev.yog.script.threading.tasks.AsyncDisposal> start, boolean asynchronous) {
         var callbacks = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.Func1<dev.yog.script.threading.tasks.Task>>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Func1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }) });
         dev.yog.script.threading.tasks.Task completion = null;
          {
             var $t10 = _state.Enter();
             dev.yog.script.logging.LoggerFactory.State s = $t10.Value();
             try {
+                if ((!java.util.Objects.equals(s.Preparing, null) && (!s.Preparing.IsCompleted()))) {
+                    if (((!asynchronous) || s.Preparing.IsOwnerThread())) {
+                        dev.yog.script.Ys.panic(String.valueOf("the logger factory is creating provider loggers"), "LoggerFactory.ys:141");
+                    }
+                }
                 if (!java.util.Objects.equals(s.Closing, null)) {
                     return s.Closing;
                 }
                 if ((!java.util.Objects.equals(s.Preparing, null) && (!s.Preparing.IsCompleted()))) {
-                    dev.yog.script.Ys.panic(String.valueOf("the logger factory is creating provider loggers"), "LoggerFactory.ys:138");
-                }
-                if ((((int) (s.Providers.Count())) == ((int) (0)))) {
-                    s.Closing = dev.yog.script.threading.tasks.Task.CompletedTask();
-                    return dev.yog.script.threading.tasks.Task.CompletedTask();
-                }
-                for (var p : s.Providers) {
+                    final var ready = s.Preparing.WaitAsync();
                     callbacks.Add(() -> {
+    return ready;
+});
+                    callbacks.Add(() -> {
+    return ClosePrepared(closeProvider);
+});
+                }
+                else {
+                    if ((((int) (s.Providers.Count())) == ((int) (0)))) {
+                        s.Closing = dev.yog.script.threading.tasks.Task.CompletedTask();
+                        return dev.yog.script.threading.tasks.Task.CompletedTask();
+                    }
+                    else {
+                        for (var p : s.Providers) {
+                            callbacks.Add(() -> {
     return closeProvider.Invoke(p);
 });
+                        }
+                    }
                 }
                 completion = dev.yog.script.threading.tasks.AsyncDisposal.Guard(new dev.yog.script.threading.tasks.TaskCompletionSource().Task());
                 s.Closing = completion;
@@ -303,10 +319,32 @@ public final class LoggerFactory implements dev.yog.script.logging.ILoggerFactor
             }
         }
         if (java.util.Objects.equals(completion, null)) {
-            dev.yog.script.Ys.panic(String.valueOf("missing factory disposal task"), "LoggerFactory.ys:150");
+            dev.yog.script.Ys.panic(String.valueOf("missing factory disposal task"), "LoggerFactory.ys:160");
         }
         var disposal = new dev.yog.script.threading.tasks.AsyncDisposal(callbacks, completion);
         start.Invoke(disposal);
+        return completion;
+    }
+    private dev.yog.script.threading.tasks.Task ClosePrepared(dev.yog.script.Func2<dev.yog.script.logging.ILoggerProvider, dev.yog.script.threading.tasks.Task> closeProvider) {
+        var callbacks = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<dev.yog.script.Func1<dev.yog.script.threading.tasks.Task>>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.Func1.class).MakeGenericType(new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class) }) });
+         {
+            var $t11 = _state.Enter();
+            dev.yog.script.logging.LoggerFactory.State s = $t11.Value();
+            try {
+                for (var p : s.Providers) {
+                    callbacks.Add(() -> {
+    return closeProvider.Invoke(p);
+});
+                }
+            }
+            finally {
+                $t11.set_Value(s);
+                $t11.Dispose();
+            }
+        }
+        final var completion = dev.yog.script.threading.tasks.AsyncDisposal.Guard(new dev.yog.script.threading.tasks.TaskCompletionSource().Task());
+        var disposal = new dev.yog.script.threading.tasks.AsyncDisposal(callbacks, completion);
+        disposal.StartOnPool();
         return completion;
     }
     private dev.yog.script.threading.tasks.Task DisposeProvider(dev.yog.script.logging.ILoggerProvider provider) {
@@ -325,6 +363,6 @@ public final class LoggerFactory implements dev.yog.script.logging.ILoggerFactor
     return DisposeProviderSynchronously(p);
 }, (drain) -> {
     drain.StartOnCaller();
-}));
+}, false));
     }
 }

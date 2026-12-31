@@ -1,6 +1,7 @@
 namespace System.Logging;
 
 using System.Threading;
+using System.Threading.Tasks;
 
 /// One reserved factory mutation, independent of the state lock. Cached
 /// category reads can proceed while user callbacks prepare attachments.
@@ -9,9 +10,12 @@ internal readonly sealed class LoggerPreparation : IDisposable {
     private readonly i32 _owner = Thread.CurrentThread.ManagedThreadId;
 
     public readonly bool IsCompleted => _finished.IsSet;
+    public readonly bool IsOwnerThread => _owner == Thread.CurrentThread.ManagedThreadId;
+
+    public readonly Task WaitAsync() => _finished.WaitAsync();
 
     public readonly void Wait() {
-        if (_owner == Thread.CurrentThread.ManagedThreadId && !_finished.IsSet) {
+        if (IsOwnerThread && !_finished.IsSet) {
             panic!("the logger factory is creating provider loggers");
         }
         _finished.Wait();

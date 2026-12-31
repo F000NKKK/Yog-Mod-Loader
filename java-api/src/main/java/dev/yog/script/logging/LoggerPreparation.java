@@ -9,6 +9,8 @@ public final class LoggerPreparation implements dev.yog.script.IDisposable {
         d.Field("_finished", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.threading.Signal.class), o -> ((dev.yog.script.logging.LoggerPreparation) o)._finished, null);
         d.Field("_owner", dev.yog.script.reflection.MemberInfo.PRIVATE | dev.yog.script.reflection.MemberInfo.INIT_ONLY, dev.yog.script.Type.Of(dev.yog.script.host.Int32.class), o -> ((dev.yog.script.logging.LoggerPreparation) o)._owner, null);
         d.Property("IsCompleted", 0, dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class), o -> ((dev.yog.script.logging.LoggerPreparation) o).IsCompleted(), null);
+        d.Property("IsOwnerThread", 0, dev.yog.script.Type.Of(dev.yog.script.host.Boolean.class), o -> ((dev.yog.script.logging.LoggerPreparation) o).IsOwnerThread(), null);
+        d.Method("WaitAsync", 0, new String[] {  }, (o, a) -> ((dev.yog.script.logging.LoggerPreparation) o).WaitAsync()).Returns(dev.yog.script.Type.Of(dev.yog.script.threading.tasks.Task.class));
         d.Method("Wait", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.logging.LoggerPreparation) o).Wait(); return null; }).Returns(dev.yog.script.Type.Of(Void.class));
         d.Method("Dispose", 0, new String[] {  }, (o, a) -> { ((dev.yog.script.logging.LoggerPreparation) o).Dispose(); return null; }).Returns(dev.yog.script.Type.Of(Void.class));
         d.Constructor(0, a -> new dev.yog.script.logging.LoggerPreparation());
@@ -23,9 +25,15 @@ public final class LoggerPreparation implements dev.yog.script.IDisposable {
     public boolean IsCompleted() {
         return _finished.IsSet();
     }
+    public boolean IsOwnerThread() {
+        return (((int) (_owner)) == ((int) (dev.yog.script.threading.Thread.CurrentThread().ManagedThreadId())));
+    }
+    public dev.yog.script.threading.tasks.Task WaitAsync() {
+        return _finished.WaitAsync();
+    }
     public void Wait() {
-        if (((((int) (_owner)) == ((int) (dev.yog.script.threading.Thread.CurrentThread().ManagedThreadId()))) && (!_finished.IsSet()))) {
-            dev.yog.script.Ys.panic(String.valueOf("the logger factory is creating provider loggers"), "LoggerPreparation.ys:15");
+        if ((IsOwnerThread() && (!_finished.IsSet()))) {
+            dev.yog.script.Ys.panic(String.valueOf("the logger factory is creating provider loggers"), "LoggerPreparation.ys:19");
         }
         _finished.Wait();
     }

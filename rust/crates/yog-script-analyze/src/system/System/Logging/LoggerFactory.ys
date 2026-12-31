@@ -127,22 +127,32 @@ public readonly sealed class LoggerFactory : ILoggerFactory, IAsyncDisposable {
 
     /// Closes admission once, then drains providers outside the state lock.
     /// All callers observe the same completion, including failures.
-    public Task DisposeAsync() => Close(p => DisposeProvider(p), drain => drain.StartOnPool());
+    public Task DisposeAsync() => Close(p => DisposeProvider(p), drain => drain.StartOnPool(), true);
 
-    private Task Close(Func<ILoggerProvider, Task> closeProvider, Action<AsyncDisposal> start) {
+    private Task Close(Func<ILoggerProvider, Task> closeProvider, Action<AsyncDisposal> start, bool asynchronous) {
         let mut callbacks = new List<Func<Task>>();
         let mut completion: Task? = null;
         lock (_state, ref let s) {
+            if (s.Preparing != null && !s.Preparing.IsCompleted) {
+                // A synchronous wait can be a dependency of the callback
+                // itself (even on another thread). Async close may instead
+                // reserve admission and let the existing mutation finish.
+                if (!asynchronous || s.Preparing.IsOwnerThread) {
+                    panic!("the logger factory is creating provider loggers");
+                }
+            }
             if (s.Closing != null) { return s.Closing; }
             if (s.Preparing != null && !s.Preparing.IsCompleted) {
-                panic!("the logger factory is creating provider loggers");
-            }
-            if (s.Providers.Count == 0) {
+                let ready = s.Preparing.WaitAsync();
+                callbacks.Add(() => ready);
+                callbacks.Add(() => ClosePrepared(closeProvider));
+            } else if (s.Providers.Count == 0) {
                 s.Closing = Task.CompletedTask;
                 return Task.CompletedTask;
-            }
-            foreach (let p in s.Providers) {
-                callbacks.Add(() => closeProvider(p));
+            } else {
+                foreach (let p in s.Providers) {
+                    callbacks.Add(() => closeProvider(p));
+                }
             }
             completion = AsyncDisposal.Guard(new TaskCompletionSource().Task);
             s.Closing = completion;
@@ -150,6 +160,22 @@ public readonly sealed class LoggerFactory : ILoggerFactory, IAsyncDisposable {
         if (completion == null) { panic!("missing factory disposal task"); }
         let mut disposal = new AsyncDisposal(move callbacks, completion);
         start(move disposal);
+        return completion;
+    }
+
+    /// The reserved preparation has settled. No new mutation may be
+    /// admitted, so the final provider snapshot includes only committed
+    /// attachments, including one admitted before Close.
+    private Task ClosePrepared(Func<ILoggerProvider, Task> closeProvider) {
+        let mut callbacks = new List<Func<Task>>();
+        lock (_state, ref let s) {
+            foreach (let p in s.Providers) {
+                callbacks.Add(() => closeProvider(p));
+            }
+        }
+        let completion = AsyncDisposal.Guard(new TaskCompletionSource().Task);
+        let mut disposal = new AsyncDisposal(move callbacks, completion);
+        disposal.StartOnPool();
         return completion;
     }
 
@@ -169,6 +195,6 @@ public readonly sealed class LoggerFactory : ILoggerFactory, IAsyncDisposable {
     public void Dispose() {
         // The synchronous compatibility API retains synchronous callbacks;
         // it must not queue work behind its own blocked pool worker.
-        AsyncDisposal.WaitFor(Close(p => DisposeProviderSynchronously(p), drain => drain.StartOnCaller()));
+        AsyncDisposal.WaitFor(Close(p => DisposeProviderSynchronously(p), drain => drain.StartOnCaller(), false));
     }
 }

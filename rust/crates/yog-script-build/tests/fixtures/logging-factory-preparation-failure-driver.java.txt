@@ -1,0 +1,43 @@
+((java.util.function.Supplier<String>) () -> {
+    var factory = new dev.yog.script.logging.LoggerFactory();
+    var entered = new java.util.concurrent.CountDownLatch(1);
+    var release = new java.util.concurrent.CountDownLatch(1);
+    var existingDisposals = new java.util.concurrent.atomic.AtomicInteger();
+    var rejectedDisposals = new java.util.concurrent.atomic.AtomicInteger();
+    var workers = java.util.concurrent.Executors.newFixedThreadPool(2);
+    factory.AddProvider(new dev.yog.script.logging.ILoggerProvider() {
+        public dev.yog.script.logging.ILogger CreateLogger(String name) {
+            return dev.yog.script.logging.NullLogger.Instance;
+        }
+        public void Dispose() { existingDisposals.incrementAndGet(); }
+    });
+    factory.CreateLogger("existing");
+    var failure = new IllegalStateException("rejected provider");
+    var provider = new dev.yog.script.logging.ILoggerProvider() {
+        public dev.yog.script.logging.ILogger CreateLogger(String name) {
+            entered.countDown();
+            try {
+                if (!release.await(20, java.util.concurrent.TimeUnit.SECONDS))
+                    throw new IllegalStateException("preparation did not finish");
+            } catch (InterruptedException error) { throw new RuntimeException(error); }
+            throw failure;
+        }
+        public void Dispose() { rejectedDisposals.incrementAndGet(); }
+    };
+    try {
+        var add = workers.submit(() -> factory.AddProvider(provider));
+        if (!entered.await(10, java.util.concurrent.TimeUnit.SECONDS)) return "provider not entered";
+        var close = workers.submit(() -> factory.DisposeAsync()).get(10, java.util.concurrent.TimeUnit.SECONDS);
+        if (close.IsCompleted() || existingDisposals.get() != 0) return "premature disposal";
+        release.countDown();
+        try { add.get(10, java.util.concurrent.TimeUnit.SECONDS); return "failed add succeeded"; }
+        catch (java.util.concurrent.ExecutionException error) {
+            if (error.getCause() != failure) return "wrong preparation error";
+        }
+        if (!close.Wait(dev.yog.script.TimeSpan.FromSeconds(10))) return "close stalled";
+        if (existingDisposals.get() != 1 || rejectedDisposals.get() != 0) return "wrong provider ownership";
+        if (close != factory.DisposeAsync()) return "terminal identity";
+        return "PASS";
+    } catch (Exception error) { throw new IllegalStateException("close after failed preparation", error); }
+    finally { release.countDown(); workers.shutdownNow(); }
+}).get()

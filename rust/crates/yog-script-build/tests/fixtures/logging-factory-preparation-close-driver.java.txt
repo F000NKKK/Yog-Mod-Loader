@@ -1,0 +1,39 @@
+((java.util.function.Supplier<String>) () -> {
+    var factory = new dev.yog.script.logging.LoggerFactory();
+    var entered = new java.util.concurrent.CountDownLatch(1);
+    var release = new java.util.concurrent.CountDownLatch(1);
+    var disposed = new java.util.concurrent.atomic.AtomicInteger();
+    var workers = java.util.concurrent.Executors.newFixedThreadPool(2);
+    factory.CreateLogger("existing");
+    var provider = new dev.yog.script.logging.ILoggerProvider() {
+        public dev.yog.script.logging.ILogger CreateLogger(String name) {
+            entered.countDown();
+            try {
+                if (!release.await(20, java.util.concurrent.TimeUnit.SECONDS))
+                    throw new IllegalStateException("preparation did not finish");
+            } catch (InterruptedException error) { throw new RuntimeException(error); }
+            return dev.yog.script.logging.NullLogger.Instance;
+        }
+        public void Dispose() {
+            factory.Dispose();
+            disposed.incrementAndGet();
+        }
+    };
+    try {
+        var add = workers.submit(() -> factory.AddProvider(provider));
+        if (!entered.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            return "provider not entered";
+        var close = workers.submit(() -> factory.DisposeAsync()).get(10, java.util.concurrent.TimeUnit.SECONDS);
+        if (close.IsCompleted() || disposed.get() != 0)
+            return "disposal ran before attachment";
+        if (close != factory.DisposeAsync()) return "terminal identity";
+        try { factory.CreateLogger("late"); return "admission still open"; }
+        catch (RuntimeException expected) {}
+        release.countDown();
+        add.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        if (!close.Wait(dev.yog.script.TimeSpan.FromSeconds(10)) || disposed.get() != 1)
+            return "did not drain exactly once";
+        return "PASS";
+    } catch (Exception error) { throw new IllegalStateException("close while preparing", error); }
+    finally { release.countDown(); workers.shutdownNow(); }
+}).get()

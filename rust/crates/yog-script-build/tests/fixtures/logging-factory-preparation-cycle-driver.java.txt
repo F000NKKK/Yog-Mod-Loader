@@ -1,0 +1,56 @@
+((java.util.function.Supplier<String>) () -> {
+    for (int kind = 0; kind < 4; kind++) {
+        final int mode = kind;
+        var factory = new dev.yog.script.logging.LoggerFactory();
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var disposed = new java.util.concurrent.atomic.AtomicInteger();
+        class Provider implements dev.yog.script.logging.ILoggerProvider, dev.yog.script.IAsyncDisposable {
+            public dev.yog.script.logging.ILogger CreateLogger(String name) {
+                entered.countDown();
+                try {
+                    if (!release.await(20, java.util.concurrent.TimeUnit.SECONDS))
+                        throw new IllegalStateException("preparation did not finish");
+                } catch (InterruptedException error) { throw new RuntimeException(error); }
+                return dev.yog.script.logging.NullLogger.Instance;
+            }
+            public void Dispose() { throw new AssertionError("unexpected synchronous close"); }
+            public dev.yog.script.threading.tasks.Task DisposeAsync() {
+                var terminal = factory.DisposeAsync();
+                if (mode == 0) return terminal;
+                if (mode == 1) return terminal.ContinueWith(ignored -> {});
+                var tasks = new dev.yog.script.threading.tasks.Task[]{terminal.ConfigureAwait(false)};
+                return mode == 2 ? dev.yog.script.threading.tasks.Task.WhenAll(tasks)
+                    : dev.yog.script.threading.tasks.Task.WhenAny(tasks);
+            }
+        }
+        factory.AddProvider(new Provider());
+        factory.AddProvider(new dev.yog.script.logging.ILoggerProvider() {
+            public dev.yog.script.logging.ILogger CreateLogger(String name) {
+                return dev.yog.script.logging.NullLogger.Instance;
+            }
+            public void Dispose() { disposed.incrementAndGet(); }
+        });
+        var workers = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var create = workers.submit(() -> factory.CreateLogger("new"));
+            if (!entered.await(10, java.util.concurrent.TimeUnit.SECONDS)) return "provider not entered";
+            var close = workers.submit(() -> factory.DisposeAsync()).get(10, java.util.concurrent.TimeUnit.SECONDS);
+            if (close.IsCompleted()) return "premature disposal";
+            release.countDown();
+            create.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            try {
+                if (!close.Wait(dev.yog.script.TimeSpan.FromSeconds(10))) return "cycle stranded close";
+                return "cycle succeeded";
+            } catch (RuntimeException error) {
+                if (error.getSuppressed().length != 1 || error.getSuppressed()[0].getSuppressed().length != 1
+                    || !error.getSuppressed()[0].getSuppressed()[0].getMessage().contains("own disposal"))
+                    return "wrong cycle failure: " + error;
+            }
+            if (!close.IsFaulted() || disposed.get() != 1 || close != factory.DisposeAsync())
+                return "cycle skipped later provider or changed terminal";
+        } catch (Exception error) { throw new IllegalStateException("nested disposal cycle", error); }
+        finally { release.countDown(); workers.shutdownNow(); }
+    }
+    return "PASS";
+}).get()
