@@ -778,24 +778,8 @@ fn method_parameter(
     scope: &emit::Scope<'_>,
     consuming_classes: bool,
 ) -> Result<String> {
-    if let Some(interface) = scope.interface_decl(&param.ty) {
-        let interface = interface?;
-        if param.extension || param.params || param.lifetime.is_some() || param.default.is_some() {
-            return Err("unsupported native interface parameter".into());
-        }
-        let borrow = match param.pass {
-            Some(Pass::In) => "&",
-            Some(Pass::Ref) => "&mut ",
-            _ => {
-                return Err(
-                    "native interface parameter requires an explicit in or ref loan".into(),
-                );
-            }
-        };
-        return Ok(format!(
-            "{}: {borrow}dyn {interface}",
-            emit::ident("v", &param.name.text)?
-        ));
+    if let Some(interface) = scope.interface_parameter(param) {
+        return interface;
     }
     if param.pass == Some(Pass::Ref) {
         if !scope

@@ -347,7 +347,7 @@ fn source<'a>(
     scope.stateless_mod = Some(&name.text);
     scope.static_methods.extend(
         body.iter()
-            .filter_map(|decl| stateless_callable(decl, &checked.types, records, &classes.carriers))
+            .filter_map(|decl| stateless_callable(decl, &checked.types, records, classes))
             .map(|method| method.name.text.as_str()),
     );
 
@@ -386,7 +386,7 @@ fn source<'a>(
                 method.name.text
             ));
         }
-        let (body, ret) = signature(decl, method, &checked.types, records, &classes.carriers)?;
+        let (body, ret) = signature(decl, method, &checked.types, records, classes)?;
         let mut method_scope = scope.clone();
         if method.ret.as_ref().is_some_and(|ty| {
             emit::sdk_value::declared(ty, &checked.types).is_some()
@@ -410,6 +410,14 @@ fn source<'a>(
                 .params
                 .iter()
                 .map(|p| {
+                    if let Some(interface) = method_scope.interface_parameter(p) {
+                        let binding = yog_script_analyze::Types::binding_id(&p.name);
+                        method_scope.borrowed_parameters.insert(binding);
+                        if p.pass == Some(Pass::Ref) {
+                            method_scope.mutable_borrowed_parameters.insert(binding);
+                        }
+                        return interface;
+                    }
                     if p.pass == Some(Pass::In)
                         && let Some(loan) =
                             verified_import::borrowed_parameter(p, &mut method_scope)
@@ -533,13 +541,17 @@ fn stateless_callable<'a>(
     decl: &'a Decl,
     types: &yog_script_analyze::Types,
     records: &record::Records<'_>,
-    carriers: &[import_plan::Carriers<'_>],
+    classes: &PublicClassMembers<'_>,
 ) -> Option<&'a Method> {
+    let scope = emit::Scope {
+        classes: Some(classes),
+        ..Default::default()
+    };
     let DeclKind::Method(method) = &decl.kind else {
         return None;
     };
     if !decl.attributes.is_empty()
-        || signature(decl, method, types, records, carriers).is_err()
+        || signature(decl, method, types, records, classes).is_err()
         || method.ret.as_ref().is_some_and(|ty| {
             !stateless_scalar(ty)
                 && emit::sdk_value::declared(ty, types).is_none()
@@ -556,7 +568,10 @@ fn stateless_callable<'a>(
                 && records.local_value(&p.ty).is_none()
                 && records.optional_local_value(&p.ty).is_none()
                 && emit::optional_scalar_type(&p.ty).is_none()
-                && verified_import::readonly_parameter(p, carriers).is_none()
+                && verified_import::readonly_parameter(p, &classes.carriers).is_none()
+                && !scope
+                    .interface_parameter(p)
+                    .is_some_and(|result| result.is_ok())
                 && !emit::text::written_string(&p.ty)
                 && !emit::callbacks::Callback::read(&p.ty, types, &emit::Scope::default())
                     .is_some_and(|signature| signature.is_ok())
@@ -621,8 +636,12 @@ fn signature<'a>(
     method: &'a Method,
     types: &yog_script_analyze::Types,
     records: &record::Records<'_>,
-    carriers: &[import_plan::Carriers<'_>],
+    classes: &PublicClassMembers<'_>,
 ) -> Result<(&'a MethodBody, String)> {
+    let scope = emit::Scope {
+        classes: Some(classes),
+        ..Default::default()
+    };
     if !decl.has(Modifier::Static)
         || decl
             .modifiers
@@ -640,9 +659,18 @@ fn signature<'a>(
                         || match p.pass {
                             Some(Pass::In) => {
                                 readonly_value_parameter(p, types, records).is_none()
-                                    && verified_import::readonly_parameter(p, carriers).is_none()
+                                    && verified_import::readonly_parameter(p, &classes.carriers)
+                                        .is_none()
+                                    && !scope
+                                        .interface_parameter(p)
+                                        .is_some_and(|result| result.is_ok())
                             }
-                            Some(Pass::Ref) => records.structs.layout(&p.ty).is_none(),
+                            Some(Pass::Ref) => {
+                                records.structs.layout(&p.ty).is_none()
+                                    && !scope
+                                        .interface_parameter(p)
+                                        .is_some_and(|result| result.is_ok())
+                            }
                             _ => true,
                         }))
                 || p.lifetime.is_some()

@@ -442,6 +442,19 @@ fn lower_checked(
         local_bindings: local.owners(),
         ..Default::default()
     };
+    // Collect authored interface declarations before module signatures: a
+    // consumer must never depend on the input file's enumeration order.
+    for (file, unit) in checked {
+        if generated.contains_key(file.name) {
+            continue;
+        }
+        if let Some(decl) = super::single_native_type(unit)
+            && let DeclKind::Type { word, name, .. } = &decl.kind
+            && word.text == "interface"
+        {
+            classes.interfaces.insert(&name.text, (unit, decl));
+        }
+    }
     for (file, unit) in checked {
         classes.collect(unit, &records, !generated.contains_key(file.name));
     }
@@ -623,7 +636,7 @@ impl<'a> PublicClassMembers<'a> {
                     .iter()
                     .filter(|member| member.has(Modifier::Public))
                     .filter_map(|decl| {
-                        super::stateless_callable(decl, &checked.types, records, &self.carriers)
+                        super::stateless_callable(decl, &checked.types, records, self)
                     })
                     .map(|method| method.name.text.as_str())
                     .collect();
@@ -631,7 +644,7 @@ impl<'a> PublicClassMembers<'a> {
                     .insert(name.text.as_str(), public);
                 for decl in body {
                     if let Some(method) =
-                        super::stateless_callable(decl, &checked.types, records, &self.carriers)
+                        super::stateless_callable(decl, &checked.types, records, self)
                     {
                         self.collect_value_loans(name.text.as_str(), method);
                     }

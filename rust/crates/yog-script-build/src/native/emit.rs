@@ -616,6 +616,34 @@ impl Scope<'_> {
         )
     }
 
+    /// One checked interface-loan signature shared by classes and stateless modules.
+    pub(super) fn interface_parameter(&self, param: &ast::Param) -> Option<Result<String>> {
+        let interface = self.interface_decl(&param.ty)?;
+        Some((|| {
+            let interface = interface?;
+            if param.extension
+                || param.params
+                || param.lifetime.is_some()
+                || param.default.is_some()
+            {
+                return Err("unsupported native interface parameter".into());
+            }
+            let borrow = match param.pass {
+                Some(Pass::In) => "&",
+                Some(Pass::Ref) => "&mut ",
+                _ => {
+                    return Err(
+                        "native interface parameter requires an explicit in or ref loan".into(),
+                    );
+                }
+            };
+            Ok(format!(
+                "{}: {borrow}dyn {interface}",
+                ident("v", &param.name.text)?
+            ))
+        })())
+    }
+
     pub(super) fn owned_object(&self, expr: &Expr, types: &Types) -> bool {
         types
             .local_binding(expr)

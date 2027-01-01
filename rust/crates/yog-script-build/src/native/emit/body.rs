@@ -826,6 +826,19 @@ impl<'a> Body<'a> {
             Stmt::Expr(e) if super::stateless_mod_call(e, self.types, &self.scope) => {
                 self.code.push_str(&format!("{};\n", self.emit(e)?));
             }
+            // Borrowed and owned interface views use the same checked
+            // declaring slot for effectful statements as for value calls.
+            Stmt::Expr(e)
+                if self.types.of(e) == Some(&Type::Void)
+                    && let ExprKind::Call { callee, .. } = &e.kind
+                    && let ExprKind::Member {
+                        expr, safe: false, ..
+                    } = &callee.kind
+                    && (self.scope.borrowed_interface(expr, self.types).is_some()
+                        || self.scope.owned_object(expr, self.types)) =>
+            {
+                self.code.push_str(&format!("{};\n", self.emit(e)?));
+            }
             // A checked native instance call may execute as a void statement.
             Stmt::Expr(e)
                 if (self.scope.instance_receiver
