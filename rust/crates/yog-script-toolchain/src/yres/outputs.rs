@@ -116,7 +116,7 @@ pub fn write_sources(root: &Path, compiled: &Compiled) -> Result<(), String> {
     crate::write_if_changed(&root.join(GENERATED_FILE), &index)?;
     // The same sets for the mod's Yog Script.
     let script = root.join(super::GENERATED_SCRIPT);
-    match super::script::source(&compiled.scripts) {
+    match compiled.script_source() {
         Some(code) => crate::write_if_changed(&script, &code),
         None => {
             crate::files::remove(&script);

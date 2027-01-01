@@ -4,7 +4,7 @@ mod body;
 mod borrowed;
 pub(in crate::native) mod callbacks;
 mod collection_scalar;
-mod collections;
+pub(super) mod collections;
 pub(super) mod dictionary;
 mod exchange;
 mod game_log;
@@ -154,6 +154,24 @@ pub(super) fn scalar_constant(
     Ok((layout, expression(value, types, scope)?))
 }
 
+/// A declaration-only constant shares the literal emitter of authored code.
+pub(super) fn declaration_literal(field: &ast::Field, types: &Types) -> Option<(Type, String)> {
+    let value = field.value.as_ref()?;
+    let ty = types.of(value)?.clone();
+    let scope = Scope::default();
+    let code = if ty == Type::String
+        && text::written_string(&field.ty)
+        && matches!(value.kind, ExprKind::Str(_))
+        && types.conversion(value).is_none()
+        && types.recast(value).is_none()
+    {
+        text::read(value, types, &scope)?.ok()?
+    } else {
+        scalar_constant(field, types, &scope).ok()?.1
+    };
+    Some((ty, code))
+}
+
 fn scalar_literal_shape(value: &Expr) -> bool {
     match &value.kind {
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit { .. } => true,
@@ -201,6 +219,7 @@ pub(super) struct Scope<'a> {
     pub(super) host_services: Option<&'a std::cell::Cell<bool>>,
     pub(super) sdk_dependency: Option<&'a std::cell::Cell<bool>>,
     pub(super) borrowed_text: BTreeSet<usize>,
+    pub(super) owned_text: BTreeSet<usize>,
     pub(super) vector_locals: BTreeSet<usize>,
     pub(super) mutable_vector_locals: BTreeSet<usize>,
     pub(super) numerical_types: Option<&'a Types>,
@@ -430,6 +449,31 @@ impl Scope<'_> {
             item
         };
         Ok(format!("Vec<{item}>"))
+    }
+
+    /// The common readonly slice ABI for authored method parameters.
+    pub(super) fn readonly_sequence_parameter(&self, param: &ast::Param) -> Option<Result<String>> {
+        if param.pass != Some(Pass::In)
+            || (self.indexed_layer(&param.ty).is_none()
+                && self.collections.written(&param.ty).is_none())
+        {
+            return None;
+        }
+        Some((|| {
+            if param.extension
+                || param.params
+                || param.lifetime.is_some()
+                || param.default.is_some()
+            {
+                return Err("unsupported native borrowed parameter".into());
+            }
+            let array = self.borrowed_type(&param.ty)?;
+            let element = array
+                .strip_prefix("Vec<")
+                .and_then(|v| v.strip_suffix('>'))
+                .ok_or("native in parameters require an array or checked collection")?;
+            Ok(format!("{}: &[{element}]", ident("v", &param.name.text)?))
+        })())
     }
 
     fn indexed_layer<'t>(&self, ty: &'t ast::Type) -> Option<(&'t ast::Type, bool)> {
@@ -881,6 +925,48 @@ impl Scope<'_> {
         }
     }
 
+    /// Reconstruct the entire checked static owner chain. No local or
+    /// instance member can match a declaration-only constant by spelling.
+    pub(super) fn declaration_constant(&self, value: &Expr, types: &Types) -> Option<&str> {
+        fn owner(expr: &Expr, types: &Types, path: &mut Vec<String>) -> Option<()> {
+            let Type::Static(identity, args) = types.of(expr)? else {
+                return None;
+            };
+            if !args.is_empty() || types.is_local(expr) {
+                return None;
+            }
+            match &expr.kind {
+                ExprKind::Ident(name) if identity == name => path.push(identity.clone()),
+                ExprKind::Member {
+                    expr,
+                    name,
+                    safe: false,
+                } if identity == &name.text => {
+                    owner(expr, types, path)?;
+                    path.push(identity.clone());
+                }
+                _ => return None,
+            }
+            Some(())
+        }
+        let ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } = &value.kind
+        else {
+            return None;
+        };
+        let mut path = Vec::new();
+        owner(expr, types, &mut path)?;
+        path.push(name.text.clone());
+        let (ty, code) = self.classes?.declaration_constants.get(&path)?;
+        (types.of(value)? == ty
+            && types.conversion(value).is_none()
+            && types.recast(value).is_none())
+        .then_some(code.as_str())
+    }
+
     fn constant(&self, name: &str) -> Result<String> {
         let symbol = if let (Some(owner), Some(classes)) = (self.stateless_mod, self.classes) {
             classes.flat_symbol("k", owner, name)?
@@ -960,6 +1046,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
     }
     if let Some(code) = nullable::read(e, types, scope) {
         return code;
+    }
+    if let Some(code) = scope.declaration_constant(e, types) {
+        return Ok(code.to_owned());
     }
     if let Some(result) = text::read(e, types, scope) {
         return result;
@@ -1082,7 +1171,11 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                 })
             }) =>
         {
-            scope.checked_type(ty(types, e)?)?;
+            // The checked class property may lend immutable field text
+            // through its receiver; the class emitter validates that loan.
+            if ty(types, e)? != &Type::String {
+                scope.checked_type(ty(types, e)?)?;
+            }
             Ok(format!("{}.{}()", emit(expr)?, ident("ys", &name.text)?))
         }
         ExprKind::Member {
@@ -1872,6 +1965,17 @@ fn call(
                 {
                     return loan;
                 }
+                if let Some(wanted) = method.taken.get(index) {
+                    if let Some(view) = collections::borrowed_view(arg, wanted, types, scope) {
+                        return view;
+                    }
+                    if let Type::Array(item, 1) = wanted
+                        && arg.pass == Some(Pass::In)
+                        && types.of(&arg.value) == Some(wanted)
+                    {
+                        return collections::contiguous_slice(&arg.value, item, types, scope);
+                    }
+                }
                 if value_receiver.is_some_and(|(root, mutable)| {
                     mutable && mentions_value_root(&arg.value, root, types, scope)
                 }) {
@@ -1897,6 +2001,14 @@ fn call(
                 }
                 return Ok(format!("&({})", expression(&arg.value, types, scope)?));
             }
+            if arg.pass == Some(Pass::Move)
+                && let Some(wanted) = resolved.and_then(|m| m.taken.get(index))
+                && matches!(scope.collections.checked(wanted), Some((yog_script_analyze::CollectionKind::List, _)))
+                && types.of(&arg.value) == Some(wanted)
+                && resolved.is_some_and(|m| m.parameter_passes.get(index) == Some(&Some(Pass::Move)))
+            {
+                return collections::move_list_argument(&arg.value, types, scope);
+            }
             if let Some(wanted) = resolved.and_then(|m| m.taken.get(index))
                 && let Some(view) = collections::borrowed_view(arg, wanted, types, scope)
             {
@@ -1906,7 +2018,10 @@ fn call(
                 return scope.class_argument(arg, types);
             }
             if arg.pass == Some(Pass::Move) {
-                return Err("native move arguments require an owned class local".into());
+                if resolved.and_then(|m| m.taken.get(index)) == Some(&Type::String) {
+                    return text::move_argument(&arg.value, types, scope);
+                }
+                return Err("native move arguments require checked owned storage".into());
             }
             let value = expression(&arg.value, types, scope)?;
             if arg.pass == Some(Pass::In) {

@@ -419,7 +419,11 @@ fn lower_checked(
             .map(|(_, unit)| unit),
     );
     let mut public_constants = PublicConstants::new();
-    for (class, field) in checked.iter().flat_map(|(_, unit)| class_constants(unit)) {
+    for (class, field) in checked
+        .iter()
+        .filter(|(file, _)| !generated.contains_key(file.name))
+        .flat_map(|(_, unit)| class_constants(unit))
+    {
         public_constants.entry(class).or_default().insert(field);
     }
     let mut classes = PublicClassMembers {
@@ -442,6 +446,20 @@ fn lower_checked(
         local_bindings: local.owners(),
         ..Default::default()
     };
+    // A generated declaration only supplies compile-time literals. Runtime
+    // methods and properties still require their own checked native contract.
+    for (file, unit) in checked {
+        if generated.contains_key(file.name) {
+            for decl in &unit.file.decls {
+                collect_declaration_constants(
+                    decl,
+                    unit,
+                    &mut Vec::new(),
+                    &mut classes.declaration_constants,
+                );
+            }
+        }
+    }
     // Collect authored interface declarations before module signatures: a
     // consumer must never depend on the input file's enumeration order.
     for (file, unit) in checked {
@@ -577,6 +595,48 @@ fn lower_checked(
     } else {
         Err(problems)
     }
+}
+
+/// Collect literal public constants under their complete static owner path.
+/// Do not emit an entire generated class just to read a numeric or text value.
+fn collect_declaration_constants(
+    decl: &Decl,
+    checked: &Checked,
+    path: &mut Vec<String>,
+    constants: &mut BTreeMap<Vec<String>, (yog_script_analyze::Type, String)>,
+) {
+    let DeclKind::Type {
+        word,
+        name,
+        header,
+        body,
+        ..
+    } = &decl.kind
+    else {
+        return;
+    };
+    if word.text != "class"
+        || !decl.has(Modifier::Public)
+        || !decl.has(Modifier::Static)
+        || !header.generics.is_empty()
+    {
+        return;
+    }
+    path.push(name.text.clone());
+    for member in body {
+        if let DeclKind::Field(field) = &member.kind
+            && member.has(Modifier::Public)
+            && member.has(Modifier::Const)
+            && let Some(literal) = super::emit::declaration_literal(field, &checked.types)
+        {
+            path.push(field.name.text.clone());
+            constants.insert(path.clone(), literal);
+            path.pop();
+        } else {
+            collect_declaration_constants(member, checked, path, constants);
+        }
+    }
+    path.pop();
 }
 
 /// Only constants from native types in the checked unit can be referenced.

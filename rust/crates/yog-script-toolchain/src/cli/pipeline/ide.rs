@@ -21,7 +21,7 @@ pub(crate) fn prepare() -> Result<PathBuf, String> {
     let root = project_root()?;
     let mut meta = read_meta(&root)?;
     meta.pin_api_for_editor(&root);
-    let refs = resources(&root, &mut meta);
+    let (refs, generated) = resources(&root, &mut meta);
     let benches = benchmarks(&root);
     // Guarantee a crate root even for a newly-created Script-only project,
     // before best-effort content generation.
@@ -29,7 +29,7 @@ pub(crate) fn prepare() -> Result<PathBuf, String> {
     let native =
         match crate::script::targets::TargetPlan::read(&root, &meta).and_then(|mut targets| {
             imports = prepare_dependency_imports(&root, &meta, &mut targets)?;
-            crate::script::native::generate(&root, &meta, &targets)
+            crate::script::native::generate_with_declarations(&root, &meta, &targets, &generated)
         }) {
             Ok(native) => native,
             Err(error) => {
@@ -57,7 +57,10 @@ fn partial(phase: &str, error: impl std::fmt::Display) {
     eprintln!("warning: IDE {phase}: {error}");
 }
 
-fn resources(root: &Path, meta: &mut YogToml) -> yres::Refs {
+fn resources(
+    root: &Path,
+    meta: &mut YogToml,
+) -> (yres::Refs, std::collections::BTreeMap<String, String>) {
     match yres::compile(root, &meta.id) {
         Ok(resources) => {
             warn_all(&resources.warnings);
@@ -67,11 +70,16 @@ fn resources(root: &Path, meta: &mut YogToml) -> yres::Refs {
             if let Err(error) = resolve_metadata(meta, &resources.refs) {
                 partial("manifest resources", error);
             }
-            resources.refs
+            let generated = resources
+                .script_source()
+                .map(|source| (yres::GENERATED_SCRIPT.to_owned(), source))
+                .into_iter()
+                .collect();
+            (resources.refs, generated)
         }
         Err(error) => {
             partial("resource bindings", error);
-            yres::Refs::default()
+            (yres::Refs::default(), Default::default())
         }
     }
 }

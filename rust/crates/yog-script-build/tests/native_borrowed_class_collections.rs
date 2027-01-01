@@ -25,6 +25,13 @@ const SOURCES: [(&str, &str); 3] = [
             }
             return sum;
         }
+        public readonly i32 SumEach(in IReadOnlyList<Entry> items) {
+            let mut sum = 0;
+            foreach (let item in items) {
+                sum += item.Read() + Read(in item);
+            }
+            return sum;
+        }
         public readonly i32 First(in IReadOnlyList<Entry> items) => items[0].Value;
         public readonly i32 At(in Entry[] items, i32 index) => items[index].Read();
     }"#,
@@ -76,6 +83,7 @@ fn main() {{
     assert_eq!(reader.ys_At(&entries,127), -100);
     assert_eq!(reader.ys_First(&entries), 0);
     assert_eq!(reader.ys_Sum(&entries), 64826);
+    assert_eq!(reader.ys_SumEach(&entries),64826);
     assert_eq!(reader.ys_Sum(&[]), 0);
 }}
 "#
@@ -112,7 +120,7 @@ fn main() {{
         if(reader.Sum(entries)!=65280) return "sum";
         entries.get_Item(127).Set(-100);
         if(reader.At(new t.EntryScript.Entry[]{entries.get_Item(127)},0)!=-100) return "read";
-        if(reader.First(entries)!=0 || reader.Sum(entries)!=64826) return "identity";
+        if(reader.First(entries)!=0 || reader.Sum(entries)!=64826 || reader.SumEach(entries)!=64826) return "identity";
         return reader.Sum(new dev.yog.script.collections.generic.List<t.EntryScript.Entry>())==0 ? "PASS" : "empty";
     }).get()"#,
     ) {
@@ -129,6 +137,8 @@ fn borrowing_does_not_grant_aliases_or_mutation() {
         "public void Bad(in List<Entry> entries) { entries.Clear(); }",
         "public void Bad(in Entry[] entries) { entries[0] = new Entry(0); }",
         "public void Bad(in IReadOnlyList<Entry> entries) { entries[0].Set(1); }",
+        "public void Bad(in List<Entry> entries) { foreach (let item in entries) { item.Set(1); } }",
+        "public void Bad(in List<Entry> entries) { foreach (let item in entries) { let alias = item; } }",
     ] {
         let text = format!("public sealed class Bad {{ {body} }}");
         assert!(

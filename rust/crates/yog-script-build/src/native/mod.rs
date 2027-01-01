@@ -59,6 +59,7 @@ struct PublicClassMembers<'a> {
     uses_di: std::cell::Cell<bool>,
     uses_sdk: std::cell::Cell<bool>,
     async_di: std::cell::Cell<bool>,
+    declaration_constants: BTreeMap<Vec<String>, (Type, String)>,
     static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     stateless_mod_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     flat_symbol_conflicts: BTreeSet<(FlatSymbolKind, &'a str)>,

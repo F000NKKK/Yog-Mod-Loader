@@ -3,7 +3,7 @@
 pub struct YsViewport {
 f_Origin: ::yog_api::graphics::Vec2,
 }
-#[allow(non_snake_case, non_upper_case_globals, unused_parens, unused_variables)]
+#[allow(non_snake_case, non_upper_case_globals, unused_parens, unused_variables, unused_labels)]
 impl YsViewport {
 pub fn new(v_origin: ::yog_api::graphics::Vec2) -> Self { Self {
 f_Origin: v_origin,

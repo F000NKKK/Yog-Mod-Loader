@@ -143,6 +143,12 @@ pub struct Compiled {
     pub files: usize,
 }
 
+impl Compiled {
+    pub(crate) fn script_source(&self) -> Option<String> {
+        script::source(&self.scripts)
+    }
+}
+
 /// Every `resources/**/*.yres` of the mod at `root`, sorted.
 pub(crate) fn find(root: &Path) -> Vec<PathBuf> {
     yog_analysis::files::under(&root.join(RESOURCES_DIR), &|p| yog_ids::Format::Res.is(p))

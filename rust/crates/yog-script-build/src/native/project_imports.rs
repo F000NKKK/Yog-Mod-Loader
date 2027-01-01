@@ -355,7 +355,7 @@ impl ProjectImports {
         object_declarations::verify(&snapshot, &self.declarations, self.objects.values())
             .map_err(|detail| super::native_error("<object-proxies>", detail))?;
         let selection = providers.iter().map(|provider| (*provider, None)).collect();
-        self.lower_selected_objects(&snapshot, &selection, false)
+        self.lower_selected_objects(&snapshot, &selection, false, &self.declarations)
     }
 
     /// An absent address set is reserved for explicit consumers which
@@ -366,6 +366,7 @@ impl ProjectImports {
         snapshot: &super::project::CheckedSnapshot<'_>,
         providers: &BTreeMap<&str, Option<BTreeSet<&str>>>,
         ordinary: bool,
+        declarations: &BTreeMap<String, String>,
     ) -> Result<super::NativeObjectConsumer, Vec<Diagnostic>> {
         let plan = || -> Result<_, String> {
             if providers.is_empty() {
@@ -486,12 +487,8 @@ impl ProjectImports {
                 }
             }
             let mut proxies = super::object_bindings::render_proxies(&plans, &allowed, &lineage)?;
-            let local_owners = super::object_bindings::local::plan(
-                snapshot,
-                &plans,
-                &lineage,
-                &self.declarations,
-            )?;
+            let local_owners =
+                super::object_bindings::local::plan(snapshot, &plans, &lineage, declarations)?;
             for (simple, identity) in &local_owners.owners {
                 if proxies
                     .owners
@@ -516,8 +513,7 @@ impl ProjectImports {
             plan().map_err(|detail| super::native_error("<object-proxies>", detail))?;
         // Promote the exact selected interface files for native trait
         // emission. Their checked syntax and types do not change.
-        let declarations = self
-            .declarations
+        let declarations = declarations
             .iter()
             .filter(|(name, _)| !selected.contains(*name))
             .map(|(name, source)| (name.clone(), source.clone()))
@@ -626,15 +622,34 @@ impl ProjectImports {
     }
 
     pub fn lower(&self, files: &[NativeSource<'_>]) -> Result<RustSource, Vec<Diagnostic>> {
-        let snapshot = check_snapshot(files, &self.declarations)?;
-        object_declarations::verify(&snapshot, &self.declarations, self.objects.values())
+        self.lower_with_declarations(files, &BTreeMap::new())
+    }
+
+    /// Additional generated source declarations are checked in the same graph.
+    /// They are not native Rust units and are not republished as dependency imports.
+    pub fn lower_with_declarations(
+        &self,
+        files: &[NativeSource<'_>],
+        generated: &BTreeMap<String, String>,
+    ) -> Result<RustSource, Vec<Diagnostic>> {
+        let mut declarations = self.declarations.clone();
+        for (name, source) in generated {
+            if declarations.insert(name.clone(), source.clone()).is_some() {
+                return Err(super::native_error(
+                    name,
+                    "generated declaration collides with import",
+                ));
+            }
+        }
+        let snapshot = check_snapshot(files, &declarations)?;
+        object_declarations::verify(&snapshot, &declarations, self.objects.values())
             .map_err(|detail| super::native_error("<imports>", detail))?;
         // Resolve via checked method identity, not source text or a failed
         // native emission. Other providers/views remain declaration-only.
         let called: BTreeSet<_> = snapshot
             .checked
             .iter()
-            .filter(|(file, _)| !self.declarations.contains_key(file.name))
+            .filter(|(file, _)| !declarations.contains_key(file.name))
             .flat_map(|(_, unit)| unit.types.method_uses())
             .filter(|method| {
                 method.owner_arity == 0
@@ -665,12 +680,12 @@ impl ProjectImports {
                 &snapshot.checked,
                 None,
                 &self.plans,
-                &self.declarations,
+                &declarations,
                 &self.local,
                 ObjectLowering::default(),
             );
         }
-        self.lower_selected_objects(&snapshot, &providers, true)
+        self.lower_selected_objects(&snapshot, &providers, true, &declarations)
             .map(|consumer| consumer.authored)
     }
 }

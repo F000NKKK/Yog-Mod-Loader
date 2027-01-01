@@ -116,11 +116,13 @@ impl<'a> Fields<'a> {
             return Err("native constructor requires exact, single field initialization".into());
         }
         if declared == "String" {
-            let rendered = emit::expression(value, types, scope)?;
-            self.expressions.push(format!(
-                "{}: String::from({rendered})",
-                emit::ident("f", name)?
-            ));
+            let rendered = if let ExprKind::Move(source) = &value.kind {
+                emit::text::move_argument(source, types, scope)?
+            } else {
+                format!("String::from({})", emit::expression(value, types, scope)?)
+            };
+            self.expressions
+                .push(format!("{}: {rendered}", emit::ident("f", name)?));
             return Ok(());
         }
         let value = if scope.collections.dictionary(expected).is_some() {
@@ -139,6 +141,12 @@ impl<'a> Fields<'a> {
             scope.collections.checked(expected),
             Some((CollectionKind::List, _))
         ) {
+            if let ExprKind::Move(source) = &value.kind {
+                let rendered = emit::collections::move_list_argument(source, types, scope)?;
+                self.expressions
+                    .push(format!("{}: {rendered}", emit::ident("f", name)?));
+                return Ok(());
+            }
             if !matches!(value.kind, ExprKind::New { .. }) {
                 return Err("native list field initialization requires fresh ownership".into());
             }
@@ -336,6 +344,7 @@ fn constant_i32(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> bool {
         ExprKind::Int(n) => i32::try_from(*n).is_ok(),
         ExprKind::Ident(_) | ExprKind::Member { .. } => {
             scope.constant_reference(value, types).is_some()
+                || scope.declaration_constant(value, types).is_some()
         }
         ExprKind::Unary {
             op: UnOp::Neg | UnOp::BitNot,

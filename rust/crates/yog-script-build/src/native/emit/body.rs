@@ -106,8 +106,16 @@ impl<'a> Body<'a> {
         body: &Stmt,
     ) -> Result<()> {
         // A borrowed contiguous sequence cannot escape or be mutated;
-        // scalar and exact generated Copy-record elements are copied, not boxed.
-        if !self.scope.borrowed_parameter(iter, self.types)
+        // scalar/Copy records are copied; inline class instances are lent in place.
+        // An immutable receiver may lend its own contiguous field just
+        // like an explicit in-parameter. Never copy or move the field.
+        let owned_field = self.scope.readonly_receiver
+            && self.scope.instance_field(iter, self.types).is_some()
+            && matches!(
+                self.scope.collections.checked(ty(self.types, iter)?),
+                Some((yog_script_analyze::CollectionKind::List, _))
+            );
+        if (!self.scope.borrowed_parameter(iter, self.types) && !owned_field)
             || self.scope.mutable_borrowed_parameter(iter, self.types)
             || self.types.conversion(iter).is_some()
             || self.types.recast(iter).is_some()
@@ -129,30 +137,59 @@ impl<'a> Body<'a> {
         if self.types.item(iter) != Some(item) {
             return Err("native foreach requires the exact checked element type".into());
         }
-        let item = if matches!(ty(self.types, iter)?, Type::Array(_, 1))
+        // Sealed inline objects keep their original identity. Unlike a
+        // Copy value record, the iteration binding is a readonly loan.
+        let class = self.scope.class_name(item);
+        let item = if let Some(class) = class {
+            format!("Ys{class}")
+        } else if matches!(ty(self.types, iter)?, Type::Array(_, 1))
             && self.scope.record_name(item).is_none()
         {
             local_scalar(item)?.to_owned()
         } else {
             self.scope.collection_item(item)?
         };
-        if let Some(declared) = declared
-            && self.scope.decl_type(declared)? != item
-        {
-            return Err("native foreach requires the exact element type".into());
+        if let Some(declared) = declared {
+            let layout = self
+                .scope
+                .sealed_class_decl(declared)
+                .map(|name| format!("Ys{name}"))
+                .map_or_else(|| self.scope.decl_type(declared), Ok)?;
+            if layout != item {
+                return Err("native foreach requires the exact element type".into());
+            }
         }
         let depth = self.loops.len();
+        let pattern = if class.is_some() { "" } else { "&" };
         self.code.push_str(&format!(
-            "'ys_loop_{depth}: for &{} in ({}).iter() ",
+            "'ys_loop_{depth}: for {pattern}{} in ({}).iter() ",
             ident("v", &name.text)?,
-            self.emit(iter)?
+            if owned_field {
+                super::collections::contiguous_slice(
+                    iter,
+                    self.types
+                        .item(iter)
+                        .ok_or("native foreach needs a checked item")?,
+                    self.types,
+                    &self.scope,
+                )?
+            } else {
+                self.emit(iter)?
+            }
         ));
         self.loops.push(false);
         // The loop item may shadow an outer nullable value, but the
         // iterator expression above still sees the outer binding.
         let bindings = self.scope.nullable_values.clone();
         self.scope.nullable_values.remove(&name.text);
+        let binding = Types::binding_id(name);
+        if class.is_some() {
+            self.scope.borrowed_parameters.insert(binding);
+        }
         let result = self.enclosed(body);
+        if class.is_some() {
+            self.scope.borrowed_parameters.remove(&binding);
+        }
         self.scope.nullable_values = bindings;
         self.loops.pop();
         result

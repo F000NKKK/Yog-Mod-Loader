@@ -251,6 +251,30 @@ pub(super) fn call(
     })())
 }
 
+/// Transfer concrete, checked storage; never turn a borrowed view or a
+/// field projection into a second collection owner.
+pub(in crate::native) fn move_list_argument(
+    value: &Expr,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    if !matches!(value.kind, ExprKind::Ident(_))
+        || !types.is_local(value)
+        || scope.borrowed_parameter(value, types)
+        || scope.mutable_borrowed_parameter(value, types)
+        || types.conversion(value).is_some()
+        || types.recast(value).is_some()
+        || !matches!(
+            scope.collections.checked(ty(types, value)?),
+            Some((CollectionKind::List, _))
+        )
+    {
+        return Err("native list move requires an exact owned local".into());
+    }
+    scope.checked_type(ty(types, value)?)?;
+    expression(value, types, scope)
+}
+
 /// Only directly held storage participates; an arbitrary property or call
 /// returning a collection could create an alias with unrelated lifetime.
 fn sequence_place(value: &Expr, types: &Types, scope: &Scope<'_>) -> bool {

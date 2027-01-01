@@ -2467,3 +2467,51 @@ public static class Ui {
     .unwrap();
     println!("PASS actual dependency metadata -> JVM record collection import -> javac");
 }
+
+#[test]
+fn native_generated_resource_constants_follow_current_resource_source() {
+    use crate::yres;
+    let f = Fixture::new();
+    fs::create_dir_all(f.0.join("resources")).unwrap();
+    let resource = f.0.join("resources/Palette.yres");
+    let source = f.0.join("src/CellState.ys");
+    fs::write(
+        &source,
+        "public sealed class Consumer { public static u32 Head() => Res.Palette.Head; }",
+    )
+    .unwrap();
+    let meta = parse_yog_toml(CONFIG).unwrap();
+    let plan = TargetPlan::read(&f.0, &meta).unwrap();
+    let path =
+        f.0.join(yog_ids::project::SCRIPT_GENERATED)
+            .join(yog_ids::script_target::RUST)
+            .join("src/CellState.g.rs");
+    let write = |color: &str| {
+        fs::write(
+            &resource,
+            format!(r##"{{"head":{{"type":"color","value":"#{color}"}}}}"##),
+        )
+        .unwrap()
+    };
+    let generate = || {
+        let resources = yres::compile(&f.0, &meta.id).unwrap();
+        yres::write_sources(&f.0, &resources).unwrap();
+        let generated = resources
+            .script_source()
+            .map(|source| (yres::GENERATED_SCRIPT.to_owned(), source))
+            .into_iter()
+            .collect();
+        generate_with_declarations(&f.0, &meta, &plan, &generated)
+    };
+    write("FF2E5E8C");
+    generate().unwrap();
+    let first = fs::read_to_string(&path).unwrap();
+    write("FF6B3232");
+    generate().unwrap();
+    let second = fs::read_to_string(&path).unwrap();
+    assert_ne!(first, second);
+    assert!(!first.contains("YsRes") && !second.contains("YsRes"));
+    fs::remove_file(&resource).unwrap();
+    assert!(generate().is_err());
+    assert!(!f.0.join(yres::GENERATED_SCRIPT).exists());
+}

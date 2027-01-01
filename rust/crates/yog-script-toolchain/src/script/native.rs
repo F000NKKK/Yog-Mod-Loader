@@ -44,10 +44,20 @@ impl NativeUnit {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn generate(
     root: &Path,
     meta: &YogToml,
     targets: &TargetPlan,
+) -> Result<NativeUnit, String> {
+    generate_with_declarations(root, meta, targets, &std::collections::BTreeMap::new())
+}
+
+pub(crate) fn generate_with_declarations(
+    root: &Path,
+    meta: &YogToml,
+    targets: &TargetPlan,
+    generated: &std::collections::BTreeMap<String, String>,
 ) -> Result<NativeUnit, String> {
     let obj = root.join(yog_ids::project::OBJ);
     let directory = obj.join(CRATE);
@@ -77,13 +87,16 @@ pub(crate) fn generate(
             "{CRATE} is reserved for the generated native Yog Script unit"
         ));
     }
-    let output = targets.imports.lower(&sources).map_err(|errors| {
-        errors
-            .into_iter()
-            .map(crate::diagnostics::reported)
-            .collect::<Vec<_>>()
-            .join("\n")
-    })?;
+    let output = targets
+        .imports
+        .lower_with_declarations(&sources, generated)
+        .map_err(|errors| {
+            errors
+                .into_iter()
+                .map(crate::diagnostics::reported)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?;
     if targets.script_entrypoint && !output.script_entrypoint() {
         return Err(format!(
             "{} must declare public class Mod with static void ConfigureServices(ref ContainerBuilder) and static void Register(ref Registry, in Scope)",

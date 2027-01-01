@@ -315,7 +315,24 @@ pub(super) fn new_class(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<St
         if arg.name.is_some() || param.params || param.default.is_some() || arg.pass != param.pass {
             return Err("native class constructor needs exact arguments".into());
         }
-        if param.pass.is_none() && actual == &Type::String && super::text::written_string(&param.ty)
+        if param.pass == Some(Pass::Move)
+            && matches!(
+                scope.collections.written(&param.ty),
+                Some((yog_script_analyze::CollectionKind::List, _))
+            )
+            && scope.decl_type(&param.ty)? == scope.checked_type(actual)?
+        {
+            values.push(super::collections::move_list_argument(
+                &arg.value, types, scope,
+            )?);
+        } else if param.pass == Some(Pass::Move)
+            && actual == &Type::String
+            && super::text::written_string(&param.ty)
+        {
+            values.push(super::text::move_argument(&arg.value, types, scope)?);
+        } else if param.pass.is_none()
+            && actual == &Type::String
+            && super::text::written_string(&param.ty)
         {
             values.push(expression(&arg.value, types, scope)?);
         } else if param.pass.is_none()
@@ -332,6 +349,18 @@ pub(super) fn new_class(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<St
                 return Err(
                     "native numerical vector constructor requires an exact checked value".into(),
                 );
+            }
+            values.push(expression(&arg.value, types, scope)?);
+        } else if param.pass.is_none()
+            && (scope.record_name(actual).is_some() || scope.struct_name(actual).is_some())
+        {
+            // Only already-proven inline Copy value layouts enter this path.
+            // Class identity, collection ownership and conversions do not.
+            if scope.decl_type(&param.ty)? != scope.checked_type(actual)?
+                || types.conversion(&arg.value).is_some()
+                || types.recast(&arg.value).is_some()
+            {
+                return Err("native value constructor requires an exact checked value".into());
             }
             values.push(expression(&arg.value, types, scope)?);
         } else if param.pass == Some(Pass::In)

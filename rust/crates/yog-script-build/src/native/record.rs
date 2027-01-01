@@ -484,6 +484,13 @@ impl<'a> Records<'a> {
                 {
                     return Err("unsupported native value loan parameter".into());
                 }
+                if let Some(sequence) = scope.readonly_sequence_parameter(param) {
+                    params.push(sequence?);
+                    scope
+                        .borrowed_parameters
+                        .insert(Types::binding_id(&param.name));
+                    continue;
+                }
                 params.push(super::inline_value_loan_parameter(
                     param,
                     &checked.types,

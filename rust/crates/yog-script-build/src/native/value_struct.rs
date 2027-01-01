@@ -229,6 +229,7 @@ impl<'a> Structs<'a> {
         let mut methods = constants + &getters;
         let mut method_scope = emit::Scope {
             owner: Some(name),
+            collections: shape.types.collections(),
             numerical_types: Some(shape.types),
             public_constants: Some(public_constants),
             sdk_dependency: Some(&classes.uses_sdk),
@@ -272,7 +273,7 @@ impl<'a> Structs<'a> {
             }
         }
         let code = format!(
-            "#[derive(Clone, Copy)]\n#[allow(non_snake_case)]\npub struct Ys{name} {{\n{}\n}}\n#[allow(non_snake_case, non_upper_case_globals, unused_parens, unused_variables)]\nimpl Ys{name} {{\npub fn new({}) -> Self {{ Self {{\n{}\n}} }}\n{methods}}}\n",
+            "#[derive(Clone, Copy)]\n#[allow(non_snake_case)]\npub struct Ys{name} {{\n{}\n}}\n#[allow(non_snake_case, non_upper_case_globals, unused_parens, unused_variables, unused_labels)]\nimpl Ys{name} {{\npub fn new({}) -> Self {{ Self {{\n{}\n}} }}\n{methods}}}\n",
             layout.join("\n"),
             params.join(", "),
             initializers.join("\n")

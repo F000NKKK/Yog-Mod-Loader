@@ -40,12 +40,18 @@ pub(crate) fn prepare() -> Result<Prepared, String> {
         .map_err(|e| diagnostics::failed(build_problem::MANIFEST, e))?;
     let imports = prepare_dependency_imports(&root, &meta, &mut targets)
         .map_err(|e| diagnostics::failed(build_problem::MANIFEST, e))?;
-    let native = crate::script::native::generate(&root, &meta, &targets)?;
     // Resources first: `.yui` screens and yog.toml (name, description,
     // icon) refer to them.
     let resources = yres::compile(&root, &meta.id)?;
     warn_all(&resources.warnings);
     yres::write_sources(&root, &resources)?;
+    let generated = resources
+        .script_source()
+        .map(|source| (yres::GENERATED_SCRIPT.to_owned(), source))
+        .into_iter()
+        .collect();
+    let native =
+        crate::script::native::generate_with_declarations(&root, &meta, &targets, &generated)?;
     resolve_metadata(&mut meta, &resources.refs)
         .map_err(|e| diagnostics::failed(build_problem::MANIFEST, e))?;
     yui::set_resource_refs(&resources.refs);

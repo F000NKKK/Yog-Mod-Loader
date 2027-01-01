@@ -36,8 +36,13 @@ pub(super) fn read(e: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<
                 .is_some_and(|binding| scope.borrowed_text.contains(&binding))
             {
                 ident("v", name)
+            } else if types
+                .local_binding(e)
+                .is_some_and(|id| scope.owned_text.contains(&id))
+            {
+                ident("v", name).map(|name| format!("{name}.as_str()"))
             } else {
-                Err("native text must have a checked borrowed source".into())
+                Err("native text must have a checked borrowed or owned source".into())
             },
         ),
         ExprKind::Str(parts) => Some((|| {
@@ -56,6 +61,28 @@ pub(super) fn read(e: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<
         })()),
         _ => None,
     }
+}
+
+/// Only checked, explicitly owned local text can be transferred.
+pub(in crate::native) fn move_argument(
+    e: &Expr,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    let ExprKind::Ident(name) = &e.kind else {
+        return Err("native text move requires an owned local".into());
+    };
+    if types.of(e) != Some(&Type::String)
+        || !types.is_local(e)
+        || !types
+            .local_binding(e)
+            .is_some_and(|id| scope.owned_text.contains(&id))
+        || types.conversion(e).is_some()
+        || types.recast(e).is_some()
+    {
+        return Err("native text move requires exact owned storage".into());
+    }
+    ident("v", name)
 }
 
 pub(super) fn property(e: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<String>> {

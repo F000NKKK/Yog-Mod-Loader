@@ -521,6 +521,30 @@ impl<'a, 'r> ClassSource<'a, 'r> {
             return Err("native class requires a computed read-only property".into());
         }
         let value = getter(accessors)?;
+        // An immutable field's text can be read through the receiver without
+        // allocating or exporting ownership. The native lifetime is tied
+        // to &self; no arbitrary computed/temporary string is lent.
+        if emit::text::written_string(ty) {
+            let MethodBody::Expr(expr) = value else {
+                return Err("native text getter requires a readonly field".into());
+            };
+            let field = self
+                .scope
+                .instance_field(expr, &self.checked.types)
+                .filter(|field| self.scope.readonly_fields.contains(field))
+                .filter(|_| {
+                    self.checked.types.of(expr) == Some(&yog_script_analyze::Type::String)
+                        && self.checked.types.conversion(expr).is_none()
+                        && self.checked.types.recast(expr).is_none()
+                })
+                .ok_or("native text getter requires a readonly field")?;
+            return Ok(format!(
+                "{}fn {}(&self) -> &str {{ self.{}.as_str() }}\n",
+                visibility(declaration),
+                emit::ident("ys", &name.text)?,
+                emit::ident("f", field)?
+            ));
+        }
         self.read_accessor(
             declaration,
             &name.text,
@@ -728,6 +752,20 @@ fn method_parameters(
                 ));
             }
             if emit::text::written_string(&param.ty) {
+                if param.pass == Some(Pass::Move)
+                    && !param.extension
+                    && !param.params
+                    && param.lifetime.is_none()
+                    && param.default.is_none()
+                {
+                    scope
+                        .owned_text
+                        .insert(yog_script_analyze::Types::binding_id(&param.name));
+                    return Ok(format!(
+                        "mut {}: String",
+                        emit::ident("v", &param.name.text)?
+                    ));
+                }
                 if param.pass.is_some()
                     || param.extension
                     || param.params
@@ -834,6 +872,21 @@ fn method_parameter(
             emit::ident("v", &param.name.text)?
         ));
     }
+    if param.pass == Some(Pass::Move)
+        && matches!(
+            scope.collections.written(&param.ty),
+            Some((yog_script_analyze::CollectionKind::List, _))
+        )
+    {
+        if param.extension || param.params || param.lifetime.is_some() || param.default.is_some() {
+            return Err("unsupported native owned list parameter".into());
+        }
+        return Ok(format!(
+            "mut {}: {}",
+            emit::ident("v", &param.name.text)?,
+            scope.decl_type(&param.ty)?
+        ));
+    }
     if param.pass != Some(Pass::In) {
         if let Some(class) = scope.sealed_class_decl(&param.ty) {
             if !consuming_classes
@@ -861,13 +914,7 @@ fn method_parameter(
             emit::ident("v", &param.name.text)?
         ));
     }
-    let array = scope.borrowed_type(&param.ty)?;
-    let element = array
-        .strip_prefix("Vec<")
-        .and_then(|v| v.strip_suffix('>'))
-        .ok_or("native in parameters require an array or checked collection")?;
-    Ok(format!(
-        "{}: &[{element}]",
-        emit::ident("v", &param.name.text)?
-    ))
+    scope.readonly_sequence_parameter(param).unwrap_or_else(|| {
+        Err("native in parameters require an array or checked collection".into())
+    })
 }
