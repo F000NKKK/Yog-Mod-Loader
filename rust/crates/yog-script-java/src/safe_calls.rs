@@ -22,7 +22,30 @@ impl Gen<'_> {
             t
         };
         if self.machine.is_some() && args.iter().any(|a| crate::machine::awaits(&a.value)) {
-            return self.safe_call_split(e, (on, &held), name, args, gives);
+            return self.optional_access_split(e, &held, gives, |g| {
+                g.giving_back(e, |g| {
+                    let a = g.call_args(e, args);
+                    g.method_call_on(e, on, held.clone(), name, &a)
+                })
+            });
+        }
+        if args.iter().any(|a| crate::switch::hoists(&a.value)) {
+            let call = |g: &mut Self| {
+                g.giving_back(e, |g| {
+                    let a = g.call_args(e, args);
+                    g.method_call_on(e, on, held.clone(), name, &a)
+                })
+            };
+            if gives {
+                return self.branch_value(e, &format!("{held} != {NULL}"), call, |_| NULL.into());
+            }
+            self.code.open(format!("{IF} ({held} != {NULL})"));
+            let v = call(self);
+            if !v.is_empty() {
+                self.code.line(format!("{v};"));
+            }
+            self.code.close("");
+            return String::new();
         }
         let a = self.call_args(e, args);
         let call = self.method_call_on(e, on, held.clone(), name, &a);
@@ -34,14 +57,14 @@ impl Gen<'_> {
         }
     }
 
-    /// [`Self::safe_call`] whose arguments await, in the machine.
-    fn safe_call_split(
+    /// Conditional access with suspension: one receiver, one guarded
+    /// execution path and one result field, for both calls and indexers.
+    pub(crate) fn optional_access_split(
         &mut self,
         e: &Expr,
-        (on, held): (&Expr, &str),
-        name: &str,
-        args: &[Arg],
+        held: &str,
         gives: bool,
+        read: impl FnOnce(&mut Self) -> String,
     ) -> String {
         let value = gives.then(|| self.branch_field(e));
         let past = self.new_state();
@@ -50,12 +73,12 @@ impl Gen<'_> {
             None => Self::jump(past),
         };
         self.code.line(format!("{IF} ({held} == {NULL}) {skipped}"));
-        let a = self.call_args(e, args);
-        let call = self.method_call_on(e, on, held.to_string(), name, &a);
-        match &value {
-            Some(v) => self.code.line(format!("{v} = {call};")),
-            None => self.code.line(format!("{call};")),
-        };
+        let result = read(self);
+        if let Some(v) = &value {
+            self.code.line(format!("{v} = {result};"));
+        } else if !result.is_empty() {
+            self.code.line(format!("{result};"));
+        }
         self.state_starts(past);
         value.unwrap_or_default()
     }

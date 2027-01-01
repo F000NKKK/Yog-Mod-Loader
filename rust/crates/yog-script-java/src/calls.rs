@@ -34,7 +34,10 @@ impl Gen<'_> {
             let later_awaits = args[i + 1..]
                 .iter()
                 .any(|b| crate::machine::awaits(&b.value));
-            out.push(self.kept_before(v, &a.value, later_awaits));
+            let later_hoists = args[i + 1..]
+                .iter()
+                .any(|b| crate::switch::hoists(&b.value));
+            out.push(self.ordered_before(v, &a.value, later_awaits, later_hoists));
         }
         // A moved argument belongs to the callee only when all arguments
         // evaluated successfully. If a later expression faults, the local
@@ -300,11 +303,37 @@ impl Gen<'_> {
         {
             return self.safe_call(e, expr, &name.text, args);
         }
+        // The receiver is evaluated before arguments in source order. When
+        // arguments need statements, hold the value rather than evaluating
+        // them before a receiver with effects. Static type names are not values.
+        let later_awaits = args.iter().any(|a| crate::machine::awaits(&a.value));
+        let later_hoists = args.iter().any(|a| crate::switch::hoists(&a.value));
+        let receiver = match &callee.kind {
+            ExprKind::Member { expr, .. } => Some(expr.as_ref()),
+            _ if self.is_delegate(self.types.of(callee)) => Some(callee),
+            _ => None,
+        };
+        let receiver = receiver.filter(|on| {
+            (later_hoists || later_awaits)
+                && !matches!(
+                    self.types.of(on),
+                    Some(Type::Static(..) | Type::Namespace(..)) | None
+                )
+                && !matches!(on.kind, ExprKind::Base | ExprKind::This)
+                && !matches!(self.types.of(on), Some(Type::Yog(group)) if !yog::is_handle(group))
+        });
+        let receiver = receiver.map(|on| {
+            let target = self.expr(on);
+            self.ordered_before(target, on, later_awaits, later_hoists)
+        });
         let a = self.call_args(e, args);
         match &callee.kind {
             ExprKind::Ident(name) => match self.types.of(callee) {
                 // A delegate held: called by its interface's method.
-                t if self.is_delegate(t) => format!("{}.{INVOKE}({a})", self.expr(callee)),
+                t if self.is_delegate(t) => format!(
+                    "{}.{INVOKE}({a})",
+                    receiver.unwrap_or_else(|| self.expr(callee))
+                ),
                 _ if self.is_result_case(name) => {
                     format!("{NEW} {}.{}<>({a})", self.own(RESULT), Self::ident(name))
                 }
@@ -322,9 +351,12 @@ impl Gen<'_> {
                     format!("{}{}({a})", self.witnessed(e), self.called_name(e, name))
                 }
             },
-            ExprKind::Member { expr, name, .. } => self.method_call(e, expr, &name.text, &a),
+            ExprKind::Member { expr, name, .. } => match receiver {
+                Some(target) => self.method_call_on(e, expr, target, &name.text, &a),
+                None => self.method_call(e, expr, &name.text, &a),
+            },
             _ => {
-                let f = self.expr(callee);
+                let f = receiver.unwrap_or_else(|| self.expr(callee));
                 if self.is_delegate(self.types.of(callee)) {
                     format!("{f}.{INVOKE}({a})")
                 } else {

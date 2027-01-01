@@ -170,7 +170,11 @@ impl Gen<'_> {
                 if let Some(v) = self.split_conditional(e, (cond, then, otherwise)) {
                     return v;
                 }
-                let (c, a, b) = (self.expr(cond), self.expr(then), self.expr(otherwise));
+                let c = self.expr(cond);
+                if crate::switch::hoists(then) || crate::switch::hoists(otherwise) {
+                    return self.branch_value(e, &c, |g| g.expr(then), |g| g.expr(otherwise));
+                }
+                let (a, b) = (self.expr(then), self.expr(otherwise));
                 format!("({c} ? {a} : {b})")
             }
             _ => self.compound(e),
@@ -476,7 +480,19 @@ impl Gen<'_> {
             return v;
         }
         let l = self.expr(left);
-        let l = self.kept_before(l, left, crate::machine::awaits(right));
+        if crate::switch::hoists(right) {
+            match op {
+                BinOp::And => return self.branch_value(e, &l, |g| g.expr(right), |_| FALSE.into()),
+                BinOp::Or => return self.branch_value(e, &l, |_| "true".into(), |g| g.expr(right)),
+                _ => {}
+            }
+        }
+        let l = self.ordered_before(
+            l,
+            left,
+            crate::machine::awaits(right),
+            crate::switch::hoists(right),
+        );
         let r = self.expr(right);
         if self.is_decimal(e, left, right)
             && let Some(v) = self.decimal_binary(op, (left, l.clone()), (right, r.clone()))
@@ -548,9 +564,6 @@ impl Gen<'_> {
             return None;
         };
         let scalar = primitive(inner);
-        if crate::switch::hoists(right) {
-            return None;
-        }
         let boxed = self.java(inner, true);
         let reifiable = scalar.is_some()
             || matches!(inner.as_ref(), Type::String | Type::Decimal | Type::Game(_))
@@ -562,6 +575,15 @@ impl Gen<'_> {
             scalar.map_or_else(|| name.clone(), |scalar| format!("(({scalar}) {name})"))
         };
         let l = self.expr(left);
+        if crate::switch::hoists(right) {
+            self.code.line(format!("{boxed} {name} = {l};"));
+            return Some(self.branch_value(
+                e,
+                &format!("{name} != {NULL}"),
+                |_| value,
+                |g| g.expr(right),
+            ));
+        }
         if reifiable && boxed != OBJECT {
             let r = self.expr(right);
             Some(format!(
@@ -575,6 +597,60 @@ impl Gen<'_> {
             let r = self.expr(right);
             Some(format!("(({name} = {l}) != {NULL} ? {value} : {r})"))
         }
+    }
+
+    /// Branches which need statements belong inside the selected Java branch.
+    /// A typed local joins the two paths without allocating closures or
+    /// evaluating a switch, try, or with expression on the untaken path.
+    pub(crate) fn branch_value(
+        &mut self,
+        e: &Expr,
+        condition: &str,
+        then: impl FnOnce(&mut Self) -> String,
+        otherwise: impl FnOnce(&mut Self) -> String,
+    ) -> String {
+        let ty = self
+            .types
+            .of(e)
+            .map_or_else(|| OBJECT.into(), |t| self.java(t, false));
+        let result = self.temp();
+        self.code.line(format!("{ty} {result};"));
+        self.code.open(format!("if ({condition})"));
+        let v = then(self);
+        self.code.line(format!("{result} = {v};"));
+        self.code.close("");
+        self.code.open("else");
+        let v = otherwise(self);
+        self.code.line(format!("{result} = {v};"));
+        self.code.close("");
+        result
+    }
+
+    /// Save an earlier operand when the next expression emits statements
+    /// before the enclosing expression. Awaiting uses the existing machine
+    /// field, synchronous effects use a local with no heap allocation.
+    pub(crate) fn ordered_before(
+        &mut self,
+        value: String,
+        e: &Expr,
+        later_awaits: bool,
+        later_hoists: bool,
+    ) -> String {
+        if self.machine.is_some() && later_awaits {
+            return self.kept_before(value, e, later_awaits);
+        }
+        if !later_hoists || value.is_empty() || matches!(e.kind, ExprKind::Null) {
+            return value;
+        }
+        let name = self.temp();
+        // Lambdas need a target type; other values retain the exact JVM
+        // carrier (including ref cells and already checked conversions).
+        let ty = match self.types.of(e) {
+            Some(t @ Type::Fn(..)) => self.java(t, false),
+            _ => "var".into(),
+        };
+        self.code.line(format!("{ty} {name} = {value};"));
+        name
     }
 
     /// `x in r`: a range's ends compared, a collection's `contains`.

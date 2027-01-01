@@ -43,15 +43,41 @@ impl Gen<'_> {
         let mut target = self.expr(on);
         // Held once when it's read again: `?[`'s test, `^n`'s length.
         let counted = args.iter().any(counts_back);
+        let awaits = self.machine.is_some() && args.iter().any(crate::machine::awaits);
         let held = (safe || counted).then(|| {
-            let t = self.temp();
-            self.code.line(format!("{VAR} {t} = {target};"));
-            t
+            if awaits {
+                let on_type = self.types.of(on).cloned();
+                self.field_of_type(on_type.as_ref(), &target)
+            } else {
+                let t = self.temp();
+                self.code.line(format!("{VAR} {t} = {target};"));
+                t
+            }
         });
+        let hoists = args.iter().any(crate::switch::hoists);
         if let Some(t) = &held {
             target.clone_from(t);
+        } else {
+            target =
+                self.ordered_before(target, on, args.iter().any(crate::machine::awaits), hoists);
         }
         let outer = self.counted.replace(target.clone());
+        if safe && awaits {
+            let read =
+                self.optional_access_split(e, &target, true, |g| g.index_of(e, on, &target, args));
+            self.counted = outer;
+            return read;
+        }
+        if safe && hoists {
+            let read = self.branch_value(
+                e,
+                &format!("{target} != {NULL}"),
+                |g| g.index_of(e, on, &target, args),
+                |_| NULL.into(),
+            );
+            self.counted = outer;
+            return read;
+        }
         let read = self.index_of(e, on, &target, args);
         self.counted = outer;
         match held.filter(|_| safe) {
@@ -83,14 +109,34 @@ impl Gen<'_> {
             },
         ] = args
         {
-            let (a, b) = (self.expr(from), self.expr(to));
+            let a = self.expr(from);
+            let a = self.ordered_before(
+                a,
+                from,
+                crate::machine::awaits(to),
+                crate::switch::hoists(to),
+            );
+            let b = self.expr(to);
             let t = self
                 .types
                 .of(e)
                 .map_or_else(|| OBJECT.to_string(), |t| self.java(t, false));
             return format!("(({t}) {RUNTIME}.{HELPERS}.{SLICE}({target}, {a}, {b}, {inclusive}))");
         }
-        let at: Vec<String> = args.iter().map(|a| self.expr(a)).collect();
+        let at: Vec<String> = args
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let v = self.expr(a);
+                let later = &args[i + 1..];
+                self.ordered_before(
+                    v,
+                    a,
+                    later.iter().any(crate::machine::awaits),
+                    later.iter().any(crate::switch::hoists),
+                )
+            })
+            .collect();
         if let Some(Type::Array(..)) = self.types.of(on).map(Type::non_null) {
             return Self::array_slot(target, &at);
         }

@@ -84,7 +84,13 @@ impl Checker<'_, '_, '_> {
             self.record_interface_loans(&used, written);
             self.types.set_method(e, used);
         }
-        t
+        // The selected member retains its declared return contract, but a
+        // conditional access can also yield null. Void calls remain void.
+        if matches!(callee.kind, ExprKind::Member { safe: true, .. }) && t != Type::Void {
+            t.nullable()
+        } else {
+            t
+        }
     }
 
     /// Keep a nominal readonly loan's complete resolved identity for
