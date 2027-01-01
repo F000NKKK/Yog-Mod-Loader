@@ -12,11 +12,20 @@ struct Expected {
     seed: u64,
 }
 
+// The peer's public wire schema is deliberately independent of the generated
+// Rust type projections. Its nested ordinary map/tuple layout must agree.
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct ExpectedNested {
+    targets: std::collections::BTreeMap<String, Option<Vec<Option<(yog_api::ObjectArgument, i32)>>>>,
+}
+
 struct Demo;
 impl Mod for Demo {
     fn register(registry: &mut Registry) {
         assert!(registry.__provide_object_lifetime());
         assert!(registry.__provide_bound_object_method_with::<Mixed, i32>("Demo.IConsumer", "Use"));
+        assert!(registry.__provide_bound_object_method_with::<Nested, i32>("Demo.IConsumer", "UseNested"));
     }
 }
 yog_api::export_mod!(Demo);
@@ -47,6 +56,25 @@ fn main() {
             target.call_method::<_, i32>(ExactContract::ID, "Add", n as i32).unwrap()
         }
     ));
+    let expected = owner.clone();
+    assert!(receivers.bind(
+        "Demo.IConsumer",
+        "UseNested",
+        move |_, (mut targets,): <Nested as ObjectArguments>::Local| {
+            assert!(matches!(targets.remove("null"), Some(None)));
+            assert!(targets.remove("empty").unwrap().unwrap().is_empty());
+            let mut list = targets.remove("内容\0").unwrap().unwrap();
+            assert!(targets.is_empty());
+            assert!(list.remove(0).is_none());
+            let (first, a) = list.remove(0).unwrap();
+            let (second, b) = list.remove(0).unwrap();
+            assert!(list.is_empty());
+            assert!(first.same_instance(&expected));
+            assert!(first.same_instance(&second));
+            first.call_method::<_, i32>(ExactContract::ID, "Add", a).unwrap();
+            second.call_method::<_, i32>(ExactContract::ID, "Add", b).unwrap()
+        }
+    ));
     let receiver = ObjectInstance::local((), &receivers);
 
     assert_eq!(receiver.call_method_with::<Mixed, i32>("Demo.IConsumer", "Use", (5, owner.clone(), true)), Some(5));
@@ -56,5 +84,24 @@ fn main() {
     assert_eq!(remote.call_method_with::<Independent, i32>("Demo.IConsumer", "Use", (9, owner.clone(), true)), Some(21));
     assert!(remote.call_method_with::<Independent, i32>("Demo.IConsumer", "Use", (99, receiver.clone(), true)).is_none());
     assert_eq!(owner.call_method::<_, i32>(ExactContract::ID, "Add", 0), Some(21));
+    let targets = |target: &ObjectInstance| {
+        (std::collections::BTreeMap::from([
+            ("null".into(), None),
+            ("empty".into(), Some(vec![])),
+            ("内容\0".into(), Some(vec![None, Some((target.clone(), 2)), Some((target.clone(), 3))])),
+        ]),)
+    };
+    let (wire, _pin) = Nested::encode(targets(&owner)).unwrap();
+    let peer = ExpectedNested::from_bytes(&wire.to_bytes()).unwrap();
+    assert_eq!(peer.to_bytes(), wire.to_bytes());
+    assert_eq!(peer.targets.len(), 3);
+    let list = peer.targets["内容\0"].as_ref().unwrap();
+    assert_eq!(list[1].as_ref().unwrap().1, 2);
+    assert_eq!(list[2].as_ref().unwrap().1, 3);
+    drop(_pin);
+    assert_eq!(receiver.call_method_with::<Nested, i32>("Demo.IConsumer", "UseNested", targets(&owner)), Some(26));
+    assert_eq!(remote.call_method_with::<NestedIndependent, i32>("Demo.IConsumer", "UseNested", targets(&owner)), Some(31));
+    assert!(remote.call_method_with::<NestedIndependent, i32>("Demo.IConsumer", "UseNested", targets(&receiver)).is_none());
+    assert_eq!(owner.call_method::<_, i32>(ExactContract::ID, "Add", 0), Some(31));
     drop(remote);
 }

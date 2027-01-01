@@ -5,8 +5,6 @@ use std::fmt::Write;
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct RequestField {
     pub(super) name: String,
-    pub(super) local: String,
-    pub(super) wire: String,
     pub(super) codec: String,
     pub(super) live: Option<LiveField>,
 }
@@ -37,9 +35,7 @@ impl RequestField {
     pub(super) fn value(name: String, ty: String) -> Self {
         Self {
             name,
-            local: ty.clone(),
             codec: format!("::yog_api::ValueArguments<{ty}>"),
-            wire: ty,
             live: None,
         }
     }
@@ -57,8 +53,6 @@ impl RequestField {
         };
         Self {
             name,
-            local: "::yog_api::ObjectInstance".into(),
-            wire: "::yog_api::ObjectArgument".into(),
             codec: format!("::yog_api::LiveArgument<{}>", live.marker()),
             live: Some(live),
         }
@@ -67,7 +61,7 @@ impl RequestField {
     pub(super) fn parameter_type(&self) -> String {
         match &self.live {
             Some(live) => format!("&dyn {}", live.trait_name),
-            None => self.local.clone(),
+            None => self.local_type(),
         }
     }
 
@@ -79,6 +73,16 @@ impl RequestField {
             ),
             None => format!("arg_{index}"),
         }
+    }
+
+    /// Both representations are projections of the same codec, so a change
+    /// to a recursively composed codec cannot leave a stale wire layout.
+    pub(super) fn local_type(&self) -> String {
+        format!("{}::Local", self.implementation())
+    }
+
+    fn wire_type(&self) -> String {
+        format!("{}::Wire", self.implementation())
     }
 
     fn implementation(&self) -> String {
@@ -104,11 +108,12 @@ pub(super) fn render(code: &mut String, request: &str, fields: &[RequestField]) 
         let _ = writeln!(
             code,
             "    #[data(rename = {:?})]\n    arg_{index}: {},",
-            field.name, field.wire,
+            field.name,
+            field.wire_type(),
         );
     }
     code.push_str("}\n");
-    let local = tuple(fields.iter().map(|field| field.local.clone()));
+    let local = tuple(fields.iter().map(RequestField::local_type));
     let pins = tuple(
         fields
             .iter()

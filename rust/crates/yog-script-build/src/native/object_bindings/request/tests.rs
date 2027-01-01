@@ -13,8 +13,8 @@ fn empty_request_retains_unit_local_and_pin() {
 fn mixed_request_composes_local_wire_and_pins_in_checked_order() {
     let mut code = String::new();
     render(&mut code, "Mixed", &mixed_fields());
-    assert!(code.contains("type Local = (u64, ::yog_api::ObjectInstance, bool,);"));
-    assert!(code.contains("#[data(rename = \"target\")]\n    arg_1: ::yog_api::ObjectArgument,"));
+    assert!(code.contains("type Local = (<::yog_api::ValueArguments<u64> as ::yog_api::ObjectArguments>::Local, <::yog_api::LiveArgument<ExactContract> as ::yog_api::ObjectArguments>::Local, <::yog_api::ValueArguments<bool> as ::yog_api::ObjectArguments>::Local,);"));
+    assert!(code.contains("#[data(rename = \"target\")]\n    arg_1: <::yog_api::LiveArgument<ExactContract> as ::yog_api::ObjectArguments>::Wire,"));
     assert!(
         code.contains(
             "<::yog_api::LiveArgument<ExactContract> as ::yog_api::ObjectArguments>::Pin"
@@ -31,8 +31,6 @@ fn mixed_fields() -> [RequestField; 3] {
         RequestField::value("seed".into(), "u64".into()),
         RequestField {
             name: "target".into(),
-            local: "::yog_api::ObjectInstance".into(),
-            wire: "::yog_api::ObjectArgument".into(),
             codec: "::yog_api::LiveArgument<ExactContract>".into(),
             live: None,
         },
@@ -52,6 +50,13 @@ fn generated_mixed_records_share_local_owner_and_named_wire_abi() {
         "Ordinary",
         &[RequestField::value("seed".into(), "u64".into())],
     );
+    let nested = [RequestField {
+        name: "targets".into(),
+        codec: "::yog_api::MapArguments<::yog_api::OptionalArgument<::yog_api::ListArguments<::yog_api::OptionalArgument<::yog_api::PairArguments<::yog_api::LiveArgument<ExactContract>, ::yog_api::ValueArguments<i32>>>>>>".into(),
+        live: None,
+    }];
+    render(&mut code, "Nested", &nested);
+    render(&mut code, "NestedIndependent", &nested);
     code.push_str(include_str!(
         "../../../../tests/fixtures/native_objects/transport.rs.txt"
     ));

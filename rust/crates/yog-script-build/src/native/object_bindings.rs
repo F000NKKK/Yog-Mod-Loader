@@ -340,7 +340,7 @@ impl Member {
 impl Member {
     // Independent generated units share the structural local carrier.
     fn local_type(&self) -> String {
-        tuple(self.parameters.iter().map(|field| field.local.clone()))
+        tuple(self.parameters.iter().map(RequestField::local_type))
     }
 
     fn local_args(&self) -> String {
