@@ -7,7 +7,7 @@ use yog_script_analyze::ast::{BinOp, Expr};
 use yog_script_ids::clr::{DECIMAL, OP_IMPLICIT};
 
 use super::Gen;
-use yog_script_ids::jvm::DIVISION_CONTEXT;
+use yog_script_ids::jvm::{BIG_DECIMAL, DIVISION_CONTEXT, LONG_CLASS};
 
 impl Gen<'_> {
     /// Whether `left op right` is a `decimal`'s (`e` its whole).
@@ -53,6 +53,10 @@ impl Gen<'_> {
     pub(crate) fn as_decimal(&self, e: &Expr, v: String) -> String {
         match self.types.of(e).map(Type::non_null) {
             Some(Type::Decimal) | None => v,
+            // A JVM long carries the bits of u64. Converting that long through
+            // Decimal.op_Implicit would interpret its high bit as a sign. Evaluate
+            // the operand once and retain the entire unsigned range.
+            Some(Type::U64) => format!("new {BIG_DECIMAL}({LONG_CLASS}.toUnsignedString({v}))"),
             Some(_) => format!("{}.{OP_IMPLICIT}({v})", self.index.place(DECIMAL, 0)),
         }
     }

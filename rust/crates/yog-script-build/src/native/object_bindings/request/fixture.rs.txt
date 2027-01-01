@@ -91,7 +91,7 @@ fn main() {
             ("内容\0".into(), Some(vec![None, Some((target.clone(), 2)), Some((target.clone(), 3))])),
         ]),)
     };
-    let (wire, _pin) = Nested::encode(targets(&owner)).unwrap();
+    let (wire, _pin) = <Nested as ObjectArguments>::encode(targets(&owner)).unwrap();
     let peer = ExpectedNested::from_bytes(&wire.to_bytes()).unwrap();
     assert_eq!(peer.to_bytes(), wire.to_bytes());
     assert_eq!(peer.targets.len(), 3);

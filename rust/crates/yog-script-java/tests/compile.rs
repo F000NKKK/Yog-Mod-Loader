@@ -663,6 +663,26 @@ fn numbers_members_are_their_companions() {
 }
 
 #[test]
+fn unsigned_decimal_cast_and_arithmetic_keep_the_full_range() {
+    let source = "decimal Cast(u64 value) => (decimal)value;\n\
+                  decimal Add(decimal left, u64 right) => left + right;\n\
+                  decimal Signed(i64 value) => (decimal)value;\n";
+    let out = java(source).unwrap_or_else(|p| panic!("{p:#?}"));
+    assert!(
+        out.contains("new java.math.BigDecimal(java.lang.Long.toUnsignedString(value))"),
+        "{out}"
+    );
+    assert!(
+        out.contains("left.add(new java.math.BigDecimal(java.lang.Long.toUnsignedString(right)))"),
+        "{out}"
+    );
+    assert!(
+        out.contains("dev.yog.script.host.Decimal.op_Implicit(value)"),
+        "{out}"
+    );
+}
+
+#[test]
 fn random_text_and_lazy_are_the_runtimes() {
     let src = "void Mix(Random rng, i32[] xs) {\n    let mut ys = move xs;\n    rng.Shuffle(ref ys);\n}\n\
                string Text() {\n    let mut b = new StringBuilder();\n    b.Append(2.5);\n    b.Length = 1;\n    return b.ToString();\n}\n\
