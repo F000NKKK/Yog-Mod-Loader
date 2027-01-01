@@ -558,7 +558,29 @@ impl<'a> Body<'a> {
                 {
                     return Err("native list index mutation requires an owned mutable place".into());
                 }
-                if self.scope.struct_place(place, self.types) == Some(false) {
+                // Whole inline elements can be replaced in checked local
+                // storage. A member/receiver of an indexed value remains a
+                // detached read, and is not opened as a mutable loan.
+                let indexed_local = match &place.kind {
+                    ExprKind::Index {
+                        expr,
+                        args,
+                        safe: false,
+                    } if matches!(expr.kind, ExprKind::Ident(_))
+                        && self.types.is_local(expr)
+                        && (matches!(ty(self.types, expr)?, Type::Array(_, 1))
+                            || matches!(
+                                self.scope.collections.checked(ty(self.types, expr)?),
+                                Some((yog_script_analyze::CollectionKind::List, _))
+                            )) =>
+                    {
+                        Some((expr, args))
+                    }
+                    _ => None,
+                };
+                if indexed_local.is_none()
+                    && self.scope.struct_place(place, self.types) == Some(false)
+                {
                     return Err("native struct mutation requires a checked mutable local".into());
                 }
                 let t = ty(self.types, place)?;
@@ -621,23 +643,12 @@ impl<'a> Body<'a> {
                     && ((self.scope.record_name(t).is_some()
                         && matches!(place.kind, ExprKind::Index { .. }))
                         || (self.scope.struct_name(t).is_some()
-                            && self.scope.struct_place(place, self.types) == Some(true))))
+                            && (indexed_local.is_some()
+                                || self.scope.struct_place(place, self.types) == Some(true)))))
                 {
                     local_scalar(t)?;
                 }
-                if let ExprKind::Index {
-                    expr,
-                    args,
-                    safe: false,
-                } = &place.kind
-                    && matches!(expr.kind, ExprKind::Ident(_))
-                    && self.types.is_local(expr)
-                    && (matches!(ty(self.types, expr)?, Type::Array(_, 1))
-                        || matches!(
-                            self.scope.collections.checked(ty(self.types, expr)?),
-                            Some((yog_script_analyze::CollectionKind::List, _))
-                        ))
-                {
+                if let Some((expr, args)) = indexed_local {
                     return self.index_assignment(expr, args, op.as_ref(), value, t);
                 }
                 let dest = self.emit(place)?;

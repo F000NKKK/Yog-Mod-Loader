@@ -276,12 +276,6 @@ impl Scope<'_> {
                 }
                 return Ok(format!("Vec<{tuple}>"));
             }
-            if self.is_struct_decl(item) {
-                return Err(
-                    "native mutable struct collection storage requires a checked copy policy"
-                        .into(),
-                );
-            }
             let item = self.decl_type(item)?;
             if (item == "u8" && kind != yog_script_analyze::CollectionKind::List)
                 || item.starts_with("Vec<")
@@ -303,11 +297,6 @@ impl Scope<'_> {
                 Ok(format!("Ys{}", path[0].text))
             }
             TypeKind::Array { item, rank: 1 } => {
-                if self.is_struct_decl(item) {
-                    return Err(
-                        "native mutable struct array storage requires a checked copy policy".into(),
-                    );
-                }
                 let item = self.decl_type(item)?;
                 if item.starts_with("Vec<") {
                     return Err("nested native arrays are not supported".into());
@@ -366,12 +355,11 @@ impl Scope<'_> {
         .then_some((item, true))
     }
 
-    /// Owned lists and borrowed slices can hold the exact generated Copy
-    /// record, but not arbitrary classes, aliases, recursive containers or
-    /// unproven equality implementations.
+    /// Owned lists and borrowed slices can hold proven inline Copy storage.
+    /// A collection's equality policy is checked separately from its layout.
     pub(super) fn collection_item(&self, item: &Type) -> Result<String> {
-        if let Some(record) = self.record_name(item) {
-            Ok(format!("Ys{record}"))
+        if let Some(value) = self.record_name(item).or_else(|| self.struct_name(item)) {
+            Ok(format!("Ys{value}"))
         } else {
             Ok(local_scalar(item)?.into())
         }
@@ -449,7 +437,9 @@ impl Scope<'_> {
             {
                 Ok(format!("Ys{name}"))
             }
-            Type::Array(item, 1) if matches!(item.as_ref(), Type::Own(name,args) if args.is_empty() && self.record_types.contains(name.as_str())) => {
+            Type::Array(item, 1)
+                if self.record_name(item).is_some() || self.struct_name(item).is_some() =>
+            {
                 Ok(format!("Vec<{}>", self.checked_type(item)?))
             }
             _ => checked_type(ty),

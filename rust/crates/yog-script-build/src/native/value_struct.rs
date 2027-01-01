@@ -339,11 +339,6 @@ fn parameter_expression(
 }
 
 impl emit::Scope<'_> {
-    pub(super) fn is_struct_decl(&self, ty: &ast::Type) -> bool {
-        matches!(&ty.kind, TypeKind::Path { path, args }
-            if path.len() == 1 && args.is_empty() && self.struct_fields.contains_key(path[0].text.as_str()))
-    }
-
     pub(super) fn struct_place(&self, place: &ast::Expr, types: &Types) -> Option<bool> {
         let receiver = match &place.kind {
             ast::ExprKind::Member { expr, .. } => expr.as_ref(),
