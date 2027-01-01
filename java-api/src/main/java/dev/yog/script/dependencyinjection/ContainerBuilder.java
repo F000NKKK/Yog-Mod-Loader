@@ -54,18 +54,20 @@ public final class ContainerBuilder {
         Add(new dev.yog.script.dependencyinjection.Registration(key, lifetime, dependencies.Keys(), (scope) -> {
     return dev.yog.script.dependencyinjection.Registration.ValidateValue(factory.Invoke(dependencies.Activate(scope)));
 }, (scope) -> {
-    final class $Async$t2 extends dev.yog.script.threading.tasks.Async<Object> {
+    final class $Async$t3 extends dev.yog.script.threading.tasks.Async<Object> {
         dev.yog.script.dependencyinjection.Scope scope$p;
-        dev.yog.script.threading.tasks.Task1<TInput> $t1;
+        dev.yog.script.Func2<TInput, dev.yog.script.Shared<T>> $t1;
+        dev.yog.script.threading.tasks.Task1<TInput> $t2;
         @Override protected void $step() {
     $loop: while (true) {
         switch ($state) {
             case 0:
-            $t1 = dependencies.ActivateAsync(scope$p);
+            $t1 = factory;
+            $t2 = dependencies.ActivateAsync(scope$p);
             $state = 1;
-            if ($suspend($t1)) return;
+            if ($suspend($t2)) return;
             case 1:
-            if (true) { $finish(dev.yog.script.dependencyinjection.Registration.ValidateValue(factory.Invoke($t1.Result()))); return; }
+            if (true) { $finish(dev.yog.script.dependencyinjection.Registration.ValidateValue($t1.Invoke($t2.Result()))); return; }
             if (true) { $finish(null); return; }
             default:
             return;
@@ -73,12 +75,12 @@ public final class ContainerBuilder {
     }
 }
         @Override
-        protected String $shape() { return "16a764e7cee6e77e"; }
+        protected String $shape() { return "6c767810a3d25a29"; }
     }
-    final var $m$t2 = new $Async$t2();
-    $m$t2.scope$p = scope;
-    $m$t2.run();
-    return $m$t2.$task();
+    final var $m$t3 = new $Async$t3();
+    $m$t3.scope$p = scope;
+    $m$t3.run();
+    return $m$t3.$task();
 }, null));
     }
     public <T> void RegisterAsync(dev.yog.script.Type $typeT, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.Func1<dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>>> factory) {
@@ -89,18 +91,18 @@ public final class ContainerBuilder {
     }
     private <T> void RegisterAsyncAt(dev.yog.script.Type $typeT, dev.yog.script.Type key, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.Func1<dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>>> factory) {
         Add(new dev.yog.script.dependencyinjection.Registration(key, lifetime, new dev.yog.script.Type[] {  }, null, (scope) -> {
-    final class $Async$t4 extends dev.yog.script.threading.tasks.Async<Object> {
+    final class $Async$t5 extends dev.yog.script.threading.tasks.Async<Object> {
         dev.yog.script.dependencyinjection.Scope scope$p;
-        dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>> $t3;
+        dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>> $t4;
         @Override protected void $step() {
     $loop: while (true) {
         switch ($state) {
             case 0:
-            $t3 = factory.Invoke();
+            $t4 = factory.Invoke();
             $state = 1;
-            if ($suspend($t3)) return;
+            if ($suspend($t4)) return;
             case 1:
-            if (true) { $finish(dev.yog.script.dependencyinjection.Registration.ValidateValue($t3.Result())); return; }
+            if (true) { $finish(dev.yog.script.dependencyinjection.Registration.ValidateValue($t4.Result())); return; }
             if (true) { $finish(null); return; }
             default:
             return;
@@ -110,10 +112,10 @@ public final class ContainerBuilder {
         @Override
         protected String $shape() { return "0941aceae1734667"; }
     }
-    final var $m$t4 = new $Async$t4();
-    $m$t4.scope$p = scope;
-    $m$t4.run();
-    return $m$t4.$task();
+    final var $m$t5 = new $Async$t5();
+    $m$t5.scope$p = scope;
+    $m$t5.run();
+    return $m$t5.$task();
 }, null));
     }
     public <T, TInput> void RegisterAsync(dev.yog.script.Type $typeT, dev.yog.script.Type $typeTInput, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.dependencyinjection.Dependency<TInput> dependencies, dev.yog.script.Func2<TInput, dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>>> factory) {
@@ -124,23 +126,25 @@ public final class ContainerBuilder {
     }
     private <T, TInput> void RegisterAsyncAt(dev.yog.script.Type $typeT, dev.yog.script.Type $typeTInput, dev.yog.script.Type key, dev.yog.script.dependencyinjection.Lifetime lifetime, dev.yog.script.dependencyinjection.Dependency<TInput> dependencies, dev.yog.script.Func2<TInput, dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>>> factory) {
         Add(new dev.yog.script.dependencyinjection.Registration(key, lifetime, dependencies.Keys(), null, (scope) -> {
-    final class $Async$t7 extends dev.yog.script.threading.tasks.Async<Object> {
+    final class $Async$t9 extends dev.yog.script.threading.tasks.Async<Object> {
         dev.yog.script.dependencyinjection.Scope scope$p;
-        dev.yog.script.threading.tasks.Task1<TInput> $t5;
-        dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>> $t6;
+        dev.yog.script.Func2<TInput, dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>>> $t6;
+        dev.yog.script.threading.tasks.Task1<TInput> $t7;
+        dev.yog.script.threading.tasks.Task1<dev.yog.script.Shared<T>> $t8;
         @Override protected void $step() {
     $loop: while (true) {
         switch ($state) {
             case 0:
-            $t5 = dependencies.ActivateAsync(scope$p);
+            $t6 = factory;
+            $t7 = dependencies.ActivateAsync(scope$p);
             $state = 1;
-            if ($suspend($t5)) return;
+            if ($suspend($t7)) return;
             case 1:
-            $t6 = factory.Invoke($t5.Result());
+            $t8 = $t6.Invoke($t7.Result());
             $state = 2;
-            if ($suspend($t6)) return;
+            if ($suspend($t8)) return;
             case 2:
-            if (true) { $finish(dev.yog.script.dependencyinjection.Registration.ValidateValue($t6.Result())); return; }
+            if (true) { $finish(dev.yog.script.dependencyinjection.Registration.ValidateValue($t8.Result())); return; }
             if (true) { $finish(null); return; }
             default:
             return;
@@ -148,12 +152,12 @@ public final class ContainerBuilder {
     }
 }
         @Override
-        protected String $shape() { return "d29807ebae9376cb"; }
+        protected String $shape() { return "a85a332a41db5f33"; }
     }
-    final var $m$t7 = new $Async$t7();
-    $m$t7.scope$p = scope;
-    $m$t7.run();
-    return $m$t7.$task();
+    final var $m$t9 = new $Async$t9();
+    $m$t9.scope$p = scope;
+    $m$t9.run();
+    return $m$t9.$task();
 }, null));
     }
     public <T> void OnDisposeAsync(dev.yog.script.Type $typeT, dev.yog.script.Func2<dev.yog.script.Shared<T>, dev.yog.script.threading.tasks.Task> callback) {
@@ -165,34 +169,34 @@ public final class ContainerBuilder {
     private <T> void OnDisposeAt(dev.yog.script.Type $typeT, dev.yog.script.Type key, dev.yog.script.Func2<dev.yog.script.Shared<T>, dev.yog.script.threading.tasks.Task> callback) {
         final var registration = _registrations.TryGetValue(key);
         if (java.util.Objects.equals(registration, null)) {
-            dev.yog.script.Ys.panic(String.valueOf(("missing service " + (((Object) (key.FullName()) instanceof String $t8) ? $t8 : key.Name()))), "ContainerBuilder.ys:74");
+            dev.yog.script.Ys.panic(String.valueOf(("missing service " + (((Object) (key.FullName()) instanceof String $t10) ? $t10 : key.Name()))), "ContainerBuilder.ys:74");
         }
         if (java.util.Objects.equals(registration.Lifetime(), dev.yog.script.dependencyinjection.Lifetime.Transient)) {
             dev.yog.script.Ys.panic(String.valueOf("async disposal requires a cached lifetime"), "ContainerBuilder.ys:75");
         }
         if (!java.util.Objects.equals(registration.Disposer(), null)) {
-            dev.yog.script.Ys.panic(String.valueOf(("duplicate disposal callback " + (((Object) (key.FullName()) instanceof String $t9) ? $t9 : key.Name()))), "ContainerBuilder.ys:76");
+            dev.yog.script.Ys.panic(String.valueOf(("duplicate disposal callback " + (((Object) (key.FullName()) instanceof String $t11) ? $t11 : key.Name()))), "ContainerBuilder.ys:76");
         }
-        var $t10 = _registrations;
-        var $t11 = key;
-        $t10.set_Item($t11, registration.WithDisposer((value) -> {
+        var $t12 = _registrations;
+        var $t13 = key;
+        $t12.set_Item($t13, registration.WithDisposer((value) -> {
     return callback.Invoke(((dev.yog.script.Shared<T>) value));
 }));
     }
     private void Add(dev.yog.script.dependencyinjection.Registration registration) {
         if (_registrations.ContainsKey(registration.Service())) {
-            dev.yog.script.Ys.panic(String.valueOf(("duplicate service " + (((Object) (registration.Service().FullName()) instanceof String $t12) ? $t12 : registration.Service().Name()))), "ContainerBuilder.ys:82");
+            dev.yog.script.Ys.panic(String.valueOf(("duplicate service " + (((Object) (registration.Service().FullName()) instanceof String $t14) ? $t14 : registration.Service().Name()))), "ContainerBuilder.ys:82");
         }
         _registrations.Add(registration.Service(), registration);
     }
     public void RegisterModule(dev.yog.script.dependencyinjection.IModule module) {
         var staging = new dev.yog.script.dependencyinjection.ContainerBuilder();
-        dev.yog.script.Ref<dev.yog.script.dependencyinjection.ContainerBuilder> $t13;
-        module.Load($t13 = new dev.yog.script.Ref<>(staging));
-        staging = $t13.value;
+        dev.yog.script.Ref<dev.yog.script.dependencyinjection.ContainerBuilder> $t15;
+        module.Load($t15 = new dev.yog.script.Ref<>(staging));
+        staging = $t15.value;
         for (var entry : staging._registrations) {
             if (_registrations.ContainsKey(entry.Key())) {
-                dev.yog.script.Ys.panic(String.valueOf(("duplicate service " + (((Object) (entry.Key().FullName()) instanceof String $t14) ? $t14 : entry.Key().Name()))), "ContainerBuilder.ys:94");
+                dev.yog.script.Ys.panic(String.valueOf(("duplicate service " + (((Object) (entry.Key().FullName()) instanceof String $t16) ? $t16 : entry.Key().Name()))), "ContainerBuilder.ys:94");
             }
         }
         for (var entry : staging._registrations) {
