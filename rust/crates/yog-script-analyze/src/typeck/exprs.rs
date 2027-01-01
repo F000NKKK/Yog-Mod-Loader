@@ -352,7 +352,15 @@ impl Checker<'_, '_, '_> {
             | BinOp::Gt
             | BinOp::GtEq
             | BinOp::In => Type::Bool,
-            BinOp::Coalesce => a.non_null().clone(),
+            BinOp::Coalesce => match &a {
+                Type::Null => b,
+                Type::Nullable(_) if b.is_nullable() => {
+                    self.want(&b, &a, right);
+                    a
+                }
+                Type::Nullable(inner) => inner.as_ref().clone(),
+                _ => a,
+            },
             BinOp::Add if a == Type::String || b == Type::String => Type::String,
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 if a.known() && b.known() && !(a.is_numeric() && b.is_numeric()) {

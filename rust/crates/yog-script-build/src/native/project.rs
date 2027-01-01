@@ -706,6 +706,7 @@ impl<'a> PublicClassMembers<'a> {
                     .collect()
             };
             self.constructors.insert(class, public);
+            self.class_types.insert(class, &checked.types);
         }
         for member in body {
             if let DeclKind::Method(method) = &member.kind {

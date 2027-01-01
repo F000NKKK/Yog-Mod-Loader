@@ -398,6 +398,12 @@ impl<'a> Records<'a> {
         if let Some(layout) = self.structs.layout(ty) {
             return Ok(layout);
         }
+        if scope.numerical_types.is_some()
+            && let Some(layout) = emit::vector::declared(ty, types)
+        {
+            scope.require_sdk_dependency()?;
+            return Ok(layout.into());
+        }
         self.emitted_type(ty, types, scope)
     }
 
@@ -490,6 +496,9 @@ impl<'a> Records<'a> {
             if is_struct && let Some(layout) = scope.optional_copy_parameter(param) {
                 params.push(format!("{}: {layout}", emit::ident("v", &param.name.text)?));
                 continue;
+            }
+            if is_struct && emit::vector::declared(&param.ty, &checked.types).is_some() {
+                scope.vector_locals.insert(Types::binding_id(&param.name));
             }
             params.push(format!(
                 "{}: {}",

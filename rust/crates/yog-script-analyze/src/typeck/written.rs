@@ -72,6 +72,12 @@ impl Checker<'_, '_, '_> {
                 if let Type::Yog(name) = &typed {
                     self.types.set_written_yog(t, name);
                 }
+                if let Type::Own(name, args) = &typed
+                    && args.is_empty()
+                    && self.types.library_native_static(name)
+                {
+                    self.types.set_written_native(t, name);
+                }
                 self.type_meets(&typed, t.span);
                 typed
             }

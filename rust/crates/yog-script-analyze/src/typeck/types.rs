@@ -34,6 +34,8 @@ pub struct Types {
     types: HashMap<usize, Type>,
     /// Checked SDK payload names for written types.
     written_yog: HashMap<usize, String>,
+    /// Checked bundled native value declarations.
+    written_native: HashMap<usize, String>,
     /// Only requested by an editor, never allocated during normal builds.
     semantic: Option<crate::semantic::Marks>,
     inferred_bindings: Option<Vec<(crate::token::Span, String, Type)>>,
@@ -760,6 +762,17 @@ impl Types {
 
     pub(super) fn set_written_yog(&mut self, t: &crate::ast::Type, name: &str) {
         self.written_yog
+            .insert(std::ptr::from_ref(t) as usize, name.to_owned());
+    }
+
+    pub fn written_native(&self, t: &crate::ast::Type) -> Option<&str> {
+        self.written_native
+            .get(&(std::ptr::from_ref(t) as usize))
+            .map(String::as_str)
+    }
+
+    pub(super) fn set_written_native(&mut self, t: &crate::ast::Type, name: &str) {
+        self.written_native
             .insert(std::ptr::from_ref(t) as usize, name.to_owned());
     }
 

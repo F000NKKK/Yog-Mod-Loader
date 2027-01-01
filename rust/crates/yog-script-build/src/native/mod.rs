@@ -76,6 +76,8 @@ struct PublicClassMembers<'a> {
     readonly_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     mutating_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     constructors: BTreeMap<&'a str, Vec<Option<&'a [Param]>>>,
+    /// Declaration context for constructor argument layout across files.
+    class_types: BTreeMap<&'a str, &'a yog_script_analyze::Types>,
     owned_fields: BTreeMap<&'a str, BTreeSet<&'a str>>,
     properties: BTreeMap<&'a str, BTreeSet<&'a str>>,
     public_indexers: BTreeSet<&'a str>,

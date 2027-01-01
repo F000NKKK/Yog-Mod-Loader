@@ -15,6 +15,7 @@ pub(super) struct Structs<'a> {
 }
 
 struct Shape<'a> {
+    types: &'a Types,
     params: &'a [Param],
     fields: BTreeMap<&'a str, &'a Field>,
     readonly_fields: BTreeSet<&'a str>,
@@ -45,14 +46,20 @@ impl<'a> Structs<'a> {
         }
     }
 
-    fn declared(&self, ty: &ast::Type) -> Result<String> {
+    fn declared(&self, ty: &ast::Type, types: &Types) -> Result<String> {
+        if let Some(layout) = emit::vector::declared(ty, types) {
+            return Ok(layout.into());
+        }
         if let Some(layout) = self.layout(ty) {
             return Ok(layout);
         }
         scalar(ty).map(str::to_owned)
     }
 
-    fn checked(&self, ty: &Type) -> Result<String> {
+    fn checked(&self, ty: &Type, types: &Types) -> Result<String> {
+        if let Some(layout) = emit::vector::layout(ty, types) {
+            return Ok(layout.into());
+        }
         if let Type::Own(name, args) = ty
             && args.is_empty()
             && self.shapes.contains_key(name.as_str())
@@ -119,7 +126,10 @@ impl<'a> Structs<'a> {
                 shape
                     .params
                     .iter()
-                    .map(|p| self.declared(&p.ty).expect("validated struct parameter"))
+                    .map(|p| {
+                        self.declared(&p.ty, shape.types)
+                            .expect("validated struct parameter")
+                    })
                     .collect(),
             );
         }
@@ -147,14 +157,22 @@ impl<'a> Structs<'a> {
             params.push(format!(
                 "{}: {}",
                 emit::ident("v", &p.name.text)?,
-                self.declared(&p.ty)?
+                self.declared(&p.ty, shape.types)?
             ));
         }
         let mut scope = emit::Scope {
             record_parameters: Some(shape.params.iter().map(|p| p.name.text.as_str()).collect()),
+            numerical_types: Some(shape.types),
+            sdk_dependency: Some(&classes.uses_sdk),
             ..Default::default()
         };
         records.bind(&mut scope);
+        for p in shape.params {
+            if emit::vector::declared(&p.ty, shape.types).is_some() {
+                scope.require_sdk_dependency()?;
+                scope.vector_locals.insert(Types::binding_id(&p.name));
+            }
+        }
         // Initialization order is authored, even though the lookup map is sorted.
         let DeclKind::Type { body, .. } = &declaration.kind else {
             return Err("expected native struct".into());
@@ -181,6 +199,9 @@ impl<'a> Structs<'a> {
                 .value
                 .as_ref()
                 .ok_or("native struct field requires an initializer")?;
+            if emit::vector::declared(&field.ty, shape.types).is_some() {
+                scope.require_sdk_dependency()?;
+            }
             let readonly = shape.readonly_fields.contains(field.name.text.as_str());
             let visibility = if member.has(Modifier::Public) && !readonly {
                 "pub "
@@ -191,14 +212,14 @@ impl<'a> Structs<'a> {
             // Rust place exposed outside the generated module.
             if member.has(Modifier::Public) && readonly {
                 let getter = emit::ident("ys", &field.name.text)?;
-                let ty = self.declared(&field.ty)?;
+                let ty = self.declared(&field.ty, shape.types)?;
                 getters.push_str(&format!(
                     "#[inline]\npub fn {getter}(&self) -> {ty} {{ self.{symbol} }}\n"
                 ));
             }
             layout.push(format!(
                 "{visibility}{symbol}: {},",
-                self.declared(&field.ty)?
+                self.declared(&field.ty, shape.types)?
             ));
             initializers.push(format!(
                 "{symbol}: {},",
@@ -208,6 +229,7 @@ impl<'a> Structs<'a> {
         let mut methods = constants + &getters;
         let mut method_scope = emit::Scope {
             owner: Some(name),
+            numerical_types: Some(shape.types),
             public_constants: Some(public_constants),
             sdk_dependency: Some(&classes.uses_sdk),
             classes: Some(classes),
@@ -272,14 +294,14 @@ fn scalar(ty: &ast::Type) -> Result<&'static str> {
 
 fn shape<'a>(
     structs: &Structs<'a>,
-    checked: &Checked,
+    checked: &'a Checked,
     decl: &'a Decl,
 ) -> Result<(&'a str, Shape<'a>)> {
     let (name, params, body) = super::record::primary_shape(decl, "struct")?;
     let readonly = decl.has(Modifier::Readonly);
     let parameters: BTreeSet<_> = params.iter().map(|p| p.name.text.as_str()).collect();
     for param in params {
-        structs.declared(&param.ty)?;
+        structs.declared(&param.ty, &checked.types)?;
     }
     let mut fields = BTreeMap::new();
     let mut readonly_fields = BTreeSet::new();
@@ -331,11 +353,11 @@ fn shape<'a>(
             .value
             .as_ref()
             .ok_or("native struct field requires an initializer")?;
-        let expected = structs.declared(&field.ty)?;
+        let expected = structs.declared(&field.ty, &checked.types)?;
         if checked
             .types
             .of(value)
-            .and_then(|ty| structs.checked(ty).ok())
+            .and_then(|ty| structs.checked(ty, &checked.types).ok())
             != Some(expected)
             || !parameter_expression(structs, value, &checked.types, &parameters)
         {
@@ -359,6 +381,7 @@ fn shape<'a>(
     Ok((
         name,
         Shape {
+            types: &checked.types,
             params,
             fields,
             readonly_fields,
@@ -380,7 +403,7 @@ fn parameter_expression(
         || types.recast(value).is_some()
         || types
             .of(value)
-            .is_none_or(|ty| structs.checked(ty).is_err())
+            .is_none_or(|ty| structs.checked(ty, types).is_err())
     {
         return false;
     }

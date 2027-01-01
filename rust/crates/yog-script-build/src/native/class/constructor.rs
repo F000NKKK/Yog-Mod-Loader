@@ -236,7 +236,9 @@ impl<'a> Fields<'a> {
                 &mut constructor_scope,
             )? {
                 params.push(rendered);
-            } else if emit::text::written_string(&param.ty) {
+            } else if emit::text::written_string(&param.ty)
+                || emit::vector::declared(&param.ty, &checked.types).is_some()
+            {
                 params.extend(super::method_parameters(
                     std::slice::from_ref(param),
                     &mut constructor_scope,

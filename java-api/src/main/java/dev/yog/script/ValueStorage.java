@@ -8,6 +8,12 @@ package dev.yog.script;
 public interface ValueStorage extends Cloneable {
     Object copy();
 
+    /** Fill newly allocated value storage without aliasing mutable instances. */
+    static <T extends ValueStorage> T[] initializeArray(T[] array, java.util.function.Supplier<T> zero) {
+        java.util.Arrays.setAll(array, i -> zero.get());
+        return array;
+    }
+
     @SuppressWarnings("unchecked")
     static <T> T copy(T value) {
         return value instanceof ValueStorage storage ? (T) storage.copy() : value;

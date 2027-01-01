@@ -45,11 +45,29 @@ impl Gen<'_> {
                 let (item, ranks) = split_ranks(&java);
                 let sizes: Vec<String> = sizes.iter().map(|s| self.expr(s)).collect();
                 let rest = ranks.saturating_sub(sizes.len());
-                format!(
+                let allocated = format!(
                     "{NEW} {item}{}{}",
                     Self::array_slot("", &sizes),
                     RANK.repeat(rest)
-                )
+                );
+                // A proven bundled value layout has a zero value, unlike a
+                // Java reference. Allocate distinct instances in every slot.
+                // Other authored value layouts need a checked default factory.
+                if let Type::Array(element, 1) = &t
+                    && let Type::Own(name, args) = element.as_ref()
+                    && args.is_empty()
+                    && self.types.library_native_static(name)
+                    && let Some(coordinates) = match name.as_str() {
+                        yog_script_ids::system::VECTOR2 => Some("0.0f, 0.0f"),
+                        yog_script_ids::system::VECTOR3 => Some("0.0f, 0.0f, 0.0f"),
+                        _ => None,
+                    }
+                {
+                    return format!(
+                        "dev.yog.script.ValueStorage.initializeArray({allocated}, () -> new {item}({coordinates}))"
+                    );
+                }
+                allocated
             }
         }
     }

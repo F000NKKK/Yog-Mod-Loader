@@ -21,8 +21,12 @@ impl Vec2 {
         self.x * o.x + self.y * o.y
     }
 
+    pub fn length_squared(self) -> f32 {
+        self.dot(self)
+    }
+
     pub fn length(self) -> f32 {
-        self.dot(self).sqrt()
+        self.length_squared().sqrt()
     }
 
     pub fn distance(self, o: Self) -> f32 {
@@ -63,6 +67,13 @@ impl Mul<f32> for Vec2 {
     type Output = Self;
     fn mul(self, k: f32) -> Self {
         Self::new(self.x * k, self.y * k)
+    }
+}
+
+impl Div<f32> for Vec2 {
+    type Output = Self;
+    fn div(self, divisor: f32) -> Self {
+        Self::new(self.x / divisor, self.y / divisor)
     }
 }
 

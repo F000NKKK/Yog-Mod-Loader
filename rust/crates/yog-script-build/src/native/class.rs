@@ -84,6 +84,7 @@ impl<'a> ClassSource<'a> {
             name,
             scope: emit::Scope {
                 owner: Some(name),
+                numerical_types: Some(&checked.types),
                 collections: checked.types.collections(),
                 instance_receiver: true,
                 ..Default::default()
@@ -225,6 +226,12 @@ impl<'a> ClassSource<'a> {
             emit::dictionary::declared_layout(&field.ty, &self.scope)?
         } else if let Some(class) = self.scope.sealed_class_decl(&field.ty) {
             format!("Ys{class}")
+        } else if let Some(layout) = emit::vector::declared(&field.ty, &self.checked.types) {
+            if !declaration.has(Modifier::Private) {
+                return Err("native numerical vector fields require private storage".into());
+            }
+            self.scope.require_sdk_dependency()?;
+            layout.into()
         } else if emit::text::written_string(&field.ty) {
             if !declaration.has(Modifier::Private) || !declaration.has(Modifier::Readonly) {
                 return Err("native string fields require private readonly ownership".into());
@@ -431,7 +438,9 @@ impl<'a> ClassSource<'a> {
             .ret
             .as_ref()
             .map(|t| {
-                if let Some(layout) = emit::sdk_value::declared(t, &self.checked.types) {
+                if let Some(layout) = emit::sdk_value::declared(t, &self.checked.types)
+                    .or_else(|| emit::vector::declared(t, &self.checked.types))
+                {
                     self.scope.require_sdk_dependency()?;
                     return Ok(layout.into());
                 }
@@ -731,6 +740,26 @@ fn method_parameters(
                 && param.default.is_none()
                 && let Some(layout) = scope.optional_copy_parameter(param)
             {
+                return Ok(format!(
+                    "mut {}: {layout}",
+                    emit::ident("v", &param.name.text)?
+                ));
+            }
+            if let Some(layout) = emit::vector::declared(&param.ty, types) {
+                if param.pass.is_some()
+                    || param.extension
+                    || param.params
+                    || param.lifetime.is_some()
+                    || param.default.is_some()
+                {
+                    return Err(
+                        "native numerical vector requires an ordinary value parameter".into(),
+                    );
+                }
+                scope.require_sdk_dependency()?;
+                scope
+                    .vector_locals
+                    .insert(yog_script_analyze::Types::binding_id(&param.name));
                 return Ok(format!(
                     "mut {}: {layout}",
                     emit::ident("v", &param.name.text)?

@@ -471,7 +471,7 @@ impl Gen<'_> {
             return v;
         }
         if op == BinOp::Coalesce
-            && let Some(v) = self.coalesce(left, right)
+            && let Some(v) = self.coalesce(e, left, right)
         {
             return v;
         }
@@ -539,7 +539,10 @@ impl Gen<'_> {
     /// Bind a reifiable nullable value exactly once in a Java 17 type
     /// pattern. Only the absent branch computes the default. Primitive
     /// results are explicitly unboxed; no Optional or closure is allocated.
-    fn coalesce(&mut self, left: &Expr, right: &Expr) -> Option<String> {
+    fn coalesce(&mut self, e: &Expr, left: &Expr, right: &Expr) -> Option<String> {
+        if self.types.of(left) == Some(&Type::Null) {
+            return Some(self.expr(right));
+        }
         let Type::Nullable(inner) = self.types.of(left)? else {
             return None;
         };
@@ -556,7 +559,11 @@ impl Gen<'_> {
             return None;
         }
         let name = self.temp();
-        let value = scalar.map_or_else(|| name.clone(), |scalar| format!("(({scalar}) {name})"));
+        let value = if self.types.of(e).is_some_and(Type::is_nullable) {
+            name.clone()
+        } else {
+            scalar.map_or_else(|| name.clone(), |scalar| format!("(({scalar}) {name})"))
+        };
         let l = self.expr(left);
         let r = self.expr(right);
         Some(format!(

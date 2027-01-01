@@ -15,9 +15,11 @@ pub(in crate::native) struct Body<'a> {
 
 impl<'a> Body<'a> {
     pub fn new(types: &'a Types, scope: &Scope<'a>, result: &'a str) -> Self {
+        let mut scope = scope.clone();
+        scope.numerical_types = Some(types);
         Self {
             types,
-            scope: scope.clone(),
+            scope,
             result,
             code: String::new(),
             loops: Vec::new(),
@@ -417,16 +419,24 @@ impl<'a> Body<'a> {
                     self.scope.nullable_values.remove(&name.text);
                     return Ok(());
                 }
-                if super::vector::is_value(t, self.types) {
-                    if *mutable || declared.is_some() {
-                        return Err(
-                            "native Vector3 locals require an inferred immutable value".into()
-                        );
+                if let Some(layout) = super::vector::layout(t, self.types) {
+                    if declared
+                        .as_ref()
+                        .is_some_and(|ty| super::vector::declared(ty, self.types) != Some(layout))
+                    {
+                        return Err("native numerical vector locals require exact storage".into());
                     }
                     let value = self.emit(value)?;
-                    self.code
-                        .push_str(&format!("let {} = {value};\n", ident("v", &name.text)?));
-                    self.scope.vector_locals.insert(Types::binding_id(name));
+                    let binding = Types::binding_id(name);
+                    let qualifier = if *mutable { "mut " } else { "" };
+                    self.code.push_str(&format!(
+                        "let {qualifier}{} = {value};\n",
+                        ident("v", &name.text)?
+                    ));
+                    self.scope.vector_locals.insert(binding);
+                    if *mutable {
+                        self.scope.mutable_vector_locals.insert(binding);
+                    }
                     self.scope.nullable_values.remove(&name.text);
                     return Ok(());
                 }
@@ -639,9 +649,31 @@ impl<'a> Body<'a> {
                     ));
                     return Ok(());
                 }
+                let vector_replacement = super::vector::layout(t, self.types).is_some()
+                    && (matches!(place.kind, ExprKind::Index { .. })
+                        || self.types.local_binding(place).is_some_and(|id| {
+                            self.scope.mutable_vector_locals.contains(&id)
+                                && matches!(place.kind, ExprKind::Ident(_))
+                        })
+                        || self
+                            .scope
+                            .instance_field(place, self.types)
+                            .is_some_and(|field| !self.scope.readonly_fields.contains(field)));
+                // Numerical SDK values are replaced as whole values, not opened
+                // as writable coordinate references (their public fields are readonly).
+                if let ExprKind::Member { expr, .. } = &place.kind
+                    && self
+                        .types
+                        .of(expr)
+                        .and_then(|ty| super::vector::layout(ty, self.types))
+                        .is_some()
+                {
+                    return Err("native numerical vector coordinates are readonly".into());
+                }
                 if !(op.is_none()
-                    && ((self.scope.record_name(t).is_some()
-                        && matches!(place.kind, ExprKind::Index { .. }))
+                    && (vector_replacement
+                        || (self.scope.record_name(t).is_some()
+                            && matches!(place.kind, ExprKind::Index { .. }))
                         || (self.scope.struct_name(t).is_some()
                             && (indexed_local.is_some()
                                 || self.scope.struct_place(place, self.types) == Some(true)))))

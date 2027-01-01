@@ -858,6 +858,30 @@ allocation. Native code uses the same
 JNI or change to the provider ABI is required. This is not a native lowering
 of mutable `System.Numerics.Vector3` structs or record identity/equality.
 
+The same checked native numerical descriptor now covers the bundled
+`System.Numerics.Vector2` and `Vector3` values: construction, coordinates,
+length, dot product, vector arithmetic and (for Vector3) cross product.
+Readonly inline structs and readonly class fields can store, accept and
+return these values directly through the SDK carriers, without allocating a
+wrapper object. Native lowering requires the resolved bundled declaration,
+including across source files; unrelated types named Vector2/Vector3 are not
+treated as SDK vectors. The same checked value storage now permits concrete
+one-dimensional arrays and Lists of vectors: whole elements can be replaced,
+read by value and appended without boxing in native output. A fresh vector
+array is zero-filled on both Rust and JVM (distinct mutable value storage on
+JVM). Generated Java uses the common internal ValueStorage initialization
+operation with a checked zero factory, not an authored adapter class. A read
+detaches the value from array/list storage. The same descriptor supports
+checked whole-vector assignment in mutable locals and private mutable fields,
+and nullable vector parameters, locals and results without a wrapper class.
+A nullable conditional or coalescing expression retains its exact Option
+carrier on the native target and boxed absence on JVM when either selected
+branch may be null. The coalescing left operand is evaluated once and the
+fallback only when needed. Floating vector search/hash contracts, arbitrary
+authored-struct defaults, rectangular arrays, coordinate-field mutation,
+borrowed vector parameters and provider ABI serialization are not added by
+this change.
+
 The compiler now lowers exact `System.Math.Sqrt`, `Floor`, `Ceiling`,
 and `Truncate` double calls using the corresponding Rust operations.
 An explicitly widened binary32 argument and explicitly narrowed result,

@@ -17,7 +17,7 @@ mod sdk_service;
 pub(super) mod sdk_value;
 pub(in crate::native) mod slots;
 pub(in crate::native) mod text;
-mod vector;
+pub(super) mod vector;
 pub(super) use binary_plan::checked_binary;
 pub(super) use body::Body;
 pub(super) use collection_scalar::{float_equality, key_expression};
@@ -202,6 +202,8 @@ pub(super) struct Scope<'a> {
     pub(super) sdk_dependency: Option<&'a std::cell::Cell<bool>>,
     pub(super) borrowed_text: BTreeSet<usize>,
     pub(super) vector_locals: BTreeSet<usize>,
+    pub(super) mutable_vector_locals: BTreeSet<usize>,
+    pub(super) numerical_types: Option<&'a Types>,
     pub(super) import_result_locals: BTreeSet<usize>,
     /// Owned object references keep one SDK instance across lexical aliases.
     // The local binding identifies the owner; the flag records mutable access.
@@ -318,7 +320,7 @@ impl Scope<'_> {
                 }
                 return Ok(format!("Vec<{tuple}>"));
             }
-            let item = self.decl_type(item)?;
+            let item = self.collection_declaration(item)?;
             if (item == "u8" && kind != yog_script_analyze::CollectionKind::List)
                 || item.starts_with("Vec<")
             {
@@ -339,7 +341,7 @@ impl Scope<'_> {
                 Ok(format!("Ys{}", path[0].text))
             }
             TypeKind::Array { item, rank: 1 } => {
-                let item = self.decl_type(item)?;
+                let item = self.collection_declaration(item)?;
                 if item.starts_with("Vec<") {
                     return Err("nested native arrays are not supported".into());
                 }
@@ -366,20 +368,27 @@ impl Scope<'_> {
         let TypeKind::Nullable(item) = &param.ty.kind else {
             return None;
         };
-        let TypeKind::Path { path, args } = &item.kind else {
-            return None;
-        };
-        let [name] = path.as_slice() else { return None };
-        if !args.is_empty() || param.pass.is_some() {
+        if param.pass.is_some() {
             return None;
         }
         let layout = self.optional_copy_type(&param.ty)?;
+        let name = if let Some(types) = self.numerical_types
+            && vector::declared(item, types).is_some()
+        {
+            types.written_native(item)?.to_owned()
+        } else {
+            let TypeKind::Path { path, args } = &item.kind else {
+                return None;
+            };
+            let [name] = path.as_slice() else { return None };
+            if !args.is_empty() {
+                return None;
+            }
+            name.text.clone()
+        };
         self.nullable_values.insert(
             param.name.text.clone(),
-            (
-                Types::binding_id(&param.name),
-                Type::Own(name.text.clone(), vec![]),
-            ),
+            (Types::binding_id(&param.name), Type::Own(name, vec![])),
         );
         Some(layout)
     }
@@ -434,7 +443,26 @@ impl Scope<'_> {
 
     /// Owned lists and borrowed slices can hold proven inline Copy storage.
     /// A collection's equality policy is checked separately from its layout.
+    /// Checked SDK values use the same by-value storage in arrays and collections.
+    fn collection_declaration(&self, item: &ast::Type) -> Result<String> {
+        if let Some(layout) = self
+            .numerical_types
+            .and_then(|types| vector::declared(item, types))
+        {
+            self.require_sdk_dependency()?;
+            return Ok(layout.into());
+        }
+        self.decl_type(item)
+    }
+
     pub(super) fn collection_item(&self, item: &Type) -> Result<String> {
+        if let Some(layout) = self
+            .numerical_types
+            .and_then(|types| vector::layout(item, types))
+        {
+            self.require_sdk_dependency()?;
+            return Ok(layout.into());
+        }
         if let Some(value) = self.record_name(item).or_else(|| self.struct_name(item)) {
             Ok(format!("Ys{value}"))
         } else {
@@ -491,6 +519,13 @@ impl Scope<'_> {
     }
 
     fn copy_value_declaration(&self, item: &ast::Type) -> Result<String> {
+        if let Some(layout) = self
+            .numerical_types
+            .and_then(|types| vector::declared(item, types))
+        {
+            self.require_sdk_dependency()?;
+            return Ok(layout.into());
+        }
         if let Some(scalar) = self.scalar_storage_declaration(item) {
             return Ok(scalar);
         }
@@ -506,6 +541,12 @@ impl Scope<'_> {
     }
 
     pub(super) fn checked_type(&self, ty: &Type) -> Result<String> {
+        if let Some(layout) = self
+            .numerical_types
+            .and_then(|types| vector::layout(ty, types))
+        {
+            return Ok(layout.into());
+        }
         if let Some((kind, item)) = self.collections.checked(ty) {
             if let Some(class) = self.class_name(item) {
                 if kind != yog_script_analyze::CollectionKind::List {
@@ -545,9 +586,13 @@ impl Scope<'_> {
                 Ok(format!("Ys{name}"))
             }
             Type::Array(item, 1)
-                if self.record_name(item).is_some() || self.struct_name(item).is_some() =>
+                if self.record_name(item).is_some()
+                    || self.struct_name(item).is_some()
+                    || self
+                        .numerical_types
+                        .is_some_and(|types| vector::layout(item, types).is_some()) =>
             {
-                Ok(format!("Vec<{}>", self.checked_type(item)?))
+                Ok(format!("Vec<{}>", self.collection_item(item)?))
             }
             _ => checked_type(ty),
         }
@@ -1225,7 +1270,7 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             if ty(types, len)? != &Type::I32 {
                 return Err("native array length must be i32".into());
             }
-            let kind = scope.decl_type(elem)?;
+            let kind = scope.collection_declaration(elem)?;
             if kind.starts_with("Ys") {
                 if matches!(len.kind, ExprKind::Int(0)) {
                     return Ok(format!("Vec::<{kind}>::new()"));
@@ -1235,6 +1280,7 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                 );
             }
             let zero = match kind.as_str() {
+                _ if vector::declared(elem, types).is_some() => format!("{kind}::default()"),
                 "bool" => "false".to_owned(),
                 "f32" | "f64" => format!("0.0{kind}"),
                 "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => format!("0{kind}"),

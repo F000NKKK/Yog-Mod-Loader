@@ -50,15 +50,17 @@ pub const RGB332: &str = "Rgb332";
 
 /// Shared numerical value types.
 pub const NUMERICS: [&str; 2] = [ROOT, "Numerics"];
+pub const VECTOR2: &str = "Vector2";
 pub const VECTOR3: &str = "Vector3";
 
 /// Bundled contracts with checked native lowering.
 pub const GAME_LOG: &str = "GameLog";
 pub const LOGGING: [&str; 2] = [ROOT, "Logging"];
-pub const NATIVE_STATICS: [(&str, &[&str]); 6] = [
+pub const NATIVE_STATICS: [(&str, &[&str]); 7] = [
     (MATH, &[ROOT]),
     (ARRAY, &[ROOT]),
     (RGB332, &GRAPHICS),
+    (VECTOR2, &NUMERICS),
     (VECTOR3, &NUMERICS),
     (GAME_LOG, &[YOG_ROOT]),
     (LOG_LEVEL, &LOGGING),

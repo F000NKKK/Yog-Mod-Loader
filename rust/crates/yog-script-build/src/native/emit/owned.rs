@@ -280,6 +280,22 @@ pub(super) fn new_class(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<St
         if param.pass.is_none() && actual == &Type::String && super::text::written_string(&param.ty)
         {
             values.push(expression(&arg.value, types, scope)?);
+        } else if param.pass.is_none()
+            && let Some(layout) = super::vector::layout(actual, types)
+        {
+            let declaration = scope
+                .classes
+                .and_then(|classes| classes.class_types.get(class))
+                .and_then(|types| super::vector::declared(&param.ty, types));
+            if declaration != Some(layout)
+                || types.conversion(&arg.value).is_some()
+                || types.recast(&arg.value).is_some()
+            {
+                return Err(
+                    "native numerical vector constructor requires an exact checked value".into(),
+                );
+            }
+            values.push(expression(&arg.value, types, scope)?);
         } else if param.pass == Some(Pass::In)
             && matches!(actual, Type::Array(_, 1))
             && scope.decl_type(&param.ty)? == scope.checked_type(actual)?

@@ -34,3 +34,17 @@ fn what_isnt_proven_stays_nullable() {
                bool C(string? s) => s != null || s.Length > 2;\n";
     assert_eq!(codes(src), vec![script_problem::NULLABLE; 3]);
 }
+
+#[test]
+fn nullable_fallback_does_not_prove_a_value_non_null() {
+    assert_eq!(
+        codes(
+            "i32? A(i32? a, i32? b) => a ?? b; i32? B(i32? a) => a ?? null; i32 C(i32? a) => a ?? 3;"
+        ),
+        Vec::<String>::new(),
+    );
+    assert_eq!(
+        codes("i32 A(i32? a, i32? b) => a ?? b; i32 B(i32? a) => a ?? null;"),
+        vec![script_problem::NULLABLE; 2],
+    );
+}

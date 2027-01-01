@@ -2,7 +2,7 @@
 //! Option in lexical storage; narrowed text reads borrow its contents.
 use yog_script_analyze::{
     Type, Types,
-    ast::{self, Expr, ExprKind, TypeKind},
+    ast::{self, BinOp, Expr, ExprKind, TypeKind},
 };
 
 use super::{Result, Scope, dictionary, ident, linq, local_scalar};
@@ -384,6 +384,39 @@ pub(super) fn lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         || types.operator(value).is_some()
     {
         return Err("native nullable value lookup cannot erase a conversion".into());
+    }
+    // A selected Copy value has one exact Option carrier. Branches keep
+    // their evaluation order and null lifting; no allocation or clone.
+    if let Some(Type::Nullable(item)) = types.of(value)
+        && let Ok(layout) = scope.collection_item(item)
+    {
+        match &value.kind {
+            ExprKind::Conditional {
+                cond,
+                then,
+                otherwise,
+            } if types.of(cond) == Some(&Type::Bool) => {
+                let condition = super::expression(cond, types, scope)?;
+                let yes = copy_value(then, &layout, types, scope)?;
+                let no = copy_value(otherwise, &layout, types, scope)?;
+                return Ok(format!("(if {condition} {{ {yes} }} else {{ {no} }})"));
+            }
+            ExprKind::Binary {
+                op: BinOp::Coalesce,
+                left,
+                right,
+            } if types.of(left) == types.of(value) || matches!(left.kind, ExprKind::Null) => {
+                let fallback = copy_value(right, &layout, types, scope)?;
+                if matches!(left.kind, ExprKind::Null) {
+                    return Ok(fallback);
+                }
+                let selected = lookup(left, types, scope)?;
+                return Ok(format!(
+                    "(match {selected} {{ Some(value) => Some(value), None => {fallback} }})"
+                ));
+            }
+            _ => {}
+        }
     }
     if let ExprKind::Call { callee, args } = &value.kind
         && matches!(types.of(value), Some(Type::Nullable(_)))

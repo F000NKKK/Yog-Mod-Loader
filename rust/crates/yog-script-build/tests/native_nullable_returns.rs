@@ -155,3 +155,67 @@ mod Maybe {
         .is_err()
     );
 }
+
+#[test]
+fn nullable_selection_evaluates_only_the_selected_branch() {
+    let source = r#"
+public sealed class Selection {
+    private i32 _calls;
+    public Selection() { _calls = 0; }
+    public i32 Count() => _calls;
+    public i32? Take(bool present, i32 value) {
+        this._calls += 1;
+        if (present) { return value; }
+        return null;
+    }
+    public i32? First(bool left, bool right) => Take(left, 5) ?? Take(right, 7);
+    public i32? Choose(bool first, bool left, bool right) =>
+        first ? Take(left, 5) : Take(right, 7);
+}
+"#;
+    let code = lower_project(&[NativeSource {
+        name: "Selection.ys",
+        text: source,
+    }])
+    .unwrap_or_else(|e| panic!("{e:#?}"))
+    .code;
+    run_native(
+        &code,
+        r#"fn main() {
+        for left in [false,true] {
+            for right in [false,true] {
+                let mut s=YsSelection::new();
+                assert_eq!(s.ys_First(left,right), if left {Some(5)} else if right {Some(7)} else {None});
+                assert_eq!(s.ys_Count(), if left {1} else {2});
+                for first in [false,true] {
+                    let mut s=YsSelection::new();
+                    assert_eq!(s.ys_Choose(first,left,right), if first {left.then_some(5)} else {right.then_some(7)});
+                    assert_eq!(s.ys_Count(),1);
+                }
+            }
+        }
+    }"#,
+        "selection",
+    );
+    let Some(result) = support::run(
+        &[("Selection.ys", source)],
+        r#"
+        ((java.util.function.Supplier<String>)() -> {
+            for (boolean l : new boolean[]{false,true}) for (boolean r : new boolean[]{false,true}) {
+                var s=new t.SelectionScript.Selection();
+                Integer expected=l ? Integer.valueOf(5) : r ? Integer.valueOf(7) : null;
+                if (!java.util.Objects.equals(s.First(l,r),expected) || s.Count()!=(l?1:2)) return "coalesce";
+                for (boolean f : new boolean[]{false,true}) {
+                    s=new t.SelectionScript.Selection();
+                    expected=f ? (l?Integer.valueOf(5):null) : (r?Integer.valueOf(7):null);
+                    if (!java.util.Objects.equals(s.Choose(f,l,r),expected) || s.Count()!=1) return "conditional";
+                }
+            }
+            return "PASS";
+        }).get()
+    "#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
