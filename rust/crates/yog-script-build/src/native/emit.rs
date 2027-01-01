@@ -372,8 +372,9 @@ impl Scope<'_> {
             .is_some_and(|name| self.record_hashable.contains(name))
     }
 
-    /// Stored values whose copies and collection equality match the JVM contract.
-    fn copy_value_layout(&self, item: &Type) -> Result<String> {
+    /// Dictionary keys require a stable equality/hash contract in addition
+    /// to Copy storage. Values and nullable projections only need Copy.
+    fn hash_key_layout(&self, item: &Type) -> Result<String> {
         if self.proven_record(item) {
             self.collection_item(item)
         } else {
@@ -381,21 +382,50 @@ impl Scope<'_> {
         }
     }
 
-    fn copy_value_declaration(&self, item: &ast::Type) -> Result<String> {
+    fn scalar_storage_declaration(&self, item: &ast::Type) -> Option<String> {
         if let Some(scalar) = local_only_type(item) {
-            return Ok(scalar.into());
+            return Some(scalar.into());
         }
         if let ast::TypeKind::Path { path, args } = &item.kind
             && path.len() == 1
             && args.is_empty()
-            && (matches!(
+            && matches!(
                 path[0].text.as_str(),
                 "i32" | "i64" | "bool" | "f32" | "f64"
-            ) || self.record_hashable.contains(path[0].text.as_str()))
+            )
+        {
+            return self.decl_type(item).ok();
+        }
+        None
+    }
+
+    fn hash_key_declaration(&self, item: &ast::Type) -> Result<String> {
+        if let Some(scalar) = self.scalar_storage_declaration(item) {
+            return Ok(scalar);
+        }
+        if let ast::TypeKind::Path { path, args } = &item.kind
+            && path.len() == 1
+            && args.is_empty()
+            && self.record_hashable.contains(path[0].text.as_str())
         {
             return self.decl_type(item);
         }
-        Err("native copy value requires an exact scalar or proven record declaration".into())
+        Err("native dictionary key requires an exact scalar or proven record declaration".into())
+    }
+
+    fn copy_value_declaration(&self, item: &ast::Type) -> Result<String> {
+        if let Some(scalar) = self.scalar_storage_declaration(item) {
+            return Ok(scalar);
+        }
+        if let ast::TypeKind::Path { path, args } = &item.kind
+            && path.len() == 1
+            && args.is_empty()
+            && (self.record_types.contains(path[0].text.as_str())
+                || self.struct_fields.contains_key(path[0].text.as_str()))
+        {
+            return self.decl_type(item);
+        }
+        Err("native copy value requires an exact scalar or proven value declaration".into())
     }
 
     pub(super) fn checked_type(&self, ty: &Type) -> Result<String> {

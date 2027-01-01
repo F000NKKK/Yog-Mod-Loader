@@ -4,7 +4,7 @@ mod support;
 use std::{fs, process::Command};
 use yog_script_build::native::{NativeSource, lower_project};
 
-const SOURCES: [(&str, &str); 4] = [
+const SOURCES: [(&str, &str); 5] = [
     (
         "Point.ys",
         "public struct Point(i32 x, i32 y) { public i32 X = x; public i32 Y = y; }",
@@ -45,6 +45,38 @@ public sealed class FrameBuffer {
 "#,
     ),
     (
+        "FrameRegistry.ys",
+        r#"
+using System.Collections.Generic;
+public sealed class FrameRegistry {
+    private Dictionary<i32, Frame> _frames = new Dictionary<i32, Frame>();
+    public FrameRegistry() {}
+    public void Add(i32 key, Frame frame) { _frames.Add(key, frame); }
+    public void Replace(i32 key, Frame frame) { _frames[key] = frame; }
+    public readonly i32 Read(i32 key, i32 fallback) {
+        let found = _frames.TryGetValue(key);
+        if (found != null) {
+            let mut duplicate = found;
+            duplicate.Pos.X += 9;
+            return duplicate.Pos.X;
+        }
+        return fallback;
+    }
+    public static i32 Verify(i32 seed) {
+        let mut registry = new FrameRegistry();
+        let mut frame = new Frame(new Point(seed, 7), 3);
+        registry.Add(1, frame);
+        frame.Pos.X += 11;
+        if (registry.Read(1, 123) - seed != 9) { return -1; }
+        registry.Replace(1, frame);
+        if (registry.Read(1, 123) - seed != 20) { return -2; }
+        if (registry.Read(2, 123) != 123) { return -3; }
+        return registry.Read(1, 123) - seed;
+    }
+}
+"#,
+    ),
+    (
         "Example.ys",
         r#"
 using System.Collections.Generic;
@@ -78,6 +110,7 @@ fn struct_collection_snapshots_compile_and_execute() {
         .unwrap_or_else(|e| panic!("{e:#?}"))
         .code;
     assert!(code.contains("Vec::<YsFrame>::new()"), "{code}");
+    assert!(code.contains("HashMap<i32, YsFrame>"), "{code}");
     assert!(!code.contains("Box<"), "{code}");
     let work = std::env::temp_dir().join(format!(
         "yog-native-struct-collections-{}",
@@ -94,6 +127,7 @@ fn main() {{
     for i in 0..65536i32 {{
         assert_eq!(ys_Run(i32::MAX.wrapping_sub(i)), 19);
         assert_eq!(YsFrameBuffer::ys_Verify(i32::MAX.wrapping_sub(i)), 11);
+        assert_eq!(YsFrameRegistry::ys_Verify(i32::MAX.wrapping_sub(i)), 20);
     }}
 }}"#
         ),
@@ -128,6 +162,7 @@ fn struct_collection_snapshots_match_real_jvm() {
         for (int i=0;i<65536;i++) {
             if(t.ExampleScript.Example.Run(Integer.MAX_VALUE-i)!=19) return "mismatch at " + i;
             if(t.FrameBufferScript.FrameBuffer.Verify(Integer.MAX_VALUE-i)!=11) return "buffer mismatch at " + i;
+            if(t.FrameRegistryScript.FrameRegistry.Verify(Integer.MAX_VALUE-i)!=20) return "registry mismatch at " + i;
         }
         return "PASS";
     }).get()"#,
@@ -143,6 +178,8 @@ fn struct_collection_storage_does_not_grant_equality_or_mutable_loans() {
         "public static bool Test() { let mut values = new List<Frame>(); return values.Contains(new Frame(new Point(1,2),3)); }",
         "public static void Test() { let mut values = new List<Frame>(); values.Add(new Frame(new Point(1,2),3)); values[0].Pos.X = 9; }",
         "public static void Test(in Frame[] values, Frame replacement) { values[0] = replacement; }",
+        "public static void Test() { let mut values = new Dictionary<Frame, i32>(); values.Add(new Frame(new Point(1,2),3), 9); }",
+        "public static bool Test() { let mut values = new Dictionary<i32, Frame>(); return values.ContainsValue(new Frame(new Point(1,2),3)); }",
     ] {
         let source = format!("using System.Collections.Generic; mod Refuse {{ {body} }}");
         let sources = [

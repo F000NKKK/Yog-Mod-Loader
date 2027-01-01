@@ -29,7 +29,7 @@ pub(super) fn value_layout(item: &Type, scope: &Scope<'_>) -> Result<String> {
     if item == &Type::String {
         return Ok("String".into());
     }
-    scope.copy_value_layout(item)
+    scope.collection_item(item)
 }
 
 /// A local remembers one checked Option. Explicit type annotations must
@@ -273,8 +273,10 @@ pub(super) fn read(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Res
                 ident("v", name)?
             ));
         }
-        let kind = if scope.proven_record(item) {
+        let kind = if scope.record_name(item).is_some() {
             "record"
+        } else if scope.struct_name(item).is_some() {
+            "struct"
         } else {
             "scalar"
         };
