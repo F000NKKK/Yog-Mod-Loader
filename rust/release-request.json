@@ -1,20 +1,7 @@
 {
-  "expected_sha": "597ede2ac0c39ed3a8ce7ca9f2a9104b4f84aef1",
+  "expected_sha": "64dc06a8f7715e187e719c8a0dba2e949fddc3a2",
   "packages": [
-    "yog-event",
-    "yog-api",
-    "yog-kit",
-    "yog-script-ids",
-    "yog-script-analyze",
-    "yog-codegen-ys",
-    "yog-script-java",
-    "yog-script-build",
-    "yog-script",
-    "yog-script-analyzer",
-    "yog-script-toolchain",
-    "yog-cli",
-    "yog-script-compiler",
-    "yog-script-generator"
+    "yog-kit"
   ],
   "publish": true
 }
