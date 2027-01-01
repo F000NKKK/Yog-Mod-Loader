@@ -246,6 +246,8 @@ pub const REQUEST: &str = "Request";
 
 /// What a struct's objects are copied with.
 pub const COPY: &str = "copy";
+/// Representation contract for generated JVM value structs, including erased generics.
+pub const VALUE_STORAGE: &str = concat!(runtime!(), sep!(), "ValueStorage");
 
 /// What makes a library collection out of a Java one, keeping it
 /// (`List.view`, `Dictionary.view`).

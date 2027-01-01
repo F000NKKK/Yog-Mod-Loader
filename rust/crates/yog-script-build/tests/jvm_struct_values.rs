@@ -159,3 +159,83 @@ mod Example {
     };
     assert_eq!(result, "34572");
 }
+
+#[test]
+fn generic_struct_storage_copies_closed_value_arguments() {
+    let source = r#"
+public struct Position(i32 x) { public i32 X = x; }
+public struct Frame<T>(T value) { public T Value = value; }
+mod Example {
+    public static i32 Run() {
+        let first = new Frame<Position>(new Position(3));
+        let mut second = first;
+        second.Value.X = 9;
+        return first.Value.X * 10 + second.Value.X;
+    }
+}
+"#;
+    let Some(result) = support::run(&[("Example.ys", source)], "t.ExampleScript.Example.Run()")
+    else {
+        return;
+    };
+    assert_eq!(result, "39");
+}
+
+#[test]
+fn erased_value_storage_preserves_nested_values_null_and_reference_identity() {
+    let source = r#"
+public struct Position(i32 x) { public i32 X = x; }
+public readonly class Shared(i32 x) { public i32 X { get; } = x; }
+public struct Frame<T>(T value) { public T Value { get; set; } = value; }
+public struct Captured<T>(T value) {
+    public readonly T Read() => value;
+}
+mod Example {
+    public static i32 Run() {
+        let first = new Frame<Frame<Position>>(new Frame<Position>(new Position(3)));
+        let mut second = first;
+        second.Value.Value.X = 9;
+        let sharedFrame = new Frame<Shared>(new Shared(5));
+        let sharedCopy = sharedFrame;
+        if (sharedFrame.Value != sharedCopy.Value) { return -1; }
+        let missing = new Frame<Position?>(null);
+        let missingCopy = missing;
+        if (missingCopy.Value != null) { return -2; }
+        let counter = new Frame<i32>(7);
+        let mut counterCopy = counter;
+        counterCopy.Value = 8;
+        let captured = new Captured<Position>(new Position(2));
+        let capturedCopy = captured;
+        return first.Value.Value.X * 10000 + second.Value.Value.X * 1000 +
+            sharedCopy.Value.X * 100 + counter.Value * 10 + counterCopy.Value +
+            capturedCopy.Read().X;
+    }
+}
+"#;
+    let Some(result) = support::run(&[("Example.ys", source)], "t.ExampleScript.Example.Run()")
+    else {
+        return;
+    };
+    assert_eq!(result, "39580");
+}
+
+#[test]
+fn tuple_storage_nested_in_struct_is_detached() {
+    let source = r#"
+public struct Position(i32 x) { public i32 X = x; }
+public struct Frame((Position, i32) pair) { public (Position, i32) Pair = pair; }
+mod Example {
+    public static i32 Run() {
+        let first = new Frame((new Position(3), 5));
+        let mut second = first;
+        second.Pair.Item1.X = 9;
+        return first.Pair.Item1.X * 100 + second.Pair.Item1.X * 10 + second.Pair.Item2;
+    }
+}
+"#;
+    let Some(result) = support::run(&[("Example.ys", source)], "t.ExampleScript.Example.Run()")
+    else {
+        return;
+    };
+    assert_eq!(result, "395");
+}
