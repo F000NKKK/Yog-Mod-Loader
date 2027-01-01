@@ -111,6 +111,7 @@ pub(crate) struct Checker<'r, 's, 'i> {
     /// properties its kind's (`content.rs`).
     in_content: bool,
     readonly_this: bool,
+    constructing: bool,
     /// The type whose members the code is in (`this`).
     this: Option<Type>,
     /// Lexical declaring type, not an extension receiver.
@@ -517,6 +518,7 @@ fn check_with_editor<'d>(
         content: allowed.content,
         type_params: Vec::new(),
         readonly_this: false,
+        constructing: false,
         in_content: false,
         types: {
             let mut types = Types::with_semantics(written_types.is_some());

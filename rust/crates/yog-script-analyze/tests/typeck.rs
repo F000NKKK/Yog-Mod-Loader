@@ -1429,3 +1429,35 @@ fn readonly_struct_fields_are_not_mutable_through_an_exclusive_local() {
     let ctor = "public readonly struct Frozen { public i32 Value; public Frozen(i32 value) { this.Value = value; } }";
     assert!(codes(ctor).is_empty(), "{:?}", codes(ctor));
 }
+
+#[test]
+fn explicit_readonly_fields_protect_storage_not_referenced_objects() {
+    let source = "public struct Point(i32 n) { public i32 X = n; public void Increment() { X += 1; } } public struct Holder(Point p) { public readonly Point Position = p; public i32 Count = 0; public void Change() { Count += 1; } }";
+    for body in [
+        "void Write() { let mut h = new Holder(new Point(1)); h.Position = new Point(2); }",
+        "void Write() { let mut h = new Holder(new Point(1)); h.Position.X = 2; }",
+        "void Write() { let mut h = new Holder(new Point(1)); h.Position.Increment(); }",
+        "void Set(ref Point p) { p = new Point(2); } void Write() { let mut h = new Holder(new Point(1)); Set(ref h.Position); }",
+    ] {
+        let bad = format!("{source} {body}");
+        assert_eq!(codes(&bad), [script_problem::BORROW], "{bad}");
+    }
+    let valid =
+        format!("{source} void Run() {{ let mut h = new Holder(new Point(1)); h.Change(); }}");
+    assert!(codes(&valid).is_empty(), "{:?}", codes(&valid));
+    let ctor = "public struct Holder { public readonly i32 Value; public Holder(i32 value) { this.Value = value; } }";
+    assert!(codes(ctor).is_empty(), "{:?}", codes(ctor));
+    let method = "public struct Holder { public readonly i32 Value; public Holder(i32 value) { this.Value = value; } public void Change() { this.Value = 2; } }";
+    assert_eq!(codes(method), [script_problem::BORROW]);
+    let inherited = "public class Parent { public readonly i32 Value = 1; } public class Child : Parent { public Child() { this.Value = 2; } }";
+    assert_eq!(codes(inherited), [script_problem::BORROW]);
+    let deferred = "public struct Holder { public readonly i32 Value; public Holder(i32 value) { this.Value = value; Action later = () => { this.Value = 2; }; } }";
+    assert_eq!(codes(deferred), [script_problem::BORROW]);
+    let implicit_nested = "public struct Point(i32 n) { public i32 X = n; } public struct Holder(Point p) { public readonly Point Position = p; public void Change() { Position.X = 2; } }";
+    assert_eq!(codes(implicit_nested), [script_problem::BORROW]);
+    let reference = "public class Counter { public i32 Value = 0; public void Increment() { Value += 1; } } public class Holder { public readonly Counter State = new Counter(); public void Change() { this.State.Increment(); } }";
+    assert!(codes(reference).is_empty(), "{:?}", codes(reference));
+    let alias =
+        format!("{reference} void Run() {{ let mut h = new Holder(); h.State = new Counter(); }}");
+    assert_eq!(codes(&alias), [script_problem::BORROW]);
+}

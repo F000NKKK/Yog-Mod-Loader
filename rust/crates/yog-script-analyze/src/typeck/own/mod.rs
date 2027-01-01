@@ -75,6 +75,7 @@ pub(crate) struct OwnType {
     pub events: std::collections::HashSet<String>,
     /// Fields explicitly declared private, resolved against their declaring type.
     pub private_fields: std::collections::HashSet<String>,
+    pub readonly_fields: std::collections::HashSet<String>,
     pub private_setters: std::collections::HashSet<String>,
     pub setters: std::collections::HashSet<String>,
     pub methods: HashMap<String, Vec<Method>>,

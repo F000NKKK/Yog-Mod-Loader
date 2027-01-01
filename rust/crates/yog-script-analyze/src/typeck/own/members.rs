@@ -20,6 +20,9 @@ pub(super) fn members(t: &mut OwnType, body: &[Decl], origin: Option<SymbolSourc
                 if d.has(ast::Modifier::Private) {
                     t.private_fields.insert(f.name.text.clone());
                 }
+                if d.has(ast::Modifier::Readonly) {
+                    t.readonly_fields.insert(f.name.text.clone());
+                }
                 value(
                     t,
                     &f.name,
