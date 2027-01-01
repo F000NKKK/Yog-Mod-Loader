@@ -11,7 +11,7 @@ Requires Rust 1.100.0.
 ## Installation
 
 ```sh
-cargo install --locked yog-script --version 0.10.13
+cargo install --locked yog-script --version 0.10.14
 yog-script --help
 ```
 
