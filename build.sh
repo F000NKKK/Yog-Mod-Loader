@@ -167,6 +167,8 @@ gradle_in() {
     jh="$(find_java "$jv")"
     [ -n "$MC_VERSION" ] && extra+=("-Pminecraft_version=$MC_VERSION")
     [ "$DEV" = 0 ] && extra+=("-Pyog_release=true")
+    # CI retries only failed dependency resolution; refresh cached negative lookups.
+    [ "${YOG_GRADLE_REFRESH_DEPENDENCIES:-0}" = 1 ] && extra+=(--refresh-dependencies)
     ( cd "$ROOT/$dir" && JAVA_HOME="$jh" ./gradlew "${extra[@]}" "$@" )
 }
 

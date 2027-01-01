@@ -19,6 +19,9 @@ on:
       - ".github/workflows/release.yml"
       - "scripts/verify-binary-release-request.py"
       - "scripts/test-binary-release-request.py"
+      - "scripts/build-release-jar.sh"
+      - "scripts/test-build-release-jar.sh"
+      - "build.sh"
       - "scripts/merge-runtime-artifacts.py"
       - "scripts/test-merge-runtime-artifacts.py"
       - "scripts/build-runtime-windows.ps1"
@@ -49,6 +52,8 @@ jobs:
         run: python3 scripts/test-binary-release-request.py
       - name: Verify the runtime artifact merge policy
         run: python3 scripts/test-merge-runtime-artifacts.py
+      - name: Verify jar retry policy
+        run: bash scripts/test-build-release-jar.sh
       - name: Validate release version
         run: |
           set -euo pipefail
@@ -242,9 +247,7 @@ jobs:
           YOG_JAVA25_HOME: ${{ steps.jdk25.outputs.path }}
         run: |
           set -euo pipefail
-          ./build.sh publish "${{ matrix.loader }}" --mc "${{ matrix.mc }}"
-          ls artifacts/${{ matrix.loader }}/${{ matrix.mc }}/*.jar
-          python3 scripts/merge-runtime-artifacts.py verify-jars "${{ matrix.loader }}/src/main/resources/natives" artifacts/${{ matrix.loader }}/${{ matrix.mc }}/*.jar
+          bash scripts/build-release-jar.sh "${{ matrix.loader }}" "${{ matrix.mc }}"
 
       - uses: actions/upload-artifact@v7
         with:
