@@ -15,6 +15,8 @@ mod Widths {
     public static bool AtLeast(u64 a, u64 b) => a >= b;
     public static bool Equal(u64 a, u64 b) => a == b;
     public static bool Less32(u32 a, u32 b) => a < b;
+    public static u32 Add32(u32 a, u32 b) => a + b;
+    public static u32 Divide32(u32 a, u32 b) => a / b;
     public static u64 Add(u64 a, u64 b) => a + b;
     public static u64 Subtract(u64 a, u64 b) => a - b;
     public static u64 Multiply(u64 a, u64 b) => a * b;
@@ -68,6 +70,8 @@ fn main() {
     for a in counts {
         for b in counts {
             assert_eq!(ys_Less32(a, b), a < b);
+            assert_eq!(ys_Add32(a, b), a.wrapping_add(b));
+            if b != 0 { assert_eq!(ys_Divide32(a, b), a / b); }
         }
     }
 }
@@ -120,8 +124,6 @@ fn unsigned_local_storage_does_not_admit_unproven_arithmetic() {
         "mod M { public static u64 Bad(u64 x, u64 y) { let mut n = x; n /= y; return n; } }",
         "mod M { public static u64 Bad(u64 x, u64 y) { let mut n = x; n %= y; return n; } }",
         "mod M { public static u64 Bad(u64 x, u64 y) => checked(x + y); }",
-        "mod M { public static u32 Bad(u32 x, u32 y) => x + y; }",
-        "mod M { public static u32 Bad(u32 x, u32 y) => x / y; }",
         "mod M { public static u64 Bad() => 18446744073709551616u64; }",
         "mod M { public static u32 Bad() => 4294967296u32; }",
     ] {

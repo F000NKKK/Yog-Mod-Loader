@@ -6,6 +6,7 @@ use yog_script_build::native::lower;
 const SOURCE: &str = r#"
 public sealed class UnsignedMath {
     public static u64 Add(u64 a, u64 b) => a + b;
+    public static u32 AddWord(u32 a, u32 b) => a + b;
     public static u64 Subtract(u64 a, u64 b) => a - b;
     public static u64 Multiply(u64 a, u64 b) => a * b;
     public static u64 Divide(u64 a, u64 b) => a / b;
@@ -43,6 +44,7 @@ fn unsigned_math_native_matches_wrapping_and_saturating_reference() {
             r#"{code}
 fn compare(a: u64,b: u64) {{
     assert_eq!(YsUnsignedMath::ys_Add(a,b),a.wrapping_add(b));
+    assert_eq!(YsUnsignedMath::ys_AddWord(a as u32,b as u32),(a as u32).wrapping_add(b as u32));
     assert_eq!(YsUnsignedMath::ys_Subtract(a,b),a.wrapping_sub(b));
     assert_eq!(YsUnsignedMath::ys_Multiply(a,b),a.wrapping_mul(b));
     if b != 0 {{
@@ -111,6 +113,7 @@ fn unsigned_math_real_jvm_matches_native_bits() {
                 boolean compare(long a,long b) {
                     var expected = Long.compareUnsigned(b,-1L-a)>0 ? -1L : a+b;
                     return t.UnsignedMathScript.UnsignedMath.Add(a,b)==a+b
+                        && t.UnsignedMathScript.UnsignedMath.AddWord(a&0xffffffffL,b&0xffffffffL)==((a+b)&0xffffffffL)
                         && t.UnsignedMathScript.UnsignedMath.Subtract(a,b)==a-b
                         && t.UnsignedMathScript.UnsignedMath.Multiply(a,b)==a*b
                         && (b==0 || (t.UnsignedMathScript.UnsignedMath.Divide(a,b)==Long.divideUnsigned(a,b)
@@ -146,12 +149,11 @@ fn unsigned_math_real_jvm_matches_native_bits() {
 }
 
 #[test]
-fn unsupported_checked_and_unsigned_u32_arithmetic_remain_rejected() {
+fn unsupported_checked_and_compound_unsigned_division_remain_rejected() {
     for source in [
         "public sealed class Bad { public static u64 Add(u64 a,u64 b) => checked(a+b); }",
         "public sealed class Bad { public static u64 Divide(u64 a,u64 b) { let mut value = a; value /= b; return value; } }",
         "public sealed class Bad { public static u64 Remainder(u64 a,u64 b) { let mut value = a; value %= b; return value; } }",
-        "public sealed class Bad { public static u32 Add(u32 a,u32 b) => a+b; }",
     ] {
         assert!(lower("Bad.ys", source).is_err(), "{source}");
     }
