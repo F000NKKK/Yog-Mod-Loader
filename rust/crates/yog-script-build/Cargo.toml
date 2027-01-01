@@ -2,7 +2,7 @@
 readme = "README.md"
 repository = { workspace = true }
 name = "yog-script-build"
-version = "0.8.18"
+version = "0.8.19"
 edition = { workspace = true }
 rust-version = { workspace = true }
 license = { workspace = true }

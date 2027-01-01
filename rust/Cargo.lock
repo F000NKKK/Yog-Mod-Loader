@@ -2463,7 +2463,7 @@ dependencies = [
 
 [[package]]
 name = "yog-api"
-version = "0.110.11"
+version = "0.110.12"
 dependencies = [
  "ctor",
  "substrate-data",
@@ -2521,7 +2521,7 @@ dependencies = [
 
 [[package]]
 name = "yog-cli"
-version = "0.64.12"
+version = "0.64.13"
 dependencies = [
  "criterion",
  "libc",
@@ -2687,7 +2687,7 @@ dependencies = [
 
 [[package]]
 name = "yog-gfx"
-version = "0.39.3"
+version = "0.39.4"
 dependencies = [
  "substrate-data",
  "yog-abi",
@@ -2761,7 +2761,7 @@ dependencies = [
 
 [[package]]
 name = "yog-kit"
-version = "0.21.6"
+version = "0.21.7"
 dependencies = [
  "yog-api",
  "yog-kit",
@@ -2874,7 +2874,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script"
-version = "0.10.17"
+version = "0.10.18"
 dependencies = [
  "substrate-data",
  "tokio",
@@ -2888,7 +2888,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script-analyze"
-version = "0.8.13"
+version = "0.8.14"
 dependencies = [
  "substrate-data",
  "yog-analysis",
@@ -2903,7 +2903,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script-analyzer"
-version = "0.2.12"
+version = "0.2.13"
 dependencies = [
  "lsp-types",
  "serde",
@@ -2924,7 +2924,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script-build"
-version = "0.8.18"
+version = "0.8.19"
 dependencies = [
  "criterion",
  "substrate-data",
@@ -2948,25 +2948,25 @@ dependencies = [
 
 [[package]]
 name = "yog-script-compiler"
-version = "0.2.12"
+version = "0.2.13"
 dependencies = [
  "yog-script-toolchain",
 ]
 
 [[package]]
 name = "yog-script-generator"
-version = "0.2.12"
+version = "0.2.13"
 dependencies = [
  "yog-script-toolchain",
 ]
 
 [[package]]
 name = "yog-script-ids"
-version = "0.5.9"
+version = "0.5.10"
 
 [[package]]
 name = "yog-script-java"
-version = "0.7.15"
+version = "0.7.16"
 dependencies = [
  "substrate-data",
  "yog-analysis",
@@ -3000,7 +3000,7 @@ dependencies = [
 
 [[package]]
 name = "yog-script-toolchain"
-version = "0.64.12"
+version = "0.64.13"
 dependencies = [
  "base64",
  "criterion",

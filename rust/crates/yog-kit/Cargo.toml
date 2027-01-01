@@ -1,7 +1,7 @@
 [package]
 readme = "README.md"
 name = "yog-kit"
-version = "0.21.6"
+version = "0.21.7"
 edition = { workspace = true }
 rust-version = { workspace = true }
 authors = { workspace = true }

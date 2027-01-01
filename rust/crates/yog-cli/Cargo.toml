@@ -1,6 +1,6 @@
 [package]
 name = "yog-cli"
-version = "0.64.12"
+version = "0.64.13"
 edition = { workspace = true }
 rust-version = { workspace = true }
 license = "MIT OR Apache-2.0"

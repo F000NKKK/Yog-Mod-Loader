@@ -9,7 +9,7 @@ Requires Rust 1.100.0.
 ## Installation
 
 ```sh
-cargo install --locked yog-script-analyzer --version 0.2.12
+cargo install --locked yog-script-analyzer --version 0.2.13
 yog-script-analyzer --version
 ```
 
