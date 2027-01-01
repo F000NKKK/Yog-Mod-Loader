@@ -1,7 +1,7 @@
 //! Shared generated argument codecs: the local value and the wire shape
 //! are deliberately independent. Pins live until the remote call returns.
 use super::{ObjectArgumentGuard, ObjectInstance};
-use std::marker::PhantomData;
+use std::{collections::BTreeMap, marker::PhantomData};
 use yog_data::Schema;
 use yog_event::bus::ObjectArgument;
 
@@ -150,6 +150,39 @@ impl<A: ObjectArguments> ObjectArguments for ListArguments<A> {
 
     fn decode(value: Self::Wire) -> Option<Self::Local> {
         value.into_iter().map(A::decode).collect()
+    }
+}
+
+/// A string-key dictionary composes the same recursive value/lease codec.
+/// The wire shape is the ordinary named Schema map, not an object protocol.
+#[doc(hidden)]
+pub struct MapArguments<A>(PhantomData<A>);
+
+impl<A: ObjectArguments> ObjectArguments for MapArguments<A> {
+    type Local = BTreeMap<String, A::Local>;
+    type Wire = BTreeMap<String, A::Wire>;
+    type Pin = Vec<A::Pin>;
+
+    fn valid(value: &Self::Local) -> bool {
+        value.values().all(A::valid)
+    }
+
+    fn encode(value: Self::Local) -> Option<(Self::Wire, Self::Pin)> {
+        let mut wire = BTreeMap::new();
+        let mut pins = Vec::with_capacity(value.len());
+        for (key, item) in value {
+            let (item, pin) = A::encode(item)?;
+            wire.insert(key, item);
+            pins.push(pin);
+        }
+        Some((wire, pins))
+    }
+
+    fn decode(value: Self::Wire) -> Option<Self::Local> {
+        value
+            .into_iter()
+            .map(|(key, item)| Some((key, A::decode(item)?)))
+            .collect()
     }
 }
 

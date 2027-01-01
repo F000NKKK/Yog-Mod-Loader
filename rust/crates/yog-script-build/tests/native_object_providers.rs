@@ -831,6 +831,7 @@ struct Demo;
 impl yog_api::Mod for Demo {
     fn register(registry: &mut yog_api::Registry) {
         assert!(__yog_register_object_methods(registry));
+        assert!(registry.__provide_bound_object_method_with::<NestedMap, i32>("IMapTransfer", "IMapTransfer::Apply(Dictionary):i32"));
     }
 }
 yog_api::export_mod!(Demo);
@@ -838,6 +839,32 @@ yog_api::export_mod!(Demo);
 fn open(value: i32) -> yog_api::ObjectLease {
     assert_eq!(value, 0);
     __yog_own_Receiver(YsReceiver::new()).publish("IUse").unwrap()
+}
+struct TargetContract;
+impl yog_api::ObjectContract for TargetContract { const ID: &'static str = "ITarget"; }
+type NestedMap = yog_api::MapArguments<yog_api::OptionalArgument<
+    yog_api::ListArguments<yog_api::OptionalArgument<yog_api::LiveArgument<TargetContract>>>>>;
+#[derive(yog_api::Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct Empty {}
+#[yog_api::yog_export]
+fn open_map() -> yog_api::ObjectLease {
+    let mut bindings = yog_api::ObjectBindings::<()>::default();
+    assert!(bindings.view("IMapTransfer"));
+    assert!(bindings.bind("IMapTransfer", "IMapTransfer::Apply(Dictionary):i32",
+        |_, values: <NestedMap as yog_api::ObjectArguments>::Local| {
+            assert_eq!(values.len(), 4);
+            assert!(values["comment"].is_none());
+            assert!(values["_empty"].as_ref().unwrap().is_empty());
+            let first = values["$source"].as_ref().unwrap()[0].as_ref().unwrap();
+            let second = values["タグ\0"].as_ref().unwrap()[1].as_ref().unwrap();
+            assert!(values["タグ\0"].as_ref().unwrap()[0].is_none());
+            assert!(first.same_instance(second));
+            assert!(first.remote_owner().is_some());
+            first.call_method::<_, i32>("ITarget", "ITarget::Read():i32", Empty {}).unwrap() * 100
+                + second.call_method::<_, i32>("ITarget", "ITarget::Read():i32", Empty {}).unwrap()
+        }));
+    yog_api::ObjectInstance::local((), &bindings).publish("IMapTransfer").unwrap()
 }
 "#
     );
@@ -855,6 +882,30 @@ yog_api::export_mod!(Demo);
 #[unsafe(no_mangle)]
 pub extern "C" fn yog_test_run() -> i32 {
     std::panic::catch_unwind(ys_Run).unwrap_or(-1)
+}
+struct TargetContract;
+impl yog_api::ObjectContract for TargetContract { const ID: &'static str = "ITarget"; }
+type NestedMap = yog_api::MapArguments<yog_api::OptionalArgument<
+    yog_api::ListArguments<yog_api::OptionalArgument<yog_api::LiveArgument<TargetContract>>>>>;
+#[derive(yog_api::Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct Empty {}
+#[unsafe(no_mangle)]
+pub extern "C" fn yog_test_map_run() -> i32 {
+    std::panic::catch_unwind(|| {
+        let target = __yog_authored_owners::__yog_own_LocalTarget(YsLocalTarget::new());
+        let lease = yog_api::call_export::<_, yog_api::ObjectLease>("test", "open_map", &Empty {}).unwrap();
+        let receiver = yog_api::ObjectInstance::remote(yog_api::RemoteObject::adopt("test", lease).unwrap());
+        let values = || std::collections::BTreeMap::from([
+            ("$source".to_owned(), Some(vec![Some(target.clone())])),
+            ("_empty".to_owned(), Some(vec![])),
+            ("comment".to_owned(), None),
+            ("タグ\0".to_owned(), Some(vec![None, Some(target.clone())])),
+        ]);
+        assert_eq!(receiver.call_method_with::<NestedMap, i32>("IMapTransfer", "IMapTransfer::Apply(Dictionary):i32", values()), Some(505));
+        assert_eq!(receiver.call_method_with::<NestedMap, i32>("IMapTransfer", "IMapTransfer::Apply(Dictionary):i32", values()), Some(505));
+        505
+    }).unwrap_or(-1)
 }
 "#
     );

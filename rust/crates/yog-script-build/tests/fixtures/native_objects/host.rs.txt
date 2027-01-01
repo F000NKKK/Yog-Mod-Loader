@@ -6,6 +6,7 @@ impl Mod for Demo {
     fn register(registry: &mut Registry) {
         assert!(__yog_register_object_methods(registry));
         assert!(registry.__provide_bound_object_method_with::<NestedArguments, i32>("ITransfer", "Apply(List):i32"));
+        assert!(registry.__provide_bound_object_method_with::<NestedMap, i32>("ITransfer", "Apply(Dictionary):i32"));
     }
 }
 yog_api::export_mod!(Demo);
@@ -84,6 +85,58 @@ impl yog_api::ObjectContract for CountContract { const ID: &'static str = "ICoun
 type NestedArguments = yog_api::ListArguments<yog_api::OptionalArgument<
     yog_api::PairArguments<yog_api::LiveArgument<CountContract>, yog_api::ValueArguments<u8>>>>;
 
+type NestedMap = yog_api::MapArguments<yog_api::OptionalArgument<NestedArguments>>;
+
+fn map_argument_probe() {
+    use std::collections::BTreeMap;
+    use yog_api::{ObjectArguments, ObjectBindings, ObjectInstance};
+    let mut bindings = ObjectBindings::<()>::default();
+    assert!(bindings.view("ITransfer"));
+    assert!(bindings.bind("ITransfer", "Apply(Dictionary):i32", |_, values: <NestedMap as ObjectArguments>::Local| {
+        if values.is_empty() { return -1; }
+        assert_eq!(values.len(), 4);
+        assert!(values["comment"].is_none());
+        assert!(values["_empty"].as_ref().unwrap().is_empty());
+        let (a, x) = values["$source"].as_ref().unwrap()[0].as_ref().unwrap();
+        let (b, y) = values["タグ\0"].as_ref().unwrap()[1].as_ref().unwrap();
+        assert_eq!((*x, *y), (255, 7));
+        assert!(values["タグ\0"].as_ref().unwrap()[0].is_none());
+        assert!(a.same_instance(b));
+        let mut a = LOCAL_COMBINED_VIEW::from_instance(a.clone()).unwrap();
+        let b = LOCAL_COMBINED_VIEW::from_instance(b.clone()).unwrap();
+        let before = YsReader::ys_Count(&b);
+        YsReader::ys_Combined(&mut a);
+        assert_eq!(YsReader::ys_Count(&b), before + 1);
+        before + 1
+    }));
+    let receiver = ObjectInstance::local((), &bindings);
+    let owner = __yog_own_Echo(YsEcho::new());
+    let remote = ObjectInstance::remote(yog_api::RemoteObject::adopt("test", receiver.publish("ITransfer").unwrap()).unwrap());
+    let args = |other: &ObjectInstance| BTreeMap::from([
+        ("$source".into(), Some(vec![Some((owner.clone(), 255))])),
+        ("_empty".into(), Some(vec![])),
+        ("comment".into(), None),
+        ("タグ\0".into(), Some(vec![None, Some((other.clone(), 7))])),
+    ]);
+    let address = "Apply(Dictionary):i32";
+    assert_eq!(receiver.call_method_with::<NestedMap, i32>("ITransfer", address, args(&owner)), Some(1));
+    assert_eq!(remote.call_method_with::<NestedMap, i32>("ITransfer", address, args(&owner)), Some(2));
+    assert_eq!(remote.call_method_with::<NestedMap, i32>("ITransfer", address, BTreeMap::new()), Some(-1));
+    let wrong = __yog_own_Other(YsOther::new());
+    assert!(remote.call_method_with::<NestedMap, i32>("ITransfer", address, args(&wrong)).is_none());
+    assert!(receiver.call_method_with::<NestedMap, i32>("ITransfer", address, args(&wrong)).is_none());
+    assert_eq!(remote.call_method_with::<NestedMap, i32>("ITransfer", address, args(&owner)), Some(3));
+    // Pins for each entry keep the same allocation alive through frame
+    // decoding. Exact keys, null and empty collections survive unchanged.
+    let (wire, pins) = NestedMap::encode(args(&owner)).unwrap();
+    let roundtrip = <NestedMap as ObjectArguments>::Wire::from_bytes(&wire.to_bytes()).unwrap();
+    let retained = NestedMap::decode(roundtrip).unwrap();
+    drop(pins);
+    assert_eq!(retained.keys().collect::<Vec<_>>(), wire.keys().collect::<Vec<_>>());
+    assert!(NestedMap::decode(wire).is_none());
+    assert_eq!(remote.call_method_with::<NestedMap, i32>("ITransfer", address, retained), Some(4));
+}
+
 fn nested_argument_probe() {
     use yog_api::{ObjectArguments, ObjectBindings, ObjectInstance};
     let mut bindings = ObjectBindings::<()>::default();
@@ -144,6 +197,7 @@ fn main() {
     assert!(unsafe { yog_mod_register_v2(&API, c"test".as_ptr()) });
     // ORDINARY_TEST
     nested_argument_probe();
+    map_argument_probe();
     let local_export = RemoteObjectLease::adopt_provider("test", local.publish("IEcho<i32>").unwrap()).unwrap();
     let local_export_count = local_export.retain_view("test", "ICount").unwrap();
     assert_eq!(local_export_count.call_method::<_, i32>("test", "ICount::Count():i32", Empty {}), Some(11));

@@ -20,6 +20,16 @@ fn main() {
     assert_eq!(count(&yog_api::yog_ids::join("consumer", yog_api::yog_ids::object_lease::VIEW)), 4, "each argument acquires an independent authorized lease");
     assert_eq!(count(&yog_api::yog_ids::join("consumer", yog_api::yog_ids::object_lease::RELEASE)), 4, "each remote argument releases its acquired lease");
     drop(calls);
+    let run_map = unsafe { consumer.get::<extern "C" fn() -> i32>(b"yog_test_map_run") }.unwrap();
+    assert_eq!(run_map(), 505);
+    let calls = CALLS.lock().unwrap();
+    let count = |address: &str| calls.as_ref().and_then(|calls| calls.get(&local::intern(address))).copied().unwrap_or_default();
+    assert_eq!(count(&route), 8, "four additional real callbacks through two nested map calls");
+    let map = yog_api::yog_ids::object_method_address("test", "IMapTransfer", "IMapTransfer::Apply(Dictionary):i32").unwrap();
+    assert_eq!(count(&map), 2);
+    assert_eq!(count(&yog_api::yog_ids::join("consumer", yog_api::yog_ids::object_lease::VIEW)), 8);
+    assert_eq!(count(&yog_api::yog_ids::join("consumer", yog_api::yog_ids::object_lease::RELEASE)), 8);
+    drop(calls);
     // No dispatch after the native code is unloaded.
     PROVIDERS.lock().unwrap().take();
 }

@@ -9,8 +9,8 @@ mod bindings;
 mod cell;
 mod codec;
 pub use codec::{
-    ListArguments, LiveArgument, ObjectArguments, ObjectContract, OptionalArgument, PairArguments,
-    ValueArguments,
+    ListArguments, LiveArgument, MapArguments, ObjectArguments, ObjectContract, OptionalArgument,
+    PairArguments, ValueArguments,
 };
 mod instance;
 use bindings::Bindings;
