@@ -146,9 +146,55 @@ fn byte_windows_reject_unproven_callbacks_and_interface_storage() {
         "public static u8 Run(in u8[] a) { let mut value = a.FirstOrDefault(); return value ?? 5u8; }",
         "public static u8 Run(in IEnumerable<u8> a) => a.FirstOrDefault() ?? 5u8;",
         "public static u8 Run(in u8[] a) => a.Where(x => true).FirstOrDefault() ?? 5u8;",
-        "public static u8 Run() { let mut values = new Dictionary<i32,u8>(); return values.TryGetValue(0) ?? 5u8; }",
     ] {
         let source = format!("using System.Linq; public sealed class Bad {{ {method} }}");
         assert!(lower("Bad.ys", &source).is_err(), "{method}");
     }
+}
+
+#[test]
+fn byte_dictionary_lookup_preserves_present_zero_and_full_range() {
+    let source = r#"using System.Collections.Generic;
+        public sealed class ByteDictionary {
+            public static u8 Run(bool present, u8 value) {
+                let mut values = new Dictionary<i32,u8>();
+                if (present) { values[0] = value; }
+                return values.TryGetValue(0) ?? 5u8;
+            }
+        }"#;
+    let code = lower("ByteDictionary.ys", source).unwrap().code;
+    let work = std::env::temp_dir().join(format!("yog-byte-dictionary-{}", std::process::id()));
+    std::fs::create_dir(&work).unwrap();
+    let input = work.join("probe.rs");
+    std::fs::write(
+        &input,
+        format!(
+            r#"{code}
+fn main() {{
+    for value in 0..=255u8 {{
+        assert_eq!(YsByteDictionary::ys_Run(false, value), 5);
+        assert_eq!(YsByteDictionary::ys_Run(true, value), value);
+    }}
+}}"#
+        ),
+    )
+    .unwrap();
+    let exe = work.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    for flags in [&[][..], &["-O"][..]] {
+        let output = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&input)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{code}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(Command::new(&exe).status().unwrap().success());
+    }
+    std::fs::remove_dir_all(work).unwrap();
 }
