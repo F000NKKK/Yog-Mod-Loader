@@ -411,11 +411,16 @@ impl<'a> Records<'a> {
         mut scope: emit::Scope<'b>,
     ) -> Result<String> {
         let is_static = member.has(Modifier::Static);
-        let is_readonly = member.has(Modifier::Readonly);
+        let explicit_readonly = member.has(Modifier::Readonly);
+        let is_readonly = explicit_readonly
+            || (!is_static
+                && scope
+                    .owner
+                    .is_some_and(|owner| scope.readonly_structs.contains(owner)));
         let is_struct = scope
             .owner
             .is_some_and(|name| scope.struct_fields.contains_key(name));
-        if (is_static && is_readonly)
+        if (is_static && explicit_readonly)
             || (!is_struct && !is_static && !is_readonly)
             || !member.attributes.is_empty()
             || member.modifiers.iter().any(|m| {
@@ -759,10 +764,10 @@ pub(super) fn primary_shape<'a>(
     };
     if word.text != kind
         || !decl.attributes.is_empty()
-        || decl
-            .modifiers
-            .iter()
-            .any(|m| !matches!(m, Modifier::Public | Modifier::Sealed))
+        || decl.modifiers.iter().any(|m| {
+            !matches!(m, Modifier::Public | Modifier::Sealed)
+                && !(kind == "struct" && *m == Modifier::Readonly)
+        })
         || !header.generics.is_empty()
         || !header.bases.is_empty()
         || !header.constraints.is_empty()

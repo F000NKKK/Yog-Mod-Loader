@@ -22,6 +22,12 @@ impl Checker<'_, '_, '_> {
             self.index_written(expr, place.span);
         }
         let why = match &place.kind {
+            ExprKind::Member { expr, .. }
+                if self.readonly_struct_member(place)
+                    && (!matches!(expr.kind, ExprKind::This) || self.readonly_this) =>
+            {
+                Some("a field of a readonly struct".into())
+            }
             ExprKind::Member { expr, .. } if self.is_record(expr) => Some(
                 "a record or a `readonly class` (never changed; a record by `with`)".to_string(),
             ),
@@ -176,6 +182,15 @@ impl Checker<'_, '_, '_> {
     /// `this` it's a part of. Only the source's own types are tracked.
     fn fixed_root(&self, e: &Expr) -> Option<String> {
         match &e.kind {
+            ExprKind::Member { .. }
+                if self.readonly_struct_member(e)
+                    && self
+                        .types
+                        .of(e)
+                        .is_some_and(|ty| self.is_inline_value_type(ty)) =>
+            {
+                Some("a nested value of a readonly struct".into())
+            }
             ExprKind::Member { expr, .. } | ExprKind::Index { expr, .. } => self.fixed_root(expr),
             ExprKind::Ident(name) => {
                 let slot = self.slot(name)?;
@@ -223,6 +238,39 @@ impl Checker<'_, '_, '_> {
                 self.own.get(name, args.len()).is_some_and(|t| t.shared())
             }
             _ => false,
+        }
+    }
+
+    fn is_inline_value_type(&self, ty: &Type) -> bool {
+        matches!(ty.non_null(), Type::Own(name, args) if self.own.get(name, args.len()).is_some_and(|own| !own.heap && !own.interface))
+    }
+
+    /// A readonly value remains immutable even when its holding local is
+    /// replaceable. Reference objects held by it retain their own identity.
+    fn readonly_struct_member(&self, place: &Expr) -> bool {
+        let (owner, name) = match &place.kind {
+            ExprKind::Member {
+                expr,
+                name,
+                safe: false,
+            } => (self.types.of(expr), name.text.as_str()),
+            ExprKind::Ident(name) if self.local(name).is_none() => {
+                (self.this.as_ref(), name.as_str())
+            }
+            _ => return false,
+        };
+        matches!(owner.map(Type::non_null), Some(Type::Own(owner, args)) if self.own.get(owner,args.len()).is_some_and(|own| !own.heap && !own.interface && own.readonly_all && own.values.contains_key(name)))
+    }
+
+    pub(super) fn check_readonly_struct_loan(&mut self, place: &Expr) {
+        if self.readonly_struct_member(place)
+            || matches!(&place.kind, ExprKind::Member { expr, .. } if self.fixed_root(expr).is_some() && self.types.of(expr).is_some_and(|ty| self.is_inline_value_type(ty)))
+        {
+            self.report.error(
+                script_problem::BORROW,
+                place.span,
+                "a readonly value field cannot be passed by ref or out",
+            );
         }
     }
 

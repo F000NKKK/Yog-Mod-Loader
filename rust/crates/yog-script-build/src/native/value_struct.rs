@@ -18,7 +18,14 @@ struct Shape<'a> {
     params: &'a [Param],
     fields: BTreeMap<&'a str, &'a Field>,
     readonly_fields: BTreeSet<&'a str>,
+    readonly: bool,
     methods: BTreeMap<&'a str, &'a Decl>,
+}
+
+impl Shape<'_> {
+    fn readonly_method(&self, method: &Decl) -> bool {
+        !method.has(Modifier::Static) && (self.readonly || method.has(Modifier::Readonly))
+    }
 }
 
 impl<'a> Structs<'a> {
@@ -67,6 +74,9 @@ impl<'a> Structs<'a> {
 
     pub(super) fn bind(&self, scope: &mut emit::Scope<'a>) {
         for (&name, shape) in &self.shapes {
+            if shape.readonly {
+                scope.readonly_structs.insert(name);
+            }
             scope
                 .struct_fields
                 .insert(name, shape.fields.keys().copied().collect());
@@ -78,7 +88,7 @@ impl<'a> Structs<'a> {
                 shape
                     .methods
                     .iter()
-                    .filter_map(|(&name, decl)| decl.has(Modifier::Readonly).then_some(name))
+                    .filter_map(|(&name, decl)| shape.readonly_method(decl).then_some(name))
                     .collect(),
             );
             scope.mutating_value_methods.insert(
@@ -87,7 +97,7 @@ impl<'a> Structs<'a> {
                     .methods
                     .iter()
                     .filter_map(|(&name, decl)| {
-                        (!decl.has(Modifier::Static) && !decl.has(Modifier::Readonly))
+                        (!decl.has(Modifier::Static) && !shape.readonly_method(decl))
                             .then_some(name)
                     })
                     .collect(),
@@ -129,6 +139,7 @@ impl<'a> Structs<'a> {
         let mut layout = Vec::new();
         let mut params = Vec::new();
         let mut initializers = Vec::new();
+        let mut getters = String::new();
         for p in shape.params {
             params.push(format!(
                 "{}: {}",
@@ -154,11 +165,21 @@ impl<'a> Structs<'a> {
                 .value
                 .as_ref()
                 .ok_or("native struct field requires an initializer")?;
-            let visibility = if member.has(Modifier::Public) {
+            let readonly = shape.readonly_fields.contains(field.name.text.as_str());
+            let visibility = if member.has(Modifier::Public) && !readonly {
                 "pub "
             } else {
                 ""
             };
+            // A public readonly field is a public read operation, not a mutable
+            // Rust place exposed outside the generated module.
+            if member.has(Modifier::Public) && readonly {
+                let getter = emit::ident("ys", &field.name.text)?;
+                let ty = self.declared(&field.ty)?;
+                getters.push_str(&format!(
+                    "#[inline]\npub fn {getter}(&self) -> {ty} {{ self.{symbol} }}\n"
+                ));
+            }
             layout.push(format!(
                 "{visibility}{symbol}: {},",
                 self.declared(&field.ty)?
@@ -168,7 +189,7 @@ impl<'a> Structs<'a> {
                 emit::expression(value, &checked.types, &scope)?
             ));
         }
-        let mut methods = String::new();
+        let mut methods = getters;
         let mut method_scope = emit::Scope {
             owner: Some(name),
             sdk_dependency: Some(&classes.uses_sdk),
@@ -192,7 +213,7 @@ impl<'a> Structs<'a> {
             shape
                 .methods
                 .iter()
-                .filter_map(|(&name, decl)| decl.has(Modifier::Readonly).then_some(name)),
+                .filter_map(|(&name, decl)| shape.readonly_method(decl).then_some(name)),
         );
         method_scope.static_methods.extend(
             shape
@@ -237,6 +258,7 @@ fn shape<'a>(
     decl: &'a Decl,
 ) -> Result<(&'a str, Shape<'a>)> {
     let (name, params, body) = super::record::primary_shape(decl, "struct")?;
+    let readonly = decl.has(Modifier::Readonly);
     let parameters: BTreeSet<_> = params.iter().map(|p| p.name.text.as_str()).collect();
     for param in params {
         structs.declared(&param.ty)?;
@@ -285,7 +307,7 @@ fn shape<'a>(
             return Err("native struct initializer requires an exact value expression over its constructor parameters".into());
         }
         emit::ident("f", &field.name.text)?;
-        if member.has(Modifier::Readonly) {
+        if readonly || member.has(Modifier::Readonly) {
             readonly_fields.insert(field.name.text.as_str());
         }
         if fields.insert(field.name.text.as_str(), field).is_some() {
@@ -301,6 +323,7 @@ fn shape<'a>(
             params,
             fields,
             readonly_fields,
+            readonly,
             methods,
         },
     ))

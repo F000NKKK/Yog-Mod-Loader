@@ -215,6 +215,7 @@ pub(super) struct Scope<'a> {
     pub record_types: BTreeSet<&'a str>,
     pub(super) struct_fields: BTreeMap<&'a str, BTreeSet<&'a str>>,
     pub(super) struct_readonly_fields: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub(super) readonly_structs: BTreeSet<&'a str>,
     pub(super) mutable_struct_locals: BTreeSet<usize>,
     pub record_hashable: BTreeSet<&'a str>,
     pub record_equatable: BTreeSet<&'a str>,

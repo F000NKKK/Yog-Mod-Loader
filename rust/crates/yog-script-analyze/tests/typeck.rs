@@ -1402,3 +1402,30 @@ class Outer {
     let bad = format!("{source} i32 Hidden(Outer outer) => outer._value;");
     assert_eq!(codes(&bad), [script_problem::UNKNOWN_MEMBER]);
 }
+
+#[test]
+fn readonly_struct_fields_are_not_mutable_through_an_exclusive_local() {
+    let source = "public readonly struct Frozen(i32 value) { public i32 Value = value; }";
+    for body in [
+        "void Write() { let mut value = new Frozen(1); value.Value = 2; }",
+        "void Set(ref i32 n) { n = 2; } void Write() { let mut value = new Frozen(1); Set(ref value.Value); }",
+    ] {
+        let bad = format!("{source} {body}");
+        assert_eq!(codes(&bad), [script_problem::BORROW], "{bad}");
+    }
+    let valid = format!(
+        "{source} void Replace(ref Frozen value) {{ value = new Frozen(2); }} void Run() {{ let mut value = new Frozen(1); Replace(ref value); }}"
+    );
+    assert!(codes(&valid).is_empty(), "{:?}", codes(&valid));
+    let nested = "public struct InnerState(i32 n) { public i32 Number = n; public void Increment() { Number += 1; } } public readonly struct Frozen(InnerState value) { public InnerState Value = value; }";
+    for body in [
+        "void Write() { let mut value = new Frozen(new InnerState(1)); value.Value.Number = 2; }",
+        "void Write() { let mut value = new Frozen(new InnerState(1)); value.Value.Increment(); }",
+        "void Set(ref i32 n) { n = 2; } void Write() { let mut value = new Frozen(new InnerState(1)); Set(ref value.Value.Number); }",
+    ] {
+        let bad = format!("{nested} {body}");
+        assert_eq!(codes(&bad), [script_problem::BORROW], "{bad}");
+    }
+    let ctor = "public readonly struct Frozen { public i32 Value; public Frozen(i32 value) { this.Value = value; } }";
+    assert!(codes(ctor).is_empty(), "{:?}", codes(ctor));
+}
