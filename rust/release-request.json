@@ -1,11 +1,6 @@
 {
-  "expected_sha": "89dd399179e784b626d8dbd50e76489d19deb7ea",
+  "expected_sha": "df9f9f31dd064e46d7a227bfd9da4112a4592ce4",
   "packages": [
-    "yog-gfx",
-    "yog-api",
-    "yog-kit",
-    "yog-script-ids",
-    "yog-script-analyze",
     "yog-script-java",
     "yog-script-build",
     "yog-script",
