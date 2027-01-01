@@ -46,6 +46,11 @@ public final class LogEntry<TState> implements Cloneable, dev.yog.script.Typed {
     }
     @SuppressWarnings("unchecked")
     public LogEntry<TState> copy() {
-        try { return (LogEntry<TState>) clone(); } catch (CloneNotSupportedException e) { throw new AssertionError(e); }
+        try {
+            LogEntry<TState> $valueCopy = (LogEntry<TState>) clone();
+            $valueCopy.EventId = $valueCopy.EventId == null ? null : $valueCopy.EventId.copy();
+            return $valueCopy;
+        }
+        catch (CloneNotSupportedException e) { throw new AssertionError(e); }
     }
 }

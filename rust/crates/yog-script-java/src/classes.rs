@@ -3,7 +3,7 @@
 //! body, and an `extern` method's call on the bus.
 
 use yog_script_analyze::ast::{
-    Chain, Ctor, Decl, DeclKind, Method, MethodBody, Modifier, Param, TypeHeader,
+    Chain, Ctor, Decl, DeclKind, Method, MethodBody, Modifier, Param, TypeHeader, TypeKind,
 };
 
 use super::Gen;
@@ -100,8 +100,15 @@ impl Gen<'_> {
         self.statics_holder(&(ys.to_string(), arity), header, body);
         // Its primary constructor's parameters, reached by its members (C# 12's).
         for p in captured(header, body) {
+            // A captured value field must be assignable by the generated copy
+            // operation; user code still has no setter.
+            let fixed = if struct_ && self.nested_struct(&p.ty, header) {
+                String::new()
+            } else {
+                modifier(FINAL)
+            };
             self.code.line(format!(
-                "{PRIVATE} {FINAL} {} {};",
+                "{PRIVATE} {fixed}{} {};",
                 self.written(&p.ty, false),
                 Self::ident(&p.name.text)
             ));
@@ -135,16 +142,76 @@ impl Gen<'_> {
         };
         self.identity(&tested, body, struct_.then_some(stored.as_slice()));
         if struct_ {
-            // Of its own type, arguments and all (a generic one's cast is safe: a clone).
-            let own = format!("{name}{}", generic_list(&header.generics));
-            if !header.generics.is_empty() {
-                self.code.line(UNCHECKED);
-            }
-            self.code.open(format!("{PUBLIC} {own} {COPY}()"));
-            self.code.line(format!("{TRY} {{ {RETURN} ({own}) clone(); }} {CATCH} (CloneNotSupportedException e) {{ {THROW} {NEW} AssertionError(e); }}"));
-            self.code.close("");
+            self.value_copy(name, header, body);
         }
         self.code.close("");
+    }
+
+    /// The value-copy operation preserves reference identity but recursively
+    /// duplicates nested value storage.
+    fn value_copy(&mut self, name: &str, header: &TypeHeader, body: &[Decl]) {
+        // Of its own type, arguments and all (a generic one's cast is safe: a clone).
+        let own = format!("{name}{}", generic_list(&header.generics));
+        if !header.generics.is_empty() {
+            self.code.line(UNCHECKED);
+        }
+        self.code.open(format!("{PUBLIC} {own} {COPY}()"));
+        // Only value storage is copied recursively. A readonly reference,
+        // handle, or other reference field retains its original identity.
+        let stored: Vec<_> = fields(body)
+            .into_iter()
+            .map(|(ty, name)| (ty, Self::ident(name)))
+            .chain(
+                crate::backing::backed(body)
+                    .into_iter()
+                    .map(|(ty, name)| (ty, crate::backing::backing_name(name))),
+            )
+            .chain(
+                captured(header, body)
+                    .into_iter()
+                    .map(|p| (&p.ty, Self::ident(&p.name.text))),
+            )
+            .filter(|(ty, _)| self.nested_struct(ty, header))
+            .map(|(_, name)| name)
+            .collect();
+        if stored.is_empty() {
+            self.code.line(format!("{TRY} {{ {RETURN} ({own}) clone(); }} {CATCH} (CloneNotSupportedException e) {{ {THROW} {NEW} AssertionError(e); }}"));
+            self.code.close("");
+            return;
+        }
+        self.code.open(TRY);
+        let copy = "$valueCopy";
+        self.code.line(format!("{own} {copy} = ({own}) clone();"));
+        for name in stored {
+            self.code.line(format!(
+                "{copy}.{name} = {copy}.{name} == null ? null : {copy}.{name}.{COPY}();"
+            ));
+        }
+        self.code.line(format!("{RETURN} {copy};"));
+        self.code.close("");
+        self.code.line(format!(
+            "{CATCH} (CloneNotSupportedException e) {{ {THROW} {NEW} AssertionError(e); }}"
+        ));
+        self.code.close("");
+    }
+
+    /// A written field naming a value struct in the generated type index.
+    /// Nullable value storage still owns its non-null value, not its identity.
+    fn nested_struct(&self, ty: &yog_script_analyze::ast::Type, header: &TypeHeader) -> bool {
+        if self.types.written_yog(ty).is_some() {
+            return false;
+        }
+        match &ty.kind {
+            TypeKind::Nullable(inner) => self.nested_struct(inner, header),
+            TypeKind::Path { path, args } => {
+                let [name] = path.as_slice() else {
+                    return false;
+                };
+                !header.generics.iter().any(|g| g.name.text == name.text)
+                    && self.index.kind(&(name.text.clone(), args.len())) == Some(Kind::Struct)
+            }
+            _ => false,
+        }
     }
 
     /// `public static final class Name<T> extends Base implements …`.
