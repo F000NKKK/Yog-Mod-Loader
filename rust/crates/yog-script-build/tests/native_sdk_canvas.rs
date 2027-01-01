@@ -13,9 +13,13 @@ const VIEW: &str = r#"
 using System.Numerics;
 using Yog.Graphics;
 mod Painter {
+    private static void Visit(Vector2 min, Vector2 max, Action<Vector2,Vector2> draw) {
+        draw(min, max);
+    }
     public static void Paint(in ICanvas2D target, Vector2 origin, string text) {
         let width = target.Measure(text);
-        target.Fill(origin, origin + new Vector2(width, (f32)9.0), 0xff010203);
+        Visit(origin, origin + new Vector2(width, (f32)9.0),
+            (min, max) => target.Fill(min, max, 0xff010203));
         target.Text(text, origin, (f32)1.0, 0xffffffff);
     }
 }
@@ -35,6 +39,11 @@ fn canvas_uses_shared_sdk_trait() {
         output.code
     );
     assert!(!output.code.contains("pub trait"), "{}", output.code);
+    assert!(
+        output.code.contains("|v_min:") && !output.code.contains("Box<"),
+        "{}",
+        output.code
+    );
     assert_eq!(
         output.code.trim_end(),
         include_str!("fixtures/native_sdk_canvas.g.rs").trim_end()

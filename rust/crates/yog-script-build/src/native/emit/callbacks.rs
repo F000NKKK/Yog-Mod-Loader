@@ -4,7 +4,7 @@
 use super::{Result, Scope, checked_type, expression, ident};
 use yog_script_analyze::{
     MethodUse, Type, Types,
-    ast::{Arg, Expr, ExprKind, Param, Type as Written, TypeKind},
+    ast::{Arg, Expr, ExprKind, LambdaBody, Param, Type as Written, TypeKind},
 };
 use yog_script_ids::system::{ACTION, FUNC, ROOT};
 
@@ -266,36 +266,7 @@ pub(super) fn forward(
             return Err("native forwarded callback requires its exact parameter".into());
         };
         let method = method.ok_or("native callback forwarding requires a checked method")?;
-        let owner = method
-            .owner
-            .as_deref()
-            .ok_or("native callback forwarding requires an authored owner")?;
-        let native_class_method = scope.classes.is_some_and(|classes| {
-            classes.sealed.contains(owner)
-                && (classes
-                    .readonly_methods
-                    .get(owner)
-                    .is_some_and(|methods| methods.contains(method.name.as_str()))
-                    || classes
-                        .mutating_methods
-                        .get(owner)
-                        .is_some_and(|methods| methods.contains(method.name.as_str())))
-        });
-        let native_stateless_method = scope.stateless_mod.is_some()
-            && (scope.stateless_mod == Some(owner)
-                && scope.static_methods.contains(method.name.as_str())
-                || scope.classes.is_some_and(|classes| {
-                    classes
-                        .stateless_mod_methods
-                        .get(owner)
-                        .is_some_and(|methods| methods.contains(method.name.as_str()))
-                }));
-        if !(scope.owner.is_some() && native_class_method || native_stateless_method)
-            || method.owner_arity != 0
-            || method.overload != 0
-            || method.generics != 0
-            || method.extension
-            || method.rest_from.is_some()
+        if !authored_nonescaping(method, scope)
             || arg.name.is_some()
             || arg.pass.is_some()
             || types.conversion(&arg.value).is_some()
@@ -305,5 +276,153 @@ pub(super) fn forward(
             return Err("native callback must forward to its exact nonescaping parameter".into());
         }
         Ok(format!("&mut *{}", ident("v", name)?))
+    })())
+}
+
+/// A generated synchronous method is the sole supported destination. Its
+/// built-in delegate parameters are lowered to nonescaping FnMut values.
+fn authored_nonescaping(method: &MethodUse, scope: &Scope<'_>) -> bool {
+    let Some(owner) = method.owner.as_deref() else {
+        return false;
+    };
+    let native_class_method = scope.classes.is_some_and(|classes| {
+        classes.sealed.contains(owner)
+            && (classes
+                .readonly_methods
+                .get(owner)
+                .is_some_and(|methods| methods.contains(method.name.as_str()))
+                || classes
+                    .mutating_methods
+                    .get(owner)
+                    .is_some_and(|methods| methods.contains(method.name.as_str())))
+    });
+    let native_stateless_method = scope.stateless_mod.is_some()
+        && (scope.stateless_mod == Some(owner)
+            && scope.static_methods.contains(method.name.as_str())
+            || scope.classes.is_some_and(|classes| {
+                classes
+                    .stateless_mod_methods
+                    .get(owner)
+                    .is_some_and(|methods| methods.contains(method.name.as_str()))
+            }));
+    (scope.owner.is_some() && native_class_method || native_stateless_method)
+        && method.owner_arity == 0
+        && method.overload == 0
+        && method.generics == 0
+        && !method.extension
+        && method.rest_from.is_none()
+}
+
+/// The nominal bundled delegate and the checked lambda have different type
+/// representations. Normalize only the exact System Action/Func signature.
+pub(super) fn inline_matches(arg: &Arg, expected: &Type, types: &Types) -> bool {
+    if !matches!(arg.value.kind, ExprKind::Lambda { .. }) {
+        return false;
+    }
+    let Some((inputs, output)) = inline_signature(expected, types) else {
+        return false;
+    };
+    types.of(&arg.value) == Some(&Type::Fn(inputs.to_vec(), Box::new(output)))
+}
+
+fn inline_signature<'a>(expected: &'a Type, types: &Types) -> Option<(&'a [Type], Type)> {
+    let Type::Own(name, arguments) = expected else {
+        return None;
+    };
+    if !types.library_delegate(name, arguments.len()) {
+        return None;
+    }
+    match name.as_str() {
+        ACTION => Some((arguments.as_slice(), Type::Void)),
+        FUNC if !arguments.is_empty() => {
+            Some((&arguments[..arguments.len() - 1], arguments.last()?.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// Inline a synchronous expression lambda into the checked nonescaping
+/// delegate parameter. Rust captures borrowed values lexically; no boxing,
+/// ownership transfer or interface proxy is introduced by this operation.
+pub(super) fn inline(
+    arg: &Arg,
+    index: usize,
+    method: Option<&MethodUse>,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    let ExprKind::Lambda {
+        params,
+        body,
+        asynchronous,
+    } = &arg.value.kind
+    else {
+        return None;
+    };
+    Some((|| {
+        let method = method.ok_or("native lambda requires a checked destination")?;
+        let expected = method
+            .taken
+            .get(index)
+            .ok_or("native lambda requires a checked delegate parameter")?;
+        let (inputs, output) = inline_signature(expected, types)
+            .ok_or("native lambda requires a bundled Action or Func")?;
+        if !authored_nonescaping(method, scope)
+            || *asynchronous
+            || method.parameter_passes.get(index) != Some(&None)
+            || matches!(&method.taken_result, Type::Own(name, _) if name == yog_script_ids::system::TASK)
+            || arg.name.is_some()
+            || arg.pass.is_some()
+            || !inline_matches(arg, expected, types)
+            || types.conversion(&arg.value).is_some()
+            || types.recast(&arg.value).is_some()
+            || params.len() != inputs.len()
+        {
+            return Err("native lambda requires an exact synchronous nonescaping parameter".into());
+        }
+        let LambdaBody::Expr(value) = body else {
+            return Err("native inline lambda currently requires an expression body".into());
+        };
+        let mut lambda_scope = scope.clone();
+        let parameters = params
+            .iter()
+            .zip(inputs)
+            .map(|(param, ty)| {
+                let binding = Types::binding_id(&param.name);
+                let layout = if *ty == Type::String {
+                    lambda_scope.borrowed_text.insert(binding);
+                    "&str".into()
+                } else if super::vector::layout(ty, types).is_some() {
+                    lambda_scope.vector_locals.insert(binding);
+                    scope.require_sdk_dependency()?;
+                    scope.checked_type(ty)?
+                } else {
+                    checked_type(ty)?
+                };
+                if layout.starts_with("Vec<") || layout == "()" {
+                    return Err(
+                        "native lambda requires an exact value or borrowed string input".into(),
+                    );
+                }
+                Ok(format!("{}: {layout}", ident("v", &param.name.text)?))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let expression = expression(value, types, &lambda_scope)?;
+        let body = if output == Type::Void {
+            if types.of(value) == Some(&Type::Void) {
+                format!("{{ {expression}; }}")
+            } else {
+                format!("{{ let _ = {expression}; }}")
+            }
+        } else {
+            if types.of(value) != Some(&output)
+                || types.conversion(value).is_some()
+                || types.recast(value).is_some()
+            {
+                return Err("native lambda requires an exact owned result".into());
+            }
+            expression
+        };
+        Ok(format!("|{}| {body}", parameters.join(", ")))
     })())
 }

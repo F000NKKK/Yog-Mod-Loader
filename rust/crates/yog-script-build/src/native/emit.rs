@@ -1761,6 +1761,9 @@ fn call(
         .iter()
         .enumerate()
         .map(|(index, arg)| {
+            if let Some(argument) = callbacks::inline(arg, index, resolved, types, scope) {
+                return argument;
+            }
             if let Some(argument) = callbacks::forward(arg, index, resolved, types, scope) {
                 return argument;
             }
@@ -2281,6 +2284,7 @@ fn call(
             .enumerate()
             .any(|(index, (arg, expected))| {
                 types.of(&arg.value) != Some(expected)
+                    && !callbacks::inline_matches(arg, expected, types)
                     && collections::borrowed_view(arg, expected, types, scope).is_none()
                     && !scope.object_loan_matches(arg, expected, types)
                     && !nullable::authored_argument_matches(arg, index, method, types, scope)
