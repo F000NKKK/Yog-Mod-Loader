@@ -791,8 +791,21 @@ fn generic_struct_rename_keeps_nested_arguments_intact() {
     let caller = project.write("Caller.ys", usage);
     let mut client = Client::at_path(true, usage, &caller);
     let cursor = u32::try_from(usage.find("Slot<Slot").unwrap()).unwrap();
-    let reserved = client.rename(0, cursor, "Cell");
-    assert_eq!(reserved["error"]["code"], -32803);
+    // A library homonym in a different namespace no longer merges its
+    // members into the authored type. Renaming is legal when no existing
+    // references to that library name would be captured.
+    let homonym = client.rename(0, cursor, "Cell");
+    let changes = homonym["result"]["documentChanges"]
+        .as_array()
+        .unwrap_or_else(|| panic!("checked library homonym edit: {homonym}"));
+    assert_eq!(changes.len(), 2);
+    assert_eq!(
+        changes
+            .iter()
+            .map(|change| change["edits"].as_array().unwrap().len())
+            .sum::<usize>(),
+        5
+    );
     let result = client.rename(0, cursor, "MeasurementSlot");
     let changes = result["result"]["documentChanges"]
         .as_array()
@@ -805,6 +818,33 @@ fn generic_struct_rename_keeps_nested_arguments_intact() {
             .sum::<usize>(),
         5
     );
+    client.close();
+}
+
+#[test]
+fn generic_struct_rename_rejects_existing_library_reference_and_same_namespace_collision() {
+    let project = Project::new("generic-struct-conflicts");
+    project.write(
+        "Slot.ys",
+        "namespace Example; public struct Slot<T> { public T Value; }",
+    );
+    project.write(
+        "Occupied.ys",
+        "namespace Example; public struct Occupied<T> { public T Value; }",
+    );
+    project.write(
+        "LibraryUse.ys",
+        "using System; Cell<i32> Existing() => new Cell<i32>(9);",
+    );
+    let usage = "using Example; Slot<Slot<i32>> Read(Slot<Slot<i32>> value) => value;";
+    let caller = project.write("Caller.ys", usage);
+    let mut client = Client::at_path(true, usage, &caller);
+    let cursor = u32::try_from(usage.find("Slot<Slot").unwrap()).unwrap();
+    for name in ["Occupied", "Cell"] {
+        let rejected = client.rename(0, cursor, name);
+        assert_eq!(rejected["error"]["code"], -32803, "{name}: {rejected}");
+        assert!(rejected.get("result").is_none());
+    }
     client.close();
 }
 
