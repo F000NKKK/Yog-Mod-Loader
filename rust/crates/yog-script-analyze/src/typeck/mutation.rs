@@ -22,6 +22,17 @@ impl Checker<'_, '_, '_> {
             self.index_written(expr, place.span);
         }
         let why = match &place.kind {
+            ExprKind::Member { expr, .. }
+                if self.readonly_field_owner(place).is_some_and(|owner| {
+                    !(matches!(expr.kind, ExprKind::This)
+                        && self.constructing
+                        && self.access_owner.as_ref() == Some(&owner)
+                        && self.lambdas.is_empty()
+                        && self.local_function_floors.is_empty())
+                }) =>
+            {
+                Some("a readonly field".into())
+            }
             ExprKind::Member { expr, .. } if self.is_record(expr) => Some(
                 "a record or a `readonly class` (never changed; a record by `with`)".to_string(),
             ),
@@ -176,6 +187,15 @@ impl Checker<'_, '_, '_> {
     /// `this` it's a part of. Only the source's own types are tracked.
     fn fixed_root(&self, e: &Expr) -> Option<String> {
         match &e.kind {
+            ExprKind::Member { .. } | ExprKind::Ident(_)
+                if self.readonly_field_owner(e).is_some()
+                    && self
+                        .types
+                        .of(e)
+                        .is_some_and(|ty| self.is_inline_value_type(ty)) =>
+            {
+                Some("a value stored in a readonly field".into())
+            }
             ExprKind::Member { expr, .. } | ExprKind::Index { expr, .. } => self.fixed_root(expr),
             ExprKind::Ident(name) => {
                 let slot = self.slot(name)?;
@@ -223,6 +243,56 @@ impl Checker<'_, '_, '_> {
                 self.own.get(name, args.len()).is_some_and(|t| t.shared())
             }
             _ => false,
+        }
+    }
+
+    fn is_inline_value_type(&self, ty: &Type) -> bool {
+        matches!(ty.non_null(), Type::Own(name, args) if self.own.get(name, args.len()).is_some_and(|own| !own.heap && !own.interface))
+    }
+
+    /// A readonly value remains immutable even when its holding local is
+    /// replaceable. Reference objects held by it retain their own identity.
+    fn readonly_field_owner(&self, place: &Expr) -> Option<TypeKey> {
+        let (owner, name) = match &place.kind {
+            ExprKind::Member {
+                expr,
+                name,
+                safe: false,
+            } => (self.types.of(expr), name.text.as_str()),
+            ExprKind::Ident(name) if self.local(name).is_none() => {
+                (self.this.as_ref(), name.as_str())
+            }
+            _ => return None,
+        };
+        let Some(Type::Own(owner, args) | Type::Static(owner, args)) = owner.map(Type::non_null)
+        else {
+            return None;
+        };
+        self.own
+            .lineage(&TypeKey::new(owner, args.len()))
+            .into_iter()
+            .find(|key| {
+                self.own
+                    .of_key(key)
+                    .is_some_and(|ty| ty.values.contains_key(name))
+            })
+            .filter(|key| {
+                self.own.of_key(key).is_some_and(|ty| {
+                    ty.readonly_fields.contains(name)
+                        || (!ty.heap && !ty.interface && ty.readonly_all)
+                })
+            })
+    }
+
+    pub(super) fn check_readonly_field_loan(&mut self, place: &Expr) {
+        if self.readonly_field_owner(place).is_some()
+            || matches!(&place.kind, ExprKind::Member { expr, .. } if self.fixed_root(expr).is_some() && self.types.of(expr).is_some_and(|ty| self.is_inline_value_type(ty)))
+        {
+            self.report.error(
+                script_problem::BORROW,
+                place.span,
+                "a readonly value field cannot be passed by ref or out",
+            );
         }
     }
 

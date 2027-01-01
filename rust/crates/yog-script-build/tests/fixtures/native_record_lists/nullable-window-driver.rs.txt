@@ -54,6 +54,10 @@ fn main() {
     for i in bounds {
         let expected=usize::try_from(i).ok().and_then(|i|values.get(i));
         assert_eq!(model.ys_Missing(&values,i),expected.is_none());
+        let optional=model.ys_Lookup(&values,i);
+        assert_eq!(optional.is_none(),expected.is_none());
+        if let Some(value)=optional { assert_value(value,*expected.unwrap()); }
+        assert_value(model.ys_Read(&values,i,fallback),expected.copied().unwrap_or(fallback));
         assert_eq!(model.ys_Power(&values,i),expected.map_or(-1,|r|r.ys_SampleValue().ys_Power()));
     }
     assert_value(model.ys_Single(&values,3,fallback),values[3]);
@@ -80,6 +84,7 @@ fn main() {
         std::hint::black_box(model.ys_Single(view,3,fallback));
         assert!(model.ys_Missing(view,-1));
         assert_eq!(model.ys_Power(view,2),3);
+        assert_value(model.ys_Read(view,2,fallback),values[2]);
     }
     assert_eq!(ALLOCATIONS.load(Ordering::Relaxed),before);
     assert_eq!(model.ys_Defaults(),missed+1);

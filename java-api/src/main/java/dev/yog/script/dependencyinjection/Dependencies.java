@@ -53,7 +53,7 @@ public class Dependencies {
             if ($suspend($t2)) return;
             case 3:
             right$v4 = $t2.Result();
-            if (true) { $finish(new dev.yog.script.ValueTuple2<>(left$v2, right$v4)); return; }
+            if (true) { $finish(new dev.yog.script.ValueTuple2<>(dev.yog.script.ValueStorage.copy(left$v2), dev.yog.script.ValueStorage.copy(right$v4))); return; }
             if (true) { $finish(null); return; }
             default:
             return;
@@ -61,7 +61,7 @@ public class Dependencies {
     }
 }
         @Override
-        protected String $shape() { return "14ef26421c7a6fef"; }
+        protected String $shape() { return "eeffc94def228dd5"; }
     }
     final var $m$t3 = new $Async$t3();
     $m$t3.scope$p = scope;

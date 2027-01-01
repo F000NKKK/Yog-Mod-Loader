@@ -8,6 +8,9 @@ use yog_graphics::{Color, Rect, Vec2};
 
 use crate::GfxContext;
 
+mod clipping;
+pub use clipping::{CLIP_SLACK, clip_text, fits_vertical};
+
 /// 2D drawing helpers, valid only within `on_hud_render`.
 ///
 /// Obtain via [`GfxContext::draw2d`].

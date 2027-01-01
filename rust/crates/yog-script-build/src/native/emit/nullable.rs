@@ -29,7 +29,7 @@ pub(super) fn value_layout(item: &Type, scope: &Scope<'_>) -> Result<String> {
     if item == &Type::String {
         return Ok("String".into());
     }
-    scope.copy_value_layout(item)
+    scope.collection_item(item)
 }
 
 /// A local remembers one checked Option. Explicit type annotations must
@@ -209,25 +209,120 @@ pub(in crate::native) fn scalar_value(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
+    exact_copy_value(value, layout, types, scope, |ty| {
+        local_scalar(ty).map(str::to_owned)
+    })
+}
+
+/// Authored local value results use exactly the same Copy layout as
+/// collections. Imported wire values still use the restricted scalar codec.
+pub(super) fn copy_value(
+    value: &Expr,
+    layout: &str,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    exact_copy_value(value, layout, types, scope, |ty| scope.collection_item(ty))
+}
+
+/// Select the proven storage policy before producing a Rust Option. Keep
+/// null lifting and evaluation identical for every accepted Copy layout.
+fn exact_copy_value(
+    value: &Expr,
+    layout: &str,
+    types: &Types,
+    scope: &Scope<'_>,
+    storage: impl Fn(&Type) -> Result<String>,
+) -> Result<String> {
     if types.conversion(value).is_some() || types.recast(value).is_some() {
-        return Err("native nullable scalar value requires the exact checked type".into());
+        return Err("native nullable copy requires an exact checked value".into());
     }
     if matches!(value.kind, ExprKind::Null) {
         return Ok("None".into());
     }
     match types.of(value) {
-        Some(Type::Nullable(item)) if local_scalar(item)? == layout => lookup(value, types, scope),
-        Some(item) if local_scalar(item)? == layout => {
+        Some(Type::Nullable(item)) if storage(item)? == layout => lookup(value, types, scope),
+        Some(item) if storage(item)? == layout => {
             super::expression(value, types, scope).map(|code| format!("Some({code})"))
         }
-        _ => Err("native nullable scalar value requires the exact checked type".into()),
+        _ => Err("native nullable copy requires an exact checked value".into()),
     }
 }
 
-/// A resolved authored nullable scalar call uses the ordinary checked native
-/// method lowering, not a synthesized optional value or a second call.
-fn authored_scalar_call(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<String>> {
-    if !matches!(types.of(value), Some(Type::Nullable(item)) if local_scalar(item).is_ok()) {
+fn authored_owner(owner: &str, scope: &Scope<'_>) -> bool {
+    scope.stateless_mod == Some(owner)
+        || scope.owner == Some(owner)
+        || scope.struct_fields.contains_key(owner)
+        || scope.classes.is_some_and(|classes| {
+            classes.stateless_mod_methods.contains_key(owner)
+                || classes.static_methods.contains_key(owner)
+                || classes.sealed.contains(owner)
+        })
+}
+
+fn matches_copy_argument(
+    arg: &ast::Arg,
+    expected: &Type,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> bool {
+    let Type::Nullable(item) = expected else {
+        return false;
+    };
+    arg.pass.is_none()
+        && scope.collection_item(item).is_ok()
+        && types.conversion(&arg.value).is_none()
+        && types.recast(&arg.value).is_none()
+        && (types.of(&arg.value) == Some(expected)
+            || types.of(&arg.value) == Some(item)
+            || matches!(arg.value.kind, ExprKind::Null))
+}
+
+pub(super) fn authored_argument_matches(
+    arg: &ast::Arg,
+    index: usize,
+    method: &yog_script_analyze::MethodUse,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> bool {
+    method.owner_arity == 0
+        && method.overload == 0
+        && method.parameter_passes.get(index) == Some(&None)
+        && method
+            .owner
+            .as_deref()
+            .is_some_and(|owner| authored_owner(owner, scope))
+        && !super::super::rust_import::is_call(method, scope)
+        && method
+            .taken
+            .get(index)
+            .is_some_and(|expected| matches_copy_argument(arg, expected, types, scope))
+}
+
+pub(super) fn authored_argument(
+    arg: &ast::Arg,
+    index: usize,
+    method: &yog_script_analyze::MethodUse,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    if !authored_argument_matches(arg, index, method, types, scope) {
+        return None;
+    }
+    let Type::Nullable(item) = method.taken.get(index)? else {
+        return None;
+    };
+    Some(
+        scope
+            .collection_item(item)
+            .and_then(|layout| copy_value(&arg.value, &layout, types, scope)),
+    )
+}
+
+/// A resolved authored optional value call uses ordinary method lowering.
+fn authored_copy_call(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<String>> {
+    if !matches!(types.of(value), Some(Type::Nullable(item)) if scope.collection_item(item).is_ok())
+    {
         return None;
     }
     let ExprKind::Call { callee, args } = &value.kind else {
@@ -235,14 +330,7 @@ fn authored_scalar_call(value: &Expr, types: &Types, scope: &Scope<'_>) -> Optio
     };
     let method = types.method(value)?;
     let owner = method.owner.as_deref()?;
-    let authored = scope.stateless_mod == Some(owner)
-        || scope.owner == Some(owner)
-        || scope.classes.is_some_and(|classes| {
-            classes.stateless_mod_methods.contains_key(owner)
-                || classes.static_methods.contains_key(owner)
-                || classes.sealed.contains(owner)
-        });
-    authored.then(|| super::call(value, callee, args, types, scope))
+    authored_owner(owner, scope).then(|| super::call(value, callee, args, types, scope))
 }
 
 /// Values outside a null test/coalesce can be read only after the analyzer
@@ -273,8 +361,10 @@ pub(super) fn read(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Res
                 ident("v", name)?
             ));
         }
-        let kind = if scope.proven_record(item) {
+        let kind = if scope.record_name(item).is_some() {
             "record"
+        } else if scope.struct_name(item).is_some() {
+            "struct"
         } else {
             "scalar"
         };
@@ -333,7 +423,7 @@ pub(super) fn lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
     if let Some(result) = owned_text(value, types, scope) {
         return result;
     }
-    if let Some(result) = authored_scalar_call(value, types, scope) {
+    if let Some(result) = authored_copy_call(value, types, scope) {
         return result;
     }
     if let ExprKind::Call { callee, args } = &value.kind

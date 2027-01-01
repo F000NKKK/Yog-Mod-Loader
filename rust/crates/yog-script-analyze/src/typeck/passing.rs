@@ -15,6 +15,7 @@ impl Checker<'_, '_, '_> {
             if agrees(a.pass, param) {
                 if matches!(param, Some(Pass::Ref | Pass::Out)) {
                     self.check_private_set_place(&a.value, true);
+                    self.check_readonly_field_loan(&a.value);
                 }
                 if param.is_none() && a.pass.is_none() {
                     self.handed(&a.value, t);

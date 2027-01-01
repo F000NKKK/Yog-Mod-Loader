@@ -87,8 +87,10 @@ impl Checker<'_, '_, '_> {
                     );
                 }
                 self.within(this, side, Some(Type::Void), |ch| {
+                    let previous = std::mem::replace(&mut ch.constructing, true);
                     ch.params(&c.params);
                     ch.block(&c.body);
+                    ch.constructing = previous;
                 });
             }
             DeclKind::Type { .. }

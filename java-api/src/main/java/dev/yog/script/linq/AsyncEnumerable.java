@@ -50,7 +50,7 @@ public class AsyncEnumerable {
             case 2:
             if (!($t1.hasNext())) if (true) { $state = 3; continue $loop; }
             item$v1 = $t1.next();
-            $yield(item$v1);
+            $yield(dev.yog.script.ValueStorage.copy(item$v1));
             $state = 4;
             return;
             case 4:
@@ -89,8 +89,8 @@ public class AsyncEnumerable {
             case 4:
             if (!$t4.Result()) if (true) { $state = 3; continue $loop; }
             item$v1 = $t3.Current();
-            if (!(predicate$p.Invoke(item$v1))) if (true) { $state = 5; continue $loop; }
-            $yield(item$v1);
+            if (!(predicate$p.Invoke(dev.yog.script.ValueStorage.copy(item$v1)))) if (true) { $state = 5; continue $loop; }
+            $yield(dev.yog.script.ValueStorage.copy(item$v1));
             $state = 7;
             return;
             case 7:
@@ -139,12 +139,12 @@ public class AsyncEnumerable {
             case 4:
             if (!$t8.Result()) if (true) { $state = 3; continue $loop; }
             item$v1 = $t7.Current();
-            $t9 = predicate$p.Invoke(item$v1);
+            $t9 = predicate$p.Invoke(dev.yog.script.ValueStorage.copy(item$v1));
             $state = 7;
             if ($suspend($t9)) return;
             case 7:
             if (!($t9.Result())) if (true) { $state = 5; continue $loop; }
-            $yield(item$v1);
+            $yield(dev.yog.script.ValueStorage.copy(item$v1));
             $state = 8;
             return;
             case 8:
@@ -192,7 +192,7 @@ public class AsyncEnumerable {
             case 4:
             if (!$t13.Result()) if (true) { $state = 3; continue $loop; }
             item$v1 = $t12.Current();
-            $yield(selector$p.Invoke(item$v1));
+            $yield(selector$p.Invoke(dev.yog.script.ValueStorage.copy(item$v1)));
             $state = 5;
             return;
             case 5:
@@ -238,7 +238,7 @@ public class AsyncEnumerable {
             case 4:
             if (!$t17.Result()) if (true) { $state = 3; continue $loop; }
             item$v1 = $t16.Current();
-            $t18 = selector$p.Invoke(item$v1);
+            $t18 = selector$p.Invoke(dev.yog.script.ValueStorage.copy(item$v1));
             $state = 5;
             if ($suspend($t18)) return;
             case 5:
@@ -291,7 +291,7 @@ public class AsyncEnumerable {
             case 4:
             if (!$t22.Result()) if (true) { $state = 3; continue $loop; }
             item$v1 = $t21.Current();
-            $t23 = selector$p.Invoke(item$v1).GetAsyncEnumerator();
+            $t23 = selector$p.Invoke(dev.yog.script.ValueStorage.copy(item$v1)).GetAsyncEnumerator();
             case 6:
             $t24 = $t23.MoveNextAsync();
             $state = 8;
@@ -299,7 +299,7 @@ public class AsyncEnumerable {
             case 8:
             if (!$t24.Result()) if (true) { $state = 7; continue $loop; }
             inner$v5 = $t23.Current();
-            $yield(inner$v5);
+            $yield(dev.yog.script.ValueStorage.copy(inner$v5));
             $state = 9;
             return;
             case 9:
@@ -358,7 +358,7 @@ public class AsyncEnumerable {
             case 7:
             if (!$t29.Result()) if (true) { $state = 6; continue $loop; }
             item$v4 = $t28.Current();
-            $yield(item$v4);
+            $yield(dev.yog.script.ValueStorage.copy(item$v4));
             $state = 8;
             return;
             case 8:
@@ -415,7 +415,7 @@ public class AsyncEnumerable {
             skipped$v1 += 1;
             if (true) { $state = 7; continue $loop; }
             case 6:
-            $yield(item$v2);
+            $yield(dev.yog.script.ValueStorage.copy(item$v2));
             $state = 8;
             return;
             case 8:
@@ -461,12 +461,12 @@ public class AsyncEnumerable {
             case 4:
             if (!$t37.Result()) if (true) { $state = 3; continue $loop; }
             item$v1 = $t36.Current();
-            if (!((!predicate$p.Invoke(item$v1)))) if (true) { $state = 5; continue $loop; }
+            if (!((!predicate$p.Invoke(dev.yog.script.ValueStorage.copy(item$v1))))) if (true) { $state = 5; continue $loop; }
             if (true) { $finish(null); return; }
             if (true) { $state = 6; continue $loop; }
             case 5:
             case 6:
-            $yield(item$v1);
+            $yield(dev.yog.script.ValueStorage.copy(item$v1));
             $state = 7;
             return;
             case 7:
@@ -513,11 +513,11 @@ public class AsyncEnumerable {
             case 5:
             if (!$t41.Result()) if (true) { $state = 4; continue $loop; }
             item$v2 = $t40.Current();
-            if (((!taking$v1) && (!predicate$p.Invoke(item$v2)))) {
+            if (((!taking$v1) && (!predicate$p.Invoke(dev.yog.script.ValueStorage.copy(item$v2))))) {
                 taking$v1 = true;
             }
             if (!(taking$v1)) if (true) { $state = 6; continue $loop; }
-            $yield(item$v2);
+            $yield(dev.yog.script.ValueStorage.copy(item$v2));
             $state = 8;
             return;
             case 8:
@@ -569,7 +569,7 @@ public class AsyncEnumerable {
             case 4:
             if (!$t45.Result()) if (true) { $state = 3; continue $loop; }
             item$v1 = $t44.Current();
-            $yield(item$v1);
+            $yield(dev.yog.script.ValueStorage.copy(item$v1));
             $state = 5;
             return;
             case 5:
@@ -588,7 +588,7 @@ public class AsyncEnumerable {
             case 10:
             if (!$t48.Result()) if (true) { $state = 9; continue $loop; }
             item$v7 = $t47.Current();
-            $yield(item$v7);
+            $yield(dev.yog.script.ValueStorage.copy(item$v7));
             $state = 11;
             return;
             case 11:
@@ -634,8 +634,8 @@ public class AsyncEnumerable {
             case 5:
             if (!$t52.Result()) if (true) { $state = 4; continue $loop; }
             item$v2 = $t51.Current();
-            if (!(seen$v1.ISet$Add(item$v2))) if (true) { $state = 6; continue $loop; }
-            $yield(item$v2);
+            if (!(seen$v1.ISet$Add(dev.yog.script.ValueStorage.copy(item$v2)))) if (true) { $state = 6; continue $loop; }
+            $yield(dev.yog.script.ValueStorage.copy(item$v2));
             $state = 8;
             return;
             case 8:
@@ -683,7 +683,7 @@ public class AsyncEnumerable {
             case 5:
             if (!$t56.Result()) if (true) { $state = 4; continue $loop; }
             item$v2 = $t55.Current();
-            list$v1.Add(item$v2);
+            list$v1.Add(dev.yog.script.ValueStorage.copy(item$v2));
             if (true) { $state = 3; continue $loop; }
             case 4:
             $t57 = $t55.DisposeAsync();
@@ -699,7 +699,7 @@ public class AsyncEnumerable {
     }
 }
             @Override
-            protected String $shape() { return "0da73b6e1509c3e1"; }
+            protected String $shape() { return "f58235e835b81106"; }
         }
         final var $m$t58 = new $Async$t58();
         $m$t58.source$p = source;
@@ -757,7 +757,7 @@ public class AsyncEnumerable {
             case 5:
             if (!$t62.Result()) if (true) { $state = 4; continue $loop; }
             item$v2 = $t61.Current();
-            map$v1.Add(keySelector$p.Invoke(item$v2), item$v2);
+            map$v1.Add(keySelector$p.Invoke(dev.yog.script.ValueStorage.copy(item$v2)), dev.yog.script.ValueStorage.copy(item$v2));
             if (true) { $state = 3; continue $loop; }
             case 4:
             $t63 = $t61.DisposeAsync();
@@ -773,7 +773,7 @@ public class AsyncEnumerable {
     }
 }
             @Override
-            protected String $shape() { return "0cccd18fda1ded12"; }
+            protected String $shape() { return "1462c577a85ad37e"; }
         }
         final var $m$t64 = new $Async$t64();
         $m$t64.source$p = source;
@@ -847,7 +847,7 @@ public class AsyncEnumerable {
             case 5:
             if (!$t70.Result()) if (true) { $state = 4; continue $loop; }
             item$v2 = $t69.Current();
-            if (predicate$p.Invoke(item$v2)) {
+            if (predicate$p.Invoke(dev.yog.script.ValueStorage.copy(item$v2))) {
                 count$v1 += 1;
             }
             if (true) { $state = 3; continue $loop; }
@@ -865,7 +865,7 @@ public class AsyncEnumerable {
     }
 }
             @Override
-            protected String $shape() { return "49314c3a2eedf711"; }
+            protected String $shape() { return "34107389dc2e18e2"; }
         }
         final var $m$t72 = new $Async$t72();
         $m$t72.source$p = source;
@@ -935,7 +935,7 @@ public class AsyncEnumerable {
             case 4:
             if (!$t78.Result()) if (true) { $state = 3; continue $loop; }
             item$v1 = $t77.Current();
-            if (predicate$p.Invoke(item$v1)) {
+            if (predicate$p.Invoke(dev.yog.script.ValueStorage.copy(item$v1))) {
                 if (true) { $finish(true); return; }
             }
             if (true) { $state = 2; continue $loop; }
@@ -953,7 +953,7 @@ public class AsyncEnumerable {
     }
 }
             @Override
-            protected String $shape() { return "a00488c24f55494f"; }
+            protected String $shape() { return "3a605ea74cc513e0"; }
         }
         final var $m$t80 = new $Async$t80();
         $m$t80.source$p = source;
@@ -981,7 +981,7 @@ public class AsyncEnumerable {
             case 4:
             if (!$t82.Result()) if (true) { $state = 3; continue $loop; }
             item$v1 = $t81.Current();
-            if ((!predicate$p.Invoke(item$v1))) {
+            if ((!predicate$p.Invoke(dev.yog.script.ValueStorage.copy(item$v1)))) {
                 if (true) { $finish(false); return; }
             }
             if (true) { $state = 2; continue $loop; }
@@ -999,7 +999,7 @@ public class AsyncEnumerable {
     }
 }
             @Override
-            protected String $shape() { return "95a37db3c626281d"; }
+            protected String $shape() { return "c80541a460281338"; }
         }
         final var $m$t84 = new $Async$t84();
         $m$t84.source$p = source;
@@ -1027,7 +1027,7 @@ public class AsyncEnumerable {
             case 4:
             if (!$t86.Result()) if (true) { $state = 3; continue $loop; }
             item$v1 = $t85.Current();
-            if (dev.yog.script.collections.generic.EqualityComparer.Default().Equals(item$v1, value$p)) {
+            if (dev.yog.script.collections.generic.EqualityComparer.Default().Equals(dev.yog.script.ValueStorage.copy(item$v1), dev.yog.script.ValueStorage.copy(value$p))) {
                 if (true) { $finish(true); return; }
             }
             if (true) { $state = 2; continue $loop; }
@@ -1045,7 +1045,7 @@ public class AsyncEnumerable {
     }
 }
             @Override
-            protected String $shape() { return "bca0f31db75e55c5"; }
+            protected String $shape() { return "3067a90726881c49"; }
         }
         final var $m$t88 = new $Async$t88();
         $m$t88.source$p = source;
@@ -1072,7 +1072,7 @@ public class AsyncEnumerable {
             case 4:
             if (!$t90.Result()) if (true) { $state = 3; continue $loop; }
             item$v1 = $t89.Current();
-            if (true) { $finish(item$v1); return; }
+            if (true) { $finish(dev.yog.script.ValueStorage.copy(item$v1)); return; }
             if (true) { $state = 2; continue $loop; }
             case 3:
             $t91 = $t89.DisposeAsync();
@@ -1088,7 +1088,7 @@ public class AsyncEnumerable {
     }
 }
             @Override
-            protected String $shape() { return "c1db3c7f169ac267"; }
+            protected String $shape() { return "293b20e7970daac6"; }
         }
         final var $m$t92 = new $Async$t92();
         $m$t92.source$p = source;
@@ -1114,7 +1114,7 @@ public class AsyncEnumerable {
             case 4:
             if (!$t94.Result()) if (true) { $state = 3; continue $loop; }
             item$v1 = $t93.Current();
-            if (true) { $finish(item$v1); return; }
+            if (true) { $finish(dev.yog.script.ValueStorage.copy(item$v1)); return; }
             if (true) { $state = 2; continue $loop; }
             case 3:
             $t95 = $t93.DisposeAsync();
@@ -1130,7 +1130,7 @@ public class AsyncEnumerable {
     }
 }
             @Override
-            protected String $shape() { return "684b1b91c0e0f29d"; }
+            protected String $shape() { return "c03cb0723bea9fd6"; }
         }
         final var $m$t96 = new $Async$t96();
         $m$t96.source$p = source;
@@ -1161,7 +1161,7 @@ public class AsyncEnumerable {
             if (!$t98.Result()) if (true) { $state = 5; continue $loop; }
             item$v3 = $t97.Current();
             found$v1 = true;
-            last$v2 = item$v3;
+            last$v2 = dev.yog.script.ValueStorage.copy(item$v3);
             if (true) { $state = 4; continue $loop; }
             case 5:
             $t99 = $t97.DisposeAsync();
@@ -1172,7 +1172,7 @@ public class AsyncEnumerable {
             if ((!found$v1)) {
                 dev.yog.script.Ys.panic(String.valueOf("the sequence has no items"), "AsyncEnumerable.ys:225");
             }
-            if (true) { $finish(last$v2); return; }
+            if (true) { $finish(dev.yog.script.ValueStorage.copy(last$v2)); return; }
             if (true) { $finish(null); return; }
             default:
             return;
@@ -1180,7 +1180,7 @@ public class AsyncEnumerable {
     }
 }
             @Override
-            protected String $shape() { return "aecef3da186345dc"; }
+            protected String $shape() { return "596c8af63fb25308"; }
         }
         final var $m$t100 = new $Async$t100();
         $m$t100.source$p = source;
@@ -1201,7 +1201,7 @@ public class AsyncEnumerable {
     $loop: while (true) {
         switch ($state) {
             case 0:
-            acc$v1 = seed$p;
+            acc$v1 = dev.yog.script.ValueStorage.copy(seed$p);
             $t101 = source$p.GetAsyncEnumerator();
             case 3:
             $t102 = $t101.MoveNextAsync();
@@ -1210,7 +1210,7 @@ public class AsyncEnumerable {
             case 5:
             if (!$t102.Result()) if (true) { $state = 4; continue $loop; }
             item$v2 = $t101.Current();
-            acc$v1 = func$p.Invoke(acc$v1, item$v2);
+            acc$v1 = func$p.Invoke(dev.yog.script.ValueStorage.copy(acc$v1), dev.yog.script.ValueStorage.copy(item$v2));
             if (true) { $state = 3; continue $loop; }
             case 4:
             $t103 = $t101.DisposeAsync();
@@ -1218,7 +1218,7 @@ public class AsyncEnumerable {
             if ($suspend($t103)) return;
             case 6:
             $t103.check();
-            if (true) { $finish(acc$v1); return; }
+            if (true) { $finish(dev.yog.script.ValueStorage.copy(acc$v1)); return; }
             if (true) { $finish(null); return; }
             default:
             return;
@@ -1226,7 +1226,7 @@ public class AsyncEnumerable {
     }
 }
             @Override
-            protected String $shape() { return "76f751ab94d078f2"; }
+            protected String $shape() { return "16685bed1e036a24"; }
         }
         final var $m$t104 = new $Async$t104();
         $m$t104.source$p = source;
@@ -1343,7 +1343,7 @@ public class AsyncEnumerable {
             case 4:
             if (!$t114.Result()) if (true) { $state = 3; continue $loop; }
             item$v1 = $t113.Current();
-            action$p.Invoke(item$v1);
+            action$p.Invoke(dev.yog.script.ValueStorage.copy(item$v1));
             if (true) { $state = 2; continue $loop; }
             case 3:
             $t115 = $t113.DisposeAsync();
@@ -1358,7 +1358,7 @@ public class AsyncEnumerable {
     }
 }
             @Override
-            protected String $shape() { return "370bda89ed8f35ec"; }
+            protected String $shape() { return "e991f87759eb5671"; }
         }
         final var $m$t116 = new $Async$t116();
         $m$t116.source$p = source;

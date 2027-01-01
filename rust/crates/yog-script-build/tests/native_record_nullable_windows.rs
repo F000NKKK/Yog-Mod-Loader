@@ -88,7 +88,6 @@ fn same_nullable_record_windows_match_real_jvm() {
 fn nullable_record_windows_keep_unsupported_semantics_rejected() {
     for body in [
         "public readonly FloatSample Run(in FloatSample[] a, FloatSample fallback) { let mut value = a.FirstOrDefault(); return value ?? fallback; }",
-        "public readonly FloatSample? Run(in FloatSample[] a) => a.FirstOrDefault();",
         "public readonly FloatSample Run(in FloatSample[] a) { let value = a.FirstOrDefault(); return value; }",
         "public readonly FloatSample Run(in FloatSample[] a, FloatSample fallback, i32 divisor) => a.Take(1 / divisor).FirstOrDefault() ?? fallback;",
         "public readonly FloatSample Run(in FloatSample[] a, FloatSample fallback, i32 divisor) => a.ElementAtOrDefault(1 / divisor) ?? fallback;",

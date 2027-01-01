@@ -10,7 +10,7 @@ use yog_script_ids::java::{
 };
 use yog_script_ids::jvm::{
     COMPARE_UNSIGNED, COPY, DIVIDE_UNSIGNED, EQUALS, LONG_CLASS, OBJECT, OBJECTS, REF_VALUE,
-    REMAINDER_UNSIGNED, REQUIRE_NON_NULL_ELSE,
+    REMAINDER_UNSIGNED, REQUIRE_NON_NULL_ELSE, VALUE_STORAGE,
 };
 use yog_script_ids::members::TO_STRING;
 use yog_script_ids::units::SECOND_SUFFIXES;
@@ -24,12 +24,53 @@ impl Gen<'_> {
     /// `e` as handed on: a struct's object copied, as Yog Script copies it.
     pub(crate) fn handed_expr(&mut self, e: &Expr) -> String {
         let v = self.expr(e);
-        let is_struct = matches!(self.types.of(e), Some(Type::Own(n, args)) if self.index.kind(&(n.clone(), args.len())) == Some(Kind::Struct))
-            || Self::is_tuple(self.types.of(e));
-        if is_struct && matches!(e.kind, ExprKind::Ident(_) | ExprKind::Member { .. }) {
-            format!("{v}.{COPY}()")
+        let ty = self.types.of(e);
+        let value_type = ty.map(Type::non_null);
+        let is_struct = matches!(value_type, Some(Type::Own(n, args)) if self.index.kind(&(n.clone(), args.len())) == Some(Kind::Struct))
+            || Self::is_tuple(value_type);
+        // These expressions may select existing storage rather than create a
+        // new value. The transfer must detach it, even when it came through an
+        // indexer, nullable unwrap, or a conditional.
+        let existing = match &e.kind {
+            ExprKind::This
+            | ExprKind::Ident(_)
+            | ExprKind::Member { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::NotNull(_) => true,
+            ExprKind::Conditional {
+                then, otherwise, ..
+            } => {
+                // Async split_conditional already hands on each branch.
+                self.machine.is_none()
+                    || !(crate::machine::awaits(then) || crate::machine::awaits(otherwise))
+            }
+            ExprKind::Binary {
+                op: BinOp::Coalesce,
+                ..
+            } => true,
+            _ => false,
+        };
+        if !existing {
+            return v;
+        }
+        // A generic method or collection sees a type parameter after JVM
+        // erasure. Its actual argument may own value storage; references
+        // and boxed primitives retain their identity through the same helper.
+        if matches!(value_type, Some(Type::Param(_))) {
+            return format!("{VALUE_STORAGE}.{COPY}({v})");
+        }
+        if !is_struct {
+            return v;
+        }
+        if let Some(ty) = ty.filter(|t| t.is_nullable()) {
+            // Preserve null and evaluate the source exactly once, in the
+            // original argument/expression order.
+            let ty = self.java(ty, true);
+            let name = self.temp();
+            self.code.line(format!("{ty} {name};"));
+            format!("(({name} = {v}) == {NULL} ? {NULL} : {name}.{COPY}())")
         } else {
-            v
+            format!("{v}.{COPY}()")
         }
     }
 
@@ -359,9 +400,27 @@ impl Gen<'_> {
                 Self::decimal_negated(&self.expr(expr))
             }
             UnOp::Neg => {
+                let value_type = self.types.of(expr).map(Type::non_null);
+                // Java promotes byte and short to int under unary minus. Yog
+                // retains the operand width, including a signed minimum literal.
+                let narrow = value_type
+                    .filter(|t| matches!(t, Type::I8 | Type::I16))
+                    .and_then(primitive);
+                if let Some(java) = narrow
+                    && let ExprKind::Unit { value, unit } = &expr.kind
+                    && matches!(
+                        (unit.as_str(), value.as_str()),
+                        ("i8", "128") | ("i16", "32768")
+                    )
+                {
+                    return format!("(({java}) (-{value}))");
+                }
                 let v = self.expr(expr);
                 self.checked_neg(self.types.of(expr), &v, expr.span)
-                    .unwrap_or_else(|| format!("(-{v})"))
+                    .unwrap_or_else(|| match narrow {
+                        Some(java) => format!("(({java}) (-{v}))"),
+                        None => format!("(-{v})"),
+                    })
             }
             UnOp::FromEnd => self.counted_back(expr),
             UnOp::Not => format!("(!{})", self.expr(expr)),

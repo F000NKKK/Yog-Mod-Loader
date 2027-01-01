@@ -250,9 +250,9 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
             java.lang.Throwable $dropPrimary1 = null;
             try {
                  {
-                    final var message = formatter.Invoke(state, error);
+                    final var message = formatter.Invoke(dev.yog.script.ValueStorage.copy(state), error);
                     final var entry = new dev.yog.script.logging.QueuedEntry(level, category, new dev.yog.script.logging.EventId(eventNumber, eventName), message, error);
-                    final var structured = (_structured ? new dev.yog.script.logging.StructuredLogEntry(entry, state) : null);
+                    final var structured = (_structured ? new dev.yog.script.logging.StructuredLogEntry(entry, dev.yog.script.ValueStorage.copy(state)) : null);
                     if (_queue.Writer().TryWrite(new dev.yog.script.logging.QueuedLoggerProvider.Queued(entry, null, structured))) {
                         var $t7 = reservation;
                         if ($t7 != null) $t7.Commit();
@@ -733,7 +733,7 @@ public abstract class QueuedLoggerProvider implements dev.yog.script.logging.ILo
         }
         public <TState> void Log(dev.yog.script.Type $typeTState, dev.yog.script.logging.LogLevel logLevel, dev.yog.script.logging.EventId eventId, TState state, dev.yog.script.Error error, dev.yog.script.Func3<TState, dev.yog.script.Error, String> formatter) {
             if (IsEnabled(logLevel)) {
-                _provider.Enqueue($typeTState, logLevel, _category, eventId.Id, eventId.Name, state, error, formatter);
+                _provider.Enqueue($typeTState, logLevel, _category, eventId.Id, eventId.Name, dev.yog.script.ValueStorage.copy(state), error, formatter);
             }
         }
         public boolean IsEnabled(dev.yog.script.logging.LogLevel logLevel) {

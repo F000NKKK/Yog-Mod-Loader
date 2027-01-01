@@ -48,7 +48,7 @@ impl<'a> Body<'a> {
             .strip_prefix("Option<")
             .and_then(|ty| ty.strip_suffix('>'))
         {
-            let code = nullable::scalar_value(e, inner, self.types, &self.scope)?;
+            let code = nullable::copy_value(e, inner, self.types, &self.scope)?;
             self.code.push_str(&format!("return {code};\n"));
             return Ok(());
         }
@@ -462,6 +462,11 @@ impl<'a> Body<'a> {
                 {
                     return Err("native list locals require fresh construction".into());
                 }
+                if *mutable && self.scope.struct_name(t).is_some() {
+                    self.scope
+                        .mutable_struct_locals
+                        .insert(Types::binding_id(name));
+                }
                 let keyword = if *mutable || matches!(t, Type::Array(_, 1)) || collection.is_some()
                 {
                     "mut "
@@ -553,6 +558,31 @@ impl<'a> Body<'a> {
                 {
                     return Err("native list index mutation requires an owned mutable place".into());
                 }
+                // Whole inline elements can be replaced in checked local
+                // storage. A member/receiver of an indexed value remains a
+                // detached read, and is not opened as a mutable loan.
+                let indexed_local = match &place.kind {
+                    ExprKind::Index {
+                        expr,
+                        args,
+                        safe: false,
+                    } if matches!(expr.kind, ExprKind::Ident(_))
+                        && self.types.is_local(expr)
+                        && (matches!(ty(self.types, expr)?, Type::Array(_, 1))
+                            || matches!(
+                                self.scope.collections.checked(ty(self.types, expr)?),
+                                Some((yog_script_analyze::CollectionKind::List, _))
+                            )) =>
+                    {
+                        Some((expr, args))
+                    }
+                    _ => None,
+                };
+                if indexed_local.is_none()
+                    && self.scope.struct_place(place, self.types) == Some(false)
+                {
+                    return Err("native struct mutation requires a checked mutable local".into());
+                }
                 let t = ty(self.types, place)?;
                 let shift_count = matches!(
                     op,
@@ -609,25 +639,16 @@ impl<'a> Body<'a> {
                     ));
                     return Ok(());
                 }
-                if !(self.scope.record_name(t).is_some()
-                    && op.is_none()
-                    && matches!(place.kind, ExprKind::Index { .. }))
+                if !(op.is_none()
+                    && ((self.scope.record_name(t).is_some()
+                        && matches!(place.kind, ExprKind::Index { .. }))
+                        || (self.scope.struct_name(t).is_some()
+                            && (indexed_local.is_some()
+                                || self.scope.struct_place(place, self.types) == Some(true)))))
                 {
                     local_scalar(t)?;
                 }
-                if let ExprKind::Index {
-                    expr,
-                    args,
-                    safe: false,
-                } = &place.kind
-                    && matches!(expr.kind, ExprKind::Ident(_))
-                    && self.types.is_local(expr)
-                    && (matches!(ty(self.types, expr)?, Type::Array(_, 1))
-                        || matches!(
-                            self.scope.collections.checked(ty(self.types, expr)?),
-                            Some((yog_script_analyze::CollectionKind::List, _))
-                        ))
-                {
+                if let Some((expr, args)) = indexed_local {
                     return self.index_assignment(expr, args, op.as_ref(), value, t);
                 }
                 let dest = self.emit(place)?;
@@ -781,6 +802,11 @@ impl<'a> Body<'a> {
                     || super::owned::is_owned_class_call(e, self.types, &self.scope)
                     || self.types.method(e).is_some_and(|method| {
                         crate::native::rust_import::is_call(method, &self.scope)
+                            || method.owner.as_deref().is_some_and(|owner| {
+                                self.scope.mutating_value_methods.contains_key(owner)
+                                    || self.scope.value_static_methods.contains_key(owner)
+                                    || self.scope.value_methods.contains_key(owner)
+                            })
                             || self.scope.classes.is_some_and(|classes| {
                                 method
                                     .owner

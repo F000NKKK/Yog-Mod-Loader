@@ -3,7 +3,7 @@
 //! body, and an `extern` method's call on the bus.
 
 use yog_script_analyze::ast::{
-    Chain, Ctor, Decl, DeclKind, Method, MethodBody, Modifier, Param, TypeHeader,
+    Chain, Ctor, Decl, DeclKind, Method, MethodBody, Modifier, Param, TypeHeader, TypeKind,
 };
 
 use super::Gen;
@@ -21,7 +21,15 @@ use yog_script_ids::jvm::state::{CLASS as STATE, GAME, SAVED};
 use yog_script_ids::jvm::synced::{
     CLASS as SYNCED_STATE, OWNER_VAR, OWNERS, SYNCED_INTERFACE, TO_ALL,
 };
-use yog_script_ids::jvm::{BUS_CALL, CLONEABLE, COPY, REQUEST};
+use yog_script_ids::jvm::{BUS_CALL, COPY, REQUEST, VALUE_STORAGE};
+
+/// A stored value has either a statically known copy operation or an
+/// erased type argument whose concrete value representation is known at runtime.
+#[derive(Clone, Copy)]
+enum StorageCopy {
+    Direct,
+    Erased,
+}
 
 impl Gen<'_> {
     /// A `mod`: a class the runtime finds and makes (`YsMod`).
@@ -100,8 +108,15 @@ impl Gen<'_> {
         self.statics_holder(&(ys.to_string(), arity), header, body);
         // Its primary constructor's parameters, reached by its members (C# 12's).
         for p in captured(header, body) {
+            // A captured value field must be assignable by the generated copy
+            // operation; user code still has no setter.
+            let fixed = if struct_ && self.storage_copy(&p.ty, header).is_some() {
+                String::new()
+            } else {
+                modifier(FINAL)
+            };
             self.code.line(format!(
-                "{PRIVATE} {FINAL} {} {};",
+                "{PRIVATE} {fixed}{} {};",
                 self.written(&p.ty, false),
                 Self::ident(&p.name.text)
             ));
@@ -135,16 +150,89 @@ impl Gen<'_> {
         };
         self.identity(&tested, body, struct_.then_some(stored.as_slice()));
         if struct_ {
-            // Of its own type, arguments and all (a generic one's cast is safe: a clone).
-            let own = format!("{name}{}", generic_list(&header.generics));
-            if !header.generics.is_empty() {
-                self.code.line(UNCHECKED);
-            }
-            self.code.open(format!("{PUBLIC} {own} {COPY}()"));
-            self.code.line(format!("{TRY} {{ {RETURN} ({own}) clone(); }} {CATCH} (CloneNotSupportedException e) {{ {THROW} {NEW} AssertionError(e); }}"));
-            self.code.close("");
+            self.value_copy(name, header, body);
         }
         self.code.close("");
+    }
+
+    /// The value-copy operation preserves reference identity but recursively
+    /// duplicates nested value storage.
+    fn value_copy(&mut self, name: &str, header: &TypeHeader, body: &[Decl]) {
+        // Of its own type, arguments and all (a generic one's cast is safe: a clone).
+        let own = format!("{name}{}", generic_list(&header.generics));
+        if !header.generics.is_empty() {
+            self.code.line(UNCHECKED);
+        }
+        self.code.open(format!("{PUBLIC} {own} {COPY}()"));
+        // Only value storage is copied recursively. A readonly reference,
+        // handle, or other reference field retains its original identity.
+        let stored: Vec<_> = fields(body)
+            .into_iter()
+            .map(|(ty, name)| (ty, Self::ident(name)))
+            .chain(
+                crate::backing::backed(body)
+                    .into_iter()
+                    .map(|(ty, name)| (ty, crate::backing::backing_name(name))),
+            )
+            .chain(
+                captured(header, body)
+                    .into_iter()
+                    .map(|p| (&p.ty, Self::ident(&p.name.text))),
+            )
+            .filter_map(|(ty, name)| self.storage_copy(ty, header).map(|kind| (name, kind)))
+            .collect();
+        if stored.is_empty() {
+            self.code.line(format!("{TRY} {{ {RETURN} ({own}) clone(); }} {CATCH} (CloneNotSupportedException e) {{ {THROW} {NEW} AssertionError(e); }}"));
+            self.code.close("");
+            return;
+        }
+        self.code.open(TRY);
+        let copy = "$valueCopy";
+        self.code.line(format!("{own} {copy} = ({own}) clone();"));
+        for (name, kind) in stored {
+            let value = format!("{copy}.{name}");
+            let detached = match kind {
+                StorageCopy::Direct => format!("{value} == null ? null : {value}.{COPY}()"),
+                StorageCopy::Erased => format!("{VALUE_STORAGE}.{COPY}({value})"),
+            };
+            self.code.line(format!("{value} = {detached};"));
+        }
+        self.code.line(format!("{RETURN} {copy};"));
+        self.code.close("");
+        self.code.line(format!(
+            "{CATCH} (CloneNotSupportedException e) {{ {THROW} {NEW} AssertionError(e); }}"
+        ));
+        self.code.close("");
+    }
+
+    /// Nullable value storage still owns its non-null value. Erased generic
+    /// storage uses the same representation contract for every closed argument;
+    /// reference classes, null and boxed primitives retain their identity.
+    fn storage_copy(
+        &self,
+        ty: &yog_script_analyze::ast::Type,
+        header: &TypeHeader,
+    ) -> Option<StorageCopy> {
+        match &ty.kind {
+            TypeKind::Nullable(inner) => self.storage_copy(inner, header),
+            TypeKind::Tuple(_) => Some(StorageCopy::Direct),
+            TypeKind::Path { path, args } => {
+                let [name] = path.as_slice() else {
+                    return None;
+                };
+                if header
+                    .generics
+                    .iter()
+                    .any(|g| !g.lifetime && g.name.text == name.text)
+                {
+                    return Some(StorageCopy::Erased);
+                }
+                (self.types.written_yog(ty).is_none()
+                    && self.index.kind(&(name.text.clone(), args.len())) == Some(Kind::Struct))
+                .then_some(StorageCopy::Direct)
+            }
+            _ => None,
+        }
     }
 
     /// `public static final class Name<T> extends Base implements …`.
@@ -159,7 +247,7 @@ impl Gen<'_> {
         let mut implements = interfaces;
         implements.extend(also.map(str::to_string));
         if struct_ {
-            implements.push(CLONEABLE.into());
+            implements.push(VALUE_STORAGE.into());
         }
         if generic {
             implements.push(TYPED.into());

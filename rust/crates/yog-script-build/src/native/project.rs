@@ -566,7 +566,7 @@ fn lower_checked(
     }
 }
 
-/// Only constants from classes in the checked native unit can be referenced.
+/// Only constants from native types in the checked unit can be referenced.
 fn class_constants(checked: &Checked) -> Vec<(&str, &str)> {
     let Some(decl) = super::single_native_type(checked) else {
         return Vec::new();
@@ -577,7 +577,7 @@ fn class_constants(checked: &Checked) -> Vec<(&str, &str)> {
     else {
         return Vec::new();
     };
-    if word.text != "class" {
+    if !matches!(word.text.as_str(), "class" | "struct") {
         return Vec::new();
     }
     body.iter()
@@ -594,6 +594,22 @@ fn class_constants(checked: &Checked) -> Vec<(&str, &str)> {
 }
 
 impl<'a> PublicClassMembers<'a> {
+    fn collect_value_loans(&mut self, owner: &'a str, method: &'a yog_script_analyze::ast::Method) {
+        let borrows: BTreeMap<_, _> = method
+            .params
+            .iter()
+            .enumerate()
+            .filter_map(|(index, param)| match param.pass {
+                Some(mode @ (Pass::In | Pass::Ref)) => Some((index, mode)),
+                _ => None,
+            })
+            .collect();
+        if !borrows.is_empty() {
+            self.value_borrows
+                .insert((owner, method.name.text.as_str()), borrows);
+        }
+    }
+
     /// Public members of authored classes; aliases must never cross out of
     /// the selected native partition.
     fn collect(&mut self, checked: &'a Checked, records: &Records<'a>, authored: bool) {
@@ -613,20 +629,11 @@ impl<'a> PublicClassMembers<'a> {
                     .collect();
                 self.stateless_mod_methods
                     .insert(name.text.as_str(), public);
-                for method in body.iter().filter_map(|decl| {
-                    super::stateless_callable(decl, &checked.types, records, &self.carriers)
-                }) {
-                    let borrows: BTreeSet<_> = method
-                        .params
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(index, param)| {
-                            (param.pass == Some(Pass::In)).then_some(index)
-                        })
-                        .collect();
-                    if !borrows.is_empty() {
-                        self.value_borrows
-                            .insert((name.text.as_str(), method.name.text.as_str()), borrows);
+                for decl in body {
+                    if let Some(method) =
+                        super::stateless_callable(decl, &checked.types, records, &self.carriers)
+                    {
+                        self.collect_value_loans(name.text.as_str(), method);
                     }
                 }
             }
@@ -643,6 +650,14 @@ impl<'a> PublicClassMembers<'a> {
         if word.text == "interface" {
             if authored {
                 self.interfaces.insert(&name.text, (checked, decl));
+            }
+            return;
+        }
+        if word.text == "struct" {
+            for member in body {
+                if let DeclKind::Method(method) = &member.kind {
+                    self.collect_value_loans(name.text.as_str(), method);
+                }
             }
             return;
         }
@@ -694,13 +709,13 @@ impl<'a> PublicClassMembers<'a> {
         }
         for member in body {
             if let DeclKind::Method(method) = &member.kind {
-                let borrows: BTreeSet<_> = method
+                let borrows: BTreeMap<_, _> = method
                     .params
                     .iter()
                     .enumerate()
                     .filter_map(|(index, param)| {
                         super::verified_import::readonly_parameter(param, &self.carriers)
-                            .map(|_| index)
+                            .map(|_| (index, Pass::In))
                     })
                     .collect();
                 if !borrows.is_empty() {

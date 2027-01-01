@@ -18,6 +18,7 @@ mod ready_task;
 mod record;
 mod rust_import;
 mod source_map;
+mod value_struct;
 mod verified_import;
 pub use event::Subscription;
 pub use files::{lower_paths, lower_paths_with_runtime};
@@ -60,7 +61,8 @@ struct PublicClassMembers<'a> {
     static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     stateless_mod_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     flat_symbol_conflicts: BTreeSet<(FlatSymbolKind, &'a str)>,
-    value_borrows: BTreeMap<(&'a str, &'a str), BTreeSet<usize>>,
+    // Access modes of selected native value loans, keyed by owner and method.
+    value_borrows: BTreeMap<(&'a str, &'a str), BTreeMap<usize, Pass>>,
     verified_imports: &'a [NativeImportPlan],
     carriers: Vec<import_plan::Carriers<'a>>,
     object_proxies: Option<&'a NativeObjectProxies>,
@@ -283,6 +285,11 @@ fn source<'a>(
     classes: &'a PublicClassMembers<'a>,
 ) -> Result<RustSource> {
     if let Some(decl) = single_native_type(checked) {
+        if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "struct") {
+            return records
+                .structs
+                .source(checked, decl, records, public_constants, classes);
+        }
         if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "record") {
             return records.source(checked, decl, &classes.uses_sdk);
         }
@@ -344,23 +351,18 @@ fn source<'a>(
 
     for decl in body {
         if let DeclKind::Field(field) = &decl.kind {
-            let Some(value) = &field.value else {
-                return Err("native constants need a value".into());
-            };
             if decl.modifiers.as_slice() != [Modifier::Const]
                 || !decl.attributes.is_empty()
                 || field.bound.is_some()
                 || field.was.is_some()
-                || emit::decl_type(&field.ty)? != "i32"
-                || !matches!(value.kind, ExprKind::Int(_))
+                || !scope.constants.insert(field.name.text.as_str())
             {
-                return Err("only literal i32 constants are supported by native lowering".into());
+                return Err("unsupported native mod constant".into());
             }
-            scope.constants.insert(field.name.text.as_str());
+            let (layout, value) = emit::scalar_constant(field, &checked.types, &scope)?;
             code.push_str(&format!(
-                "#[allow(non_upper_case_globals)]\nconst {}: i32 = {};\n",
+                "#[allow(non_upper_case_globals)]\nconst {}: {layout} = {value};\n",
                 classes.flat_symbol("k", &name.text, &field.name.text)?,
-                emit::expression(value, &checked.types, &scope)?
             ));
         }
     }
@@ -407,21 +409,19 @@ fn source<'a>(
                 .params
                 .iter()
                 .map(|p| {
-                    if p.pass == Some(Pass::In) {
-                        if let Some(loan) =
+                    if p.pass == Some(Pass::In)
+                        && let Some(loan) =
                             verified_import::borrowed_parameter(p, &mut method_scope)
-                        {
-                            return loan;
-                        }
-                        let layout = readonly_value_parameter(p, &checked.types, records)
-                            .ok_or("native in parameter requires a checked immutable value")?;
-                        if emit::sdk_value::declared(&p.ty, &checked.types).is_some() {
-                            method_scope.require_sdk_dependency()?;
-                        }
-                        method_scope
-                            .borrowed_values
-                            .insert(yog_script_analyze::Types::binding_id(&p.name));
-                        return Ok(format!("{}: &{layout}", emit::ident("v", &p.name.text)?));
+                    {
+                        return loan;
+                    }
+                    if matches!(p.pass, Some(Pass::In | Pass::Ref)) {
+                        return inline_value_loan_parameter(
+                            p,
+                            &checked.types,
+                            records,
+                            &mut method_scope,
+                        );
                     }
                     let ty =
                         match emit::callbacks::Callback::read(&p.ty, &checked.types, &method_scope)
@@ -441,7 +441,11 @@ fn source<'a>(
                                     .insert(yog_script_analyze::Types::binding_id(&p.name));
                                 "&str".into()
                             }
-                            None => match emit::optional_scalar_parameter(p, &mut method_scope) {
+                            None => match if decl.attributes.is_empty() {
+                                method_scope.optional_copy_parameter(p)
+                            } else {
+                                emit::optional_scalar_parameter(p, &mut method_scope)
+                            } {
                                 Some(layout) => layout,
                                 None => {
                                     if let Some(layout) =
@@ -539,11 +543,14 @@ fn stateless_callable<'a>(
                 && records.local_value(ty).is_none()
                 && !emit::text::written_optional_string(ty)
                 && emit::optional_scalar_type(ty).is_none()
+                && records.optional_local_value(ty).is_none()
         })
         || method.params.iter().any(|p| {
             !stateless_scalar(&p.ty)
                 && emit::sdk_value::declared(&p.ty, types).is_none()
                 && records.local_value(&p.ty).is_none()
+                && records.optional_local_value(&p.ty).is_none()
+                && emit::optional_scalar_type(&p.ty).is_none()
                 && verified_import::readonly_parameter(p, carriers).is_none()
                 && !emit::text::written_string(&p.ty)
                 && !emit::callbacks::Callback::read(&p.ty, types, &emit::Scope::default())
@@ -571,6 +578,39 @@ fn readonly_value_parameter(
         .or_else(|| records.local_value(&param.ty))
 }
 
+/// Bind a checked inline value loan to the original Rust storage. The same
+/// parameter and access-mode rules serve stateless mods and value methods.
+fn inline_value_loan_parameter(
+    param: &Param,
+    types: &yog_script_analyze::Types,
+    records: &record::Records<'_>,
+    scope: &mut emit::Scope<'_>,
+) -> Result<String> {
+    let name = emit::ident("v", &param.name.text)?;
+    let binding = yog_script_analyze::Types::binding_id(&param.name);
+    match param.pass {
+        Some(Pass::Ref) => {
+            let layout = records
+                .structs
+                .layout(&param.ty)
+                .ok_or("native ref parameter requires a checked inline struct")?;
+            scope.mutable_value_borrows.insert(binding);
+            scope.mutable_struct_locals.insert(binding);
+            Ok(format!("{name}: &mut {layout}"))
+        }
+        Some(Pass::In) => {
+            let layout = readonly_value_parameter(param, types, records)
+                .ok_or("native in parameter requires a checked inline value")?;
+            if emit::sdk_value::declared(&param.ty, types).is_some() {
+                scope.require_sdk_dependency()?;
+            }
+            scope.borrowed_values.insert(binding);
+            Ok(format!("{name}: &{layout}"))
+        }
+        _ => Err("native inline value loan needs in or ref".into()),
+    }
+}
+
 fn signature<'a>(
     decl: &Decl,
     method: &'a Method,
@@ -591,10 +631,15 @@ fn signature<'a>(
             p.extension
                 || p.params
                 || (p.pass.is_some()
-                    && (p.pass != Some(Pass::In)
-                        || !decl.attributes.is_empty()
-                        || (readonly_value_parameter(p, types, records).is_none()
-                            && verified_import::readonly_parameter(p, carriers).is_none())))
+                    && (!decl.attributes.is_empty()
+                        || match p.pass {
+                            Some(Pass::In) => {
+                                readonly_value_parameter(p, types, records).is_none()
+                                    && verified_import::readonly_parameter(p, carriers).is_none()
+                            }
+                            Some(Pass::Ref) => records.structs.layout(&p.ty).is_none(),
+                            _ => true,
+                        }))
                 || p.lifetime.is_some()
                 || p.default.is_some()
         })
@@ -612,6 +657,11 @@ fn signature<'a>(
                 return Ok("Option<String>".into());
             }
             if let Some(result) = emit::optional_scalar_type(ty) {
+                return Ok(result);
+            }
+            if decl.attributes.is_empty()
+                && let Some(result) = records.optional_local_value(ty)
+            {
                 return Ok(result);
             }
             if decl.attributes.is_empty()

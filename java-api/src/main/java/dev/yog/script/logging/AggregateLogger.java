@@ -44,7 +44,7 @@ public final class AggregateLogger implements dev.yog.script.logging.ILogger {
             for (; (i < snapshot.Count()); i += 1) {
                 final var l = snapshot.get_Item(i);
                 if ((l.Lets(logLevel) && l.Logger.IsEnabled(logLevel))) {
-                    l.Logger.Log($typeTState, logLevel, eventId.copy(), state, error, formatter);
+                    l.Logger.Log($typeTState, logLevel, eventId.copy(), dev.yog.script.ValueStorage.copy(state), error, formatter);
                 }
             }
         }
@@ -68,7 +68,7 @@ public final class AggregateLogger implements dev.yog.script.logging.ILogger {
         java.lang.Throwable $dropPrimary1 = null;
         try {
             if (!java.util.Objects.equals(_scopes, null)) {
-                begun.Add(_scopes.Push(state));
+                begun.Add(_scopes.Push(dev.yog.script.ValueStorage.copy(state)));
             }
             final var snapshot = _loggers.Load(dev.yog.script.threading.MemoryOrder.SeqCst);
              {
@@ -76,7 +76,7 @@ public final class AggregateLogger implements dev.yog.script.logging.ILogger {
                 for (; (i < snapshot.Count()); i += 1) {
                     final var l = snapshot.get_Item(i);
                     if ((java.util.Objects.equals(_scopes, null) || l.KeepsOwnScopes)) {
-                        final var scope = l.Logger.BeginScope($typeTState, state);
+                        final var scope = l.Logger.BeginScope($typeTState, dev.yog.script.ValueStorage.copy(state));
                         boolean $t2 = true;
                         java.lang.Throwable $dropPrimary2 = null;
                         try {

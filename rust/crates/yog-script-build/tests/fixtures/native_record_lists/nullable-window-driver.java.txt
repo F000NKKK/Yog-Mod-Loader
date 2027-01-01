@@ -27,6 +27,9 @@
     for(int i:bounds){
         boolean valid=i>=0&&i<values.length;
         if(model.Missing(values,i)==valid||model.Power(values,i)!=(valid?i+1:-1))return "null guard";
+        var optional=model.Lookup(values,i);
+        if((optional!=null)!=valid || (valid&&!same.test(optional,values[i])))return "nullable result";
+        if(!same.test(model.Read(values,i,fallback),valid?values[i]:fallback))return "nullable argument";
     }
     if(!same.test(model.Single(values,3,fallback),values[3])||!same.test(model.Single(values,4,fallback),fallback))return "single";
     missed++;

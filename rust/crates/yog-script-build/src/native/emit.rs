@@ -22,7 +22,7 @@ pub(super) use binary_plan::checked_binary;
 pub(super) use body::Body;
 pub(super) use collection_scalar::{float_equality, key_expression};
 pub(super) use collections::contiguous_slice;
-pub(super) use owned::new_record_with;
+pub(super) use owned::new_value_with;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -128,6 +128,46 @@ pub(super) fn local_scalar(ty: &Type) -> Result<&'static str> {
     }
 }
 
+/// A literal constant uses the same checked scalar layout and exact literal
+/// emitter in any native type. No runtime expressions or coercions are accepted.
+pub(super) fn scalar_constant(
+    field: &ast::Field,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<(&'static str, String)> {
+    let value = field
+        .value
+        .as_ref()
+        .ok_or("native constant requires a value")?;
+    let ty = types
+        .of(value)
+        .ok_or("native constant requires a checked type")?;
+    let layout = local_scalar(ty)?;
+    if decl_type(&field.ty)? != layout
+        || !scalar_literal_shape(value)
+        || types.operator(value).is_some()
+        || types.conversion(value).is_some()
+        || types.recast(value).is_some()
+    {
+        return Err("native constants require an exact scalar literal".into());
+    }
+    Ok((layout, expression(value, types, scope)?))
+}
+
+fn scalar_literal_shape(value: &Expr) -> bool {
+    match &value.kind {
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit { .. } => true,
+        ExprKind::Unary {
+            op: UnOp::Neg,
+            expr,
+        } => matches!(
+            expr.kind,
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Unit { .. }
+        ),
+        _ => false,
+    }
+}
+
 fn trait_layout(owner: &str, arguments: &[String], call: bool) -> String {
     if arguments.is_empty() {
         format!("Ys{owner}")
@@ -203,6 +243,8 @@ pub(super) struct Scope<'a> {
     pub properties: BTreeSet<&'a str>,
     pub borrowed_parameters: BTreeSet<usize>,
     pub(super) borrowed_values: BTreeSet<usize>,
+    /// Exclusive loans of inline Copy value storage, including nested fields.
+    pub(super) mutable_value_borrows: BTreeSet<usize>,
     pub mutable_borrowed_parameters: BTreeSet<usize>,
     // Checker binding IDs are unique in a method, even after a nested
     // scope ends; stale names cannot grant a borrow to a shadowing local.
@@ -211,14 +253,19 @@ pub(super) struct Scope<'a> {
     pub classes: Option<&'a PublicClassMembers<'a>>,
     pub record_parameters: Option<BTreeSet<&'a str>>,
     pub record_types: BTreeSet<&'a str>,
+    pub(super) struct_fields: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub(super) struct_readonly_fields: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub(super) readonly_structs: BTreeSet<&'a str>,
+    pub(super) mutable_struct_locals: BTreeSet<usize>,
     pub record_hashable: BTreeSet<&'a str>,
     pub record_equatable: BTreeSet<&'a str>,
-    pub record_component_layouts: BTreeMap<&'a str, Vec<String>>,
+    pub value_constructor_layouts: BTreeMap<&'a str, Vec<String>>,
     pub(super) wire_record_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
-    pub record_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
+    pub value_constructor_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
     pub record_getters: BTreeMap<&'a str, BTreeSet<&'a str>>,
-    pub record_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
-    pub record_static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub value_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub mutating_value_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub value_static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
 }
 
 impl Scope<'_> {
@@ -286,7 +333,8 @@ impl Scope<'_> {
             TypeKind::Path { path, args }
                 if path.len() == 1
                     && args.is_empty()
-                    && self.record_types.contains(path[0].text.as_str()) =>
+                    && (self.record_types.contains(path[0].text.as_str())
+                        || self.struct_fields.contains_key(path[0].text.as_str())) =>
             {
                 Ok(format!("Ys{}", path[0].text))
             }
@@ -299,6 +347,41 @@ impl Scope<'_> {
             }
             _ => decl_type(ty),
         }
+    }
+
+    /// Authored optional values are local Copy storage, not a wire ABI.
+    pub(super) fn optional_copy_type(&self, ty: &ast::Type) -> Option<String> {
+        let TypeKind::Nullable(item) = &ty.kind else {
+            return None;
+        };
+        self.copy_value_declaration(item)
+            .ok()
+            .map(|layout| format!("Option<{layout}>"))
+    }
+
+    pub(super) fn optional_copy_parameter(&mut self, param: &ast::Param) -> Option<String> {
+        if let Some(layout) = optional_scalar_parameter(param, self) {
+            return Some(layout);
+        }
+        let TypeKind::Nullable(item) = &param.ty.kind else {
+            return None;
+        };
+        let TypeKind::Path { path, args } = &item.kind else {
+            return None;
+        };
+        let [name] = path.as_slice() else { return None };
+        if !args.is_empty() || param.pass.is_some() {
+            return None;
+        }
+        let layout = self.optional_copy_type(&param.ty)?;
+        self.nullable_values.insert(
+            param.name.text.clone(),
+            (
+                Types::binding_id(&param.name),
+                Type::Own(name.text.clone(), vec![]),
+            ),
+        );
+        Some(layout)
     }
 
     /// Nested indexed containers enter native code through an immutable host
@@ -349,12 +432,11 @@ impl Scope<'_> {
         .then_some((item, true))
     }
 
-    /// Owned lists and borrowed slices can hold the exact generated Copy
-    /// record, but not arbitrary classes, aliases, recursive containers or
-    /// unproven equality implementations.
+    /// Owned lists and borrowed slices can hold proven inline Copy storage.
+    /// A collection's equality policy is checked separately from its layout.
     pub(super) fn collection_item(&self, item: &Type) -> Result<String> {
-        if let Some(record) = self.record_name(item) {
-            Ok(format!("Ys{record}"))
+        if let Some(value) = self.record_name(item).or_else(|| self.struct_name(item)) {
+            Ok(format!("Ys{value}"))
         } else {
             Ok(local_scalar(item)?.into())
         }
@@ -367,8 +449,9 @@ impl Scope<'_> {
             .is_some_and(|name| self.record_hashable.contains(name))
     }
 
-    /// Stored values whose copies and collection equality match the JVM contract.
-    fn copy_value_layout(&self, item: &Type) -> Result<String> {
+    /// Dictionary keys require a stable equality/hash contract in addition
+    /// to Copy storage. Values and nullable projections only need Copy.
+    fn hash_key_layout(&self, item: &Type) -> Result<String> {
         if self.proven_record(item) {
             self.collection_item(item)
         } else {
@@ -376,21 +459,50 @@ impl Scope<'_> {
         }
     }
 
-    fn copy_value_declaration(&self, item: &ast::Type) -> Result<String> {
+    fn scalar_storage_declaration(&self, item: &ast::Type) -> Option<String> {
         if let Some(scalar) = local_only_type(item) {
-            return Ok(scalar.into());
+            return Some(scalar.into());
         }
         if let ast::TypeKind::Path { path, args } = &item.kind
             && path.len() == 1
             && args.is_empty()
-            && (matches!(
+            && matches!(
                 path[0].text.as_str(),
                 "i32" | "i64" | "bool" | "f32" | "f64"
-            ) || self.record_hashable.contains(path[0].text.as_str()))
+            )
+        {
+            return self.decl_type(item).ok();
+        }
+        None
+    }
+
+    fn hash_key_declaration(&self, item: &ast::Type) -> Result<String> {
+        if let Some(scalar) = self.scalar_storage_declaration(item) {
+            return Ok(scalar);
+        }
+        if let ast::TypeKind::Path { path, args } = &item.kind
+            && path.len() == 1
+            && args.is_empty()
+            && self.record_hashable.contains(path[0].text.as_str())
         {
             return self.decl_type(item);
         }
-        Err("native copy value requires an exact scalar or proven record declaration".into())
+        Err("native dictionary key requires an exact scalar or proven record declaration".into())
+    }
+
+    fn copy_value_declaration(&self, item: &ast::Type) -> Result<String> {
+        if let Some(scalar) = self.scalar_storage_declaration(item) {
+            return Ok(scalar);
+        }
+        if let ast::TypeKind::Path { path, args } = &item.kind
+            && path.len() == 1
+            && args.is_empty()
+            && (self.record_types.contains(path[0].text.as_str())
+                || self.struct_fields.contains_key(path[0].text.as_str()))
+        {
+            return self.decl_type(item);
+        }
+        Err("native copy value requires an exact scalar or proven value declaration".into())
     }
 
     pub(super) fn checked_type(&self, ty: &Type) -> Result<String> {
@@ -426,11 +538,15 @@ impl Scope<'_> {
         }
         match ty {
             Type::Own(name, args)
-                if args.is_empty() && self.record_types.contains(name.as_str()) =>
+                if args.is_empty()
+                    && (self.record_types.contains(name.as_str())
+                        || self.struct_fields.contains_key(name.as_str())) =>
             {
                 Ok(format!("Ys{name}"))
             }
-            Type::Array(item, 1) if matches!(item.as_ref(), Type::Own(name,args) if args.is_empty() && self.record_types.contains(name.as_str())) => {
+            Type::Array(item, 1)
+                if self.record_name(item).is_some() || self.struct_name(item).is_some() =>
+            {
                 Ok(format!("Vec<{}>", self.checked_type(item)?))
             }
             _ => checked_type(ty),
@@ -666,7 +782,7 @@ impl Scope<'_> {
                 {
                     return Some((name.text.as_str(), None));
                 }
-                (matches!(types.of(value), Some(Type::I32 | Type::F32))
+                (types.of(value).is_some_and(|ty| local_scalar(ty).is_ok())
                     && self.public_constants.is_some_and(|constants| {
                         constants
                             .get(owner.as_str())
@@ -781,6 +897,14 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
     }
     let emit = |e| expression(e, types, scope);
     match &e.kind {
+        ExprKind::This
+            if scope.instance_receiver
+                && scope
+                    .struct_name(ty(types, e)?)
+                    .is_some_and(|owner| scope.owner == Some(owner)) =>
+        {
+            Ok("(*self)".into())
+        }
         ExprKind::Int(n) if ty(types, e)? == &Type::I32 && i32::try_from(*n).is_ok() => {
             Ok(format!("{n}i32"))
         }
@@ -820,9 +944,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             Ok(format!("self.{}", ident("f", name)?))
         }
         ExprKind::Ident(name)
-            if types
-                .local_binding(e)
-                .is_some_and(|id| scope.borrowed_values.contains(&id)) =>
+            if types.local_binding(e).is_some_and(|id| {
+                scope.borrowed_values.contains(&id) || scope.mutable_value_borrows.contains(&id)
+            }) =>
         {
             Ok(format!("(*{})", ident("v", name)?))
         }
@@ -878,6 +1002,20 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             expr,
             name,
             safe: false,
+        } if scope.struct_name(ty(types, expr)?).is_some_and(|owner| {
+            scope
+                .struct_fields
+                .get(owner)
+                .is_some_and(|fields| fields.contains(name.text.as_str()))
+        }) =>
+        {
+            scope.checked_type(ty(types, e)?)?;
+            Ok(format!("({}).{}", emit(expr)?, ident("f", &name.text)?))
+        }
+        ExprKind::Member {
+            expr,
+            name,
+            safe: false,
         } if scope.record_name(ty(types, expr)?).is_some_and(|owner| {
             scope
                 .record_getters
@@ -918,11 +1056,13 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             op: UnOp::Neg,
             expr,
         } => match ty(types, expr)? {
-            Type::I32 | Type::I64 => {
+            Type::I8 | Type::I16 | Type::I32 | Type::I64 => {
                 // The magnitude of a signed minimum is only legal under
                 // unary minus, not as a standalone positive literal.
                 if let ExprKind::Unit { value, unit } = &expr.kind {
                     match (ty(types, expr)?, unit.as_str(), value.parse::<u64>()) {
+                        (Type::I8, "i8", Ok(128)) => return Ok("i8::MIN".into()),
+                        (Type::I16, "i16", Ok(32768)) => return Ok("i16::MIN".into()),
                         (Type::I32, "i32", Ok(2147483648)) => return Ok("i32::MIN".into()),
                         (Type::I64, "i64", Ok(9223372036854775808)) => return Ok("i64::MIN".into()),
                         _ => {}
@@ -1066,8 +1206,11 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         ExprKind::New { .. } if scope.collections.checked(ty(types, e)?).is_some() => {
             collections::construct(e, types, scope)
         }
-        ExprKind::New { .. } if scope.record_name(ty(types, e)?).is_some() => {
-            owned::new_record(e, types, scope)
+        ExprKind::New { .. }
+            if scope.record_name(ty(types, e)?).is_some()
+                || scope.struct_name(ty(types, e)?).is_some() =>
+        {
+            owned::new_value(e, types, scope)
         }
         ExprKind::New { .. } => owned::new_class(e, types, scope),
         ExprKind::NewArray {
@@ -1327,6 +1470,62 @@ fn ref_argument(
     }
 }
 
+/// Root of an inline value place: checked local or the actual receiver.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ValueRoot {
+    Local(usize),
+    Receiver,
+}
+
+fn value_root(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<ValueRoot> {
+    if scope.instance_receiver
+        && (matches!(value.kind, ExprKind::This) || scope.instance_field(value, types).is_some())
+    {
+        return Some(ValueRoot::Receiver);
+    }
+    match &value.kind {
+        ExprKind::Member {
+            expr, safe: false, ..
+        } => value_root(expr, types, scope),
+        _ => types.local_binding(value).map(ValueRoot::Local),
+    }
+}
+
+fn mentions_value_root(expr: &Expr, root: ValueRoot, types: &Types, scope: &Scope<'_>) -> bool {
+    let mut found = value_root(expr, types, scope) == Some(root);
+    expr.each_child(|child| found |= mentions_value_root(child, root, types, scope));
+    found
+}
+
+/// A struct loan is to an existing mutable place, possibly a nested field.
+/// Reject overlapping arguments by the checked root binding; Rust then
+/// verifies the exclusive lifetime without allocation or copy-in/copy-out.
+fn ref_struct_argument(
+    index: usize,
+    args: &[ast::Arg],
+    receiver: Option<ValueRoot>,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    let value = &args[index].value;
+    if scope.struct_place(value, types) != Some(true)
+        || types.conversion(value).is_some()
+        || types.recast(value).is_some()
+    {
+        return Err("native ref value needs an exact mutable place".into());
+    }
+    let root = value_root(value, types, scope).ok_or("missing checked value place")?;
+    if receiver == Some(root)
+        || args
+            .iter()
+            .enumerate()
+            .any(|(i, arg)| i != index && mentions_value_root(&arg.value, root, types, scope))
+    {
+        return Err("native ref value argument must be exclusive".into());
+    }
+    Ok(format!("&mut ({})", expression(value, types, scope)?))
+}
+
 fn mentions_local(expr: &Expr, name: &str, types: &Types) -> bool {
     let mut found =
         matches!(&expr.kind, ExprKind::Ident(other) if other == name && types.is_local(expr));
@@ -1454,6 +1653,28 @@ fn call(
         return Err("unsupported native call arguments".into());
     }
     let resolved = types.method(expression_node);
+    let value_receiver = resolved.and_then(|method| {
+        let owner = method.owner.as_deref()?;
+        let is_mutating = scope
+            .mutating_value_methods
+            .get(owner)
+            .is_some_and(|methods| methods.contains(name));
+        let is_readonly = scope
+            .value_methods
+            .get(owner)
+            .is_some_and(|methods| methods.contains(name));
+        if !scope.struct_fields.contains_key(owner) || !(is_mutating || is_readonly) {
+            return None;
+        }
+        let root = match receiver {
+            Some(expr) => value_root(expr, types, scope),
+            None if scope.instance_receiver && scope.owner == Some(owner) => {
+                Some(ValueRoot::Receiver)
+            }
+            None => None,
+        }?;
+        Some((root, is_mutating))
+    });
     let forwards_callback = callbacks::check_forwarded_arguments(args, types, scope)?;
     let arguments = args
         .iter()
@@ -1472,6 +1693,11 @@ fn call(
                 return argument;
             }
             if let Some(argument) = super::di::argument(arg, types, scope) {
+                return argument;
+            }
+            if let Some(method) = resolved
+                && let Some(argument) = nullable::authored_argument(arg, index, method, types, scope)
+            {
                 return argument;
             }
             if scope.promoted_class(&arg.value, types).is_some() {
@@ -1510,6 +1736,20 @@ fn call(
                 };
             }
             if arg.pass == Some(Pass::Ref) {
+                if scope.struct_name(ty(types, &arg.value)?).is_some() {
+                    let method = resolved.ok_or("missing checked value loan contract")?;
+                    let owner = method.owner.as_deref().ok_or("missing checked value loan owner")?;
+                    if method.owner_arity != 0 || method.overload != 0
+                        || method.parameter_passes.get(index) != Some(&Some(Pass::Ref))
+                        || method.taken.get(index) != types.of(&arg.value)
+                        || !scope.classes.is_some_and(|classes| classes.value_borrows
+                            .get(&(owner, method.name.as_str()))
+                            .is_some_and(|slots| slots.get(&index) == Some(&Pass::Ref)))
+                    {
+                        return Err("native ref value requires an exact checked loan contract".into());
+                    }
+                    return ref_struct_argument(index, args, value_receiver.map(|(root, _)| root), types, scope);
+                }
                 return ref_argument(index, args, types, scope);
             }
             // The checked call resolver allows implicit or explicit in.
@@ -1517,12 +1757,13 @@ fn call(
             // from the call syntax or an identically named class.
             if let Some(method) = resolved
                 && method.owner_arity == 0
+                && method.parameter_passes.get(index) == Some(&Some(Pass::In))
                 && let Some(owner) = method.owner.as_deref()
                 && scope.classes.is_some_and(|classes| {
                     classes
                         .value_borrows
                         .get(&(owner, method.name.as_str()))
-                        .is_some_and(|indices| indices.contains(&index))
+                        .is_some_and(|indices| indices.get(&index) == Some(&Pass::In))
                 })
             {
                 if let Some(wanted) = method.taken.get(index)
@@ -1531,10 +1772,15 @@ fn call(
                 {
                     return loan;
                 }
+                if value_receiver.is_some_and(|(root, mutable)| {
+                    mutable && mentions_value_root(&arg.value, root, types, scope)
+                }) {
+                    return Err("native readonly value loan overlaps a mutable receiver".into());
+                }
                 let actual = ty(types, &arg.value)?;
                 if !matches!(arg.pass, None | Some(Pass::In))
                     || method.taken.get(index) != Some(actual)
-                    || (scope.record_name(actual).is_none() && sdk_value::layout(actual).is_none())
+                    || (scope.record_name(actual).is_none() && scope.struct_name(actual).is_none() && sdk_value::layout(actual).is_none())
                     || types.conversion(&arg.value).is_some()
                     || types.recast(&arg.value).is_some()
                 {
@@ -1841,7 +2087,7 @@ fn call(
                     && method.owner.as_deref() == Some(owner.as_str())
                     && matches!(types.of(expr), Some(Type::Static(name, args)) if name == owner && args.is_empty())
                     && scope
-                        .record_static_methods
+                        .value_static_methods
                         .get(owner.as_str())
                         .is_some_and(|members| members.contains(name)) =>
             {
@@ -1879,13 +2125,31 @@ fn call(
                 }
                 format!("{}.", expression(expr, types, scope)?)
             }
-            _ if scope.record_name(ty(types, expr)?).is_some_and(|owner| {
+            _ if scope.struct_name(ty(types, expr)?).is_some_and(|owner| {
                 method.owner.as_deref() == Some(owner)
                     && scope
-                        .record_methods
+                        .mutating_value_methods
                         .get(owner)
                         .is_some_and(|methods| methods.contains(name))
             }) =>
+            {
+                if scope.struct_place(expr, types) != Some(true) {
+                    return Err(
+                        "native mutating value method requires a checked mutable place".into(),
+                    );
+                }
+                format!("{}.", expression(expr, types, scope)?)
+            }
+            _ if scope
+                .record_name(ty(types, expr)?)
+                .or_else(|| scope.struct_name(types.of(expr)?))
+                .is_some_and(|owner| {
+                    method.owner.as_deref() == Some(owner)
+                        && scope
+                            .value_methods
+                            .get(owner)
+                            .is_some_and(|methods| methods.contains(name))
+                }) =>
             {
                 format!("{}.", expression(expr, types, scope)?)
             }
@@ -1915,11 +2179,16 @@ fn call(
         || method.generics != 0
         || method.extension
         || method.taken.len() != args.len()
-        || args.iter().zip(&method.taken).any(|(arg, expected)| {
-            types.of(&arg.value) != Some(expected)
-                && collections::borrowed_view(arg, expected, types, scope).is_none()
-                && !scope.object_loan_matches(arg, expected, types)
-        })
+        || args
+            .iter()
+            .zip(&method.taken)
+            .enumerate()
+            .any(|(index, (arg, expected))| {
+                types.of(&arg.value) != Some(expected)
+                    && collections::borrowed_view(arg, expected, types, scope).is_none()
+                    && !scope.object_loan_matches(arg, expected, types)
+                    && !nullable::authored_argument_matches(arg, index, method, types, scope)
+            })
         || result_type != &method.ret
     {
         return Err("unsupported native resolved call".into());

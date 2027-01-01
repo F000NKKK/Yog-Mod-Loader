@@ -374,6 +374,7 @@ impl Checker<'_, '_, '_> {
             name: m.name.text.clone(),
             overload,
             params,
+            parameter_passes: m.params.iter().map(|p| p.pass).collect(),
             taken_result: ret.clone(),
             ret,
             taken: Vec::new(),

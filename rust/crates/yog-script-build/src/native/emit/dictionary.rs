@@ -14,11 +14,11 @@ pub(in crate::native) fn layout(key: &Type, value: &Type, scope: &Scope<'_>) -> 
         Type::F32 => "u32".to_owned(),
         Type::F64 => "u64".to_owned(),
         Type::String => "::std::string::String".to_owned(),
-        _ => scope.copy_value_layout(key)?,
+        _ => scope.hash_key_layout(key)?,
     };
     Ok(format!(
         "::std::collections::HashMap<{key}, {}>",
-        scope.copy_value_layout(value)?
+        scope.collection_item(value)?
     ))
 }
 
@@ -30,7 +30,7 @@ pub(in crate::native) fn declared_layout(ty: &ast::Type, scope: &Scope<'_>) -> R
     let key = if super::text::written_string(key) {
         "::std::string::String".to_owned()
     } else {
-        scope.copy_value_declaration(key)?
+        scope.hash_key_declaration(key)?
     };
     let key = match key.as_str() {
         "f32" => "u32",
@@ -236,7 +236,7 @@ pub(super) fn nullable_lookup(value: &Expr, types: &Types, scope: &Scope<'_>) ->
         return Err("native nullable expression must be a value dictionary lookup".into());
     };
     if !matches!(&callee.kind, ExprKind::Member { name, safe: false, .. } if name.text == "TryGetValue")
-        || !matches!(ty(types, value)?, Type::Nullable(item) if scope.copy_value_layout(item).is_ok())
+        || !matches!(ty(types, value)?, Type::Nullable(item) if scope.collection_item(item).is_ok())
         || types.operator(value).is_some()
         || types.conversion(value).is_some()
         || types.recast(value).is_some()

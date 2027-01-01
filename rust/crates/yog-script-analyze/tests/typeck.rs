@@ -1189,3 +1189,275 @@ fn readonly_nominal_loan_sites_keep_canonical_contract_and_binding_identity() {
     assert_eq!(loans[0].binding, loans[1].binding);
     assert_ne!(loans[0].binding, loans[2].binding);
 }
+
+#[test]
+fn resolved_methods_preserve_declared_parameter_passes() {
+    use yog_script_analyze::ast::Pass;
+
+    let source = r#"
+struct Point(i32 x) {
+    public i32 X = x;
+    public readonly i32 Distance(in Point p) => X - p.X;
+    public readonly void Into(ref Point p) { p = this; }
+    public static i32 Select(i32 x) => x;
+    public static i32 Select(in Point p) => p.X;
+}
+mod Example {
+    public static i32 Run() {
+        let first = new Point(2);
+        let mut second = new Point(3);
+        first.Into(ref second);
+        return first.Distance(second) + Point.Select(2) + Point.Select(in first);
+    }
+}
+"#;
+    let checked = check("Example.ys", source);
+    assert!(
+        !checked.problems.iter().any(yog_data::Diagnostic::is_error),
+        "{:#?}",
+        checked.problems
+    );
+    let mut modes: Vec<_> = checked
+        .types
+        .method_uses()
+        .filter(|m| m.owner.as_deref() == Some("Point"))
+        .map(|m| (m.name.as_str(), m.overload, m.parameter_passes.clone()))
+        .collect();
+    modes.sort_by_key(|m| (m.0, m.1));
+    assert_eq!(
+        modes,
+        [
+            ("Distance", 0, vec![Some(Pass::In)]),
+            ("Into", 0, vec![Some(Pass::Ref)]),
+            ("Select", 0, vec![None]),
+            ("Select", 1, vec![Some(Pass::In)]),
+        ]
+    );
+}
+
+#[test]
+fn inherited_generic_contract_retains_pass_mode_and_bound_type() {
+    use yog_script_analyze::{Type, ast::Pass};
+
+    let source = r#"
+struct Point(i32 x) { public i32 X = x; }
+interface IStore<T> { readonly i32 Read(in T value); }
+interface IPointStore : IStore<Point> {}
+mod Example {
+    public static i32 Run(in IPointStore store, in Point value) => store.Read(in value);
+}
+"#;
+    let checked = check("Example.ys", source);
+    assert!(
+        !checked.problems.iter().any(yog_data::Diagnostic::is_error),
+        "{:#?}",
+        checked.problems
+    );
+    let used = checked
+        .types
+        .method_uses()
+        .find(|m| m.name == "Read")
+        .expect("checked inherited call");
+    assert_eq!(used.owner.as_deref(), Some("IStore"));
+    assert_eq!(used.owner_arity, 1);
+    assert_eq!(used.parameter_passes, [Some(Pass::In)]);
+    assert_eq!(used.params, [Type::Param("T".into())]);
+    assert_eq!(used.taken, [Type::Own("Point".into(), vec![])]);
+}
+
+#[test]
+fn closed_generic_value_copy_resolves_actual_storage_types() {
+    let declarations = r#"
+struct Position(i32 x) { public i32 X = x; }
+class State { public i32 X = 0; }
+readonly class Shared { public i32 X { get; } = 1; }
+struct Holder<T>(T value) { public T Value = value; }
+struct Phantom<T> { public i32 Tag = 0; }
+"#;
+    let bad = format!(
+        "{declarations}void F(Holder<State> a, Holder<Holder<State>> b, Holder<List<i32>> c, Holder<i32[]> d, Holder<State?> e) {{ let x = a; let y = b; let z = c; let u = d; let v = e; }}"
+    );
+    assert_eq!(codes(&bad), vec![script_problem::PASS; 5]);
+    let good = format!(
+        "{declarations}void F(Holder<Position> a, Holder<Holder<Position>> b, Holder<Shared> c, Phantom<State> d, Holder<State> owned) {{ let x = a; let y = b; let z = c; let u = d; let v = move owned; }}"
+    );
+    assert!(codes(&good).is_empty(), "{:?}", codes(&good));
+}
+
+#[test]
+fn value_copy_uses_the_declaring_files_aliases() {
+    use yog_script_analyze::{Env, check_in, declarations};
+    let contract = r#"
+using Payload = Probe.State;
+namespace Probe;
+public class State {}
+public readonly class Shared {}
+public struct Envelope<T> {
+    public T Value;
+    public Payload Reference = new State();
+}
+"#;
+    let declarations = declarations("Contract.ys", contract, Env::default());
+    let siblings = &[declarations.as_slice()];
+    let env = Env {
+        others: siblings,
+        ..Env::default()
+    };
+    let source = r#"
+using Payload = Probe.Shared;
+namespace Caller;
+void F(Probe.Envelope<i32> envelope) { let duplicate = envelope; }
+"#;
+    assert_eq!(
+        codes_of(check_in("Caller.ys", source, env).problems),
+        [script_problem::PASS]
+    );
+}
+
+#[test]
+fn authored_value_storage_does_not_inherit_library_namesakes() {
+    // The library has a reference-owning DI Container; a local value type
+    // must not acquire its private fields (nor their foreign diagnostics).
+    let source = r#"
+public struct Container(i32 x) { public i32 X = x; }
+void F(Container input) { let duplicate = input; }
+"#;
+    assert!(codes(source).is_empty(), "{:?}", codes(source));
+    let source = r#"
+public struct Container<T>(T x) { public T X = x; }
+public class Owned {}
+void F(Container<Owned> input) { let duplicate = input; }
+"#;
+    assert_eq!(codes(source), [script_problem::PASS]);
+}
+
+#[test]
+fn explicit_private_fields_follow_the_declaring_type() {
+    let source = "public struct Counter(i32 value) { private i32 _value = value; public readonly i32 Read(in Counter other) => _value + other._value; }";
+    assert!(codes(source).is_empty(), "{:?}", codes(source));
+    for action in [
+        "i32 Read(Counter counter) => counter._value;",
+        "void Write() { let mut counter = new Counter(1); counter._value = 2; }",
+    ] {
+        let bad = format!("{source}\n{action}");
+        assert_eq!(codes(&bad), [script_problem::UNKNOWN_MEMBER], "{bad}");
+    }
+    let shadowing = "class Base { private i32 Value = 1; } class Child : Base { public i32 Value = 2; } i32 Read(Child child) => child.Value;";
+    assert_eq!(codes(shadowing), [script_problem::NAMING]); // Intentional private-field spelling.
+    let generic = "struct Holder<T>(T value) { private T _value = value; public readonly T Read() => _value; } i32 Read(Holder<i32> holder) => holder._value;";
+    assert_eq!(codes(generic), [script_problem::UNKNOWN_MEMBER]);
+    let constrained = "class Base { private i32 _value = 1; } i32 Read<T>(T value) where T : Base => value._value;";
+    assert_eq!(codes(constrained), [script_problem::UNKNOWN_MEMBER]);
+}
+
+#[test]
+fn explicit_private_fields_are_not_visible_through_import_aliases() {
+    use yog_script_analyze::{Env, check_in, declarations};
+    let contract = r#"
+namespace Probe;
+public struct Holder<T>(T value) {
+    private T _value = value;
+    public readonly T Read() => _value;
+}
+"#;
+    let declarations = declarations("Contract.ys", contract, Env::default());
+    let siblings = &[declarations.as_slice()];
+    let env = Env {
+        others: siblings,
+        ..Env::default()
+    };
+    let source = r#"
+using Container = Probe.Holder<i32>;
+namespace Caller;
+i32 Hidden(Container holder) => holder._value;
+i32 Visible(Container holder) => holder.Read();
+"#;
+    let checked = check_in("Caller.ys", source, env);
+    assert_eq!(
+        codes_of(checked.problems.clone()),
+        [script_problem::UNKNOWN_MEMBER],
+        "{:#?}",
+        checked.problems
+    );
+    assert!(
+        checked.problems[0]
+            .message
+            .contains("private to its declaring type")
+    );
+}
+
+#[test]
+fn nested_types_share_their_lexically_enclosing_private_fields() {
+    let source = r#"
+class Outer {
+    private i32 _value = 1;
+    public class Nested {
+        private i32 _number = 2;
+        public readonly i32 Read(in Outer outer) => outer._value;
+    }
+    public readonly i32 Read(in Nested nested) => nested._number;
+}
+"#;
+    assert!(codes(source).is_empty(), "{:?}", codes(source));
+    let bad = format!("{source} i32 Hidden(Outer outer) => outer._value;");
+    assert_eq!(codes(&bad), [script_problem::UNKNOWN_MEMBER]);
+}
+
+#[test]
+fn readonly_struct_fields_are_not_mutable_through_an_exclusive_local() {
+    let source = "public readonly struct Frozen(i32 value) { public i32 Value = value; }";
+    for body in [
+        "void Write() { let mut value = new Frozen(1); value.Value = 2; }",
+        "void Set(ref i32 n) { n = 2; } void Write() { let mut value = new Frozen(1); Set(ref value.Value); }",
+    ] {
+        let bad = format!("{source} {body}");
+        assert_eq!(codes(&bad), [script_problem::BORROW], "{bad}");
+    }
+    let valid = format!(
+        "{source} void Replace(ref Frozen value) {{ value = new Frozen(2); }} void Run() {{ let mut value = new Frozen(1); Replace(ref value); }}"
+    );
+    assert!(codes(&valid).is_empty(), "{:?}", codes(&valid));
+    let nested = "public struct InnerState(i32 n) { public i32 Number = n; public void Increment() { Number += 1; } } public readonly struct Frozen(InnerState value) { public InnerState Value = value; }";
+    for body in [
+        "void Write() { let mut value = new Frozen(new InnerState(1)); value.Value.Number = 2; }",
+        "void Write() { let mut value = new Frozen(new InnerState(1)); value.Value.Increment(); }",
+        "void Set(ref i32 n) { n = 2; } void Write() { let mut value = new Frozen(new InnerState(1)); Set(ref value.Value.Number); }",
+    ] {
+        let bad = format!("{nested} {body}");
+        assert_eq!(codes(&bad), [script_problem::BORROW], "{bad}");
+    }
+    let ctor = "public readonly struct Frozen { public i32 Value; public Frozen(i32 value) { this.Value = value; } }";
+    assert!(codes(ctor).is_empty(), "{:?}", codes(ctor));
+}
+
+#[test]
+fn explicit_readonly_fields_protect_storage_not_referenced_objects() {
+    let source = "public struct Point(i32 n) { public i32 X = n; public void Increment() { X += 1; } } public struct Holder(Point p) { public readonly Point Position = p; public i32 Count = 0; public void Change() { Count += 1; } }";
+    for body in [
+        "void Write() { let mut h = new Holder(new Point(1)); h.Position = new Point(2); }",
+        "void Write() { let mut h = new Holder(new Point(1)); h.Position.X = 2; }",
+        "void Write() { let mut h = new Holder(new Point(1)); h.Position.Increment(); }",
+        "void Set(ref Point p) { p = new Point(2); } void Write() { let mut h = new Holder(new Point(1)); Set(ref h.Position); }",
+    ] {
+        let bad = format!("{source} {body}");
+        assert_eq!(codes(&bad), [script_problem::BORROW], "{bad}");
+    }
+    let valid =
+        format!("{source} void Run() {{ let mut h = new Holder(new Point(1)); h.Change(); }}");
+    assert!(codes(&valid).is_empty(), "{:?}", codes(&valid));
+    let ctor = "public struct Holder { public readonly i32 Value; public Holder(i32 value) { this.Value = value; } }";
+    assert!(codes(ctor).is_empty(), "{:?}", codes(ctor));
+    let method = "public struct Holder { public readonly i32 Value; public Holder(i32 value) { this.Value = value; } public void Change() { this.Value = 2; } }";
+    assert_eq!(codes(method), [script_problem::BORROW]);
+    let inherited = "public class Parent { public readonly i32 Value = 1; } public class Child : Parent { public Child() { this.Value = 2; } }";
+    assert_eq!(codes(inherited), [script_problem::BORROW]);
+    let deferred = "public struct Holder { public readonly i32 Value; public Holder(i32 value) { this.Value = value; Action later = () => { this.Value = 2; }; } }";
+    assert_eq!(codes(deferred), [script_problem::BORROW]);
+    let implicit_nested = "public struct Point(i32 n) { public i32 X = n; } public struct Holder(Point p) { public readonly Point Position = p; public void Change() { Position.X = 2; } }";
+    assert_eq!(codes(implicit_nested), [script_problem::BORROW]);
+    let reference = "public class Counter { public i32 Value = 0; public void Increment() { Value += 1; } } public class Holder { public readonly Counter State = new Counter(); public void Change() { this.State.Increment(); } }";
+    assert!(codes(reference).is_empty(), "{:?}", codes(reference));
+    let alias =
+        format!("{reference} void Run() {{ let mut h = new Holder(); h.State = new Counter(); }}");
+    assert_eq!(codes(&alias), [script_problem::BORROW]);
+}

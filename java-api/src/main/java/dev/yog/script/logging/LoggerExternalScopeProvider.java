@@ -22,7 +22,7 @@ public final class LoggerExternalScopeProvider implements dev.yog.script.logging
             return;
         }
         if (java.util.Objects.equals(scope.Parent(), null)) {
-            callback.Invoke(scope.State(), state);
+            callback.Invoke(scope.State(), dev.yog.script.ValueStorage.copy(state));
             return;
         }
         var states = dev.yog.script.Type.made(new dev.yog.script.collections.generic.List<Object>(), new dev.yog.script.Type[] { dev.yog.script.Type.Of(dev.yog.script.host.Object.class) });
@@ -38,7 +38,7 @@ public final class LoggerExternalScopeProvider implements dev.yog.script.logging
          {
             var index = (states.Count() - 1);
             for (; (index >= 0); index -= 1) {
-                callback.Invoke(states.get_Item(index), state);
+                callback.Invoke(states.get_Item(index), dev.yog.script.ValueStorage.copy(state));
             }
         }
     }

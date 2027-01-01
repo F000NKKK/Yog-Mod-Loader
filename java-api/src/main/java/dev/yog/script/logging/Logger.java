@@ -26,12 +26,12 @@ public final class Logger<T> implements dev.yog.script.logging.ILogger1<T>, dev.
         return (((Object) (type.FullName()) instanceof String $t1) ? $t1 : type.Name());
     }
     public <TState> void Log(dev.yog.script.Type $typeTState, dev.yog.script.logging.LogLevel logLevel, dev.yog.script.logging.EventId eventId, TState state, dev.yog.script.Error error, dev.yog.script.Func3<TState, dev.yog.script.Error, String> formatter) {
-        _logger.Log($typeTState, logLevel, eventId.copy(), state, error, formatter);
+        _logger.Log($typeTState, logLevel, eventId.copy(), dev.yog.script.ValueStorage.copy(state), error, formatter);
     }
     public boolean IsEnabled(dev.yog.script.logging.LogLevel logLevel) {
         return _logger.IsEnabled(logLevel);
     }
     public <TState> dev.yog.script.IDisposable BeginScope(dev.yog.script.Type $typeTState, TState state) {
-        return _logger.BeginScope($typeTState, state);
+        return _logger.BeginScope($typeTState, dev.yog.script.ValueStorage.copy(state));
     }
 }
