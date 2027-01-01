@@ -4,7 +4,8 @@
 use crate::layout::LayoutNode;
 use crate::text;
 use crate::widget::{self, FocusStyle, SLOT_SIZE, Style, Widget, WidgetKind};
-use yog_gfx::draw2d::{Draw2D, TextStyle};
+pub(crate) use yog_gfx::draw2d::CLIP_SLACK;
+use yog_gfx::draw2d::{Draw2D, TextStyle, fits_vertical as fits};
 use yog_gfx::{Color, GfxContext, Rect, Vec2};
 
 /// Scrollbar track and knob colors.
@@ -31,8 +32,6 @@ const SURFACE_NAME: Color = Color(0xFF_8FA399);
 const SURFACE_NAME_ROOM: f32 = 4.0;
 /// Side of an item icon inside a slot (1 px inset).
 pub const ICON_SIZE: f32 = yog_ids::units::ITEM_PIXELS as f32;
-/// Slack for "drawn whole or not at all" clip checks — absorbs rounding.
-pub(crate) const CLIP_SLACK: f32 = 0.5;
 
 /// Recursively render a widget tree starting from the computed layout.
 pub fn render_node(gfx: &GfxContext, d2d: &Draw2D, widget: &Widget, node: &LayoutNode) {
@@ -77,13 +76,6 @@ fn outline(d2d: &Draw2D, clip: Option<Rect>, r: Rect, color: Color) {
         Rect::from_edges(r.x + r.w - 1.0, r.y, r.x + r.w, r.y + r.h),
         color,
     );
-}
-
-/// Whether a box spanning `y..y + h` lies inside `clip` vertically (text
-/// lines and item icons can't be cut, so they're drawn whole or not at all).
-/// [`CLIP_SLACK`] absorbs rounding.
-fn fits(clip: Option<Rect>, y: f32, h: f32) -> bool {
-    clip.is_none_or(|c| y >= c.y - CLIP_SLACK && y + h <= c.y + c.h + CLIP_SLACK)
 }
 
 /// `line` cut with `...` to fit `max_w` pixels.
