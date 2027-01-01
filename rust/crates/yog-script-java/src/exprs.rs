@@ -428,6 +428,9 @@ impl Gen<'_> {
             }
             UnOp::FromEnd => self.counted_back(expr),
             UnOp::Not => format!("(!{})", self.expr(expr)),
+            UnOp::BitNot if self.types.of(expr) == Some(&Type::U32) => {
+                format!("((~{}) & 4294967295L)", self.expr(expr))
+            }
             UnOp::BitNot => format!("(~{})", self.expr(expr)),
             // Steps bind tightest: bare, so one stands as a statement.
             UnOp::Increment => format!("++{}", self.expr(expr)),
@@ -538,6 +541,21 @@ impl Gen<'_> {
                 REMAINDER_UNSIGNED
             };
             return format!("{LONG_CLASS}.{method}({l}, {r})");
+        }
+        // A Yog u32 is a nonnegative Java long. Its shifts use the
+        // language's 32-bit mask, not Java's 64-bit long shift count, and
+        // unchecked arithmetic wraps to 32 bits before any outer use.
+        if self.types.of(left) == Some(&Type::U32) && self.types.of(e) == Some(&Type::U32) {
+            match op {
+                BinOp::Shl => return format!("(({l} << (({r}) & 31)) & 4294967295L)"),
+                BinOp::Shr => return format!("({l} >>> (({r}) & 31))"),
+                BinOp::Add | BinOp::Sub | BinOp::Mul
+                    if !self.checked && self.types.of(right) == Some(&Type::U32) =>
+                {
+                    return format!("(({l} {} {r}) & 4294967295L)", op_text(op));
+                }
+                _ => {}
+            }
         }
         let objects =
             !matches!(self.types.of(left).map(|t| t.non_null()), Some(t) if primitive(t).is_some());

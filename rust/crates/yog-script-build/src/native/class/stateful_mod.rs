@@ -22,7 +22,7 @@ pub(in crate::native) fn source<'a>(
 ) -> Result<RustSource> {
     let state_type = emit::ident("__YogModState", name)?;
     let events = event::Events::read(body, checked, name, Some(&state_type))?;
-    let mut emitter = ClassSource::new(checked, name);
+    let mut emitter = ClassSource::new(checked, name, records);
     records.bind(&mut emitter.scope);
     emitter.scope.public_constants = Some(public_constants);
     emitter.scope.classes = Some(classes);
@@ -95,7 +95,7 @@ pub(in crate::native) fn source<'a>(
 }
 
 fn event_method(
-    emitter: &ClassSource<'_>,
+    emitter: &ClassSource<'_, '_>,
     decl: &Decl,
     method: &Method,
     event: &NativeEvent,

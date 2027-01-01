@@ -54,7 +54,7 @@ pub(super) fn source<'a>(
         );
     }
     emit::ident("Ys", &name.text)?;
-    let mut emitter = ClassSource::new(checked, &name.text);
+    let mut emitter = ClassSource::new(checked, &name.text, records);
     records.bind(&mut emitter.scope);
     emitter.scope.public_constants = Some(public_constants);
     emitter.scope.classes = Some(classes);
@@ -69,7 +69,8 @@ pub(super) fn source<'a>(
     Ok(output)
 }
 
-struct ClassSource<'a> {
+struct ClassSource<'a, 'r> {
+    records: &'r Records<'a>,
     checked: &'a Checked,
     name: &'a str,
     scope: emit::Scope<'a>,
@@ -77,9 +78,10 @@ struct ClassSource<'a> {
     constants: String,
 }
 
-impl<'a> ClassSource<'a> {
-    fn new(checked: &'a Checked, name: &'a str) -> Self {
+impl<'a, 'r> ClassSource<'a, 'r> {
+    fn new(checked: &'a Checked, name: &'a str, records: &'r Records<'a>) -> Self {
         Self {
+            records,
             checked,
             name,
             scope: emit::Scope {
@@ -474,6 +476,7 @@ impl<'a> ClassSource<'a> {
             &method.params,
             &mut method_scope,
             &self.checked.types,
+            Some(self.records),
             declaration.has(Modifier::Private) && !declaration.has(Modifier::Static),
         )?;
         if !declaration.has(Modifier::Static) {
@@ -693,6 +696,7 @@ fn method_parameters(
     params: &[Param],
     scope: &mut emit::Scope<'_>,
     types: &yog_script_analyze::Types,
+    records: Option<&Records<'_>>,
     consuming_classes: bool,
 ) -> Result<Vec<String>> {
     params
@@ -700,6 +704,21 @@ fn method_parameters(
         .map(|param| {
             if let Some(loan) = super::verified_import::borrowed_parameter(param, scope) {
                 return loan;
+            }
+            // Only ordinary method signatures admit authored inline loans.
+            // Constructors keep their existing ownership/initialization proof.
+            if param.pass == Some(Pass::In)
+                && let Some(records) = records
+                && super::readonly_value_parameter(param, types, records).is_some()
+            {
+                if param.extension
+                    || param.params
+                    || param.lifetime.is_some()
+                    || param.default.is_some()
+                {
+                    return Err("unsupported native value loan parameter".into());
+                }
+                return super::inline_value_loan_parameter(param, types, records, scope);
             }
             if let Some(callback) = emit::callbacks::Callback::read(&param.ty, types, scope) {
                 let signature = callback?.bind(param, scope)?;

@@ -728,8 +728,12 @@ impl<'a> PublicClassMembers<'a> {
                     .iter()
                     .enumerate()
                     .filter_map(|(index, param)| {
-                        super::verified_import::readonly_parameter(param, &self.carriers)
-                            .map(|_| (index, Pass::In))
+                        (param.pass == Some(Pass::In)
+                            && (super::verified_import::readonly_parameter(param, &self.carriers)
+                                .is_some()
+                                || super::readonly_value_parameter(param, &checked.types, records)
+                                    .is_some()))
+                        .then_some((index, Pass::In))
                     })
                     .collect();
                 if !borrows.is_empty() {

@@ -14,15 +14,39 @@ pub(in crate::native) fn checked_binary(
     (l, r): (&str, &str),
 ) -> Result<String> {
     if matches!(op, BinOp::Shl | BinOp::Shr) {
-        if matches!(left, Type::I32 | Type::I64) && *right == Type::I32 && result == left {
+        if matches!(left, Type::I32 | Type::I64 | Type::U32 | Type::U64)
+            && *right == Type::I32
+            && result == left
+        {
+            if matches!(left, Type::U32 | Type::U64) {
+                let method = if op == BinOp::Shl {
+                    "wrapping_shl"
+                } else {
+                    "wrapping_shr"
+                };
+                return Ok(format!("({l}).{method}(({r}) as u32)"));
+            }
             return binary(op, left, l, r);
         }
-        return Err("native shifts require a signed operand and checked i32 count".into());
+        return Err(
+            "native shifts require a checked 32/64-bit integer operand and i32 count".into(),
+        );
     }
     // Only the exact scalar expression is added here. Compound writes and
     // ready tasks keep their existing validation and evaluation contracts.
-    if left == &Type::U64 && right == &Type::U64 && result == &Type::U64 {
+    if left == right && result == left && matches!(left, Type::U32 | Type::U64) {
+        if let Some(sign) = match op {
+            BinOp::BitAnd => Some("&"),
+            BinOp::BitOr => Some("|"),
+            BinOp::BitXor => Some("^"),
+            _ => None,
+        } {
+            return Ok(format!("({l} {sign} {r})"));
+        }
         let method = match op {
+            BinOp::Add if *left == Type::U32 => Some("wrapping_add"),
+            BinOp::Sub if *left == Type::U32 => Some("wrapping_sub"),
+            BinOp::Mul if *left == Type::U32 => Some("wrapping_mul"),
             BinOp::Div => Some("wrapping_div"),
             BinOp::Rem => Some("wrapping_rem"),
             _ => None,

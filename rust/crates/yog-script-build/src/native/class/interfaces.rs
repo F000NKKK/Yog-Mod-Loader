@@ -80,7 +80,7 @@ pub(in crate::native) fn source<'a>(
 ) -> Result<RustSource> {
     let (name, body) = check_contract(declaration)?;
     let generics = generic_parameters(declaration);
-    let mut emitter = ClassSource::new(checked, name);
+    let mut emitter = ClassSource::new(checked, name, records);
     emitter
         .scope
         .type_parameters
@@ -199,7 +199,7 @@ pub(in crate::native) fn source<'a>(
 }
 
 pub(super) fn implementations(
-    emitter: &ClassSource<'_>,
+    emitter: &ClassSource<'_, '_>,
     header: &TypeHeader,
     body: &[Decl],
     classes: &PublicClassMembers<'_>,

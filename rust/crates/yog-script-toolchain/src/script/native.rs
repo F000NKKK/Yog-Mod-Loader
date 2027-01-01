@@ -117,27 +117,12 @@ pub(crate) fn generate(
         let portable = relative.to_string_lossy().replace('\\', "/");
         code.push_str(&format!("include!({:?});\n", format!("../{portable}")));
     }
-    let mut manifest = format!(
-        "[package]\nname = {CRATE:?}\nversion = {:?}\nedition = \"2024\"\npublish = false\n\n[lib]\npath = {SOURCE:?}\n",
-        env!("CARGO_PKG_VERSION")
+    let manifest = render_manifest(
+        meta,
+        output.requires_runtime(),
+        output.requires_di(),
+        registration.is_some() || output.requires_sdk(),
     );
-    if registration.is_some()
-        || output.requires_runtime()
-        || output.requires_di()
-        || output.requires_sdk()
-    {
-        manifest.push_str("\n[dependencies]\n");
-    }
-    if output.requires_runtime() {
-        manifest.push_str(&format!("yog-script-runtime = {RUNTIME_VERSION:?}\n"));
-    }
-    if output.requires_di() {
-        manifest.push_str(&format!("yog-di = {DI_VERSION:?}\n"));
-    }
-    if registration.is_some() || output.requires_sdk() {
-        manifest.push_str(&meta.api_line());
-        manifest.push('\n');
-    }
     let registered = registration.is_some();
     let unit = match registration {
         Some(registration) => {
@@ -158,13 +143,81 @@ pub(crate) fn generate(
     artifacts::publish(root, Backend::RustImports, targets.imports.declarations())?;
     let maps = super::native_map::publish(root, &sources, &output)?;
     code.push_str(&super::native_map::embedded_source(&maps)?);
+    crate::write_if_changed(&directory.join(SOURCE), code)?;
+    crate::write_if_changed(&directory.join(MANIFEST), manifest)?;
+    Ok(unit)
+}
+
+/// Keep the dependency graph used for export discovery on the current SDK,
+/// including when obj/ was generated with a different SDK or a local API path.
+/// The generated source is not changed here: lowering still runs afterwards.
+pub(crate) fn refresh_linked_manifest(
+    root: &Path,
+    meta: &YogToml,
+    targets: &TargetPlan,
+) -> Result<NativeUnit, String> {
+    if targets.rust_sources().next().is_none() {
+        return Ok(NativeUnit::Absent);
+    }
+    let obj = root.join(yog_ids::project::OBJ);
+    let directory = obj.join(CRATE);
+    verify_directory(&obj)?;
+    verify_directory(&directory)?;
+    let path = directory.join(MANIFEST);
+    verify_file(&path)?;
+    let previous = match fs::read_to_string(&path) {
+        Ok(previous) => previous,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(NativeUnit::Absent),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    let previous: toml::Value =
+        toml::from_str(&previous).map_err(|error| format!("{}: {error}", path.display()))?;
+    if previous
+        .get("package")
+        .and_then(|p| p.get("name"))
+        .and_then(toml::Value::as_str)
+        != Some(CRATE)
+    {
+        return Err(format!(
+            "not a generated native manifest: {}",
+            path.display()
+        ));
+    }
+    let dependencies = previous.get("dependencies").and_then(toml::Value::as_table);
+    let requires = |name| dependencies.is_some_and(|deps| deps.contains_key(name));
+    let manifest = render_manifest(
+        meta,
+        requires("yog-script-runtime"),
+        requires("yog-di"),
+        requires("yog-api"),
+    );
+    crate::write_if_changed(&path, manifest)?;
+    Ok(NativeUnit::Linked)
+}
+
+fn render_manifest(meta: &YogToml, runtime: bool, di: bool, sdk: bool) -> String {
+    let mut manifest = format!(
+        "[package]\nname = {CRATE:?}\nversion = {:?}\nedition = \"2024\"\npublish = false\n\n[lib]\npath = {SOURCE:?}\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    if runtime || di || sdk {
+        manifest.push_str("\n[dependencies]\n");
+    }
+    if runtime {
+        manifest.push_str(&format!("yog-script-runtime = {RUNTIME_VERSION:?}\n"));
+    }
+    if di {
+        manifest.push_str(&format!("yog-di = {DI_VERSION:?}\n"));
+    }
+    if sdk {
+        manifest.push_str(&meta.api_line());
+        manifest.push('\n');
+    }
     manifest.push_str(&format!(
         "\n[features]\n{} = []\n",
         yog_ids::native_debug::SOURCE_MAP_FEATURE
     ));
-    crate::write_if_changed(&directory.join(SOURCE), code)?;
-    crate::write_if_changed(&directory.join(MANIFEST), manifest)?;
-    Ok(unit)
+    manifest
 }
 
 pub(crate) fn debug_feature(build_dir: &Path) -> Option<String> {

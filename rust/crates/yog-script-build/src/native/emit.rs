@@ -1201,7 +1201,11 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         ExprKind::Unary {
             op: UnOp::BitNot,
             expr,
-        } if matches!(ty(types, expr)?, Type::I32 | Type::I64) => {
+        } if matches!(
+            ty(types, expr)?,
+            Type::I32 | Type::I64 | Type::U32 | Type::U64
+        ) =>
+        {
             Ok(format!("(!({}))", emit(expr)?))
         }
         ExprKind::Binary { op, left, right } => {

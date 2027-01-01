@@ -35,6 +35,51 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn export_discovery_refreshes_native_manifest_with_current_sdk() {
+    let f = Fixture::new();
+    let meta = parse_yog_toml(&format!("{CONFIG}\n[dev]\nyog_api_path='/previous-sdk'\n")).unwrap();
+    let plan = TargetPlan::read(&f.0, &meta).unwrap();
+    let directory = f.0.join(yog_ids::project::SCRIPT_NATIVE);
+    fs::create_dir_all(&directory).unwrap();
+    let manifest = directory.join(MANIFEST);
+    let source = directory.join(SOURCE);
+    fs::write(&source, "// previous generation").unwrap();
+    fs::write(&manifest, format!(
+        "[package]\nname='{CRATE}'\nversion='0.1.0'\n[lib]\npath='{SOURCE}'\n[dependencies]\nyog-api={{path='/previous-sdk'}}\nyog-di='0.1.0'\nyog-script-runtime='0.1.0'\n"
+    )).unwrap();
+    let current =
+        parse_yog_toml(&format!("{CONFIG}\n[dev]\nyog_api_path='/current-sdk'\n")).unwrap();
+    assert!(matches!(
+        refresh_linked_manifest(&f.0, &current, &plan).unwrap(),
+        NativeUnit::Linked
+    ));
+    let refreshed = fs::read_to_string(&manifest).unwrap();
+    assert!(refreshed.contains(&current.api_line()));
+    assert!(!refreshed.contains("/previous-sdk"));
+    assert!(refreshed.contains(&format!("yog-di = {DI_VERSION:?}")));
+    assert!(refreshed.contains(&format!("yog-script-runtime = {RUNTIME_VERSION:?}")));
+    assert_eq!(
+        fs::read_to_string(&source).unwrap(),
+        "// previous generation"
+    );
+    let mut registry = parse_yog_toml(CONFIG).unwrap();
+    registry.yog_api_version = Some("0.110.12".into());
+    refresh_linked_manifest(&f.0, &registry, &plan).unwrap();
+    assert!(
+        fs::read_to_string(&manifest)
+            .unwrap()
+            .contains(&registry.api_line())
+    );
+    // A project switched entirely to JVM doesn't need the stale native crate.
+    let jvm = parse_yog_toml("[mod]\nid='mixed-probe'\n[script]\ntarget='jvm'\n").unwrap();
+    let jvm_plan = TargetPlan::read(&f.0, &jvm).unwrap();
+    assert!(matches!(
+        refresh_linked_manifest(&f.0, &jvm, &jvm_plan).unwrap(),
+        NativeUnit::Absent
+    ));
+}
+
+#[test]
 fn mixed_project_links_the_generated_public_rust_surface() {
     let f = Fixture::new();
     fs::create_dir_all(f.0.join("src/with space")).unwrap();

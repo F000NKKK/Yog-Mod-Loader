@@ -14,7 +14,7 @@ use yog_ids::{build_problem, rust_crate};
 
 use super::steps::warn_all;
 use super::targets::{cargo_command, generate_rust_toolchain, require_profile_toolchain};
-use crate::script::{dependency_exports, native::NativeUnit, targets::TargetPlan};
+use crate::script::{dependency_exports, targets::TargetPlan};
 use yog_script_build::native::DependencyImportSnapshot;
 
 /// A mod project made ready for cargo: `obj/` (Cargo.toml, generated
@@ -84,15 +84,7 @@ pub(super) fn prepare_dependency_imports(
     if meta.mod_dependencies.is_empty() || !targets.has_sources() {
         return Ok(Vec::new());
     }
-    let native = if root
-        .join(yog_ids::project::SCRIPT_NATIVE)
-        .join(CARGO_TOML)
-        .is_file()
-    {
-        NativeUnit::Linked
-    } else {
-        NativeUnit::Absent
-    };
+    let native = crate::script::native::refresh_linked_manifest(root, meta, targets)?;
     let benches = bench::discover(root).map_err(diagnostics::reported)?;
     let build_dir = write_cargo_graph(root, meta, &benches, native)?;
     let lock = restore_lock(root, &build_dir)?;
