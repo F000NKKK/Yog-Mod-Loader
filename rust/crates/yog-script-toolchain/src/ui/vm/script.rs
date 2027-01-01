@@ -15,10 +15,12 @@ use yog_ids::{yui_attr as at, yui_vm as v};
 mod codebehind;
 mod command;
 mod expression;
+mod lifecycle;
 mod list;
 use codebehind::Handlers;
 use command::ObjectCommand;
 use expression::script_expr;
+use lifecycle::Lifecycle;
 use list::ListProjection;
 
 pub(crate) const LANGUAGE: &str = "x:Language";
@@ -52,6 +54,7 @@ pub(crate) fn selected(root: &Element) -> Result<bool, Diagnostic> {
         }
         automatic_registration(root)?;
     }
+    lifecycle::validate(root, selected && has_class)?;
     Ok(selected)
 }
 
@@ -84,6 +87,7 @@ struct Bridge {
     properties: Vec<Property>,
     events: Vec<Event>,
     lists: Vec<ListProjection>,
+    lifecycle: Lifecycle,
 }
 
 struct Property {
@@ -113,6 +117,7 @@ enum EventInput {
     Text,
     Submit,
     Row(usize),
+    Lifecycle,
 }
 
 impl Bridge {
@@ -290,7 +295,8 @@ impl Bridge {
         } else {
             out.push_str(";\n");
         }
-        out.push_str("impl ::yog_kit::ViewModel for ScriptViewModel {}\nimpl ScriptViewModel {\n");
+        self.lifecycle.rust_impl(out);
+        out.push_str("impl ScriptViewModel {\n");
         let _ = writeln!(
             out,
             "    fn invoke(&self, operation: i32, text: String) -> Option<ScriptSnapshot> {{\n        ::yog_api::call_export({id:?}, {service:?}, &ScriptRequest {{ operation, text }})\n    }}"
@@ -311,6 +317,7 @@ impl Bridge {
                         "    fn set_{index}(&mut self, text: String) {{ let _ = self.invoke({index}, text); }}"
                     );
                 }
+                EventInput::Lifecycle => {}
                 EventInput::Empty => {
                     let _ = writeln!(
                         out,
@@ -417,10 +424,17 @@ pub(crate) fn generate(
     let module = module_name(name);
     let service = format!("yui/{}/bindings", module.to_ascii_lowercase());
     let mut rewritten = root.clone();
+    let hooks = lifecycle::read(root)?;
     rewritten.attrs.retain(|(key, _)| {
         !matches!(
             key.as_str(),
-            LANGUAGE | at::X_VIEW_MODEL | at::X_CLASS | at::X_CREATE | at::X_REGISTRATION
+            LANGUAGE
+                | at::X_VIEW_MODEL
+                | at::X_CLASS
+                | at::X_CREATE
+                | at::X_REGISTRATION
+                | at::ON_OPEN
+                | at::ON_CLOSE
         )
     });
     let mut bridge = Bridge {
@@ -431,6 +445,7 @@ pub(crate) fn generate(
     bridge.rewrite(&mut rewritten)?;
     if class.is_some() {
         codebehind::rewrite_submits(&mut bridge, &mut rewritten)?;
+        bridge.lifecycle = hooks.append(&mut bridge);
     }
     rewritten
         .attrs

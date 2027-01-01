@@ -162,8 +162,7 @@ model. It cannot be combined with command/command_parameter. This extension
 appends new operations after existing commands and writebacks, retaining
 their operation numbers and snapshot fields. The generated bridge invokes the actual checked
 class method and snapshots the same model afterward. Row handlers, partial
-class augmentation, named-widget fields and lifecycle events are not yet
-part of this path. Existing MVVM command bindings and their keyed row
+class augmentation and named-widget fields are not yet part of this path. Existing MVVM command bindings and their keyed row
 behavior remain unchanged. The native generated adapter retains its existing public operations and
 snapshot layout, with new submit operations appended; no additional bus or JNI call per submit is required.
 The script-only native registration uses the same root selector as codegen.
@@ -193,3 +192,11 @@ keeps both generated bindings unchanged and allows the mod to register the
 native adapter with its normal `ui_include!` and `register(registry)` flow,
 including conditional registration. It is valid only on a Yog Script Screen.
 Rust roots and legacy host-owned entry points retain their existing ownership.
+
+A root `Screen` with `x:Class` may also declare `on_open="Opened"` and
+`on_close="Closed"`. Each names a checked zero-argument instance handler.
+The existing native Kit host calls it on each opening or closing of the
+screen, using the same typed operation service and the same authored
+code-behind instance. The hooks are optional and their operation numbers
+follow all widget commands and text submissions. They are rejected on
+nested elements and on screens without `x:Class`.

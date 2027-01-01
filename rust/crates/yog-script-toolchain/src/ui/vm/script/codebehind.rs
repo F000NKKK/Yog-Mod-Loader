@@ -51,7 +51,7 @@ impl Handlers {
         Ok(Self { click, change })
     }
 
-    fn name(el: &Element, attr: &str) -> Result<Option<String>, Diagnostic> {
+    pub(super) fn name(el: &Element, attr: &str) -> Result<Option<String>, Diagnostic> {
         let Some(name) = el.attr(attr).map(str::trim) else {
             return Ok(None);
         };

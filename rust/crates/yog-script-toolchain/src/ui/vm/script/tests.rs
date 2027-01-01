@@ -641,12 +641,11 @@ fn code_behind_executes_on_the_real_jvm_with_native_snapshot_schema() {
         return;
     };
     let (_, script, _) =
-        crate::ui::yui::generate_sources(CODE_BEHIND_SCREEN, "ClassView", Some("demo"), &[])
-            .unwrap();
+        crate::ui::yui::generate_sources(LIFECYCLE_SCREEN, "ClassView", Some("demo"), &[]).unwrap();
     let sources = [
         ("Bridge.ys".into(), script.unwrap()),
         ("WorkbenchViewModel.ys".into(), VM_SOURCE.into()),
-        ("WorkbenchView.ys".into(), CODE_BEHIND_SOURCE.into()),
+        ("WorkbenchView.ys".into(), CODE_BEHIND_SOURCE.replace("public void Submit()", "public void Opened() { _model.Text = \"opened\"; _model.Enabled = true; } public void Closed() { _model.Text = \"closed\"; } public void Submit()")),
     ];
     let work = std::env::temp_dir().join(format!("yog-class-view-{}", std::process::id()));
     std::fs::create_dir_all(&work).unwrap();
@@ -671,10 +670,14 @@ fn code_behind_executes_on_the_real_jvm_with_native_snapshot_schema() {
             var method=t.BridgeScript.{module}.class.getDeclaredMethod("Bindings",int.class,String.class);
             method.setAccessible(true);
             var a=(t.BridgeScript.{module}.Snapshot)method.invoke(null,0,"");
+            var opened=(t.BridgeScript.{module}.Snapshot)method.invoke(null,4,"");
             var b=(t.BridgeScript.{module}.Snapshot)method.invoke(null,1,"edited");
             var submitted=(t.BridgeScript.{module}.Snapshot)method.invoke(null,3,"enter");
             var c=(t.BridgeScript.{module}.Snapshot)method.invoke(null,2,"");
             if(!a.Binding0().equals("initial") || !a.Binding2() || !b.Binding0().equals("edited") || !b.Binding1().equals("edited") || !submitted.Binding0().equals("enter") || !c.Binding0().equals("enter!") || c.Binding2()) throw new AssertionError(c);
+            var closed=(t.BridgeScript.{module}.Snapshot)method.invoke(null,5,"");
+            var reopened=(t.BridgeScript.{module}.Snapshot)method.invoke(null,4,"");
+            if(!opened.Binding0().equals("opened") || !closed.Binding0().equals("closed") || !reopened.Binding0().equals("opened") || !reopened.Binding2()) throw new AssertionError(reopened);
             System.out.print(java.util.HexFormat.of().formatHex(dev.yog.api.YogBus.bytes(c)));
         }}
     }}"#)).unwrap();
@@ -727,6 +730,84 @@ fn submit_without_a_binding_is_typed_and_does_not_accept_wrong_payload() {
         let authored =
             format!("public class View {{ public void Submitted({parameter} payload) {{ }} }}");
         let view = declarations("View.ys", &authored, Env::default());
+        let checked = yog_script_analyze::check_in(
+            "Bridge.ys",
+            &script,
+            Env {
+                others: &[&view],
+                ..Env::default()
+            },
+        );
+        assert_eq!(
+            checked.problems.iter().any(Diagnostic::is_error),
+            should_fail,
+            "{:#?}",
+            checked.problems
+        );
+    }
+}
+
+const LIFECYCLE_SCREEN: &str = r#"<Screen id="demo:lifecycle" x:Class="WorkbenchView" x:ViewModel="WorkbenchViewModel" on_open="Opened" on_close="Closed">
+    <Label text="{x:Bind Text}"/>
+    <TextBox text="{x:Bind Text}" on_change="Changed" on_submit="Submitted"/>
+    <Button enabled="{x:Bind Enabled}" on_click="Submit"/>
+</Screen>"#;
+
+#[test]
+fn lifecycle_operations_append_after_widget_handlers() {
+    let (native, script, _) =
+        crate::ui::yui::generate_sources(LIFECYCLE_SCREEN, "Lifecycle", Some("demo"), &[]).unwrap();
+    let script = script.unwrap();
+    for (number, statement) in [
+        (1, "Changed(text)"),
+        (2, "Submit()"),
+        (3, "Submitted(text)"),
+        (4, "Opened()"),
+        (5, "Closed()"),
+    ] {
+        assert!(
+            script.contains(&format!(
+                "if (operation == {number}) {{ view.{statement}; }}"
+            )),
+            "{script}"
+        );
+    }
+    assert!(native.contains("fn on_open(&mut self, _cx: &mut ::yog_kit::Cx<'_, Self>) { let _ = self.invoke(4, String::new()); }"));
+    assert!(native.contains("fn on_close(&mut self, _cx: &mut ::yog_kit::Cx<'_, Self>) { let _ = self.invoke(5, String::new()); }"));
+    assert_eq!(native.matches("::yog_api::call_export").count(), 1);
+    assert!(syn::parse_file(&native).is_ok());
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../yog-kit/tests/fixtures/script_lifecycle.g.rs");
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        std::fs::write(&file, &native).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(file).unwrap(), native);
+}
+
+#[test]
+fn lifecycle_is_only_available_to_root_code_behind() {
+    for invalid in [
+        r#"<Screen id="t:s" x:Class="Vm" on_open="Open()"/>"#,
+        r#"<Screen id="t:s" x:Language="YogScript" x:ViewModel="Vm" on_close="Close"/>"#,
+        r#"<Screen id="t:s" x:ViewModel="Vm" on_open="Open"/>"#,
+        r#"<Screen id="t:s" on_open="Open"/>"#,
+        r#"<Screen id="t:s" x:Class="Vm"><Column><Label on_close="Close"/></Column></Screen>"#,
+        r#"<Component id="t:c" on_close="Close"/>"#,
+    ] {
+        assert!(
+            crate::ui::yui::generate_sources(invalid, "Invalid", Some("demo"), &[]).is_err(),
+            "{invalid}"
+        );
+    }
+    let source = r#"<Screen id="t:s" x:Class="Vm" on_close="Closed"/>"#;
+    let (native, script, _) =
+        crate::ui::yui::generate_sources(source, "Solo", Some("demo"), &[]).unwrap();
+    assert!(!native.contains("fn on_open("));
+    assert!(native.contains("fn on_close("));
+    let script = script.unwrap();
+    for (parameter, should_fail) in [("", false), ("i32 payload", true)] {
+        let authored = format!("public class Vm {{ public void Closed({parameter}) {{ }} }}");
+        let view = declarations("Vm.ys", &authored, Env::default());
         let checked = yog_script_analyze::check_in(
             "Bridge.ys",
             &script,

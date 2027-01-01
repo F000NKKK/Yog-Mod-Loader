@@ -700,6 +700,8 @@ names! {
         MAX_LENGTH = "max_length",
         ON_CHANGE = "on_change",
         ON_SUBMIT = "on_submit",
+        ON_OPEN = "on_open",
+        ON_CLOSE = "on_close",
         ITEM = crate::kind::ITEM,
         COUNT = crate::word::COUNT,
         INDEX = "index",
