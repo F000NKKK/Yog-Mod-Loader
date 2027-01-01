@@ -38,10 +38,17 @@ jobs:
       matrix: ${{ fromJSON(needs.matrix.outputs.hosts) }}
     steps:
       - uses: actions/checkout@v7
+      - name: Read pinned Substrate Data revision
+        id: substrate-revision
+        shell: bash
+        run: |
+          revision=$(cat installer/substrate-data-revision.txt)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$revision" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         with:
           repository: F000NKKK/Substrate-Data
-          ref: c0e8a60423ceed31f869a7fbf9c46946e95532d8
+          ref: ${{ steps.substrate-revision.outputs.sha }}
           path: substrate-data
       - name: Locate shared Java sources
         run: ln -s "$GITHUB_WORKSPACE/substrate-data" "$GITHUB_WORKSPACE/../../Substrate-Data"

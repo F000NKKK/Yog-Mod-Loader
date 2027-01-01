@@ -29,6 +29,22 @@ def fixture_jar(path: Path, major: int = 61, complete: bool = True) -> None:
 
 
 class LoaderSdkTest(unittest.TestCase):
+    def test_java_port_checkout_and_sdk_share_one_revision(self):
+        self.assertRegex(sdk.SUBSTRATE_REVISION, r"^[0-9a-f]{40}$")
+        checkout = "repository: F000NKKK/Substrate-Data"
+        ref = "ref: ${{ steps.substrate-revision.outputs.sha }}"
+        count = 0
+        for workflow in (sdk.ROOT / ".github/workflows").glob("*.yml"):
+            source = workflow.read_text(encoding="utf-8")
+            if checkout not in source:
+                continue
+            count += source.count(checkout)
+            self.assertEqual(source.count(checkout), source.count(ref), workflow.name)
+            self.assertEqual(source.count(checkout),
+                             source.count("cat installer/substrate-data-revision.txt"),
+                             workflow.name)
+        self.assertGreaterEqual(count, 4)
+
     def test_exact_sources_api_and_data_are_delivered_under_one_root(self):
         with tempfile.TemporaryDirectory() as temp:
             root, data = Path(temp) / "loader", Path(temp) / "data"

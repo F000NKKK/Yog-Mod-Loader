@@ -12,7 +12,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "yog-loader-sdk/"
 API_JAR = "java-api/build/libs/yog-java-api.jar"
-SUBSTRATE_REVISION = "908920c087c15b0ac1ed5efc9d89cdfb296bffb8"
+SUBSTRATE_REVISION = (ROOT / "installer/substrate-data-revision.txt").read_text(encoding="ascii").strip()
 REQUIRED_CLASSES = {"dev/yog/api/YogBus.class", "dev/yog/script/threading/tasks/Task.class", "substrate/data/Value.class"}
 
 
