@@ -4,7 +4,7 @@ mod screen {
 
     #[test]
     fn native_host_can_open_close_and_reopen_the_generated_view() {
-        let mut host = yog_kit::testing::TestHost::<View>::new(ScriptViewModel::default());
+        let mut host = yog_kit::testing::TestHost::<View>::new(ScriptViewModel);
         host.open().close().open().close();
         assert_eq!(ID, "demo:lifecycle");
     }
