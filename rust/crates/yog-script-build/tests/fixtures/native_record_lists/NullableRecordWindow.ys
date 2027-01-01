@@ -28,6 +28,14 @@ public sealed class NullableRecordWindow {
     public FloatSample Single(in FloatSample[] values, i32 skip, FloatSample fallback) =>
         values.Skip(skip).SingleOrDefault() ?? Fallback(fallback);
 
+    public readonly FloatSample? Lookup(in FloatSample[] values, i32 index) =>
+        values.ElementAtOrDefault(index);
+
+    public static FloatSample Resolve(FloatSample? value, FloatSample fallback) => value ?? fallback;
+
+    public readonly FloatSample Read(in FloatSample[] values, i32 index, FloatSample fallback) =>
+        Resolve(Lookup(in values, index), fallback);
+
     public readonly bool Missing(in FloatSample[] values, i32 index) =>
         null == values.ElementAtOrDefault(index);
 

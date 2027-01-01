@@ -307,6 +307,41 @@ impl Scope<'_> {
         }
     }
 
+    /// Authored optional values are local Copy storage, not a wire ABI.
+    pub(super) fn optional_copy_type(&self, ty: &ast::Type) -> Option<String> {
+        let TypeKind::Nullable(item) = &ty.kind else {
+            return None;
+        };
+        self.copy_value_declaration(item)
+            .ok()
+            .map(|layout| format!("Option<{layout}>"))
+    }
+
+    pub(super) fn optional_copy_parameter(&mut self, param: &ast::Param) -> Option<String> {
+        if let Some(layout) = optional_scalar_parameter(param, self) {
+            return Some(layout);
+        }
+        let TypeKind::Nullable(item) = &param.ty.kind else {
+            return None;
+        };
+        let TypeKind::Path { path, args } = &item.kind else {
+            return None;
+        };
+        let [name] = path.as_slice() else { return None };
+        if !args.is_empty() || param.pass.is_some() {
+            return None;
+        }
+        let layout = self.optional_copy_type(&param.ty)?;
+        self.nullable_values.insert(
+            param.name.text.clone(),
+            (
+                Types::binding_id(&param.name),
+                Type::Own(name.text.clone(), vec![]),
+            ),
+        );
+        Some(layout)
+    }
+
     /// Nested indexed containers enter native code through an immutable host
     /// borrow only. The caller owns every non-null Vec layer; reads neither
     /// move rows nor observe their identity. Dynamic nested interfaces and
@@ -1616,6 +1651,11 @@ fn call(
             if let Some(argument) = super::di::argument(arg, types, scope) {
                 return argument;
             }
+            if let Some(method) = resolved
+                && let Some(argument) = nullable::authored_argument(arg, index, method, types, scope)
+            {
+                return argument;
+            }
             if scope.promoted_class(&arg.value, types).is_some() {
                 let view = scope.promoted_loan_view(arg, types)
                     .ok_or("native authored instance requires an exact readonly interface loan")?;
@@ -2095,11 +2135,16 @@ fn call(
         || method.generics != 0
         || method.extension
         || method.taken.len() != args.len()
-        || args.iter().zip(&method.taken).any(|(arg, expected)| {
-            types.of(&arg.value) != Some(expected)
-                && collections::borrowed_view(arg, expected, types, scope).is_none()
-                && !scope.object_loan_matches(arg, expected, types)
-        })
+        || args
+            .iter()
+            .zip(&method.taken)
+            .enumerate()
+            .any(|(index, (arg, expected))| {
+                types.of(&arg.value) != Some(expected)
+                    && collections::borrowed_view(arg, expected, types, scope).is_none()
+                    && !scope.object_loan_matches(arg, expected, types)
+                    && !nullable::authored_argument_matches(arg, index, method, types, scope)
+            })
         || result_type != &method.ret
     {
         return Err("unsupported native resolved call".into());

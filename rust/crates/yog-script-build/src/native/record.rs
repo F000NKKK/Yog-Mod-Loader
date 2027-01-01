@@ -230,6 +230,14 @@ impl<'a> Records<'a> {
             .then(|| format!("Ys{}", path[0].text))
     }
 
+    pub(super) fn optional_local_value(&self, ty: &ast::Type) -> Option<String> {
+        let TypeKind::Nullable(item) = &ty.kind else {
+            return None;
+        };
+        self.local_value(item)
+            .map(|layout| format!("Option<{layout}>"))
+    }
+
     fn declared_type(&self, ty: &ast::Type, types: &Types) -> Result<String> {
         if let Some(layout) = emit::sdk_value::declared(ty, types) {
             return Ok(layout.into());
@@ -426,7 +434,12 @@ impl<'a> Records<'a> {
         let ret = method
             .ret
             .as_ref()
-            .map(|ret| self.value_method_type(ret, &checked.types, &scope))
+            .map(|ret| {
+                if is_struct && let Some(layout) = scope.optional_copy_type(ret) {
+                    return Ok(layout);
+                }
+                self.value_method_type(ret, &checked.types, &scope)
+            })
             .transpose()?
             .or_else(|| is_struct.then(|| "()".to_owned()))
             .ok_or("native record method requires a result")?;
@@ -469,6 +482,10 @@ impl<'a> Records<'a> {
                 continue;
             }
             check_param(param)?;
+            if is_struct && let Some(layout) = scope.optional_copy_parameter(param) {
+                params.push(format!("{}: {layout}", emit::ident("v", &param.name.text)?));
+                continue;
+            }
             params.push(format!(
                 "{}: {}",
                 emit::ident("v", &param.name.text)?,

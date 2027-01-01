@@ -4,14 +4,26 @@ mod support;
 use std::{fs, process::Command};
 use yog_script_build::native::{NativeSource, lower_project};
 
-const SOURCES: [(&str, &str); 5] = [
+const SOURCES: [(&str, &str); 6] = [
     (
         "Point.ys",
         "public struct Point(i32 x, i32 y) { public i32 X = x; public i32 Y = y; }",
     ),
     (
         "Frame.ys",
-        "public struct Frame(Point p, i32 power) { public Point Pos = p; public i32 Power = power; }",
+        r#"public struct Frame(Point p, i32 power) {
+    public Point Pos = p;
+    public i32 Power = power;
+    public readonly Frame? Maybe(bool enabled) { if (enabled) { return this; } return null; }
+    public static Frame Choose(Frame? value, Frame fallback) => value ?? fallback;
+}"#,
+    ),
+    (
+        "FrameFunctions.ys",
+        r#"mod FrameFunctions {
+    public static Frame? PassThrough(Frame? value) => value;
+    public static Frame? Wrap(Frame value) => value;
+}"#,
     ),
     (
         "FrameBuffer.ys",
@@ -53,14 +65,17 @@ public sealed class FrameRegistry {
     public FrameRegistry() {}
     public void Add(i32 key, Frame frame) { _frames.Add(key, frame); }
     public void Replace(i32 key, Frame frame) { _frames[key] = frame; }
+    public readonly Frame? Lookup(i32 key) => _frames.TryGetValue(key);
+    public static Frame Resolve(Frame? found, Frame fallback) => Frame.Choose(found, fallback);
     public readonly i32 Read(i32 key, i32 fallback) {
-        let found = _frames.TryGetValue(key);
+        let found = FrameFunctions.PassThrough(Lookup(key));
         if (found != null) {
-            let mut duplicate = found;
+            let mut duplicate = Resolve(FrameFunctions.Wrap(found), new Frame(new Point(fallback, 0), 0));
             duplicate.Pos.X += 9;
             return duplicate.Pos.X;
         }
-        return fallback;
+        let alternate = new Frame(new Point(fallback, 0), 0);
+        return Resolve(alternate.Maybe(false), alternate).Pos.X;
     }
     public static i32 Verify(i32 seed) {
         let mut registry = new FrameRegistry();
@@ -71,6 +86,11 @@ public sealed class FrameRegistry {
         registry.Replace(1, frame);
         if (registry.Read(1, 123) - seed != 20) { return -2; }
         if (registry.Read(2, 123) != 123) { return -3; }
+        let unknown = new Frame(new Point(123, 0), 0);
+        let mut detached = Resolve(frame.Maybe(true), unknown);
+        detached.Pos.X += 17;
+        if (frame.Pos.X - seed != 11 || detached.Pos.X - seed != 28) { return -4; }
+        if (Resolve(null, unknown).Pos.X != 123) { return -5; }
         return registry.Read(1, 123) - seed;
     }
 }

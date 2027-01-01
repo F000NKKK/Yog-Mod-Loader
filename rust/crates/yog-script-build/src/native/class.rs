@@ -451,7 +451,9 @@ impl<'a> ClassSource<'a> {
                 if emit::text::written_optional_string(t) {
                     return Ok("Option<String>".into());
                 }
-                emit::optional_scalar_type(t).map_or_else(|| self.scope.decl_type(t), Ok)
+                self.scope
+                    .optional_copy_type(t)
+                    .map_or_else(|| self.scope.decl_type(t), Ok)
             })
             .transpose()?
             .unwrap_or_else(|| "()".into());
@@ -760,7 +762,7 @@ fn method_parameters(
                 && !param.params
                 && param.lifetime.is_none()
                 && param.default.is_none()
-                && let Some(layout) = emit::optional_scalar_parameter(param, scope)
+                && let Some(layout) = scope.optional_copy_parameter(param)
             {
                 return Ok(format!(
                     "mut {}: {layout}",

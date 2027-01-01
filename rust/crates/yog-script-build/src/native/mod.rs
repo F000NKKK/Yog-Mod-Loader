@@ -444,7 +444,11 @@ fn source<'a>(
                                     .insert(yog_script_analyze::Types::binding_id(&p.name));
                                 "&str".into()
                             }
-                            None => match emit::optional_scalar_parameter(p, &mut method_scope) {
+                            None => match if decl.attributes.is_empty() {
+                                method_scope.optional_copy_parameter(p)
+                            } else {
+                                emit::optional_scalar_parameter(p, &mut method_scope)
+                            } {
                                 Some(layout) => layout,
                                 None => {
                                     if let Some(layout) =
@@ -542,11 +546,14 @@ fn stateless_callable<'a>(
                 && records.local_value(ty).is_none()
                 && !emit::text::written_optional_string(ty)
                 && emit::optional_scalar_type(ty).is_none()
+                && records.optional_local_value(ty).is_none()
         })
         || method.params.iter().any(|p| {
             !stateless_scalar(&p.ty)
                 && emit::sdk_value::declared(&p.ty, types).is_none()
                 && records.local_value(&p.ty).is_none()
+                && records.optional_local_value(&p.ty).is_none()
+                && emit::optional_scalar_type(&p.ty).is_none()
                 && verified_import::readonly_parameter(p, carriers).is_none()
                 && !emit::text::written_string(&p.ty)
                 && !emit::callbacks::Callback::read(&p.ty, types, &emit::Scope::default())
@@ -653,6 +660,11 @@ fn signature<'a>(
                 return Ok("Option<String>".into());
             }
             if let Some(result) = emit::optional_scalar_type(ty) {
+                return Ok(result);
+            }
+            if decl.attributes.is_empty()
+                && let Some(result) = records.optional_local_value(ty)
+            {
                 return Ok(result);
             }
             if decl.attributes.is_empty()
