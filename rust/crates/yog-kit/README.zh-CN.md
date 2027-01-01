@@ -11,7 +11,7 @@
 ## 依赖
 
 ```sh
-cargo add yog-kit@0.21.3
+cargo add yog-kit@0.21.4
 ```
 
 普通模组通常只需 [yog-api](https://crates.io/crates/yog-api) facade。
