@@ -28,6 +28,7 @@
 
 mod screens;
 
+pub use screens::edit_session::{EditSession, EditSubmission};
 pub use screens::{bind, items};
 
 extern crate self as yog_kit;
