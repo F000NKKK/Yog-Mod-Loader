@@ -4,7 +4,11 @@
 //! storage type. In particular u64 and usize may have the same Shape.
 //! Only known Rust types and exported named records supply this metadata.
 
-use std::{collections::BTreeSet, marker::PhantomData};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    hash::BuildHasher,
+    marker::PhantomData,
+};
 
 use yog_data::{Schema, Shape, ShapeDoc};
 
@@ -76,6 +80,10 @@ pub enum RustLayout {
     UnitEnum {
         name: String,
         variants: Vec<RustEnumVariant>,
+    },
+    /// A dictionary with exact string keys and recursively described values.
+    Map {
+        of: Box<RustLayout>,
     },
 }
 
@@ -238,6 +246,22 @@ impl<T: ExactRustLayout> ExactRustLayout for Option<T> {
 impl<T: ExactRustLayout> ExactRustLayout for Vec<T> {
     fn layout(context: &mut LayoutContext) -> Option<RustLayout> {
         Some(RustLayout::List {
+            of: Box::new(T::layout(context)?),
+        })
+    }
+}
+
+impl<T: ExactRustLayout> ExactRustLayout for BTreeMap<String, T> {
+    fn layout(context: &mut LayoutContext) -> Option<RustLayout> {
+        Some(RustLayout::Map {
+            of: Box::new(T::layout(context)?),
+        })
+    }
+}
+
+impl<T: ExactRustLayout, S: BuildHasher + Default> ExactRustLayout for HashMap<String, T, S> {
+    fn layout(context: &mut LayoutContext) -> Option<RustLayout> {
+        Some(RustLayout::Map {
             of: Box::new(T::layout(context)?),
         })
     }

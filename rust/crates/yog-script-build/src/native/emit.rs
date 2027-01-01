@@ -372,11 +372,14 @@ impl Scope<'_> {
         if self.proven_record(item) {
             self.collection_item(item)
         } else {
-            Ok(collection_scalar::scalar(item)?.into())
+            Ok(local_scalar(item)?.into())
         }
     }
 
     fn copy_value_declaration(&self, item: &ast::Type) -> Result<String> {
+        if let Some(scalar) = local_only_type(item) {
+            return Ok(scalar.into());
+        }
         if let ast::TypeKind::Path { path, args } = &item.kind
             && path.len() == 1
             && args.is_empty()

@@ -2,8 +2,8 @@
 //! and tagged Result retain the provider's actual Schema keys and types.
 use std::{collections::BTreeSet, fmt::Write as _};
 use yog_codegen_ys::interop::{
-    EnumBinding, FieldBinding, GeneratedImport, ImportMetadata, RecordBinding, RequestBinding,
-    ResultBinding, RustLayout, RustScalar,
+    CollectionLayout, EnumBinding, FieldBinding, GeneratedImport, ImportMetadata, RecordBinding,
+    RequestBinding, ResultBinding, RustLayout, RustScalar,
 };
 
 use super::Result;
@@ -239,7 +239,7 @@ enum RecordStorage {
 /// same schema keys, including collections inside nested records.
 fn contains_collection(layout: &RustLayout) -> bool {
     match layout {
-        RustLayout::List { .. } => true,
+        RustLayout::List { .. } | RustLayout::Map { .. } => true,
         RustLayout::Optional { of } => contains_collection(of),
         RustLayout::Tuple { items } => items.iter().any(|item| contains_collection(&item.layout)),
         RustLayout::Record { fields, .. } => fields
@@ -250,8 +250,12 @@ fn contains_collection(layout: &RustLayout) -> bool {
 }
 
 fn field_slot(field: &FieldBinding, index: usize) -> Option<(String, bool)> {
-    if let Some((_, _, optional)) = field.list_request() {
-        Some((format!("List{index}"), optional))
+    if let Some((collection, _, _, optional)) = field.collection_request() {
+        let prefix = match collection {
+            CollectionLayout::List => "List",
+            CollectionLayout::Map => "Map",
+        };
+        Some((format!("{prefix}{index}"), optional))
     } else if contains_collection(&field.layout) {
         Some((format!("Field{index}"), false))
     } else {
@@ -332,6 +336,7 @@ fn contains_text(layout: &RustLayout) -> bool {
     match layout {
         RustLayout::Scalar { scalar } => *scalar == RustScalar::String,
         RustLayout::UnitEnum { .. } => false,
+        RustLayout::Map { .. } => true,
         RustLayout::Optional { of } | RustLayout::List { of } => contains_text(of),
         RustLayout::Tuple { items } => items.iter().any(|item| contains_text(&item.layout)),
         RustLayout::Record { fields, .. } => {
@@ -342,7 +347,7 @@ fn contains_text(layout: &RustLayout) -> bool {
 
 fn requires_typed_reply(layout: &RustLayout) -> bool {
     match layout {
-        RustLayout::Tuple { .. } | RustLayout::UnitEnum { .. } => true,
+        RustLayout::Tuple { .. } | RustLayout::UnitEnum { .. } | RustLayout::Map { .. } => true,
         RustLayout::Optional { of } | RustLayout::List { of } => requires_typed_reply(of),
         RustLayout::Record { fields, .. } => fields
             .iter()
@@ -359,7 +364,9 @@ fn collect_record_names<'a>(layout: &'a RustLayout, names: &mut BTreeSet<&'a str
                 collect_record_names(&field.layout, names);
             }
         }
-        RustLayout::Optional { of } | RustLayout::List { of } => collect_record_names(of, names),
+        RustLayout::Optional { of } | RustLayout::List { of } | RustLayout::Map { of } => {
+            collect_record_names(of, names)
+        }
         RustLayout::Tuple { items } => {
             for item in items {
                 collect_record_names(&item.layout, names);
@@ -504,7 +511,7 @@ impl Renderer<'_> {
                     .ok_or("missing verified nested record")?;
                 self.record_tree(source, seen, record)
             }
-            RustLayout::Optional { of } | RustLayout::List { of } => {
+            RustLayout::Optional { of } | RustLayout::List { of } | RustLayout::Map { of } => {
                 self.record_dependencies(source, seen, of)
             }
             RustLayout::UnitEnum { name, .. } => {
@@ -530,11 +537,8 @@ impl Renderer<'_> {
     }
 
     fn request_type(&self, field: &FieldBinding) -> Result<String> {
-        if let Some((element, _, optional)) = field.list_request() {
-            let loan = format!(
-                "::std::borrow::Cow<'_, [{}]>",
-                self.ty(element, TextStorage::Owned)?
-            );
+        if let Some((collection, element, _, optional)) = field.collection_request() {
+            let loan = self.collection_type(collection, element, TextStorage::Borrowed)?;
             return Ok(if optional {
                 format!("::std::option::Option<{loan}>")
             } else {
@@ -694,18 +698,36 @@ impl Renderer<'_> {
             if field_slot(field, i).is_none() {
                 continue;
             }
-            if let Some((element, _, _)) = field.list_request() {
-                let element = self.ty(element, TextStorage::Owned)?;
-                args.push(match text {
-                    TextStorage::Borrowed => format!("::std::borrow::Cow<'_, [{element}]>"),
-                    TextStorage::Owned => format!("::std::vec::Vec<{element}>"),
-                    TextStorage::Generic => return Err("unbound record collection storage".into()),
-                });
+            if let Some((collection, element, _, _)) = field.collection_request() {
+                args.push(self.collection_type(collection, element, text)?);
             } else {
                 args.push(self.ty(&field.layout, text)?);
             }
         }
         Ok(with_generics(name, args))
+    }
+
+    fn collection_type(
+        &self,
+        collection: CollectionLayout,
+        element: &RustLayout,
+        text: TextStorage,
+    ) -> Result<String> {
+        let element = self.ty(element, TextStorage::Owned)?;
+        let map = format!("::std::collections::HashMap<::std::string::String, {element}>");
+        match (collection, text) {
+            (CollectionLayout::List, TextStorage::Borrowed) => {
+                Ok(format!("::std::borrow::Cow<'_, [{element}]>"))
+            }
+            (CollectionLayout::List, TextStorage::Owned) => {
+                Ok(format!("::std::vec::Vec<{element}>"))
+            }
+            (CollectionLayout::Map, TextStorage::Borrowed) => {
+                Ok(format!("::std::borrow::Cow<'_, {map}>"))
+            }
+            (CollectionLayout::Map, TextStorage::Owned) => Ok(map),
+            (_, TextStorage::Generic) => Err("unbound record collection storage".into()),
+        }
     }
 
     fn ty(&self, layout: &RustLayout, text: TextStorage) -> Result<String> {
@@ -714,6 +736,9 @@ impl Renderer<'_> {
                 Ok(format!("::std::option::Option<{}>", self.ty(of, text)?))
             }
             RustLayout::List { of } => Ok(format!("::std::vec::Vec<{}>", self.ty(of, text)?)),
+            RustLayout::Map { of } => {
+                self.collection_type(CollectionLayout::Map, of, TextStorage::Owned)
+            }
             RustLayout::Record { name, .. } => {
                 let record = self
                     .0

@@ -1903,3 +1903,62 @@ public interface ICounter : IBase<i32> { i64 Next(i64 delta); }
         imports
     }
 }
+
+import! {
+    from "map-probe" {
+        pub fn values() -> std::result::Result<std::collections::HashMap<String, u64>, String>;
+        pub fn consume(values: std::collections::HashMap<String, u64>) -> std::result::Result<u64, String>;
+        pub fn nested() -> std::result::Result<BTreeMap<String, Vec<u64>>, String>;
+        pub fn consume_nested(values: BTreeMap<String, Vec<u64>>) -> std::result::Result<u64, String>;
+    }
+}
+
+#[test]
+fn verified_root_maps_lend_decoded_and_authored_storage() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = map_probe::__yog_import_metadata();
+    let specs = [
+        "map-probe:values",
+        "map-probe:consume",
+        "map-probe:nested",
+        "map-probe:consume_nested",
+    ]
+    .map(|address| NativeImportSpec {
+        metadata: &metadata,
+        address,
+        class_name: "Imports",
+        optional_transport: false,
+    });
+    let files = [NativeSource {
+        name: "Caller.ys",
+        text: r#"
+using System.Collections.Generic;
+mod Caller {
+    public static u64 Run(string key) {
+        let reply = Imports.Values();
+        if (reply.IsErr()) { return 0u64; }
+        let values = reply.Unwrap();
+        if (values.Count == 0) { return 1u64; }
+        let forwarded = Imports.Consume(in values);
+        if (forwarded.IsErr()) { return 2u64; }
+        let mut authored = new Dictionary<string, u64>();
+        authored.Add(key, 17u64);
+        let sent = Imports.Consume(in authored);
+        if (sent.IsErr()) { return 3u64; }
+        let nested = Imports.Nested();
+        if (nested.IsErr()) { return 4u64; }
+        let rows = nested.Unwrap();
+        if (rows.Count == 0) { return 5u64; }
+        let nestedSent = Imports.ConsumeNested(in rows);
+        if (nestedSent.IsErr()) { return 6u64; }
+        return values[key] + forwarded.Unwrap() + sent.Unwrap() + rows[key][0] + nestedSent.Unwrap();
+    }
+}
+"#,
+    }];
+    let output = lower_project_with_imports(&files, &specs).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(output.code.contains("Cow::Borrowed"));
+    assert!(output.code.contains("HashMap"));
+    assert!(!output.code.contains(".clone()"));
+    assert!(output.prelude().contains("call_export_result"));
+}

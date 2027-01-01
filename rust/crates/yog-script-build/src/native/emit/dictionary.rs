@@ -96,7 +96,11 @@ pub(super) fn construct(value: &Expr, types: &Types, scope: &Scope<'_>) -> Resul
     Ok(format!("<{layout}>::new()"))
 }
 
-fn place(receiver: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
+pub(in crate::native) fn place(
+    receiver: &Expr,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
     if let Some(field) = scope.instance_field(receiver, types) {
         return Ok(format!("self.{}", ident("f", field)?));
     }

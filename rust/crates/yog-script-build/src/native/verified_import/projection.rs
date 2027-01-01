@@ -2,7 +2,7 @@
 //! only a place in its immutable owner; it never becomes a movable YS value.
 use super::{Result, Scope, emit, record, scalar_type};
 use yog_codegen_ys::interop::{
-    EnumBinding, RecordBinding, RustLayout, RustScalar, RustTupleElement,
+    CollectionLayout, EnumBinding, RecordBinding, RustLayout, RustScalar, RustTupleElement,
 };
 use yog_data::schema::ShapeNode;
 use yog_script_analyze::{
@@ -35,32 +35,46 @@ pub(super) fn borrow_record(
     }))
 }
 
-/// A decoded list can be lent directly to another exact provider contract.
+/// A decoded collection can be lent directly to another exact provider contract.
 /// The owned reply storage remains alive for the synchronous request.
-pub(super) fn borrow_list(
+pub(super) fn borrow_collection(
     e: &Expr,
+    collection: CollectionLayout,
     element: &RustLayout,
     shape: &ShapeNode,
     types: &Types,
     scope: &Scope<'_>,
 ) -> Option<Result<String>> {
     Some(project(e, types, scope)?.and_then(|projection| {
-        if !matches!(projection.kind, Kind::Sequence { element: actual, shape: Some(actual_shape), bytes: false } if actual == element && actual_shape == shape)
+        if !projection
+            .kind
+            .collection_matches(collection, element, shape)
         {
-            return Err("verified list request requires its exact owned decoded element layout".into());
+            return Err("verified collection requires its exact decoded element layout".into());
         }
-        Ok(format!(
-            "::std::borrow::Cow::Borrowed(({}).{}())",
-            projection.place,
-            if projection.borrowed_text { "as_ref" } else { "as_slice" }
-        ))
+        let storage = match collection {
+            CollectionLayout::List => format!(
+                "({}).{}()",
+                projection.place,
+                if projection.borrowed_text {
+                    "as_ref"
+                } else {
+                    "as_slice"
+                }
+            ),
+            CollectionLayout::Map => {
+                format!("::std::borrow::Borrow::borrow(&({}))", projection.place)
+            }
+        };
+        Ok(format!("::std::borrow::Cow::Borrowed({storage})"))
     }))
 }
 
-/// A nullable decoded list retains the original Option and lends its
+/// A nullable decoded collection retains the original Option and lends its
 /// storage only when present. Null and an empty collection stay distinct.
-pub(super) fn borrow_optional_list(
+pub(super) fn borrow_optional_collection(
     e: &Expr,
+    collection: CollectionLayout,
     element: &RustLayout,
     shape: &ShapeNode,
     types: &Types,
@@ -77,14 +91,18 @@ pub(super) fn borrow_optional_list(
     }
     let (_, kind) = root_compounds(scope).find(|(_, kind)| kind.checked(item, scope))?;
     Some((|| {
-        if !matches!(kind, Kind::Sequence { element: actual, shape: Some(actual_shape), bytes: false }
-            if actual == element && actual_shape == shape)
-        {
-            return Err("verified nullable list requires its exact decoded element layout".into());
+        if !kind.collection_matches(collection, element, shape) {
+            return Err(
+                "verified nullable collection requires its exact decoded element layout".into(),
+            );
         }
         let place = emit::ident("v", owner)?;
+        let (name, storage) = match collection {
+            CollectionLayout::List => ("list", "list.as_slice()"),
+            CollectionLayout::Map => ("map", "map"),
+        };
         Ok(format!(
-            "({place}).as_ref().map(|list| ::std::borrow::Cow::Borrowed(list.as_slice()))"
+            "({place}).as_ref().map(|{name}| ::std::borrow::Cow::Borrowed({storage}))"
         ))
     })())
 }
@@ -100,6 +118,10 @@ enum Kind<'a> {
         shape: Option<&'a ShapeNode>,
         bytes: bool,
     },
+    Map {
+        element: &'a RustLayout,
+        shape: &'a ShapeNode,
+    },
     Tuple(&'a [RustTupleElement]),
     Nullable {
         item: &'a RustLayout,
@@ -109,6 +131,32 @@ enum Kind<'a> {
 }
 
 impl<'a> Kind<'a> {
+    fn collection_matches(
+        self,
+        collection: CollectionLayout,
+        element: &RustLayout,
+        shape: &ShapeNode,
+    ) -> bool {
+        match (collection, self) {
+            (
+                CollectionLayout::List,
+                Self::Sequence {
+                    element: actual,
+                    shape: Some(actual_shape),
+                    bytes: false,
+                },
+            )
+            | (
+                CollectionLayout::Map,
+                Self::Map {
+                    element: actual,
+                    shape: actual_shape,
+                },
+            ) => actual == element && actual_shape == shape,
+            _ => false,
+        }
+    }
+
     fn layout(
         layout: &'a RustLayout,
         shape: Option<&'a ShapeNode>,
@@ -164,6 +212,13 @@ impl<'a> Kind<'a> {
                 }
                 _ => Err("unverified native collection wire shape".into()),
             },
+            RustLayout::Map { of } => match shape {
+                Some(ShapeNode::Map { of: item }) => Ok(Self::Map {
+                    element: of,
+                    shape: item,
+                }),
+                _ => Err("unverified native dictionary wire shape".into()),
+            },
             RustLayout::Tuple { items } => {
                 if matches!(shape, Some(ShapeNode::List { of }) if matches!(of.as_ref(), ShapeNode::Any))
                 {
@@ -214,6 +269,14 @@ impl<'a> Kind<'a> {
                     _ => false,
                 }
             }
+            Self::Map { element, shape } => scope
+                .collections
+                .written_dictionary(value)
+                .is_some_and(|(key, item)| {
+                    emit::text::written_string(key)
+                        && Self::layout(element, Some(shape), scope)
+                            .is_ok_and(|kind| kind.written(item, scope))
+                }),
             Self::Tuple(items) => matches!(&value.kind, TypeKind::Tuple(types)
                 if types.len() == items.len() && items.iter().zip(types).all(|(item, (ty, _))|
                     Self::layout(&item.layout, Some(&item.shape.root), scope)
@@ -236,6 +299,16 @@ impl<'a> Kind<'a> {
             Self::Count => value == &Type::I32,
             Self::Nullable { item, shape } => matches!(value, Type::Nullable(ty)
                 if Self::layout(item, Some(shape), scope).is_ok_and(|kind| kind.checked(ty, scope))),
+            Self::Map { element, shape } => {
+                scope
+                    .collections
+                    .dictionary(value)
+                    .is_some_and(|(key, item)| {
+                        key == &Type::String
+                            && Self::layout(element, Some(shape), scope)
+                                .is_ok_and(|kind| kind.checked(item, scope))
+                    })
+            }
             Self::Tuple(items) => matches!(value, Type::Tuple(types, _)
                 if types.len() == items.len() && items.iter().zip(types).all(|(item, ty)|
                     Self::layout(&item.layout, Some(&item.shape.root), scope)
@@ -282,15 +355,16 @@ fn root_compounds<'a, 's>(
                 }
                 (layout, shape) => (layout, shape),
             };
-            if !matches!(layout, RustLayout::UnitEnum { .. })
-                && !matches!(
-                    (layout, shape),
-                    (
-                        RustLayout::List { .. } | RustLayout::Tuple { .. },
-                        ShapeNode::List { .. }
-                    )
-                )
-            {
+            if !matches!(
+                layout,
+                RustLayout::UnitEnum { .. } | RustLayout::Record { .. }
+            ) && !matches!(
+                (layout, shape),
+                (
+                    RustLayout::List { .. } | RustLayout::Tuple { .. },
+                    ShapeNode::List { .. }
+                ) | (RustLayout::Map { .. }, ShapeNode::Map { .. })
+            ) {
                 return None;
             }
             Some((
@@ -337,7 +411,11 @@ impl Projection<'_> {
                 item: RustLayout::Scalar { scalar },
                 ..
             } if scalar_type(*scalar).is_some() => Ok(self.place),
-            Kind::Record(_) | Kind::Sequence { .. } | Kind::Tuple(_) | Kind::Nullable { .. } => {
+            Kind::Record(_)
+            | Kind::Sequence { .. }
+            | Kind::Map { .. }
+            | Kind::Tuple(_)
+            | Kind::Nullable { .. } => {
                 Err("verified Rust compound cannot escape its lexical projections".into())
             }
         }
@@ -515,7 +593,14 @@ fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Proj
                         ),
                     )
                 }
-                Kind::Sequence { .. } => {
+                Kind::Map { .. } if name.text == members::COUNT => (
+                    Kind::Count,
+                    format!(
+                        "i32::try_from(({}).len()).expect(\"collection count exceeds i32\")",
+                        previous.place
+                    ),
+                ),
+                Kind::Sequence { .. } | Kind::Map { .. } => {
                     return Some(Err("unsupported verified native collection property".into()));
                 }
                 // Text and numeric operations use the existing typed emitters.
@@ -544,23 +629,32 @@ fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Proj
                 Err(error) => return Some(Err(error)),
             };
             Some((|| {
-                let Kind::Sequence { element, shape, .. } = previous.kind else {
-                    return Err("verified native indexing requires a list or byte array".into());
-                };
                 let [index] = args.as_slice() else {
                     return Err("verified native indexing requires one index".into());
                 };
-                if types.of(index) != Some(&Type::I32)
+                let (element, shape, key) = match previous.kind {
+                    Kind::Sequence { element, shape, .. } => (element, shape, Type::I32),
+                    Kind::Map { element, shape } => (element, Some(shape), Type::String),
+                    _ => return Err("verified native indexing requires a collection".into()),
+                };
+                if types.of(index) != Some(&key)
                     || types.conversion(index).is_some()
                     || types.recast(index).is_some()
                 {
-                    return Err("verified native index requires exact i32".into());
+                    return Err("verified native index requires exact key type".into());
                 }
                 let index = emit::expression(index, types, scope)?;
-                let place = format!(
-                    "({})[usize::try_from({index}).expect(\"negative collection index\")]",
-                    previous.place
-                );
+                let place = if key == Type::String {
+                    format!(
+                        "({})[::std::convert::AsRef::<str>::as_ref(&({index}))]",
+                        previous.place
+                    )
+                } else {
+                    format!(
+                        "({})[usize::try_from({index}).expect(\"negative collection index\")]",
+                        previous.place
+                    )
+                };
                 let kind = Kind::layout(element, shape, scope)?;
                 checked(
                     e,

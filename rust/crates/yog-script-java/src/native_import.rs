@@ -9,8 +9,9 @@ use yog_script_analyze::{
 use yog_script_ids::{
     java::{CLASS_LITERAL, NEW, RETURN},
     jvm::{
-        EXPORT_ARRAY, EXPORT_CALL, EXPORT_OPTIONAL, EXPORT_RECORD, EXPORT_RESULT, EXPORT_SCALAR,
-        EXPORT_TRY_CALL, EXPORT_TYPE, OBJECT, RESULT_CLASS,
+        EXPORT_ARRAY, EXPORT_CALL, EXPORT_CALL_VALUE, EXPORT_OPTIONAL, EXPORT_RECORD,
+        EXPORT_RESULT, EXPORT_SCALAR, EXPORT_TRY_CALL, EXPORT_TYPE, EXPORT_VALUE, OBJECT,
+        RESULT_CLASS,
     },
 };
 
@@ -88,13 +89,20 @@ impl Gen<'_> {
                 .is_some_and(|t| self.export_result(t).is_some());
         // Result<T,E> carries its own component classes, preserving the
         // typed return without an unchecked conversion from an erased Class.
-        let result_class = if direct_result {
+        let direct_collection = !direct_result
+            && method
+                .ret
+                .as_ref()
+                .is_some_and(|t| self.collection_value(t).is_some());
+        let result_class = if direct_result || direct_collection {
             String::new()
         } else {
             format!(", {class}{CLASS_LITERAL}")
         };
         let entry = if transport == Transport::Optional {
             EXPORT_TRY_CALL
+        } else if direct_collection {
+            EXPORT_CALL_VALUE
         } else {
             EXPORT_CALL
         };
@@ -118,6 +126,9 @@ impl Gen<'_> {
         }
         if let Some(result) = self.export_result(t) {
             return Some(result);
+        }
+        if let Some(collection) = self.collection_value(t) {
+            return Some(collection);
         }
         match &t.kind {
             TypeKind::Nullable(item)
@@ -166,6 +177,62 @@ impl Gen<'_> {
             _ => None,
         }
     }
+    /// One recursive typed description for all supported concrete collection values.
+    /// No erased class literals for generic lists or dictionaries.
+    fn collection_value(&self, t: &Written) -> Option<String> {
+        use yog_script_ids::system::{DICTIONARY, LIST};
+        if let TypeKind::Nullable(item) = &t.kind {
+            return Some(format!(
+                "{EXPORT_VALUE}.optional({})",
+                self.collection_value(item)?
+            ));
+        }
+        let TypeKind::Path { path, args } = &t.kind else {
+            return None;
+        };
+        let name = &path.last()?.text;
+        if path.len() != 1
+            && !matches!(path.as_slice(), [system, collections, generic, _]
+                if system.text == "System" && collections.text == "Collections" && generic.text == "Generic")
+        {
+            return None;
+        }
+        let entry = self.index.place(name, args.len());
+        let (factory, item) = match (name.as_str(), args.as_slice()) {
+            (LIST, [item]) if entry == "dev.yog.script.collections.generic.List" => ("list", item),
+            (DICTIONARY, [key, item])
+                if entry == "dev.yog.script.collections.generic.Dictionary"
+                    && scalar(key) == Some("STRING") =>
+            {
+                ("map", item)
+            }
+            _ => return None,
+        };
+        Some(format!(
+            "{EXPORT_VALUE}.{factory}({})",
+            self.recursive_value(item)?
+        ))
+    }
+
+    fn recursive_value(&self, t: &Written) -> Option<String> {
+        if let Some(kind) = scalar(t) {
+            let class = self.written(t, true);
+            return Some(format!(
+                "{EXPORT_VALUE}.scalar({EXPORT_SCALAR}.{kind}, {class}{CLASS_LITERAL})"
+            ));
+        }
+        if let TypeKind::Nullable(item) = &t.kind {
+            if matches!(item.kind, TypeKind::Nullable(_)) || scalar(item) == Some("UNIT") {
+                return None;
+            }
+            return Some(format!(
+                "{EXPORT_VALUE}.optional({})",
+                self.recursive_value(item)?
+            ));
+        }
+        self.collection_value(t)
+    }
+
     /// The intrinsic Result maps to Substrate Data's tagged singleton map.
     /// Use the resolved library type, not a user-defined enum with this name.
     fn export_result(&self, t: &Written) -> Option<String> {
@@ -183,8 +250,15 @@ impl Gen<'_> {
         if self.index.place(yog_script_ids::system::RESULT, 2) != RESULT_CLASS {
             return None;
         }
-        let (ok_kind, nullable_ok) = result_scalar(ok)?;
-        let (error_kind, nullable_error) = result_scalar(error)?;
+        let (Some((ok_kind, nullable_ok)), Some((error_kind, nullable_error))) =
+            (result_scalar(ok), result_scalar(error))
+        else {
+            return Some(format!(
+                "{EXPORT_RESULT}.of({}, {})",
+                self.recursive_value(ok)?,
+                self.recursive_value(error)?
+            ));
+        };
         let ok_class = self.written(ok, true);
         let error_class = self.written(error, true);
         let nullable = if nullable_ok || nullable_error {

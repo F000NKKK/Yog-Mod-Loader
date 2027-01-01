@@ -58,6 +58,12 @@ fn canonical_value(shape: &Shape, value: &ValueRef<'_>) -> bool {
             let item = item();
             values.iter().all(|value| canonical_value(&item, value))
         }
+        (Shape::Map(item), ValueRef::Map(entries)) => {
+            let item = item();
+            entries
+                .iter()
+                .all(|(_, value)| canonical_value(&item, value))
+        }
         (Shape::Optional(item), _) => {
             let item = item();
             // Nested optional and unit/Any collapse distinct cases on this

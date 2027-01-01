@@ -5,7 +5,9 @@ use super::{
     emit::{self, Scope},
     import_plan::Carriers,
 };
-use yog_codegen_ys::interop::{EnumBinding, FieldBinding, RecordBinding, RustLayout};
+use yog_codegen_ys::interop::{
+    CollectionLayout, EnumBinding, FieldBinding, RecordBinding, RustLayout,
+};
 use yog_data::schema::ShapeNode;
 use yog_script_analyze::{
     MethodUse, Type, Types,
@@ -110,7 +112,10 @@ fn loanable(layout: &RustLayout) -> bool {
         RustLayout::Scalar { scalar } => scalar_type(*scalar).is_some(),
         RustLayout::UnitEnum { .. } => true,
         RustLayout::Record { fields, .. } => fields.iter().all(|field| loanable(&field.layout)),
-        RustLayout::Optional { .. } | RustLayout::List { .. } | RustLayout::Tuple { .. } => false,
+        RustLayout::Optional { .. }
+        | RustLayout::List { .. }
+        | RustLayout::Map { .. }
+        | RustLayout::Tuple { .. } => false,
     }
 }
 
@@ -484,7 +489,7 @@ impl<'a, 's> Arguments<'a, 's> {
                             && (matches!(of.as_ref(), RustLayout::Scalar { scalar }
                                 if scalar_type(*scalar).as_ref() == Some(item.as_ref())
                                 && (emit::local_scalar(item).is_ok() || item.as_ref() == &Type::String))
-                                || field.list_request().is_some_and(|(_, _, optional)| optional))
+                                || field.collection_request().is_some_and(|(_, _, _, optional)| optional))
                     }
                     _ => false,
                 };
@@ -507,27 +512,28 @@ impl<'a, 's> Arguments<'a, 's> {
     }
 
     fn request_value(&self, arg: &Arg, field: &FieldBinding) -> Result<String> {
-        if let Some((element, shape, optional)) = field.list_request() {
+        if let Some((collection, element, shape, optional)) = field.collection_request() {
             if arg.name.is_some()
                 || !matches!(arg.pass, None | Some(Pass::In | Pass::Move))
                 || self.types.conversion(&arg.value).is_some()
                 || self.types.recast(&arg.value).is_some()
             {
-                return Err("verified Rust list import requires an exact readonly argument or explicit owned move".into());
+                return Err("verified collection import requires an exact readonly argument or explicit owned move".into());
             }
             if optional {
                 if matches!(arg.value.kind, ExprKind::Null) {
                     return Ok("None".into());
                 }
                 if arg.pass != Some(Pass::Move)
-                    && let Some(projected) = projection::borrow_optional_list(
-                        &arg.value, element, shape, self.types, self.scope,
+                    && let Some(projected) = projection::borrow_optional_collection(
+                        &arg.value, collection, element, shape, self.types, self.scope,
                     )
                 {
                     return projected;
                 }
             }
-            let storage = self.list_value(&arg.value, element, shape, arg.pass)?;
+            let storage =
+                self.collection_value(&arg.value, collection, element, shape, arg.pass)?;
             return Ok(if optional {
                 format!("Some({storage})")
             } else {
@@ -537,18 +543,50 @@ impl<'a, 's> Arguments<'a, 's> {
         self.value(arg, &field.layout)
     }
 
-    fn list_value(
+    fn collection_value(
         &self,
         value: &Expr,
+        collection: CollectionLayout,
         element: &RustLayout,
         shape: &ShapeNode,
         pass: Option<Pass>,
     ) -> Result<String> {
         if pass != Some(Pass::Move)
-            && let Some(projected) =
-                projection::borrow_list(value, element, shape, self.types, self.scope)
+            && let Some(projected) = projection::borrow_collection(
+                value, collection, element, shape, self.types, self.scope,
+            )
         {
             return projected;
+        }
+        if collection == CollectionLayout::Map {
+            let Some((key, expected)) = self
+                .types
+                .of(value)
+                .and_then(|ty| self.scope.collections.dictionary(ty))
+            else {
+                return Err("verified map request requires an exact concrete Dictionary".into());
+            };
+            if key != &Type::String
+                || authored_list_element(element, expected, self.scope).is_none()
+            {
+                return Err(
+                    "verified dictionary requires its exact string key and value layout".into(),
+                );
+            }
+            let storage = emit::dictionary::layout(key, expected, self.scope)?;
+            let place = emit::dictionary::place(value, self.types, self.scope)?;
+            if pass == Some(Pass::Move) {
+                if !matches!(value.kind, ExprKind::Ident(_))
+                    || !self.types.is_local(value)
+                    || self.scope.borrowed_parameter(value, self.types)
+                {
+                    return Err("verified dictionary move requires an exact owned local".into());
+                }
+                return Ok(format!("::std::borrow::Cow::<{storage}>::Owned({place})"));
+            }
+            return Ok(format!(
+                "::std::borrow::Cow::<{storage}>::Borrowed(::std::borrow::Borrow::borrow(&({place})))"
+            ));
         }
         // A concrete authored List may lend its exact scalar or owned tuple
         // storage. Wire tuples are positional; element names are source-only.
@@ -706,7 +744,7 @@ impl<'a, 's> Arguments<'a, 's> {
             .enumerate()
             .map(|(i, field)| {
                 let place = format!("({owner}).part_{i}");
-                if let Some((_, _, optional)) = field.list_request() {
+                if let Some((_, _, _, optional)) = field.collection_request() {
                     return Ok(if optional {
                         format!("({place}).as_ref().map(|list| ::std::borrow::Cow::Borrowed(list.as_ref()))")
                     } else {

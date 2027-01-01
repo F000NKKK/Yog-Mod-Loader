@@ -482,3 +482,29 @@ static u8 Level(u8 channel, u8 fallback) {
         assert!(checked.problems.iter().any(|p| p.is_error()), "{invalid}");
     }
 }
+
+#[test]
+fn rust_export_collections_use_a_recursive_typed_contract() {
+    let source = r#"
+using Yog.Native;
+using System.Collections.Generic;
+[Import("probe:map")] static extern Result<Dictionary<string, List<u64?>>, string> Read(in Dictionary<string, List<u64?>> values);
+[TryImport("probe:nullable")] static extern Result<List<Dictionary<string, u16>?>?, string>? Maybe();
+[Import("probe:list")] static extern List<u8> Direct(in List<u8> values);
+"#;
+    let checked = yog_script_analyze::check("T.ys", source);
+    assert!(checked.problems.is_empty(), "{:#?}", checked.problems);
+    let java = yog_script_java::compile("T.ys", source, &checked, "p")
+        .unwrap_or_else(|p| panic!("{p:#?}"))
+        .source;
+    for want in [
+        "YogExportValue.map(dev.yog.api.YogExportValue.list(dev.yog.api.YogExportValue.optional(dev.yog.api.YogExportValue.scalar(dev.yog.api.YogExportScalar.U64, Long.class))))",
+        "YogExportValue.list(dev.yog.api.YogExportValue.optional(dev.yog.api.YogExportValue.map(dev.yog.api.YogExportValue.scalar(dev.yog.api.YogExportScalar.U16, Integer.class))))",
+        "YogExportResult.of(",
+        "YogExportCalls.tryCall(",
+        "YogExportCalls.callValue(",
+    ] {
+        assert!(java.contains(want), "missing {want}: {java}");
+    }
+    assert!(!java.contains(">.class"), "{java}");
+}

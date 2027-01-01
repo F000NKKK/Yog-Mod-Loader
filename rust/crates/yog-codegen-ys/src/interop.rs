@@ -49,10 +49,17 @@ pub struct FieldBinding {
     pub range: Option<[f64; 2]>,
 }
 
+/// The supported collection forms share the same exact element contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CollectionLayout {
+    List,
+    Map,
+}
+
 impl FieldBinding {
-    /// Exact ordinary list element and its nullable request envelope. Packed
-    /// bytes are a distinct contract, never inferred from the Rust layout.
-    pub fn list_request(&self) -> Option<(&RustLayout, &ShapeNode, bool)> {
+    /// The exact collection, element and nullable request envelope. Packed
+    /// bytes remain distinct from an ordinary list.
+    pub fn collection_request(&self) -> Option<(CollectionLayout, &RustLayout, &ShapeNode, bool)> {
         let (layout, shape, optional) = match (&self.layout, &self.shape) {
             (RustLayout::Optional { of }, ShapeNode::Optional { of: shape }) => {
                 (of.as_ref(), shape.as_ref(), true)
@@ -60,9 +67,20 @@ impl FieldBinding {
             (layout, shape) => (layout, shape, false),
         };
         match (layout, shape) {
-            (RustLayout::List { of }, ShapeNode::List { of: shape }) => Some((of, shape, optional)),
+            (RustLayout::List { of }, ShapeNode::List { of: shape }) => {
+                Some((CollectionLayout::List, of, shape, optional))
+            }
+            (RustLayout::Map { of }, ShapeNode::Map { of: shape }) => {
+                Some((CollectionLayout::Map, of, shape, optional))
+            }
             _ => None,
         }
+    }
+
+    /// Exact ordinary list request; existing list-only callers retain their contract.
+    pub fn list_request(&self) -> Option<(&RustLayout, &ShapeNode, bool)> {
+        let (kind, element, shape, optional) = self.collection_request()?;
+        (kind == CollectionLayout::List).then_some((element, shape, optional))
     }
 
     /// The nonnullable ordinary list element, retained for consumers that
@@ -73,7 +91,7 @@ impl FieldBinding {
     }
 
     fn parameter_source(&self) -> String {
-        if self.list_request().is_some() {
+        if self.collection_request().is_some() {
             format!(
                 "{} {} {}",
                 words::r#in::WORD.text,
@@ -543,6 +561,17 @@ impl Builder {
                 }
                 _ => Err("list wire shape mismatch".into()),
             },
+            RustLayout::Map { of } => {
+                let ShapeNode::Map { of: shape } = node else {
+                    return Err("dictionary wire shape mismatch".into());
+                };
+                Ok(format!(
+                    "{}<{}, {}>",
+                    system::DICTIONARY,
+                    words::string::WORD.text,
+                    self.ty(of, doc, shape, false)?
+                ))
+            }
             RustLayout::Tuple { items } => {
                 if !(2..=4).contains(&items.len())
                     || !matches!(node, ShapeNode::List { of } if matches!(of.as_ref(), ShapeNode::Any))
@@ -666,7 +695,10 @@ impl Builder {
 }
 
 fn collection_using(source: &str) -> String {
-    if source.contains(&format!("{}<", system::LIST)) {
+    if [system::LIST, system::DICTIONARY]
+        .iter()
+        .any(|name| source.contains(&format!("{name}<")))
+    {
         format!("using {};\n", system::COLLECTIONS_GENERIC.join("."))
     } else {
         String::new()
@@ -753,6 +785,55 @@ mod tests {
             pub fn mode(value: WireMode) -> ::std::result::Result<WireMode, String>;
             pub fn singleton(value: u8) -> ::std::result::Result<u8, String>;
         }
+    }
+
+    import! {
+        from "map-probe" {
+            pub fn exchange(values: ::std::collections::HashMap<String, Option<Vec<u64>>>) -> ::std::result::Result<::std::collections::BTreeMap<String, Option<Vec<u64>>>, String>;
+        }
+    }
+
+    #[test]
+    fn exact_nested_map_uses_shared_collection_contract() {
+        let metadata = map_probe::__yog_import_metadata();
+        let decoded: ImportMetadata = yog_data::read_bytes(&yog_data::to_bytes(&metadata)).unwrap();
+        assert_eq!(decoded, metadata);
+        let binding = result_binding(
+            &decoded.contracts[0],
+            &decoded.requests[0],
+            &decoded.result_contracts[0],
+            &decoded.result_layouts[0],
+            "MapProbe",
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            binding.method_source(),
+            "[TryImport(\"map-probe:exchange\")]\npublic static extern Result<Dictionary<string, List<u64>?>, string>? Exchange(in Dictionary<string, List<u64>?> values);"
+        );
+        let (kind, element, shape, optional) = binding.parameters[0].collection_request().unwrap();
+        assert_eq!(kind, CollectionLayout::Map);
+        assert!(matches!(element, RustLayout::Optional { .. }));
+        assert!(matches!(shape, ShapeNode::Optional { .. }));
+        assert!(!optional);
+
+        // The metadata must not claim a list and a map accept the same wire shape.
+        let mut bad = decoded.requests[0].clone();
+        let RustLayout::Map { of } = &bad.parameters[0].layout else {
+            panic!("expected dictionary metadata");
+        };
+        bad.parameters[0].layout = RustLayout::List { of: of.clone() };
+        assert!(
+            result_binding(
+                &decoded.contracts[0],
+                &bad,
+                &decoded.result_contracts[0],
+                &decoded.result_layouts[0],
+                "MapProbe",
+                true,
+            )
+            .is_err()
+        );
     }
 
     fn contracts(

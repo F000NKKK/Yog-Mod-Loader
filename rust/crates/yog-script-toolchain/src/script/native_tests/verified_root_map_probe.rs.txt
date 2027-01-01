@@ -1,0 +1,43 @@
+use std::collections::{BTreeMap, HashMap};
+use yog_api::{Registry, yog_export, yog_data::Schema};
+static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+#[yog_export]
+fn values(key: String) -> Result<HashMap<String,u64>,String> {
+    Ok(HashMap::from([(key,u64::MAX)]))
+}
+#[yog_export]
+fn consume(values: HashMap<String,u64>) -> Result<u64,String> {
+    assert_eq!(values.len(),1);
+    Ok(*values.values().next().unwrap())
+}
+#[yog_export]
+fn nested(key: String) -> Result<BTreeMap<String,Vec<u64>>,String> {
+    Ok(BTreeMap::from([(key,vec![0,u64::MAX])]))
+}
+#[yog_export]
+fn consume_nested(values: BTreeMap<String,Vec<u64>>) -> Result<u64,String> {
+    assert_eq!(values.len(),1);
+    let value = values.values().next().unwrap();
+    assert_eq!(value,[0,u64::MAX].as_slice());
+    Ok(value[1])
+}
+unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *const YogReply) -> YogStatus {
+    let entry = PROVIDERS.lock().unwrap().iter().find(|(at, _, _)| *at == id).copied();
+    if let Some((_, ctx, handler)) = entry {
+        CALLS.fetch_add(1,Ordering::Relaxed);
+        unsafe { handler(ctx as *mut c_void, bytes, reply) }
+    } else { status::NO_HANDLER }
+}
+fn main() {
+    let mut registry = unsafe { Registry::from_raw(&API) };
+    for entry in yog_api::__yog_export_registry().lock().iter() {
+        registry.provide_export("root-map-probe",entry);
+    }
+    CALLS.store(0,Ordering::Relaxed);
+    for key in ["","comment","_","$","_hidden","$value","世界🌍","a\0b"] {
+        assert!(ys_Run(key), "map key lost: {key:?}");
+    }
+    assert_eq!(CALLS.load(Ordering::Relaxed),40);
+    println!("PASS 40 exact map provider calls");
+}

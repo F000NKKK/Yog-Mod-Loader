@@ -27,9 +27,23 @@ public final class YogExportCalls {
         return result.cast(readReply(callFrame(address, parameters, values), reply));
     }
 
+    /** A recursive collection reply carries its own exact generic layout. */
+    public static <T> T callValue(String address, YogExportType[] parameters, Object[] values,
+                                  YogExportValue<T> reply) {
+        YogFrame.Unpacker in = callFrame(address, parameters, values);
+        T value = reply.unpack(in);
+        in.finish();
+        return value;
+    }
+
     /** A typed Result does not require an unchecked Java generic cast. */
     public static <T, E> Result<T, E> call(String address, YogExportType[] parameters,
                                              Object[] values, YogExportResult<T, E> reply) {
+        return call(address, parameters, values, (YogExportResultType<T,E>) reply);
+    }
+
+    public static <T,E> Result<T,E> call(String address, YogExportType[] parameters,
+            Object[] values, YogExportResultType<T,E> reply) {
         YogFrame.Unpacker in = callFrame(address, parameters, values);
         Result<T, E> value = reply.unpack(in);
         in.finish();
@@ -39,10 +53,19 @@ public final class YogExportCalls {
     /** Optional transport, not an optional wire value. A received Err is retained. */
     public static <T, E> Result<T, E> tryCall(String address, YogExportType[] parameters,
                                                 Object[] values, YogExportResult<T, E> reply) {
+        return tryCall(address, parameters, values, (YogExportResultType<T,E>) reply);
+    }
+
+    public static <T,E> Result<T,E> tryCall(String address, YogExportType[] parameters,
+            Object[] values, YogExportResultType<T,E> reply) {
         return tryReadReply(request(address, parameters, values), reply);
     }
 
     static <T, E> Result<T, E> tryReadReply(YogMessage message, YogExportResult<T, E> reply) {
+        return tryReadReply(message, (YogExportResultType<T,E>) reply);
+    }
+
+    static <T,E> Result<T,E> tryReadReply(YogMessage message, YogExportResultType<T,E> reply) {
         if (!message.ok() || message.isEmpty()) return null;
         try {
             YogFrame.Unpacker in = message.frame();

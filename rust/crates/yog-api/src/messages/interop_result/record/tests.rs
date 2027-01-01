@@ -393,3 +393,36 @@ fn typed_record_checks_tuple_fields_and_nested_lists() {
     ];
     assert!(!Positional::canonical(&ValueRef::Map(MapRef(&duplicate))));
 }
+
+#[test]
+fn compound_maps_use_the_same_nested_schema_validation() {
+    use std::collections::BTreeMap;
+    #[derive(Debug, Clone, PartialEq, yog_data::Schema)]
+    #[data(crate = "yog_data")]
+    struct MapRecord {
+        entries: BTreeMap<String, Option<Vec<u64>>>,
+    }
+    let value = MapRecord {
+        entries: BTreeMap::from([
+            ("comment".to_owned(), Some(vec![u64::MAX])),
+            ("_".to_owned(), None),
+            ("$".to_owned(), Some(vec![])),
+        ]),
+    };
+    assert_eq!(
+        decoded::<MapRecord>(&Ok::<_, String>(value.clone()).to_bytes()),
+        Some(Ok(value.clone()))
+    );
+    assert_eq!(
+        decoded_list::<Vec<MapRecord>>(&Ok::<_, String>(vec![value.clone()]).to_bytes()),
+        Some(Ok(vec![value.clone()]))
+    );
+    let Value::Map(mut root) = value.write() else {
+        panic!("record")
+    };
+    let Some(Value::Map(entries)) = root.get_mut("entries") else {
+        panic!("map")
+    };
+    entries.insert("comment", Value::List(vec![Value::Bool(true)]));
+    assert!(decoded::<MapRecord>(&success(Value::Map(root))).is_none());
+}

@@ -2197,3 +2197,106 @@ fn ordinary_native_project_registers_authored_object_owner_routes() {
         Some("yog_script_native::register(registry);")
     );
 }
+
+yog_api::import! {
+    from "root-map-probe" {
+        pub fn values(key: String) -> std::result::Result<std::collections::HashMap<String, u64>, String>;
+        pub fn consume(values: std::collections::HashMap<String, u64>) -> std::result::Result<u64, String>;
+        pub fn nested(key: String) -> std::result::Result<std::collections::BTreeMap<String, Vec<u64>>, String>;
+        pub fn consume_nested(values: std::collections::BTreeMap<String, Vec<u64>>) -> std::result::Result<u64, String>;
+    }
+}
+
+#[test]
+fn verified_root_map_provider_roundtrip() {
+    use yog_script_build::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = root_map_probe::__yog_import_metadata();
+    let specs = [
+        "root-map-probe:values",
+        "root-map-probe:consume",
+        "root-map-probe:nested",
+        "root-map-probe:consume_nested",
+    ]
+    .map(|address| NativeImportSpec {
+        metadata: &metadata,
+        address,
+        class_name: "Imports",
+        optional_transport: false,
+    });
+    let program = r#"using System.Collections.Generic;
+mod Caller {
+    public static bool Run(string key) {
+        let reply = Imports.Values(key);
+        if (reply.IsErr()) { return false; }
+        let values = reply.Unwrap();
+        if (values.Count != 1 || values[key] != 18446744073709551615u64) { return false; }
+        let forwarded = Imports.Consume(in values);
+        if (forwarded.IsErr() || forwarded.Unwrap() != values[key]) { return false; }
+        let mut authored = new Dictionary<string, u64>();
+        authored.Add(key, 17u64);
+        let sent = Imports.Consume(in authored);
+        if (sent.IsErr() || sent.Unwrap() != 17u64) { return false; }
+        let nested = Imports.Nested(key);
+        if (nested.IsErr()) { return false; }
+        let rows = nested.Unwrap();
+        if (rows.Count != 1 || rows[key].Count != 2 || rows[key][0] != 0u64 || rows[key][1] != 18446744073709551615u64) { return false; }
+        let again = Imports.ConsumeNested(in rows);
+        return !again.IsErr() && again.Unwrap() == rows[key][1];
+    }
+}
+"#;
+    let output = lower_project_with_imports(
+        &[NativeSource {
+            name: "Caller.ys",
+            text: program,
+        }],
+        &specs,
+    )
+    .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(!output.code.contains(".clone()"));
+    let f = Fixture::new();
+    let api = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../yog-api")
+        .canonicalize()
+        .unwrap();
+    let abi = api.join("../yog-abi").canonicalize().unwrap();
+    let host = include_str!("native_tests/event_probe_host.rs.txt")
+        .replace("    call,\n", "    call: import_call,\n");
+    fs::write(
+        f.0.join("src/main.rs"),
+        format!(
+            "{}\n{host}\n{}",
+            output.code,
+            include_str!("native_tests/verified_root_map_probe.rs.txt")
+        ),
+    )
+    .unwrap();
+    fs::write(f.0.join(MANIFEST),format!("[package]\nname='verified-root-map-probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nyog-api={{path={:?}}}\nyog-abi={{path={:?}}}\n", api.to_string_lossy(),abi.to_string_lossy())).unwrap();
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"),
+        f.0.join("Cargo.lock"),
+    )
+    .unwrap();
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| f.0.join("target"))
+        .join("native-event-probe");
+    for profile in [&[][..], &["--release"][..]] {
+        let run = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .current_dir(&f.0)
+            .env("CARGO_TARGET_DIR", &target)
+            .args(["run", "--quiet"])
+            .args(profile)
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let report = String::from_utf8_lossy(&run.stdout);
+        assert!(report.contains("PASS 40 exact map provider calls"));
+        println!("{profile:?}: {report}");
+    }
+}

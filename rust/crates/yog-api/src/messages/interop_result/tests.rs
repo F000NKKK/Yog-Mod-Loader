@@ -152,3 +152,34 @@ fn canonical_tuple_reply_validates_each_position() {
         &ValueRef::Null
     ));
 }
+
+#[test]
+fn canonical_dictionary_results_preserve_exact_keys_and_nested_values() {
+    use std::collections::{BTreeMap, HashMap};
+    let value = BTreeMap::from([
+        ("comment".to_owned(), Some(vec![None, Some(u64::MAX)])),
+        ("_".to_owned(), None),
+        ("$".to_owned(), Some(vec![])),
+        ("世界🌍".to_owned(), Some(vec![Some(0)])),
+    ]);
+    assert_eq!(decoded(Ok::<_, String>(value.clone())), Ok(value.clone()));
+    let hash: HashMap<_, _> = value.into_iter().collect();
+    assert_eq!(decoded(Ok::<_, String>(hash.clone())), Ok(hash));
+    for payload in [
+        Value::Bool(true),
+        Value::List(vec![Value::Int(1)]),
+        Value::Map(
+            [("comment".to_owned(), Value::List(vec![Value::Bool(true)]))]
+                .into_iter()
+                .collect(),
+        ),
+    ] {
+        let reply = Value::Map([(RESULT_OK.to_owned(), payload)].into_iter().collect());
+        assert!(
+            WireResult::<HashMap<String, Option<Vec<Option<u64>>>>, String>::from_bytes(
+                &reply.to_bytes()
+            )
+            .is_none()
+        );
+    }
+}

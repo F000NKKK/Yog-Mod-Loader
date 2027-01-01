@@ -269,6 +269,38 @@ pub fn scalar_arrays(value: ScalarArrays) -> ScalarArrays {
     value
 }
 
+type NestedMap = std::collections::BTreeMap<String, Option<Vec<Option<u64>>>>;
+
+#[yog_export]
+pub fn collection_map(value: NestedMap) -> NestedMap {
+    if !value.is_empty() {
+        assert_eq!(value.len(), 7);
+        assert_eq!(value["comment"], Some(vec![None, Some(u64::MAX)]));
+        assert_eq!(value["_"], None);
+        assert_eq!(value["$"], Some(vec![]));
+        assert_eq!(value["世界🌍"], Some(vec![Some(0)]));
+        assert_eq!(value["\0"], Some(vec![Some(1)]));
+        assert_eq!(value["\u{e000}"], Some(vec![Some(2)]));
+        assert_eq!(value["🌍"], Some(vec![Some(3)]));
+    }
+    value
+}
+
+#[yog_export]
+pub fn collection_result(
+    value: Result<Option<NestedMap>, String>,
+) -> Result<Option<NestedMap>, String> {
+    value.map(|item| item.map(collection_map))
+}
+
+#[yog_export]
+pub fn collection_list(value: Vec<u64>) -> Vec<u64> {
+    for (i, item) in value.iter().enumerate() {
+        assert_eq!(*item, if i % 2 == 0 { u64::MAX } else { 0 });
+    }
+    value
+}
+
 fn serve(name: &str, payload: &[u8]) -> Vec<u8> {
     let registry = yog_api::__yog_export_registry().lock();
     let entry = registry
@@ -393,6 +425,18 @@ fn java_typed_frames_round_trip_through_actual_native_exports() {
         "scalar_arrays",
         "scalar_arrays",
         "scalar_arrays",
+        "collection_map",
+        "collection_map",
+        "collection_result",
+        "collection_result",
+        "collection_result",
+        "collection_result",
+        "collection_list",
+        "collection_list",
+        "collection_list",
+        "collection_list",
+        "collection_list",
+        "collection_list",
     ];
     let requests: Vec<_> = frames.lines().collect();
     assert_eq!(requests.len(), names.len());
@@ -401,8 +445,8 @@ fn java_typed_frames_round_trip_through_actual_native_exports() {
         .zip(requests)
         .map(|(name, frame)| {
             let reply = hex_encode(&serve(name, &hex_decode(frame)));
-            if name == "scalar_arrays" {
-                assert_eq!(reply, frame, "canonical array frame");
+            if name == "scalar_arrays" || name.starts_with("collection_") {
+                assert_eq!(reply, frame, "canonical collection frame: {name}");
             }
             reply
         })

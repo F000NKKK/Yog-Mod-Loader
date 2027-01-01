@@ -3,6 +3,11 @@
 mod record;
 pub use record::{call_export_list_result, call_export_record_result, canonical_export_record};
 
+use std::{
+    collections::{BTreeMap, HashMap},
+    hash::BuildHasher,
+};
+
 use yog_data::{
     Reader, Schema, Shape, Value, ValueRef,
     schema::{RESULT_ERR, RESULT_OK},
@@ -63,6 +68,22 @@ impl<T: ExportResultValue> ExportResultValue for Vec<T> {
             (Shape::List(_), ValueRef::List(values)) => values.iter().all(T::canonical),
             _ => false,
         }
+    }
+}
+
+fn canonical_map<T: ExportResultValue>(value: &ValueRef<'_>) -> bool {
+    matches!(value, ValueRef::Map(entries) if entries.0.iter().all(|(_, item)| T::canonical(item)))
+}
+
+impl<T: ExportResultValue> ExportResultValue for BTreeMap<String, T> {
+    fn canonical(value: &ValueRef<'_>) -> bool {
+        canonical_map::<T>(value)
+    }
+}
+
+impl<T: ExportResultValue, S: BuildHasher + Default> ExportResultValue for HashMap<String, T, S> {
+    fn canonical(value: &ValueRef<'_>) -> bool {
+        canonical_map::<T>(value)
     }
 }
 

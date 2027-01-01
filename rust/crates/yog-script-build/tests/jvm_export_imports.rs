@@ -142,3 +142,32 @@ static i32? Number(Result<Void, i32> result) => result.ErrorOrNull();
     };
     assert_eq!(value, "PASS");
 }
+
+#[test]
+fn recursive_collection_imports_compile_to_real_jvm_methods() {
+    let source = r#"
+using Yog.Native;
+using System.Collections.Generic;
+[Import("probe:map")] static extern Result<Dictionary<string, List<u64?>>, string> Read(in Dictionary<string, List<u64?>> values);
+[TryImport("probe:maybe")] static extern Result<List<Dictionary<string, u16>?>?, string>? Maybe();
+[Import("probe:direct")] static extern List<u8> Direct(in List<u8> values);
+"#;
+    let Some(value) = support::run(
+        &[("Imports.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> {
+            try {
+                var type = t.ImportsScript.class;
+                var read = type.getMethod("Read", dev.yog.script.collections.generic.Dictionary.class);
+                var maybe = type.getMethod("Maybe");
+                var direct = type.getMethod("Direct", dev.yog.script.collections.generic.List.class);
+                if (!read.getGenericReturnType().getTypeName().equals("dev.yog.script.Result<dev.yog.script.collections.generic.Dictionary<java.lang.String, dev.yog.script.collections.generic.List<java.lang.Long>>, java.lang.String>")) return read.toString();
+                if (!maybe.getGenericReturnType().getTypeName().equals("dev.yog.script.Result<dev.yog.script.collections.generic.List<dev.yog.script.collections.generic.Dictionary<java.lang.String, java.lang.Integer>>, java.lang.String>")) return maybe.toString();
+                if (!direct.getGenericReturnType().getTypeName().equals("dev.yog.script.collections.generic.List<java.lang.Integer>")) return direct.toString();
+                return "PASS";
+            } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(value, "PASS");
+}

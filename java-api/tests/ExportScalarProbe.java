@@ -5,6 +5,8 @@ import dev.yog.YogMessage;
 import dev.yog.data.YogData;
 import dev.yog.data.YogFrame;
 import dev.yog.script.Result;
+import dev.yog.script.collections.generic.Dictionary;
+import dev.yog.script.collections.generic.List;
 import java.util.Map;
 import java.util.HexFormat;
 
@@ -95,6 +97,50 @@ public final class ExportScalarProbe {
     private static final YogExportResult<Integer, String> OPTIONAL_BOTH_RESULT = new YogExportResult<>(
             YogExportScalar.U8, Integer.class, YogExportScalar.STRING, String.class, true, true);
 
+    private static final YogExportValue<Long> U64 = YogExportValue.scalar(YogExportScalar.U64, Long.class);
+    private static final YogExportValue<List<Long>> U64_LIST = YogExportValue.list(U64);
+    private static final YogExportValue<Dictionary<String,List<Long>>> NESTED_MAP =
+            YogExportValue.map(YogExportValue.optional(YogExportValue.list(YogExportValue.optional(U64))));
+    private static final YogExportResultType<Dictionary<String,List<Long>>,String> MAP_RESULT =
+            YogExportResult.of(YogExportValue.optional(NESTED_MAP),
+                    YogExportValue.scalar(YogExportScalar.STRING, String.class));
+
+    private static Dictionary<String,List<Long>> mapSample() {
+        var map = new Dictionary<String,List<Long>>();
+        map.Add("🌍", List.view(java.util.List.of(3L)));
+        map.Add("\uE000", List.view(java.util.List.of(2L)));
+        map.Add("世界🌍", List.view(java.util.List.of(0L)));
+        map.Add("$", new List<>());
+        map.Add("_", null);
+        map.Add("comment", List.view(java.util.Arrays.asList(null, -1L)));
+        map.Add("\0", List.view(java.util.List.of(1L)));
+        return map;
+    }
+
+    private static List<Long> listSample(int length) {
+        var values = new List<Long>();
+        for (int i = 0; i < length; i++) values.add(i % 2 == 0 ? -1L : 0L);
+        return values;
+    }
+
+    private static void collectionsRejected() {
+        // Erased generic Java callers can violate the checked source type.
+        var raw = new Dictionary<String, Object>();
+        raw.Add("value", new Object());
+        try {
+            NESTED_MAP.pack(new YogFrame.Packer(), raw);
+            throw new AssertionError("Wrong map carrier accepted");
+        } catch (IllegalArgumentException expected) { }
+        try {
+            U64_LIST.pack(new YogFrame.Packer(), List.view(java.util.List.of(1)));
+            throw new AssertionError("Wrong integer width carrier accepted");
+        } catch (IllegalArgumentException expected) { }
+        var invalid = new YogFrame.Packer();
+        invalid.putTagged(Map.of("ok", Map.of("value", java.util.List.of("not an integer"))));
+        if (YogExportCalls.tryReadReply(YogMessage.of(YogBus.OK, invalid.finish()), MAP_RESULT) != null)
+            throw new AssertionError("Wrong tagged nested payload accepted");
+    }
+
     public static void main(String[] args) {
         if (args.length == 0) {
             request(new YogExportScalar[0]);
@@ -129,6 +175,13 @@ public final class ExportScalarProbe {
             request(new YogExportType[]{OPTIONAL_BOTH_RESULT}, new Result.Err<Integer, String>(null));
             request(new YogExportType[]{SERVICE}, BOUNDARIES);
             for (int n : LENGTHS) request(new YogExportType[]{ARRAYS}, sample(n));
+            request(new YogExportType[]{NESTED_MAP}, mapSample());
+            request(new YogExportType[]{NESTED_MAP}, new Dictionary<String,List<Long>>());
+            request(new YogExportType[]{MAP_RESULT}, new Result.Ok<Dictionary<String,List<Long>>,String>(mapSample()));
+            request(new YogExportType[]{MAP_RESULT}, new Result.Ok<Dictionary<String,List<Long>>,String>(null));
+            request(new YogExportType[]{MAP_RESULT}, new Result.Ok<Dictionary<String,List<Long>>,String>(new Dictionary<>()));
+            request(new YogExportType[]{MAP_RESULT}, new Result.Err<Dictionary<String,List<Long>>,String>("@ошибка🌍"));
+            for (int n : LENGTHS) request(new YogExportType[]{U64_LIST}, listSample(n));
             return;
         }
         checkRead(args[0], YogExportScalar.U64, -1L);
@@ -183,6 +236,14 @@ public final class ExportScalarProbe {
         badOptional.putTagged(Map.of("ok", 256));
         if (YogExportCalls.tryReadReply(YogMessage.of(YogBus.OK, badOptional.finish()), OPTIONAL_BYTE_RESULT) != null)
             throw new AssertionError("Out-of-range nullable result accepted");
+        checkRead(args[30], NESTED_MAP, mapSample());
+        checkRead(args[31], NESTED_MAP, new Dictionary<String,List<Long>>());
+        checkRead(args[32], MAP_RESULT, new Result.Ok<Dictionary<String,List<Long>>,String>(mapSample()));
+        checkRead(args[33], MAP_RESULT, new Result.Ok<Dictionary<String,List<Long>>,String>(null));
+        checkRead(args[34], MAP_RESULT, new Result.Ok<Dictionary<String,List<Long>>,String>(new Dictionary<>()));
+        checkRead(args[35], MAP_RESULT, new Result.Err<Dictionary<String,List<Long>>,String>("@ошибка🌍"));
+        for (int i = 0; i < LENGTHS.length; i++) checkRead(args[36+i], U64_LIST, listSample(LENGTHS[i]));
+        collectionsRejected();
         optionalResultTransport(args);
         malformedResultRejected();
         malformedUnsignedRejected();
