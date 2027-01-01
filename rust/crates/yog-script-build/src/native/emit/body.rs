@@ -791,6 +791,11 @@ impl<'a> Body<'a> {
                     || super::owned::is_owned_class_call(e, self.types, &self.scope)
                     || self.types.method(e).is_some_and(|method| {
                         crate::native::rust_import::is_call(method, &self.scope)
+                            || method.owner.as_deref().is_some_and(|owner| {
+                                self.scope.mutating_value_methods.contains_key(owner)
+                                    || self.scope.value_static_methods.contains_key(owner)
+                                    || self.scope.value_methods.contains_key(owner)
+                            })
                             || self.scope.classes.is_some_and(|classes| {
                                 method
                                     .owner

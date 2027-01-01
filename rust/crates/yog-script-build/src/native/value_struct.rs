@@ -77,6 +77,17 @@ impl<'a> Structs<'a> {
                     .filter_map(|(&name, decl)| decl.has(Modifier::Readonly).then_some(name))
                     .collect(),
             );
+            scope.mutating_value_methods.insert(
+                name,
+                shape
+                    .methods
+                    .iter()
+                    .filter_map(|(&name, decl)| {
+                        (!decl.has(Modifier::Static) && !decl.has(Modifier::Readonly))
+                            .then_some(name)
+                    })
+                    .collect(),
+            );
             scope.value_static_methods.insert(
                 name,
                 shape
@@ -159,11 +170,14 @@ impl<'a> Structs<'a> {
             shape
                 .methods
                 .iter()
+                .filter_map(|(&name, decl)| (!decl.has(Modifier::Static)).then_some(name)),
+        );
+        method_scope.readonly_instance_methods.extend(
+            shape
+                .methods
+                .iter()
                 .filter_map(|(&name, decl)| decl.has(Modifier::Readonly).then_some(name)),
         );
-        method_scope
-            .readonly_instance_methods
-            .clone_from(&method_scope.instance_methods);
         method_scope.static_methods.extend(
             shape
                 .methods
@@ -216,11 +230,11 @@ fn shape<'a>(
     for member in body {
         let DeclKind::Field(field) = &member.kind else {
             if let DeclKind::Method(method) = &member.kind {
-                if member.has(Modifier::Static) == member.has(Modifier::Readonly)
+                if (member.has(Modifier::Static) && member.has(Modifier::Readonly))
                     || methods.insert(method.name.text.as_str(), member).is_some()
                 {
                     return Err(
-                        "native value struct method requires readonly or static and unique name"
+                        "native value struct method requires a unique name and valid receiver"
                             .into(),
                     );
                 }
@@ -339,7 +353,11 @@ impl emit::Scope<'_> {
     }
 
     fn struct_mutable_root(&self, place: &ast::Expr, types: &Types) -> bool {
+        if self.instance_receiver && self.instance_field(place, types).is_some() {
+            return !self.readonly_receiver;
+        }
         match &place.kind {
+            ast::ExprKind::This => self.instance_receiver && !self.readonly_receiver,
             ast::ExprKind::Ident(_) => types
                 .local_binding(place)
                 .is_some_and(|binding| self.mutable_struct_locals.contains(&binding)),

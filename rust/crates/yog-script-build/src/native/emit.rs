@@ -222,6 +222,7 @@ pub(super) struct Scope<'a> {
     pub value_constructor_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
     pub record_getters: BTreeMap<&'a str, BTreeSet<&'a str>>,
     pub value_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub mutating_value_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     pub value_static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
 }
 
@@ -801,7 +802,6 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
     match &e.kind {
         ExprKind::This
             if scope.instance_receiver
-                && scope.readonly_receiver
                 && scope
                     .struct_name(ty(types, e)?)
                     .is_some_and(|owner| scope.owner == Some(owner)) =>
@@ -1974,6 +1974,21 @@ fn call(
                         .is_some_and(|list| !collections::mutable_list_place(list, types, scope)))
                 {
                     return Err("native readonly owned field cannot be mutated".into());
+                }
+                format!("{}.", expression(expr, types, scope)?)
+            }
+            _ if scope.struct_name(ty(types, expr)?).is_some_and(|owner| {
+                method.owner.as_deref() == Some(owner)
+                    && scope
+                        .mutating_value_methods
+                        .get(owner)
+                        .is_some_and(|methods| methods.contains(name))
+            }) =>
+            {
+                if scope.struct_place(expr, types) != Some(true) {
+                    return Err(
+                        "native mutating value method requires a checked mutable place".into(),
+                    );
                 }
                 format!("{}.", expression(expr, types, scope)?)
             }

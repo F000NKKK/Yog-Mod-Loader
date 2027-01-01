@@ -393,8 +393,8 @@ impl<'a> Records<'a> {
         self.emitted_type(ty, types, scope)
     }
 
-    /// The same readonly/static expression-body rules apply to both inline
-    /// value carriers, without treating mutable structs as immutable records.
+    /// Share signature validation and native naming across inline values.
+    /// Immutable records keep expression-only methods; structs use checked bodies.
     pub(super) fn value_method_source<'b>(
         &self,
         member: &Decl,
@@ -403,7 +403,12 @@ impl<'a> Records<'a> {
         mut scope: emit::Scope<'b>,
     ) -> Result<String> {
         let is_static = member.has(Modifier::Static);
-        if is_static == member.has(Modifier::Readonly)
+        let is_readonly = member.has(Modifier::Readonly);
+        let is_struct = scope
+            .owner
+            .is_some_and(|name| scope.struct_fields.contains_key(name));
+        if (is_static && is_readonly)
+            || (!is_struct && !is_static && !is_readonly)
             || !member.attributes.is_empty()
             || member.modifiers.iter().any(|m| {
                 !matches!(
@@ -418,21 +423,23 @@ impl<'a> Records<'a> {
         {
             return Err("unsupported native value method signature".into());
         }
-        let ret = self.value_method_type(
-            method
-                .ret
-                .as_ref()
-                .ok_or("native value method requires a result")?,
-            &checked.types,
-            &scope,
-        )?;
-        let Some(MethodBody::Expr(value)) = &method.body else {
-            return Err("native value method requires an expression body".into());
-        };
+        let ret = method
+            .ret
+            .as_ref()
+            .map(|ret| self.value_method_type(ret, &checked.types, &scope))
+            .transpose()?
+            .or_else(|| is_struct.then(|| "()".to_owned()))
+            .ok_or("native record method requires a result")?;
+        let body = method
+            .body
+            .as_ref()
+            .ok_or("native value method requires a body")?;
         scope.record_parameters =
             Some(method.params.iter().map(|p| p.name.text.as_str()).collect());
         let mut params = if is_static {
-            if instance_access(value, &scope) {
+            if let MethodBody::Expr(value) = body
+                && instance_access(value, &scope)
+            {
                 return Err("native static value method cannot read an instance".into());
             }
             scope.instance_receiver = false;
@@ -441,7 +448,8 @@ impl<'a> Records<'a> {
             scope.properties.clear();
             Vec::new()
         } else {
-            vec!["&self".to_string()]
+            scope.readonly_receiver = is_readonly;
+            vec![if is_readonly { "&self" } else { "&mut self" }.to_owned()]
         };
         for param in &method.params {
             check_param(param)?;
@@ -451,21 +459,40 @@ impl<'a> Records<'a> {
                 self.value_method_type(&param.ty, &checked.types, &scope)?
             ))
         }
-        if scope.checked_type(
-            checked
-                .types
-                .of(value)
-                .ok_or("unchecked native value result")?,
-        )? != ret
-        {
-            return Err("native value method requires an exact result type".into());
-        }
         let inline = if is_static {
-            super::inline_policy::getter_hint(member, value, &checked.types, &scope)
+            if let MethodBody::Expr(value) = body {
+                super::inline_policy::getter_hint(member, value, &checked.types, &scope)
+            } else {
+                super::inline_policy::hint(member, method, &checked.types, &scope)
+            }
         } else {
             super::inline_policy::hint(member, method, &checked.types, &scope)
         };
-        let value = self.expression(value, checked, &scope)?;
+        let value = if is_struct {
+            // Ordinary value methods use the same checked statement emitter as classes.
+            // Unlike primary-constructor expressions, local bindings may shadow fields.
+            scope.record_parameters = None;
+            let mut emitter = emit::Body::new(&checked.types, &scope, &ret);
+            match body {
+                MethodBody::Block(block) => emitter.block(block)?,
+                MethodBody::Expr(expr) => emitter.return_expr(expr)?,
+            }
+            emitter.code
+        } else {
+            let MethodBody::Expr(value) = body else {
+                return Err("native record method requires an expression body".into());
+            };
+            if scope.checked_type(
+                checked
+                    .types
+                    .of(value)
+                    .ok_or("unchecked native value result")?,
+            )? != ret
+            {
+                return Err("native value method requires an exact result type".into());
+            }
+            self.expression(value, checked, &scope)?
+        };
         let visibility = if member.has(Modifier::Public) {
             "pub "
         } else {

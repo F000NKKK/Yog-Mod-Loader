@@ -147,7 +147,7 @@ fn unsupported_storage_and_writes_are_refused() {
     for source in [
         "public struct Bad(string x) { public string X = x; }",
         "public struct Bad(i32 x) { public i32 X = x; public i32 Y = X; }",
-        "public struct Bad(i32 x) { public i32 X = x; public i32 Read() => X; }",
+        "public struct Bad(i32 x) { public i32 X = x; public i32 Read<T>(T value) => X; }",
     ] {
         assert!(
             lower_project(&[NativeSource {

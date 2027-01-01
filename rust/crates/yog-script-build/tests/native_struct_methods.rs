@@ -92,10 +92,10 @@ fn readonly_struct_methods_match_real_jvm() {
 fn unsupported_value_methods_do_not_silently_change_semantics() {
     for source in [
         "public struct Bad(i32 x) { public i32 X = x; public readonly string Name() => \"bad\"; }",
-        "public struct Bad(i32 x) { public i32 X = x; public readonly i32 Read() { return X; } }",
+        "public struct Bad(i32 x) { public i32 X = x; public readonly i32 Read() { X += 1; return X; } }",
         "public struct Bad(i32 x) { public i32 X = x; public readonly i32 Read() => X; public readonly i32 Read(i32 n) => X + n; }",
         "public struct Bad(i32 x) { public i32 X = x; public static i32 Read() => X; }",
-        "public struct Bad(i32 x) { public i32 X = x; public i32 Change() { X += 1; return X; } }",
+        "public struct Bad(i32 x) { public i32 X = x; public i32 Change<T>(T value) { X += 1; return X; } }",
     ] {
         assert!(
             lower_project(&[NativeSource {
