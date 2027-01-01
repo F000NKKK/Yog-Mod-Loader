@@ -206,21 +206,6 @@ fn result_value(method: &Method, scope: &emit::Scope<'_>) -> Result<String> {
     copy_value::declaration(scope, item)
 }
 
-fn is_scalar(ty: &str) -> bool {
-    matches!(ty, "u8" | "i32" | "i64" | "f32" | "f64" | "bool")
-}
-
-/// Async values never cross the numeric provider wire ABI. Use the same
-/// checked local scalar representation, but retain the task payload subset.
-fn task_scalar(ty: &Type) -> Result<&'static str> {
-    let scalar = emit::local_scalar(ty)?;
-    if is_scalar(scalar) {
-        Ok(scalar)
-    } else {
-        Err("unsupported native task scalar type".into())
-    }
-}
-
 /// Only ordinary, owned copy-valued Task parameters may enter the experimental
 /// shared runtime ABI; no references or arbitrary generic values escape.
 fn copy_task_input(
@@ -739,7 +724,7 @@ impl ReadyBody<'_> {
                 return Err("native async assignment rejects possibly failing division".into());
             }
             Some(op) => {
-                task_scalar(ty)?;
+                emit::local_scalar(ty)?;
                 emit::binary(*op, ty, &dest, &value)?
             }
             None => value,
@@ -843,8 +828,8 @@ impl ReadyBody<'_> {
         }
         let left_kind = self.checked(left)?;
         let right_kind = self.checked(right)?;
-        task_scalar(left_kind)?;
-        task_scalar(right_kind)?;
+        emit::local_scalar(left_kind)?;
+        emit::local_scalar(right_kind)?;
         // IEEE floating division and remainder never fault, including zero
         // divisors. Integral division remains outside this ready subset.
         if matches!(op, BinOp::Div | BinOp::Rem)

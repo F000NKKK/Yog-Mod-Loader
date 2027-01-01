@@ -2084,3 +2084,25 @@ fn signal_refuses_shadowed_contract_and_unchecked_or_mutable_alias() {
         );
     }
 }
+
+const SCALAR_WIDTH_WORK: &str = include_str!("fixtures/native_async/ScalarWidthWork.ys");
+
+#[test]
+fn native_narrow_task_channel_and_join_payloads_preserve_exact_widths() {
+    run_native(
+        "ScalarWidthWork.ys",
+        SCALAR_WIDTH_WORK,
+        include_str!("fixtures/native_async/scalar-width-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn narrow_task_channel_and_join_payloads_match_real_jvm() {
+    let Some(result) = support::run(
+        &[("ScalarWidthWork.ys", SCALAR_WIDTH_WORK)],
+        include_str!("fixtures/native_async/scalar-width-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

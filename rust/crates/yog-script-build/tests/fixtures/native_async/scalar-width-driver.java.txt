@@ -1,0 +1,73 @@
+((java.util.function.Supplier<String>) () -> {
+    for (byte value : new byte[] {Byte.MIN_VALUE, (byte)0, Byte.MAX_VALUE}) {
+        var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<Byte>();
+        var output = t.ScalarWidthWorkScript.ScalarWidthWork.RelayI8(gate.Task());
+        if (output.IsCompleted()) return "i8 early";
+        gate.SetResult(value);
+        if (output.Result() != value || output.Result() != value) return "i8 value";
+    }
+    {
+        var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<Byte>();
+        var output = t.ScalarWidthWorkScript.ScalarWidthWork.RelayI8(gate.Task());
+        gate.SetCanceled();
+        try { output.Result(); return "i8 cancellation lost"; }
+        catch (RuntimeException expected) { if (!output.IsCanceled()) return "i8 cancellation status"; }
+    }
+    for (short value : new short[] {Short.MIN_VALUE, (short)0, Short.MAX_VALUE}) {
+        var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<Short>();
+        var output = t.ScalarWidthWorkScript.ScalarWidthWork.RelayI16(gate.Task());
+        if (output.IsCompleted()) return "i16 early";
+        gate.SetResult(value);
+        if (output.Result() != value || output.Result() != value) return "i16 value";
+    }
+    {
+        var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<Short>();
+        var output = t.ScalarWidthWorkScript.ScalarWidthWork.RelayI16(gate.Task());
+        gate.SetCanceled();
+        try { output.Result(); return "i16 cancellation lost"; }
+        catch (RuntimeException expected) { if (!output.IsCanceled()) return "i16 cancellation status"; }
+    }
+    for (int value : new int[] {0, 32768, 65535}) {
+        var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var output = t.ScalarWidthWorkScript.ScalarWidthWork.RelayU16(gate.Task());
+        if (output.IsCompleted()) return "u16 early";
+        gate.SetResult(value);
+        if (output.Result() != value || output.Result() != value) return "u16 value";
+    }
+    {
+        var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+        var output = t.ScalarWidthWorkScript.ScalarWidthWork.RelayU16(gate.Task());
+        gate.SetCanceled();
+        try { output.Result(); return "u16 cancellation lost"; }
+        catch (RuntimeException expected) { if (!output.IsCanceled()) return "u16 cancellation status"; }
+    }
+    for (long value : new long[] {0L, 2147483648L, 4294967295L}) {
+        var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<Long>();
+        var output = t.ScalarWidthWorkScript.ScalarWidthWork.RelayU32(gate.Task());
+        if (output.IsCompleted()) return "u32 early";
+        gate.SetResult(value);
+        if (output.Result() != value || output.Result() != value) return "u32 value";
+    }
+    {
+        var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<Long>();
+        var output = t.ScalarWidthWorkScript.ScalarWidthWork.RelayU32(gate.Task());
+        gate.SetCanceled();
+        try { output.Result(); return "u32 cancellation lost"; }
+        catch (RuntimeException expected) { if (!output.IsCanceled()) return "u32 cancellation status"; }
+    }
+    for (long value : new long[] {0L, Long.MIN_VALUE, -1L}) {
+        var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<Long>();
+        var output = t.ScalarWidthWorkScript.ScalarWidthWork.RelayU64(gate.Task());
+        if (output.IsCompleted()) return "u64 early";
+        gate.SetResult(value);
+        if (output.Result() != value || output.Result() != value) return "u64 value";
+    }
+    {
+        var gate = new dev.yog.script.threading.tasks.TaskCompletionSource1<Long>();
+        var output = t.ScalarWidthWorkScript.ScalarWidthWork.RelayU64(gate.Task());
+        gate.SetCanceled();
+        try { output.Result(); return "u64 cancellation lost"; }
+        catch (RuntimeException expected) { if (!output.IsCanceled()) return "u64 cancellation status"; }
+    }
+    return "PASS";
+}).get()

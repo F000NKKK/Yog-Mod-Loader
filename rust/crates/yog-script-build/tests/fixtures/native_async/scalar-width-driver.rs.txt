@@ -1,0 +1,27 @@
+const PLAN: SchedulerPlan = yog_scheduler_plan(NonZeroUsize::new(2).unwrap());
+fn main() {
+    assert_eq!(PLAN.drivers, DriverPlan::Compute);
+    let scheduler = Scheduler::from_plan(PLAN).unwrap();
+    macro_rules! relay {
+        ($method:ident, $ty:ty) => {
+            for value in [<$ty>::MIN, 0, <$ty>::MAX] {
+                let gate = TaskCompletionSource::<$ty>::new();
+                let output = scheduler.with_context(|| YsScalarWidthWork::$method(gate.task()));
+                assert!(!output.is_completed());
+                gate.try_set_result(value);
+                assert_eq!(*wait(output.observe()).unwrap(), value);
+                assert_eq!(*wait(output.observe()).unwrap(), value);
+            }
+            let gate = TaskCompletionSource::<$ty>::new();
+            let output = scheduler.with_context(|| YsScalarWidthWork::$method(gate.task()));
+            gate.try_cancel();
+            assert_eq!(wait(output.observe()).unwrap_err(), TaskError::Cancelled);
+        }
+    }
+    relay!(ys_RelayI8, i8);
+    relay!(ys_RelayI16, i16);
+    relay!(ys_RelayU16, u16);
+    relay!(ys_RelayU32, u32);
+    relay!(ys_RelayU64, u64);
+    scheduler.shutdown(Duration::from_secs(1));
+}

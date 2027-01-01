@@ -1,0 +1,59 @@
+using System.Threading.Tasks;
+using System.Threading.Channels;
+
+public sealed class ScalarWidthWork {
+    public static async Task<i8> RelayI8(Task<i8> input) {
+        let source = new TaskCompletionSource<i8>();
+        let completed = source.Task;
+        let value = await input;
+        source.SetResult(value);
+        let joined = await Task.WhenAll(completed, input);
+        let channel = Channel.CreateBounded<i8>(1);
+        await channel.Writer.WriteAsync(joined[0]);
+        return await channel.Reader.ReadAsync();
+    }
+
+    public static async Task<i16> RelayI16(Task<i16> input) {
+        let source = new TaskCompletionSource<i16>();
+        let completed = source.Task;
+        let value = await input;
+        source.SetResult(value);
+        let joined = await Task.WhenAll(completed, input);
+        let channel = Channel.CreateBounded<i16>(1);
+        await channel.Writer.WriteAsync(joined[0]);
+        return await channel.Reader.ReadAsync();
+    }
+
+    public static async Task<u16> RelayU16(Task<u16> input) {
+        let source = new TaskCompletionSource<u16>();
+        let completed = source.Task;
+        let value = await input;
+        source.SetResult(value);
+        let joined = await Task.WhenAll(completed, input);
+        let channel = Channel.CreateBounded<u16>(1);
+        await channel.Writer.WriteAsync(joined[0]);
+        return await channel.Reader.ReadAsync();
+    }
+
+    public static async Task<u32> RelayU32(Task<u32> input) {
+        let source = new TaskCompletionSource<u32>();
+        let completed = source.Task;
+        let value = await input;
+        source.SetResult(value);
+        let joined = await Task.WhenAll(completed, input);
+        let channel = Channel.CreateBounded<u32>(1);
+        await channel.Writer.WriteAsync(joined[0]);
+        return await channel.Reader.ReadAsync();
+    }
+
+    public static async Task<u64> RelayU64(Task<u64> input) {
+        let source = new TaskCompletionSource<u64>();
+        let completed = source.Task;
+        let value = await input;
+        source.SetResult(value);
+        let joined = await Task.WhenAll(completed, input);
+        let channel = Channel.CreateBounded<u64>(1);
+        await channel.Writer.WriteAsync(joined[0]);
+        return await channel.Reader.ReadAsync();
+    }
+}

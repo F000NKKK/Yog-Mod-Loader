@@ -7,7 +7,7 @@ use yog_script_analyze::{
     ast::{self, Expr, ExprKind, TypeKind},
 };
 
-use super::{ReadyBody, Result, emit, is_scalar, task_scalar};
+use super::{ReadyBody, Result, emit};
 
 pub(super) fn declaration(scope: &emit::Scope<'_>, ty: &ast::Type) -> Result<String> {
     if let TypeKind::Path { path, args } = &ty.kind
@@ -17,11 +17,14 @@ pub(super) fn declaration(scope: &emit::Scope<'_>, ty: &ast::Type) -> Result<Str
     {
         return scope.decl_type(ty);
     }
-    let scalar = emit::decl_type(ty)?;
-    if !is_scalar(&scalar) {
-        return Err("native task requires a scalar or generated immutable record".into());
+    if let TypeKind::Path { path, args } = &ty.kind
+        && path.len() == 1
+        && args.is_empty()
+        && let Some(scalar) = yog_script_analyze::builtin_type(&path[0].text)
+    {
+        return Ok(emit::local_scalar(&scalar)?.into());
     }
-    Ok(scalar)
+    Err("native task requires a scalar or generated immutable record".into())
 }
 
 /// The same checked layout is used by tasks and channel endpoints.
@@ -29,7 +32,7 @@ pub(super) fn checked(scope: &emit::Scope<'_>, ty: &Type) -> Result<String> {
     if scope.record_name(ty).is_some() {
         return scope.checked_type(ty);
     }
-    Ok(task_scalar(ty)?.into())
+    Ok(emit::local_scalar(ty)?.into())
 }
 
 impl ReadyBody<'_> {
