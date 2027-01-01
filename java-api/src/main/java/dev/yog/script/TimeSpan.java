@@ -134,7 +134,7 @@ public final class TimeSpan implements dev.yog.script.IEquatable<dev.yog.script.
         return new dev.yog.script.TimeSpan((-Ticks));
     }
     public dev.yog.script.TimeSpan Duration() {
-        return ((Ticks < 0) ? Negate() : this);
+        return ((Ticks < 0) ? Negate() : this).copy();
     }
     public dev.yog.script.TimeSpan Multiply(double factor) {
         return new dev.yog.script.TimeSpan(((long) (Ticks * factor)));

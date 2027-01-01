@@ -24,17 +24,44 @@ impl Gen<'_> {
     /// `e` as handed on: a struct's object copied, as Yog Script copies it.
     pub(crate) fn handed_expr(&mut self, e: &Expr) -> String {
         let v = self.expr(e);
-        let is_struct = matches!(self.types.of(e), Some(Type::Own(n, args)) if self.index.kind(&(n.clone(), args.len())) == Some(Kind::Struct))
-            || Self::is_tuple(self.types.of(e));
-        if is_struct
-            && matches!(
-                e.kind,
-                ExprKind::This | ExprKind::Ident(_) | ExprKind::Member { .. }
-            )
-        {
-            format!("{v}.{COPY}()")
+        let ty = self.types.of(e);
+        let value_type = ty.map(Type::non_null);
+        let is_struct = matches!(value_type, Some(Type::Own(n, args)) if self.index.kind(&(n.clone(), args.len())) == Some(Kind::Struct))
+            || Self::is_tuple(value_type);
+        // These expressions may select existing storage rather than create a
+        // new value. The transfer must detach it, even when it came through an
+        // indexer, nullable unwrap, or a conditional.
+        let existing = match &e.kind {
+            ExprKind::This
+            | ExprKind::Ident(_)
+            | ExprKind::Member { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::NotNull(_) => true,
+            ExprKind::Conditional {
+                then, otherwise, ..
+            } => {
+                // Async split_conditional already hands on each branch.
+                self.machine.is_none()
+                    || !(crate::machine::awaits(then) || crate::machine::awaits(otherwise))
+            }
+            ExprKind::Binary {
+                op: BinOp::Coalesce,
+                ..
+            } => true,
+            _ => false,
+        };
+        if !is_struct || !existing {
+            return v;
+        }
+        if let Some(ty) = ty.filter(|t| t.is_nullable()) {
+            // Preserve null and evaluate the source exactly once, in the
+            // original argument/expression order.
+            let ty = self.java(ty, true);
+            let name = self.temp();
+            self.code.line(format!("{ty} {name};"));
+            format!("(({name} = {v}) == {NULL} ? {NULL} : {name}.{COPY}())")
         } else {
-            v
+            format!("{v}.{COPY}()")
         }
     }
 

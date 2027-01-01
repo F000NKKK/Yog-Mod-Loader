@@ -76,3 +76,86 @@ mod Example {
     };
     assert_eq!(result, "39");
 }
+
+#[test]
+fn indexed_and_selected_struct_values_are_independent() {
+    let source = r#"
+public struct Position(i32 x) { public i32 X = x; }
+mod Example {
+    public static i32 Run(bool choose) {
+        let values = new Position[] { new Position(3), new Position(4) };
+        let mut indexed = values[0];
+        indexed.X = 9;
+        let first = new Position(5);
+        let second = new Position(6);
+        let mut selected = choose ? first : second;
+        selected.X = 8;
+        return values[0].X * 10000 + indexed.X * 1000 + first.X * 100 + second.X * 10 + selected.X;
+    }
+}
+"#;
+    let Some(result) = support::run(
+        &[("Example.ys", source)],
+        "t.ExampleScript.Example.Run(true) + t.ExampleScript.Example.Run(false)",
+    ) else {
+        return;
+    };
+    assert_eq!(result, "79136");
+}
+
+#[test]
+fn nullable_value_transfer_copies_non_null_and_preserves_null() {
+    let source = r#"
+public struct Position(i32 x) { public i32 X = x; }
+mod Example {
+    public static i32 Run(bool present) {
+        Position? original = present ? new Position(3) : null;
+        Position? copied = original;
+        let mut unwrapped = copied ?? new Position(4);
+        unwrapped.X = 9;
+        if (original == null) { return unwrapped.X; }
+        return original!.X * 100 + copied!.X * 10 + unwrapped.X;
+    }
+}
+"#;
+    let Some(result) = support::run(
+        &[("Example.ys", source)],
+        "t.ExampleScript.Example.Run(true) * 100 + t.ExampleScript.Example.Run(false)",
+    ) else {
+        return;
+    };
+    assert_eq!(result, "33909");
+}
+
+#[test]
+fn collection_and_nullable_index_transfer_reads_once() {
+    let source = r#"
+using System.Collections.Generic;
+public struct Position(i32 x) { public i32 X = x; }
+mod Example {
+    public static i32 Run() {
+        let mut points = new List<Position>();
+        points.Add(new Position(3));
+        let mut named = new Dictionary<i32, Position>();
+        named.Add(1, new Position(4));
+        let mut fromList = points[0];
+        let mut fromMap = named[1];
+        fromList.X = 8;
+        fromMap.X = 9;
+        let values = new Position?[] { new Position(5), null };
+        let mut index = 0;
+        Position? nullable = values[index++];
+        let mut fromArray = nullable ?? new Position(0);
+        fromArray.X = 7;
+        Position? missing = values[index++];
+        if (missing != null) { return -1; }
+        return points[0].X * 10000 + named[1].X * 1000 + values[0]!.X * 100 + fromArray.X * 10 + index;
+    }
+}
+"#;
+    let Some(result) = support::run(&[("Example.ys", source)], "t.ExampleScript.Example.Run()")
+    else {
+        return;
+    };
+    assert_eq!(result, "34572");
+}
