@@ -192,11 +192,11 @@ impl<'a> Records<'a> {
                         .collect(),
                 )
             }));
-        self.structs.bind(scope);
-        scope.record_methods.clone_from(&self.methods);
+        scope.value_methods.clone_from(&self.methods);
         scope
-            .record_static_methods
+            .value_static_methods
             .clone_from(&self.public_static_methods);
+        self.structs.bind(scope);
     }
 
     /// The generated JVM record contract must not be overridden by an
@@ -333,6 +333,12 @@ impl<'a> Records<'a> {
                     None
                 }
             }));
+        scope
+            .instance_methods
+            .extend(self.methods.get(name).into_iter().flatten().copied());
+        scope
+            .readonly_instance_methods
+            .clone_from(&scope.instance_methods);
         for member in body {
             let mut scope = scope.clone();
             if matches!(member.kind, DeclKind::Property { .. }) {
@@ -355,84 +361,10 @@ impl<'a> Records<'a> {
                         .into(),
                 );
             };
-            let is_static = member.has(Modifier::Static);
-            if is_static == member.has(Modifier::Readonly)
-                || !member.attributes.is_empty()
-                || member.modifiers.iter().any(|m| {
-                    !matches!(
-                        m,
-                        Modifier::Static
-                            | Modifier::Readonly
-                            | Modifier::Public
-                            | Modifier::Private
-                    )
-                })
-                || method.explicit.is_some()
-                || !method.generics.is_empty()
-                || !method.constraints.is_empty()
-                || method.requires.is_some()
-                || !names.insert(&method.name.text)
-            {
-                return Err("unsupported native record method signature".into());
+            if !names.insert(&method.name.text) {
+                return Err("duplicate native value member".into());
             }
-            let ret = self.emitted_type(
-                method
-                    .ret
-                    .as_ref()
-                    .ok_or("native record method requires a result")?,
-                &checked.types,
-                &scope,
-            )?;
-            let Some(MethodBody::Expr(value)) = &method.body else {
-                return Err("native record method requires an expression body".into());
-            };
-            scope.record_parameters =
-                Some(method.params.iter().map(|p| p.name.text.as_str()).collect());
-            let mut params = if is_static {
-                if instance_access(value, &scope) {
-                    return Err("native static record method cannot read an instance".into());
-                }
-                scope.instance_receiver = false;
-                scope.readonly_receiver = false;
-                scope.fields.clear();
-                scope.properties.clear();
-                Vec::new()
-            } else {
-                vec!["&self".to_string()]
-            };
-            for param in &method.params {
-                check_param(param)?;
-                params.push(format!(
-                    "{}: {}",
-                    emit::ident("v", &param.name.text)?,
-                    self.emitted_type(&param.ty, &checked.types, &scope)?
-                ));
-            }
-            if self.checked_type(
-                checked
-                    .types
-                    .of(value)
-                    .ok_or("unchecked native record result")?,
-            )? != ret
-            {
-                return Err("native record method requires an exact result type".into());
-            }
-            let inline = if is_static {
-                super::inline_policy::getter_hint(member, value, &checked.types, &scope)
-            } else {
-                super::inline_policy::hint(member, method, &checked.types, &scope)
-            };
-            let value = self.expression(value, checked, &scope)?;
-            let visibility = if member.has(Modifier::Public) {
-                "pub "
-            } else {
-                ""
-            };
-            methods.push_str(&format!(
-                "{inline}{visibility}fn {}({}) -> {ret} {{ {value} }}\n",
-                emit::ident("ys", &method.name.text)?,
-                params.join(", ")
-            ));
+            methods.push_str(&self.value_method_source(member, method, checked, scope)?);
         }
         let code = format!(
             "#[derive(Clone, Copy)]\n#[allow(non_snake_case)]\npub struct Ys{name} {{\n{layout}}}\n#[allow(non_snake_case, unused_parens)]\nimpl Ys{name} {{\npub fn new({}) -> Self {{ Self {{ {} }} }}\n{methods}}}\n",
@@ -447,6 +379,103 @@ impl<'a> Records<'a> {
             code.push_str(&self.hashing(name, components, &checked.types)?);
         }
         Ok(RustSource::new(code, BTreeMap::new()))
+    }
+
+    fn value_method_type(
+        &self,
+        ty: &ast::Type,
+        types: &Types,
+        scope: &emit::Scope<'_>,
+    ) -> Result<String> {
+        if let Some(layout) = self.structs.layout(ty) {
+            return Ok(layout);
+        }
+        self.emitted_type(ty, types, scope)
+    }
+
+    /// The same readonly/static expression-body rules apply to both inline
+    /// value carriers, without treating mutable structs as immutable records.
+    pub(super) fn value_method_source<'b>(
+        &self,
+        member: &Decl,
+        method: &'b ast::Method,
+        checked: &Checked,
+        mut scope: emit::Scope<'b>,
+    ) -> Result<String> {
+        let is_static = member.has(Modifier::Static);
+        if is_static == member.has(Modifier::Readonly)
+            || !member.attributes.is_empty()
+            || member.modifiers.iter().any(|m| {
+                !matches!(
+                    m,
+                    Modifier::Static | Modifier::Readonly | Modifier::Public | Modifier::Private
+                )
+            })
+            || method.explicit.is_some()
+            || !method.generics.is_empty()
+            || !method.constraints.is_empty()
+            || method.requires.is_some()
+        {
+            return Err("unsupported native value method signature".into());
+        }
+        let ret = self.value_method_type(
+            method
+                .ret
+                .as_ref()
+                .ok_or("native value method requires a result")?,
+            &checked.types,
+            &scope,
+        )?;
+        let Some(MethodBody::Expr(value)) = &method.body else {
+            return Err("native value method requires an expression body".into());
+        };
+        scope.record_parameters =
+            Some(method.params.iter().map(|p| p.name.text.as_str()).collect());
+        let mut params = if is_static {
+            if instance_access(value, &scope) {
+                return Err("native static value method cannot read an instance".into());
+            }
+            scope.instance_receiver = false;
+            scope.readonly_receiver = false;
+            scope.fields.clear();
+            scope.properties.clear();
+            Vec::new()
+        } else {
+            vec!["&self".to_string()]
+        };
+        for param in &method.params {
+            check_param(param)?;
+            params.push(format!(
+                "{}: {}",
+                emit::ident("v", &param.name.text)?,
+                self.value_method_type(&param.ty, &checked.types, &scope)?
+            ))
+        }
+        if scope.checked_type(
+            checked
+                .types
+                .of(value)
+                .ok_or("unchecked native value result")?,
+        )? != ret
+        {
+            return Err("native value method requires an exact result type".into());
+        }
+        let inline = if is_static {
+            super::inline_policy::getter_hint(member, value, &checked.types, &scope)
+        } else {
+            super::inline_policy::hint(member, method, &checked.types, &scope)
+        };
+        let value = self.expression(value, checked, &scope)?;
+        let visibility = if member.has(Modifier::Public) {
+            "pub "
+        } else {
+            ""
+        };
+        Ok(format!(
+            "{inline}{visibility}fn {}({}) -> {ret} {{ {value} }}\n",
+            emit::ident("ys", &method.name.text)?,
+            params.join(", ")
+        ))
     }
 
     fn property_source(
@@ -554,7 +583,9 @@ impl<'a> Records<'a> {
             }
             ExprKind::New { .. }
                 if checked.types.of(expr).is_some_and(|ty| {
-                    scope.record_name(ty).is_some() || emit::sdk_value::layout(ty).is_some()
+                    scope.record_name(ty).is_some()
+                        || scope.struct_name(ty).is_some()
+                        || emit::sdk_value::layout(ty).is_some()
                 }) =>
             {
                 emit::expression(expr, &checked.types, scope)
@@ -567,10 +598,12 @@ impl<'a> Records<'a> {
                     .of(expr)
                     .ok_or("unchecked native record expression")?;
                 let scalar = emit::local_scalar(kind).is_ok();
-                let projection =
-                    matches!(expr.kind, ExprKind::Member { .. } | ExprKind::Call { .. })
-                        && (scope.record_name(kind).is_some()
-                            || emit::sdk_value::layout(kind).is_some());
+                let projection = matches!(
+                    expr.kind,
+                    ExprKind::Member { .. } | ExprKind::Call { .. } | ExprKind::This
+                ) && (scope.record_name(kind).is_some()
+                    || scope.struct_name(kind).is_some()
+                    || emit::sdk_value::layout(kind).is_some());
                 if !(scalar || projection) {
                     return Err("unsupported native record expression".into());
                 }

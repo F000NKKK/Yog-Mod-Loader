@@ -286,7 +286,9 @@ fn source<'a>(
 ) -> Result<RustSource> {
     if let Some(decl) = single_native_type(checked) {
         if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "struct") {
-            return records.structs.source(checked, decl);
+            return records
+                .structs
+                .source(checked, decl, records, &classes.uses_sdk);
         }
         if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "record") {
             return records.source(checked, decl, &classes.uses_sdk);

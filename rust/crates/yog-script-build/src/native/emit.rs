@@ -221,8 +221,8 @@ pub(super) struct Scope<'a> {
     pub(super) wire_record_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
     pub value_constructor_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
     pub record_getters: BTreeMap<&'a str, BTreeSet<&'a str>>,
-    pub record_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
-    pub record_static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub value_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub value_static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
 }
 
 impl Scope<'_> {
@@ -799,6 +799,15 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
     }
     let emit = |e| expression(e, types, scope);
     match &e.kind {
+        ExprKind::This
+            if scope.instance_receiver
+                && scope.readonly_receiver
+                && scope
+                    .struct_name(ty(types, e)?)
+                    .is_some_and(|owner| scope.owner == Some(owner)) =>
+        {
+            Ok("(*self)".into())
+        }
         ExprKind::Int(n) if ty(types, e)? == &Type::I32 && i32::try_from(*n).is_ok() => {
             Ok(format!("{n}i32"))
         }
@@ -1930,7 +1939,7 @@ fn call(
                     && method.owner.as_deref() == Some(owner.as_str())
                     && matches!(types.of(expr), Some(Type::Static(name, args)) if name == owner && args.is_empty())
                     && scope
-                        .record_static_methods
+                        .value_static_methods
                         .get(owner.as_str())
                         .is_some_and(|members| members.contains(name)) =>
             {
@@ -1968,13 +1977,16 @@ fn call(
                 }
                 format!("{}.", expression(expr, types, scope)?)
             }
-            _ if scope.record_name(ty(types, expr)?).is_some_and(|owner| {
-                method.owner.as_deref() == Some(owner)
-                    && scope
-                        .record_methods
-                        .get(owner)
-                        .is_some_and(|methods| methods.contains(name))
-            }) =>
+            _ if scope
+                .record_name(ty(types, expr)?)
+                .or_else(|| scope.struct_name(types.of(expr)?))
+                .is_some_and(|owner| {
+                    method.owner.as_deref() == Some(owner)
+                        && scope
+                            .value_methods
+                            .get(owner)
+                            .is_some_and(|methods| methods.contains(name))
+                }) =>
             {
                 format!("{}.", expression(expr, types, scope)?)
             }

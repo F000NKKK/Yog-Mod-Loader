@@ -17,6 +17,7 @@ pub(super) struct Structs<'a> {
 struct Shape<'a> {
     params: &'a [Param],
     fields: BTreeMap<&'a str, &'a Field>,
+    methods: BTreeMap<&'a str, &'a Decl>,
 }
 
 impl<'a> Structs<'a> {
@@ -68,6 +69,24 @@ impl<'a> Structs<'a> {
             scope
                 .struct_fields
                 .insert(name, shape.fields.keys().copied().collect());
+            scope.value_methods.insert(
+                name,
+                shape
+                    .methods
+                    .iter()
+                    .filter_map(|(&name, decl)| decl.has(Modifier::Readonly).then_some(name))
+                    .collect(),
+            );
+            scope.value_static_methods.insert(
+                name,
+                shape
+                    .methods
+                    .iter()
+                    .filter_map(|(&name, decl)| {
+                        (decl.has(Modifier::Static) && decl.has(Modifier::Public)).then_some(name)
+                    })
+                    .collect(),
+            );
             scope.value_constructor_shapes.insert(name, shape.params);
             scope.value_constructor_layouts.insert(
                 name,
@@ -80,7 +99,13 @@ impl<'a> Structs<'a> {
         }
     }
 
-    pub(super) fn source(&self, checked: &Checked, declaration: &Decl) -> Result<RustSource> {
+    pub(super) fn source(
+        &self,
+        checked: &'a Checked,
+        declaration: &'a Decl,
+        records: &super::record::Records<'a>,
+        uses_sdk: &std::cell::Cell<bool>,
+    ) -> Result<RustSource> {
         let (name, _) = shape(self, checked, declaration)?;
         let shape = self
             .shapes
@@ -100,14 +125,14 @@ impl<'a> Structs<'a> {
             record_parameters: Some(shape.params.iter().map(|p| p.name.text.as_str()).collect()),
             ..Default::default()
         };
-        self.bind(&mut scope);
+        records.bind(&mut scope);
         // Initialization order is authored, even though the lookup map is sorted.
         let DeclKind::Type { body, .. } = &declaration.kind else {
             return Err("expected native struct".into());
         };
         for member in body {
             let DeclKind::Field(field) = &member.kind else {
-                return Err("expected checked native struct field".into());
+                continue;
             };
             let symbol = emit::ident("f", &field.name.text)?;
             let value = field
@@ -120,8 +145,43 @@ impl<'a> Structs<'a> {
                 emit::expression(value, &checked.types, &scope)?
             ));
         }
+        let mut methods = String::new();
+        let mut method_scope = emit::Scope {
+            owner: Some(name),
+            sdk_dependency: Some(uses_sdk),
+            instance_receiver: true,
+            readonly_receiver: true,
+            ..Default::default()
+        };
+        records.bind(&mut method_scope);
+        method_scope.fields.extend(shape.fields.keys().copied());
+        method_scope.instance_methods.extend(
+            shape
+                .methods
+                .iter()
+                .filter_map(|(&name, decl)| decl.has(Modifier::Readonly).then_some(name)),
+        );
+        method_scope
+            .readonly_instance_methods
+            .clone_from(&method_scope.instance_methods);
+        method_scope.static_methods.extend(
+            shape
+                .methods
+                .iter()
+                .filter_map(|(&name, decl)| decl.has(Modifier::Static).then_some(name)),
+        );
+        for member in body {
+            if let DeclKind::Method(method) = &member.kind {
+                methods.push_str(&records.value_method_source(
+                    member,
+                    method,
+                    checked,
+                    method_scope.clone(),
+                )?);
+            }
+        }
         let code = format!(
-            "#[derive(Clone, Copy)]\n#[allow(non_snake_case)]\npub struct Ys{name} {{\n{}\n}}\n#[allow(non_snake_case, unused_parens, unused_variables)]\nimpl Ys{name} {{\npub fn new({}) -> Self {{ Self {{\n{}\n}} }}\n}}\n",
+            "#[derive(Clone, Copy)]\n#[allow(non_snake_case)]\npub struct Ys{name} {{\n{}\n}}\n#[allow(non_snake_case, unused_parens, unused_variables)]\nimpl Ys{name} {{\npub fn new({}) -> Self {{ Self {{\n{}\n}} }}\n{methods}}}\n",
             layout.join("\n"),
             params.join(", "),
             initializers.join("\n")
@@ -152,9 +212,23 @@ fn shape<'a>(
         structs.declared(&param.ty)?;
     }
     let mut fields = BTreeMap::new();
+    let mut methods = BTreeMap::new();
     for member in body {
         let DeclKind::Field(field) = &member.kind else {
-            return Err("native value structs require initialized public fields only".into());
+            if let DeclKind::Method(method) = &member.kind {
+                if member.has(Modifier::Static) == member.has(Modifier::Readonly)
+                    || methods.insert(method.name.text.as_str(), member).is_some()
+                {
+                    return Err(
+                        "native value struct method requires readonly or static and unique name"
+                            .into(),
+                    );
+                }
+                continue;
+            }
+            return Err(
+                "native value structs require initialized public fields or value methods".into(),
+            );
         };
         if !member.has(Modifier::Public)
             || member.modifiers.iter().any(|m| *m != Modifier::Public)
@@ -183,7 +257,17 @@ fn shape<'a>(
             return Err("duplicate native struct field".into());
         }
     }
-    Ok((name, Shape { params, fields }))
+    if methods.keys().any(|name| fields.contains_key(name)) {
+        return Err("duplicate native value member".into());
+    }
+    Ok((
+        name,
+        Shape {
+            params,
+            fields,
+            methods,
+        },
+    ))
 }
 
 fn parameter_expression(
