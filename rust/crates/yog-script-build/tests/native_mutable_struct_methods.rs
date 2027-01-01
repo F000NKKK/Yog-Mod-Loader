@@ -153,3 +153,120 @@ fn mutating_value_calls_require_the_original_exclusive_place() {
         );
     }
 }
+
+#[test]
+fn private_value_fields_are_inline_and_preserve_encapsulation() {
+    let sources = [
+        (
+            "Counter.ys",
+            r#"public struct Counter(i32 initial) {
+    private i32 _value = initial;
+    private readonly i32 _step = 3;
+    public void Advance() { _value += _step; }
+    public readonly i32 Read() => _value;
+    public readonly i32 Difference(in Counter other) => _value - other._value;
+}"#,
+        ),
+        (
+            "Example.ys",
+            r#"mod Example {
+    public static i32 Run(i32 seed) {
+        let original = new Counter(seed);
+        let mut copy = original;
+        copy.Advance();
+        return copy.Difference(in original) + original.Read() - seed;
+    }
+}"#,
+        ),
+    ];
+    let code = lower_project(&sources.map(|(name, text)| NativeSource { name, text }))
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(!code.contains("pub f__value:"));
+    assert!(!code.contains("pub f__step:"));
+    let work = std::env::temp_dir().join(format!(
+        "yog-native-private-value-fields-{}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&work).unwrap();
+    let input = work.join("probe.rs");
+    fs::write(
+        &input,
+        format!(
+            r#"{code}
+fn main() {{
+    assert_eq!(std::mem::size_of::<YsCounter>(), 8);
+    for seed in 0..65536i32 {{
+        assert_eq!(ys_Run(i32::MAX.wrapping_sub(seed)), 3);
+    }}
+}}"#
+        ),
+    )
+    .unwrap();
+    let out = work.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for flags in [&[][..], &["-O"][..]] {
+        let result = Command::new(&rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(flags)
+            .arg(&input)
+            .arg("-o")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{code}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(Command::new(&out).status().unwrap().success());
+    }
+    fs::remove_dir_all(work).unwrap();
+    let Some(result) = support::run(
+        &sources,
+        r#"
+        ((java.util.function.Supplier<String>) () -> {
+            for(int i=0;i<65536;i++) {
+                if(t.ExampleScript.Example.Run(Integer.MAX_VALUE-i)!=3) return "mismatch";
+            }
+            return "PASS";
+        }).get()
+    "#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn readonly_nested_value_fields_cannot_open_mutable_loans() {
+    let point = NativeSource {
+        name: SOURCES[0].0,
+        text: SOURCES[0].1,
+    };
+    for source in [
+        "public struct Bad(Point p) { private readonly Point _point = p; public void Change() { _point.Offset(1, 2); } }",
+        "public struct Bad(Point p) { public readonly Point Pos = p; public void Change() { this.Pos.X = 7; } }",
+    ] {
+        assert!(
+            lower_project(&[
+                point,
+                NativeSource {
+                    name: "Bad.ys",
+                    text: source
+                }
+            ])
+            .is_err(),
+            "{source}"
+        );
+    }
+    let fixed = NativeSource {
+        name: "Fixed.ys",
+        text: "public struct Fixed(Point p) { public readonly Point Pos = p; }",
+    };
+    let outside = NativeSource {
+        name: "Outside.ys",
+        text: "mod Outside { public static void Run() { let mut value = new Fixed(new Point(1, 2)); value.Pos.Offset(3, 4); } }",
+    };
+    assert!(lower_project(&[point, fixed, outside]).is_err());
+}

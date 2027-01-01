@@ -136,7 +136,7 @@ impl Checker<'_, '_, '_> {
                 other => other,
             },
             Type::Param(p) => match self.param_member(p, name) {
-                Some((_, t)) => t,
+                Some((bound, _)) => self.own_member_at(&bound, name, Some(at)),
                 None if self.param_methods(p, name).is_some() => {
                     self.types.mark(at, crate::SemanticKind::Method, name);
                     Type::Unknown
@@ -199,6 +199,25 @@ impl Checker<'_, '_, '_> {
             let context = self.context_of(&key.name, &args);
             let found = self.in_context(&context, |c| c.own_member_of(&key, name));
             if found.known() {
+                // Check the member selected by lineage, not merely its spelling.
+                // Keep its type after reporting the error to avoid cascading
+                // diagnostics and retain useful editor navigation.
+                if let Some(at) = at
+                    && self
+                        .own
+                        .of_key(&key)
+                        .is_some_and(|own| own.private_fields.contains(name))
+                    && !self
+                        .access_owner
+                        .as_ref()
+                        .is_some_and(|owner| self.own.same_private_scope(owner, &key))
+                {
+                    self.report.error(
+                        script_problem::UNKNOWN_MEMBER,
+                        at,
+                        format!("field `{name}` is private to its declaring type"),
+                    );
+                }
                 if let Some(at) = at
                     && self.own.declaration(&key.name, key.arity).is_some()
                     && let Some(own) = self.own.of_key(&key)

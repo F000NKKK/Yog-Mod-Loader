@@ -17,6 +17,9 @@ pub(super) fn members(t: &mut OwnType, body: &[Decl], origin: Option<SymbolSourc
         match &d.kind {
             DeclKind::Field(f) => {
                 marked(t, d, &f.name.text);
+                if d.has(ast::Modifier::Private) {
+                    t.private_fields.insert(f.name.text.clone());
+                }
                 value(
                     t,
                     &f.name,

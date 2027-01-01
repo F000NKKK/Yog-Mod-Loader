@@ -1330,3 +1330,75 @@ void F(Container<Owned> input) { let duplicate = input; }
 "#;
     assert_eq!(codes(source), [script_problem::PASS]);
 }
+
+#[test]
+fn explicit_private_fields_follow_the_declaring_type() {
+    let source = "public struct Counter(i32 value) { private i32 _value = value; public readonly i32 Read(in Counter other) => _value + other._value; }";
+    assert!(codes(source).is_empty(), "{:?}", codes(source));
+    for action in [
+        "i32 Read(Counter counter) => counter._value;",
+        "void Write() { let mut counter = new Counter(1); counter._value = 2; }",
+    ] {
+        let bad = format!("{source}\n{action}");
+        assert_eq!(codes(&bad), [script_problem::UNKNOWN_MEMBER], "{bad}");
+    }
+    let shadowing = "class Base { private i32 Value = 1; } class Child : Base { public i32 Value = 2; } i32 Read(Child child) => child.Value;";
+    assert_eq!(codes(shadowing), [script_problem::NAMING]); // Intentional private-field spelling.
+    let generic = "struct Holder<T>(T value) { private T _value = value; public readonly T Read() => _value; } i32 Read(Holder<i32> holder) => holder._value;";
+    assert_eq!(codes(generic), [script_problem::UNKNOWN_MEMBER]);
+    let constrained = "class Base { private i32 _value = 1; } i32 Read<T>(T value) where T : Base => value._value;";
+    assert_eq!(codes(constrained), [script_problem::UNKNOWN_MEMBER]);
+}
+
+#[test]
+fn explicit_private_fields_are_not_visible_through_import_aliases() {
+    use yog_script_analyze::{Env, check_in, declarations};
+    let contract = r#"
+namespace Probe;
+public struct Holder<T>(T value) {
+    private T _value = value;
+    public readonly T Read() => _value;
+}
+"#;
+    let declarations = declarations("Contract.ys", contract, Env::default());
+    let siblings = &[declarations.as_slice()];
+    let env = Env {
+        others: siblings,
+        ..Env::default()
+    };
+    let source = r#"
+using Container = Probe.Holder<i32>;
+namespace Caller;
+i32 Hidden(Container holder) => holder._value;
+i32 Visible(Container holder) => holder.Read();
+"#;
+    let checked = check_in("Caller.ys", source, env);
+    assert_eq!(
+        codes_of(checked.problems.clone()),
+        [script_problem::UNKNOWN_MEMBER],
+        "{:#?}",
+        checked.problems
+    );
+    assert!(
+        checked.problems[0]
+            .message
+            .contains("private to its declaring type")
+    );
+}
+
+#[test]
+fn nested_types_share_their_lexically_enclosing_private_fields() {
+    let source = r#"
+class Outer {
+    private i32 _value = 1;
+    public class Nested {
+        private i32 _number = 2;
+        public readonly i32 Read(in Outer outer) => outer._value;
+    }
+    public readonly i32 Read(in Nested nested) => nested._number;
+}
+"#;
+    assert!(codes(source).is_empty(), "{:?}", codes(source));
+    let bad = format!("{source} i32 Hidden(Outer outer) => outer._value;");
+    assert_eq!(codes(&bad), [script_problem::UNKNOWN_MEMBER]);
+}

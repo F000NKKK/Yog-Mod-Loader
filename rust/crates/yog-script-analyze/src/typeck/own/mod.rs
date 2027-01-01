@@ -73,6 +73,8 @@ pub(crate) struct OwnType {
     pub declaration_count: usize,
     pub values: HashMap<String, ast::Type>,
     pub events: std::collections::HashSet<String>,
+    /// Fields explicitly declared private, resolved against their declaring type.
+    pub private_fields: std::collections::HashSet<String>,
     pub private_setters: std::collections::HashSet<String>,
     pub setters: std::collections::HashSet<String>,
     pub methods: HashMap<String, Vec<Method>>,
@@ -192,6 +194,11 @@ pub(crate) struct OwnTypes {
     pub(super) directives: HashMap<TypeKey, Arc<super::names::Directives>>,
     /// Namespace and directives of the file currently being collected.
     current: Vec<String>,
+    current_nesting: Option<TypeKey>,
+    /// Lexical scopes from the checked source, independent of the library
+    /// declarations also loaded into the lookup index. None means ambiguous.
+    current_lexical_roots: HashMap<TypeKey, Option<TypeKey>>,
+    collecting_current: bool,
     current_directives: Arc<super::names::Directives>,
     /// Collecting another source of the project: its types only.
     types_only: bool,
@@ -203,6 +210,19 @@ pub(crate) struct OwnTypes {
 }
 
 impl OwnTypes {
+    /// A nested type and its enclosing type share access to explicit private
+    /// fields. Never grant that access through a merged/ambiguous flat key.
+    pub(super) fn same_private_scope(&self, left: &TypeKey, right: &TypeKey) -> bool {
+        if left == right {
+            return true;
+        }
+        let root = |key| self.current_lexical_roots.get(key)?.as_ref();
+        match (root(left), root(right)) {
+            (Some(a), Some(b)) if a == b => root(a) == Some(a),
+            _ => false,
+        }
+    }
+
     pub(super) fn file_method_origin(&self, name: &str, index: usize) -> Option<SymbolSource> {
         let prefixes = self.foreign_file_prefixes.as_ref()?;
         (index >= prefixes.get(name).copied().unwrap_or_default()).then_some(SymbolSource::Current)

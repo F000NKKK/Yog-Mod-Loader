@@ -49,6 +49,7 @@ impl OwnTypes {
         });
         out.current_origin = (editor || collect_completion).then_some(SymbolSource::Current);
         out.types_only = false;
+        out.collecting_current = true;
         out.current.clear();
         out.current_directives = Arc::new(super::super::names::Directives::collect(file));
         out.file(file);
@@ -148,6 +149,13 @@ impl OwnTypes {
         let key = TypeKey::new(&name.text, params.len());
         self.directives
             .insert(key.clone(), self.current_directives.clone());
+        if self.collecting_current {
+            let root = self.current_nesting.clone().unwrap_or_else(|| key.clone());
+            self.current_lexical_roots
+                .entry(key.clone())
+                .and_modify(|previous| *previous = None)
+                .or_insert(Some(root));
+        }
         let t = match self.types.entry(key) {
             std::collections::hash_map::Entry::Vacant(entry) => entry.insert(OwnType {
                 library: self.collecting_library,
@@ -317,7 +325,23 @@ impl OwnTypes {
             }
         }));
         members(t, body, origin);
+        let own_key = match &d.kind {
+            DeclKind::Type { name, header, .. }
+            | DeclKind::Content { name, header, .. }
+            | DeclKind::Component { name, header, .. }
+            | DeclKind::Screen { name, header, .. } => {
+                TypeKey::new(&name.text, type_params(&header.generics).len())
+            }
+            DeclKind::Mod { name, .. } => TypeKey::new(&name.text, 0),
+            DeclKind::Enum { name, generics, .. } => {
+                TypeKey::new(&name.text, type_params(generics).len())
+            }
+            _ => unreachable!("only types with bodies reach this point"),
+        };
+        let root = self.current_nesting.clone().unwrap_or(own_key);
+        let outer = self.current_nesting.replace(root);
         self.nested(body);
+        self.current_nesting = outer;
     }
 
     /// The types declared in a type's `body`: types of their own (C#'s

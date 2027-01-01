@@ -17,6 +17,7 @@ pub(super) struct Structs<'a> {
 struct Shape<'a> {
     params: &'a [Param],
     fields: BTreeMap<&'a str, &'a Field>,
+    readonly_fields: BTreeSet<&'a str>,
     methods: BTreeMap<&'a str, &'a Decl>,
 }
 
@@ -69,6 +70,9 @@ impl<'a> Structs<'a> {
             scope
                 .struct_fields
                 .insert(name, shape.fields.keys().copied().collect());
+            scope
+                .struct_readonly_fields
+                .insert(name, shape.readonly_fields.clone());
             scope.value_methods.insert(
                 name,
                 shape
@@ -150,7 +154,15 @@ impl<'a> Structs<'a> {
                 .value
                 .as_ref()
                 .ok_or("native struct field requires an initializer")?;
-            layout.push(format!("pub {symbol}: {},", self.declared(&field.ty)?));
+            let visibility = if member.has(Modifier::Public) {
+                "pub "
+            } else {
+                ""
+            };
+            layout.push(format!(
+                "{visibility}{symbol}: {},",
+                self.declared(&field.ty)?
+            ));
             initializers.push(format!(
                 "{symbol}: {},",
                 emit::expression(value, &checked.types, &scope)?
@@ -167,6 +179,9 @@ impl<'a> Structs<'a> {
         };
         records.bind(&mut method_scope);
         method_scope.fields.extend(shape.fields.keys().copied());
+        method_scope
+            .readonly_fields
+            .clone_from(&shape.readonly_fields);
         method_scope.instance_methods.extend(
             shape
                 .methods
@@ -227,6 +242,7 @@ fn shape<'a>(
         structs.declared(&param.ty)?;
     }
     let mut fields = BTreeMap::new();
+    let mut readonly_fields = BTreeSet::new();
     let mut methods = BTreeMap::new();
     for member in body {
         let DeclKind::Field(field) = &member.kind else {
@@ -241,12 +257,13 @@ fn shape<'a>(
                 }
                 continue;
             }
-            return Err(
-                "native value structs require initialized public fields or value methods".into(),
-            );
+            return Err("native value structs require initialized fields or value methods".into());
         };
-        if !member.has(Modifier::Public)
-            || member.modifiers.iter().any(|m| *m != Modifier::Public)
+        if (member.has(Modifier::Public) && member.has(Modifier::Private))
+            || member
+                .modifiers
+                .iter()
+                .any(|m| !matches!(m, Modifier::Public | Modifier::Private | Modifier::Readonly))
             || !member.attributes.is_empty()
             || field.bound.is_some()
             || field.was.is_some()
@@ -268,6 +285,9 @@ fn shape<'a>(
             return Err("native struct initializer requires an exact value expression over its constructor parameters".into());
         }
         emit::ident("f", &field.name.text)?;
+        if member.has(Modifier::Readonly) {
+            readonly_fields.insert(field.name.text.as_str());
+        }
         if fields.insert(field.name.text.as_str(), field).is_some() {
             return Err("duplicate native struct field".into());
         }
@@ -280,6 +300,7 @@ fn shape<'a>(
         Shape {
             params,
             fields,
+            readonly_fields,
             methods,
         },
     ))
@@ -340,6 +361,14 @@ fn parameter_expression(
 
 impl emit::Scope<'_> {
     pub(super) fn struct_place(&self, place: &ast::Expr, types: &Types) -> Option<bool> {
+        // An implicit scalar field still belongs to the inline struct.
+        if self
+            .owner
+            .is_some_and(|owner| self.struct_fields.contains_key(owner))
+            && let Some(field) = self.instance_field(place, types)
+        {
+            return Some(!self.readonly_receiver && !self.readonly_fields.contains(field));
+        }
         let receiver = match &place.kind {
             ast::ExprKind::Member { expr, .. } => expr.as_ref(),
             _ => place,
@@ -349,8 +378,10 @@ impl emit::Scope<'_> {
     }
 
     fn struct_mutable_root(&self, place: &ast::Expr, types: &Types) -> bool {
-        if self.instance_receiver && self.instance_field(place, types).is_some() {
-            return !self.readonly_receiver;
+        if self.instance_receiver
+            && let Some(field) = self.instance_field(place, types)
+        {
+            return !self.readonly_receiver && !self.readonly_fields.contains(field);
         }
         match &place.kind {
             ast::ExprKind::This => self.instance_receiver && !self.readonly_receiver,
@@ -366,6 +397,7 @@ impl emit::Scope<'_> {
                     return false;
                 };
                 self.struct_fields[owner].contains(name.text.as_str())
+                    && !self.struct_readonly_fields[owner].contains(name.text.as_str())
                     && self.struct_mutable_root(expr, types)
             }
             _ => false,
