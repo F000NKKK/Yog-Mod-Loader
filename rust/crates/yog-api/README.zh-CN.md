@@ -11,13 +11,13 @@
 ## 依赖
 
 ```sh
-cargo add yog-api@0.110.9
+cargo add yog-api@0.110.10
 ```
 
 ## 第一个模组
 
 ```sh
-cargo install --locked yog-cli --version 0.64.9
+cargo install --locked yog-cli --version 0.64.10
 yog new my-mod
 cd my-mod
 yog build
