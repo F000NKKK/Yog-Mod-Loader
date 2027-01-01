@@ -128,6 +128,46 @@ pub(super) fn local_scalar(ty: &Type) -> Result<&'static str> {
     }
 }
 
+/// A literal constant uses the same checked scalar layout and exact literal
+/// emitter in any native type. No runtime expressions or coercions are accepted.
+pub(super) fn scalar_constant(
+    field: &ast::Field,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<(&'static str, String)> {
+    let value = field
+        .value
+        .as_ref()
+        .ok_or("native constant requires a value")?;
+    let ty = types
+        .of(value)
+        .ok_or("native constant requires a checked type")?;
+    let layout = local_scalar(ty)?;
+    if decl_type(&field.ty)? != layout
+        || !scalar_literal_shape(value)
+        || types.operator(value).is_some()
+        || types.conversion(value).is_some()
+        || types.recast(value).is_some()
+    {
+        return Err("native constants require an exact scalar literal".into());
+    }
+    Ok((layout, expression(value, types, scope)?))
+}
+
+fn scalar_literal_shape(value: &Expr) -> bool {
+    match &value.kind {
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit { .. } => true,
+        ExprKind::Unary {
+            op: UnOp::Neg,
+            expr,
+        } => matches!(
+            expr.kind,
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Unit { .. }
+        ),
+        _ => false,
+    }
+}
+
 fn trait_layout(owner: &str, arguments: &[String], call: bool) -> String {
     if arguments.is_empty() {
         format!("Ys{owner}")
@@ -742,7 +782,7 @@ impl Scope<'_> {
                 {
                     return Some((name.text.as_str(), None));
                 }
-                (matches!(types.of(value), Some(Type::I32 | Type::F32))
+                (types.of(value).is_some_and(|ty| local_scalar(ty).is_ok())
                     && self.public_constants.is_some_and(|constants| {
                         constants
                             .get(owner.as_str())
@@ -1016,11 +1056,13 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             op: UnOp::Neg,
             expr,
         } => match ty(types, expr)? {
-            Type::I32 | Type::I64 => {
+            Type::I8 | Type::I16 | Type::I32 | Type::I64 => {
                 // The magnitude of a signed minimum is only legal under
                 // unary minus, not as a standalone positive literal.
                 if let ExprKind::Unit { value, unit } = &expr.kind {
                     match (ty(types, expr)?, unit.as_str(), value.parse::<u64>()) {
+                        (Type::I8, "i8", Ok(128)) => return Ok("i8::MIN".into()),
+                        (Type::I16, "i16", Ok(32768)) => return Ok("i16::MIN".into()),
                         (Type::I32, "i32", Ok(2147483648)) => return Ok("i32::MIN".into()),
                         (Type::I64, "i64", Ok(9223372036854775808)) => return Ok("i64::MIN".into()),
                         _ => {}

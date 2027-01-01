@@ -18,6 +18,7 @@ struct Shape<'a> {
     params: &'a [Param],
     fields: BTreeMap<&'a str, &'a Field>,
     readonly_fields: BTreeSet<&'a str>,
+    constants: BTreeSet<&'a str>,
     readonly: bool,
     methods: BTreeMap<&'a str, &'a Decl>,
 }
@@ -129,6 +130,7 @@ impl<'a> Structs<'a> {
         checked: &'a Checked,
         declaration: &'a Decl,
         records: &super::record::Records<'a>,
+        public_constants: &'a super::PublicConstants<'a>,
         classes: &'a super::PublicClassMembers<'a>,
     ) -> Result<RustSource> {
         let (name, _) = shape(self, checked, declaration)?;
@@ -140,6 +142,7 @@ impl<'a> Structs<'a> {
         let mut params = Vec::new();
         let mut initializers = Vec::new();
         let mut getters = String::new();
+        let mut constants = String::new();
         for p in shape.params {
             params.push(format!(
                 "{}: {}",
@@ -160,6 +163,19 @@ impl<'a> Structs<'a> {
             let DeclKind::Field(field) = &member.kind else {
                 continue;
             };
+            if member.has(Modifier::Const) {
+                let (layout, value) = emit::scalar_constant(field, &checked.types, &scope)?;
+                let visibility = if member.has(Modifier::Public) {
+                    "pub "
+                } else {
+                    ""
+                };
+                constants.push_str(&format!(
+                    "{visibility}const {}: {layout} = {value};\n",
+                    emit::ident("k", &field.name.text)?,
+                ));
+                continue;
+            }
             let symbol = emit::ident("f", &field.name.text)?;
             let value = field
                 .value
@@ -189,9 +205,10 @@ impl<'a> Structs<'a> {
                 emit::expression(value, &checked.types, &scope)?
             ));
         }
-        let mut methods = getters;
+        let mut methods = constants + &getters;
         let mut method_scope = emit::Scope {
             owner: Some(name),
+            public_constants: Some(public_constants),
             sdk_dependency: Some(&classes.uses_sdk),
             classes: Some(classes),
             instance_receiver: true,
@@ -200,6 +217,7 @@ impl<'a> Structs<'a> {
         };
         records.bind(&mut method_scope);
         method_scope.fields.extend(shape.fields.keys().copied());
+        method_scope.constants.clone_from(&shape.constants);
         method_scope
             .readonly_fields
             .clone_from(&shape.readonly_fields);
@@ -232,7 +250,7 @@ impl<'a> Structs<'a> {
             }
         }
         let code = format!(
-            "#[derive(Clone, Copy)]\n#[allow(non_snake_case)]\npub struct Ys{name} {{\n{}\n}}\n#[allow(non_snake_case, unused_parens, unused_variables)]\nimpl Ys{name} {{\npub fn new({}) -> Self {{ Self {{\n{}\n}} }}\n{methods}}}\n",
+            "#[derive(Clone, Copy)]\n#[allow(non_snake_case)]\npub struct Ys{name} {{\n{}\n}}\n#[allow(non_snake_case, non_upper_case_globals, unused_parens, unused_variables)]\nimpl Ys{name} {{\npub fn new({}) -> Self {{ Self {{\n{}\n}} }}\n{methods}}}\n",
             layout.join("\n"),
             params.join(", "),
             initializers.join("\n")
@@ -265,6 +283,7 @@ fn shape<'a>(
     }
     let mut fields = BTreeMap::new();
     let mut readonly_fields = BTreeSet::new();
+    let mut constants = BTreeSet::new();
     let mut methods = BTreeMap::new();
     for member in body {
         let DeclKind::Field(field) = &member.kind else {
@@ -281,6 +300,22 @@ fn shape<'a>(
             }
             return Err("native value structs require initialized fields or value methods".into());
         };
+        if member.has(Modifier::Const) {
+            if member
+                .modifiers
+                .iter()
+                .any(|m| !matches!(m, Modifier::Public | Modifier::Private | Modifier::Const))
+                || (member.has(Modifier::Public) && member.has(Modifier::Private))
+                || !member.attributes.is_empty()
+                || field.bound.is_some()
+                || field.was.is_some()
+                || !constants.insert(field.name.text.as_str())
+            {
+                return Err("unsupported native struct constant".into());
+            }
+            emit::scalar_constant(field, &checked.types, &emit::Scope::default())?;
+            continue;
+        }
         if (member.has(Modifier::Public) && member.has(Modifier::Private))
             || member
                 .modifiers
@@ -314,7 +349,11 @@ fn shape<'a>(
             return Err("duplicate native struct field".into());
         }
     }
-    if methods.keys().any(|name| fields.contains_key(name)) {
+    if methods
+        .keys()
+        .any(|name| fields.contains_key(name) || constants.contains(name))
+        || fields.keys().any(|name| constants.contains(name))
+    {
         return Err("duplicate native value member".into());
     }
     Ok((
@@ -323,6 +362,7 @@ fn shape<'a>(
             params,
             fields,
             readonly_fields,
+            constants,
             readonly,
             methods,
         },

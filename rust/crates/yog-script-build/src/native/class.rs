@@ -11,10 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use yog_script_analyze::{
     Checked, CollectionKind,
-    ast::{
-        Decl, DeclKind, Expr, ExprKind, Field, Indexer, Method, MethodBody, Modifier, Param, Pass,
-        TypeHeader,
-    },
+    ast::{Decl, DeclKind, Field, Indexer, Method, MethodBody, Modifier, Param, Pass, TypeHeader},
 };
 
 use super::{
@@ -237,29 +234,19 @@ impl<'a> ClassSource<'a> {
             self.scope.decl_type(&field.ty)?
         };
         if declaration.has(Modifier::Const) {
-            let value = field
-                .value
-                .as_ref()
-                .ok_or("native class constant needs initialization")?;
-            let literal = match declared.as_str() {
-                "i32" => matches!(value.kind, ExprKind::Int(_)),
-                "f32" => float_constant(value, &self.checked.types),
-                _ => false,
-            };
-            if !literal
-                || declaration
-                    .modifiers
-                    .iter()
-                    .any(|m| !matches!(m, Modifier::Public | Modifier::Private | Modifier::Const))
+            if declaration
+                .modifiers
+                .iter()
+                .any(|m| !matches!(m, Modifier::Public | Modifier::Private | Modifier::Const))
                 || !self.scope.constants.insert(&field.name.text)
             {
-                return Err("native class constants require exact i32 or f32 literals".into());
+                return Err("unsupported native class constant".into());
             }
+            let (layout, value) = emit::scalar_constant(field, &self.checked.types, &self.scope)?;
             self.constants.push_str(&format!(
-                "{}const {}: {declared} = {};\n",
+                "{}const {}: {layout} = {value};\n",
                 visibility(declaration),
                 emit::ident("k", &field.name.text)?,
-                emit::expression(value, &self.checked.types, &self.scope)?
             ));
         } else {
             if declaration
@@ -639,26 +626,6 @@ fn owned_parameter(param: &Param, scope: &emit::Scope<'_>) -> Result<String> {
         emit::ident("v", &param.name.text)?,
         scope.decl_type(&param.ty)?
     ))
-}
-
-/// A literal binary32 constant, optionally with its own unary sign.
-fn float_constant(value: &Expr, types: &yog_script_analyze::Types) -> bool {
-    if types.of(value) != Some(&yog_script_analyze::Type::F32) {
-        return false;
-    }
-    match &value.kind {
-        ExprKind::Unit { unit, .. } => unit == "f32",
-        ExprKind::Float(_) => true,
-        ExprKind::Unary {
-            op: yog_script_analyze::ast::UnOp::Neg,
-            expr,
-        } => {
-            types.of(expr) == Some(&yog_script_analyze::Type::F32)
-                && (matches!(&expr.kind, ExprKind::Unit { unit, .. } if unit == "f32")
-                    || matches!(expr.kind, ExprKind::Float(_)))
-        }
-        _ => false,
-    }
 }
 
 /// The host-facing signature stays stable. Within the selected native

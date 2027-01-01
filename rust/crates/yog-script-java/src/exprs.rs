@@ -400,9 +400,27 @@ impl Gen<'_> {
                 Self::decimal_negated(&self.expr(expr))
             }
             UnOp::Neg => {
+                let value_type = self.types.of(expr).map(Type::non_null);
+                // Java promotes byte and short to int under unary minus. Yog
+                // retains the operand width, including a signed minimum literal.
+                let narrow = value_type
+                    .filter(|t| matches!(t, Type::I8 | Type::I16))
+                    .and_then(primitive);
+                if let Some(java) = narrow
+                    && let ExprKind::Unit { value, unit } = &expr.kind
+                    && matches!(
+                        (unit.as_str(), value.as_str()),
+                        ("i8", "128") | ("i16", "32768")
+                    )
+                {
+                    return format!("(({java}) (-{value}))");
+                }
                 let v = self.expr(expr);
                 self.checked_neg(self.types.of(expr), &v, expr.span)
-                    .unwrap_or_else(|| format!("(-{v})"))
+                    .unwrap_or_else(|| match narrow {
+                        Some(java) => format!("(({java}) (-{v}))"),
+                        None => format!("(-{v})"),
+                    })
             }
             UnOp::FromEnd => self.counted_back(expr),
             UnOp::Not => format!("(!{})", self.expr(expr)),

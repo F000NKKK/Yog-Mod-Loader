@@ -286,7 +286,9 @@ fn source<'a>(
 ) -> Result<RustSource> {
     if let Some(decl) = single_native_type(checked) {
         if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "struct") {
-            return records.structs.source(checked, decl, records, classes);
+            return records
+                .structs
+                .source(checked, decl, records, public_constants, classes);
         }
         if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "record") {
             return records.source(checked, decl, &classes.uses_sdk);
@@ -349,23 +351,18 @@ fn source<'a>(
 
     for decl in body {
         if let DeclKind::Field(field) = &decl.kind {
-            let Some(value) = &field.value else {
-                return Err("native constants need a value".into());
-            };
             if decl.modifiers.as_slice() != [Modifier::Const]
                 || !decl.attributes.is_empty()
                 || field.bound.is_some()
                 || field.was.is_some()
-                || emit::decl_type(&field.ty)? != "i32"
-                || !matches!(value.kind, ExprKind::Int(_))
+                || !scope.constants.insert(field.name.text.as_str())
             {
-                return Err("only literal i32 constants are supported by native lowering".into());
+                return Err("unsupported native mod constant".into());
             }
-            scope.constants.insert(field.name.text.as_str());
+            let (layout, value) = emit::scalar_constant(field, &checked.types, &scope)?;
             code.push_str(&format!(
-                "#[allow(non_upper_case_globals)]\nconst {}: i32 = {};\n",
+                "#[allow(non_upper_case_globals)]\nconst {}: {layout} = {value};\n",
                 classes.flat_symbol("k", &name.text, &field.name.text)?,
-                emit::expression(value, &checked.types, &scope)?
             ));
         }
     }

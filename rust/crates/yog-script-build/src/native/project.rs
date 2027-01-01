@@ -566,7 +566,7 @@ fn lower_checked(
     }
 }
 
-/// Only constants from classes in the checked native unit can be referenced.
+/// Only constants from native types in the checked unit can be referenced.
 fn class_constants(checked: &Checked) -> Vec<(&str, &str)> {
     let Some(decl) = super::single_native_type(checked) else {
         return Vec::new();
@@ -577,7 +577,7 @@ fn class_constants(checked: &Checked) -> Vec<(&str, &str)> {
     else {
         return Vec::new();
     };
-    if word.text != "class" {
+    if !matches!(word.text.as_str(), "class" | "struct") {
         return Vec::new();
     }
     body.iter()
