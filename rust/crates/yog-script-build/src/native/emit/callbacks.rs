@@ -4,7 +4,7 @@
 use super::{Result, Scope, checked_type, expression, ident};
 use yog_script_analyze::{
     MethodUse, Type, Types,
-    ast::{Arg, Expr, ExprKind, Type as Written, TypeKind},
+    ast::{Arg, Expr, ExprKind, Param, Type as Written, TypeKind},
 };
 use yog_script_ids::system::{ACTION, FUNC, ROOT};
 
@@ -13,6 +13,7 @@ use yog_script_ids::system::{ACTION, FUNC, ROOT};
 pub(in crate::native) struct Callback {
     inputs: Vec<String>,
     output: Output,
+    requires_sdk: bool,
 }
 
 /// Callback results are scalar values, proven immutable native records, or
@@ -27,10 +28,13 @@ enum Output {
 }
 
 impl Output {
-    fn read(item: Option<&Written>, scope: &Scope<'_>) -> Result<Self> {
+    fn read(item: Option<&Written>, types: &Types, scope: &Scope<'_>) -> Result<Self> {
         let Some(item) = item else {
             return Ok(Self::Void);
         };
+        if let Some(layout) = super::vector::declared(item, types) {
+            return Ok(Self::ValueRecord(layout.into()));
+        }
         if let TypeKind::Path { path, args } = &item.kind
             && path.len() == 1
             && args.is_empty()
@@ -79,6 +83,9 @@ impl Callback {
         };
         Some((|| {
             let input = |item: &Written| {
+                if let Some(layout) = super::vector::declared(item, types) {
+                    return Ok(layout.into());
+                }
                 let value = super::decl_type(item)?;
                 if value.starts_with("Vec<") {
                     return Err("native callback parameters require scalar values".into());
@@ -96,9 +103,31 @@ impl Callback {
                         }
                     })
                     .collect::<Result<Vec<_>>>()?,
-                output: Output::read(output, scope)?,
+                output: Output::read(output, types, scope)?,
+                requires_sdk: args
+                    .iter()
+                    .any(|item| super::vector::declared(item, types).is_some()),
             })
         })())
+    }
+
+    /// Register the signature on its checked parameter binding; SDK value
+    /// carriers link the facade without granting access to host services.
+    pub(in crate::native) fn bind(self, param: &Param, scope: &mut Scope<'_>) -> Result<String> {
+        if param.pass.is_some()
+            || param.extension
+            || param.params
+            || param.lifetime.is_some()
+            || param.default.is_some()
+        {
+            return Err("native callbacks require an ordinary nonescaping parameter".into());
+        }
+        if self.requires_sdk {
+            scope.require_sdk_dependency()?;
+        }
+        let signature = self.rust_type();
+        scope.callbacks.insert(Types::binding_id(&param.name), self);
+        Ok(signature)
     }
 
     pub(in crate::native) fn trait_type(&self) -> String {
@@ -142,7 +171,11 @@ pub(super) fn call(
         };
         let output = match types.of(expression_node) {
             Some(Type::Void) => "()".into(),
-            Some(t) if scope.record_name(t).is_some() => scope.checked_type(t)?,
+            Some(t)
+                if scope.record_name(t).is_some() || super::vector::layout(t, types).is_some() =>
+            {
+                scope.checked_type(t)?
+            }
             Some(t) => checked_type(t)?,
             None => return Err("native callback result needs a checked type".into()),
         };
@@ -162,6 +195,8 @@ pub(super) fn call(
                         .map(|t| {
                             if *t == Type::String {
                                 Ok("&str".into())
+                            } else if super::vector::layout(t, types).is_some() {
+                                scope.checked_type(t)
                             } else {
                                 checked_type(t)
                             }
@@ -170,7 +205,7 @@ pub(super) fn call(
                         .as_ref()
                         != Some(expected)
                 {
-                    return Err("native callback requires exact positional scalar or borrowed string arguments".into());
+                    return Err("native callback requires exact positional value or borrowed string arguments".into());
                 }
                 expression(&arg.value, types, scope)
             })

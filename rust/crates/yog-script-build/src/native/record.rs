@@ -492,6 +492,17 @@ impl<'a> Records<'a> {
                 )?);
                 continue;
             }
+            if is_struct
+                && let Some(callback) =
+                    emit::callbacks::Callback::read(&param.ty, &checked.types, &scope)
+            {
+                let signature = callback?.bind(param, &mut scope)?;
+                params.push(format!(
+                    "mut {}: {signature}",
+                    emit::ident("v", &param.name.text)?
+                ));
+                continue;
+            }
             check_param(param)?;
             if is_struct && let Some(layout) = scope.optional_copy_parameter(param) {
                 params.push(format!("{}: {layout}", emit::ident("v", &param.name.text)?));

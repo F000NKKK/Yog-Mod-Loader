@@ -536,9 +536,10 @@ impl Gen<'_> {
         }
     }
 
-    /// Bind a reifiable nullable value exactly once in a Java 17 type
-    /// pattern. Only the absent branch computes the default. Primitive
-    /// results are explicitly unboxed; no Optional or closure is allocated.
+    /// Bind a nullable value exactly once, using a Java 17 type pattern
+    /// for reifiable values and a typed temporary for erased values. Only
+    /// the absent branch computes the default. Primitive results are
+    /// explicitly unboxed; no Optional or closure is allocated.
     fn coalesce(&mut self, e: &Expr, left: &Expr, right: &Expr) -> Option<String> {
         if self.types.of(left) == Some(&Type::Null) {
             return Some(self.expr(right));
@@ -547,17 +548,13 @@ impl Gen<'_> {
             return None;
         };
         let scalar = primitive(inner);
-        if crate::switch::hoists(right)
-            || (scalar.is_none()
-                && !matches!(inner.as_ref(), Type::String | Type::Decimal | Type::Game(_))
-                && !matches!(inner.as_ref(), Type::Own(_, args) if args.is_empty()))
-        {
+        if crate::switch::hoists(right) {
             return None;
         }
         let boxed = self.java(inner, true);
-        if boxed == OBJECT {
-            return None;
-        }
+        let reifiable = scalar.is_some()
+            || matches!(inner.as_ref(), Type::String | Type::Decimal | Type::Game(_))
+            || matches!(inner.as_ref(), Type::Own(_, args) if args.is_empty());
         let name = self.temp();
         let value = if self.types.of(e).is_some_and(Type::is_nullable) {
             name.clone()
@@ -565,10 +562,19 @@ impl Gen<'_> {
             scalar.map_or_else(|| name.clone(), |scalar| format!("(({scalar}) {name})"))
         };
         let l = self.expr(left);
-        let r = self.expr(right);
-        Some(format!(
-            "((({OBJECT}) ({l}) instanceof {boxed} {name}) ? {value} : {r})"
-        ))
+        if reifiable && boxed != OBJECT {
+            let r = self.expr(right);
+            Some(format!(
+                "((({OBJECT}) ({l}) instanceof {boxed} {name}) ? {value} : {r})"
+            ))
+        } else {
+            // Erased types cannot be pattern-matched against a type parameter
+            // or a parameterized class. Declare the real carrier, but assign
+            // it in the expression so earlier arguments still run first.
+            self.code.line(format!("{boxed} {name};"));
+            let r = self.expr(right);
+            Some(format!("(({name} = {l}) != {NULL} ? {value} : {r})"))
+        }
     }
 
     /// `x in r`: a range's ends compared, a collection's `contains`.

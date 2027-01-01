@@ -388,11 +388,10 @@ fn source<'a>(
         }
         let (body, ret) = signature(decl, method, &checked.types, records, &classes.carriers)?;
         let mut method_scope = scope.clone();
-        if method
-            .ret
-            .as_ref()
-            .is_some_and(|ty| emit::sdk_value::declared(ty, &checked.types).is_some())
-        {
+        if method.ret.as_ref().is_some_and(|ty| {
+            emit::sdk_value::declared(ty, &checked.types).is_some()
+                || emit::vector::declared(ty, &checked.types).is_some()
+        }) {
             method_scope.require_sdk_dependency()?;
         }
         let params = if let Some(event) = events.handler(&method.name.text) {
@@ -425,18 +424,20 @@ fn source<'a>(
                             &mut method_scope,
                         );
                     }
+                    if let Some(layout) = emit::vector::declared(&p.ty, &checked.types) {
+                        if !decl.attributes.is_empty() {
+                            return Err("native provider parameters require a wire layout".into());
+                        }
+                        method_scope.require_sdk_dependency()?;
+                        method_scope
+                            .vector_locals
+                            .insert(yog_script_analyze::Types::binding_id(&p.name));
+                        return Ok(format!("mut {}: {layout}", emit::ident("v", &p.name.text)?));
+                    }
                     let ty =
                         match emit::callbacks::Callback::read(&p.ty, &checked.types, &method_scope)
                         {
-                            Some(callback) => {
-                                let callback = callback?;
-                                let ty = callback.rust_type();
-                                method_scope.callbacks.insert(
-                                    yog_script_analyze::Types::binding_id(&p.name),
-                                    callback,
-                                );
-                                ty
-                            }
+                            Some(callback) => callback?.bind(p, &mut method_scope)?,
                             None if emit::text::written_string(&p.ty) => {
                                 method_scope
                                     .borrowed_text
@@ -542,6 +543,7 @@ fn stateless_callable<'a>(
         || method.ret.as_ref().is_some_and(|ty| {
             !stateless_scalar(ty)
                 && emit::sdk_value::declared(ty, types).is_none()
+                && emit::vector::declared(ty, types).is_none()
                 && records.local_value(ty).is_none()
                 && !emit::text::written_optional_string(ty)
                 && emit::optional_scalar_type(ty).is_none()
@@ -550,6 +552,7 @@ fn stateless_callable<'a>(
         || method.params.iter().any(|p| {
             !stateless_scalar(&p.ty)
                 && emit::sdk_value::declared(&p.ty, types).is_none()
+                && emit::vector::declared(&p.ty, types).is_none()
                 && records.local_value(&p.ty).is_none()
                 && records.optional_local_value(&p.ty).is_none()
                 && emit::optional_scalar_type(&p.ty).is_none()
@@ -668,6 +671,7 @@ fn signature<'a>(
             }
             if decl.attributes.is_empty()
                 && let Some(layout) = emit::sdk_value::declared(ty, types)
+                    .or_else(|| emit::vector::declared(ty, types))
             {
                 return Ok(layout.into());
             }

@@ -702,19 +702,7 @@ fn method_parameters(
                 return loan;
             }
             if let Some(callback) = emit::callbacks::Callback::read(&param.ty, types, scope) {
-                if param.pass.is_some()
-                    || param.extension
-                    || param.params
-                    || param.lifetime.is_some()
-                    || param.default.is_some()
-                {
-                    return Err("native callbacks require an ordinary nonescaping parameter".into());
-                }
-                let callback = callback?;
-                let signature = callback.rust_type();
-                scope
-                    .callbacks
-                    .insert(yog_script_analyze::Types::binding_id(&param.name), callback);
+                let signature = callback?.bind(param, scope)?;
                 return Ok(format!(
                     "mut {}: {signature}",
                     emit::ident("v", &param.name.text)?
