@@ -1,6 +1,6 @@
 [package]
 name = "yog-script-compiler"
-version = "0.2.10"
+version = "0.2.11"
 edition = { workspace = true }
 rust-version = { workspace = true }
 license = "MIT OR Apache-2.0"

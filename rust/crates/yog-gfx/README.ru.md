@@ -11,7 +11,7 @@
 ## Подключение
 
 ```sh
-cargo add yog-gfx@0.39.2
+cargo add yog-gfx@0.39.3
 ```
 
 Модам обычно достаточно фасада [yog-api](https://crates.io/crates/yog-api).

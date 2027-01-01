@@ -11,7 +11,7 @@
 ## 依赖
 
 ```sh
-cargo add yog-graphics@0.12.2
+cargo add yog-graphics@0.12.3
 ```
 
 普通模组通常只需 [yog-api](https://crates.io/crates/yog-api) facade。

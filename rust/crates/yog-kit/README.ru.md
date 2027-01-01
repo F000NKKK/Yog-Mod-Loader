@@ -11,7 +11,7 @@ MVVM-экраны из .yui и Rust ViewModel: дерево виджетов, с
 ## Подключение
 
 ```sh
-cargo add yog-kit@0.21.5
+cargo add yog-kit@0.21.6
 ```
 
 Модам обычно достаточно фасада [yog-api](https://crates.io/crates/yog-api).

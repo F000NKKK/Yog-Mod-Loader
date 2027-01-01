@@ -17,10 +17,10 @@ yog 命令创建项目、检查及构建 Rust/YS 模组、生成资源并打包 
 下一版本的命令（这些版本尚未发布）：
 
 ```sh
-cargo install --locked yog-cli --version 0.64.10
-cargo install --locked yog-script-generator --version 0.2.10
-cargo install --locked yog-script-compiler --version 0.2.10
-cargo install --locked yog-script-analyzer --version 0.2.10
+cargo install --locked yog-cli --version 0.64.11
+cargo install --locked yog-script-generator --version 0.2.11
+cargo install --locked yog-script-compiler --version 0.2.11
+cargo install --locked yog-script-analyzer --version 0.2.11
 yog --help
 ```
 
