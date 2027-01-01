@@ -166,6 +166,44 @@ impl Scope<'_> {
         .then_some(expr.as_ref())
     }
 
+    /// Read one element directly from a flat readonly indexed class
+    /// collection. The generated borrow cannot escape as an owner.
+    pub(super) fn borrowed_class_element<'e>(
+        &self,
+        value: &'e Expr,
+        types: &Types,
+    ) -> Option<&'e Expr> {
+        let ExprKind::Index {
+            expr,
+            args,
+            safe: false,
+        } = &value.kind
+        else {
+            return None;
+        };
+        let [index] = args.as_slice() else {
+            return None;
+        };
+        if !self.borrowed_parameter(expr, types)
+            || self.mutable_borrowed_parameter(expr, types)
+            || !matches!(expr.kind, ExprKind::Ident(_))
+            || types.of(index)? != &Type::I32
+        {
+            return None;
+        }
+        let item = match types.of(expr)? {
+            Type::Array(item, 1) => item.as_ref(),
+            collection => {
+                let (kind, item) = self.collections.checked(collection)?;
+                if !matches!(kind, CollectionKind::List | CollectionKind::ReadOnlyList) {
+                    return None;
+                }
+                item
+            }
+        };
+        (self.class_name(item).is_some() && types.of(value)? == item).then_some(expr.as_ref())
+    }
+
     pub(super) fn class_argument(&self, arg: &Arg, types: &Types) -> Result<String> {
         match arg.pass {
             Some(Pass::In) if self.borrowed_class(&arg.value, types).is_some() => {

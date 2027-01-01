@@ -407,6 +407,10 @@ impl Scope<'_> {
         };
         let item = if self.indexed_layer(item).is_some() {
             self.borrowed_indexed_type(item, false)?
+        } else if outer && let Some(class) = self.sealed_class_decl(item) {
+            // The caller owns every element; an immutable slice only lends
+            // the original instance. It cannot create a new class owner.
+            format!("Ys{class}")
         } else {
             let item = self.decl_type(item)?;
             // Only a concrete top-level List<u8> has the same flat byte
@@ -759,6 +763,9 @@ impl Scope<'_> {
     fn borrowed_class<'a>(&self, expr: &Expr, types: &'a Types) -> Option<&'a str> {
         if let Some(owner) = super::di::borrowed_class(expr, types, self) {
             return Some(owner);
+        }
+        if self.borrowed_class_element(expr, types).is_some() {
+            return self.class_name(types.of(expr)?);
         }
         if !self.borrowed_parameter(expr, types) {
             return None;
@@ -1282,7 +1289,12 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             {
                 return Err("native indexing requires a flat numeric array and i32 index".into());
             }
-            Ok(format!("{}[({}) as usize]", emit(expr)?, emit(index)?))
+            let place = format!("{}[({}) as usize]", emit(expr)?, emit(index)?);
+            if scope.borrowed_class_element(e, types).is_some() {
+                Ok(format!("(&{place})"))
+            } else {
+                Ok(place)
+            }
         }
         ExprKind::New { .. } if scope.collections.dictionary(ty(types, e)?).is_some() => {
             dictionary::construct(e, types, scope)
