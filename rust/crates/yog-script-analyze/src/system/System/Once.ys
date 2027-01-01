@@ -10,7 +10,7 @@ public readonly sealed class Once<T> {
     /// active initialization; a failed factory leaves it available.
     public readonly bool TrySet(T value);
     /// Its value, made by `make` if it's not set yet (once, whoever asks).
-    /// Factories must not recursively initialize the same cell.
+    /// Circular waits between factories fail rather than deadlocking.
     public readonly T GetOrInit(Func<T> make);
     /// Its value, `null` until it's set.
     public readonly T? Get();

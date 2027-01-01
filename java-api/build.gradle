@@ -46,6 +46,11 @@ tasks.register('hostLogProbe', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.yog.HostLogProviderProbe'
 }
+tasks.register('onceCycleProbe', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.yog.OnceCycleProbe'
+}
 tasks.named('check') {
-    dependsOn hostLogProbe
+    dependsOn hostLogProbe, onceCycleProbe
 }

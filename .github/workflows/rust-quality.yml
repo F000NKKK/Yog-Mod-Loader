@@ -193,8 +193,8 @@ jobs:
       - run: ln -s "$GITHUB_WORKSPACE/substrate-data" "$GITHUB_WORKSPACE/../../Substrate-Data"
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: "21" }
-      - name: Build the Java 17 API and exercise host logging
-        run: ./fabric/gradlew --no-daemon -p "$GITHUB_WORKSPACE/java-api" -Pjava_release=17 jar hostLogProbe
+      - name: Build the Java 17 API and exercise host logging and activation
+        run: ./fabric/gradlew --no-daemon -p "$GITHUB_WORKSPACE/java-api" -Pjava_release=17 jar hostLogProbe onceCycleProbe
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
