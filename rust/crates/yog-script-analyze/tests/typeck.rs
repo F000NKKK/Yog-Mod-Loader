@@ -1189,3 +1189,78 @@ fn readonly_nominal_loan_sites_keep_canonical_contract_and_binding_identity() {
     assert_eq!(loans[0].binding, loans[1].binding);
     assert_ne!(loans[0].binding, loans[2].binding);
 }
+
+#[test]
+fn resolved_methods_preserve_declared_parameter_passes() {
+    use yog_script_analyze::ast::Pass;
+
+    let source = r#"
+struct Point(i32 x) {
+    public i32 X = x;
+    public readonly i32 Distance(in Point p) => X - p.X;
+    public readonly void Into(ref Point p) { p = this; }
+    public static i32 Select(i32 x) => x;
+    public static i32 Select(in Point p) => p.X;
+}
+mod Example {
+    public static i32 Run() {
+        let first = new Point(2);
+        let mut second = new Point(3);
+        first.Into(ref second);
+        return first.Distance(second) + Point.Select(2) + Point.Select(in first);
+    }
+}
+"#;
+    let checked = check("Example.ys", source);
+    assert!(
+        !checked.problems.iter().any(yog_data::Diagnostic::is_error),
+        "{:#?}",
+        checked.problems
+    );
+    let mut modes: Vec<_> = checked
+        .types
+        .method_uses()
+        .filter(|m| m.owner.as_deref() == Some("Point"))
+        .map(|m| (m.name.as_str(), m.overload, m.parameter_passes.clone()))
+        .collect();
+    modes.sort_by_key(|m| (m.0, m.1));
+    assert_eq!(
+        modes,
+        [
+            ("Distance", 0, vec![Some(Pass::In)]),
+            ("Into", 0, vec![Some(Pass::Ref)]),
+            ("Select", 0, vec![None]),
+            ("Select", 1, vec![Some(Pass::In)]),
+        ]
+    );
+}
+
+#[test]
+fn inherited_generic_contract_retains_pass_mode_and_bound_type() {
+    use yog_script_analyze::{Type, ast::Pass};
+
+    let source = r#"
+struct Point(i32 x) { public i32 X = x; }
+interface IStore<T> { readonly i32 Read(in T value); }
+interface IPointStore : IStore<Point> {}
+mod Example {
+    public static i32 Run(in IPointStore store, in Point value) => store.Read(in value);
+}
+"#;
+    let checked = check("Example.ys", source);
+    assert!(
+        !checked.problems.iter().any(yog_data::Diagnostic::is_error),
+        "{:#?}",
+        checked.problems
+    );
+    let used = checked
+        .types
+        .method_uses()
+        .find(|m| m.name == "Read")
+        .expect("checked inherited call");
+    assert_eq!(used.owner.as_deref(), Some("IStore"));
+    assert_eq!(used.owner_arity, 1);
+    assert_eq!(used.parameter_passes, [Some(Pass::In)]);
+    assert_eq!(used.params, [Type::Param("T".into())]);
+    assert_eq!(used.taken, [Type::Own("Point".into(), vec![])]);
+}

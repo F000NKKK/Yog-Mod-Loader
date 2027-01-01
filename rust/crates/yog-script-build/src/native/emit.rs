@@ -1636,6 +1636,7 @@ fn call(
                     let method = resolved.ok_or("missing checked value loan contract")?;
                     let owner = method.owner.as_deref().ok_or("missing checked value loan owner")?;
                     if method.owner_arity != 0 || method.overload != 0
+                        || method.parameter_passes.get(index) != Some(&Some(Pass::Ref))
                         || method.taken.get(index) != types.of(&arg.value)
                         || !scope.classes.is_some_and(|classes| classes.value_borrows
                             .get(&(owner, method.name.as_str()))
@@ -1652,6 +1653,7 @@ fn call(
             // from the call syntax or an identically named class.
             if let Some(method) = resolved
                 && method.owner_arity == 0
+                && method.parameter_passes.get(index) == Some(&Some(Pass::In))
                 && let Some(owner) = method.owner.as_deref()
                 && scope.classes.is_some_and(|classes| {
                     classes

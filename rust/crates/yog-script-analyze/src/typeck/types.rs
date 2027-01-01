@@ -5,7 +5,7 @@
 use std::{collections::HashMap, num::NonZeroUsize};
 
 use super::model::Type;
-use crate::ast::Expr;
+use crate::ast::{Expr, Pass};
 
 /// The types of a checked file's expressions. An expression is known by
 /// its node in the file's tree — which, once checked, isn't changed — so
@@ -212,6 +212,8 @@ pub struct MethodUse {
     pub name: String,
     pub overload: usize,
     pub params: Vec<Type>,
+    /// Passing mode of each declared parameter, in the same canonical order.
+    pub parameter_passes: Vec<Option<Pass>>,
     pub ret: Type,
     /// Its parameters as the call takes them (its type parameters bound).
     pub taken: Vec<Type>,
