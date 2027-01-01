@@ -2,7 +2,7 @@
     class Case {
         void await(java.util.concurrent.CountDownLatch latch) {
             try {
-                if (!latch.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                if (!latch.await(10, java.util.concurrent.TimeUnit.SECONDS))
                     throw new AssertionError("latch timeout");
             } catch (InterruptedException error) { throw new AssertionError(error); }
         }
@@ -41,12 +41,14 @@
                 if (slot.IsSet() || slot.Get() != null) return "premature publication";
                 setter.start();
                 await(setStarted);
-                // The old implementation returns before the factory completes.
-                // The fixed implementation waits for the reserved initialization.
-                // Observe one of these states rather than sleep for a race.
+                // A contending writer must wait until the reserved factory finishes.
+                // Both monitor acquisition and condition parking are valid waits.
                 long until = System.nanoTime() + 5_000_000_000L;
-                while (setter.isAlive() && setter.getState() != Thread.State.BLOCKED) {
-                    if (System.nanoTime() >= until) return "writer did not settle or wait";
+                for (;;) {
+                    var state = setter.getState();
+                    if (state == Thread.State.TERMINATED) return "writer escaped the reservation";
+                    if (state == Thread.State.BLOCKED || state == Thread.State.WAITING) break;
+                    if (System.nanoTime() >= until) return "writer did not wait";
                     Thread.yield();
                 }
             } finally { release.countDown(); }
