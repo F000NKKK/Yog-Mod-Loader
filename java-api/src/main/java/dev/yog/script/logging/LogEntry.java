@@ -29,12 +29,12 @@ public final class LogEntry<TState> implements dev.yog.script.ValueStorage, dev.
         LogLevel = logLevel;
         Category = category;
         EventId = eventId.copy();
-        State = state;
+        State = dev.yog.script.ValueStorage.copy(state);
         Error = error;
         Formatter = formatter;
     }
     public String Message() {
-        return Formatter.Invoke(State, Error);
+        return Formatter.Invoke(dev.yog.script.ValueStorage.copy(State), Error);
     }
     @Override
     public boolean equals(Object other) {

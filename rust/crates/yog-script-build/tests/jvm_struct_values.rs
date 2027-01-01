@@ -239,3 +239,68 @@ mod Example {
     };
     assert_eq!(result, "395");
 }
+
+#[test]
+fn erased_value_return_preserves_value_and_reference_semantics() {
+    let source = r#"
+public struct Position(i32 x) { public i32 X = x; }
+public readonly class Shared(i32 x) { public i32 X { get; } = x; }
+public struct Frame<T>(T value) {
+    public T Value = value;
+    public readonly T Read() => Value;
+}
+mod Example {
+    public static i32 Run() {
+        let first = new Frame<Position>(new Position(3));
+        let mut fromMethod = first.Read();
+        fromMethod.X = 9;
+        let sharedFrame = new Frame<Shared>(new Shared(5));
+        if (sharedFrame.Read() != sharedFrame.Value) { return -1; }
+        return first.Value.X * 100 + fromMethod.X * 10 + sharedFrame.Read().X;
+    }
+}
+"#;
+    let Some(result) = support::run(&[("Example.ys", source)], "t.ExampleScript.Example.Run()")
+    else {
+        return;
+    };
+    assert_eq!(result, "395");
+}
+
+#[test]
+fn erased_generic_collection_and_nullable_reads_are_detached() {
+    let source = r#"
+using System.Collections.Generic;
+public struct Position(i32 x) { public i32 X = x; }
+public struct Optional<T> {
+    public T? Value = null;
+    public readonly T? Read() => Value;
+}
+mod Example {
+    public static T ReadFirst<T>(in List<T> values) => values[0];
+    public static T ReadNamed<T>(in Dictionary<i32, T> values) => values[1];
+    public static i32 Run() {
+        let mut points = new List<Position>();
+        points.Add(new Position(3));
+        let mut named = new Dictionary<i32, Position>();
+        named.Add(1, new Position(4));
+        let mut fromList = ReadFirst<Position>(in points);
+        let mut fromMap = ReadNamed<Position>(in named);
+        fromList.X = 8;
+        fromMap.X = 9;
+        let mut optional = new Optional<Position>();
+        if (optional.Read() != null) { return -1; }
+        optional.Value = new Position(5);
+        let mut unwrapped = optional.Read() ?? new Position(0);
+        unwrapped.X = 7;
+        return points[0].X * 10000 + named[1].X * 1000 +
+            optional.Value!.X * 100 + fromList.X * 10 + fromMap.X + unwrapped.X;
+    }
+}
+"#;
+    let Some(result) = support::run(&[("Example.ys", source)], "t.ExampleScript.Example.Run()")
+    else {
+        return;
+    };
+    assert_eq!(result, "34596");
+}

@@ -33,11 +33,11 @@ public final class ValueTuple5<T1, T2, T3, T4, T5> implements dev.yog.script.Val
         this.item3 = item3;
         this.item4 = item4;
         this.item5 = item5;
-        this.Item1 = item1;
-        this.Item2 = item2;
-        this.Item3 = item3;
-        this.Item4 = item4;
-        this.Item5 = item5;
+        this.Item1 = dev.yog.script.ValueStorage.copy(item1);
+        this.Item2 = dev.yog.script.ValueStorage.copy(item2);
+        this.Item3 = dev.yog.script.ValueStorage.copy(item3);
+        this.Item4 = dev.yog.script.ValueStorage.copy(item4);
+        this.Item5 = dev.yog.script.ValueStorage.copy(item5);
     }
     public String ToString() {
         return (((((((((("(" + dev.yog.script.host.Object.ToString(Item1)) + ", ") + dev.yog.script.host.Object.ToString(Item2)) + ", ") + dev.yog.script.host.Object.ToString(Item3)) + ", ") + dev.yog.script.host.Object.ToString(Item4)) + ", ") + dev.yog.script.host.Object.ToString(Item5)) + ")");

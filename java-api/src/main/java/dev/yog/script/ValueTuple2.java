@@ -21,8 +21,8 @@ public final class ValueTuple2<T1, T2> implements dev.yog.script.ValueStorage, d
         super();
         this.item1 = item1;
         this.item2 = item2;
-        this.Item1 = item1;
-        this.Item2 = item2;
+        this.Item1 = dev.yog.script.ValueStorage.copy(item1);
+        this.Item2 = dev.yog.script.ValueStorage.copy(item2);
     }
     public String ToString() {
         return (((("(" + dev.yog.script.host.Object.ToString(Item1)) + ", ") + dev.yog.script.host.Object.ToString(Item2)) + ")");

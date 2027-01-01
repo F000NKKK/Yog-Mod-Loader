@@ -58,7 +58,7 @@ public final class GameLogProvider implements dev.yog.script.logging.ILoggerProv
         }
         public <TState> void Log(dev.yog.script.Type $typeTState, dev.yog.script.logging.LogLevel logLevel, dev.yog.script.logging.EventId eventId, TState state, dev.yog.script.Error error, dev.yog.script.Func3<TState, dev.yog.script.Error, String> formatter) {
             if (IsEnabled(logLevel)) {
-                dev.yog.script.yog.GameLog.Write(logLevel, category, (provider.ScopesText() + formatter.Invoke(state, error)), error);
+                dev.yog.script.yog.GameLog.Write(logLevel, category, (provider.ScopesText() + formatter.Invoke(dev.yog.script.ValueStorage.copy(state), error)), error);
             }
         }
         public boolean IsEnabled(dev.yog.script.logging.LogLevel logLevel) {

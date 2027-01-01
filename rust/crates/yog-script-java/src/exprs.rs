@@ -10,7 +10,7 @@ use yog_script_ids::java::{
 };
 use yog_script_ids::jvm::{
     COMPARE_UNSIGNED, COPY, DIVIDE_UNSIGNED, EQUALS, LONG_CLASS, OBJECT, OBJECTS, REF_VALUE,
-    REMAINDER_UNSIGNED, REQUIRE_NON_NULL_ELSE,
+    REMAINDER_UNSIGNED, REQUIRE_NON_NULL_ELSE, VALUE_STORAGE,
 };
 use yog_script_ids::members::TO_STRING;
 use yog_script_ids::units::SECOND_SUFFIXES;
@@ -50,7 +50,16 @@ impl Gen<'_> {
             } => true,
             _ => false,
         };
-        if !is_struct || !existing {
+        if !existing {
+            return v;
+        }
+        // A generic method or collection sees a type parameter after JVM
+        // erasure. Its actual argument may own value storage; references
+        // and boxed primitives retain their identity through the same helper.
+        if matches!(value_type, Some(Type::Param(_))) {
+            return format!("{VALUE_STORAGE}.{COPY}({v})");
+        }
+        if !is_struct {
             return v;
         }
         if let Some(ty) = ty.filter(|t| t.is_nullable()) {

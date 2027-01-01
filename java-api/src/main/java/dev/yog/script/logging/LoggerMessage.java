@@ -35,7 +35,7 @@ public class LoggerMessage {
         Expect(formatter, 1);
         return (logger, arg1, error) -> {
     if (logger.IsEnabled(logLevel)) {
-        logger.Log(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), logLevel, eventId.copy(), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { arg1 }), error, dev.yog.script.logging.FormattedLogValues::Message);
+        logger.Log(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), logLevel, eventId.copy(), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { dev.yog.script.ValueStorage.copy(arg1) }), error, dev.yog.script.logging.FormattedLogValues::Message);
     }
 };
     }
@@ -44,7 +44,7 @@ public class LoggerMessage {
         Expect(formatter, 2);
         return (logger, arg1, arg2, error) -> {
     if (logger.IsEnabled(logLevel)) {
-        logger.Log(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), logLevel, eventId.copy(), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { arg1, arg2 }), error, dev.yog.script.logging.FormattedLogValues::Message);
+        logger.Log(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), logLevel, eventId.copy(), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { dev.yog.script.ValueStorage.copy(arg1), dev.yog.script.ValueStorage.copy(arg2) }), error, dev.yog.script.logging.FormattedLogValues::Message);
     }
 };
     }
@@ -53,7 +53,7 @@ public class LoggerMessage {
         Expect(formatter, 3);
         return (logger, arg1, arg2, arg3, error) -> {
     if (logger.IsEnabled(logLevel)) {
-        logger.Log(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), logLevel, eventId.copy(), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { arg1, arg2, arg3 }), error, dev.yog.script.logging.FormattedLogValues::Message);
+        logger.Log(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), logLevel, eventId.copy(), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { dev.yog.script.ValueStorage.copy(arg1), dev.yog.script.ValueStorage.copy(arg2), dev.yog.script.ValueStorage.copy(arg3) }), error, dev.yog.script.logging.FormattedLogValues::Message);
     }
 };
     }
@@ -62,7 +62,7 @@ public class LoggerMessage {
         Expect(formatter, 4);
         return (logger, arg1, arg2, arg3, arg4, error) -> {
     if (logger.IsEnabled(logLevel)) {
-        logger.Log(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), logLevel, eventId.copy(), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { arg1, arg2, arg3, arg4 }), error, dev.yog.script.logging.FormattedLogValues::Message);
+        logger.Log(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), logLevel, eventId.copy(), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { dev.yog.script.ValueStorage.copy(arg1), dev.yog.script.ValueStorage.copy(arg2), dev.yog.script.ValueStorage.copy(arg3), dev.yog.script.ValueStorage.copy(arg4) }), error, dev.yog.script.logging.FormattedLogValues::Message);
     }
 };
     }
@@ -71,7 +71,7 @@ public class LoggerMessage {
         Expect(formatter, 5);
         return (logger, arg1, arg2, arg3, arg4, arg5, error) -> {
     if (logger.IsEnabled(logLevel)) {
-        logger.Log(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), logLevel, eventId.copy(), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { arg1, arg2, arg3, arg4, arg5 }), error, dev.yog.script.logging.FormattedLogValues::Message);
+        logger.Log(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), logLevel, eventId.copy(), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { dev.yog.script.ValueStorage.copy(arg1), dev.yog.script.ValueStorage.copy(arg2), dev.yog.script.ValueStorage.copy(arg3), dev.yog.script.ValueStorage.copy(arg4), dev.yog.script.ValueStorage.copy(arg5) }), error, dev.yog.script.logging.FormattedLogValues::Message);
     }
 };
     }
@@ -80,7 +80,7 @@ public class LoggerMessage {
         Expect(formatter, 6);
         return (logger, arg1, arg2, arg3, arg4, arg5, arg6, error) -> {
     if (logger.IsEnabled(logLevel)) {
-        logger.Log(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), logLevel, eventId.copy(), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { arg1, arg2, arg3, arg4, arg5, arg6 }), error, dev.yog.script.logging.FormattedLogValues::Message);
+        logger.Log(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), logLevel, eventId.copy(), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { dev.yog.script.ValueStorage.copy(arg1), dev.yog.script.ValueStorage.copy(arg2), dev.yog.script.ValueStorage.copy(arg3), dev.yog.script.ValueStorage.copy(arg4), dev.yog.script.ValueStorage.copy(arg5), dev.yog.script.ValueStorage.copy(arg6) }), error, dev.yog.script.logging.FormattedLogValues::Message);
     }
 };
     }
@@ -95,21 +95,21 @@ public class LoggerMessage {
         final var formatter = new dev.yog.script.logging.LogValuesFormatter(formatString);
         Expect(formatter, 1);
         return (logger, arg1) -> {
-    return logger.BeginScope(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { arg1 }));
+    return logger.BeginScope(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { dev.yog.script.ValueStorage.copy(arg1) }));
 };
     }
     public static <T1, T2> dev.yog.script.Func4<dev.yog.script.logging.ILogger, T1, T2, dev.yog.script.IDisposable> DefineScope$2(dev.yog.script.Type $typeT1, dev.yog.script.Type $typeT2, String formatString) {
         final var formatter = new dev.yog.script.logging.LogValuesFormatter(formatString);
         Expect(formatter, 2);
         return (logger, arg1, arg2) -> {
-    return logger.BeginScope(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { arg1, arg2 }));
+    return logger.BeginScope(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { dev.yog.script.ValueStorage.copy(arg1), dev.yog.script.ValueStorage.copy(arg2) }));
 };
     }
     public static <T1, T2, T3> dev.yog.script.Func5<dev.yog.script.logging.ILogger, T1, T2, T3, dev.yog.script.IDisposable> DefineScope$3(dev.yog.script.Type $typeT1, dev.yog.script.Type $typeT2, dev.yog.script.Type $typeT3, String formatString) {
         final var formatter = new dev.yog.script.logging.LogValuesFormatter(formatString);
         Expect(formatter, 3);
         return (logger, arg1, arg2, arg3) -> {
-    return logger.BeginScope(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { arg1, arg2, arg3 }));
+    return logger.BeginScope(dev.yog.script.Type.Of(dev.yog.script.logging.FormattedLogValues.class), new dev.yog.script.logging.FormattedLogValues(formatter, new Object[] { dev.yog.script.ValueStorage.copy(arg1), dev.yog.script.ValueStorage.copy(arg2), dev.yog.script.ValueStorage.copy(arg3) }));
 };
     }
     private static void Expect(dev.yog.script.logging.LogValuesFormatter formatter, int count) {

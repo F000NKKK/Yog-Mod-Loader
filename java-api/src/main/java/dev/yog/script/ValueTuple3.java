@@ -25,9 +25,9 @@ public final class ValueTuple3<T1, T2, T3> implements dev.yog.script.ValueStorag
         this.item1 = item1;
         this.item2 = item2;
         this.item3 = item3;
-        this.Item1 = item1;
-        this.Item2 = item2;
-        this.Item3 = item3;
+        this.Item1 = dev.yog.script.ValueStorage.copy(item1);
+        this.Item2 = dev.yog.script.ValueStorage.copy(item2);
+        this.Item3 = dev.yog.script.ValueStorage.copy(item3);
     }
     public String ToString() {
         return (((((("(" + dev.yog.script.host.Object.ToString(Item1)) + ", ") + dev.yog.script.host.Object.ToString(Item2)) + ", ") + dev.yog.script.host.Object.ToString(Item3)) + ")");

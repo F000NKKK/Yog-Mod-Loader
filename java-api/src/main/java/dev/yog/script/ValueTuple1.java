@@ -17,7 +17,7 @@ public final class ValueTuple1<T1> implements dev.yog.script.ValueStorage, dev.y
     public ValueTuple1(T1 item1) {
         super();
         this.item1 = item1;
-        this.Item1 = item1;
+        this.Item1 = dev.yog.script.ValueStorage.copy(item1);
     }
     public String ToString() {
         return (("(" + dev.yog.script.host.Object.ToString(Item1)) + ")");
