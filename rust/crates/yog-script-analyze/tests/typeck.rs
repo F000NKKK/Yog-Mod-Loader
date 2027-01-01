@@ -1264,3 +1264,69 @@ mod Example {
     assert_eq!(used.params, [Type::Param("T".into())]);
     assert_eq!(used.taken, [Type::Own("Point".into(), vec![])]);
 }
+
+#[test]
+fn closed_generic_value_copy_resolves_actual_storage_types() {
+    let declarations = r#"
+struct Position(i32 x) { public i32 X = x; }
+class State { public i32 X = 0; }
+readonly class Shared { public i32 X { get; } = 1; }
+struct Holder<T>(T value) { public T Value = value; }
+struct Phantom<T> { public i32 Tag = 0; }
+"#;
+    let bad = format!(
+        "{declarations}void F(Holder<State> a, Holder<Holder<State>> b, Holder<List<i32>> c, Holder<i32[]> d, Holder<State?> e) {{ let x = a; let y = b; let z = c; let u = d; let v = e; }}"
+    );
+    assert_eq!(codes(&bad), vec![script_problem::PASS; 5]);
+    let good = format!(
+        "{declarations}void F(Holder<Position> a, Holder<Holder<Position>> b, Holder<Shared> c, Phantom<State> d, Holder<State> owned) {{ let x = a; let y = b; let z = c; let u = d; let v = move owned; }}"
+    );
+    assert!(codes(&good).is_empty(), "{:?}", codes(&good));
+}
+
+#[test]
+fn value_copy_uses_the_declaring_files_aliases() {
+    use yog_script_analyze::{Env, check_in, declarations};
+    let contract = r#"
+using Payload = Probe.State;
+namespace Probe;
+public class State {}
+public readonly class Shared {}
+public struct Envelope<T> {
+    public T Value;
+    public Payload Reference = new State();
+}
+"#;
+    let declarations = declarations("Contract.ys", contract, Env::default());
+    let siblings = &[declarations.as_slice()];
+    let env = Env {
+        others: siblings,
+        ..Env::default()
+    };
+    let source = r#"
+using Payload = Probe.Shared;
+namespace Caller;
+void F(Probe.Envelope<i32> envelope) { let duplicate = envelope; }
+"#;
+    assert_eq!(
+        codes_of(check_in("Caller.ys", source, env).problems),
+        [script_problem::PASS]
+    );
+}
+
+#[test]
+fn authored_value_storage_does_not_inherit_library_namesakes() {
+    // The library has a reference-owning DI Container; a local value type
+    // must not acquire its private fields (nor their foreign diagnostics).
+    let source = r#"
+public struct Container(i32 x) { public i32 X = x; }
+void F(Container input) { let duplicate = input; }
+"#;
+    assert!(codes(source).is_empty(), "{:?}", codes(source));
+    let source = r#"
+public struct Container<T>(T x) { public T X = x; }
+public class Owned {}
+void F(Container<Owned> input) { let duplicate = input; }
+"#;
+    assert_eq!(codes(source), [script_problem::PASS]);
+}

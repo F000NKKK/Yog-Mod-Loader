@@ -141,7 +141,8 @@ impl OwnTypes {
 
     /// Type `name` of `generics`, made if it isn't yet, its namespace noted.
     fn declared(&mut self, name: &ast::Name, generics: &[ast::Generic]) -> &mut OwnType {
-        self.namespaces
+        let previous_namespace = self
+            .namespaces
             .insert(name.text.clone(), self.current.clone());
         let params = type_params(generics);
         let key = TypeKey::new(&name.text, params.len());
@@ -158,9 +159,27 @@ impl OwnTypes {
             }),
             std::collections::hash_map::Entry::Occupied(entry) => {
                 let t = entry.into_mut();
-                t.declaration = None;
-                t.declaration_count += 1;
-                t.library &= self.collecting_library;
+                // The flat lookup already gives a project type precedence over a
+                // library homonym. Its members must not be merged with that
+                // inaccessible library declaration from a different namespace.
+                if t.library
+                    && !self.collecting_library
+                    && previous_namespace
+                        .as_ref()
+                        .is_some_and(|ns| *ns != self.current)
+                {
+                    *t = OwnType {
+                        declaration: self
+                            .current_origin
+                            .map(|origin| (name.clone(), origin, self.current.clone())),
+                        declaration_count: 1,
+                        ..Default::default()
+                    };
+                } else {
+                    t.declaration = None;
+                    t.declaration_count += 1;
+                    t.library &= self.collecting_library;
+                }
                 t
             }
         };

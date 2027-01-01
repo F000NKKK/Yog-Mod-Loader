@@ -134,9 +134,10 @@ impl Checker<'_, '_, '_> {
         let names = self
             .types
             .captures(value)
-            .iter()
+            .to_vec()
+            .into_iter()
             .filter(|c| c.kind == Captured::Local && !self.is_copy(&c.ty))
-            .map(|c| c.name.clone())
+            .map(|c| c.name)
             .collect();
         self.types.set_moved_away(value, names);
     }
