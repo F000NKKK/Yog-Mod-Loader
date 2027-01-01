@@ -1,7 +1,7 @@
 {
-  "expected_sha": "482c1024fb936b2dc507b30a4da50d0e608bbfc7",
-  "source_sha": "9c6294451cbe8c1811502c3e803b8b5ebaeca2ff",
-  "version": "0.7.0-beta.25",
-  "run_id": 53185617292,
+  "expected_sha": "dfedfa0be7de4665c00c71c7bc846f2fcabeefa5",
+  "source_sha": "89dd399179e784b626d8dbd50e76489d19deb7ea",
+  "version": "0.7.0-beta.26",
+  "run_id": 53199616200,
   "publish": true
 }
