@@ -23,6 +23,25 @@ impl Gen<'_> {
         if let Some(name) = self.types.written_yog(t) {
             return self.value_of(&Type::Yog(name.to_owned()));
         }
+        if let Some((owner, checked_args)) = self.types.written_interface(t)
+            && let TypeKind::Path { args, .. } = &t.kind
+        {
+            let name = owner.rsplit('.').next().unwrap_or(owner);
+            let args = if args.len() == checked_args.len() {
+                args.iter()
+                    .map(|a| self.type_value(a, param))
+                    .collect::<Option<Vec<_>>>()?
+            } else {
+                checked_args
+                    .iter()
+                    .map(|a| self.value_of(a))
+                    .collect::<Option<Vec<_>>>()?
+            };
+            return Some(made_of(
+                of_class(&self.index.place(name, checked_args.len())),
+                &args,
+            ));
+        }
         match &t.kind {
             TypeKind::Path { path, args } => {
                 let name = path.last().map_or("", |n| n.text.as_str());

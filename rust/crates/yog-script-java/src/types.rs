@@ -89,6 +89,12 @@ impl Gen<'_> {
         if let Some(name) = self.types.written_yog(t) {
             return self.java(&Type::Yog(name.to_owned()), boxed);
         }
+        // A checked interface's namespace/alias is a source contract, not
+        // a JVM package. Both backends use the same resolved declaration.
+        if let Some((owner, args)) = self.types.written_interface(t) {
+            let name = owner.rsplit('.').next().unwrap_or(owner);
+            return self.generic(&self.index.place(name, args.len()), args);
+        }
         match &t.kind {
             TypeKind::Nullable(inner) => self.written(inner, true),
             TypeKind::Array { item, rank } => self.written_array(item, *rank),

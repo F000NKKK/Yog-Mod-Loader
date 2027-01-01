@@ -36,6 +36,8 @@ pub struct Types {
     written_yog: HashMap<usize, String>,
     /// Checked bundled native value declarations.
     written_native: HashMap<usize, String>,
+    /// Checked nominal interface names, independent of how the source spells them.
+    written_interfaces: HashMap<usize, (String, Vec<Type>)>,
     /// Only requested by an editor, never allocated during normal builds.
     semantic: Option<crate::semantic::Marks>,
     inferred_bindings: Option<Vec<(crate::token::Span, String, Type)>>,
@@ -774,6 +776,22 @@ impl Types {
     pub(super) fn set_written_native(&mut self, t: &crate::ast::Type, name: &str) {
         self.written_native
             .insert(std::ptr::from_ref(t) as usize, name.to_owned());
+    }
+
+    pub fn written_interface(&self, t: &crate::ast::Type) -> Option<(&str, &[Type])> {
+        self.written_interfaces
+            .get(&(std::ptr::from_ref(t) as usize))
+            .map(|(owner, args)| (owner.as_str(), args.as_slice()))
+    }
+
+    pub(super) fn set_written_interface(
+        &mut self,
+        t: &crate::ast::Type,
+        owner: String,
+        args: Vec<Type>,
+    ) {
+        self.written_interfaces
+            .insert(std::ptr::from_ref(t) as usize, (owner, args));
     }
 
     /// `e`'s type, if it was checked.

@@ -78,6 +78,17 @@ impl Checker<'_, '_, '_> {
                 {
                     self.types.set_written_native(t, name);
                 }
+                if let Type::Own(name, args) = &typed
+                    && self
+                        .own
+                        .get(name, args.len())
+                        .is_some_and(|own| own.interface)
+                {
+                    let mut path = self.ns_of(name);
+                    path.push(name.clone());
+                    self.types
+                        .set_written_interface(t, path.join("."), args.clone());
+                }
                 self.type_meets(&typed, t.span);
                 typed
             }

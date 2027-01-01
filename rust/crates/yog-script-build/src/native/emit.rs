@@ -597,28 +597,22 @@ impl Scope<'_> {
             _ => checked_type(ty),
         }
     }
-    pub(super) fn interface_decl(&self, ty: &ast::Type) -> Option<Result<String>> {
-        let TypeKind::Path { path, args } = &ty.kind else {
-            return None;
-        };
-        let [name] = path.as_slice() else { return None };
-        if !self
-            .classes
-            .is_some_and(|classes| classes.interfaces.contains_key(name.text.as_str()))
-        {
-            return None;
-        }
-        Some(
-            args.iter()
-                .map(|arg| self.decl_type(arg))
-                .collect::<Result<Vec<_>>>()
-                .map(|args| trait_layout(&name.text, &args, false)),
-        )
-    }
-
     /// One checked interface-loan signature shared by classes and stateless modules.
-    pub(super) fn interface_parameter(&self, param: &ast::Param) -> Option<Result<String>> {
-        let interface = self.interface_decl(&param.ty)?;
+    pub(super) fn interface_parameter(
+        &self,
+        param: &ast::Param,
+        types: &Types,
+    ) -> Option<Result<String>> {
+        let (qualified, args) = types.written_interface(&param.ty)?;
+        let name = qualified.rsplit('.').next()?;
+        let (checked, declaration) = self.classes?.interfaces.get(name)?;
+        if super::interface_declaration_name(checked, declaration).as_deref() != Some(qualified) {
+            return Some(Err(
+                "native interface parameter does not match the canonical authored declaration"
+                    .into(),
+            ));
+        }
+        let interface = self.interface_layout(name, args, false);
         Some((|| {
             let interface = interface?;
             if param.extension

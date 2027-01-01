@@ -123,10 +123,18 @@ pub(in crate::native) fn source<'a>(
             .rsplit('.')
             .next()
             .ok_or("missing supertrait name")?;
-        let (_, inherited) = classes
+        let (checked, inherited) = classes
             .interfaces
             .get(simple)
             .ok_or("native supertrait must be an authored interface")?;
+        if super::super::interface_declaration_name(checked, inherited).as_deref()
+            != Some(qualified)
+        {
+            return Err(
+                "native supertrait identity does not match the canonical authored declaration"
+                    .into(),
+            );
+        }
         let (inherited_name, _) = check_contract(inherited)?;
         supertraits.push(
             emitter
@@ -201,18 +209,26 @@ pub(super) fn implementations(
     // Reject class inheritance, but let the checker supply the exact closed
     // interface lineage, not a second type parser or a name-only map.
     for base in &header.bases {
-        let yog_script_analyze::ast::TypeKind::Path { path, args } = &base.kind else {
-            return Err("unsupported native interface base".into());
-        };
-        let [name] = path.as_slice() else {
-            return Err("native interface base requires an unqualified local type".into());
-        };
-        let (_, declaration) = classes
-            .interfaces
-            .get(name.text.as_str())
+        let (qualified, args) = emitter
+            .checked
+            .types
+            .written_interface(base)
             .ok_or("native class base must be an authored interface")?;
-        if generic_parameters(declaration).len() != args.len() {
-            return Err("native interface type arity mismatch".into());
+        let simple = qualified
+            .rsplit('.')
+            .next()
+            .ok_or("missing interface name")?;
+        let (checked, declaration) = classes
+            .interfaces
+            .get(simple)
+            .ok_or("native class base must be an authored interface")?;
+        if super::super::interface_declaration_name(checked, declaration).as_deref()
+            != Some(qualified)
+            || generic_parameters(declaration).len() != args.len()
+        {
+            return Err(
+                "native interface base does not match the canonical authored declaration".into(),
+            );
         }
     }
     let instances = if header.bases.is_empty() {
@@ -236,6 +252,13 @@ pub(super) fn implementations(
             .interfaces
             .get(simple)
             .ok_or("native class base must be an authored interface")?;
+        if super::super::interface_declaration_name(checked, declaration).as_deref()
+            != Some(qualified)
+        {
+            return Err(
+                "native implementation does not match the canonical authored declaration".into(),
+            );
+        }
         let (interface, contract) = check_contract(declaration)?;
         let layout = emitter.scope.interface_layout(interface, args, false)?;
         code.push_str(&format!("#[allow(non_snake_case, unused_mut, unused_parens, unused_labels)]\nimpl {layout} for Ys{} {{\n", emitter.name));

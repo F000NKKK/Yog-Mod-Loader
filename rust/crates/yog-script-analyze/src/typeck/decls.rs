@@ -221,13 +221,13 @@ impl Checker<'_, '_, '_> {
     // The inheritance graph uses cloned types. Editor navigation must also
     // mark the original written AST nodes without duplicating diagnostics.
     fn mark_written_bases(&mut self, bases: &[crate::ast::Type]) {
-        if self.written_types.is_some() {
-            self.quietly(|checker| {
-                for base in bases {
-                    checker.type_of(base);
-                }
-            });
-        }
+        // Backend contract lookup needs the identity of written bases even
+        // without editor semantic marks. Reuse the normal type resolver.
+        self.quietly(|checker| {
+            for base in bases {
+                checker.type_of(base);
+            }
+        });
     }
 
     /// Code run on an event: a system's, a handler's, a test's.

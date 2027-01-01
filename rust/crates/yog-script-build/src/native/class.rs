@@ -778,7 +778,10 @@ fn method_parameter(
     scope: &emit::Scope<'_>,
     consuming_classes: bool,
 ) -> Result<String> {
-    if let Some(interface) = scope.interface_parameter(param) {
+    if let Some(interface) = scope
+        .numerical_types
+        .and_then(|types| scope.interface_parameter(param, types))
+    {
         return interface;
     }
     if param.pass == Some(Pass::Ref) {

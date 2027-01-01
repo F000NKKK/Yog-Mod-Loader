@@ -242,28 +242,53 @@ fn native_error(name: &str, detail: impl std::fmt::Display) -> Vec<Diagnostic> {
 
 /// A checked import changes resolution, never the generated storage layout.
 fn is_native_import(decl: &Decl) -> bool {
-    matches!(&decl.kind, DeclKind::Using { path, global: false, statics: false }
-        if path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::COLLECTIONS_GENERIC)
-            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::LINQ)
-            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING_TASKS)
-            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING_CHANNELS)
-            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::THREADING)
-            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::LOGGING)
-            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::DEPENDENCY_INJECTION)
-            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::GRAPHICS)
-            || path.iter().map(|n| n.text.as_str()).eq(yog_script_ids::system::NUMERICS)
-            || path.iter().map(|n| n.text.as_str()).eq([yog_script_ids::system::YOG_ROOT])
-            || path.iter().map(|n| n.text.as_str()).eq(["Yog", "Native"]))
+    matches!(
+        &decl.kind,
+        DeclKind::Using {
+            global: false,
+            statics: false,
+            ..
+        } | DeclKind::Alias { .. }
+    )
+}
+
+/// Scope-qualified names are checked by the analyzer; native interfaces keep
+/// the same canonical identity even when a file uses a short alias.
+fn interface_declaration_name(checked: &Checked, declaration: &Decl) -> Option<String> {
+    let DeclKind::Type { word, name, .. } = &declaration.kind else {
+        return None;
+    };
+    if word.text != "interface" {
+        return None;
+    }
+    let mut namespace = Vec::new();
+    for decl in &checked.file.decls {
+        if std::ptr::eq(decl, declaration) {
+            break;
+        }
+        if let DeclKind::Namespace { path, body: None } = &decl.kind {
+            namespace = path.iter().map(|n| n.text.as_str()).collect();
+        }
+    }
+    namespace.push(&name.text);
+    Some(namespace.join("."))
 }
 
 fn single_native_type(checked: &Checked) -> Option<&Decl> {
-    let mut declarations = checked
+    let has_namespace = checked
         .file
         .decls
         .iter()
-        .filter(|decl| !is_native_import(decl));
+        .any(|decl| matches!(decl.kind, DeclKind::Namespace { body: None, .. }));
+    let mut declarations = checked.file.decls.iter().filter(|decl| {
+        !is_native_import(decl) && !matches!(decl.kind, DeclKind::Namespace { body: None, .. })
+    });
     let declaration = declarations.next()?;
-    if declarations.next().is_none() && matches!(declaration.kind, DeclKind::Type { .. }) {
+    if declarations.next().is_none()
+        && matches!(declaration.kind, DeclKind::Type { .. })
+        && (!has_namespace
+            || matches!(&declaration.kind, DeclKind::Type { word, .. } if word.text == "interface"))
+    {
         Some(declaration)
     } else {
         None
@@ -410,7 +435,7 @@ fn source<'a>(
                 .params
                 .iter()
                 .map(|p| {
-                    if let Some(interface) = method_scope.interface_parameter(p) {
+                    if let Some(interface) = method_scope.interface_parameter(p, &checked.types) {
                         let binding = yog_script_analyze::Types::binding_id(&p.name);
                         method_scope.borrowed_parameters.insert(binding);
                         if p.pass == Some(Pass::Ref) {
@@ -570,7 +595,7 @@ fn stateless_callable<'a>(
                 && emit::optional_scalar_type(&p.ty).is_none()
                 && verified_import::readonly_parameter(p, &classes.carriers).is_none()
                 && !scope
-                    .interface_parameter(p)
+                    .interface_parameter(p, types)
                     .is_some_and(|result| result.is_ok())
                 && !emit::text::written_string(&p.ty)
                 && !emit::callbacks::Callback::read(&p.ty, types, &emit::Scope::default())
@@ -662,13 +687,13 @@ fn signature<'a>(
                                     && verified_import::readonly_parameter(p, &classes.carriers)
                                         .is_none()
                                     && !scope
-                                        .interface_parameter(p)
+                                        .interface_parameter(p, types)
                                         .is_some_and(|result| result.is_ok())
                             }
                             Some(Pass::Ref) => {
                                 records.structs.layout(&p.ty).is_none()
                                     && !scope
-                                        .interface_parameter(p)
+                                        .interface_parameter(p, types)
                                         .is_some_and(|result| result.is_ok())
                             }
                             _ => true,
