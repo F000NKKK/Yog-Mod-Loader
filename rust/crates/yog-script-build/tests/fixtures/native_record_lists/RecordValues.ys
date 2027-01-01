@@ -35,6 +35,12 @@ public sealed class RecordValues {
     }
     public void PutNumber(i32 key, FloatSample item) { _numbers[key] = item; }
     public readonly FloatSample ReadNumber(i32 key) => _numbers[key];
+    public readonly FloatSample? TryReadNumber(i32 key) => _numbers.TryGetValue(key);
+    public static FloatSample? Empty() {
+        let d = new Dictionary<i32,FloatSample>();
+        return d.TryGetValue(0);
+    }
+    public static FloatSample Resolve(FloatSample? value, FloatSample fallback) => value ?? fallback;
     public bool Remove(FloatSample key) => _records.Remove(key);
     public void Clear() { _records.Clear(); _numbers.Clear(); }
 

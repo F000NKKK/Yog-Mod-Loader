@@ -94,6 +94,13 @@ fn main() {{
     assert_eq!(map.ys_Effects(),17);
     map.ys_PutNumber(13,negative);
     assert_eq!(map.ys_ReadNumber(13).ys_Value().to_bits(),0x80000000);
+    let found=map.ys_TryReadNumber(13);
+    assert_eq!(found.unwrap().ys_Value().to_bits(),0x80000000);
+    assert!(map.ys_TryReadNumber(14).is_none());
+    assert!(YsRecordValues::ys_Empty().is_none());
+    map.ys_PutNumber(13,first);
+    assert_eq!(YsRecordValues::ys_Resolve(found,distinct).ys_Value().to_bits(),0x80000000);
+    assert_eq!(YsRecordValues::ys_Resolve(None,distinct).ys_SampleValue().ys_Power(),17);
     assert!(YsRecordValues::ys_Local(first,first,equal,distinct));
     map.ys_Add(positive,distinct);
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| map.ys_Add(positive, first))).is_err());
@@ -176,6 +183,10 @@ fn record_value_fixture_matches_jvm() {
         if(Float.floatToRawIntBits(map.Saved(equal,distinct).Value())!=0x7fc00001||map.Count()!=0||map.Effects()!=17) return "saved";
         map.PutNumber(13,negative);
         if(Float.floatToRawIntBits(map.ReadNumber(13).Value())!=0x80000000||!t.RecordValuesScript.RecordValues.Local(first,first,equal,distinct)) return "number";
+        var found=map.TryReadNumber(13);
+        if(found==null||Float.floatToRawIntBits(found.Value())!=0x80000000||map.TryReadNumber(14)!=null||t.RecordValuesScript.RecordValues.Empty()!=null) return "nullable lookup";
+        map.PutNumber(13,first);
+        if(Float.floatToRawIntBits(t.RecordValuesScript.RecordValues.Resolve(found,distinct).Value())!=0x80000000||t.RecordValuesScript.RecordValues.Resolve(null,distinct).SampleValue().Power()!=17) return "nullable return";
         map.Add(positive,distinct);
         try { map.Add(positive,first); return "duplicate accepted"; } catch(IllegalArgumentException expected) {}
         if(map.Effects()!=21||map.Read(positive).SampleValue().Power()!=17||!map.Remove(positive)||map.Remove(positive)) return "remove";
@@ -196,11 +207,9 @@ fn record_value_fixture_matches_jvm() {
 }
 
 #[test]
-fn native_record_values_do_not_enable_escaping_reference_or_nullable_abi() {
+fn native_record_values_keep_unproven_layouts_and_reference_escapes_rejected() {
     let records = sources();
     for text in [
-        "public sealed class Bad { public FloatSample? Run() { let d = new Dictionary<i32,FloatSample>(); return d.TryGetValue(0); } }",
-        "public sealed class Bad { public FloatSample Run(FloatSample? value, FloatSample fallback) => value ?? fallback; }",
         "public sealed class Bad { public i32 Run() { let d = new Dictionary<i32,FloatSample>(); let mut found = d.TryGetValue(0); return found == null ? 0 : 1; } }",
         "public sealed class Bad { public i32 Run() { let d = new Dictionary<i32,FloatSample>(); let found = d.TryGetValue(0); return found.SampleValue.Power; } }",
         "public sealed class Bad { public i32 Run() { let d = new Dictionary<i32,List<FloatSample>>(); return d.Count; } }",
@@ -234,9 +243,16 @@ fn native_record_values_do_not_enable_escaping_reference_or_nullable_abi() {
         name: "Reference.ys",
         text: "public sealed class Reference { public Reference() {} }",
     };
-    for kind in ["Custom", "Nested", "Reference"] {
+    for (kind, body) in [
+        ("Reference", "return d.Count;"),
+        ("Custom", "return d.ContainsValue(new Custom(5)) ? 1 : 0;"),
+        (
+            "Nested",
+            "return d.ContainsValue(new Nested(new Custom(5))) ? 1 : 0;",
+        ),
+    ] {
         let text = format!(
-            "public sealed class Bad {{ public static i32 Run() {{ let d = new Dictionary<i32,{kind}>(); return d.Count; }} }}"
+            "public sealed class Bad {{ public static i32 Run() {{ let d = new Dictionary<i32,{kind}>(); {body} }} }}"
         );
         assert!(
             lower_project(&[
@@ -320,4 +336,80 @@ fn native_collections_share_the_proven_record_equality_contract() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn dictionary_storage_does_not_require_value_hash_or_equality() {
+    let custom = "public record Custom(i32 Value) { public readonly i32 HashCode() => 5; }";
+    let nested = "public record Nested(Custom Key);";
+    let storage = r#"public sealed class Storage {
+        public static i32 Run() {
+            let mut first = new Dictionary<i32,Custom>();
+            let mut second = new Dictionary<i32,Nested>();
+            first.Add(1, new Custom(17));
+            second.Add(2, new Nested(new Custom(25)));
+            return first[1].Value + second[2].Key.Value;
+        }
+    }"#;
+    let code = lower_project(&[
+        NativeSource {
+            name: "Custom.ys",
+            text: custom,
+        },
+        NativeSource {
+            name: "Nested.ys",
+            text: nested,
+        },
+        NativeSource {
+            name: "Storage.ys",
+            text: storage,
+        },
+    ])
+    .unwrap()
+    .code;
+    assert!(!code.contains("impl ::std::hash::Hash for YsCustom"));
+    assert!(!code.contains("impl ::std::hash::Hash for YsNested"));
+    let work =
+        std::env::temp_dir().join(format!("yog-native-nonhash-values-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let path = work.join("probe.rs");
+    std::fs::write(
+        &path,
+        format!("{code}\nfn main() {{ assert_eq!(YsStorage::ys_Run(), 42); }}"),
+    )
+    .unwrap();
+    for optimization in ["0", "3"] {
+        let binary = work.join(format!("probe-{optimization}"));
+        let compile = Command::new("rustc")
+            .arg("--edition=2024")
+            .args(["-C", &format!("opt-level={optimization}")])
+            .arg(&path)
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .unwrap();
+        assert!(
+            compile.status.success(),
+            "{}",
+            String::from_utf8_lossy(&compile.stderr)
+        );
+        let run = Command::new(binary).output().unwrap();
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+    std::fs::remove_dir_all(work).unwrap();
+    let Some(result) = support::run(
+        &[
+            ("Custom.ys", custom),
+            ("Nested.ys", nested),
+            ("Storage.ys", storage),
+        ],
+        "t.StorageScript.Storage.Run() == 42 ? \"PASS\" : \"FAIL\"",
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
 }
