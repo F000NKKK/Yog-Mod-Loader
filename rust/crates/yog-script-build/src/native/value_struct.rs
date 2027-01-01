@@ -115,7 +115,7 @@ impl<'a> Structs<'a> {
         checked: &'a Checked,
         declaration: &'a Decl,
         records: &super::record::Records<'a>,
-        uses_sdk: &std::cell::Cell<bool>,
+        classes: &'a super::PublicClassMembers<'a>,
     ) -> Result<RustSource> {
         let (name, _) = shape(self, checked, declaration)?;
         let shape = self
@@ -159,7 +159,8 @@ impl<'a> Structs<'a> {
         let mut methods = String::new();
         let mut method_scope = emit::Scope {
             owner: Some(name),
-            sdk_dependency: Some(uses_sdk),
+            sdk_dependency: Some(&classes.uses_sdk),
+            classes: Some(classes),
             instance_receiver: true,
             readonly_receiver: true,
             ..Default::default()

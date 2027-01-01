@@ -594,6 +594,22 @@ fn class_constants(checked: &Checked) -> Vec<(&str, &str)> {
 }
 
 impl<'a> PublicClassMembers<'a> {
+    fn collect_value_loans(&mut self, owner: &'a str, method: &'a yog_script_analyze::ast::Method) {
+        let borrows: BTreeMap<_, _> = method
+            .params
+            .iter()
+            .enumerate()
+            .filter_map(|(index, param)| match param.pass {
+                Some(mode @ (Pass::In | Pass::Ref)) => Some((index, mode)),
+                _ => None,
+            })
+            .collect();
+        if !borrows.is_empty() {
+            self.value_borrows
+                .insert((owner, method.name.text.as_str()), borrows);
+        }
+    }
+
     /// Public members of authored classes; aliases must never cross out of
     /// the selected native partition.
     fn collect(&mut self, checked: &'a Checked, records: &Records<'a>, authored: bool) {
@@ -613,21 +629,11 @@ impl<'a> PublicClassMembers<'a> {
                     .collect();
                 self.stateless_mod_methods
                     .insert(name.text.as_str(), public);
-                for method in body.iter().filter_map(|decl| {
-                    super::stateless_callable(decl, &checked.types, records, &self.carriers)
-                }) {
-                    let borrows: BTreeMap<_, _> = method
-                        .params
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(index, param)| match param.pass {
-                            Some(mode @ (Pass::In | Pass::Ref)) => Some((index, mode)),
-                            _ => None,
-                        })
-                        .collect();
-                    if !borrows.is_empty() {
-                        self.value_borrows
-                            .insert((name.text.as_str(), method.name.text.as_str()), borrows);
+                for decl in body {
+                    if let Some(method) =
+                        super::stateless_callable(decl, &checked.types, records, &self.carriers)
+                    {
+                        self.collect_value_loans(name.text.as_str(), method);
                     }
                 }
             }
@@ -644,6 +650,14 @@ impl<'a> PublicClassMembers<'a> {
         if word.text == "interface" {
             if authored {
                 self.interfaces.insert(&name.text, (checked, decl));
+            }
+            return;
+        }
+        if word.text == "struct" {
+            for member in body {
+                if let DeclKind::Method(method) = &member.kind {
+                    self.collect_value_loans(name.text.as_str(), method);
+                }
             }
             return;
         }

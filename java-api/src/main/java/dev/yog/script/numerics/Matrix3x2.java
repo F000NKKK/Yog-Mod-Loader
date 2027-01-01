@@ -84,7 +84,7 @@ public final class Matrix3x2 implements dev.yog.script.IEquatable<dev.yog.script
         return new dev.yog.script.numerics.Matrix3x2((m.M22 * inv), ((-m.M12) * inv), ((-m.M21) * inv), (m.M11 * inv), (((m.M21 * m.M32) - (m.M31 * m.M22)) * inv), (((m.M31 * m.M12) - (m.M11 * m.M32)) * inv));
     }
     public boolean Equals(dev.yog.script.numerics.Matrix3x2 other) {
-        return dev.yog.script.numerics.Matrix3x2.op_Equality(this, other.copy());
+        return dev.yog.script.numerics.Matrix3x2.op_Equality(this.copy(), other.copy());
     }
     public static dev.yog.script.numerics.Matrix3x2 op_Multiply(dev.yog.script.numerics.Matrix3x2 a, dev.yog.script.numerics.Matrix3x2 b) {
         return new dev.yog.script.numerics.Matrix3x2(((a.M11 * b.M11) + (a.M12 * b.M21)), ((a.M11 * b.M12) + (a.M12 * b.M22)), ((a.M21 * b.M11) + (a.M22 * b.M21)), ((a.M21 * b.M12) + (a.M22 * b.M22)), (((a.M31 * b.M11) + (a.M32 * b.M21)) + b.M31), (((a.M31 * b.M12) + (a.M32 * b.M22)) + b.M32));

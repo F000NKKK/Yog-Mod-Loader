@@ -1371,12 +1371,40 @@ fn ref_argument(
     }
 }
 
+/// Root of an inline value place: checked local or the actual receiver.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ValueRoot {
+    Local(usize),
+    Receiver,
+}
+
+fn value_root(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<ValueRoot> {
+    if scope.instance_receiver
+        && (matches!(value.kind, ExprKind::This) || scope.instance_field(value, types).is_some())
+    {
+        return Some(ValueRoot::Receiver);
+    }
+    match &value.kind {
+        ExprKind::Member {
+            expr, safe: false, ..
+        } => value_root(expr, types, scope),
+        _ => types.local_binding(value).map(ValueRoot::Local),
+    }
+}
+
+fn mentions_value_root(expr: &Expr, root: ValueRoot, types: &Types, scope: &Scope<'_>) -> bool {
+    let mut found = value_root(expr, types, scope) == Some(root);
+    expr.each_child(|child| found |= mentions_value_root(child, root, types, scope));
+    found
+}
+
 /// A struct loan is to an existing mutable place, possibly a nested field.
 /// Reject overlapping arguments by the checked root binding; Rust then
 /// verifies the exclusive lifetime without allocation or copy-in/copy-out.
 fn ref_struct_argument(
     index: usize,
     args: &[ast::Arg],
+    receiver: Option<ValueRoot>,
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
@@ -1387,25 +1415,12 @@ fn ref_struct_argument(
     {
         return Err("native ref value needs an exact mutable place".into());
     }
-    let mut root = value;
-    while let ExprKind::Member {
-        expr, safe: false, ..
-    } = &root.kind
-    {
-        root = expr;
-    }
-    let binding = types
-        .local_binding(root)
-        .ok_or("missing checked value place")?;
-    fn mentions(expr: &Expr, binding: usize, types: &Types) -> bool {
-        let mut found = types.local_binding(expr) == Some(binding);
-        expr.each_child(|child| found |= mentions(child, binding, types));
-        found
-    }
-    if args
-        .iter()
-        .enumerate()
-        .any(|(i, arg)| i != index && mentions(&arg.value, binding, types))
+    let root = value_root(value, types, scope).ok_or("missing checked value place")?;
+    if receiver == Some(root)
+        || args
+            .iter()
+            .enumerate()
+            .any(|(i, arg)| i != index && mentions_value_root(&arg.value, root, types, scope))
     {
         return Err("native ref value argument must be exclusive".into());
     }
@@ -1539,6 +1554,28 @@ fn call(
         return Err("unsupported native call arguments".into());
     }
     let resolved = types.method(expression_node);
+    let value_receiver = resolved.and_then(|method| {
+        let owner = method.owner.as_deref()?;
+        let is_mutating = scope
+            .mutating_value_methods
+            .get(owner)
+            .is_some_and(|methods| methods.contains(name));
+        let is_readonly = scope
+            .value_methods
+            .get(owner)
+            .is_some_and(|methods| methods.contains(name));
+        if !scope.struct_fields.contains_key(owner) || !(is_mutating || is_readonly) {
+            return None;
+        }
+        let root = match receiver {
+            Some(expr) => value_root(expr, types, scope),
+            None if scope.instance_receiver && scope.owner == Some(owner) => {
+                Some(ValueRoot::Receiver)
+            }
+            None => None,
+        }?;
+        Some((root, is_mutating))
+    });
     let forwards_callback = callbacks::check_forwarded_arguments(args, types, scope)?;
     let arguments = args
         .iter()
@@ -1606,7 +1643,7 @@ fn call(
                     {
                         return Err("native ref value requires an exact checked loan contract".into());
                     }
-                    return ref_struct_argument(index, args, types, scope);
+                    return ref_struct_argument(index, args, value_receiver.map(|(root, _)| root), types, scope);
                 }
                 return ref_argument(index, args, types, scope);
             }
@@ -1628,6 +1665,11 @@ fn call(
                         super::verified_import::loan_argument(arg, wanted, types, scope)
                 {
                     return loan;
+                }
+                if value_receiver.is_some_and(|(root, mutable)| {
+                    mutable && mentions_value_root(&arg.value, root, types, scope)
+                }) {
+                    return Err("native readonly value loan overlaps a mutable receiver".into());
                 }
                 let actual = ty(types, &arg.value)?;
                 if !matches!(arg.pass, None | Some(Pass::In))

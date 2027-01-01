@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use yog_script_analyze::{
     Checked, Type, Types,
-    ast::{self, Decl, DeclKind, Expr, ExprKind, MethodBody, Modifier, Param, TypeKind},
+    ast::{self, Decl, DeclKind, Expr, ExprKind, MethodBody, Modifier, Param, Pass, TypeKind},
 };
 
 use super::{Result, RustSource, emit};
@@ -452,6 +452,22 @@ impl<'a> Records<'a> {
             vec![if is_readonly { "&self" } else { "&mut self" }.to_owned()]
         };
         for param in &method.params {
+            if is_struct && matches!(param.pass, Some(Pass::In | Pass::Ref)) {
+                if param.extension
+                    || param.params
+                    || param.lifetime.is_some()
+                    || param.default.is_some()
+                {
+                    return Err("unsupported native value loan parameter".into());
+                }
+                params.push(super::inline_value_loan_parameter(
+                    param,
+                    &checked.types,
+                    self,
+                    &mut scope,
+                )?);
+                continue;
+            }
             check_param(param)?;
             params.push(format!(
                 "{}: {}",

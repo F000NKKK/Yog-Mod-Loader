@@ -149,7 +149,7 @@ public final class TimeSpan implements dev.yog.script.IEquatable<dev.yog.script.
         return ((t1.Ticks < t2.Ticks) ? (-1) : ((t1.Ticks > t2.Ticks) ? 1 : 0));
     }
     public int CompareTo(dev.yog.script.TimeSpan other) {
-        return Compare(this, other.copy());
+        return Compare(this.copy(), other.copy());
     }
     public boolean Equals(dev.yog.script.TimeSpan other) {
         return (((long) (Ticks)) == ((long) (other.Ticks)));

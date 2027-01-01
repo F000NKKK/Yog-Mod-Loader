@@ -286,9 +286,7 @@ fn source<'a>(
 ) -> Result<RustSource> {
     if let Some(decl) = single_native_type(checked) {
         if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "struct") {
-            return records
-                .structs
-                .source(checked, decl, records, &classes.uses_sdk);
+            return records.structs.source(checked, decl, records, classes);
         }
         if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "record") {
             return records.source(checked, decl, &classes.uses_sdk);
@@ -414,34 +412,19 @@ fn source<'a>(
                 .params
                 .iter()
                 .map(|p| {
-                    if p.pass == Some(Pass::Ref) {
-                        let layout = records
-                            .structs
-                            .layout(&p.ty)
-                            .ok_or("native ref parameter requires a checked inline struct")?;
-                        let binding = yog_script_analyze::Types::binding_id(&p.name);
-                        method_scope.mutable_value_borrows.insert(binding);
-                        method_scope.mutable_struct_locals.insert(binding);
-                        return Ok(format!(
-                            "{}: &mut {layout}",
-                            emit::ident("v", &p.name.text)?
-                        ));
-                    }
-                    if p.pass == Some(Pass::In) {
-                        if let Some(loan) =
+                    if p.pass == Some(Pass::In)
+                        && let Some(loan) =
                             verified_import::borrowed_parameter(p, &mut method_scope)
-                        {
-                            return loan;
-                        }
-                        let layout = readonly_value_parameter(p, &checked.types, records)
-                            .ok_or("native in parameter requires a checked immutable value")?;
-                        if emit::sdk_value::declared(&p.ty, &checked.types).is_some() {
-                            method_scope.require_sdk_dependency()?;
-                        }
-                        method_scope
-                            .borrowed_values
-                            .insert(yog_script_analyze::Types::binding_id(&p.name));
-                        return Ok(format!("{}: &{layout}", emit::ident("v", &p.name.text)?));
+                    {
+                        return loan;
+                    }
+                    if matches!(p.pass, Some(Pass::In | Pass::Ref)) {
+                        return inline_value_loan_parameter(
+                            p,
+                            &checked.types,
+                            records,
+                            &mut method_scope,
+                        );
                     }
                     let ty =
                         match emit::callbacks::Callback::read(&p.ty, &checked.types, &method_scope)
@@ -589,6 +572,39 @@ fn readonly_value_parameter(
     emit::sdk_value::declared(&param.ty, types)
         .map(str::to_owned)
         .or_else(|| records.local_value(&param.ty))
+}
+
+/// Bind a checked inline value loan to the original Rust storage. The same
+/// parameter and access-mode rules serve stateless mods and value methods.
+fn inline_value_loan_parameter(
+    param: &Param,
+    types: &yog_script_analyze::Types,
+    records: &record::Records<'_>,
+    scope: &mut emit::Scope<'_>,
+) -> Result<String> {
+    let name = emit::ident("v", &param.name.text)?;
+    let binding = yog_script_analyze::Types::binding_id(&param.name);
+    match param.pass {
+        Some(Pass::Ref) => {
+            let layout = records
+                .structs
+                .layout(&param.ty)
+                .ok_or("native ref parameter requires a checked inline struct")?;
+            scope.mutable_value_borrows.insert(binding);
+            scope.mutable_struct_locals.insert(binding);
+            Ok(format!("{name}: &mut {layout}"))
+        }
+        Some(Pass::In) => {
+            let layout = readonly_value_parameter(param, types, records)
+                .ok_or("native in parameter requires a checked inline value")?;
+            if emit::sdk_value::declared(&param.ty, types).is_some() {
+                scope.require_sdk_dependency()?;
+            }
+            scope.borrowed_values.insert(binding);
+            Ok(format!("{name}: &{layout}"))
+        }
+        _ => Err("native inline value loan needs in or ref".into()),
+    }
 }
 
 fn signature<'a>(

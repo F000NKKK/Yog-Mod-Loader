@@ -61,7 +61,7 @@ public final class Vector3 implements dev.yog.script.IEquatable<dev.yog.script.n
         this.Z = z;
     }
     public float LengthSquared() {
-        return Dot(this, this);
+        return Dot(this.copy(), this.copy());
     }
     public float Length() {
         return ((float) dev.yog.script.Math.Sqrt(LengthSquared()));
@@ -102,7 +102,7 @@ public final class Vector3 implements dev.yog.script.IEquatable<dev.yog.script.n
         return dev.yog.script.numerics.Vector3.op_Addition(dev.yog.script.numerics.Vector3.op_Addition(value.copy(), dev.yog.script.numerics.Vector3.op_Multiply(t.copy(), rotation.W)), Cross(u.copy(), t.copy()));
     }
     public boolean Equals(dev.yog.script.numerics.Vector3 other) {
-        return dev.yog.script.numerics.Vector3.op_Equality(this, other.copy());
+        return dev.yog.script.numerics.Vector3.op_Equality(this.copy(), other.copy());
     }
     public static dev.yog.script.numerics.Vector3 op_Addition(dev.yog.script.numerics.Vector3 a, dev.yog.script.numerics.Vector3 b) {
         return new dev.yog.script.numerics.Vector3((a.X + b.X), (a.Y + b.Y), (a.Z + b.Z));

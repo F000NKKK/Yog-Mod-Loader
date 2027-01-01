@@ -102,7 +102,7 @@ public final class Quaternion implements dev.yog.script.IEquatable<dev.yog.scrip
         return new dev.yog.script.numerics.Quaternion(((from * a.X) + (to * b.X)), ((from * a.Y) + (to * b.Y)), ((from * a.Z) + (to * b.Z)), ((from * a.W) + (to * b.W)));
     }
     public boolean Equals(dev.yog.script.numerics.Quaternion other) {
-        return dev.yog.script.numerics.Quaternion.op_Equality(this, other.copy());
+        return dev.yog.script.numerics.Quaternion.op_Equality(this.copy(), other.copy());
     }
     public static dev.yog.script.numerics.Quaternion op_Multiply(dev.yog.script.numerics.Quaternion a, dev.yog.script.numerics.Quaternion b) {
         return new dev.yog.script.numerics.Quaternion(((((a.W * b.X) + (a.X * b.W)) + (a.Y * b.Z)) - (a.Z * b.Y)), ((((a.W * b.Y) - (a.X * b.Z)) + (a.Y * b.W)) + (a.Z * b.X)), ((((a.W * b.Z) + (a.X * b.Y)) - (a.Y * b.X)) + (a.Z * b.W)), ((((a.W * b.W) - (a.X * b.X)) - (a.Y * b.Y)) - (a.Z * b.Z)));

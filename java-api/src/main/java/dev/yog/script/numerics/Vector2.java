@@ -51,7 +51,7 @@ public final class Vector2 implements dev.yog.script.IEquatable<dev.yog.script.n
         this.Y = y;
     }
     public float LengthSquared() {
-        return Dot(this, this);
+        return Dot(this.copy(), this.copy());
     }
     public float Length() {
         return ((float) dev.yog.script.Math.Sqrt(LengthSquared()));
@@ -81,7 +81,7 @@ public final class Vector2 implements dev.yog.script.IEquatable<dev.yog.script.n
         return new dev.yog.script.numerics.Vector2((((position.X * matrix.M11) + (position.Y * matrix.M21)) + matrix.M31), (((position.X * matrix.M12) + (position.Y * matrix.M22)) + matrix.M32));
     }
     public boolean Equals(dev.yog.script.numerics.Vector2 other) {
-        return dev.yog.script.numerics.Vector2.op_Equality(this, other.copy());
+        return dev.yog.script.numerics.Vector2.op_Equality(this.copy(), other.copy());
     }
     public static dev.yog.script.numerics.Vector2 op_Addition(dev.yog.script.numerics.Vector2 a, dev.yog.script.numerics.Vector2 b) {
         return new dev.yog.script.numerics.Vector2((a.X + b.X), (a.Y + b.Y));
