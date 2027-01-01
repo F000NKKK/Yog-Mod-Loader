@@ -30,9 +30,10 @@ impl<'a> Records<'a> {
         let mut pending = BTreeMap::new();
         let mut records = Self::default();
         let mut imported = BTreeSet::new();
+        let mut value_structs = Vec::new();
         for unit in units {
             if let Some(decl) = super::single_native_type(unit) {
-                records.structs.insert(unit, decl);
+                value_structs.push((unit, decl));
             }
             if let Some(decl) = super::single_native_type(unit)
                 && let DeclKind::Type { body, .. } = &decl.kind
@@ -56,6 +57,7 @@ impl<'a> Records<'a> {
                 pending.insert(name, (params, body, &unit.types));
             }
         }
+        records.structs.collect(&value_structs);
         for (&name, &(params, body, _)) in &pending {
             // Text records belong only to the non-escaping import ABI until
             // general native reference/value semantics are implemented.

@@ -1,4 +1,4 @@
-//! Native scalar value structs. Their storage and constructor parameters are
+//! Native inline value structs. Their storage and constructor parameters are
 //! distinct: copying a struct copies its fields, never an object identity.
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,10 +20,36 @@ struct Shape<'a> {
 }
 
 impl<'a> Structs<'a> {
-    pub(super) fn insert(&mut self, checked: &'a Checked, declaration: &'a Decl) {
-        if let Ok((name, shape)) = shape(checked, declaration) {
-            self.shapes.insert(name, shape);
+    /// Resolve only acyclic value layouts, independently of source order.
+    pub(super) fn collect(&mut self, units: &[(&'a Checked, &'a Decl)]) {
+        loop {
+            let previous = self.shapes.len();
+            for &(checked, declaration) in units {
+                if let Ok((name, shape)) = shape(self, checked, declaration) {
+                    self.shapes.entry(name).or_insert(shape);
+                }
+            }
+            if self.shapes.len() == previous {
+                break;
+            }
         }
+    }
+
+    fn declared(&self, ty: &ast::Type) -> Result<String> {
+        if let Some(layout) = self.layout(ty) {
+            return Ok(layout);
+        }
+        scalar(ty).map(str::to_owned)
+    }
+
+    fn checked(&self, ty: &Type) -> Result<String> {
+        if let Type::Own(name, args) = ty
+            && args.is_empty()
+            && self.shapes.contains_key(name.as_str())
+        {
+            return Ok(format!("Ys{name}"));
+        }
+        emit::local_scalar(ty).map(str::to_owned)
     }
 
     pub(super) fn layout(&self, ty: &ast::Type) -> Option<String> {
@@ -48,14 +74,14 @@ impl<'a> Structs<'a> {
                 shape
                     .params
                     .iter()
-                    .map(|p| scalar(&p.ty).expect("validated struct parameter").into())
+                    .map(|p| self.declared(&p.ty).expect("validated struct parameter"))
                     .collect(),
             );
         }
     }
 
     pub(super) fn source(&self, checked: &Checked, declaration: &Decl) -> Result<RustSource> {
-        let (name, _) = shape(checked, declaration)?;
+        let (name, _) = shape(self, checked, declaration)?;
         let shape = self
             .shapes
             .get(name)
@@ -67,13 +93,14 @@ impl<'a> Structs<'a> {
             params.push(format!(
                 "{}: {}",
                 emit::ident("v", &p.name.text)?,
-                scalar(&p.ty)?
+                self.declared(&p.ty)?
             ));
         }
-        let scope = emit::Scope {
+        let mut scope = emit::Scope {
             record_parameters: Some(shape.params.iter().map(|p| p.name.text.as_str()).collect()),
             ..Default::default()
         };
+        self.bind(&mut scope);
         // Initialization order is authored, even though the lookup map is sorted.
         let DeclKind::Type { body, .. } = &declaration.kind else {
             return Err("expected native struct".into());
@@ -87,7 +114,7 @@ impl<'a> Structs<'a> {
                 .value
                 .as_ref()
                 .ok_or("native struct field requires an initializer")?;
-            layout.push(format!("pub {symbol}: {},", scalar(&field.ty)?));
+            layout.push(format!("pub {symbol}: {},", self.declared(&field.ty)?));
             initializers.push(format!(
                 "{symbol}: {},",
                 emit::expression(value, &checked.types, &scope)?
@@ -111,19 +138,23 @@ fn scalar(ty: &ast::Type) -> Result<&'static str> {
     {
         return emit::local_scalar(&ty);
     }
-    Err("native scalar struct requires scalar fields and constructor arguments".into())
+    Err("native struct requires proven inline value fields and constructor arguments".into())
 }
 
-fn shape<'a>(checked: &Checked, decl: &'a Decl) -> Result<(&'a str, Shape<'a>)> {
+fn shape<'a>(
+    structs: &Structs<'a>,
+    checked: &Checked,
+    decl: &'a Decl,
+) -> Result<(&'a str, Shape<'a>)> {
     let (name, params, body) = super::record::primary_shape(decl, "struct")?;
     let parameters: BTreeSet<_> = params.iter().map(|p| p.name.text.as_str()).collect();
     for param in params {
-        scalar(&param.ty)?;
+        structs.declared(&param.ty)?;
     }
     let mut fields = BTreeMap::new();
     for member in body {
         let DeclKind::Field(field) = &member.kind else {
-            return Err("native scalar structs require initialized public fields only".into());
+            return Err("native value structs require initialized public fields only".into());
         };
         if !member.has(Modifier::Public)
             || member.modifiers.iter().any(|m| *m != Modifier::Public)
@@ -131,21 +162,21 @@ fn shape<'a>(checked: &Checked, decl: &'a Decl) -> Result<(&'a str, Shape<'a>)> 
             || field.bound.is_some()
             || field.was.is_some()
         {
-            return Err("unsupported native scalar struct field".into());
+            return Err("unsupported native value struct field".into());
         }
         let value = field
             .value
             .as_ref()
             .ok_or("native struct field requires an initializer")?;
-        let expected = scalar(&field.ty)?;
+        let expected = structs.declared(&field.ty)?;
         if checked
             .types
             .of(value)
-            .and_then(|ty| emit::local_scalar(ty).ok())
+            .and_then(|ty| structs.checked(ty).ok())
             != Some(expected)
-            || !parameter_expression(value, &checked.types, &parameters)
+            || !parameter_expression(structs, value, &checked.types, &parameters)
         {
-            return Err("native struct initializer requires an exact scalar expression over its constructor parameters".into());
+            return Err("native struct initializer requires an exact value expression over its constructor parameters".into());
         }
         emit::ident("f", &field.name.text)?;
         if fields.insert(field.name.text.as_str(), field).is_some() {
@@ -155,13 +186,18 @@ fn shape<'a>(checked: &Checked, decl: &'a Decl) -> Result<(&'a str, Shape<'a>)> 
     Ok((name, Shape { params, fields }))
 }
 
-fn parameter_expression(value: &ast::Expr, types: &Types, params: &BTreeSet<&str>) -> bool {
+fn parameter_expression(
+    structs: &Structs<'_>,
+    value: &ast::Expr,
+    types: &Types,
+    params: &BTreeSet<&str>,
+) -> bool {
     if types.operator(value).is_some()
         || types.conversion(value).is_some()
         || types.recast(value).is_some()
         || types
             .of(value)
-            .is_none_or(|ty| emit::local_scalar(ty).is_err())
+            .is_none_or(|ty| structs.checked(ty).is_err())
     {
         return false;
     }
@@ -177,10 +213,29 @@ fn parameter_expression(value: &ast::Expr, types: &Types, params: &BTreeSet<&str
         | ast::ExprKind::Binary { .. }
         | ast::ExprKind::Conditional { .. }
         | ast::ExprKind::Cast { .. } => {}
+        ast::ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } => {
+            let Some(Type::Own(owner, args)) = types.of(expr) else {
+                return false;
+            };
+            if !args.is_empty()
+                || structs
+                    .shapes
+                    .get(owner.as_str())
+                    .is_none_or(|s| !s.fields.contains_key(name.text.as_str()))
+            {
+                return false;
+            }
+        }
+        ast::ExprKind::New { .. } if matches!(types.of(value), Some(Type::Own(name, args)) if args.is_empty() && structs.shapes.contains_key(name.as_str())) =>
+            {}
         _ => return false,
     }
     let mut valid = true;
-    value.each_child(|child| valid &= parameter_expression(child, types, params));
+    value.each_child(|child| valid &= parameter_expression(structs, child, types, params));
     valid
 }
 
@@ -191,24 +246,32 @@ impl emit::Scope<'_> {
     }
 
     pub(super) fn struct_place(&self, place: &ast::Expr, types: &Types) -> Option<bool> {
-        let (receiver, field) = match &place.kind {
+        let receiver = match &place.kind {
+            ast::ExprKind::Member { expr, .. } => expr.as_ref(),
+            _ => place,
+        };
+        self.struct_name(types.of(receiver)?)?;
+        Some(self.struct_mutable_root(place, types))
+    }
+
+    fn struct_mutable_root(&self, place: &ast::Expr, types: &Types) -> bool {
+        match &place.kind {
+            ast::ExprKind::Ident(_) => types
+                .local_binding(place)
+                .is_some_and(|binding| self.mutable_struct_locals.contains(&binding)),
             ast::ExprKind::Member {
                 expr,
                 name,
                 safe: false,
-            } => (expr.as_ref(), Some(name.text.as_str())),
-            _ => (place, None),
-        };
-        let owner = self.struct_name(types.of(receiver)?)?;
-        if field.is_some_and(|field| !self.struct_fields[owner].contains(field)) {
-            return Some(false);
+            } => {
+                let Some(owner) = types.of(expr).and_then(|t| self.struct_name(t)) else {
+                    return false;
+                };
+                self.struct_fields[owner].contains(name.text.as_str())
+                    && self.struct_mutable_root(expr, types)
+            }
+            _ => false,
         }
-        Some(
-            matches!(receiver.kind, ast::ExprKind::Ident(_))
-                && types
-                    .local_binding(receiver)
-                    .is_some_and(|binding| self.mutable_struct_locals.contains(&binding)),
-        )
     }
 
     pub(super) fn struct_name<'t>(&self, ty: &'t Type) -> Option<&'t str> {

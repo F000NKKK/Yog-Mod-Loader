@@ -166,7 +166,7 @@ fn unsupported_storage_and_writes_are_refused() {
         "mod Bad { public static bool Equal(Point a, Point b) => a == b; }",
         "mod Bad { public static Point Read(Point[] points) => points[0]; }",
         "mod Bad { public static Point Read(List<Point> points) => points[0]; }",
-        "public struct Bad(Point p) { public Point P = p; }",
+        "public struct Bad(Point? p) { public Point? P = p; }",
     ] {
         assert!(
             lower_project(&[

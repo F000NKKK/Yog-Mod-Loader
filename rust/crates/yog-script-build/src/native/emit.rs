@@ -901,7 +901,7 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                 .is_some_and(|fields| fields.contains(name.text.as_str()))
         }) =>
         {
-            local_scalar(ty(types, e)?)?;
+            scope.checked_type(ty(types, e)?)?;
             Ok(format!("({}).{}", emit(expr)?, ident("f", &name.text)?))
         }
         ExprKind::Member {
