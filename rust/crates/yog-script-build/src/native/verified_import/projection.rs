@@ -102,7 +102,9 @@ pub(super) fn borrow_optional_collection(
             CollectionLayout::Map => ("map", "map"),
         };
         Ok(format!(
-            "({place}).as_ref().map(|{name}| ::std::borrow::Cow::Borrowed({storage}))"
+            // Verified nullable compound locals are Option<&T> from Result.Unwrap(),
+            // not owned Option<T>. Copy the lexical loan, rather than borrowing it again.
+            "({place}).map(|{name}| ::std::borrow::Cow::Borrowed({storage}))"
         ))
     })())
 }

@@ -22,6 +22,33 @@ fn consume_nested(values: BTreeMap<String,Vec<u64>>) -> Result<u64,String> {
     assert_eq!(value,[0,u64::MAX].as_slice());
     Ok(value[1])
 }
+#[yog_export]
+struct RootMapEntry {
+    #[data(rename = "entry-id")]
+    label: String,
+    amount: u64,
+    flags: Vec<bool>,
+}
+#[yog_export]
+fn records(mode:u8,key:String) -> Result<Option<BTreeMap<String,Vec<RootMapEntry>>>,String> {
+    Ok(match mode {
+        0 => None,
+        1 => Some(BTreeMap::new()),
+        2 => Some(BTreeMap::from([(key.clone(),vec![RootMapEntry {label:key,amount:u64::MAX,flags:vec![true,false]}])])),
+        _ => return Err("invalid mode".into()),
+    })
+}
+#[yog_export]
+fn consume_records(values:Option<HashMap<String,Vec<RootMapEntry>>>,key:String) -> Result<u64,String> {
+    let Some(values) = values else { return Ok(0); };
+    if values.is_empty() { return Ok(1); }
+    assert_eq!(values.len(),1);
+    let rows = &values[&key];
+    assert_eq!(rows.len(),1);
+    assert_eq!(rows[0].label,key);
+    assert_eq!(rows[0].flags,[true,false]);
+    Ok(rows[0].amount)
+}
 unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *const YogReply) -> YogStatus {
     let entry = PROVIDERS.lock().unwrap().iter().find(|(at, _, _)| *at == id).copied();
     if let Some((_, ctx, handler)) = entry {
@@ -37,7 +64,8 @@ fn main() {
     CALLS.store(0,Ordering::Relaxed);
     for key in ["","comment","_","$","_hidden","$value","世界🌍","a\0b"] {
         assert!(ys_Run(key), "map key lost: {key:?}");
+        for mode in 0..3 { assert!(ys_RecordMap(mode,key), "record map mismatch: {key:?} {mode}"); }
     }
-    assert_eq!(CALLS.load(Ordering::Relaxed),40);
-    println!("PASS 40 exact map provider calls");
+    assert_eq!(CALLS.load(Ordering::Relaxed),88);
+    println!("PASS 88 exact map provider calls");
 }

@@ -2198,12 +2198,22 @@ fn ordinary_native_project_registers_authored_object_owner_routes() {
     );
 }
 
+#[yog_api::yog_export]
+struct RootMapEntry {
+    #[data(rename = "entry-id")]
+    label: String,
+    amount: u64,
+    flags: Vec<bool>,
+}
+
 yog_api::import! {
     from "root-map-probe" {
         pub fn values(key: String) -> std::result::Result<std::collections::HashMap<String, u64>, String>;
         pub fn consume(values: std::collections::HashMap<String, u64>) -> std::result::Result<u64, String>;
         pub fn nested(key: String) -> std::result::Result<std::collections::BTreeMap<String, Vec<u64>>, String>;
         pub fn consume_nested(values: std::collections::BTreeMap<String, Vec<u64>>) -> std::result::Result<u64, String>;
+        pub fn records(mode: u8, key: String) -> std::result::Result<Option<std::collections::BTreeMap<String, Vec<RootMapEntry>>>, String>;
+        pub fn consume_records(values: Option<std::collections::HashMap<String, Vec<RootMapEntry>>>, key: String) -> std::result::Result<u64, String>;
     }
 }
 
@@ -2216,6 +2226,8 @@ fn verified_root_map_provider_roundtrip() {
         "root-map-probe:consume",
         "root-map-probe:nested",
         "root-map-probe:consume_nested",
+        "root-map-probe:records",
+        "root-map-probe:consume_records",
     ]
     .map(|address| NativeImportSpec {
         metadata: &metadata,
@@ -2242,6 +2254,18 @@ mod Caller {
         if (rows.Count != 1 || rows[key].Count != 2 || rows[key][0] != 0u64 || rows[key][1] != 18446744073709551615u64) { return false; }
         let again = Imports.ConsumeNested(in rows);
         return !again.IsErr() && again.Unwrap() == rows[key][1];
+    }
+    public static bool RecordMap(u8 mode, string key) {
+        let reply = Imports.Records(mode, key);
+        if (reply.IsErr()) { return false; }
+        let rows: Dictionary<string, List<RootMapEntry>>? = reply.Unwrap();
+        let forwarded = Imports.ConsumeRecords(in rows, key);
+        if (forwarded.IsErr()) { return false; }
+        if (rows == null) { return mode == (u8)0 && forwarded.Unwrap() == 0u64; }
+        if (rows.Count == 0) { return mode == (u8)1 && forwarded.Unwrap() == 1u64; }
+        return mode == (u8)2 && rows[key].Count == 1 && rows[key][0].Label == key &&
+            rows[key][0].Flags.Count == 2 && rows[key][0].Flags[0] && !rows[key][0].Flags[1] &&
+            rows[key][0].Amount == forwarded.Unwrap() && forwarded.Unwrap() == 18446744073709551615u64;
     }
 }
 "#;
@@ -2296,7 +2320,7 @@ mod Caller {
             String::from_utf8_lossy(&run.stderr)
         );
         let report = String::from_utf8_lossy(&run.stdout);
-        assert!(report.contains("PASS 40 exact map provider calls"));
+        assert!(report.contains("PASS 88 exact map provider calls"));
         println!("{profile:?}: {report}");
     }
 }

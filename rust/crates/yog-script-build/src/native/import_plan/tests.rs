@@ -1315,9 +1315,7 @@ mod Caller {
     assert!(output.contains("::std::option::Option<::std::borrow::Cow<'_, [u16]>>"));
     assert!(output.contains("Some(::std::borrow::Cow::Borrowed(&(v_values)[..]))"));
     assert!(
-        output.contains(
-            "(v_nested).as_ref().map(|list| ::std::borrow::Cow::Borrowed(list.as_slice()))"
-        )
+        output.contains("(v_nested).map(|list| ::std::borrow::Cow::Borrowed(list.as_slice()))")
     );
     assert!(output.contains("::invoke(None)"));
     assert!(!output.contains(".clone()"));
