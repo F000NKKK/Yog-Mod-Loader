@@ -24,6 +24,11 @@ case "$SCENARIO" in
             exit 0 # build.sh's actual skip semantics
         fi
         ;;
+    progressive)
+        if [[ "$(wc -l < attempts)" -lt 5 ]]; then
+            echo "java.net.http.HttpTimeoutException"; exit 1
+        fi
+        ;;
     persistent) echo "java.net.http.HttpTimeoutException"; exit 1 ;;
     compiler) echo "Compilation failed: cannot find symbol"; exit 1 ;;
     stale) exit 0 ;;
@@ -62,9 +67,10 @@ check() {
 }
 check transient forge 0 2
 [[ "$(cat attempts)" == $'0\n1' ]]
-check persistent forge 1 3
+check progressive forge 0 5
+check persistent forge 1 6
 check compiler forge 1 1
 check persistent fabric 1 1
 check badjar forge 1 1
 check stale forge 1 1
-echo "6 release jar retry-policy fixtures passed"
+echo "7 release jar retry-policy fixtures passed"

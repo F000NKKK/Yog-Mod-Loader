@@ -12,7 +12,8 @@ out="artifacts/$loader/$mc"
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 
-for attempt in 1 2 3; do
+max_attempts=6
+for ((attempt=1; attempt<=max_attempts; attempt++)); do
     # Never accept a jar left by an earlier failed attempt. Verify the
     # successful attempt's native payloads before allowing artifact upload.
     rm -rf -- "$out"
@@ -29,12 +30,12 @@ for attempt in 1 2 3; do
 
     # Don't blanket-retry compiler errors, malformed archives, or other
     # loaders. Every matrix entry must still independently pass verification.
-    if [[ "$loader" != forge || "$attempt" == 3 ]] ||
+    if [[ "$loader" != forge || "$attempt" == "$max_attempts" ]] ||
         ! grep -Eq 'HttpTimeoutException|[Rr]ead timed out|[Cc]onnect(ion)? timed out|Could not (GET|HEAD|download|resolve all (files|artifacts))|Could not find .*\.jar' "$log"; then
         exit 1
     fi
 
-    echo "Forge dependency resolution failed (attempt $attempt/3); retrying with refreshed metadata."
+    echo "Forge dependency resolution failed (attempt $attempt/$max_attempts); retrying with refreshed metadata."
     sleep "$((attempt * 15))"
 done
 exit 1

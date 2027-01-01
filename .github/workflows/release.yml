@@ -232,14 +232,31 @@ jobs:
           name: natives
           path: ${{ matrix.loader }}/src/main/resources/natives/
 
+      # Forge's Mavenizer downloads and transforms dependencies one by one.
+      # Keep its dependency cache even when a later network read fails.
+      # A unique key prevents a previously saved partial snapshot from masking
+      # the newer cache, and the prefix is isolated by loader, MC and inputs.
       - uses: actions/cache@v6
+        if: matrix.loader != 'forge'
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-${{ matrix.loader }}-${{ matrix.mc }}-${{ hashFiles(format('{0}/versions/{1}.properties', matrix.loader, matrix.mc)) }}
 
+      - uses: actions/cache/restore@v6
+        if: matrix.loader == 'forge'
+        id: forge-cache
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-forge-${{ matrix.mc }}-${{ hashFiles(format('forge/versions/{0}.properties', matrix.mc), 'forge/**/build.gradle', 'forge/**/settings.gradle', 'forge/**/gradle.properties', 'forge/**/gradle-wrapper.properties') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            gradle-forge-${{ matrix.mc }}-${{ hashFiles(format('forge/versions/{0}.properties', matrix.mc), 'forge/**/build.gradle', 'forge/**/settings.gradle', 'forge/**/gradle.properties', 'forge/**/gradle-wrapper.properties') }}-
+
       - name: Build the jar
+        id: build-jar
         env:
           YOG_PREBUILT_NATIVES: "1"
           YOG_JAVA17_HOME: ${{ steps.jdk17.outputs.path }}
@@ -248,6 +265,15 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/build-release-jar.sh "${{ matrix.loader }}" "${{ matrix.mc }}"
+
+      - name: Preserve Forge dependency cache
+        if: always() && !cancelled() && matrix.loader == 'forge' && steps.forge-cache.outcome == 'success' && steps.build-jar.outcome != 'skipped' && steps.forge-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.forge-cache.outputs.cache-primary-key }}
 
       - uses: actions/upload-artifact@v7
         with:
