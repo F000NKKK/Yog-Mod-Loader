@@ -77,8 +77,8 @@ pub(super) fn import_declarations(
     import_declarations_with_objects(plans, std::iter::empty())
 }
 
-fn import_declarations_with_objects<'a>(
-    plans: &'a [NativeImportPlan],
+pub(super) fn import_declarations_with_objects<'a>(
+    plans: impl IntoIterator<Item = &'a NativeImportPlan>,
     factories: impl IntoIterator<
         Item = (
             &'a yog_codegen_ys::interop::RequestBinding,
@@ -91,7 +91,7 @@ fn import_declarations_with_objects<'a>(
     let mut record_contracts = BTreeMap::new();
     let mut enum_contracts = BTreeMap::new();
     let mut classes: BTreeMap<&str, (&str, BTreeMap<&str, String>)> = BTreeMap::new();
-    let value_methods = plans.iter().map(|plan| {
+    let value_methods = plans.into_iter().map(|plan| {
         let binding = &plan.generated.binding;
         Ok::<_, String>((
             binding.address.as_str(),

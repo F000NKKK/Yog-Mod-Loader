@@ -1487,7 +1487,11 @@ mod Caller {
             .iter()
             .map(|(name, _)| name.as_str())
             .collect::<Vec<_>>(),
-        ["src/Ui.ys"]
+        [
+            "src/Ui.ys",
+            "obj/script-generated/imports/ProbeImports.g.ys",
+            "obj/script-generated/imports/ProjectImportReply.g.ys"
+        ]
     );
     // Text snapshots are equivalent; malformed or escaped paths are rejected.
     fs::write(&metadata, yog_data::to_text(&snapshot)).unwrap();
@@ -1513,13 +1517,18 @@ mod Caller {
         );
     }
     let no_native = config.replace("'src/CellState.ys'='rust'", "'src/CellState.ys'='jvm'");
-    assert!(
-        fixture
-            .generate(&no_native)
-            .err()
-            .unwrap()
-            .contains("requires a native")
-    );
+    assert!(matches!(
+        fixture.generate(&no_native).unwrap(),
+        NativeUnit::Absent
+    ));
+    let meta = parse_yog_toml(&no_native).unwrap();
+    let plan = TargetPlan::read(&fixture.0, &meta).unwrap();
+    crate::script::check_project(&fixture.0, &[], &plan).unwrap();
+    let generated = crate::script::jvm::generate(&fixture.0, &meta, &[], &plan).unwrap();
+    assert!(generated.files().iter().any(|file| {
+        file.class.source.contains("YogExportValue.record")
+            && file.class.source.contains("wire_amount")
+    }));
     fs::write(&metadata, "not a metadata snapshot").unwrap();
     assert!(fixture.generate(&config).is_err());
     // The editor must not trust the old generated declaration after corruption.
@@ -2323,4 +2332,93 @@ mod Caller {
         assert!(report.contains("PASS 88 exact map provider calls"));
         println!("{profile:?}: {report}");
     }
+}
+
+#[test]
+fn jvm_project_generates_dependency_record_collections_without_authored_imports() {
+    let fixture = Fixture::new();
+    let config = "[mod]\nid='jvm-record-probe'\n[script]\ntarget='jvm'\n";
+    fs::write(fixture.0.join("yog.toml"), config).unwrap();
+    fs::remove_file(fixture.0.join("src/CellState.ys")).unwrap();
+    let caller = r#"
+using System.Collections.Generic;
+public static class Ui {
+    public static bool Run(string key) {
+        let reply = RootMapProbe.Records((u8)2, key);
+        if (reply == null || reply.IsErr()) { return false; }
+        let rows: Dictionary<string, List<RootMapEntry>>? = reply.Unwrap();
+        if (rows == null) { return false; }
+        let forwarded = RootMapProbe.ConsumeRecords(in rows, key);
+        if (forwarded == null || forwarded.IsErr()) { return false; }
+        return rows[key][0].Label == key && rows[key][0].Flags[0] &&
+            forwarded.Unwrap() == rows[key][0].Amount;
+    }
+}
+"#;
+    fs::write(fixture.0.join("src/Ui.ys"), caller).unwrap();
+    let meta = parse_yog_toml(config).unwrap();
+    let mut plan = TargetPlan::read(&fixture.0, &meta).unwrap();
+    assert!(plan.rust_sources().next().is_none());
+    plan.imports
+        .add_dependency("root-map-probe", &root_map_probe::__yog_import_metadata())
+        .unwrap();
+    assert!(matches!(
+        generate(&fixture.0, &meta, &plan).unwrap(),
+        NativeUnit::Absent
+    ));
+    for (name, source) in plan.imports.editor_sources() {
+        assert_eq!(fs::read_to_string(fixture.0.join(name)).unwrap(), source);
+    }
+    crate::script::check_project(&fixture.0, &[], &plan).unwrap();
+    let generated = crate::script::jvm::generate(&fixture.0, &meta, &[], &plan).unwrap();
+    let imports = generated
+        .files()
+        .iter()
+        .find(|f| f.source_path.ends_with("RootMapProbe.g.ys"))
+        .unwrap();
+    assert!(imports.class.source.contains("YogExportValue.record("));
+    assert!(imports.class.source.contains("\"entry-id\""));
+    assert!(imports.class.source.contains("YogExportValue.map("));
+    assert!(imports.class.source.contains("YogExportCalls.tryCall("));
+    let Some(jdk) = std::env::var_os("YOG_TEST_JDK").or_else(|| std::env::var_os("JAVA_HOME"))
+    else {
+        assert!(
+            std::env::var_os("YOG_REQUIRE_JVM_TESTS").is_none(),
+            "JDK required"
+        );
+        return;
+    };
+    let api =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../java-api/build/libs/yog-java-api.jar");
+    if !api.is_file() {
+        assert!(
+            std::env::var_os("YOG_REQUIRE_JVM_TESTS").is_none(),
+            "Java API jar required"
+        );
+        eprintln!("SKIPPED: no Java API jar");
+        return;
+    }
+    let published = generated
+        .files()
+        .iter()
+        .map(|file| artifacts::published_input(&fixture.0, Backend::Java, &file.source_path))
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let javac = PathBuf::from(jdk)
+        .join("bin")
+        .join(format!("javac{}", std::env::consts::EXE_SUFFIX));
+    let build = yog_script_build::JvmCompile {
+        javac: &javac,
+        release: 17,
+        classpath: std::slice::from_ref(&api),
+        work: &fixture.0.join("jvm"),
+    };
+    yog_script_build::compile_published_jar(
+        &generated,
+        &published,
+        &build,
+        &fixture.0.join("imports.jar"),
+    )
+    .unwrap();
+    println!("PASS actual dependency metadata -> JVM record collection import -> javac");
 }

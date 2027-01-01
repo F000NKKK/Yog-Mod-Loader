@@ -30,7 +30,7 @@ pub use project::{
     NativeImportSpec, NativeSource, lower_project, lower_project_with_imports,
     lower_project_with_runtime,
 };
-pub use project_imports::{DependencyImportSnapshot, ProjectImports};
+pub use project_imports::{DependencyImportSnapshot, JvmImports, ProjectImports};
 pub use provider::{Provider, ProviderParameter, Scalar, WireType};
 pub use source_map::{SourceAnchor, source_anchors};
 

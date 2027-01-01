@@ -11,7 +11,7 @@ use yog_script_analyze::{
     ast::{DeclKind, Modifier},
 };
 use yog_script_analyzer::script::jvm::{authored_sources, generated_sources};
-use yog_script_build::native::{NativeSource, ProjectImports};
+use yog_script_build::native::{JvmImports, NativeSource, ProjectImports};
 
 /// Exact authored-source routing. Generated `.ys` bindings remain JVM sources.
 pub(crate) struct TargetPlan {
@@ -32,8 +32,11 @@ impl TargetPlan {
                 .as_ref()
                 .map_or(&[], |script| script.imports.as_slice()),
         )?;
-        if !plan.imports.is_empty() && plan.rust_sources().next().is_none() {
-            return Err("script.imports requires a native Yog Script source".into());
+        if !plan.imports.is_empty()
+            && plan.rust_sources().next().is_none()
+            && plan.imports.jvm_imports()?.sources.is_empty()
+        {
+            return Err("script.imports contains no JVM-supported value contract".into());
         }
         Ok(plan)
     }
@@ -122,7 +125,15 @@ impl TargetPlan {
         )
     }
 
+    pub(crate) fn has_sources(&self) -> bool {
+        !self.sources.is_empty()
+    }
+
     pub(crate) fn jvm_sources(&self, root: &Path) -> Result<Vec<(String, String)>, String> {
+        self.jvm_snapshot(root).map(|snapshot| snapshot.sources)
+    }
+
+    pub(crate) fn jvm_snapshot(&self, root: &Path) -> Result<JvmImports, String> {
         let mut sources: Vec<_> = self
             .sources
             .iter()
@@ -130,7 +141,18 @@ impl TargetPlan {
             .cloned()
             .collect();
         sources.extend(generated_sources(root)?);
-        Ok(sources)
+        if sources.is_empty() {
+            return Ok(JvmImports {
+                sources,
+                records: Vec::new(),
+            });
+        }
+        let mut imports = self.imports.jvm_imports()?;
+        sources.append(&mut imports.sources);
+        Ok(JvmImports {
+            sources,
+            records: imports.records,
+        })
     }
 }
 

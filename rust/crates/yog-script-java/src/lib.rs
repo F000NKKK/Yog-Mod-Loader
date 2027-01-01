@@ -72,6 +72,7 @@ use yog_script_analyze::token::Span;
 use yog_script_analyze::{Checked, Types};
 
 pub use library::{JavaFile, library};
+pub use native_import::supports_verified_import;
 
 /// A source's Java: its class's simple name and its text.
 pub struct JavaClass {
@@ -114,6 +115,17 @@ pub fn compile_in(
     checked: &Checked,
     target: &Target<'_>,
 ) -> Result<JavaClass, Vec<Diagnostic>> {
+    compile_in_with_records((name, src), checked, target, &[])
+}
+
+/// Lower a generated dependency source with the exact provider record metadata.
+/// Ordinary authored imports keep their existing positional-record contract.
+pub fn compile_in_with_records(
+    (name, src): (&str, &str),
+    checked: &Checked,
+    target: &Target<'_>,
+    records: &[yog_codegen_ys::interop::RecordBinding],
+) -> Result<JavaClass, Vec<Diagnostic>> {
     let package = target.package;
     let class = class_name(name);
     let others: Vec<(String, &[yog_script_analyze::ast::Decl])> = target
@@ -128,6 +140,7 @@ pub fn compile_in(
         src,
     );
     g.mod_id = target.mod_id.map(str::to_string);
+    g.verified_records = records;
     g.file(package, &class, &checked.file.decls);
     if g.report.out.is_empty() {
         let mut mods: Vec<String> = mods(&checked.file.decls)
@@ -189,6 +202,7 @@ fn file_name(path: &str) -> String {
 pub(crate) struct Gen<'c> {
     code: Code<Java>,
     types: &'c Types,
+    verified_records: &'c [yog_codegen_ys::interop::RecordBinding],
     index: index::Index,
     report: yog_analysis::Report<'c>,
     /// The source's file name, as a panic says where.
@@ -298,6 +312,7 @@ impl<'c> Gen<'c> {
         Gen {
             code: Code::new(),
             types,
+            verified_records: &[],
             index,
             report: yog_analysis::Report::new(name, src),
             file: file_name(name),

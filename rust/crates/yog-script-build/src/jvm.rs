@@ -73,6 +73,15 @@ pub fn generate_java(
     sources: &[(String, String)],
     project: &JvmProject<'_>,
 ) -> Result<JvmSources, Vec<Diagnostic>> {
+    generate_java_with_records(sources, project, &[])
+}
+
+/// Generate the JVM snapshot using its verified dependency record metadata.
+pub fn generate_java_with_records(
+    sources: &[(String, String)],
+    project: &JvmProject<'_>,
+    records: &[yog_codegen_ys::interop::RecordBinding],
+) -> Result<JvmSources, Vec<Diagnostic>> {
     let env = yog_script_analyze::Env {
         to_server: project.to_server,
         files: project.files,
@@ -107,7 +116,13 @@ pub fn generate_java(
             mod_id: Some(project.mod_id),
             others: &named,
         };
-        let class = yog_script_java::compile_in((name, text), &checked, &target)?;
+        let generated_import = name.starts_with(&format!("{}/", yog_ids::project::SCRIPT_IMPORTS));
+        let class = yog_script_java::compile_in_with_records(
+            (name, text),
+            &checked,
+            &target,
+            if generated_import { records } else { &[] },
+        )?;
         if let Some(previous) = names.insert(class.name.clone(), name) {
             return Err(vec![
                 Diagnostic::error(

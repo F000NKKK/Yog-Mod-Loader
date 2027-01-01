@@ -14,6 +14,8 @@ yog-script-ids = { workspace = true }
 yog-script-analyze = { workspace = true }
 yog-codegen = { workspace = true }
 yog-codegen-java = { workspace = true }
+# Verified provider records retain their exact shared wire field contracts.
+yog-codegen-ys = { workspace = true }
 yog-data = { workspace = true }
 # What `#[derive(Schema)]` expands to.
 substrate-data = { workspace = true }

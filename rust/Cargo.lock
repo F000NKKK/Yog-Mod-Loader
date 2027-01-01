@@ -2971,6 +2971,7 @@ dependencies = [
  "yog-analysis",
  "yog-codegen",
  "yog-codegen-java",
+ "yog-codegen-ys",
  "yog-data",
  "yog-ids",
  "yog-script-analyze",

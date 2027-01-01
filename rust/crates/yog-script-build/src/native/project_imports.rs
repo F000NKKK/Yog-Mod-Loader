@@ -132,6 +132,13 @@ impl DependencyImportSnapshot {
 /// the actual compiled Schema. Unsupported shapes stay explicit.
 pub(super) type ObjectRequests = BTreeMap<String, Result<RequestBinding, String>>;
 
+/// One backend-specific view of the shared verified dependency snapshot.
+/// Source and record metadata must be consumed together.
+pub struct JvmImports {
+    pub sources: Vec<(String, String)>,
+    pub records: Vec<yog_codegen_ys::interop::RecordBinding>,
+}
+
 /// A verified immutable snapshot of the native import selections.
 #[derive(Default)]
 pub struct ProjectImports {
@@ -568,6 +575,39 @@ impl ProjectImports {
             .iter()
             .map(|(name, source)| (name.as_str(), source.as_str()))
             .collect()
+    }
+
+    /// Reuse the canonical declaration generator for the JVM's currently
+    /// supported exact value contracts. Native-only object/host declarations
+    /// must never become unimplemented Java stubs.
+    pub fn jvm_imports(&self) -> Result<JvmImports, String> {
+        let supported = self
+            .plans
+            .iter()
+            .filter(|plan| yog_script_java::supports_verified_import(&plan.generated.binding));
+        let declarations = super::project::import_declarations_with_objects(
+            supported.clone(),
+            std::iter::empty(),
+        )?;
+        let records = supported
+            .flat_map(|plan| &plan.generated.binding.records)
+            .map(|record| (record.name.clone(), record.clone()))
+            .collect::<BTreeMap<_, _>>()
+            .into_values()
+            .collect();
+        let sources = declarations
+            .into_iter()
+            .map(|(name, source)| {
+                let name = name
+                    .strip_suffix(".ys")
+                    .expect("generated declaration suffix");
+                (
+                    format!("{}/{name}.g.ys", yog_ids::project::SCRIPT_IMPORTS),
+                    source,
+                )
+            })
+            .collect();
+        Ok(JvmImports { sources, records })
     }
 
     pub fn editor_sources(&self) -> Vec<(String, String)> {

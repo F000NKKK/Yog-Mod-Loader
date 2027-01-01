@@ -39,6 +39,77 @@ public abstract class YogExportValue<T> implements YogExportType {
         return new Mapping<>(Objects.requireNonNull(item));
     }
 
+    /** Exact dependency-contract field keys in canonical declaration order. */
+    public static <T> YogExportValue<T> record(Class<T> carrier, String[] keys,
+                                                boolean[] required, YogExportValue<?>... fields) {
+        return new RecordValue<>(carrier, keys, required, fields);
+    }
+
+    private static final class RecordValue<T> extends YogExportValue<T> {
+        final Class<T> carrier;
+        final String[] keys;
+        final boolean[] required;
+        final YogExportValue<?>[] fields;
+        final YogExportRecord packed;
+
+        RecordValue(Class<T> carrier, String[] keys, boolean[] required, YogExportValue<?>[] fields) {
+            this.carrier = Objects.requireNonNull(carrier);
+            this.keys = keys.clone();
+            this.required = required.clone();
+            this.fields = fields.clone();
+            if (keys.length != fields.length || required.length != fields.length)
+                throw new IllegalArgumentException("Export record contract arity mismatch");
+            var seen = new java.util.HashSet<String>();
+            for (int i = 0; i < fields.length; i++) {
+                if (!seen.add(Objects.requireNonNull(this.keys[i])))
+                    throw new IllegalArgumentException("Duplicate export record wire key");
+                Objects.requireNonNull(this.fields[i]);
+                if (!this.required[i] && !(this.fields[i] instanceof Optional<?>))
+                    throw new IllegalArgumentException("Nonnullable optional field requires an explicit default contract");
+            }
+            packed = new YogExportRecord(carrier, this.fields);
+        }
+
+        private T checked(Object value) {
+            if (!carrier.isInstance(value)) throw new IllegalArgumentException("Wrong native record carrier");
+            return carrier.cast(value);
+        }
+
+        @Override public void pack(YogFrame.Packer out, Object value) {
+            packed.pack(out, checked(value));
+        }
+
+        @Override public T unpack(YogFrame.Unpacker in) {
+            return checked(packed.unpack(in));
+        }
+
+        @Override Object toTagged(Object value) {
+            var record = checked(value);
+            var result = new LinkedHashMap<String,Object>();
+            for (int i = 0; i < keys.length; i++) {
+                Object field = packed.readField(record, i);
+                if (required[i] || field != null) result.put(keys[i], fields[i].toTagged(field));
+            }
+            return result;
+        }
+
+        @Override T fromTagged(Object value) {
+            if (!(value instanceof Map<?,?> map)) throw new IllegalArgumentException("Expected tagged record");
+            int present = 0;
+            Object[] result = new Object[fields.length];
+            for (int i = 0; i < keys.length; i++) {
+                if (map.containsKey(keys[i])) {
+                    result[i] = fields[i].fromTagged(map.get(keys[i]));
+                    present++;
+                } else if (required[i]) {
+                    throw new IllegalArgumentException("Missing export record wire key " + keys[i]);
+                }
+            }
+            if (present != map.size()) throw new IllegalArgumentException("Unexpected export record wire key");
+            return checked(packed.construct(result));
+        }
+    }
+
     private static final class Scalar<T> extends YogExportValue<T> {
         final YogExportScalar kind;
         final Class<T> carrier;

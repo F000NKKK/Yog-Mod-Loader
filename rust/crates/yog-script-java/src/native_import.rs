@@ -1,6 +1,7 @@
 //! A Rust export carries one argument directly, or a zero/multi-field record.
 //! Scalar signatures preserve unsigned widths despite Java's erased boxing.
 
+use yog_codegen_ys::interop::{RustLayout, RustScalar};
 use yog_script_analyze::{
     Type,
     ast::{Method, Type as Written, TypeKind},
@@ -16,6 +17,44 @@ use yog_script_ids::{
 };
 
 use crate::Gen;
+
+/// The JVM backend consumes the same verified value plans as native. Do not
+/// advertise enum/tuple/live-object or byte-vector layouts before their typed
+/// JVM codec is implemented; unrelated dependency methods stay usable.
+pub fn supports_verified_import(binding: &yog_codegen_ys::interop::ResultBinding) -> bool {
+    fn supported(layout: &RustLayout) -> bool {
+        match layout {
+            RustLayout::Scalar { scalar } => {
+                !matches!(scalar, RustScalar::Isize | RustScalar::Usize)
+            }
+            RustLayout::Optional { of } | RustLayout::Map { of } => supported(of),
+            RustLayout::List { of } => {
+                !matches!(
+                    of.as_ref(),
+                    RustLayout::Scalar {
+                        scalar: RustScalar::U8
+                    }
+                ) && supported(of)
+            }
+            RustLayout::Record { fields, .. } => {
+                fields.iter().all(|field| supported(&field.layout))
+            }
+            RustLayout::Tuple { .. } | RustLayout::UnitEnum { .. } => false,
+        }
+    }
+    fn field_supported(field: &yog_codegen_ys::interop::FieldBinding) -> bool {
+        field.range.is_none()
+            && (field.required || matches!(field.layout, RustLayout::Optional { .. }))
+            && supported(&field.layout)
+    }
+    supported(&binding.success_layout)
+        && supported(&binding.error_layout)
+        && binding.parameters.iter().all(field_supported)
+        && binding
+            .records
+            .iter()
+            .all(|record| record.fields.iter().all(field_supported))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Transport {
@@ -130,6 +169,9 @@ impl Gen<'_> {
         if let Some(collection) = self.collection_value(t) {
             return Some(collection);
         }
+        if self.verified_record(t).is_some() {
+            return self.verified_record_value(t, visiting);
+        }
         match &t.kind {
             TypeKind::Nullable(item)
                 if !matches!(item.kind, TypeKind::Nullable(_)) && scalar(item) != Some("UNIT") =>
@@ -180,11 +222,15 @@ impl Gen<'_> {
     /// One recursive typed description for all supported concrete collection values.
     /// No erased class literals for generic lists or dictionaries.
     fn collection_value(&self, t: &Written) -> Option<String> {
+        self.collection_value_in(t, &mut Vec::new())
+    }
+
+    fn collection_value_in(&self, t: &Written, visiting: &mut Vec<String>) -> Option<String> {
         use yog_script_ids::system::{DICTIONARY, LIST};
         if let TypeKind::Nullable(item) = &t.kind {
             return Some(format!(
                 "{EXPORT_VALUE}.optional({})",
-                self.collection_value(item)?
+                self.collection_value_in(item, visiting)?
             ));
         }
         let TypeKind::Path { path, args } = &t.kind else {
@@ -210,11 +256,15 @@ impl Gen<'_> {
         };
         Some(format!(
             "{EXPORT_VALUE}.{factory}({})",
-            self.recursive_value(item)?
+            self.recursive_value_in(item, visiting)?
         ))
     }
 
     fn recursive_value(&self, t: &Written) -> Option<String> {
+        self.recursive_value_in(t, &mut Vec::new())
+    }
+
+    fn recursive_value_in(&self, t: &Written, visiting: &mut Vec<String>) -> Option<String> {
         if let Some(kind) = scalar(t) {
             let class = self.written(t, true);
             return Some(format!(
@@ -227,10 +277,116 @@ impl Gen<'_> {
             }
             return Some(format!(
                 "{EXPORT_VALUE}.optional({})",
-                self.recursive_value(item)?
+                self.recursive_value_in(item, visiting)?
             ));
         }
-        self.collection_value(t)
+        if self.verified_record(t).is_some() {
+            return self.verified_record_value(t, visiting);
+        }
+        self.collection_value_in(t, visiting)
+    }
+
+    fn verified_record(&self, t: &Written) -> Option<&yog_codegen_ys::interop::RecordBinding> {
+        let TypeKind::Path { path, args } = &t.kind else {
+            return None;
+        };
+        let [name] = path.as_slice() else { return None };
+        if !args.is_empty() {
+            return None;
+        }
+        self.verified_records.iter().find(|r| r.name == name.text)
+    }
+
+    /// Tagged records use the original provider's field keys, never Java
+    /// reflection names or a guessed casing transformation. The same recursive
+    /// descriptors also encode the positional form when a value is packed.
+    fn verified_record_value(&self, t: &Written, visiting: &mut Vec<String>) -> Option<String> {
+        let record = self.verified_record(t)?;
+        let key = (record.name.clone(), 0);
+        let params = self.index.record_params(&key);
+        let types = self.index.record_types(&record.name);
+        if visiting.contains(&record.name)
+            || self.index.kind(&key) != Some(crate::index::Kind::Record)
+            || params.len() != record.fields.len()
+            || self.index.record_components(&key).len() != params.len()
+            || types.len() != params.len()
+            || !record
+                .fields
+                .iter()
+                .zip(params)
+                .zip(types)
+                .all(|((field, name), ty)| {
+                    field.name == *name
+                        && field.range.is_none()
+                        && (field.required || matches!(field.layout, RustLayout::Optional { .. }))
+                        && self.matches_layout(ty, &field.layout)
+                })
+        {
+            return None;
+        }
+        visiting.push(record.name.clone());
+        let descriptors = types
+            .iter()
+            .map(|field| self.recursive_value_in(field, visiting))
+            .collect::<Option<Vec<_>>>();
+        visiting.pop();
+        let descriptors = descriptors?;
+        let keys = record
+            .fields
+            .iter()
+            .map(|f| self.code.str(&f.wire_name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let required = record
+            .fields
+            .iter()
+            .map(|f| f.required.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut args = vec![
+            format!("{}{CLASS_LITERAL}", self.written(t, true)),
+            format!("new String[] {{ {keys} }}"),
+            format!("new boolean[] {{ {required} }}"),
+        ];
+        args.extend(descriptors);
+        Some(format!("{EXPORT_VALUE}.record({})", args.join(", ")))
+    }
+
+    fn matches_layout(&self, t: &Written, layout: &RustLayout) -> bool {
+        use yog_script_ids::system::{DICTIONARY, LIST};
+        match (layout, &t.kind) {
+            (RustLayout::Scalar { scalar: kind }, _) => scalar(t).is_some_and(|name| {
+                name == match kind {
+                    RustScalar::Unit => "UNIT",
+                    RustScalar::Bool => "BOOL",
+                    RustScalar::I8 => "I8",
+                    RustScalar::I16 => "I16",
+                    RustScalar::I32 => "I32",
+                    RustScalar::I64 => "I64",
+                    RustScalar::U8 => "U8",
+                    RustScalar::U16 => "U16",
+                    RustScalar::U32 => "U32",
+                    RustScalar::U64 => "U64",
+                    RustScalar::F32 => "F32",
+                    RustScalar::F64 => "F64",
+                    RustScalar::String => "STRING",
+                    RustScalar::Isize | RustScalar::Usize => "",
+                }
+            }),
+            (RustLayout::Optional { of }, TypeKind::Nullable(item)) => {
+                self.matches_layout(item, of)
+            }
+            (RustLayout::List { of }, TypeKind::Path { path, args }) => {
+                matches!(args.as_slice(), [item] if path.last().is_some_and(|name| name.text == LIST) && self.index.place(LIST, 1) == "dev.yog.script.collections.generic.List" && self.matches_layout(item, of))
+            }
+            (RustLayout::Map { of }, TypeKind::Path { path, args }) => {
+                matches!(args.as_slice(), [key, item] if path.last().is_some_and(|name| name.text == DICTIONARY) && self.index.place(DICTIONARY, 2) == "dev.yog.script.collections.generic.Dictionary" && scalar(key) == Some("STRING") && self.matches_layout(item, of))
+            }
+            (RustLayout::Record { name, .. }, _) => self
+                .verified_record(t)
+                .is_some_and(|r| r.wire_name == *name),
+            _ => false,
+        }
     }
 
     /// The intrinsic Result maps to Substrate Data's tagged singleton map.

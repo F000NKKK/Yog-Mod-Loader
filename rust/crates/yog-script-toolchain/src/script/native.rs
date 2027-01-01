@@ -60,7 +60,9 @@ pub(crate) fn generate(
         }
         artifacts::publish(root, Backend::Rust, std::iter::empty())?;
         artifacts::publish(root, Backend::RustMap, std::iter::empty())?;
-        artifacts::publish(root, Backend::RustImports, std::iter::empty())?;
+        // The declarations are shared editor artifacts, including for a
+        // project which consumes native exports solely through JVM code.
+        artifacts::publish(root, Backend::RustImports, targets.imports.declarations())?;
         return Ok(NativeUnit::Absent);
     }
     if meta.id.replace('_', "-") == CRATE

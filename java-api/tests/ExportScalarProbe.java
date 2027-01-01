@@ -105,6 +105,47 @@ public final class ExportScalarProbe {
             YogExportResult.of(YogExportValue.optional(NESTED_MAP),
                     YogExportValue.scalar(YogExportScalar.STRING, String.class));
 
+    record CollectionEntry(String Label, long Amount, List<Boolean> Flags, String Note) {}
+    private static final YogExportValue<CollectionEntry> ENTRY = YogExportValue.record(
+            CollectionEntry.class, new String[]{"entry-id", "amount", "flags", "comment"},
+            new boolean[]{true, true, true, false},
+            YogExportValue.scalar(YogExportScalar.STRING, String.class), U64,
+            YogExportValue.list(YogExportValue.scalar(YogExportScalar.BOOL, Boolean.class)),
+            YogExportValue.optional(YogExportValue.scalar(YogExportScalar.STRING, String.class)));
+    private static final YogExportValue<List<CollectionEntry>> ENTRY_LIST = YogExportValue.list(ENTRY);
+    private static final YogExportValue<Dictionary<String,List<CollectionEntry>>> ENTRY_MAP = YogExportValue.map(ENTRY_LIST);
+    private static final YogExportResultType<Dictionary<String,List<CollectionEntry>>,String> ENTRY_RESULT =
+            YogExportResult.of(YogExportValue.optional(ENTRY_MAP), YogExportValue.scalar(YogExportScalar.STRING, String.class));
+    private static CollectionEntry entry(String label, String note) {
+        return new CollectionEntry(label, -1L, List.view(java.util.List.of(true, false)), note);
+    }
+    private static List<CollectionEntry> entryList() {
+        return List.view(java.util.List.of(entry("世界🌍", null), entry("a\0b", "")));
+    }
+    private static Dictionary<String,List<CollectionEntry>> entryMap() {
+        var values = new Dictionary<String,List<CollectionEntry>>();
+        values.Add("comment", List.view(java.util.List.of(entry("a\0b", ""))));
+        values.Add("_", List.view(java.util.List.of(entry("世界🌍", null))));
+        return values;
+    }
+    private static void recordCollectionsRejected() {
+        var valid = Map.of("entry-id", "world", "amount", -1L, "flags", java.util.List.of(true, false));
+        for (Object bad : new Object[] {
+                Map.of("Label", "world", "amount", -1L, "flags", java.util.List.of(true, false)),
+                Map.of("entry-id", "world", "amount", -1L),
+                Map.of("entry-id", "world", "amount", -1L, "flags", java.util.List.of(1L)),
+                Map.of("entry-id", "world", "amount", -1L, "flags", java.util.List.of(true, false), "unknown", "extra")}) {
+            var p = new YogFrame.Packer();
+            p.putTagged(Map.of("ok", Map.of("_", java.util.List.of(bad))));
+            if (YogExportCalls.tryReadReply(YogMessage.of(YogBus.OK, p.finish()), ENTRY_RESULT) != null)
+                throw new AssertionError("Malformed tagged record accepted: " + bad);
+        }
+        var p = new YogFrame.Packer();
+        p.putTagged(Map.of("ok", Map.of("_", java.util.List.of(valid))));
+        var decoded = YogExportCalls.tryReadReply(YogMessage.of(YogBus.OK, p.finish()), ENTRY_RESULT);
+        if (decoded == null) throw new AssertionError("Omitted optional field was rejected");
+    }
+
     private static Dictionary<String,List<Long>> mapSample() {
         var map = new Dictionary<String,List<Long>>();
         map.Add("🌍", List.view(java.util.List.of(3L)));
@@ -182,6 +223,13 @@ public final class ExportScalarProbe {
             request(new YogExportType[]{MAP_RESULT}, new Result.Ok<Dictionary<String,List<Long>>,String>(new Dictionary<>()));
             request(new YogExportType[]{MAP_RESULT}, new Result.Err<Dictionary<String,List<Long>>,String>("@ошибка🌍"));
             for (int n : LENGTHS) request(new YogExportType[]{U64_LIST}, listSample(n));
+            request(new YogExportType[]{ENTRY_LIST}, entryList());
+            request(new YogExportType[]{ENTRY_MAP}, entryMap());
+            request(new YogExportType[]{ENTRY_MAP}, new Dictionary<String,List<CollectionEntry>>());
+            request(new YogExportType[]{ENTRY_RESULT}, new Result.Ok<Dictionary<String,List<CollectionEntry>>,String>(entryMap()));
+            request(new YogExportType[]{ENTRY_RESULT}, new Result.Ok<Dictionary<String,List<CollectionEntry>>,String>(null));
+            request(new YogExportType[]{ENTRY_RESULT}, new Result.Ok<Dictionary<String,List<CollectionEntry>>,String>(new Dictionary<>()));
+            request(new YogExportType[]{ENTRY_RESULT}, new Result.Err<Dictionary<String,List<CollectionEntry>>,String>("@ошибка🌍"));
             return;
         }
         checkRead(args[0], YogExportScalar.U64, -1L);
@@ -243,6 +291,14 @@ public final class ExportScalarProbe {
         checkRead(args[34], MAP_RESULT, new Result.Ok<Dictionary<String,List<Long>>,String>(new Dictionary<>()));
         checkRead(args[35], MAP_RESULT, new Result.Err<Dictionary<String,List<Long>>,String>("@ошибка🌍"));
         for (int i = 0; i < LENGTHS.length; i++) checkRead(args[36+i], U64_LIST, listSample(LENGTHS[i]));
+        checkRead(args[42], ENTRY_LIST, entryList());
+        checkRead(args[43], ENTRY_MAP, entryMap());
+        checkRead(args[44], ENTRY_MAP, new Dictionary<String,List<CollectionEntry>>());
+        checkRead(args[45], ENTRY_RESULT, new Result.Ok<Dictionary<String,List<CollectionEntry>>,String>(entryMap()));
+        checkRead(args[46], ENTRY_RESULT, new Result.Ok<Dictionary<String,List<CollectionEntry>>,String>(null));
+        checkRead(args[47], ENTRY_RESULT, new Result.Ok<Dictionary<String,List<CollectionEntry>>,String>(new Dictionary<>()));
+        checkRead(args[48], ENTRY_RESULT, new Result.Err<Dictionary<String,List<CollectionEntry>>,String>("@ошибка🌍"));
+        recordCollectionsRejected();
         collectionsRejected();
         optionalResultTransport(args);
         malformedResultRejected();

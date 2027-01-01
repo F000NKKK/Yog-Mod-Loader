@@ -301,6 +301,50 @@ pub fn collection_list(value: Vec<u64>) -> Vec<u64> {
     value
 }
 
+#[derive(Debug, PartialEq, Schema)]
+pub struct CollectionEntry {
+    #[data(rename = "entry-id")]
+    label: String,
+    amount: u64,
+    flags: Vec<bool>,
+    #[data(rename = "comment")]
+    note: Option<String>,
+}
+
+type RecordMap = std::collections::BTreeMap<String, Vec<CollectionEntry>>;
+
+fn assert_entry(value: &CollectionEntry, label: &str, note: Option<&str>) {
+    assert_eq!(value.label, label);
+    assert_eq!(value.amount, u64::MAX);
+    assert_eq!(value.flags, [true, false]);
+    assert_eq!(value.note.as_deref(), note);
+}
+
+#[yog_export]
+pub fn collection_record_list(value: Vec<CollectionEntry>) -> Vec<CollectionEntry> {
+    assert_eq!(value.len(), 2);
+    assert_entry(&value[0], "世界🌍", None);
+    assert_entry(&value[1], "a\0b", Some(""));
+    value
+}
+
+#[yog_export]
+pub fn collection_record_map(value: RecordMap) -> RecordMap {
+    if !value.is_empty() {
+        assert_eq!(value.len(), 2);
+        assert_entry(&value["_"][0], "世界🌍", None);
+        assert_entry(&value["comment"][0], "a\0b", Some(""));
+    }
+    value
+}
+
+#[yog_export]
+pub fn collection_record_result(
+    value: Result<Option<RecordMap>, String>,
+) -> Result<Option<RecordMap>, String> {
+    value.map(|item| item.map(collection_record_map))
+}
+
 fn serve(name: &str, payload: &[u8]) -> Vec<u8> {
     let registry = yog_api::__yog_export_registry().lock();
     let entry = registry
@@ -437,6 +481,13 @@ fn java_typed_frames_round_trip_through_actual_native_exports() {
         "collection_list",
         "collection_list",
         "collection_list",
+        "collection_record_list",
+        "collection_record_map",
+        "collection_record_map",
+        "collection_record_result",
+        "collection_record_result",
+        "collection_record_result",
+        "collection_record_result",
     ];
     let requests: Vec<_> = frames.lines().collect();
     assert_eq!(requests.len(), names.len());

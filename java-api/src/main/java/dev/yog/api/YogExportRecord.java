@@ -42,12 +42,7 @@ public final class YogExportRecord implements YogExportType {
 
     @Override public void pack(YogFrame.Packer out, Object value) {
         int at = out.begin();
-        try {
-            for (int i = 0; i < layout.fields().length; i++)
-                types[i].pack(out, layout.fields()[i].getAccessor().invoke(value));
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalArgumentException("Cannot read export record " + layout.constructor().getDeclaringClass().getName(), e);
-        }
+        for (int i = 0; i < types.length; i++) types[i].pack(out, readField(value, i));
         out.end(at);
     }
 
@@ -60,6 +55,18 @@ public final class YogExportRecord implements YogExportType {
         }
         if (in.more(end)) throw new IllegalArgumentException("Unexpected native export record fields");
         in.leave(end);
+        return construct(values);
+    }
+
+    Object readField(Object value, int i) {
+        try {
+            return layout.fields()[i].getAccessor().invoke(value);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalArgumentException("Cannot read export record " + layout.constructor().getDeclaringClass().getName(), e);
+        }
+    }
+
+    Object construct(Object[] values) {
         try {
             return layout.constructor().newInstance(values);
         } catch (ReflectiveOperationException e) {

@@ -73,15 +73,15 @@ pub(crate) fn prepare() -> Result<Prepared, String> {
     })
 }
 
-/// Resolve declared exports before native script checking, using the same
-/// generated Cargo graph the project will build. Pure Rust/JVM projects
-/// do not need this additional preparation.
+/// Resolve declared exports before either script backend checks its source,
+/// using the same generated Cargo graph the project will build. Projects with
+/// no authored Yog Script do not need this additional preparation.
 pub(super) fn prepare_dependency_imports(
     root: &Path,
     meta: &YogToml,
     targets: &mut TargetPlan,
 ) -> Result<Vec<DependencyImportSnapshot>, String> {
-    if meta.mod_dependencies.is_empty() || targets.rust_sources().next().is_none() {
+    if meta.mod_dependencies.is_empty() || !targets.has_sources() {
         return Ok(Vec::new());
     }
     let native = if root
