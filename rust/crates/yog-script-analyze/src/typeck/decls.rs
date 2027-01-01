@@ -105,7 +105,11 @@ impl Checker<'_, '_, '_> {
             }
             DeclKind::Mod { name, body } => {
                 let this = Some(Type::own(name.text.clone()));
-                let outer = self.access_owner.take();
+                // A mod owns its state just like a declared type. Use the
+                // same lexical key as collection and member resolution.
+                let outer = self
+                    .access_owner
+                    .replace(super::own::TypeKey::new(&name.text, 0));
                 self.owning(true, |c| c.within(this, side, None, |c| c.decls(body)));
                 self.access_owner = outer;
             }

@@ -1351,6 +1351,24 @@ fn explicit_private_fields_follow_the_declaring_type() {
 }
 
 #[test]
+fn explicit_private_mod_fields_belong_to_the_mod() {
+    let source = r#"
+mod Lifecycle {
+    private i32 _ticks = 0;
+    Lifecycle() { _ticks = 1; }
+    private void Advance() { this._ticks += 1; }
+    public i32 Read() => _ticks;
+}
+"#;
+    assert!(codes(source).is_empty(), "{:?}", codes(source));
+    let outside = format!("{source} i32 Hidden(Lifecycle modState) => modState._ticks;");
+    assert_eq!(codes(&outside), [script_problem::UNKNOWN_MEMBER]);
+    let other =
+        format!("{source} mod Other {{ i32 Hidden(Lifecycle modState) => modState._ticks; }}");
+    assert_eq!(codes(&other), [script_problem::UNKNOWN_MEMBER]);
+}
+
+#[test]
 fn explicit_private_fields_are_not_visible_through_import_aliases() {
     use yog_script_analyze::{Env, check_in, declarations};
     let contract = r#"
