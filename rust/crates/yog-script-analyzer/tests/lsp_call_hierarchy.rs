@@ -126,6 +126,15 @@ fn prove_stale(client: &mut Client, root: &Path, caller: &str, target: &Value) {
             .request("callHierarchy/incomingCalls", json!({"item":forged}))
             .is_null()
     );
+    // A cached graph cannot outlive an observed macro input, even when
+    // all .ys paths, source texts and the manifest are unchanged.
+    std::fs::write(root.join("src/help.txt"), "new").unwrap();
+    assert!(
+        client
+            .request("callHierarchy/incomingCalls", json!({"item":target}))
+            .is_null()
+    );
+    let target = &prepare(client, caller);
     std::fs::write(root.join("src/Closed.ys"), "i32 Closed() => 5;").unwrap();
     assert!(
         client
@@ -154,6 +163,12 @@ fn stdio_call_hierarchy_overloads_closed_files_utf16_and_stale_generation() {
     std::fs::write(root.join("yog.toml"), "").unwrap();
     std::fs::write(src.join("Reader.ys"), READER).unwrap();
     std::fs::write(src.join("Closed.ys"), CLOSED).unwrap();
+    std::fs::write(
+        src.join("Include.ys"),
+        "string Help() => include_str!(\"help.txt\");",
+    )
+    .unwrap();
+    std::fs::write(src.join("help.txt"), "old").unwrap();
     std::fs::write(src.join("Caller.ys"), "i32 Stale() => Reader.Read(3,4);").unwrap();
     let caller = file_uri(&src.join("Caller.ys"));
     let mut client = Client::start();

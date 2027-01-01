@@ -99,9 +99,20 @@ impl Registry {
         opened: &OpenSources<'_>,
     ) -> Option<Vec<Value>> {
         let mut handles = self.handles.borrow_mut();
+        let previous = handles
+            .by_id
+            .values()
+            .next()
+            .map(|node| node.snapshot.clone());
         handles.clear_generation();
         let path = super::uri::file_path(uri)?;
-        let target = call_hierarchy::prepare(&path, text, offset(text, position)?, opened)?;
+        let target = call_hierarchy::prepare(
+            &path,
+            text,
+            offset(text, position)?,
+            opened,
+            previous.as_ref(),
+        )?;
         Some(vec![handles.register(target)?])
     }
 

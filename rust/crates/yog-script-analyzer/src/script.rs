@@ -20,7 +20,7 @@ pub(crate) use rename::{
     BaseMove, FileRefactor, ProjectEdit, prepare_project_rename, pull_base_member, rename_project,
 };
 #[cfg(feature = "lsp")]
-pub(crate) use type_hierarchy::{HierarchyLocation, HierarchySnapshot};
+pub(crate) use type_hierarchy::{HierarchyLocation, HierarchySnapshot, LocatedHierarchy};
 
 use cache::ObservedFiles;
 use std::collections::HashMap;
@@ -569,6 +569,13 @@ pub(crate) fn unused_usings(
     opened: &OpenSources<'_>,
     cache: &ProjectCache,
 ) -> Vec<yog_script_analyze::token::Span> {
+    // A removable namespace import necessarily has the literal ASCII
+    // `using` keyword: the lexer takes keyword text directly from source.
+    // Avoid reading and comparing the whole project snapshot for the common
+    // import-free file. Possible imports still go through the full proof.
+    if !text.contains("using") {
+        return Vec::new();
+    }
     let source = Path::new(path);
     let Some(root) = mod_root(source) else {
         return yog_script_analyze::unused_usings(path, text, Default::default());

@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use yog_data::{Diagnostic, LineCol};
+
 use crate::ast::{Decl, DeclKind, Expr, ExprKind, Method, MethodBody, Stmt};
 use crate::semantic::{SymbolSource, written_name};
 use crate::token::{Punct, Span, Tok, Token};
@@ -40,17 +42,16 @@ pub struct CallDocument {
 type Marks = BTreeMap<(u32, u32), Option<CallTarget>>;
 
 /// The exact source declarations and calls in checked method/function bodies.
-/// Anonymous lambdas, constructors, properties, generated/procedural macros,
-/// and broken buffers are intentionally not assigned guessed callers.
+/// Anonymous lambdas, constructors, properties and generated/procedural
+/// macros are not assigned guessed callers. An unrelated diagnostic must
+/// not hide a checked invocation or an authored method declaration.
 #[must_use]
 pub fn checked_calls(name: &str, source: &str, env: Env<'_>) -> CallDocument {
     if crate::is_nanites(name) || env.macros.is_some() {
         return CallDocument::default();
     }
     let checked = check_source(name, source, env, true);
-    if checked.problems.iter().any(yog_data::Diagnostic::is_error)
-        || !checked.macro_symbols.is_empty()
-    {
+    if !checked.macro_symbols.is_empty() {
         return CallDocument::default();
     }
     let mut report = yog_analysis::Report::new(name, source);
@@ -60,6 +61,11 @@ pub fn checked_calls(name: &str, source: &str, env: Env<'_>) -> CallDocument {
         types: &checked.types,
         marks: marks(source, &checked.types),
         tokens: &tokens,
+        errors: checked
+            .problems
+            .iter()
+            .filter(|problem| problem.is_error())
+            .collect(),
         document: CallDocument::default(),
     };
     collector.decls(&checked.file.decls, false);
@@ -108,6 +114,7 @@ struct Collector<'a> {
     types: &'a Types,
     marks: Marks,
     tokens: &'a [Token],
+    errors: Vec<&'a Diagnostic>,
     document: CallDocument,
 }
 
@@ -177,8 +184,27 @@ impl Collector<'_> {
         expr.each_child(|child| self.expr(child, caller));
     }
 
+    fn has_error(&self, span: Span) -> bool {
+        if self.errors.is_empty() {
+            return false;
+        }
+        let start = LineCol::of(self.source, span.start as usize);
+        let end = LineCol::of(self.source, span.end as usize);
+        self.errors.iter().any(|error| {
+            let (Some(line), Some(col)) = (error.line, error.col) else {
+                return true;
+            };
+            let first = (line, col);
+            let last = (error.end_line.unwrap_or(line), error.end_col.unwrap_or(col));
+            first < (end.line, end.col) && (start.line, start.col) <= last
+        })
+    }
+
     fn invocation(&self, expr: &Expr, callee: &Expr, caller: Span) -> Option<CallSite> {
         let used = self.types.method(expr)?;
+        if self.has_error(expr.span) {
+            return None;
+        }
         let at = match &callee.kind {
             ExprKind::TypeArgs { expr, .. } => &**expr,
             _ => callee,
@@ -254,7 +280,32 @@ mod tests {
     }
 
     #[test]
-    fn external_overload_is_exact_and_failed_source_has_no_edges() {
+    fn unrelated_type_errors_do_not_remove_valid_calls_or_declarations() {
+        let text = concat!(
+            "i32 Read(i32 value) => value;\n",
+            "i32 Use() => Read(3);\n",
+            "i32 Broken() => Read(true);"
+        );
+        let graph = checked_calls("probe.ys", text, Env::default());
+        assert_eq!(graph.callables.len(), 3);
+        assert_eq!(graph.calls.len(), 1);
+        assert_eq!(graph.calls[0].caller, graph.callables[1].selection);
+        assert_eq!(
+            graph.calls[0].target.selection,
+            graph.callables[0].selection
+        );
+        // Keep the valid invocation in a partially erroneous method as well,
+        // but never add an overload that cannot accept its arguments.
+        let graph = checked_calls(
+            "probe.ys",
+            "i32 Read(i32 value) => value; i32 Use() { let x = Read(3); return Read(true); }",
+            Env::default(),
+        );
+        assert_eq!(graph.calls.len(), 1);
+    }
+
+    #[test]
+    fn external_overload_is_exact_and_invalid_invocation_has_no_edge() {
         let other = crate::declarations(
             "other.ys",
             "class Reader { public static i32 Read(i32 value) => value; public static i32 Read(i32 a, i32 b) => a+b; }",

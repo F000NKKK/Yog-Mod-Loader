@@ -1,5 +1,6 @@
 //! Immutable project text for type hierarchy navigation.
 use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 
 use super::{OpenSources, ScriptProject, mod_root, project_sources};
 use yog_script_analyze::{Env, HierarchyNode, OutlineKind, token::Span};
@@ -20,13 +21,13 @@ pub(crate) struct LocatedHierarchy {
     pub subtypes: Vec<HierarchyLocation>,
 }
 
-#[derive(PartialEq, Eq)]
 pub(crate) struct HierarchySnapshot {
     anchor: PathBuf,
     root: Option<PathBuf>,
     manifest: Option<Vec<u8>>,
     pub current: String,
     sources: Vec<(String, String)>,
+    project: OnceLock<ScriptProject>,
 }
 
 impl HierarchySnapshot {
@@ -57,11 +58,21 @@ impl HierarchySnapshot {
             manifest,
             current,
             sources,
+            project: OnceLock::new(),
         })
     }
 
     pub(crate) fn unchanged(&self, opened: &OpenSources<'_>) -> bool {
-        Self::capture(&self.anchor, opened).as_ref() == Some(self)
+        Self::capture(&self.anchor, opened).is_some_and(|latest| {
+            latest.root == self.root
+                && latest.current == self.current
+                && latest.manifest == self.manifest
+                && latest.sources == self.sources
+                && self
+                    .project
+                    .get()
+                    .is_none_or(|project| project.files.fresh())
+        })
     }
 
     pub(crate) fn text(&self, name: &str) -> Option<&str> {
@@ -83,7 +94,9 @@ impl HierarchySnapshot {
     pub(crate) fn query(&self, name: &str, offset: usize) -> Option<LocatedHierarchy> {
         let text = self.text(name)?;
         let graph = if let Some(root) = &self.root {
-            let project = ScriptProject::from_sources(root, &self.sources);
+            let project = self
+                .project
+                .get_or_init(|| ScriptProject::from_sources(root, &self.sources));
             let others = project.other_declarations(name);
             yog_script_analyze::type_hierarchy(
                 name,

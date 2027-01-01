@@ -21,6 +21,55 @@ public class WorkbenchViewModel {
 "#;
 
 #[test]
+fn numeric_styles_share_typed_native_conversion() {
+    let source = r#"<Screen id="demo:geometry" x:Language="YogScript" x:ViewModel="Geometry">
+      <Column gap="{x:Bind Gap}" min_w="{x:Bind Minimum}">
+        <Label font_scale="{x:Bind Scale}" w="{x:Bind Width}" bg="{x:Bind Background}"/>
+      </Column>
+    </Screen>"#;
+    let generated = generate(
+        &crate::ui::yui::parse_xml(source).unwrap(),
+        "Geometry",
+        Some("demo"),
+    )
+    .unwrap();
+    let vm = declarations(
+        "Geometry.ys",
+        r#"public class Geometry {
+        public f32 Gap = 2.5f32;
+        public f32 Minimum = 16.0f32;
+        public f32 Scale = 0.75f32;
+        public f32 Width = 35.5f32;
+        public u32 Background = 0xFF112233;
+    }"#,
+        Env::default(),
+    );
+    let others = [&vm[..]];
+    let checked = yog_script_analyze::check_in(
+        "Bridge.ys",
+        &generated.script,
+        Env {
+            others: &others,
+            ..Env::default()
+        },
+    );
+    assert!(
+        !checked.problems.iter().any(Diagnostic::is_error),
+        "{:#?}",
+        checked.problems
+    );
+    assert_eq!(
+        generated.rust.matches("::yog_kit::bind::number(").count(),
+        3
+    );
+    assert_eq!(generated.rust.matches("::yog_kit::bind::units(").count(), 1);
+    assert_eq!(generated.rust.matches("::yog_kit::bind::color(").count(), 1);
+    assert!(generated.rust.contains("u.relayout()"));
+    assert!(generated.rust.contains("u.repaint()"));
+    assert!(syn::parse_file(&generated.rust).is_ok());
+}
+
+#[test]
 fn language_selector_preserves_legacy_rust() {
     let source = r#"<Screen id="demo:workbench" x:ViewModel="WorkbenchViewModel"><Label text="{x:Bind Text}"/></Screen>"#;
     let explicit = source.replace("<Screen ", "<Screen x:Language=\"Rust\" ");

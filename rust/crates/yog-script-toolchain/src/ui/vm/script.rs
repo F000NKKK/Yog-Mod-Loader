@@ -487,6 +487,10 @@ fn target_types(el: &Element, key: &str) -> Result<(&'static str, &'static str),
             Ok(("String", "string"))
         }
         Some(Target::Enabled | Target::Visible | Target::Checked) => Ok(("bool", "bool")),
+        // Snapshot values use the exact scalar accepted by the shared native
+        // binding conversion: pixel dimensions, numeric style and ARGB bits.
+        Some(Target::Size(_) | Target::Number(_)) => Ok(("f32", "f32")),
+        Some(Target::Color(_)) => Ok(("u32", "u32")),
         _ => err(
             el,
             format!("{key}: this Yog Script binding target is not supported yet"),

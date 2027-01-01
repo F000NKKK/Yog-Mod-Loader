@@ -25,15 +25,17 @@ pub mod ids {
 #[allow(non_camel_case_types)]
 struct __T0 {
     b0: ::yog_kit::bind::Slot<String>,
-    b1: ::yog_kit::bind::Slot<String>,
-    b2: ::yog_kit::bind::Slot<bool>,
+    b1: ::yog_kit::bind::Slot<::yog_api::ui::Units>,
+    b2: ::yog_kit::bind::Slot<::yog_api::ui::Color>,
+    b3: ::yog_kit::bind::Slot<String>,
+    b4: ::yog_kit::bind::Slot<bool>,
 }
 
 impl __T0 {
     fn build() -> (Self, ::yog_api::ui::Widget) {
         #[allow(unused_imports)]
         use ::yog_api::ui::{widget, Align, Dock, FlexDir, FocusStyle, Units};
-        (Self { b0: ::yog_kit::bind::Slot::new(), b1: ::yog_kit::bind::Slot::new(), b2: ::yog_kit::bind::Slot::new(), }, widget::panel(FlexDir::Row)
+        (Self { b0: ::yog_kit::bind::Slot::new(), b1: ::yog_kit::bind::Slot::new(), b2: ::yog_kit::bind::Slot::new(), b3: ::yog_kit::bind::Slot::new(), b4: ::yog_kit::bind::Slot::new(), }, widget::panel(FlexDir::Row)
             .child(widget::label(""))
             .child(::yog_api::ui::component::build("Badge", &[]))
             .child(widget::button("mark")
@@ -54,6 +56,8 @@ fn __E0() -> ::yog_api::ui::Widget {
 /// module drive it with `yog_kit::testing::TestHost<View>`.
 struct View {
     b0: ::yog_kit::bind::Slot<String>,
+    b1: ::yog_kit::bind::Slot<::yog_api::ui::Units>,
+    b2: ::yog_kit::bind::Slot<::yog_api::ui::Color>,
     l1: ::yog_kit::items::ItemsHost<__T0>,
 }
 
@@ -81,6 +85,8 @@ impl ::yog_kit::View for View {
         parts.list(1, &[0], ::std::option::Option::Some(0), ::std::option::Option::None);
         let view = View {
             b0: ::yog_kit::bind::Slot::new(),
+            b1: ::yog_kit::bind::Slot::new(),
+            b2: ::yog_kit::bind::Slot::new(),
             l1: ::yog_kit::items::ItemsHost::new(1, &[0], ::std::option::Option::None, ::std::option::Option::Some(0), true),
         };
         (view, root, parts)
@@ -103,22 +109,30 @@ impl ::yog_kit::View for View {
                 let ::yog_kit::items::Item { inst, w, u } = __row;
                 // @yui Rows.yui:3 text="{x:Bind binding_0}"
                 if let ::std::option::Option::Some(__v) = inst.b0.changed(::yog_kit::bind::text(&(item.binding_0))) && let ::std::option::Option::Some(__w) = w.get_path_mut(&[0]) { __w.set_text(::std::clone::Clone::clone(__v)); u.relayout(); }
+                // @yui Rows.yui:3 h="{x:Bind binding_1}"
+                if let ::std::option::Option::Some(__v) = inst.b1.changed(::yog_kit::bind::units(item.binding_1)) && let ::std::option::Option::Some(__w) = w.get_path_mut(&[0]) { __w.style.h = *__v; u.relayout(); }
+                // @yui Rows.yui:3 color="{x:Bind binding_2}"
+                if let ::std::option::Option::Some(__v) = inst.b2.changed(::yog_kit::bind::color(item.binding_2)) && let ::std::option::Option::Some(__w) = w.get_path_mut(&[0]) { __w.style.color = *__v; u.repaint(); }
                 let mut __props = false;
-                // @yui Rows.yui:3 caption="{x:Bind binding_1}"
-                let __prop_b1 = ::yog_kit::bind::text(&(item.binding_1));
-                __props |= inst.b1.set(__prop_b1.clone());
+                // @yui Rows.yui:3 caption="{x:Bind binding_3}"
+                let __prop_b3 = ::yog_kit::bind::text(&(item.binding_3));
+                __props |= inst.b3.set(__prop_b3.clone());
                 if __props {
                     #[allow(unused_imports)]
                     use ::yog_api::ui::{widget, Align, Dock, FlexDir, FocusStyle, Units};
-                    if let ::std::option::Option::Some(__w) = w.get_path_mut(&[1]) { *__w = ::yog_api::ui::component::build("Badge", &[("caption", &*__prop_b1)]); }
-                    u.relayout(); inst.b2.reset();
+                    if let ::std::option::Option::Some(__w) = w.get_path_mut(&[1]) { *__w = ::yog_api::ui::component::build("Badge", &[("caption", &*__prop_b3)]); }
+                    u.relayout(); inst.b4.reset();
                 }
-                // @yui Rows.yui:3 visible="{x:Bind binding_2}"
-                if let ::std::option::Option::Some(__v) = inst.b2.changed(::yog_kit::bind::flag(item.binding_2)) && let ::std::option::Option::Some(__w) = w.get_path_mut(&[1]) { __w.visible = *__v; u.relayout(); }
+                // @yui Rows.yui:3 visible="{x:Bind binding_4}"
+                if let ::std::option::Option::Some(__v) = inst.b4.changed(::yog_kit::bind::flag(item.binding_4)) && let ::std::option::Option::Some(__w) = w.get_path_mut(&[1]) { __w.visible = *__v; u.relayout(); }
             }
             if let ::std::option::Option::Some((w, u)) = __it.finish(::std::option::Option::Some(__E0)) {
                 // @yui Rows.yui:4 text="{x:Bind binding_2}"
                 if let ::std::option::Option::Some(__v) = self.b0.changed(::yog_kit::bind::text(&(vm.binding_2))) && let ::std::option::Option::Some(__w) = w.get_path_mut(&[]) { __w.set_text(::std::clone::Clone::clone(__v)); u.relayout(); }
+                // @yui Rows.yui:4 h="{x:Bind binding_3}"
+                if let ::std::option::Option::Some(__v) = self.b1.changed(::yog_kit::bind::units(vm.binding_3)) && let ::std::option::Option::Some(__w) = w.get_path_mut(&[]) { __w.style.h = *__v; u.relayout(); }
+                // @yui Rows.yui:4 bg="{x:Bind binding_4}"
+                if let ::std::option::Option::Some(__v) = self.b2.changed(::yog_kit::bind::color(vm.binding_4)) && let ::std::option::Option::Some(__w) = w.get_path_mut(&[]) { __w.style.bg = *__v; u.repaint(); }
             }
             }
         }
@@ -178,6 +192,8 @@ struct ScriptSnapshot {
     binding_0: Vec<ScriptRow0>,
     binding_1: ScriptSelection,
     binding_2: String,
+    binding_3: f32,
+    binding_4: u32,
 }
 #[derive(::yog_api::Schema)]
 #[data(crate = "::yog_api::yog_data")]
@@ -212,8 +228,10 @@ struct ScriptRow0 {
     index: i32,
     key: String,
     binding_0: String,
-    binding_1: String,
-    binding_2: bool,
+    binding_1: f32,
+    binding_2: u32,
+    binding_3: String,
+    binding_4: bool,
 }
 
 #[derive(::yog_api::Schema)]

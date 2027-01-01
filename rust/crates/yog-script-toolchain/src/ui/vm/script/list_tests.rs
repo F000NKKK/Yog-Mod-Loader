@@ -3,20 +3,22 @@ use yog_script_analyze::{Env, declarations};
 
 const ROW_SCREEN: &str = r#"<Screen id="demo:rows" x:Language="YogScript" x:ViewModel="RowsViewModel">
       <ListView items="{x:Bind Rows}" key="{x:Bind Id}" selected="{x:Bind Selected, BindBack=Select}">
-        <DataTemplate><Row><Label text="{x:Bind Name}"/><Badge caption="{x:Bind vm.Title}" visible="{x:Bind Enabled}"/><Button text="mark" command="{x:Bind vm.Mark(Id)}"/></Row></DataTemplate>
-        <ListView.Empty><Label text="{x:Bind Title}"/></ListView.Empty>
+        <DataTemplate><Row><Label text="{x:Bind Name}" h="{x:Bind Height}" color="{x:Bind Tint}"/><Badge caption="{x:Bind vm.Title}" visible="{x:Bind Enabled}"/><Button text="mark" command="{x:Bind vm.Mark(Id)}"/></Row></DataTemplate>
+        <ListView.Empty><Label text="{x:Bind Title}" h="{x:Bind Height}" bg="{x:Bind Tint}"/></ListView.Empty>
       </ListView>
     </Screen>"#;
 const ROW_MODEL: &str = r#"using System.Collections.Generic;
-       public record Row(i32 Id, string Name, bool Enabled);
+       public record Row(i32 Id, string Name, bool Enabled, f32 Height, u32 Tint);
        public class RowsViewModel {
-           public List<Row> Rows = [new Row(1, "one", true), new Row(2, "two", false)];
+           public List<Row> Rows = [new Row(1, "one", true, (f32)12.5, (u32)0xFF112233), new Row(2, "two", false, (f32)0, (u32)0x80123456)];
            public string Title = "Badge";
+           public f32 Height = (f32)16.25;
+           public u32 Tint = (u32)0xFFFFFFFF;
            public string? Selected = null;
            public void Select(string key) { Selected = key; }
            public void Mark(i32 id) { Selected = id.ToString(); }
            public void Swap() { let first = Rows[0]; Rows[0] = Rows[1]; Rows[1] = first; }
-           public void Duplicate() { Rows.Add(new Row(2, "duplicate", true)); }
+           public void Duplicate() { Rows.Add(new Row(2, "duplicate", true, (f32)20.5, (u32)0xFFFFFFFF)); }
        }
     "#;
 
@@ -51,6 +53,26 @@ fn projects_list_rows_and_component_properties_in_one_batch() {
     assert!(generated.rust.contains("::yog_kit::items::ItemsHost"));
     assert!(generated.rust.contains("::yog_kit::bind::key(&(item.key))"));
     assert!(generated.rust.contains("Vec<ScriptRow0>"));
+    assert!(
+        generated
+            .rust
+            .contains("::yog_kit::bind::units(item.binding_1)")
+    );
+    assert!(
+        generated
+            .rust
+            .contains("::yog_kit::bind::color(item.binding_2)")
+    );
+    assert!(
+        generated
+            .rust
+            .contains("::yog_kit::bind::units(vm.binding_3)")
+    );
+    assert!(
+        generated
+            .rust
+            .contains("::yog_kit::bind::color(vm.binding_4)")
+    );
     assert!(generated.rust.contains("vm.dispatch_list_1(index)"));
     assert!(generated.rust.contains("vm.dispatch_list_2(index)"));
     assert!(generated.rust.contains("::yog_api::ui::component::build"));
@@ -156,6 +178,8 @@ fn check_snapshot(bytes: &[u8]) {
         index: i32,
         key: String,
         name: String,
+        height: f32,
+        tint: u32,
         caption: String,
         enabled: bool,
     }
@@ -170,16 +194,22 @@ fn check_snapshot(bytes: &[u8]) {
         rows: Vec<Row>,
         selected: Selection,
         title: String,
+        height: f32,
+        tint: u32,
     }
     use yog_event::Message;
     let read = Snapshot::from_bytes(bytes).expect("Java's list rows and selection decode in Rust");
     assert!(read.present && read.selected.present);
     assert_eq!(read.selected.key, "1");
     assert_eq!(read.title, "Badge");
+    assert_eq!(read.height, 16.25);
+    assert_eq!(read.tint, 0xFFFFFFFF);
     assert_eq!(read.rows.len(), 3);
     assert_eq!(read.rows[1].index, 1);
     assert_eq!(read.rows[1].key, "1");
     assert_eq!(read.rows[1].name, "one");
+    assert_eq!(read.rows[1].height, 12.5);
+    assert_eq!(read.rows[1].tint, 0xFF112233);
     assert_eq!(read.rows[1].caption, "Badge");
     assert!(read.rows[1].enabled);
 }
@@ -259,7 +289,7 @@ public class Main {{
         var method = t.BridgeScript.{module}.class.getDeclaredMethod("Bindings", int.class, String.class);
         method.setAccessible(true);
         var first = call(method, 0, "");
-        if (!first.Binding0().get(0).Binding3() || first.Binding0().get(1).Binding3()) throw new AssertionError(first);
+        if (!first.Binding0().get(0).Binding5() || first.Binding0().get(1).Binding5()) throw new AssertionError(first);
         if (call(method,2,"2").Binding1().Present()) throw new AssertionError("disabled");
         t.BridgeScript.RowsViewHost.Model.Swap();
         var mark = call(method, 2, "1");

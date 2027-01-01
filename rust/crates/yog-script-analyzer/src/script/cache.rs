@@ -142,6 +142,38 @@ mod tests {
     use std::fs;
 
     #[test]
+    #[cfg(feature = "lsp")]
+    fn import_free_source_cleanup_does_not_load_the_project() {
+        let root =
+            std::env::temp_dir().join(format!("yog-import-free-cache-{}", std::process::id()));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join(yog_ids::file::MANIFEST),
+            "[mod]\nid=\"cleanup\"\nversion=\"0.1.0\"\n",
+        )
+        .unwrap();
+        let source = root.join("src/Reader.ys");
+        let text = "public class Reader {}";
+        fs::write(&source, text).unwrap();
+        let path = source.to_str().unwrap();
+        let cache = ProjectCache::default();
+        assert!(super::super::unused_usings(path, text, &[], &cache).is_empty());
+        assert!(cache.roots.lock().unwrap().is_empty());
+
+        // The literal keyword still runs the exact compiler proof and uses
+        // the current overlay, rather than blindly classifying an import.
+        let with_import = "using System;\npublic class Reader {}";
+        let edits = super::super::unused_usings(path, with_import, &[], &cache);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(
+            &with_import[edits[0].start as usize..edits[0].end as usize],
+            "using System;"
+        );
+        assert!(cache.roots.lock().unwrap().contains_key(&root));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn exact_source_snapshots_reuse_declarations_and_completed_analysis() {
         let root = std::env::temp_dir().join(format!("yog-project-cache-{}", std::process::id()));
         fs::create_dir_all(root.join("src")).unwrap();

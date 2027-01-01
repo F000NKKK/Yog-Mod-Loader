@@ -69,10 +69,23 @@ adapter compares fields via the existing `Slot` updates. There are no
 individual property or widget JNI calls.
 
 The implemented script binding targets are string text, placeholder and
-tooltip, and boolean enabled, visible and checked. TextBox text supports
-two-way assignment and `BindBack`. Static markup and localization keep
-using the existing native generator. The JVM bridge checks authored
-expressions against the actual view-model type at script compilation.
+tooltip, boolean enabled, visible and checked, `f32` pixel dimensions and
+numeric styles (`w`, `h`, `min_w`, `min_h`, `gap`, `flex`, `font_scale`),
+and `u32` ARGB colors (`color`, `bg`, `focus_color`). Numeric style changes
+use the shared native relayout path; color changes use repaint. These typed
+bindings work on the screen and in item templates, in the same batched
+snapshot. TextBox text supports two-way assignment and `BindBack`. Static
+markup and localization keep using the existing native generator. The JVM
+bridge checks expressions against the actual view-model type at script
+compilation.
+
+```xml
+<Column h="{x:Bind FillHeight}" bg="{x:Bind FillColor}"/>
+```
+
+`FillHeight` is an `f32` pixel value; `FillColor` is a `u32` ARGB value,
+including alpha (for example `0xFF112233`). No string conversion or
+per-widget service is needed.
 
 For a WPF/WinUI-style command property, import `System.Input` in the view
 model, expose an `ICommand` (for example a `RelayCommand` created with its
@@ -166,8 +179,7 @@ components also accept string-valued properties from the script snapshot,
 both directly and inside item templates.
 
 Yog Script-authored component expressions, ContentPresenter, nested lists,
-two-way row fields, dynamic paint/size bindings and explicit binding fallback
-are not implemented yet.
+two-way row fields and explicit binding fallback are not implemented yet.
 Unsupported targets fail rather than treating script syntax as Rust. The
 native Rust script compilation target is separate and not enabled by this
 feature.

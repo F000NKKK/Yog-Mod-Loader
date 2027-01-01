@@ -1,5 +1,7 @@
 //! LSP type hierarchy with opaque, session-local item identity.
-use crate::script::{HierarchyLocation, HierarchySnapshot, OpenSources};
+use std::collections::BTreeMap;
+
+use crate::script::{HierarchyLocation, HierarchySnapshot, LocatedHierarchy, OpenSources};
 use lsp_types::{Position, SymbolKind, Uri};
 use serde_json::{Value, json};
 use yog_script_analyze::OutlineKind;
@@ -12,6 +14,7 @@ pub(super) struct State {
 struct Active {
     snapshot: HierarchySnapshot,
     items: Vec<HierarchyLocation>,
+    graphs: BTreeMap<usize, LocatedHierarchy>,
 }
 
 impl State {
@@ -37,8 +40,10 @@ impl State {
         let mut active = Active {
             snapshot,
             items: Vec::new(),
+            graphs: BTreeMap::new(),
         };
-        let item = active.register(query.target, self.generation)?;
+        let item = active.register(query.target.clone(), self.generation)?;
+        active.graphs.insert(0, query);
         self.active = Some(active);
         Some(vec![item])
     }
@@ -65,16 +70,25 @@ impl State {
         {
             return None;
         }
-        let graph = active
-            .snapshot
-            .query(&location.source, location.selection.start as usize)?;
-        if graph.target != location || !active.snapshot.unchanged(opened) {
+        let graph = match active.graphs.entry(id) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let graph = active
+                    .snapshot
+                    .query(&location.source, location.selection.start as usize)?;
+                if graph.target != location {
+                    return None;
+                }
+                entry.insert(graph)
+            }
+        };
+        if !active.snapshot.unchanged(opened) {
             return None;
         }
         let next = if parents {
-            graph.supertypes
+            graph.supertypes.clone()
         } else {
-            graph.subtypes
+            graph.subtypes.clone()
         };
         Some(
             next.into_iter()
