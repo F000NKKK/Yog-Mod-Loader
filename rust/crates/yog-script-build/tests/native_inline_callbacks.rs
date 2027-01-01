@@ -80,3 +80,65 @@ fn callbacks_that_can_escape_do_not_get_the_scoped_lowering() {
         .is_err()
     );
 }
+
+#[test]
+fn readonly_value_method_accepts_scoped_delegate() {
+    let seed = r#"
+public readonly struct Seed(i32 value) {
+    public i32 Value = value;
+    public i32 Visit(Func<i32,i32> map) => map(Value);
+}
+"#;
+    let source = r#"
+public sealed class Consumer {
+    public readonly i32 Run(in ITransform transform, Seed seed, i32 offset) {
+        return seed.Visit(value => transform.Apply(value) + offset);
+    }
+}
+"#;
+    let sources = [
+        ("ITransform.ys", CONTRACT),
+        ("Transform.ys", PROVIDER),
+        ("Seed.ys", seed),
+        ("Consumer.ys", source),
+    ];
+    let code = lower_project(&sources.map(|(name, text)| NativeSource { name, text }))
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .code;
+    assert!(code.contains(".ys_Visit(|v_value: i32|"), "{code}");
+    assert!(!code.contains("Box<"), "{code}");
+    let dir =
+        std::env::temp_dir().join(format!("yog-inline-value-callback-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("main.rs");
+    let exe = dir.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    fs::write(&input, format!("{code}\nfn main() {{ let c = YsConsumer::new(); let t = YsTransform::new(); for x in -256..256 {{ assert_eq!(c.ys_Run(&t, YsSeed::new(x), 7), x * 3 + 7); }} }}")).unwrap();
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for options in [&[][..], &["-O"][..]] {
+        let output = Command::new(&rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(options)
+            .arg(&input)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(Command::new(&exe).status().unwrap().success());
+    }
+    fs::remove_dir_all(dir).unwrap();
+    let expression = r#"new java.util.function.Supplier<Integer>() {
+        public Integer get() {
+            var c = new t.ConsumerScript.Consumer(); var t0 = new t.TransformScript.Transform();
+            for (int x = -256; x < 256; x++) if (c.Run(t0, new t.SeedScript.Seed(x), 7) != x * 3 + 7) throw new AssertionError(x);
+            return 512;
+        }
+    }.get()"#;
+    if let Some(result) = support::run(&sources, expression) {
+        assert_eq!(result, "512");
+    }
+}

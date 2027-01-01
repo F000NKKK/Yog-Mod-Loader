@@ -305,7 +305,14 @@ fn authored_nonescaping(method: &MethodUse, scope: &Scope<'_>) -> bool {
                     .get(owner)
                     .is_some_and(|methods| methods.contains(method.name.as_str()))
             }));
-    (scope.owner.is_some() && native_class_method || native_stateless_method)
+    let native_readonly_value_method = scope.struct_fields.contains_key(owner)
+        && scope
+            .value_methods
+            .get(owner)
+            .is_some_and(|methods| methods.contains(method.name.as_str()));
+    (scope.owner.is_some() && native_class_method
+        || native_stateless_method
+        || native_readonly_value_method)
         && method.owner_arity == 0
         && method.overload == 0
         && method.generics == 0
