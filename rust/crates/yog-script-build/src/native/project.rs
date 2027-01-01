@@ -616,12 +616,13 @@ impl<'a> PublicClassMembers<'a> {
                 for method in body.iter().filter_map(|decl| {
                     super::stateless_callable(decl, &checked.types, records, &self.carriers)
                 }) {
-                    let borrows: BTreeSet<_> = method
+                    let borrows: BTreeMap<_, _> = method
                         .params
                         .iter()
                         .enumerate()
-                        .filter_map(|(index, param)| {
-                            (param.pass == Some(Pass::In)).then_some(index)
+                        .filter_map(|(index, param)| match param.pass {
+                            Some(mode @ (Pass::In | Pass::Ref)) => Some((index, mode)),
+                            _ => None,
                         })
                         .collect();
                     if !borrows.is_empty() {
@@ -694,13 +695,13 @@ impl<'a> PublicClassMembers<'a> {
         }
         for member in body {
             if let DeclKind::Method(method) = &member.kind {
-                let borrows: BTreeSet<_> = method
+                let borrows: BTreeMap<_, _> = method
                     .params
                     .iter()
                     .enumerate()
                     .filter_map(|(index, param)| {
                         super::verified_import::readonly_parameter(param, &self.carriers)
-                            .map(|_| index)
+                            .map(|_| (index, Pass::In))
                     })
                     .collect();
                 if !borrows.is_empty() {

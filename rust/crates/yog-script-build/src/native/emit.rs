@@ -203,6 +203,8 @@ pub(super) struct Scope<'a> {
     pub properties: BTreeSet<&'a str>,
     pub borrowed_parameters: BTreeSet<usize>,
     pub(super) borrowed_values: BTreeSet<usize>,
+    /// Exclusive loans of inline Copy value storage, including nested fields.
+    pub(super) mutable_value_borrows: BTreeSet<usize>,
     pub mutable_borrowed_parameters: BTreeSet<usize>,
     // Checker binding IDs are unique in a method, even after a nested
     // scope ends; stale names cannot grant a borrow to a shadowing local.
@@ -836,9 +838,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             Ok(format!("self.{}", ident("f", name)?))
         }
         ExprKind::Ident(name)
-            if types
-                .local_binding(e)
-                .is_some_and(|id| scope.borrowed_values.contains(&id)) =>
+            if types.local_binding(e).is_some_and(|id| {
+                scope.borrowed_values.contains(&id) || scope.mutable_value_borrows.contains(&id)
+            }) =>
         {
             Ok(format!("(*{})", ident("v", name)?))
         }
@@ -1360,6 +1362,47 @@ fn ref_argument(
     }
 }
 
+/// A struct loan is to an existing mutable place, possibly a nested field.
+/// Reject overlapping arguments by the checked root binding; Rust then
+/// verifies the exclusive lifetime without allocation or copy-in/copy-out.
+fn ref_struct_argument(
+    index: usize,
+    args: &[ast::Arg],
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Result<String> {
+    let value = &args[index].value;
+    if scope.struct_place(value, types) != Some(true)
+        || types.conversion(value).is_some()
+        || types.recast(value).is_some()
+    {
+        return Err("native ref value needs an exact mutable place".into());
+    }
+    let mut root = value;
+    while let ExprKind::Member {
+        expr, safe: false, ..
+    } = &root.kind
+    {
+        root = expr;
+    }
+    let binding = types
+        .local_binding(root)
+        .ok_or("missing checked value place")?;
+    fn mentions(expr: &Expr, binding: usize, types: &Types) -> bool {
+        let mut found = types.local_binding(expr) == Some(binding);
+        expr.each_child(|child| found |= mentions(child, binding, types));
+        found
+    }
+    if args
+        .iter()
+        .enumerate()
+        .any(|(i, arg)| i != index && mentions(&arg.value, binding, types))
+    {
+        return Err("native ref value argument must be exclusive".into());
+    }
+    Ok(format!("&mut ({})", expression(value, types, scope)?))
+}
+
 fn mentions_local(expr: &Expr, name: &str, types: &Types) -> bool {
     let mut found =
         matches!(&expr.kind, ExprKind::Ident(other) if other == name && types.is_local(expr));
@@ -1543,6 +1586,19 @@ fn call(
                 };
             }
             if arg.pass == Some(Pass::Ref) {
+                if scope.struct_name(ty(types, &arg.value)?).is_some() {
+                    let method = resolved.ok_or("missing checked value loan contract")?;
+                    let owner = method.owner.as_deref().ok_or("missing checked value loan owner")?;
+                    if method.owner_arity != 0 || method.overload != 0
+                        || method.taken.get(index) != types.of(&arg.value)
+                        || !scope.classes.is_some_and(|classes| classes.value_borrows
+                            .get(&(owner, method.name.as_str()))
+                            .is_some_and(|slots| slots.get(&index) == Some(&Pass::Ref)))
+                    {
+                        return Err("native ref value requires an exact checked loan contract".into());
+                    }
+                    return ref_struct_argument(index, args, types, scope);
+                }
                 return ref_argument(index, args, types, scope);
             }
             // The checked call resolver allows implicit or explicit in.
@@ -1555,7 +1611,7 @@ fn call(
                     classes
                         .value_borrows
                         .get(&(owner, method.name.as_str()))
-                        .is_some_and(|indices| indices.contains(&index))
+                        .is_some_and(|indices| indices.get(&index) == Some(&Pass::In))
                 })
             {
                 if let Some(wanted) = method.taken.get(index)

@@ -61,7 +61,8 @@ struct PublicClassMembers<'a> {
     static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     stateless_mod_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     flat_symbol_conflicts: BTreeSet<(FlatSymbolKind, &'a str)>,
-    value_borrows: BTreeMap<(&'a str, &'a str), BTreeSet<usize>>,
+    // Access modes of selected native value loans, keyed by owner and method.
+    value_borrows: BTreeMap<(&'a str, &'a str), BTreeMap<usize, Pass>>,
     verified_imports: &'a [NativeImportPlan],
     carriers: Vec<import_plan::Carriers<'a>>,
     object_proxies: Option<&'a NativeObjectProxies>,
@@ -411,6 +412,19 @@ fn source<'a>(
                 .params
                 .iter()
                 .map(|p| {
+                    if p.pass == Some(Pass::Ref) {
+                        let layout = records
+                            .structs
+                            .layout(&p.ty)
+                            .ok_or("native ref parameter requires a checked inline struct")?;
+                        let binding = yog_script_analyze::Types::binding_id(&p.name);
+                        method_scope.mutable_value_borrows.insert(binding);
+                        method_scope.mutable_struct_locals.insert(binding);
+                        return Ok(format!(
+                            "{}: &mut {layout}",
+                            emit::ident("v", &p.name.text)?
+                        ));
+                    }
                     if p.pass == Some(Pass::In) {
                         if let Some(loan) =
                             verified_import::borrowed_parameter(p, &mut method_scope)
@@ -595,10 +609,15 @@ fn signature<'a>(
             p.extension
                 || p.params
                 || (p.pass.is_some()
-                    && (p.pass != Some(Pass::In)
-                        || !decl.attributes.is_empty()
-                        || (readonly_value_parameter(p, types, records).is_none()
-                            && verified_import::readonly_parameter(p, carriers).is_none())))
+                    && (!decl.attributes.is_empty()
+                        || match p.pass {
+                            Some(Pass::In) => {
+                                readonly_value_parameter(p, types, records).is_none()
+                                    && verified_import::readonly_parameter(p, carriers).is_none()
+                            }
+                            Some(Pass::Ref) => records.structs.layout(&p.ty).is_none(),
+                            _ => true,
+                        }))
                 || p.lifetime.is_some()
                 || p.default.is_some()
         })
