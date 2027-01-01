@@ -13,6 +13,7 @@ use super::{Result, RustSource, emit};
 
 #[derive(Default)]
 pub(super) struct Records<'a> {
+    pub(super) structs: super::value_struct::Structs<'a>,
     wire_shapes: BTreeMap<&'a str, &'a [Param]>,
     shapes: BTreeMap<&'a str, &'a [Param]>,
     methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
@@ -27,8 +28,12 @@ pub(super) struct Records<'a> {
 impl<'a> Records<'a> {
     pub(super) fn collect(units: impl IntoIterator<Item = &'a Checked>) -> Self {
         let mut pending = BTreeMap::new();
+        let mut records = Self::default();
         let mut imported = BTreeSet::new();
         for unit in units {
+            if let Some(decl) = super::single_native_type(unit) {
+                records.structs.insert(unit, decl);
+            }
             if let Some(decl) = super::single_native_type(unit)
                 && let DeclKind::Type { body, .. } = &decl.kind
             {
@@ -51,7 +56,6 @@ impl<'a> Records<'a> {
                 pending.insert(name, (params, body, &unit.types));
             }
         }
-        let mut records = Self::default();
         for (&name, &(params, body, _)) in &pending {
             // Text records belong only to the non-escaping import ABI until
             // general native reference/value semantics are implemented.
@@ -162,11 +166,11 @@ impl<'a> Records<'a> {
     pub(super) fn bind(&self, scope: &mut emit::Scope<'a>) {
         scope.wire_record_shapes.clone_from(&self.wire_shapes);
         scope.record_types.extend(self.shapes.keys().copied());
-        scope.record_shapes.clone_from(&self.shapes);
+        scope.value_constructor_shapes.clone_from(&self.shapes);
         scope.record_hashable.clone_from(&self.hashable);
         scope.record_equatable.clone_from(&self.equatable);
         scope
-            .record_component_layouts
+            .value_constructor_layouts
             .clone_from(&self.component_layouts);
         scope
             .record_getters
@@ -186,6 +190,7 @@ impl<'a> Records<'a> {
                         .collect(),
                 )
             }));
+        self.structs.bind(scope);
         scope.record_methods.clone_from(&self.methods);
         scope
             .record_static_methods
@@ -213,6 +218,9 @@ impl<'a> Records<'a> {
     /// Authored positional records already have an exact Copy carrier. Do not
     /// use this for wire-only imports or arbitrary classes.
     pub(super) fn local_value(&self, ty: &ast::Type) -> Option<String> {
+        if let Some(layout) = self.structs.layout(ty) {
+            return Some(layout);
+        }
         let TypeKind::Path { path, args } = &ty.kind else {
             return None;
         };
@@ -631,12 +639,19 @@ fn equality_hook(name: &str) -> bool {
 fn check_param(p: &Param) -> Result<()> {
     emit::ident("v", &p.name.text)?;
     if p.extension || p.params || p.pass.is_some() || p.lifetime.is_some() || p.default.is_some() {
-        return Err("native records require ordinary positional parameters".into());
+        return Err("native value constructors require ordinary positional parameters".into());
     }
     Ok(())
 }
 
 fn shape(decl: &Decl) -> Result<(&str, &[Param], &[Decl])> {
+    primary_shape(decl, "record")
+}
+
+pub(super) fn primary_shape<'a>(
+    decl: &'a Decl,
+    kind: &str,
+) -> Result<(&'a str, &'a [Param], &'a [Decl])> {
     let DeclKind::Type {
         word,
         name,
@@ -645,9 +660,9 @@ fn shape(decl: &Decl) -> Result<(&str, &[Param], &[Decl])> {
         ..
     } = &decl.kind
     else {
-        return Err("expected native record".into());
+        return Err(format!("expected native {kind}"));
     };
-    if word.text != "record"
+    if word.text != kind
         || !decl.attributes.is_empty()
         || decl
             .modifiers
@@ -658,13 +673,15 @@ fn shape(decl: &Decl) -> Result<(&str, &[Param], &[Decl])> {
         || !header.constraints.is_empty()
         || !header.has.is_empty()
     {
-        return Err("native record requires a plain positional record".into());
+        return Err(format!(
+            "native {kind} requires a plain primary constructor"
+        ));
     }
     emit::ident("Ys", &name.text)?;
     let params = header
         .ctor
         .as_deref()
-        .ok_or("native record requires positional components")?;
+        .ok_or_else(|| format!("native {kind} requires positional parameters"))?;
     for p in params {
         check_param(p)?;
     }

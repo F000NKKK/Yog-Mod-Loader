@@ -462,6 +462,11 @@ impl<'a> Body<'a> {
                 {
                     return Err("native list locals require fresh construction".into());
                 }
+                if *mutable && self.scope.struct_name(t).is_some() {
+                    self.scope
+                        .mutable_struct_locals
+                        .insert(Types::binding_id(name));
+                }
                 let keyword = if *mutable || matches!(t, Type::Array(_, 1)) || collection.is_some()
                 {
                     "mut "
@@ -553,6 +558,9 @@ impl<'a> Body<'a> {
                 {
                     return Err("native list index mutation requires an owned mutable place".into());
                 }
+                if self.scope.struct_place(place, self.types) == Some(false) {
+                    return Err("native struct mutation requires a checked mutable local".into());
+                }
                 let t = ty(self.types, place)?;
                 let shift_count = matches!(
                     op,
@@ -609,9 +617,11 @@ impl<'a> Body<'a> {
                     ));
                     return Ok(());
                 }
-                if !(self.scope.record_name(t).is_some()
-                    && op.is_none()
-                    && matches!(place.kind, ExprKind::Index { .. }))
+                if !(op.is_none()
+                    && ((self.scope.record_name(t).is_some()
+                        && matches!(place.kind, ExprKind::Index { .. }))
+                        || (self.scope.struct_name(t).is_some()
+                            && self.scope.struct_place(place, self.types) == Some(true))))
                 {
                     local_scalar(t)?;
                 }

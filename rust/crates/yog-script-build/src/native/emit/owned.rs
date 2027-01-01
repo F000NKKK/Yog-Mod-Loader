@@ -349,13 +349,13 @@ fn owned_array_argument(
 
 /// Construct the exact checked positional value shape. This is inline
 /// storage, not general object allocation or a user-defined constructor.
-pub(super) fn new_record(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
-    new_record_with(e, types, scope, |value| expression(value, types, scope))
+pub(super) fn new_value(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
+    new_value_with(e, types, scope, |value| expression(value, types, scope))
 }
 
 /// Share the exact checked positional layout with restricted expression
 /// emitters, which may independently reject effectful argument expressions.
-pub(in crate::native) fn new_record_with(
+pub(in crate::native) fn new_value_with(
     e: &Expr,
     types: &Types,
     scope: &Scope<'_>,
@@ -368,36 +368,39 @@ pub(in crate::native) fn new_record_with(
         items,
     } = &e.kind
     else {
-        return Err("native record construction requires positional components".into());
+        return Err("native value construction requires positional components".into());
     };
     let yog_script_analyze::ast::TypeKind::Path {
         path,
         args: generics,
     } = &declared.kind
     else {
-        return Err("native record construction requires a checked positional shape".into());
+        return Err("native value construction requires a checked positional shape".into());
     };
     let [name] = path.as_slice() else {
-        return Err("native record construction requires one exact type".into());
+        return Err("native value construction requires one exact type".into());
     };
     if !generics.is_empty()
         || !init.is_empty()
         || !items.is_empty()
-        || scope.record_name(ty(types, e)?) != Some(name.text.as_str())
+        || scope
+            .record_name(ty(types, e)?)
+            .or_else(|| scope.struct_name(types.of(e)?))
+            != Some(name.text.as_str())
         || types.constructor_rest(e).is_some()
     {
-        return Err("unsupported native record initializer".into());
+        return Err("unsupported native value initializer".into());
     }
     let parts = scope
-        .record_shapes
+        .value_constructor_shapes
         .get(name.text.as_str())
-        .ok_or("unknown native record shape")?;
+        .ok_or("unknown native value constructor")?;
     let layouts = scope
-        .record_component_layouts
+        .value_constructor_layouts
         .get(name.text.as_str())
-        .ok_or("missing checked native component layouts")?;
+        .ok_or("missing checked native argument layouts")?;
     if parts.len() != args.len() || layouts.len() != args.len() {
-        return Err("native record construction needs every positional component".into());
+        return Err("native value construction needs every positional argument".into());
     }
     let mut values = Vec::with_capacity(args.len());
     for (arg, layout) in args.iter().zip(layouts) {
@@ -407,7 +410,7 @@ pub(in crate::native) fn new_record_with(
             || types.recast(&arg.value).is_some()
             || scope.checked_type(ty(types, &arg.value)?)? != *layout
         {
-            return Err("native record construction requires exact positional values".into());
+            return Err("native value construction requires exact positional values".into());
         }
         values.push(render(&arg.value)?);
     }

@@ -18,6 +18,7 @@ mod ready_task;
 mod record;
 mod rust_import;
 mod source_map;
+mod value_struct;
 mod verified_import;
 pub use event::Subscription;
 pub use files::{lower_paths, lower_paths_with_runtime};
@@ -283,6 +284,9 @@ fn source<'a>(
     classes: &'a PublicClassMembers<'a>,
 ) -> Result<RustSource> {
     if let Some(decl) = single_native_type(checked) {
+        if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "struct") {
+            return records.structs.source(checked, decl);
+        }
         if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "record") {
             return records.source(checked, decl, &classes.uses_sdk);
         }

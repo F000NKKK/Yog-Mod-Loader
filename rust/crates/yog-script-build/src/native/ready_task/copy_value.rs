@@ -45,7 +45,7 @@ impl ReadyBody<'_> {
     pub(super) fn record_expression(&self, value: &Expr) -> Result<Option<String>> {
         match &value.kind {
             ExprKind::New { .. } if self.scope.record_name(self.checked(value)?).is_some() => {
-                emit::new_record_with(value, self.types, self.scope, |argument| {
+                emit::new_value_with(value, self.types, self.scope, |argument| {
                     self.copy_expression(argument)
                 })
                 .map(Some)
@@ -65,7 +65,7 @@ impl ReadyBody<'_> {
                 self.checked(expr)?;
                 let part = self
                     .scope
-                    .record_shapes
+                    .value_constructor_shapes
                     .get(record)
                     .ok_or("missing native task record shape")?
                     .iter()

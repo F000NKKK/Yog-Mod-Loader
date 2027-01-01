@@ -22,7 +22,7 @@ pub(super) use binary_plan::checked_binary;
 pub(super) use body::Body;
 pub(super) use collection_scalar::{float_equality, key_expression};
 pub(super) use collections::contiguous_slice;
-pub(super) use owned::new_record_with;
+pub(super) use owned::new_value_with;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -211,11 +211,13 @@ pub(super) struct Scope<'a> {
     pub classes: Option<&'a PublicClassMembers<'a>>,
     pub record_parameters: Option<BTreeSet<&'a str>>,
     pub record_types: BTreeSet<&'a str>,
+    pub(super) struct_fields: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub(super) mutable_struct_locals: BTreeSet<usize>,
     pub record_hashable: BTreeSet<&'a str>,
     pub record_equatable: BTreeSet<&'a str>,
-    pub record_component_layouts: BTreeMap<&'a str, Vec<String>>,
+    pub value_constructor_layouts: BTreeMap<&'a str, Vec<String>>,
     pub(super) wire_record_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
-    pub record_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
+    pub value_constructor_shapes: BTreeMap<&'a str, &'a [ast::Param]>,
     pub record_getters: BTreeMap<&'a str, BTreeSet<&'a str>>,
     pub record_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
     pub record_static_methods: BTreeMap<&'a str, BTreeSet<&'a str>>,
@@ -271,6 +273,12 @@ impl Scope<'_> {
                 }
                 return Ok(format!("Vec<{tuple}>"));
             }
+            if self.is_struct_decl(item) {
+                return Err(
+                    "native mutable struct collection storage requires a checked copy policy"
+                        .into(),
+                );
+            }
             let item = self.decl_type(item)?;
             if (item == "u8" && kind != yog_script_analyze::CollectionKind::List)
                 || item.starts_with("Vec<")
@@ -286,11 +294,17 @@ impl Scope<'_> {
             TypeKind::Path { path, args }
                 if path.len() == 1
                     && args.is_empty()
-                    && self.record_types.contains(path[0].text.as_str()) =>
+                    && (self.record_types.contains(path[0].text.as_str())
+                        || self.struct_fields.contains_key(path[0].text.as_str())) =>
             {
                 Ok(format!("Ys{}", path[0].text))
             }
             TypeKind::Array { item, rank: 1 } => {
+                if self.is_struct_decl(item) {
+                    return Err(
+                        "native mutable struct array storage requires a checked copy policy".into(),
+                    );
+                }
                 let item = self.decl_type(item)?;
                 if item.starts_with("Vec<") {
                     return Err("nested native arrays are not supported".into());
@@ -426,7 +440,9 @@ impl Scope<'_> {
         }
         match ty {
             Type::Own(name, args)
-                if args.is_empty() && self.record_types.contains(name.as_str()) =>
+                if args.is_empty()
+                    && (self.record_types.contains(name.as_str())
+                        || self.struct_fields.contains_key(name.as_str())) =>
             {
                 Ok(format!("Ys{name}"))
             }
@@ -878,6 +894,20 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             expr,
             name,
             safe: false,
+        } if scope.struct_name(ty(types, expr)?).is_some_and(|owner| {
+            scope
+                .struct_fields
+                .get(owner)
+                .is_some_and(|fields| fields.contains(name.text.as_str()))
+        }) =>
+        {
+            local_scalar(ty(types, e)?)?;
+            Ok(format!("({}).{}", emit(expr)?, ident("f", &name.text)?))
+        }
+        ExprKind::Member {
+            expr,
+            name,
+            safe: false,
         } if scope.record_name(ty(types, expr)?).is_some_and(|owner| {
             scope
                 .record_getters
@@ -1066,8 +1096,11 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         ExprKind::New { .. } if scope.collections.checked(ty(types, e)?).is_some() => {
             collections::construct(e, types, scope)
         }
-        ExprKind::New { .. } if scope.record_name(ty(types, e)?).is_some() => {
-            owned::new_record(e, types, scope)
+        ExprKind::New { .. }
+            if scope.record_name(ty(types, e)?).is_some()
+                || scope.struct_name(ty(types, e)?).is_some() =>
+        {
+            owned::new_value(e, types, scope)
         }
         ExprKind::New { .. } => owned::new_class(e, types, scope),
         ExprKind::NewArray {
@@ -1534,7 +1567,7 @@ fn call(
                 let actual = ty(types, &arg.value)?;
                 if !matches!(arg.pass, None | Some(Pass::In))
                     || method.taken.get(index) != Some(actual)
-                    || (scope.record_name(actual).is_none() && sdk_value::layout(actual).is_none())
+                    || (scope.record_name(actual).is_none() && scope.struct_name(actual).is_none() && sdk_value::layout(actual).is_none())
                     || types.conversion(&arg.value).is_some()
                     || types.recast(&arg.value).is_some()
                 {
