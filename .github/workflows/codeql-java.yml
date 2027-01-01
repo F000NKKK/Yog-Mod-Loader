@@ -41,7 +41,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: F000NKKK/Substrate-Data
-          ref: 908920c087c15b0ac1ed5efc9d89cdfb296bffb8
+          ref: c0e8a60423ceed31f869a7fbf9c46946e95532d8
           path: substrate-data
       - name: Locate shared Java sources
         run: ln -s "$GITHUB_WORKSPACE/substrate-data" "$GITHUB_WORKSPACE/../../Substrate-Data"
