@@ -150,6 +150,7 @@ macro_rules! export_api {
 pub const EXPORT_CALL: &str = concat!(export_api!(), sep!(), "call");
 pub const EXPORT_TRY_CALL: &str = concat!(export_api!(), sep!(), "tryCall");
 pub const EXPORT_SCALAR: &str = concat!(java_root!(), sep!(), "api", sep!(), "YogExportScalar");
+pub const EXPORT_DECODER: &str = concat!(java_root!(), sep!(), "api", sep!(), "YogExportDecoder");
 pub const EXPORT_TYPE: &str = concat!(java_root!(), sep!(), "api", sep!(), "YogExportType");
 pub const EXPORT_RECORD: &str = concat!(java_root!(), sep!(), "api", sep!(), "YogExportRecord");
 pub const EXPORT_OPTIONAL: &str = concat!(java_root!(), sep!(), "api", sep!(), "YogExportOptional");

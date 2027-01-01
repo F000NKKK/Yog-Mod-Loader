@@ -166,7 +166,7 @@ impl Gen<'_> {
         if let Some(result) = self.export_result(t) {
             return Some(result);
         }
-        if let Some(collection) = self.collection_value(t) {
+        if let Some(collection) = self.collection_value_in(t, visiting, true) {
             return Some(collection);
         }
         if self.verified_record(t).is_some() {
@@ -222,15 +222,20 @@ impl Gen<'_> {
     /// One recursive typed description for all supported concrete collection values.
     /// No erased class literals for generic lists or dictionaries.
     fn collection_value(&self, t: &Written) -> Option<String> {
-        self.collection_value_in(t, &mut Vec::new())
+        self.collection_value_in(t, &mut Vec::new(), true)
     }
 
-    fn collection_value_in(&self, t: &Written, visiting: &mut Vec<String>) -> Option<String> {
+    fn collection_value_in(
+        &self,
+        t: &Written,
+        visiting: &mut Vec<String>,
+        positional: bool,
+    ) -> Option<String> {
         use yog_script_ids::system::{DICTIONARY, LIST};
         if let TypeKind::Nullable(item) = &t.kind {
             return Some(format!(
                 "{EXPORT_VALUE}.optional({})",
-                self.collection_value_in(item, visiting)?
+                self.collection_value_in(item, visiting, positional)?
             ));
         }
         let TypeKind::Path { path, args } = &t.kind else {
@@ -256,15 +261,20 @@ impl Gen<'_> {
         };
         Some(format!(
             "{EXPORT_VALUE}.{factory}({})",
-            self.recursive_value_in(item, visiting)?
+            self.recursive_value_in(item, visiting, positional && factory == "list")?
         ))
     }
 
     fn recursive_value(&self, t: &Written) -> Option<String> {
-        self.recursive_value_in(t, &mut Vec::new())
+        self.recursive_value_in(t, &mut Vec::new(), false)
     }
 
-    fn recursive_value_in(&self, t: &Written, visiting: &mut Vec<String>) -> Option<String> {
+    fn recursive_value_in(
+        &self,
+        t: &Written,
+        visiting: &mut Vec<String>,
+        positional: bool,
+    ) -> Option<String> {
         if let Some(kind) = scalar(t) {
             let class = self.written(t, true);
             return Some(format!(
@@ -277,13 +287,24 @@ impl Gen<'_> {
             }
             return Some(format!(
                 "{EXPORT_VALUE}.optional({})",
-                self.recursive_value_in(item, visiting)?
+                self.recursive_value_in(item, visiting, positional)?
             ));
         }
         if self.verified_record(t).is_some() {
             return self.verified_record_value(t, visiting);
         }
-        self.collection_value_in(t, visiting)
+        if positional
+            && matches!(&t.kind, TypeKind::Path { path, args }
+                if path.len() == 1 && args.is_empty()
+                    && self.index.kind(&(path[0].text.clone(), 0)) == Some(crate::index::Kind::Record))
+        {
+            let layout = self.export_type(t, visiting)?;
+            return Some(format!(
+                "{EXPORT_VALUE}.positional({}{CLASS_LITERAL}, {layout})",
+                self.written(t, true)
+            ));
+        }
+        self.collection_value_in(t, visiting, positional)
     }
 
     fn verified_record(&self, t: &Written) -> Option<&yog_codegen_ys::interop::RecordBinding> {
@@ -327,7 +348,7 @@ impl Gen<'_> {
         visiting.push(record.name.clone());
         let descriptors = types
             .iter()
-            .map(|field| self.recursive_value_in(field, visiting))
+            .map(|field| self.recursive_value_in(field, visiting, false))
             .collect::<Option<Vec<_>>>();
         visiting.pop();
         let descriptors = descriptors?;
@@ -387,6 +408,11 @@ impl Gen<'_> {
                 .is_some_and(|r| r.wire_name == *name),
             _ => false,
         }
+    }
+
+    /// A decoder carries the generic Java return type without erasure.
+    pub(crate) fn typed_reply(&self, t: &Written) -> bool {
+        self.export_result(t).is_some() || self.collection_value(t).is_some()
     }
 
     /// The intrinsic Result maps to Substrate Data's tagged singleton map.

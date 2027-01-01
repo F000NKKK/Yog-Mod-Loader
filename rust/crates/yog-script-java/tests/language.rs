@@ -508,3 +508,36 @@ using System.Collections.Generic;
     }
     assert!(!java.contains(">.class"), "{java}");
 }
+
+#[test]
+fn services_share_recursive_typed_native_layouts() {
+    let source = r#"
+using Yog.Native;
+using System.Collections.Generic;
+record Entry(u32 Color, u64 Count, string? Note);
+record Snapshot(Entry[] Entries, List<Entry> Rows, string[] Labels);
+[Service("probe:snapshot")] static extern Snapshot Read(Snapshot value);
+[Service("probe:rows")] static extern List<Entry> Rows(List<Entry> value);
+[Service("probe:answer")] static extern Result<u64, string> Answer(u64 value);
+[Provide("probe:provide")] static Snapshot Echo(Snapshot value) => value;
+"#;
+    let checked = yog_script_analyze::check("T.ys", source);
+    assert!(checked.problems.is_empty(), "{:#?}", checked.problems);
+    let java = yog_script_java::compile("T.ys", source, &checked, "p")
+        .unwrap_or_else(|p| panic!("{p:#?}"))
+        .source;
+    for want in [
+        "YogExportRecord(Snapshot.class",
+        "YogExportArray(Entry.class, new dev.yog.api.YogExportRecord(Entry.class",
+        "YogExportValue.list(dev.yog.api.YogExportValue.positional(Entry.class",
+        "YogExportDecoder<",
+        "ReadRequest$Wire, ReadRequest$Reply",
+        "RowsRequest$Wire, RowsRequest$Reply",
+        "AnswerRequest$Wire, AnswerRequest$Reply",
+        "EchoRequest$Wire",
+        "EchoRequest$Reply",
+    ] {
+        assert!(java.contains(want), "missing {want}: {java}");
+    }
+    assert!(!java.contains(">.class"), "{java}");
+}

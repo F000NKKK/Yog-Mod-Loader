@@ -519,13 +519,18 @@ impl Gen<'_> {
         let fields = self.params(&m.params);
         self.code
             .line(format!("{PUBLIC} {RECORD} {request}({fields}) {{}}"));
-        let codec = self
-            .service_layout(m, &request)
-            .map_or_else(String::new, |(wire, reply)| format!(", {wire}, {reply}"));
+        let layout = self.service_layout(m, &request);
         let reply = m
             .ret
             .as_ref()
             .map_or_else(|| "Void".to_string(), |t| self.written(t, true));
+        let codec = match layout {
+            Some((wire, decoder)) if m.ret.as_ref().is_some_and(|t| self.typed_reply(t)) => {
+                format!("{wire}, {decoder}")
+            }
+            Some((wire, decoder)) => format!("{reply}{CLASS_LITERAL}, {wire}, {decoder}"),
+            None => format!("{reply}{CLASS_LITERAL}"),
+        };
         let args: Vec<String> = m
             .params
             .iter()
@@ -533,7 +538,7 @@ impl Gen<'_> {
             .collect();
         self.code.open(head);
         let call = format!(
-            "{BUS_CALL}({address}, {NEW} {request}({}), {reply}{CLASS_LITERAL}{codec})",
+            "{BUS_CALL}({address}, {NEW} {request}({}), {codec})",
             args.join(", ")
         );
         if m.ret.is_some() {

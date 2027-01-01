@@ -64,16 +64,31 @@ public final class YogBus {
     /** Calls a generated service with its exact wire layout, rather than erased Java scalar types. */
     public static <R> R call(String address, Object request, Class<R> reply,
                             YogExportRecord requestLayout, YogExportType replyLayout) {
+        YogMessage r = framedCall(address, request, requestLayout);
+        if (!r.ok() || r.isEmpty()) return null;
+        return read(r, reply, replyLayout);
+    }
+
+    /** Calls a generated service with a typed generic reply descriptor. */
+    public static <R> R call(String address, Object request, YogExportRecord requestLayout,
+                            YogExportDecoder<R> replyLayout) {
+        YogMessage r = framedCall(address, request, requestLayout);
+        if (!r.ok() || r.isEmpty()) return null;
+        YogFrame.Unpacker in = r.frame();
+        R result = replyLayout.unpack(in);
+        in.finish();
+        return result;
+    }
+
+    private static YogMessage framedCall(String address, Object request, YogExportRecord layout) {
         YogFrame.Packer p = YogFrame.Packer.take();
         try {
-            requestLayout.pack(p, request);
+            layout.pack(p, request);
         } catch (RuntimeException | Error failure) {
             p.release();
             throw failure;
         }
-        YogMessage r = dev.yog.YogBus.call(at(address), p);
-        if (!r.ok() || r.isEmpty()) return null;
-        return read(r, reply, replyLayout);
+        return dev.yog.YogBus.call(at(address), p);
     }
 
     /** Emits {@code event} (a {@code type}) at {@code address}: what the listeners made of it (itself when none changed it). */

@@ -12,7 +12,7 @@ import java.util.Objects;
  * Recursive typed value description for the existing Substrate wire format.
  * Collections use their normal System carriers, not export-specific objects.
  */
-public abstract class YogExportValue<T> implements YogExportType {
+public abstract class YogExportValue<T> implements YogExportDecoder<T> {
     private YogExportValue() {}
 
     abstract Object toTagged(Object value);
@@ -37,6 +37,32 @@ public abstract class YogExportValue<T> implements YogExportType {
 
     public static <T> YogExportValue<Dictionary<String, T>> map(YogExportValue<T> item) {
         return new Mapping<>(Objects.requireNonNull(item));
+    }
+
+    /** An authored record with a known positional layout, but no tagged keys. */
+    public static <T> YogExportValue<T> positional(Class<T> carrier, YogExportRecord layout) {
+        return new Positional<>(carrier, layout);
+    }
+
+    private static final class Positional<T> extends YogExportValue<T> {
+        final Class<T> carrier;
+        final YogExportRecord layout;
+        Positional(Class<T> carrier, YogExportRecord layout) {
+            this.carrier = Objects.requireNonNull(carrier);
+            this.layout = Objects.requireNonNull(layout);
+        }
+        @Override public void pack(YogFrame.Packer out, Object value) {
+            layout.pack(out, carrier.cast(value));
+        }
+        @Override public T unpack(YogFrame.Unpacker in) {
+            return carrier.cast(layout.unpack(in));
+        }
+        @Override Object toTagged(Object value) {
+            throw new IllegalArgumentException("Authored positional record has no tagged keys");
+        }
+        @Override T fromTagged(Object value) {
+            throw new IllegalArgumentException("Authored positional record has no tagged keys");
+        }
     }
 
     /** Exact dependency-contract field keys in canonical declaration order. */

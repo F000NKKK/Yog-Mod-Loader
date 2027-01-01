@@ -171,3 +171,81 @@ using System.Collections.Generic;
     };
     assert_eq!(value, "PASS");
 }
+
+/// Authored records and their ordinary collections use the exact same
+/// positional service frames as Rust Schema, including unsigned widths.
+#[test]
+fn authored_service_records_and_collections_match_rust_schema() {
+    use substrate_data::Schema;
+    #[derive(Schema)]
+    struct Entry {
+        color: u32,
+        count: u64,
+        note: Option<String>,
+    }
+    #[derive(Schema)]
+    struct Snapshot {
+        entries: Vec<Entry>,
+        rows: Vec<Entry>,
+        labels: Vec<String>,
+    }
+    let source = r#"
+using Yog.Native;
+using System.Collections.Generic;
+public record Entry(u32 Color, u64 Count, string? Note);
+public record Snapshot(Entry[] Entries, List<Entry> Rows, string[] Labels);
+[Service("probe:snapshot")] public static extern Snapshot Read(Snapshot value);
+[Service("probe:rows")] public static extern List<Entry> Rows(List<Entry> value);
+[Service("probe:answer")] public static extern Result<u64, string> Answer(u64 value);
+[Provide("probe:provide")] public static Snapshot Echo(Snapshot value) => value;
+"#;
+    let Some(value) = support::run(
+        &[("Service.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> {
+            try {
+                var first = new t.ServiceScript.Entry(0xFFFFFFFFL, -1L, null);
+                var second = new t.ServiceScript.Entry(0x80000000L, Long.MIN_VALUE, "Yog");
+                var rows = new dev.yog.script.collections.generic.List<t.ServiceScript.Entry>();
+                rows.Add(second); rows.Add(first);
+                var snapshot = new t.ServiceScript.Snapshot(new t.ServiceScript.Entry[]{first,second}, rows, new String[]{"", "Yog"});
+                var type = t.ServiceScript.class;
+                var field = type.getDeclaredField("ReadRequest$Reply");
+                field.setAccessible(true);
+                var codec = (dev.yog.api.YogExportType) field.get(null);
+                var out = dev.yog.data.YogFrame.Packer.take();
+                codec.pack(out, snapshot);
+                byte[] bytes = out.finish();
+                out.release();
+                var in = new dev.yog.data.YogFrame.Unpacker(bytes);
+                var decoded = (t.ServiceScript.Snapshot) codec.unpack(in);
+                in.finish();
+                if (decoded.Entries().length != 2 || !decoded.Entries()[0].equals(first)
+                    || !decoded.Rows().get(0).equals(second) || !decoded.Rows().get(1).equals(first)
+                    || !java.util.Arrays.equals(decoded.Labels(), snapshot.Labels())) return "bad roundtrip";
+                var generic = type.getDeclaredField("RowsRequest$Reply");
+                generic.setAccessible(true);
+                if (!(generic.get(null) instanceof dev.yog.api.YogExportDecoder<?>)) return "erased list";
+                return java.util.HexFormat.of().formatHex(bytes);
+            } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+        }).get()"#,
+    ) else {
+        return;
+    };
+    let a = || Entry {
+        color: u32::MAX,
+        count: u64::MAX,
+        note: None,
+    };
+    let b = || Entry {
+        color: 0x80000000,
+        count: 0x8000000000000000,
+        note: Some("Yog".into()),
+    };
+    let expected = substrate_data::frame::to_frame(&Snapshot {
+        entries: vec![a(), b()],
+        rows: vec![b(), a()],
+        labels: vec![String::new(), "Yog".into()],
+    });
+    let hex: String = expected.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(value, hex);
+}

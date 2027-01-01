@@ -4,7 +4,7 @@
 //! does), its `[Provide("…")]` methods answering the bus (their request a
 //! record of their parameters, as a `[Service]`'s).
 
-use yog_script_analyze::ast::{Decl, Method, TypeKind};
+use yog_script_analyze::ast::{Decl, Method};
 use yog_script_ids::java::METHOD_REF;
 use yog_script_ids::java::{
     CLASS, CLASS_LITERAL, FINAL, IMPLEMENTS, NEW, NULL, PRIVATE, PUBLIC, RECORD, RETURN, STATIC,
@@ -46,7 +46,7 @@ impl Gen<'_> {
             format!("{q} -> {{ {call}; {RETURN} {NULL}; }}")
         };
         let codec = layout.map_or_else(String::new, |(wire, reply)| {
-            format!("{owner}.{wire}, {reply}, ")
+            format!("{owner}.{wire}, {owner}.{reply}, ")
         });
         self.on_load.push(format!(
             "{BUS_PROVIDE}({}, {owner}.{request}{CLASS_LITERAL}, {codec}{answer});",
@@ -54,27 +54,28 @@ impl Gen<'_> {
         ));
     }
 
-    /// Keep a typed layout once per authored scalar service. Both generated
-    /// ends use the same schema; the existing reflective API remains for
-    /// older composite signatures until their exact layouts are supported.
+    /// Reuse the recursive typed native-import layouts for authored services.
+    /// Keep the request and reply descriptors once per service.
     pub(crate) fn service_layout(
         &mut self,
         method: &Method,
         request: &str,
     ) -> Option<(String, String)> {
-        let exact = |ty: &yog_script_analyze::ast::Type| {
-            let item = match &ty.kind {
-                TypeKind::Array { item, rank: 1 } | TypeKind::Nullable(item) => item.as_ref(),
-                _ => ty,
-            };
-            crate::native_import::scalar(item)?;
-            self.export_type(ty, &mut Vec::new())
+        let ret = method.ret.as_ref()?;
+        let reply = self.export_type(ret, &mut Vec::new())?;
+        let reply_type = if self.typed_reply(ret) {
+            format!(
+                "{}<{}>",
+                yog_script_ids::jvm::EXPORT_DECODER,
+                self.written(ret, true)
+            )
+        } else {
+            yog_script_ids::jvm::EXPORT_TYPE.to_owned()
         };
-        let reply = exact(method.ret.as_ref()?)?;
         let fields = method
             .params
             .iter()
-            .map(|p| exact(&p.ty))
+            .map(|p| self.export_type(&p.ty, &mut Vec::new()))
             .collect::<Option<Vec<_>>>()?;
         let wire = format!("{request}$Wire");
         let mut args = vec![format!("{request}{CLASS_LITERAL}")];
@@ -83,7 +84,11 @@ impl Gen<'_> {
             "{PRIVATE} {STATIC} {FINAL} {EXPORT_RECORD} {wire} = {NEW} {EXPORT_RECORD}({});",
             args.join(", ")
         ));
-        Some((wire, reply))
+        let reply_field = format!("{request}$Reply");
+        self.code.line(format!(
+            "{PRIVATE} {STATIC} {FINAL} {reply_type} {reply_field} = {reply};"
+        ));
+        Some((wire, reply_field))
     }
 
     /// The file's `$Load`, when it has something to do when the mods load.
