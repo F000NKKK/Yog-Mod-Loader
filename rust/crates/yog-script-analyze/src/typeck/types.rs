@@ -26,6 +26,8 @@ pub struct Types {
     pub(super) library_cancellation_source: bool,
     pub(super) library_native_statics:
         [Option<&'static str>; yog_script_ids::system::NATIVE_STATICS.len()],
+    pub(super) library_native_loans:
+        [Option<&'static str>; yog_script_ids::system::NATIVE_LOANS.len()],
     pub(super) library_result: bool,
     pub(super) library_delegates: Vec<(String, usize)>,
     pub(super) library_channels: bool,
@@ -387,6 +389,11 @@ impl Types {
     /// A resolved bundled static contract eligible for native value lowering.
     pub fn library_native_static(&self, name: &str) -> bool {
         self.library_native_statics.contains(&Some(name))
+    }
+
+    /// True only for the unshadowed bundled native borrowed interface.
+    pub fn library_native_loan(&self, name: &str) -> bool {
+        self.library_native_loans.contains(&Some(name))
     }
 
     /// Ignore authored types and local variables that shadow SDK names.

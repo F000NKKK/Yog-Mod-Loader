@@ -605,14 +605,25 @@ impl Scope<'_> {
     ) -> Option<Result<String>> {
         let (qualified, args) = types.written_interface(&param.ty)?;
         let name = qualified.rsplit('.').next()?;
-        let (checked, declaration) = self.classes?.interfaces.get(name)?;
-        if super::interface_declaration_name(checked, declaration).as_deref() != Some(qualified) {
-            return Some(Err(
-                "native interface parameter does not match the canonical authored declaration"
-                    .into(),
-            ));
-        }
-        let interface = self.interface_layout(name, args, false);
+        let interface = if let Some(contract) = super::sdk_loan::contract(types, name) {
+            if contract.identity() != qualified || !args.is_empty() {
+                return Some(Err(
+                    "native SDK loan does not match the canonical declaration".into(),
+                ));
+            }
+            self.require_sdk_dependency()
+                .map(|()| contract.carrier.to_owned())
+        } else {
+            let (checked, declaration) = self.classes?.interfaces.get(name)?;
+            if super::interface_declaration_name(checked, declaration).as_deref() != Some(qualified)
+            {
+                return Some(Err(
+                    "native interface parameter does not match the canonical authored declaration"
+                        .into(),
+                ));
+            }
+            self.interface_layout(name, args, false)
+        };
         Some((|| {
             let interface = interface?;
             if param.extension
@@ -706,9 +717,11 @@ impl Scope<'_> {
         let Type::Own(name, args) = types.of(expr)? else {
             return None;
         };
-        self.classes
+        (self
+            .classes
             .is_some_and(|classes| classes.interfaces.contains_key(name.as_str()))
-            .then_some((name.as_str(), args.as_slice()))
+            || super::sdk_loan::contract(types, name).is_some())
+        .then_some((name.as_str(), args.as_slice()))
     }
 
     pub(super) fn interface_layout(
@@ -2035,29 +2048,45 @@ fn call(
         {
             return Err("unsupported native interface call contract".into());
         }
-        let (checked, declaration) = scope
-            .classes
-            .and_then(|c| c.interfaces.get(owner))
-            .ok_or("missing native interface contract")?;
-        let ordinal = super::class::interfaces::declaration_ordinal(
-            declaration,
-            &method.name,
-            method.overload,
-        )?;
-        let slot = types
-            .interface_method(owner, interface_args.len(), ordinal)
-            .ok_or("missing checked native call slot")?;
-        if checked
-            .types
-            .interface_method(owner, interface_args.len(), slot.declaration_index)
-            != Some(slot)
-        {
-            return Err("native call slot does not match declaring interface".into());
-        }
         if result_type != &method.taken_result {
             return Err("native interface call does not match the resolved result".into());
         }
-        let (symbol, readonly) = super::class::interfaces::call_slot(declaration, slot)?;
+        let (interface, symbol, readonly) = if let Some(contract) =
+            super::sdk_loan::contract(types, owner)
+        {
+            if !interface_args.is_empty() || scope.owned_object(expr, types) {
+                return Err("native SDK loan requires a scoped borrowed receiver".into());
+            }
+            scope.require_sdk_dependency()?;
+            let (symbol, readonly) = contract.method(types, &method.name, method.overload)?;
+            (contract.carrier.to_owned(), symbol, readonly)
+        } else {
+            let (checked, declaration) = scope
+                .classes
+                .and_then(|c| c.interfaces.get(owner))
+                .ok_or("missing native interface contract")?;
+            let ordinal = super::class::interfaces::declaration_ordinal(
+                declaration,
+                &method.name,
+                method.overload,
+            )?;
+            let slot = types
+                .interface_method(owner, interface_args.len(), ordinal)
+                .ok_or("missing checked native call slot")?;
+            if checked
+                .types
+                .interface_method(owner, interface_args.len(), slot.declaration_index)
+                != Some(slot)
+            {
+                return Err("native call slot does not match declaring interface".into());
+            }
+            let (symbol, readonly) = super::class::interfaces::call_slot(declaration, slot)?;
+            (
+                scope.interface_layout(owner, interface_args, true)?,
+                symbol,
+                readonly,
+            )
+        };
         let owned = scope.owned_object(expr, types);
         if !readonly
             && !scope.mutable_object(expr, types)
@@ -2070,7 +2099,6 @@ fn call(
         } else {
             expression(expr, types, scope)?
         };
-        let interface = scope.interface_layout(owner, interface_args, true)?;
         return Ok(format!(
             "{interface}::{symbol}({value}{})",
             if arguments.is_empty() {

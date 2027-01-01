@@ -48,6 +48,11 @@ pub const CHANNEL_WRITER: &str = "ChannelWriter";
 pub const GRAPHICS: [&str; 2] = ["Yog", "Graphics"];
 pub const RGB332: &str = "Rgb332";
 
+/// Frame-scoped SDK contracts. The identity is a checked library declaration;
+/// the carrier is the single Rust SDK trait, not an object proxy or a mod-local copy.
+pub const NATIVE_LOANS: [(&str, &[&str], &str); 1] =
+    [("ICanvas2D", &GRAPHICS, "::yog_api::gfx_draw2d::Canvas2D")];
+
 /// Shared numerical value types.
 pub const NUMERICS: [&str; 2] = [ROOT, "Numerics"];
 pub const VECTOR2: &str = "Vector2";

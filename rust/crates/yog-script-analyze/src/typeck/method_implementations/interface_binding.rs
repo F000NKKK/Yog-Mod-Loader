@@ -113,7 +113,11 @@ impl Checker<'_, '_, '_> {
             self.collect_implementation_members(decls, Some(SymbolSource::Other(i)), &mut index);
         }
         for (owner, members) in &index {
-            if self.own.of_key(owner).is_none_or(|own| own.library) {
+            if self
+                .own
+                .of_key(owner)
+                .is_none_or(|own| own.library && !self.types.library_native_loan(&owner.name))
+            {
                 continue;
             }
             if let Some(instances) =

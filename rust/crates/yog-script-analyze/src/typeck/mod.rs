@@ -481,6 +481,15 @@ fn check_with_editor<'d>(
                 .is_some_and(|ns| ns.iter().map(String::as_str).eq(namespace.iter().copied())))
         .then_some(name)
     });
+    let library_native_loans = yog_script_ids::system::NATIVE_LOANS.map(|(name, namespace, _)| {
+        (own.get(name, 0)
+            .is_some_and(|ty| ty.library && ty.interface)
+            && own
+                .namespaces
+                .get(name)
+                .is_some_and(|ns| ns.iter().map(String::as_str).eq(namespace.iter().copied())))
+        .then_some(name)
+    });
     let library_delegates = own
         .all()
         .filter(|(key, ty)| {
@@ -535,6 +544,7 @@ fn check_with_editor<'d>(
             types.library_cancellation_token = library_cancellation_token;
             types.library_cancellation_source = library_cancellation_source;
             types.library_native_statics = library_native_statics;
+            types.library_native_loans = library_native_loans;
             types.library_result = library_result;
             types.library_delegates = library_delegates;
             types.library_channels = library_channels;

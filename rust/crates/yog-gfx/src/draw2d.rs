@@ -9,7 +9,7 @@ use yog_graphics::{Color, Rect, Vec2};
 use crate::GfxContext;
 
 mod clipping;
-pub use clipping::{CLIP_SLACK, clip_text, fits_vertical};
+pub use clipping::{CLIP_SLACK, ClippedCanvas, clip_text, fits_vertical};
 
 /// 2D drawing helpers, valid only within `on_hud_render`.
 ///
@@ -24,7 +24,38 @@ pub struct TextStyle<'a> {
     pub shadow: bool,
 }
 
+/// A scoped canvas, usable by native and generated Yog Script views.
+/// Coordinates are GUI pixels; colors are packed ARGB.
+pub trait Canvas2D {
+    fn fill(&self, min: Vec2, max: Vec2, color: u32);
+    fn measure(&self, text: &str) -> f32;
+    fn text(&self, text: &str, at: Vec2, scale: f32, color: u32);
+}
+
 pub struct Draw2D<'ctx>(&'ctx GfxContext);
+
+impl Canvas2D for Draw2D<'_> {
+    fn fill(&self, min: Vec2, max: Vec2, color: u32) {
+        self.rect(Rect::from_edges(min.x, min.y, max.x, max.y), Color(color));
+    }
+
+    fn measure(&self, text: &str) -> f32 {
+        self.text_width(text, "")
+    }
+
+    fn text(&self, text: &str, at: Vec2, scale: f32, color: u32) {
+        self.text_scaled(
+            text,
+            at,
+            &TextStyle {
+                font: "",
+                scale,
+                color: Color(color),
+                shadow: false,
+            },
+        );
+    }
+}
 
 impl<'ctx> Draw2D<'ctx> {
     pub(crate) fn new(ctx: &'ctx GfxContext) -> Self {

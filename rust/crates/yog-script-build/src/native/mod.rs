@@ -17,6 +17,7 @@ mod provider;
 mod ready_task;
 mod record;
 mod rust_import;
+mod sdk_loan;
 mod source_map;
 mod value_struct;
 mod verified_import;
@@ -570,6 +571,7 @@ fn stateless_callable<'a>(
 ) -> Option<&'a Method> {
     let scope = emit::Scope {
         classes: Some(classes),
+        sdk_dependency: Some(&classes.uses_sdk),
         ..Default::default()
     };
     let DeclKind::Method(method) = &decl.kind else {
@@ -665,6 +667,7 @@ fn signature<'a>(
 ) -> Result<(&'a MethodBody, String)> {
     let scope = emit::Scope {
         classes: Some(classes),
+        sdk_dependency: Some(&classes.uses_sdk),
         ..Default::default()
     };
     if !decl.has(Modifier::Static)

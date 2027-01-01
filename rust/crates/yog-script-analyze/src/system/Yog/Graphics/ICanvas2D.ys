@@ -1,0 +1,11 @@
+namespace Yog.Graphics;
+
+using System.Numerics;
+
+/// A borrowed GUI drawing target, valid only during the host's render callback.
+/// The target retains its identity across calls; operations do not transfer ownership.
+public interface ICanvas2D {
+    readonly void Fill(Vector2 min, Vector2 max, u32 color);
+    readonly f32 Measure(string text);
+    readonly void Text(string text, Vector2 at, f32 scale, u32 color);
+}

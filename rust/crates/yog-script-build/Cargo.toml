@@ -12,6 +12,8 @@ description = "Yog Script's compiler: a .ys/.yns source checked against the game
 substrate-process = { workspace = true }
 # Yog Script's names.
 yog-script-ids = { workspace = true }
+# Shared Rust identifier spelling for checked SDK interface methods.
+yog-codegen = { workspace = true }
 # Exact offline Rust import plans from the shared generator.
 yog-codegen-ys = { workspace = true }
 yog-script-analyze = { workspace = true }

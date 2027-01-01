@@ -2931,6 +2931,7 @@ dependencies = [
  "substrate-process",
  "syn 3.0.10",
  "yog-api",
+ "yog-codegen",
  "yog-codegen-ys",
  "yog-data",
  "yog-formats",
