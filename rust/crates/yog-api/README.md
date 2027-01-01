@@ -17,7 +17,7 @@ cargo add yog-api@0.110.11
 ## First mod
 
 ```sh
-cargo install --locked yog-cli --version 0.64.11
+cargo install --locked yog-cli --version 0.64.12
 yog new my-mod
 cd my-mod
 yog build
