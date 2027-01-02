@@ -184,6 +184,23 @@ impl<'a, 'r> ClassSource<'a, 'r> {
         if !declaration.attributes.is_empty() || field.bound.is_some() || field.was.is_some() {
             return Err("unsupported native class field".into());
         }
+        if declaration.has(Modifier::Const) {
+            if declaration
+                .modifiers
+                .iter()
+                .any(|m| !matches!(m, Modifier::Public | Modifier::Private | Modifier::Const))
+                || !self.scope.constants.insert(&field.name.text)
+            {
+                return Err("unsupported native class constant".into());
+            }
+            let (layout, value) = emit::scalar_constant(field, &self.checked.types, &self.scope)?;
+            self.constants.push_str(&format!(
+                "{}const {}: {layout} = {value};\n",
+                visibility(declaration),
+                emit::ident("k", &field.name.text)?,
+            ));
+            return Ok(());
+        }
         if let Some((kind, _)) = self.scope.collections.written(&field.ty)
             && kind != CollectionKind::List
         {
@@ -251,36 +268,19 @@ impl<'a, 'r> ClassSource<'a, 'r> {
         } else {
             self.scope.decl_type(&field.ty)?
         };
-        if declaration.has(Modifier::Const) {
-            if declaration
-                .modifiers
-                .iter()
-                .any(|m| !matches!(m, Modifier::Public | Modifier::Private | Modifier::Const))
-                || !self.scope.constants.insert(&field.name.text)
-            {
-                return Err("unsupported native class constant".into());
-            }
-            let (layout, value) = emit::scalar_constant(field, &self.checked.types, &self.scope)?;
-            self.constants.push_str(&format!(
-                "{}const {}: {layout} = {value};\n",
-                visibility(declaration),
-                emit::ident("k", &field.name.text)?,
-            ));
-        } else {
-            if declaration
-                .modifiers
-                .iter()
-                .any(|m| !matches!(m, Modifier::Private | Modifier::Readonly))
-                || !self.scope.fields.insert(&field.name.text)
-            {
-                return Err("native instance fields must be private and owned".into());
-            }
-            if declaration.has(Modifier::Readonly) {
-                self.scope.readonly_fields.insert(&field.name.text);
-            }
-            self.fields
-                .add(field, declared, &self.checked.types, &self.scope)?;
+        if declaration
+            .modifiers
+            .iter()
+            .any(|m| !matches!(m, Modifier::Private | Modifier::Readonly))
+            || !self.scope.fields.insert(&field.name.text)
+        {
+            return Err("native instance fields must be private and owned".into());
         }
+        if declaration.has(Modifier::Readonly) {
+            self.scope.readonly_fields.insert(&field.name.text);
+        }
+        self.fields
+            .add(field, declared, &self.checked.types, &self.scope)?;
         Ok(())
     }
 

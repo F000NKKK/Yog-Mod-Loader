@@ -128,8 +128,8 @@ pub(super) fn local_scalar(ty: &Type) -> Result<&'static str> {
     }
 }
 
-/// A literal constant uses the same checked scalar layout and exact literal
-/// emitter in any native type. No runtime expressions or coercions are accepted.
+/// A literal constant uses the same checked scalar or immutable text layout
+/// in any native type. No runtime expressions or coercions are accepted.
 pub(super) fn scalar_constant(
     field: &ast::Field,
     types: &Types,
@@ -142,6 +142,17 @@ pub(super) fn scalar_constant(
     let ty = types
         .of(value)
         .ok_or("native constant requires a checked type")?;
+    if ty == &Type::String
+        && text::written_string(&field.ty)
+        && matches!(value.kind, ExprKind::Str(_))
+        && types.conversion(value).is_none()
+        && types.recast(value).is_none()
+    {
+        return Ok((
+            "&'static str",
+            text::read(value, types, scope).ok_or("native text constant requires a literal")??,
+        ));
+    }
     let layout = local_scalar(ty)?;
     if decl_type(&field.ty)? != layout
         || !scalar_literal_shape(value)
@@ -159,16 +170,7 @@ pub(super) fn declaration_literal(field: &ast::Field, types: &Types) -> Option<(
     let value = field.value.as_ref()?;
     let ty = types.of(value)?.clone();
     let scope = Scope::default();
-    let code = if ty == Type::String
-        && text::written_string(&field.ty)
-        && matches!(value.kind, ExprKind::Str(_))
-        && types.conversion(value).is_none()
-        && types.recast(value).is_none()
-    {
-        text::read(value, types, &scope)?.ok()?
-    } else {
-        scalar_constant(field, types, &scope).ok()?.1
-    };
+    let code = scalar_constant(field, types, &scope).ok()?.1;
     Some((ty, code))
 }
 
@@ -975,7 +977,9 @@ impl Scope<'_> {
                 {
                     return Some((name.text.as_str(), None));
                 }
-                (types.of(value).is_some_and(|ty| local_scalar(ty).is_ok())
+                (types
+                    .of(value)
+                    .is_some_and(|ty| ty == &Type::String || local_scalar(ty).is_ok())
                     && self.public_constants.is_some_and(|constants| {
                         constants
                             .get(owner.as_str())

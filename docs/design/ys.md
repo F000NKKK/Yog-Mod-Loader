@@ -1209,3 +1209,11 @@ Implicit `new(...)` and host callables do not yet provide parameter information.
 5. Content, state, sides as messages, `Task`.
 6. Rust lowering; `native`.
 7. Hot reload, `tune`, `test`; the LSP for IDLE.
+
+Native authored `const string` now uses an immutable `&'static str`, not an
+instance field or an owned buffer. The same checked literal path handles
+class, struct, module and declaration-only constants; literal UTF-8 data is
+borrowed directly for calls. Qualified authored constants use the generated
+type's constant; generated declaration-only constants remain compile-time
+values. Runtime string expressions and interpolation are not constant
+initializers. JVM continues to emit its normal static string constant.
