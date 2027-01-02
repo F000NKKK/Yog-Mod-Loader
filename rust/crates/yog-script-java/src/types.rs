@@ -89,6 +89,9 @@ impl Gen<'_> {
         if let Some(name) = self.types.written_yog(t) {
             return self.java(&Type::Yog(name.to_owned()), boxed);
         }
+        if self.types.written_native(t) == Some(yog_script_ids::system::DATA_VALUE) {
+            return self.own(yog_script_ids::system::DATA_VALUE);
+        }
         // A checked interface's namespace/alias is a source contract, not
         // a JVM package. Both backends use the same resolved declaration.
         if let Some((owner, args)) = self.types.written_interface(t) {

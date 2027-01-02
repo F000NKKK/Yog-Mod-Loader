@@ -1,0 +1,19 @@
+namespace Yog.Data;
+
+/// An immutable, lossless game-data value. Numeric access is exact: a
+/// different stored kind returns null, never truncates or coerces.
+[Intrinsic]
+public readonly sealed class DataValue {
+    public static DataValue Of(i8 value);
+    public static DataValue Of(i16 value);
+    public static DataValue Of(i32 value);
+    public static DataValue Of(i64 value);
+    public static DataValue Of(f32 value);
+    public static DataValue Of(f64 value);
+    public readonly i8? TryByte();
+    public readonly i16? TryShort();
+    public readonly i32? TryInt();
+    public readonly i64? TryLong();
+    public readonly f32? TryFloat();
+    public readonly f64? TryDouble();
+}

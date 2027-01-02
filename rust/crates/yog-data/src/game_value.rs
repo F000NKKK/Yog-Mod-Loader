@@ -119,6 +119,55 @@ impl DataValue {
         Some(Self::Compound(base))
     }
 
+    /// Read the exact numeric kind; no coercion or truncation.
+    #[must_use]
+    pub fn try_byte(&self) -> Option<i8> {
+        match self {
+            Self::Byte(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn try_short(&self) -> Option<i16> {
+        match self {
+            Self::Short(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn try_int(&self) -> Option<i32> {
+        match self {
+            Self::Int(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn try_long(&self) -> Option<i64> {
+        match self {
+            Self::Long(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn try_float(&self) -> Option<f32> {
+        match self {
+            Self::Float(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn try_double(&self) -> Option<f64> {
+        match self {
+            Self::Double(value) => Some(*value),
+            _ => None,
+        }
+    }
+
     /// Access text without copying or coercing numeric types.
     #[must_use]
     pub fn as_str(&self) -> Option<&str> {

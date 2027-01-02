@@ -404,6 +404,21 @@ impl Gen<'_> {
     /// The Java name of the method call `e` chose (`name` in Yog Script):
     /// its own, unless Java needs it named after its type too.
     pub(crate) fn called_name(&self, e: &Expr, name: &str) -> String {
+        use yog_script_ids::system::DATA_VALUE;
+        if self.types.library_native_static(DATA_VALUE)
+            && self
+                .types
+                .method(e)
+                .is_some_and(|m| m.owner.as_deref() == Some(DATA_VALUE) && !m.extension)
+        {
+            match name {
+                "Of" => return "of".into(),
+                "TryByte" | "TryShort" | "TryInt" | "TryLong" | "TryFloat" | "TryDouble" => {
+                    return format!("try{}", &name[3..]);
+                }
+                _ => {}
+            }
+        }
         let java = self
             .types
             .method(e)

@@ -202,3 +202,23 @@ are immutable and untouched children are shared with the original snapshot.
 This allows callers of the typed item services to prepare a new value locally
 before deciding whether to replace a stack's custom data. It does not make
 a read/modify/write sequence on a remote stack atomic.
+
+## Numeric values in Yog Script
+
+The `Yog.Data.DataValue` contract uses the actual Rust SDK `DataValue`
+and JVM `dev.yog.data.DataValue`, rather than serializing through SNBT:
+
+```csharp
+using DataValue = Yog.Data.DataValue;
+let data = DataValue.Of((i32)42);
+let number = data.TryInt() ?? 0;
+let differentKind = data.TryLong(); // null, not an implicit conversion
+```
+
+The initial numeric surface preserves signed byte, short, int, long,
+float and double tags independently. An accessor returns a nullable scalar
+of the exact kind; it does not convert other tags or clone a value tree.
+The existing `Yog.DataValue` mod-state record remains a separate contract.
+Native construction and projection currently support fresh immutable local
+values; general ownership, recursive trees, and typed service ingress and
+egress are not yet exposed by this initial script surface.

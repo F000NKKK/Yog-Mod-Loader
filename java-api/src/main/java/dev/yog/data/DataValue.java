@@ -68,6 +68,14 @@ public final class DataValue {
         return tag == DataKind.COMPOUND ? asCompound().get(name) : null;
     }
 
+    // Nullable, exact-kind accessors; never coerce a numeric value.
+    public Byte tryByte() { return tag == DataKind.BYTE ? asByte() : null; }
+    public Short tryShort() { return tag == DataKind.SHORT ? asShort() : null; }
+    public Integer tryInt() { return tag == DataKind.INT ? asInt() : null; }
+    public Long tryLong() { return tag == DataKind.LONG ? asLong() : null; }
+    public Float tryFloat() { return tag == DataKind.FLOAT ? asFloat() : null; }
+    public Double tryDouble() { return tag == DataKind.DOUBLE ? asDouble() : null; }
+
     public byte asByte() { return (Byte) payload; }
     public short asShort() { return (Short) payload; }
     public int asInt() { return (Integer) payload; }

@@ -252,7 +252,12 @@ impl Checker<'_, '_, '_> {
         {
             return Type::Static(host, Vec::new());
         }
-        let t = self.imported(name, at);
+        let t = match self.imported(name, at) {
+            // A type alias is a type receiver in an expression, not an
+            // instance. Locals and members were resolved above.
+            Type::Own(owner, args) => Type::Static(owner, args),
+            other => other,
+        };
         // A method by its name (a method group, `nameof(M)`): typed where
         // it's given, not here.
         if matches!(t, Type::Unknown) && self.callable(name).is_empty() {

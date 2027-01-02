@@ -438,8 +438,18 @@ impl Index {
             .or_default()
             .insert(arity);
         if self.library {
-            self.packages
-                .insert(name.to_string(), package(&self.namespace));
+            let java_package = if name == yog_script_ids::system::DATA_VALUE
+                && self
+                    .namespace
+                    .iter()
+                    .map(String::as_str)
+                    .eq(yog_script_ids::system::DATA)
+            {
+                "dev.yog.data".into()
+            } else {
+                package(&self.namespace)
+            };
+            self.packages.insert(name.to_string(), java_package);
         } else if let Some(class) = &self.elsewhere {
             self.packages.insert(name.to_string(), class.clone());
         } else {

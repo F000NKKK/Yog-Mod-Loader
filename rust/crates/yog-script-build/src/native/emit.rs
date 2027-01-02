@@ -12,6 +12,7 @@ mod linq;
 pub(super) mod nullable;
 mod owned;
 mod registry;
+mod sdk_data;
 mod sdk_record;
 mod sdk_service;
 pub(super) mod sdk_value;
@@ -237,6 +238,7 @@ pub(super) struct Scope<'a> {
     pub(super) verified_record_locals: BTreeSet<usize>,
     pub(super) verified_compound_locals: BTreeSet<usize>,
     /// SDK entity, player and world subjects retain their own immutable text.
+    pub(super) sdk_data_locals: BTreeSet<usize>,
     pub(super) sdk_handle_locals: BTreeSet<usize>,
     /// Decoded SDK collections retain exactly one lexical vector owner.
     pub(super) sdk_list_locals: BTreeSet<usize>,
@@ -1877,6 +1879,9 @@ fn call(
         return result;
     }
     if let Some(result) = game_log::call(expression_node, callee, args, types, scope) {
+        return result;
+    }
+    if let Some(result) = sdk_data::call(expression_node, callee, args, types, scope) {
         return result;
     }
     if let Some(result) = sdk_service::call(expression_node, callee, args, types, scope) {
