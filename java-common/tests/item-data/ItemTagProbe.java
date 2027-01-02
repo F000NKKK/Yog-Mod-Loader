@@ -1,9 +1,11 @@
 package dev.yog;
 
+import dev.yog.data.DataLimits;
+import dev.yog.data.DataDocument;
 import dev.yog.actions.YogItemData;
 import dev.yog.data.YogItemTag;
-import dev.yog.data.nbt.NbtBinary;
-import dev.yog.data.nbt.NbtValue;
+import dev.yog.data.NbtBinary;
+import dev.yog.data.DataValue;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.item.ItemStack;
@@ -22,16 +24,16 @@ public final class ItemTagProbe {
         if (!value) throw new AssertionError(message);
     }
 
-    private static void invalidRoot(ItemStack stack, NbtValue before) throws Exception {
+    private static void invalidRoot(ItemStack stack, DataValue before) throws Exception {
         try {
-            YogItemTag.replace(stack, NbtValue.of(1));
+            YogItemTag.replace(stack, DataValue.of(1));
             throw new AssertionError("Non-compound accepted");
         } catch (IOException expected) {
             check(before.equals(YogItemTag.snapshot(stack)), "Invalid replacement changed stack");
         }
     }
 
-    private static void text(ItemStack stack, NbtValue before) throws Exception {
+    private static void text(ItemStack stack, DataValue before) throws Exception {
         try {
             YogItemTag.replaceSnbt(stack, "{");
             throw new AssertionError("Invalid SNBT accepted");
@@ -44,9 +46,9 @@ public final class ItemTagProbe {
     }
 
     private static void savedRecords(ItemStack stack) throws Exception {
-        var before = NbtValue.compound(Map.of(
-                "other", NbtValue.of((short) 42),
-                "yog", NbtValue.compound(Map.of("old", NbtValue.of(new byte[] {1, 2}), "keep", NbtValue.of(99)))));
+        var before = DataValue.compound(Map.of(
+                "other", DataValue.of((short) 42),
+                "yog", DataValue.compound(Map.of("old", DataValue.of(new byte[] {1, 2}), "keep", DataValue.of(99)))));
         check(YogItemTag.replace(stack, before), "Initial record");
         check(Arrays.equals(YogItemData.of(stack, "old").bytes(), new byte[] {1, 2}), "Legacy record read through host action");
         byte[] source = {3, 4};
@@ -67,15 +69,15 @@ public final class ItemTagProbe {
         check(YogItemTag.field(stack, "yog", "missing") == null, "Missing key");
         check(YogItemTag.field(stack, "other", "missing") == null, "Noncompound namespace");
         check(YogItemTag.field(ItemStack.EMPTY, "yog", "old") == null, "Empty stack key");
-        check(!YogItemTag.putField(ItemStack.EMPTY, "yog", "new", NbtValue.of(7)), "Empty stack written");
-        check(YogItemTag.putField(stack, "other", "new", NbtValue.of(7)), "Replace malformed namespace");
+        check(!YogItemTag.putField(ItemStack.EMPTY, "yog", "new", DataValue.of(7)), "Empty stack written");
+        check(YogItemTag.putField(stack, "other", "new", DataValue.of(7)), "Replace malformed namespace");
         check(YogItemTag.field(stack, "other", "new").asInt() == 7, "Namespace recovery");
         check(actual.field("other").asShort() == 42, "Detached snapshot mutated");
         check(YogItemTag.snapshot(stack).field("yog").equals(actual.field("yog")), "Other namespace changed");
         // A non-serializable replacement must not leave the original data half-edited.
         var unchanged = YogItemTag.snapshot(stack);
         try {
-            YogItemTag.putField(stack, "yog", "new", NbtValue.of("\ud800"));
+            YogItemTag.putField(stack, "yog", "new", DataValue.of("\ud800"));
             throw new AssertionError("Invalid Unicode accepted");
         } catch (IOException expected) {
             check(unchanged.equals(YogItemTag.snapshot(stack)), "Failed field write mutated stack");
@@ -94,9 +96,9 @@ public final class ItemTagProbe {
         var item = components ? Items.DIAMOND_PICKAXE : Items.DIAMOND;
         var stack = new ItemStack(item);
         if (components) stack.setDamageValue(7);
-        var limits = NbtBinary.Limits.defaults();
+        var limits = DataLimits.defaults();
         check(YogItemTag.snapshot(ItemStack.EMPTY) == null, "Empty stack snapshot");
-        check(!YogItemTag.replace(ItemStack.EMPTY, NbtValue.compound(Map.of())), "Empty stack modified");
+        check(!YogItemTag.replace(ItemStack.EMPTY, DataValue.compound(Map.of())), "Empty stack modified");
         check(YogItemTag.snapshot(stack).asCompound().isEmpty(), "New stack custom data");
         check(!YogItemTag.replaceSnbt(ItemStack.EMPTY, "{x:42}"), "Empty stack text write");
         YogItemTag.initializeSnbt(stack, "{x:42}");
@@ -110,7 +112,9 @@ public final class ItemTagProbe {
             if (cells[1].equals("ERROR")) continue;
             byte[] expected = HexFormat.of().parseHex(cells[1]);
             var value = NbtBinary.readNetwork(expected, limits);
-            check(YogItemTag.replace(stack, value), "Replace refused");
+            byte[] document = DataDocument.encode(value, limits);
+            check(YogItemTag.replace(stack, DataDocument.decode(document, limits)), "Replace refused");
+            check(Arrays.equals(document, DataDocument.encode(YogItemTag.snapshot(stack), limits)), "YData round trip");
             check(Arrays.equals(expected, NbtBinary.writeNetwork(YogItemTag.snapshot(stack))), cells[0]);
             check(stack.getItem() == item && stack.getCount() == 1, "Item identity or count changed");
             if (components) check(stack.getDamageValue() == 7, "Other component changed");
@@ -118,13 +122,13 @@ public final class ItemTagProbe {
         }
         check(matched == 96, "Incomplete fixture corpus");
         savedRecords(stack);
-        var before = NbtValue.compound(Map.of("yog", NbtValue.compound(Map.of("saved", NbtValue.of(new byte[] {1, 2})))));
+        var before = DataValue.compound(Map.of("yog", DataValue.compound(Map.of("saved", DataValue.of(new byte[] {1, 2})))));
         check(YogItemTag.replace(stack, before), "Saved record replacement");
         var detached = YogItemTag.snapshot(stack);
         invalidRoot(stack, before);
         text(stack, before);
         check(detached.equals(before), "Snapshot tracks a later mutation");
-        check(YogItemTag.replace(stack, NbtValue.compound(Map.of())), "Empty compound replacement");
+        check(YogItemTag.replace(stack, DataValue.compound(Map.of())), "Empty compound replacement");
         check(YogItemTag.snapshot(stack).asCompound().isEmpty(), "Old custom fields survived replacement");
         if (components) check(stack.getDamageValue() == 7, "Other component changed on clear");
         System.out.println("ItemTag: " + matched + " exact round trips and mutation checks");

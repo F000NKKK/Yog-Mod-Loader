@@ -116,7 +116,7 @@ is introduced here.
 ## Typed game data in YData
 
 The NBT adapter now has a lossless Yog Data document schema in Rust
-(`yog_data::nbt::ydata`) and Java (`dev.yog.data.nbt.NbtYData`).
+(`yog_data::ydata`) and Java (`dev.yog.data.DataDocument`).
 It uses the existing Substrate Data binary codec, not a second file format
 or an opaque NBT/SNBT payload. Each node is a two-element list of the NBT
 type identifier and its payload; the document is a flat preorder list.
@@ -139,3 +139,25 @@ bidirectional NBT/YData conversion. They also check 512 and 513 container
 levels and malformed data. Java runs the parity probe in Gradle `check`.
 This is the codec foundation; the public generic typed SDK API and
 generated Rust/Yog Script service surface remain separate follow-up work.
+
+## Shared public model
+
+The lossless game-data tree is now exposed by `yog_api` as
+`DataValue`, `DataKind`, `DataCompound`, `DataList` and `DataLimits`,
+with the `ydata` document codec. The old Rust NBT names are source aliases
+of these exact types. No conversions, wrappers or separate trees are
+needed to pass a compound to the binary or SNBT codecs. The canonical
+JVM values are `dev.yog.data.DataValue`, `DataKind`, `DataList`, `DataLimits` and
+`DataDocument`; the shared Minecraft item bridge uses these values
+directly. The general Substrate Data model remains available as
+`yog_data::Value`.
+
+This step establishes the SDK-side types and storage codec. The generated
+Yog Script service surface, versioned entity/block/inventory adapters,
+and replacement of raw SNBT mod-facing actions are still follow-up work.
+
+The canonical model regression passes 55 Rust tests and a full
+`yog-api` check, the JVM codec probes (97 shared vectors), and 96
+real Minecraft 26.2 ItemStack YData round trips, including retention
+of damage components. No Minecraft world or generated player-service
+dispatch is involved in that stack-level probe.

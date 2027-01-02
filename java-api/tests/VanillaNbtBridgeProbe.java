@@ -1,6 +1,7 @@
 package dev.yog;
 
-import dev.yog.data.nbt.NbtBinary;
+import dev.yog.data.DataLimits;
+import dev.yog.data.NbtBinary;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInput;
@@ -52,7 +53,7 @@ public final class VanillaNbtBridgeProbe {
 
     public static void main(String[] args) throws Exception {
         var host = Host.from(args);
-        var limits = NbtBinary.Limits.defaults();
+        var limits = DataLimits.defaults();
         var hex = HexFormat.of();
         int matched = 0;
         for (String line : Files.readAllLines(Path.of(args[6]))) {

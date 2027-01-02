@@ -8,11 +8,13 @@
 mod codec;
 mod encoding;
 mod text;
-mod value;
-pub mod ydata;
+pub use crate::ydata;
 
-pub use codec::{
-    NbtError, NbtErrorKind, NbtReadLimits, read_named, read_network, write_named, write_network,
-};
+pub use codec::{NbtError, NbtErrorKind, read_named, read_network, write_named, write_network};
 pub use encoding::{NbtCompoundEncoding, NbtCompoundError};
-pub use value::{NbtCompound, NbtList, NbtTag, NbtValue};
+// Source compatibility for consumers of the external NBT adapter. These
+// are aliases of the canonical SDK kinds, never a second data model.
+pub use crate::{
+    DataCompound as NbtCompound, DataKind as NbtTag, DataLimits as NbtReadLimits,
+    DataList as NbtList, DataValue as NbtValue,
+};

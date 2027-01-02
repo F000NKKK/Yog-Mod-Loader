@@ -1,7 +1,6 @@
 package dev.yog.data;
 
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
-import dev.yog.data.nbt.NbtValue;
 import net.minecraft.world.item.ItemStack;
 
 import java.io.IOException;
@@ -11,25 +10,25 @@ public final class YogItemTag {
     private YogItemTag() {}
 
     /** Null denotes an empty stack, not a present stack with an empty compound. */
-    public static NbtValue snapshot(ItemStack stack) throws IOException {
+    public static DataValue snapshot(ItemStack stack) throws IOException {
         return stack.isEmpty() ? null : YogNbtBridge.snapshot(ItemTagStorage.read(stack));
     }
 
     /** Replace custom data atomically, after the whole typed value has decoded. */
-    public static boolean replace(ItemStack stack, NbtValue value) throws IOException {
+    public static boolean replace(ItemStack stack, DataValue value) throws IOException {
         if (stack.isEmpty()) return false;
         ItemTagStorage.replace(stack, YogNbtBridge.materialize(value));
         return true;
     }
 
     /** Read a typed field in a namespaced compound without exposing the game's tag. */
-    public static NbtValue field(ItemStack stack, String namespace, String key) throws IOException {
+    public static DataValue field(ItemStack stack, String namespace, String key) throws IOException {
         if (stack == null || stack.isEmpty()) return null;
         return YogNbtBridge.field(ItemTagStorage.read(stack), namespace, key);
     }
 
     /** Replace one namespaced field; unrelated keys and components remain unchanged. */
-    public static boolean putField(ItemStack stack, String namespace, String key, NbtValue value) throws IOException {
+    public static boolean putField(ItemStack stack, String namespace, String key, DataValue value) throws IOException {
         if (stack == null || stack.isEmpty()) return false;
         var root = ItemTagStorage.detached(stack);
         YogNbtBridge.putField(root, namespace, key, value);

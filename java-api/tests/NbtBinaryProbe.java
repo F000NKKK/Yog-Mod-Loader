@@ -1,6 +1,7 @@
-import dev.yog.data.nbt.NbtBinary;
-import dev.yog.data.nbt.NbtTag;
-import dev.yog.data.nbt.NbtValue;
+import dev.yog.data.DataLimits;
+import dev.yog.data.NbtBinary;
+import dev.yog.data.DataKind;
+import dev.yog.data.DataValue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,7 +12,7 @@ import java.util.Map;
 
 /** Checks the real JVM codec against the same wire fixtures as yog-data. */
 public final class NbtBinaryProbe {
-    private static final NbtBinary.Limits LIMITS = NbtBinary.Limits.defaults();
+    private static final DataLimits LIMITS = DataLimits.defaults();
 
     private static void check(boolean value, String message) {
         if (!value) throw new AssertionError(message);
@@ -42,7 +43,7 @@ public final class NbtBinaryProbe {
         check(Float.floatToRawIntBits(fields.get("float").asFloat()) == 0x80000000, "signed zero");
         check(fields.get("double").asDouble() == Double.POSITIVE_INFINITY, "double");
         check(fields.get("string").asString().equals("a\0é玩家🌍"), "modified UTF");
-        check(fields.get("empty").asList().tag() == NbtTag.COMPOUND, "empty list type");
+        check(fields.get("empty").asList().kind() == DataKind.COMPOUND, "empty list type");
         check(fields.get("list").asList().values().get(1).asShort() == -2, "list");
         check(fields.get("nested").asCompound().get("x").asDouble() == -1.25, "nested");
         check(Arrays.equals(fields.get("bytes").asBytes(), new byte[] {Byte.MIN_VALUE, 0, Byte.MAX_VALUE}), "bytes");
@@ -71,33 +72,33 @@ public final class NbtBinaryProbe {
             reject(() -> NbtBinary.readNetwork(hex.parseHex(invalid), LIMITS));
         }
         byte[] wire = NbtBinary.writeNetwork(root.value());
-        reject(() -> NbtBinary.readNetwork(wire, new NbtBinary.Limits(wire.length - 1, 100)));
-        reject(() -> NbtBinary.readNetwork(wire, new NbtBinary.Limits(wire.length, 2)));
+        reject(() -> NbtBinary.readNetwork(wire, new DataLimits(wire.length - 1, 100)));
+        reject(() -> NbtBinary.readNetwork(wire, new DataLimits(wire.length, 2)));
         check(NbtBinary.readNetwork(hex.parseHex("0a0100017801010001780200"), LIMITS)
                 .asCompound().get("x").asByte() == 2, "duplicate names");
 
-        var raw = NbtValue.compound(Map.of("f", NbtValue.of(Float.intBitsToFloat(0x7fc01234)),
-                "d", NbtValue.of(Double.longBitsToDouble(0xfff8123456789abCL))));
+        var raw = DataValue.compound(Map.of("f", DataValue.of(Float.intBitsToFloat(0x7fc01234)),
+                "d", DataValue.of(Double.longBitsToDouble(0xfff8123456789abCL))));
         byte[] exact = NbtBinary.writeNetwork(raw);
         check(Arrays.equals(exact, NbtBinary.writeNetwork(NbtBinary.readNetwork(exact, LIMITS))), "NaN bits");
-        for (int i = 0; i < 511; i++) raw = NbtValue.compound(Map.of("x", raw));
+        for (int i = 0; i < 511; i++) raw = DataValue.compound(Map.of("x", raw));
         byte[] deep = NbtBinary.writeNetwork(raw);
         NbtBinary.readNetwork(deep, LIMITS);
-        var tooDeep = NbtValue.compound(Map.of("x", raw));
+        var tooDeep = DataValue.compound(Map.of("x", raw));
         reject(() -> NbtBinary.writeNetwork(tooDeep));
         byte[] overDepth = hex.parseHex("0a" + "0a0000".repeat(512) + "00".repeat(513));
         reject(() -> NbtBinary.readNetwork(overDepth, LIMITS));
-        var order = NbtValue.compound(Map.of("\uE000", NbtValue.of(1), "🌍", NbtValue.of(2)));
+        var order = DataValue.compound(Map.of("\uE000", DataValue.of(1), "🌍", DataValue.of(2)));
         byte[] ordered = NbtBinary.writeNetwork(order);
         check(hex.formatHex(ordered).startsWith("0a030003ee808000000001"), "scalar sort");
         reject(() -> NbtBinary.writeNamed(new NbtBinary.Named("\ud800", order)));
         var source = new int[] {1, 2};
-        var array = NbtValue.of(source);
+        var array = DataValue.of(source);
         source[0] = 3;
         array.asInts()[1] = 4;
-        check(array.equals(NbtValue.of(new int[] {1, 2})), "immutable arrays");
+        check(array.equals(DataValue.of(new int[] {1, 2})), "immutable arrays");
         try {
-            NbtValue.list(NbtTag.BYTE, List.of(NbtValue.of(1)));
+            DataValue.list(DataKind.BYTE, List.of(DataValue.of(1)));
             throw new AssertionError("Mixed list accepted");
         } catch (IllegalArgumentException expected) {
             // Exact tag matters even for numeric values.

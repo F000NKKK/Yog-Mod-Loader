@@ -1,6 +1,5 @@
-package dev.yog.data.nbt;
+package dev.yog.data;
 
-import dev.yog.data.YogData;
 
 import java.io.IOException;
 import java.util.ArrayDeque;
@@ -9,12 +8,12 @@ import java.util.HashMap;
 import java.util.List;
 
 /** Typed game values in ordinary Yog Data, with no embedded NBT or SNBT. */
-public final class NbtYData {
+public final class DataDocument {
     private static final int MAX_DEPTH = 512;
 
-    private NbtYData() {}
+    private DataDocument() {}
 
-    public static byte[] encode(NbtValue value, NbtBinary.Limits limits) throws IOException {
+    public static byte[] encode(DataValue value, DataLimits limits) throws IOException {
         var nodes = new ArrayList<Object>();
         push(value, 1, limits.maxValues(), nodes);
         byte[] bytes = YogData.encode(nodes);
@@ -22,7 +21,7 @@ public final class NbtYData {
         return bytes;
     }
 
-    public static NbtValue decode(byte[] bytes, NbtBinary.Limits limits) throws IOException {
+    public static DataValue decode(byte[] bytes, DataLimits limits) throws IOException {
         if (bytes.length > limits.maxBytes()) throw new IOException("YData byte limit");
         List<?> nodes;
         try {
@@ -41,8 +40,8 @@ public final class NbtYData {
 
     private static IOException invalid() { return new IOException("Invalid typed Yog Data value"); }
 
-    private static void depth(NbtTag tag, int depth) throws IOException {
-        if (depth > MAX_DEPTH && (tag == NbtTag.COMPOUND || tag == NbtTag.LIST)) {
+    private static void depth(DataKind tag, int depth) throws IOException {
+        if (depth > MAX_DEPTH && (tag == DataKind.COMPOUND || tag == DataKind.LIST)) {
             throw new IOException("YData depth limit");
         }
     }
@@ -54,8 +53,8 @@ public final class NbtYData {
         return text.startsWith("@") ? "@" + text : text;
     }
 
-    private static Object payload(NbtValue value) throws IOException {
-        return switch (value.tag()) {
+    private static Object payload(DataValue value) throws IOException {
+        return switch (value.kind()) {
             case END -> throw invalid();
             case BYTE -> (long) value.asByte();
             case SHORT -> (long) value.asShort();
@@ -67,7 +66,7 @@ public final class NbtYData {
             case BYTE_ARRAY -> value.payload();
             case INT_ARRAY -> YogData.listOf((int[]) value.payload());
             case LONG_ARRAY -> YogData.listOf((long[]) value.payload());
-            case LIST -> List.of((long) value.asList().tag().id, (long) value.asList().values().size());
+            case LIST -> List.of((long) value.asList().kind().id, (long) value.asList().values().size());
             case COMPOUND -> {
                 var keys = new ArrayList<>(value.asCompound().keySet());
                 keys.sort(NbtBinary::compareUnicode);
@@ -78,16 +77,16 @@ public final class NbtYData {
         };
     }
 
-    private record Pending(NbtValue value, int depth) {}
+    private record Pending(DataValue value, int depth) {}
 
-    private static void push(NbtValue root, int depth, int max, List<Object> nodes) throws IOException {
+    private static void push(DataValue root, int depth, int max, List<Object> nodes) throws IOException {
         var stack = new ArrayDeque<Pending>();
         stack.push(new Pending(root, depth));
         while (!stack.isEmpty()) {
             var pending = stack.pop();
             var value = pending.value();
-            depth(value.tag(), pending.depth());
-            int children = switch (value.tag()) {
+            depth(value.kind(), pending.depth());
+            int children = switch (value.kind()) {
                 case COMPOUND -> value.asCompound().size();
                 case LIST -> value.asList().values().size();
                 default -> 0;
@@ -96,14 +95,14 @@ public final class NbtYData {
                 throw new IOException("YData value limit");
             }
             Object data = payload(value);
-            nodes.add(List.of((long) value.tag().id, data));
+            nodes.add(List.of((long) value.kind().id, data));
             int next = pending.depth() + 1;
-            if (value.tag() == NbtTag.COMPOUND) {
+            if (value.kind() == DataKind.COMPOUND) {
                 var names = list(data);
                 for (int i = names.size() - 1; i >= 0; i--) {
                     stack.push(new Pending(value.asCompound().get(text(names.get(i))), next));
                 }
-            } else if (value.tag() == NbtTag.LIST) {
+            } else if (value.kind() == DataKind.LIST) {
                 var elements = value.asList().values();
                 for (int i = elements.size() - 1; i >= 0; i--) stack.push(new Pending(elements.get(i), next));
             }
@@ -130,8 +129,8 @@ public final class NbtYData {
         return integer(value, Long.MIN_VALUE, Long.MAX_VALUE);
     }
 
-    private static NbtTag tag(Object value) throws IOException {
-        var tag = NbtTag.fromId((int) integer(value, 0, 12));
+    private static DataKind tag(Object value) throws IOException {
+        var tag = DataKind.fromId((int) integer(value, 0, 12));
         if (tag == null) throw invalid();
         return tag;
     }
@@ -157,7 +156,7 @@ public final class NbtYData {
         return values;
     }
 
-    private record Subtree(NbtValue value, int depth) {}
+    private record Subtree(DataValue value, int depth) {}
 
     private static final class Decoder {
         private final ArrayDeque<Subtree> stack = new ArrayDeque<>();
@@ -168,28 +167,28 @@ public final class NbtYData {
             var tag = tag(row.get(0));
             Object value = row.get(1);
             depth = 0;
-            NbtValue decoded = switch (tag) {
+            DataValue decoded = switch (tag) {
                 case END -> throw invalid();
-                case BYTE -> NbtValue.of((byte) integer(value, Byte.MIN_VALUE, Byte.MAX_VALUE));
-                case SHORT -> NbtValue.of((short) integer(value, Short.MIN_VALUE, Short.MAX_VALUE));
-                case INT -> NbtValue.of((int) integer(value, Integer.MIN_VALUE, Integer.MAX_VALUE));
-                case LONG -> NbtValue.of(integer(value));
-                case FLOAT -> NbtValue.of(Float.intBitsToFloat((int) integer(value, Integer.MIN_VALUE, Integer.MAX_VALUE)));
-                case DOUBLE -> NbtValue.of(Double.longBitsToDouble(integer(value)));
-                case STRING -> NbtValue.of(text(value));
+                case BYTE -> DataValue.of((byte) integer(value, Byte.MIN_VALUE, Byte.MAX_VALUE));
+                case SHORT -> DataValue.of((short) integer(value, Short.MIN_VALUE, Short.MAX_VALUE));
+                case INT -> DataValue.of((int) integer(value, Integer.MIN_VALUE, Integer.MAX_VALUE));
+                case LONG -> DataValue.of(integer(value));
+                case FLOAT -> DataValue.of(Float.intBitsToFloat((int) integer(value, Integer.MIN_VALUE, Integer.MAX_VALUE)));
+                case DOUBLE -> DataValue.of(Double.longBitsToDouble(integer(value)));
+                case STRING -> DataValue.of(text(value));
                 case BYTE_ARRAY -> {
                     if (!(value instanceof byte[] bytes)) throw invalid();
-                    yield NbtValue.owned(bytes);
+                    yield DataValue.owned(bytes);
                 }
-                case INT_ARRAY -> NbtValue.owned(ints(value));
-                case LONG_ARRAY -> NbtValue.owned(longs(value));
+                case INT_ARRAY -> DataValue.owned(ints(value));
+                case LONG_ARRAY -> DataValue.owned(longs(value));
                 case COMPOUND -> compound(value);
                 case LIST -> elements(value);
             };
             stack.push(new Subtree(decoded, depth));
         }
 
-        private NbtValue pop() throws IOException {
+        private DataValue pop() throws IOException {
             var child = stack.poll();
             if (child == null) throw invalid();
             depth = Math.max(depth, child.depth() + 1);
@@ -197,29 +196,29 @@ public final class NbtYData {
             return child.value();
         }
 
-        private NbtValue compound(Object value) throws IOException {
+        private DataValue compound(Object value) throws IOException {
             var keys = list(value);
             if (keys.size() > stack.size()) throw invalid();
-            var fields = new HashMap<String, NbtValue>();
+            var fields = new HashMap<String, DataValue>();
             depth = 1;
             for (Object key : keys) {
                 if (fields.put(text(key), pop()) != null) throw invalid();
             }
-            return NbtValue.compound(fields);
+            return DataValue.compound(fields);
         }
 
-        private NbtValue elements(Object value) throws IOException {
+        private DataValue elements(Object value) throws IOException {
             var shape = pair(value);
             var kind = tag(shape.get(0));
             int count = (int) integer(shape.get(1), 0, stack.size());
-            var values = new ArrayList<NbtValue>();
+            var values = new ArrayList<DataValue>();
             depth = 1;
             for (int i = 0; i < count; i++) {
                 var child = pop();
-                if (child.tag() != kind) throw invalid();
+                if (child.kind() != kind) throw invalid();
                 values.add(child);
             }
-            return NbtValue.list(kind, values);
+            return DataValue.list(kind, values);
         }
     }
 }

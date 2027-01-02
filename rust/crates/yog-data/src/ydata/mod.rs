@@ -6,7 +6,7 @@ mod read;
 mod write;
 
 use crate::Value;
-use crate::nbt::{NbtReadLimits, NbtValue};
+use crate::{DataLimits, DataValue};
 use std::fmt;
 
 /// A typed value document could not be represented or decoded exactly.
@@ -40,7 +40,7 @@ impl std::error::Error for YDataError {
 const MAX_DEPTH: usize = 512;
 
 /// Encode a typed value as a Yog Data document, with no embedded NBT bytes.
-pub fn encode(value: &NbtValue, limits: NbtReadLimits) -> Result<Vec<u8>, YDataError> {
+pub fn encode(value: &DataValue, limits: DataLimits) -> Result<Vec<u8>, YDataError> {
     let model = write::model(value, limits)?;
     let bytes = crate::binary::encode(&model);
     if bytes.len() > limits.max_bytes {
@@ -50,7 +50,7 @@ pub fn encode(value: &NbtValue, limits: NbtReadLimits) -> Result<Vec<u8>, YDataE
 }
 
 /// Decode one typed Yog Data document, rejecting missing or surplus nodes.
-pub fn decode(bytes: &[u8], limits: NbtReadLimits) -> Result<NbtValue, YDataError> {
+pub fn decode(bytes: &[u8], limits: DataLimits) -> Result<DataValue, YDataError> {
     if bytes.len() > limits.max_bytes {
         return Err(YDataError::ByteLimit);
     }

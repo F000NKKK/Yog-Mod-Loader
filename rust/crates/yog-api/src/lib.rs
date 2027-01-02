@@ -60,6 +60,8 @@ pub use yog_data::Schema;
 pub use yog_data::nbt;
 /// Lossless text access to Minecraft SNBT compound snapshots.
 pub use yog_data::snbt;
+/// Canonical typed game data and its Yog Data document codec.
+pub use yog_data::{DataCompound, DataKind, DataLimits, DataList, DataValue, ydata};
 /// Typed dependency injection shared by native mods and Yog Script.
 pub use yog_di as di;
 /// The names Yog shares — kinds, namespaces, lang keys — for a mod to use as the loader does.

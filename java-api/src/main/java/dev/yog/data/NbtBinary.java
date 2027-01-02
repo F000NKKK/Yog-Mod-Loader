@@ -1,4 +1,4 @@
-package dev.yog.data.nbt;
+package dev.yog.data;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -13,24 +13,12 @@ import java.util.Map;
 /** Uncompressed big-endian NBT. The named and anonymous roots are distinct. */
 public final class NbtBinary {
     private static final int MAX_DEPTH = 512;
-    private static final int DEFAULT_BYTES = 16 * 1024 * 1024;
-    private static final int DEFAULT_VALUES = 1_000_000;
-
-    /** Bounds untrusted payloads before allocating collections. */
-    public record Limits(int maxBytes, int maxValues) {
-        public Limits {
-            if (maxBytes < 0 || maxValues < 0) throw new IllegalArgumentException("Negative NBT budget");
-        }
-
-        public static Limits defaults() { return new Limits(DEFAULT_BYTES, DEFAULT_VALUES); }
-    }
-
     /** Named file root, not used for anonymous network payloads. */
-    public record Named(String name, NbtValue value) {}
+    public record Named(String name, DataValue value) {}
 
     private NbtBinary() {}
 
-    public static NbtValue readNetwork(byte[] bytes, Limits limits) throws IOException {
+    public static DataValue readNetwork(byte[] bytes, DataLimits limits) throws IOException {
         var reader = new Reader(bytes, limits);
         reader.root();
         var value = reader.compound(1);
@@ -38,7 +26,7 @@ public final class NbtBinary {
         return value;
     }
 
-    public static Named readNamed(byte[] bytes, Limits limits) throws IOException {
+    public static Named readNamed(byte[] bytes, DataLimits limits) throws IOException {
         var reader = new Reader(bytes, limits);
         reader.root();
         var name = reader.string();
@@ -47,7 +35,7 @@ public final class NbtBinary {
         return new Named(name, value);
     }
 
-    public static byte[] writeNetwork(NbtValue value) throws IOException {
+    public static byte[] writeNetwork(DataValue value) throws IOException {
         var writer = new Writer();
         writer.compound(value, 1);
         return writer.bytes.toByteArray();
@@ -75,7 +63,7 @@ public final class NbtBinary {
         private final byte[] bytes;
         private int remainingValues;
 
-        Reader(byte[] bytes, Limits limits) throws IOException {
+        Reader(byte[] bytes, DataLimits limits) throws IOException {
             if (bytes.length > limits.maxBytes()) throw new IOException("NBT byte limit");
             this.bytes = bytes;
             input = new DataInputStream(new ByteArrayInputStream(bytes));
@@ -83,7 +71,7 @@ public final class NbtBinary {
         }
 
         void root() throws IOException {
-            if (tag() != NbtTag.COMPOUND) throw new IOException("NBT root must be compound");
+            if (tag() != DataKind.COMPOUND) throw new IOException("NBT root must be compound");
             consume();
         }
 
@@ -96,8 +84,8 @@ public final class NbtBinary {
             if (input.available() != 0) throw new IOException("Trailing NBT input");
         }
 
-        NbtTag tag() throws IOException {
-            var tag = NbtTag.fromId(input.readUnsignedByte());
+        DataKind tag() throws IOException {
+            var tag = DataKind.fromId(input.readUnsignedByte());
             if (tag == null) throw new IOException("Invalid NBT tag");
             return tag;
         }
@@ -125,51 +113,51 @@ public final class NbtBinary {
             return count;
         }
 
-        NbtValue compound(int depth) throws IOException {
+        DataValue compound(int depth) throws IOException {
             depth(depth);
-            var fields = new HashMap<String, NbtValue>();
-            for (var tag = tag(); tag != NbtTag.END; tag = tag()) {
+            var fields = new HashMap<String, DataValue>();
+            for (var tag = tag(); tag != DataKind.END; tag = tag()) {
                 fields.put(string(), value(tag, depth + 1));
             }
-            return NbtValue.compound(fields);
+            return DataValue.compound(fields);
         }
 
-        NbtValue list(int depth) throws IOException {
+        DataValue list(int depth) throws IOException {
             depth(depth);
             var tag = tag();
             int count = length(tag.minimumWidth);
-            if (count > remainingValues || tag == NbtTag.END && count != 0) {
+            if (count > remainingValues || tag == DataKind.END && count != 0) {
                 throw new IOException("Invalid NBT list length or value limit");
             }
-            var values = new ArrayList<NbtValue>();
+            var values = new ArrayList<DataValue>();
             for (int i = 0; i < count; i++) values.add(value(tag, depth + 1));
-            return NbtValue.list(tag, values);
+            return DataValue.list(tag, values);
         }
 
-        NbtValue intArray() throws IOException {
+        DataValue intArray() throws IOException {
             var values = new int[length(Integer.BYTES)];
             for (int i = 0; i < values.length; i++) values[i] = input.readInt();
-            return NbtValue.owned(values);
+            return DataValue.owned(values);
         }
 
-        NbtValue longArray() throws IOException {
+        DataValue longArray() throws IOException {
             var values = new long[length(Long.BYTES)];
             for (int i = 0; i < values.length; i++) values[i] = input.readLong();
-            return NbtValue.owned(values);
+            return DataValue.owned(values);
         }
 
-        NbtValue value(NbtTag tag, int depth) throws IOException {
+        DataValue value(DataKind tag, int depth) throws IOException {
             consume();
             return switch (tag) {
                 case END -> throw new IOException("NBT End is not a value");
-                case BYTE -> NbtValue.of(input.readByte());
-                case SHORT -> NbtValue.of(input.readShort());
-                case INT -> NbtValue.of(input.readInt());
-                case LONG -> NbtValue.of(input.readLong());
-                case FLOAT -> NbtValue.of(input.readFloat());
-                case DOUBLE -> NbtValue.of(input.readDouble());
-                case BYTE_ARRAY -> NbtValue.owned(input.readNBytes(length(Byte.BYTES)));
-                case STRING -> NbtValue.of(string());
+                case BYTE -> DataValue.of(input.readByte());
+                case SHORT -> DataValue.of(input.readShort());
+                case INT -> DataValue.of(input.readInt());
+                case LONG -> DataValue.of(input.readLong());
+                case FLOAT -> DataValue.of(input.readFloat());
+                case DOUBLE -> DataValue.of(input.readDouble());
+                case BYTE_ARRAY -> DataValue.owned(input.readNBytes(length(Byte.BYTES)));
+                case STRING -> DataValue.of(string());
                 case LIST -> list(depth);
                 case COMPOUND -> compound(depth);
                 case INT_ARRAY -> intArray();
@@ -183,7 +171,7 @@ public final class NbtBinary {
         private final DataOutputStream output = new DataOutputStream(bytes);
 
         Writer() throws IOException {
-            output.writeByte(NbtTag.COMPOUND.id);
+            output.writeByte(DataKind.COMPOUND.id);
         }
 
         void string(String value) throws IOException {
@@ -191,23 +179,23 @@ public final class NbtBinary {
             output.writeUTF(value);
         }
 
-        void compound(NbtValue value, int depth) throws IOException {
+        void compound(DataValue value, int depth) throws IOException {
             depth(depth);
-            if (value.tag() != NbtTag.COMPOUND) throw new IOException("NBT compound required");
+            if (value.kind() != DataKind.COMPOUND) throw new IOException("NBT compound required");
             // Rust's BTreeMap orders UTF-8 lexicographically, i.e. by Unicode scalar.
             var entries = new ArrayList<>(value.asCompound().entrySet());
             entries.sort(Map.Entry.comparingByKey(NbtBinary::compareUnicode));
             for (var entry : entries) {
-                output.writeByte(entry.getValue().tag().id);
+                output.writeByte(entry.getValue().kind().id);
                 string(entry.getKey());
                 value(entry.getValue(), depth + 1);
             }
-            output.writeByte(NbtTag.END.id);
+            output.writeByte(DataKind.END.id);
         }
 
-        void list(NbtValue.Elements list, int depth) throws IOException {
+        void list(DataList list, int depth) throws IOException {
             depth(depth);
-            output.writeByte(list.tag().id);
+            output.writeByte(list.kind().id);
             output.writeInt(list.values().size());
             for (var value : list.values()) value(value, depth + 1);
         }
@@ -227,8 +215,8 @@ public final class NbtBinary {
             for (long value : values) output.writeLong(value);
         }
 
-        void value(NbtValue value, int depth) throws IOException {
-            switch (value.tag()) {
+        void value(DataValue value, int depth) throws IOException {
+            switch (value.kind()) {
                 case END -> throw new IOException("NBT End is not a value");
                 case BYTE -> output.writeByte(value.asByte());
                 case SHORT -> output.writeShort(value.asShort());

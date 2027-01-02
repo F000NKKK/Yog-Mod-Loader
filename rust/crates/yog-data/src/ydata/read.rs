@@ -1,14 +1,14 @@
 use super::{MAX_DEPTH, YDataError, list};
 use crate::Value;
-use crate::nbt::{NbtCompound, NbtList, NbtReadLimits, NbtTag, NbtValue};
+use crate::{DataCompound, DataKind, DataLimits, DataList, DataValue};
 
 /// A completed subtree and its maximum container depth.
 struct Subtree {
-    value: NbtValue,
+    value: DataValue,
     depth: usize,
 }
 
-pub(super) fn model(value: Value, limits: NbtReadLimits) -> Result<NbtValue, YDataError> {
+pub(super) fn model(value: Value, limits: DataLimits) -> Result<DataValue, YDataError> {
     let nodes = list(value)?;
     if nodes.len() > limits.max_values {
         return Err(YDataError::ValueLimit);
@@ -34,8 +34,8 @@ fn integer<T: TryFrom<i64>>(value: Value) -> Result<T, YDataError> {
     }
 }
 
-fn tag(value: Value) -> Result<NbtTag, YDataError> {
-    NbtTag::from_id(integer(value)?).ok_or(YDataError::Invalid)
+fn tag(value: Value) -> Result<DataKind, YDataError> {
+    DataKind::from_id(integer(value)?).ok_or(YDataError::Invalid)
 }
 
 fn text(value: Value) -> Result<String, YDataError> {
@@ -60,7 +60,7 @@ fn array<T: TryFrom<i64>>(value: Value) -> Result<Vec<T>, YDataError> {
     list(value)?.into_iter().map(integer).collect()
 }
 
-fn pop(stack: &mut Vec<Subtree>, depth: &mut usize) -> Result<NbtValue, YDataError> {
+fn pop(stack: &mut Vec<Subtree>, depth: &mut usize) -> Result<DataValue, YDataError> {
     let tree = stack.pop().ok_or(YDataError::Invalid)?;
     *depth = (*depth).max(tree.depth + 1);
     if *depth > MAX_DEPTH {
@@ -73,12 +73,12 @@ fn compound(
     keys: Value,
     stack: &mut Vec<Subtree>,
     depth: &mut usize,
-) -> Result<NbtValue, YDataError> {
+) -> Result<DataValue, YDataError> {
     let keys = list(keys)?;
     if keys.len() > stack.len() {
         return Err(YDataError::Invalid);
     }
-    let mut fields = NbtCompound::new();
+    let mut fields = DataCompound::new();
     *depth = 1;
     for key in keys {
         let key = text(key)?;
@@ -87,14 +87,14 @@ fn compound(
             return Err(YDataError::Invalid);
         }
     }
-    Ok(NbtValue::Compound(fields))
+    Ok(DataValue::Compound(fields))
 }
 
 fn elements(
     payload: Value,
     stack: &mut Vec<Subtree>,
     depth: &mut usize,
-) -> Result<NbtValue, YDataError> {
+) -> Result<DataValue, YDataError> {
     let [kind, count] = pair(payload)?;
     let kind = tag(kind)?;
     let count: usize = integer(count)?;
@@ -105,13 +105,13 @@ fn elements(
     let mut values = Vec::with_capacity(count);
     for _ in 0..count {
         let child = pop(stack, depth)?;
-        if child.tag() != kind {
+        if child.kind() != kind {
             return Err(YDataError::Invalid);
         }
         values.push(child);
     }
-    NbtList::new(kind, values)
-        .map(NbtValue::List)
+    DataList::new(kind, values)
+        .map(DataValue::List)
         .ok_or(YDataError::Invalid)
 }
 
@@ -119,20 +119,20 @@ fn read(node: Value, stack: &mut Vec<Subtree>) -> Result<Subtree, YDataError> {
     let [kind, payload] = pair(node)?;
     let mut depth = 0;
     let value = match tag(kind)? {
-        NbtTag::End => return Err(YDataError::Invalid),
-        NbtTag::Byte => NbtValue::Byte(integer(payload)?),
-        NbtTag::Short => NbtValue::Short(integer(payload)?),
-        NbtTag::Int => NbtValue::Int(integer(payload)?),
-        NbtTag::Long => NbtValue::Long(integer(payload)?),
-        NbtTag::Float => {
-            NbtValue::Float(f32::from_ne_bytes(integer::<i32>(payload)?.to_ne_bytes()))
+        DataKind::End => return Err(YDataError::Invalid),
+        DataKind::Byte => DataValue::Byte(integer(payload)?),
+        DataKind::Short => DataValue::Short(integer(payload)?),
+        DataKind::Int => DataValue::Int(integer(payload)?),
+        DataKind::Long => DataValue::Long(integer(payload)?),
+        DataKind::Float => {
+            DataValue::Float(f32::from_ne_bytes(integer::<i32>(payload)?.to_ne_bytes()))
         }
-        NbtTag::Double => {
-            NbtValue::Double(f64::from_ne_bytes(integer::<i64>(payload)?.to_ne_bytes()))
+        DataKind::Double => {
+            DataValue::Double(f64::from_ne_bytes(integer::<i64>(payload)?.to_ne_bytes()))
         }
-        NbtTag::String => NbtValue::String(text(payload)?),
-        NbtTag::ByteArray => match payload {
-            Value::Bytes(bytes) => NbtValue::ByteArray(
+        DataKind::String => DataValue::String(text(payload)?),
+        DataKind::ByteArray => match payload {
+            Value::Bytes(bytes) => DataValue::ByteArray(
                 bytes
                     .into_iter()
                     .map(|byte| i8::from_ne_bytes([byte]))
@@ -140,10 +140,10 @@ fn read(node: Value, stack: &mut Vec<Subtree>) -> Result<Subtree, YDataError> {
             ),
             _ => return Err(YDataError::Invalid),
         },
-        NbtTag::IntArray => NbtValue::IntArray(array(payload)?),
-        NbtTag::LongArray => NbtValue::LongArray(array(payload)?),
-        NbtTag::Compound => compound(payload, stack, &mut depth)?,
-        NbtTag::List => elements(payload, stack, &mut depth)?,
+        DataKind::IntArray => DataValue::IntArray(array(payload)?),
+        DataKind::LongArray => DataValue::LongArray(array(payload)?),
+        DataKind::Compound => compound(payload, stack, &mut depth)?,
+        DataKind::List => elements(payload, stack, &mut depth)?,
     };
     Ok(Subtree { value, depth })
 }

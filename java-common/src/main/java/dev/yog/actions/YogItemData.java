@@ -5,8 +5,8 @@ import dev.yog.YogNames;
 import dev.yog.YogServiceHost;
 import dev.yog.bus.YogTypes;
 import dev.yog.data.YogItemTag;
-import dev.yog.data.nbt.NbtTag;
-import dev.yog.data.nbt.NbtValue;
+import dev.yog.data.DataKind;
+import dev.yog.data.DataValue;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
@@ -31,7 +31,7 @@ public final class YogItemData {
     public static YogTypes.Record of(ItemStack stack, String key) {
         try {
             var value = YogItemTag.field(stack, YogNames.Ns.YOG, key);
-            return value != null && value.tag() == NbtTag.BYTE_ARRAY ? new YogTypes.Record(value.asBytes()) : null;
+            return value != null && value.kind() == DataKind.BYTE_ARRAY ? new YogTypes.Record(value.asBytes()) : null;
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -45,7 +45,7 @@ public final class YogItemData {
     /** Store a record in the same typed namespace used by server and client reads. */
     public static boolean put(ItemStack stack, String key, byte[] bytes) {
         try {
-            return YogItemTag.putField(stack, YogNames.Ns.YOG, key, NbtValue.of(bytes));
+            return YogItemTag.putField(stack, YogNames.Ns.YOG, key, DataValue.of(bytes));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

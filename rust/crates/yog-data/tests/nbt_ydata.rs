@@ -202,3 +202,31 @@ fn exact_java_vectors() {
     }
     assert_eq!(output, include_str!("fixtures/nbt_ydata.tsv"));
 }
+
+#[test]
+fn public_data_model_is_the_same_value_in_every_adapter() {
+    use yog_data::{DataCompound, DataKind, DataLimits, DataList, DataValue, ydata};
+    let fields = DataCompound::from([
+        ("name".into(), DataValue::String("block".into())),
+        ("count".into(), DataValue::Int(7)),
+        (
+            "empty".into(),
+            DataValue::List(DataList::new(DataKind::Long, vec![]).unwrap()),
+        ),
+    ]);
+    let value = DataValue::Compound(fields);
+    assert_eq!(value.kind(), DataKind::Compound);
+    assert_eq!(
+        value.field("name").and_then(DataValue::as_str),
+        Some("block")
+    );
+    assert_eq!(value.field("missing"), None);
+    assert_eq!(value.field("count").and_then(DataValue::as_str), None);
+    assert_eq!(DataValue::Int(1).into_compound(), Err(DataValue::Int(1)));
+    let encoded = ydata::encode(&value, DataLimits::default()).unwrap();
+    let decoded = ydata::decode(&encoded, DataLimits::default()).unwrap();
+    let fields = decoded.into_compound().unwrap();
+    // NBT is an adapter only. No conversion to a second value tree.
+    let bytes = write_network(&fields).unwrap();
+    assert_eq!(read_network(&bytes, DataLimits::default()).unwrap(), fields);
+}
