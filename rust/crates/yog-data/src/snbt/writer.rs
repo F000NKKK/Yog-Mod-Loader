@@ -40,6 +40,13 @@ pub fn write_modern_value(value: &NbtValue) -> Result<String, SnbtWriteError> {
     Ok(output)
 }
 
+/// Write a borrowed root compound through the same writer as a root value.
+pub(crate) fn write_compound(fields: &NbtCompound, modern: bool) -> Result<String, SnbtWriteError> {
+    let mut output = String::new();
+    emit_compound(&mut output, fields, 1, modern)?;
+    Ok(output)
+}
+
 fn emit(
     output: &mut String,
     value: &NbtValue,

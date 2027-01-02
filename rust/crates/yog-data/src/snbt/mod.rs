@@ -15,3 +15,5 @@ mod writer;
 pub use compound::SnbtCompound;
 pub use parser::{SnbtError, SnbtErrorKind, read_modern_value, read_value};
 pub use writer::{SnbtWriteError, write_modern_value, write_value};
+
+pub(crate) use writer::write_compound;

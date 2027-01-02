@@ -56,6 +56,13 @@ remaining game-owned data should likewise hide SNBT strings/bytes; the
 Yog Script host binding and migration of legacy game-data calls are not
 completed by these codecs.
 
+At a transport boundary, `nbt::NbtCompoundEncoding` decodes and encodes the
+same typed compound for anonymous network NBT, classic SNBT or modern SNBT.
+The host selects the encoding explicitly; there is no fallback between
+dialects. Encoding borrows the compound without cloning its tree. Named file
+roots and compression remain separate. Existing raw game-service calls have
+not yet been migrated to this boundary.
+
 ## Source and verification
 
 From the repository’s rust/ directory:

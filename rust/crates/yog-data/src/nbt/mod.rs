@@ -6,10 +6,12 @@
 //! rejected rather than adopting a version-specific permissive interpretation.
 
 mod codec;
+mod encoding;
 mod text;
 mod value;
 
 pub use codec::{
     NbtError, NbtErrorKind, NbtReadLimits, read_named, read_network, write_named, write_network,
 };
+pub use encoding::{NbtCompoundEncoding, NbtCompoundError};
 pub use value::{NbtCompound, NbtList, NbtTag, NbtValue};
