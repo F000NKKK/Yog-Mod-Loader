@@ -22,7 +22,7 @@ rustup target add "$host" --toolchain "$channel"
 bash scripts/check-native-workers.sh
 ```
 
-If you have no Mac, the optional **Native worker release checks** workflow can run a manual diagnostic for a specified source SHA when a runner becomes available. It does not publish anything.
+If you have no Mac, the optional **Native worker release checks** workflow can run a manual diagnostic for the selected branch or tag when a runner becomes available. It does not publish anything.
 
 ## Native runtime and ordinary Loader JAR
 

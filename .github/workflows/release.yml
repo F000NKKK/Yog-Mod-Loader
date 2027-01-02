@@ -11,8 +11,10 @@ on:
     tags: ["[0-9]+.[0-9]+.[0-9]+*"]
     paths:
       - "version.properties"
+      - "installer/substrate-data-revision.txt"
       - "installer/loader_sdk.py"
       - "installer/test_loader_sdk.py"
+      - "installer/sync_substrate_revision.py"
       - "installer/catalog.toml"
       - "java-api/substrate.gradle"
       - "docs/releases/**"
@@ -47,7 +49,9 @@ jobs:
   preflight:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Verify the checked-in dependency pins
+        run: python3 installer/sync_substrate_revision.py --check
       - name: Verify the reviewed binary release request policy
         run: python3 scripts/test-binary-release-request.py
       - name: Verify the runtime artifact merge policy
@@ -70,7 +74,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -92,9 +96,7 @@ jobs:
           bash scripts/prepare-zig-darwin-sdk.sh "$RUNNER_TEMP/zig-x86_64-linux-${ZIG_VERSION}/lib" "$RUNNER_TEMP/yog-zig-darwin-sdk"
           echo "YOG_ZIG_DARWIN_SDK=$RUNNER_TEMP/yog-zig-darwin-sdk" >> "$GITHUB_ENV"
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
+      # Release builds deliberately start with uncached dependencies.
 
       # Natives into every loader, their debug info zipped apart.
       - name: Build Linux and macOS runtimes (cross-link Darwin)
@@ -125,17 +127,14 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Windows host toolchain (GNU)
         shell: bash
         run: rustup set default-host x86_64-pc-windows-gnu
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-          key: runtime-windows-gnu
+      # Release builds deliberately start with uncached dependencies.
       - name: Build Windows runtime with native Cargo and split debug information
         shell: pwsh
         run: ./scripts/build-runtime-windows.ps1
@@ -149,7 +148,7 @@ jobs:
     needs: [runtime-linux, runtime-windows]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -197,23 +196,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # Substrate Data's Java port, compiled into every jar
       # (java-api/substrate.gradle): where a developer's checkout has it,
       # ../../Substrate-Data.
-      - name: Read pinned Substrate Data revision
-        id: substrate-revision
-        shell: bash
-        run: |
-          revision=$(cat installer/substrate-data-revision.txt)
-          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-          echo "sha=$revision" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: F000NKKK/Substrate-Data
-          ref: ${{ steps.substrate-revision.outputs.sha }}
+          ref: c0e8a60423ceed31f869a7fbf9c46946e95532d8
           path: substrate-data
+          persist-credentials: false
+      - name: Verify the reviewed Substrate Data pin
+        shell: bash
+        run: test "$(git -C substrate-data rev-parse HEAD)" = "$(cat installer/substrate-data-revision.txt)"
       - name: Substrate Data beside the loader, as on a developer's machine
         run: ln -s "$GITHUB_WORKSPACE/substrate-data" "$GITHUB_WORKSPACE/../../Substrate-Data"
 
@@ -232,29 +230,7 @@ jobs:
           name: natives
           path: ${{ matrix.loader }}/src/main/resources/natives/
 
-      # Forge's Mavenizer downloads and transforms dependencies one by one.
-      # Keep its dependency cache even when a later network read fails.
-      # A unique key prevents a previously saved partial snapshot from masking
-      # the newer cache, and the prefix is isolated by loader, MC and inputs.
-      - uses: actions/cache@v6
-        if: matrix.loader != 'forge'
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ matrix.loader }}-${{ matrix.mc }}-${{ hashFiles(format('{0}/versions/{1}.properties', matrix.loader, matrix.mc)) }}
-
-      - uses: actions/cache/restore@v6
-        if: matrix.loader == 'forge'
-        id: forge-cache
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-forge-${{ matrix.mc }}-${{ hashFiles(format('forge/versions/{0}.properties', matrix.mc), 'forge/**/build.gradle', 'forge/**/settings.gradle', 'forge/**/gradle.properties', 'forge/**/gradle-wrapper.properties') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            gradle-forge-${{ matrix.mc }}-${{ hashFiles(format('forge/versions/{0}.properties', matrix.mc), 'forge/**/build.gradle', 'forge/**/settings.gradle', 'forge/**/gradle.properties', 'forge/**/gradle-wrapper.properties') }}-
-
+      # Do not restore or save shared caches for release artifacts.
       - name: Build the jar
         id: build-jar
         env:
@@ -266,15 +242,6 @@ jobs:
           set -euo pipefail
           bash scripts/build-release-jar.sh "${{ matrix.loader }}" "${{ matrix.mc }}"
 
-      - name: Preserve Forge dependency cache
-        if: always() && !cancelled() && matrix.loader == 'forge' && steps.forge-cache.outcome == 'success' && steps.build-jar.outcome != 'skipped' && steps.forge-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ steps.forge-cache.outputs.cache-primary-key }}
-
       - uses: actions/upload-artifact@v7
         with:
           name: jar-${{ matrix.loader }}-${{ matrix.mc }}
@@ -285,22 +252,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Read pinned Substrate Data revision
-        id: substrate-revision
-        shell: bash
-        run: |
-          revision=$(cat installer/substrate-data-revision.txt)
-          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-          echo "sha=$revision" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: F000NKKK/Substrate-Data
-          ref: ${{ steps.substrate-revision.outputs.sha }}
+          ref: c0e8a60423ceed31f869a7fbf9c46946e95532d8
           path: substrate-data
           persist-credentials: false
+      - name: Verify the reviewed Substrate Data pin
+        shell: bash
+        run: test "$(git -C substrate-data rev-parse HEAD)" = "$(cat installer/substrate-data-revision.txt)"
       - run: ln -s "$GITHUB_WORKSPACE/substrate-data" "$GITHUB_WORKSPACE/../../Substrate-Data"
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: "21" }
@@ -319,8 +282,6 @@ jobs:
   native-workers:
     if: github.ref_type == 'tag'
     uses: ./.github/workflows/native-worker-tests.yml
-    with:
-      source_sha: ${{ github.sha }}
 
   release:
     if: github.ref_type == 'tag'
@@ -329,7 +290,9 @@ jobs:
       contents: write
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v8
         with:

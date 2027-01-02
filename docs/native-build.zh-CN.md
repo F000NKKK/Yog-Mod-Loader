@@ -22,7 +22,7 @@ rustup target add "$host" --toolchain "$channel"
 bash scripts/check-native-workers.sh
 ```
 
-如没有 Mac，可在有运行器时手动触发 **Native worker release checks**，指定源码 SHA。不会发布。
+如没有 Mac，可在有运行器时手动触发 **Native worker release checks**，选择分支或标签。不会发布。
 
 ## 本机运行库与标准 Loader JAR
 

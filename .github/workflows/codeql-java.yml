@@ -19,7 +19,9 @@ jobs:
     outputs:
       hosts: ${{ steps.hosts.outputs.hosts }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - id: hosts
         run: |
           hosts=$(python3 scripts/codeql-java-matrix.py)
@@ -37,19 +39,16 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix.outputs.hosts) }}
     steps:
-      - uses: actions/checkout@v7
-      - name: Read pinned Substrate Data revision
-        id: substrate-revision
-        shell: bash
-        run: |
-          revision=$(cat installer/substrate-data-revision.txt)
-          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-          echo "sha=$revision" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: F000NKKK/Substrate-Data
-          ref: ${{ steps.substrate-revision.outputs.sha }}
+          ref: c0e8a60423ceed31f869a7fbf9c46946e95532d8
           path: substrate-data
+          persist-credentials: false
+      - name: Verify the reviewed Substrate Data pin
+        shell: bash
+        run: test "$(git -C substrate-data rev-parse HEAD)" = "$(cat installer/substrate-data-revision.txt)"
       - name: Locate shared Java sources
         run: ln -s "$GITHUB_WORKSPACE/substrate-data" "$GITHUB_WORKSPACE/../../Substrate-Data"
       - uses: actions/setup-java@v6
@@ -84,7 +83,7 @@ jobs:
       matrix:
         language: [rust, python, actions]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Rust toolchain for analysis
         if: matrix.language == 'rust'
         run: rustup show active-toolchain || rustup toolchain install

@@ -22,7 +22,7 @@ rustup target add "$host" --toolchain "$channel"
 bash scripts/check-native-workers.sh
 ```
 
-Если Mac недоступен, workflow **Native worker release checks** можно вручную запустить для конкретного SHA при появлении раннера. Публикация при этом не выполняется.
+Если Mac недоступен, workflow **Native worker release checks** можно вручную запустить для выбранной ветки или тега при появлении раннера. Публикация при этом не выполняется.
 
 ## Нативная библиотека и обычный JAR загрузчика
 

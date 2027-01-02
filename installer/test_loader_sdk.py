@@ -7,6 +7,7 @@ from unittest.mock import patch
 import zipfile
 
 import loader_sdk as sdk
+import sync_substrate_revision as pins
 
 
 def commit(root: Path) -> str:
@@ -30,9 +31,10 @@ def fixture_jar(path: Path, major: int = 61, complete: bool = True) -> None:
 
 class LoaderSdkTest(unittest.TestCase):
     def test_java_port_checkout_and_sdk_share_one_revision(self):
+        self.assertEqual(pins.synchronize(sdk.ROOT, check=True), 4)
         self.assertRegex(sdk.SUBSTRATE_REVISION, r"^[0-9a-f]{40}$")
         checkout = "repository: F000NKKK/Substrate-Data"
-        ref = "ref: ${{ steps.substrate-revision.outputs.sha }}"
+        ref = f"ref: {sdk.SUBSTRATE_REVISION}"
         count = 0
         for workflow in (sdk.ROOT / ".github/workflows").glob("*.yml"):
             source = workflow.read_text(encoding="utf-8")
@@ -44,6 +46,32 @@ class LoaderSdkTest(unittest.TestCase):
                              source.count("cat installer/substrate-data-revision.txt"),
                              workflow.name)
         self.assertGreaterEqual(count, 4)
+
+    def test_reviewed_pin_generation_rejects_drift(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "installer").mkdir()
+            (root / ".github/workflows").mkdir(parents=True)
+            revision = root / "installer/substrate-data-revision.txt"
+            revision.write_text("a" * 40 + "\n")
+            path = root / ".github/workflows/release.yml"
+            path.write_text(("repository: F000NKKK/Substrate-Data\n  ref: " + "b" * 40 + "\n") * 4)
+            with self.assertRaises(ValueError):
+                pins.synchronize(root, check=True)
+            self.assertEqual(pins.synchronize(root, check=False), 4)
+            self.assertEqual(pins.synchronize(root, check=True), 4)
+            self.assertNotIn("b" * 40, path.read_text())
+            revision.write_text("master")
+            with self.assertRaises(ValueError):
+                pins.synchronize(root, check=False)
+
+    def test_release_and_native_diagnostics_do_not_use_shared_cache(self):
+        for name in ("release.yml", "native-worker-tests.yml", "publish-binary-release.yml", "publish-crates.yml"):
+            workflow = (sdk.ROOT / ".github/workflows" / name).read_text()
+            self.assertNotRegex(workflow, r"uses: (?:actions/cache|Swatinem/rust-cache)")
+        native = (sdk.ROOT / ".github/workflows/native-worker-tests.yml").read_text()
+        self.assertNotIn("inputs.source_sha", native)
+        self.assertEqual(native.count("ref: ${{ github.sha }}"), 2)
 
     def test_exact_sources_api_and_data_are_delivered_under_one_root(self):
         with tempfile.TemporaryDirectory() as temp:

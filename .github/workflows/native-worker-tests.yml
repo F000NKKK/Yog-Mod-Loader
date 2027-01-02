@@ -1,17 +1,9 @@
 name: Native worker release checks
 
+# Diagnose the workflow's selected ref, never a separate arbitrary checkout.
 on:
   workflow_call:
-    inputs:
-      source_sha:
-        required: true
-        type: string
   workflow_dispatch:
-    inputs:
-      source_sha:
-        description: Exact source commit to diagnose on a real Mac (no publication)
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -27,17 +19,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.source_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Windows host toolchain (GNU)
         if: runner.os == 'Windows'
         shell: bash
         run: rustup set default-host x86_64-pc-windows-gnu
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
       - name: Actual native IPC and managed CLI
         shell: bash
         run: bash scripts/check-native-workers.sh
@@ -59,13 +48,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.source_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
       - name: Native Clippy and worker tests
         shell: bash
         run: |

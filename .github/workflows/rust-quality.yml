@@ -6,6 +6,9 @@ on:
     paths:
       - "rust/**"
       - "java-api/**"
+      - "installer/substrate-data-revision.txt"
+      - "installer/test_loader_sdk.py"
+      - "installer/sync_substrate_revision.py"
       - "rust-toolchain.toml"
       - "version.properties"
       - "docs/releases/**"
@@ -27,6 +30,9 @@ on:
     paths:
       - "rust/**"
       - "java-api/**"
+      - "installer/substrate-data-revision.txt"
+      - "installer/test_loader_sdk.py"
+      - "installer/sync_substrate_revision.py"
       - "rust-toolchain.toml"
       - "version.properties"
       - "docs/releases/**"
@@ -67,9 +73,11 @@ jobs:
         shell: bash
         working-directory: rust
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Verify the checked-in dependency pins
+        run: python3 ../installer/sync_substrate_revision.py --check
       - name: README versions and offline API fallback
         run: python3 scripts/sync-release-docs.py --check
       - name: Crate release batch planner
@@ -106,7 +114,7 @@ jobs:
         shell: bash
         working-directory: rust
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Windows host toolchain (GNU)
@@ -166,7 +174,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@v2
@@ -181,30 +189,23 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Read pinned Substrate Data revision
-        id: substrate-revision
-        shell: bash
-        run: |
-          revision=$(cat installer/substrate-data-revision.txt)
-          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-          echo "sha=$revision" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: F000NKKK/Substrate-Data
-          ref: ${{ steps.substrate-revision.outputs.sha }}
+          ref: c0e8a60423ceed31f869a7fbf9c46946e95532d8
           path: substrate-data
           persist-credentials: false
+      - name: Verify the reviewed Substrate Data pin
+        shell: bash
+        run: test "$(git -C substrate-data rev-parse HEAD)" = "$(cat installer/substrate-data-revision.txt)"
       - run: ln -s "$GITHUB_WORKSPACE/substrate-data" "$GITHUB_WORKSPACE/../../Substrate-Data"
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: "21" }
       - name: Build the Java 17 API and exercise host logging and activation
         run: ./fabric/gradlew --no-daemon -p "$GITHUB_WORKSPACE/java-api" -Pjava_release=17 jar hostLogProbe onceCycleProbe
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
       - name: Install media fixture tools
         run: |
           sudo apt-get update
