@@ -1,8 +1,11 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    hash::{Hash, Hasher},
+};
 
 /// Exact value kinds common to Minecraft data adapters and Yog Data.
 /// The assigned discriminants preserve the established game-data schema.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[repr(u8)]
 pub enum DataKind {
     End = 0,
@@ -58,7 +61,9 @@ pub type DataCompound = BTreeMap<String, DataValue>;
 
 /// A lossless game-data value, independent of Minecraft storage encoding.
 /// End marks an untyped empty list; it is not itself a value.
-#[derive(Clone, Debug, PartialEq)]
+/// Equality compares exact stored values, including floating-point bit patterns.
+/// This is distinct from arithmetic floating-point comparison.
+#[derive(Clone, Debug)]
 pub enum DataValue {
     Byte(i8),
     Short(i16),
@@ -133,8 +138,50 @@ impl DataValue {
     }
 }
 
+impl PartialEq for DataValue {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Byte(a), Self::Byte(b)) => a == b,
+            (Self::Short(a), Self::Short(b)) => a == b,
+            (Self::Int(a), Self::Int(b)) => a == b,
+            (Self::Long(a), Self::Long(b)) => a == b,
+            (Self::Float(a), Self::Float(b)) => a.to_bits() == b.to_bits(),
+            (Self::Double(a), Self::Double(b)) => a.to_bits() == b.to_bits(),
+            (Self::ByteArray(a), Self::ByteArray(b)) => a == b,
+            (Self::String(a), Self::String(b)) => a == b,
+            (Self::List(a), Self::List(b)) => a == b,
+            (Self::Compound(a), Self::Compound(b)) => a == b,
+            (Self::IntArray(a), Self::IntArray(b)) => a == b,
+            (Self::LongArray(a), Self::LongArray(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for DataValue {}
+
+impl Hash for DataValue {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.kind().hash(state);
+        match self {
+            Self::Byte(value) => value.hash(state),
+            Self::Short(value) => value.hash(state),
+            Self::Int(value) => value.hash(state),
+            Self::Long(value) => value.hash(state),
+            Self::Float(value) => value.to_bits().hash(state),
+            Self::Double(value) => value.to_bits().hash(state),
+            Self::ByteArray(value) => value.hash(state),
+            Self::String(value) => value.hash(state),
+            Self::List(value) => value.hash(state),
+            Self::Compound(value) => value.hash(state),
+            Self::IntArray(value) => value.hash(state),
+            Self::LongArray(value) => value.hash(state),
+        }
+    }
+}
+
 /// A homogeneous data list. An empty list retains its declared element type.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct DataList {
     tag: DataKind,
     values: Vec<DataValue>,

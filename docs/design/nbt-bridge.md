@@ -161,3 +161,10 @@ The canonical model regression passes 55 Rust tests and a full
 real Minecraft 26.2 ItemStack YData round trips, including retention
 of damage components. No Minecraft world or generated player-service
 dispatch is involved in that stack-level probe.
+
+Canonical `DataValue` equality and collection keys compare the exact stored
+kind and value recursively. Floating-point fields use their raw bits: positive
+and negative zero remain distinct, and different NaN payloads remain distinct.
+Equal NaN payloads compare equal. This applies to typed game data, not to the
+language's ordinary arithmetic floating-point operators. Rust and Java use their
+own hash implementations but both respect exact value equality.

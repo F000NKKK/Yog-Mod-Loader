@@ -8,6 +8,8 @@ import java.util.Objects;
 /**
  * An immutable typed game value, independent of Minecraft storage encoding.
  * The value kind preserves numeric width, primitive arrays and typed empty lists.
+ * Equality compares exact stored values, including floating-point bit patterns,
+ * rather than arithmetic floating-point equality.
  */
 public final class DataValue {
     private final DataKind tag;
@@ -68,11 +70,18 @@ public final class DataValue {
     Object payload() { return payload; }
 
     @Override public boolean equals(Object other) {
-        return other instanceof DataValue value && tag == value.tag && Objects.deepEquals(payload, value.payload);
+        if (!(other instanceof DataValue value) || tag != value.tag) return false;
+        return switch (tag) {
+            case FLOAT -> Float.floatToRawIntBits(asFloat()) == Float.floatToRawIntBits(value.asFloat());
+            case DOUBLE -> Double.doubleToRawLongBits(asDouble()) == Double.doubleToRawLongBits(value.asDouble());
+            default -> Objects.deepEquals(payload, value.payload);
+        };
     }
 
     @Override public int hashCode() {
         int hash = switch (tag) {
+            case FLOAT -> Float.floatToRawIntBits(asFloat());
+            case DOUBLE -> Long.hashCode(Double.doubleToRawLongBits(asDouble()));
             case BYTE_ARRAY -> Arrays.hashCode((byte[]) payload);
             case INT_ARRAY -> Arrays.hashCode((int[]) payload);
             case LONG_ARRAY -> Arrays.hashCode((long[]) payload);

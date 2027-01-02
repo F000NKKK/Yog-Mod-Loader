@@ -42,6 +42,7 @@ public final class NbtYDataProbe {
             var value = NbtBinary.readNetwork(nbt, LIMITS);
             check(Arrays.equals(ydata, DataDocument.encode(value, LIMITS)), "encode " + count);
             var decoded = DataDocument.decode(ydata, LIMITS);
+            check(value.equals(decoded) && value.hashCode() == decoded.hashCode(), "equality " + count);
             check(Arrays.equals(nbt, NbtBinary.writeNetwork(decoded)), "decode " + count);
             check(Arrays.equals(ydata, DataDocument.encode(decoded, LIMITS)), "canonical " + count);
             count++;

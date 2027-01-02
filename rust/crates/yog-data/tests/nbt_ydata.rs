@@ -32,7 +32,9 @@ fn actual_minecraft_corpus_converts_exactly() {
             ydata::encode(&ydata::decode(&stored, limits).unwrap(), limits).unwrap(),
             stored
         );
-        let NbtValue::Compound(decoded) = ydata::decode(&stored, limits).unwrap() else {
+        let decoded = ydata::decode(&stored, limits).unwrap();
+        assert_eq!(source, decoded);
+        let NbtValue::Compound(decoded) = decoded else {
             panic!("compound")
         };
         assert_eq!(write_network(&decoded).unwrap(), expected);

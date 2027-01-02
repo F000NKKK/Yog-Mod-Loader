@@ -71,6 +71,11 @@ tasks.register('nullableChannelProbe', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'NullableChannelProbe'
 }
+tasks.register('dataValueProbe', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'DataValueProbe'
+}
 tasks.register('nbtBinaryProbe', JavaExec) {
     dependsOn testClasses
     classpath = sourceSets.test.runtimeClasspath
@@ -89,5 +94,5 @@ tasks.register('disposalCycleProbe', JavaExec) {
     mainClass = 'DisposalCycleProbe'
 }
 tasks.named('check') {
-    dependsOn hostLogProbe, onceCycleProbe, countdownProbe, nullableDequeProbe, nullableConcurrentCollectionsProbe, nullableChannelProbe, nbtBinaryProbe, nbtYDataProbe, disposalCycleProbe
+    dependsOn hostLogProbe, onceCycleProbe, countdownProbe, nullableDequeProbe, nullableConcurrentCollectionsProbe, nullableChannelProbe, dataValueProbe, nbtBinaryProbe, nbtYDataProbe, disposalCycleProbe
 }
