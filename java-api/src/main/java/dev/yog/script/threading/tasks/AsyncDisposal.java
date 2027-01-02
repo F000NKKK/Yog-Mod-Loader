@@ -157,6 +157,7 @@ public final class AsyncDisposal {
             if (!waiting.IsCompleted()) {
                 return;
             }
+            ActivationDependency.clear(completion);
             record(waiting.failureOf());
             waiting = null;
         }
@@ -169,6 +170,10 @@ public final class AsyncDisposal {
                 if (dependsOnCompletion(task)) {
                     throw new IllegalStateException("disposer cannot await its own disposal");
                 }
+                // A fail-fast join may acquire its sole necessary dependency
+                // only after another input succeeds. Publish our actual wait
+                // before installing the observer so that promotion sees us.
+                ActivationDependency.link(completion, task);
             } catch (RuntimeException | java.lang.Error error) {
                 record(error);
                 continue;
@@ -178,6 +183,7 @@ public final class AsyncDisposal {
                 task.onDoneUncaptured(this::wake);
                 return;
             }
+            ActivationDependency.clear(completion);
             record(task.failureOf());
         }
         if (failure == null) {

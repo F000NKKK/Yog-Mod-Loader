@@ -1,7 +1,7 @@
 package dev.yog.script.threading.tasks;
 
 /**
- * Wait edges for cached async activation. A task owns its single actual
+ * Wait edges for cached async activation and lifetime disposal. A task owns its single actual
  * awaited/forwarded dependency; no global map retains abandoned activations.
  * The short gate serializes edge insertion so concurrent closing edges cannot
  * both miss a cycle. It never invokes a factory, continuation or task monitor.
@@ -61,7 +61,7 @@ public final class ActivationDependency {
                     if (waiter.activationSettled()) {
                         return;
                     }
-                    throw new IllegalStateException("recursive AsyncOnce initialization");
+                    throw new IllegalStateException("cyclic task dependency: recursive AsyncOnce initialization or asynchronous disposal");
                 }
             }
             waiter.activationWait = target;
