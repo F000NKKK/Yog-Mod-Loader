@@ -1,6 +1,7 @@
 package dev.yog.data;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -43,6 +44,23 @@ public final class DataValue {
 
     public static DataValue compound(Map<String, DataValue> fields) {
         return new DataValue(DataKind.COMPOUND, Map.copyOf(fields));
+    }
+
+    /**
+     * Merge two compound roots without changing either immutable input.
+     * Compound children are combined recursively; other values (including
+     * arrays and typed lists) replace the old value whole.
+     * Returns null if either root is not a compound.
+     */
+    public DataValue merged(DataValue patch) {
+        if (tag != DataKind.COMPOUND || patch == null || patch.tag != DataKind.COMPOUND) return null;
+        if (patch.asCompound().isEmpty()) return this;
+        var fields = new HashMap<>(asCompound());
+        patch.asCompound().forEach((key, value) -> fields.merge(key, value, (previous, next) -> {
+            var combined = previous.merged(next);
+            return combined == null ? next : combined;
+        }));
+        return compound(fields);
     }
 
     /** A named child, or null when the value is not a compound or the key is absent. */

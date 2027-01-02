@@ -104,6 +104,21 @@ impl DataValue {
         }
     }
 
+    /// Merge two compound roots, recursively combining compound children.
+    ///
+    /// All other values, including arrays and typed lists, are replaced
+    /// whole. Fields absent from the patch remain untouched. Returns None
+    /// if either root is not a compound. Both trees are consumed so existing
+    /// values and buffers can be moved rather than cloned.
+    #[must_use]
+    pub fn merged(self, patch: Self) -> Option<Self> {
+        let (Self::Compound(mut base), Self::Compound(patch)) = (self, patch) else {
+            return None;
+        };
+        merge_fields(&mut base, patch);
+        Some(Self::Compound(base))
+    }
+
     /// Access text without copying or coercing numeric types.
     #[must_use]
     pub fn as_str(&self) -> Option<&str> {
@@ -135,6 +150,28 @@ impl DataValue {
     #[must_use]
     pub fn tag(&self) -> DataKind {
         self.kind()
+    }
+}
+
+/// Recursively merge compound children; all other kinds replace the old value.
+fn merge_fields(base: &mut DataCompound, patch: DataCompound) {
+    use std::collections::btree_map::Entry;
+    for (key, value) in patch {
+        match (base.entry(key), value) {
+            (Entry::Occupied(mut entry), DataValue::Compound(fields)) => {
+                if let DataValue::Compound(current) = entry.get_mut() {
+                    merge_fields(current, fields);
+                } else {
+                    entry.insert(DataValue::Compound(fields));
+                }
+            }
+            (Entry::Occupied(mut entry), value) => {
+                entry.insert(value);
+            }
+            (Entry::Vacant(entry), value) => {
+                entry.insert(value);
+            }
+        }
     }
 }
 

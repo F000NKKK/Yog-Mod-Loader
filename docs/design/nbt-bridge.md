@@ -187,3 +187,18 @@ bytes against the existing YData documents in both SDKs. The optional
 `TypedServiceProbe.java` exercises the four generated host handlers and their
 real method handles with an offline-player lookup stub; it is not a live
 player or world test. ItemTagProbe26 separately checks real item storage.
+
+## Editing typed compounds
+
+Rust's `DataValue::merged` and the JVM's `DataValue.merged` update a
+compound using another typed compound as a patch. Nested compounds merge
+recursively; scalars, arrays and lists replace the previous value whole.
+Absent keys remain unchanged. Two compound roots are required (otherwise
+the result is `None` / `null`). An empty compound is a no-op, not a deletion
+marker. No SNBT parsing, binary conversion, or Minecraft classes are involved.
+
+Rust consumes both input trees and moves the existing buffers; JVM values
+are immutable and untouched children are shared with the original snapshot.
+This allows callers of the typed item services to prepare a new value locally
+before deciding whether to replace a stack's custom data. It does not make
+a read/modify/write sequence on a remote stack atomic.

@@ -87,3 +87,105 @@ fn frame_bounds_are_checked_before_decoding() {
     let oversized = DataValue::ByteArray(vec![1; DataLimits::default().max_bytes]);
     assert!(frame::read_frame::<DataValue>(&frame::to_frame(&oversized)).is_none());
 }
+
+#[test]
+fn compound_merge_preserves_unrelated_values_and_moves_buffers() {
+    fn compound(entries: &[(&str, DataValue)]) -> DataValue {
+        DataValue::Compound(
+            entries
+                .iter()
+                .map(|(key, value)| ((*key).into(), value.clone()))
+                .collect(),
+        )
+    }
+
+    let original = compound(&[
+        (
+            "nested",
+            compound(&[
+                ("keep", DataValue::Short(1)),
+                ("replace", DataValue::Int(3)),
+            ]),
+        ),
+        ("array", DataValue::IntArray(vec![1, 2])),
+        ("unchanged", DataValue::ByteArray(vec![4, 5, 6])),
+        ("scalar", DataValue::Byte(9)),
+        (
+            "list",
+            DataValue::List(DataList::new(DataKind::Int, vec![]).unwrap()),
+        ),
+    ]);
+    let DataValue::ByteArray(untouched) = original.field("unchanged").unwrap() else {
+        unreachable!()
+    };
+    let buffer = untouched.as_ptr();
+    let patch = compound(&[
+        (
+            "nested",
+            compound(&[
+                ("replace", DataValue::Long(7)),
+                ("added", DataValue::String("new".into())),
+            ]),
+        ),
+        ("array", DataValue::LongArray(vec![8])),
+        ("scalar", compound(&[])),
+        (
+            "list",
+            DataValue::List(DataList::new(DataKind::End, vec![]).unwrap()),
+        ),
+    ]);
+    let merged = original.merged(patch).unwrap();
+    let nested = merged.field("nested").unwrap();
+    assert_eq!(nested.field("keep"), Some(&DataValue::Short(1)));
+    assert_eq!(nested.field("replace"), Some(&DataValue::Long(7)));
+    assert_eq!(
+        nested.field("added"),
+        Some(&DataValue::String("new".into()))
+    );
+    assert_eq!(merged.field("array"), Some(&DataValue::LongArray(vec![8])));
+    assert_eq!(merged.field("scalar"), Some(&compound(&[])));
+    assert_eq!(
+        merged.field("list"),
+        Some(&DataValue::List(
+            DataList::new(DataKind::End, vec![]).unwrap()
+        ))
+    );
+    let DataValue::ByteArray(untouched) = merged.field("unchanged").unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(untouched.as_ptr(), buffer);
+    assert_eq!(untouched, &[4, 5, 6]);
+    let encoded = yog_data::ydata::encode(&merged, yog_data::DataLimits::default()).unwrap();
+    assert_eq!(
+        yog_data::ydata::decode(&encoded, yog_data::DataLimits::default()).unwrap(),
+        merged
+    );
+    assert_eq!(merged.clone().merged(compound(&[])), Some(merged.clone()));
+    assert_eq!(merged.clone().merged(DataValue::Int(0)), None);
+    assert_eq!(DataValue::Int(0).merged(merged), None);
+}
+
+#[test]
+fn compound_merge_replaces_every_noncompound_pair_without_coercion() {
+    let values = [
+        DataValue::Byte(-1),
+        DataValue::Short(-2),
+        DataValue::Int(-3),
+        DataValue::Long(-4),
+        DataValue::Float(f32::from_bits(0x7fc0_0001)),
+        DataValue::Double(-0.0),
+        DataValue::ByteArray(vec![-1]),
+        DataValue::String("🧪".into()),
+        DataValue::List(DataList::new(DataKind::Long, vec![]).unwrap()),
+        DataValue::Compound([("old".into(), DataValue::Int(1))].into()),
+        DataValue::IntArray(vec![-2]),
+        DataValue::LongArray(vec![i64::MAX]),
+    ];
+    let wrap = |value: &DataValue| DataValue::Compound([("field".into(), value.clone())].into());
+    for previous in &values {
+        for next in &values {
+            let actual = wrap(previous).merged(wrap(next)).unwrap();
+            assert_eq!(actual.field("field"), Some(next));
+        }
+    }
+}
