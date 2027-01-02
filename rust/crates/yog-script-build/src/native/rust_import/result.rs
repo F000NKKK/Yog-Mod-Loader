@@ -401,10 +401,21 @@ impl Receiver {
             }
             (members::UNWRAP, [])
                 if matches!(&self.reply.payload, Payload::Compound(name)
-                if crate::native::verified_import::enumeration(name, scope).is_some()) =>
+                if crate::native::verified_import::enumeration(name, scope).is_some_and(|e| e.tag.is_none())) =>
             {
                 Ok(format!(
                     "match &({receiver}) {{ Ok(value) => *value, Err(error) => panic!(\"`Unwrap()` on an error: Err({{}})\", error) }}"
+                ))
+            }
+            (members::UNWRAP, [])
+                if self.owned
+                    && !self.reply.nullable
+                    && matches!(&self.reply.payload, Payload::Compound(name)
+                        if crate::native::verified_import::enumeration(name, scope)
+                            .is_some_and(|e| e.tag.is_some())) =>
+            {
+                Ok(format!(
+                    "match ({receiver}) {{ Ok(value) => value, Err(error) => panic!(\"`Unwrap()` on an error: Err({{}})\", error) }}"
                 ))
             }
             (members::UNWRAP, []) if matches!(self.reply.payload, Payload::Compound(_)) => {

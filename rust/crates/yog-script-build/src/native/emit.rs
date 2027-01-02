@@ -232,6 +232,8 @@ pub(super) struct Scope<'a> {
     /// Immutable constructed imported records, keyed by checked local binding.
     pub(super) verified_record_locals: BTreeSet<usize>,
     pub(super) verified_compound_locals: BTreeSet<usize>,
+    /// A tagged enum constructed locally or unwrapped from a fresh owned reply.
+    pub(super) owned_verified_enum_locals: BTreeSet<usize>,
     /// Exact immutable locals that own decoded nullable SDK text, not aliases.
     pub(super) owned_nullable_text: BTreeSet<usize>,
     pub(super) native_event_parameter: Option<(usize, &'a yog_script_analyze::yog::NativeEvent)>,
@@ -331,10 +333,10 @@ impl Scope<'_> {
                 }
                 return Ok(format!("Vec<{record}>"));
             }
-            if let Some(tuple) = collections::written_tuple_layout(item) {
+            if let Some(tuple) = collections::written_owned_value_layout(item) {
                 if kind != yog_script_analyze::CollectionKind::List {
                     return Err(
-                        "native owned tuple collections require concrete List storage".into(),
+                        "native owned value collections require concrete List storage".into(),
                     );
                 }
                 return Ok(format!("Vec<{tuple}>"));
@@ -612,10 +614,10 @@ impl Scope<'_> {
                 }
                 return Ok(format!("Vec<{record}>"));
             }
-            if let Some(tuple) = collections::owned_tuple_layout(item) {
+            if let Some(tuple) = collections::owned_value_layout(item) {
                 if kind != yog_script_analyze::CollectionKind::List {
                     return Err(
-                        "native owned tuple collections require concrete List storage".into(),
+                        "native owned value collections require concrete List storage".into(),
                     );
                 }
                 return Ok(format!("Vec<{tuple}>"));
@@ -1261,7 +1263,7 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
             // Imported unit enums use one exact Copy carrier, so choosing
             // between two cases cannot move or alias an owned object.
             if !matches!(ty(types, e)?, Type::Own(name, args) if args.is_empty()
-                && super::verified_import::enumeration(name, scope).is_some())
+                && super::verified_import::enumeration(name, scope).is_some_and(|e| e.tag.is_none()))
             {
                 checked_type(ty(types, e)?)?;
             }
@@ -1364,7 +1366,7 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                 && (scope
                     .record_name(left_type)
                     .is_some_and(|name| scope.record_equatable.contains(name))
-                    || matches!(left_type, Type::Own(name,args) if args.is_empty() && super::verified_import::enumeration(name, scope).is_some()))
+                    || matches!(left_type, Type::Own(name,args) if args.is_empty() && super::verified_import::enumeration(name, scope).is_some_and(|e| e.tag.is_none())))
                 && types.conversion(left).is_none()
                 && types.conversion(right).is_none()
                 && types.recast(left).is_none()
@@ -1410,7 +1412,7 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                 .collections
                 .checked(ty(types, expr)?)
                 .is_some_and(|(_, item)| {
-                    collections::owned_tuple_layout(item).is_some()
+                    collections::owned_value_layout(item).is_some()
                         || super::verified_import::owned_list_item(item, scope).is_some()
                 })
             {

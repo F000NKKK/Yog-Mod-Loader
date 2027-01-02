@@ -83,18 +83,64 @@ fn record_value(record: &StructShape, value: &ValueRef<'_>) -> bool {
     })
 }
 
+type CanonicalField = fn(&ValueRef<'_>) -> bool;
+
 /// Generated carriers provide a validator for each field in Schema order.
 /// This retains heterogeneous tuple layouts that Shape::List(Any) erases.
 #[doc(hidden)]
 pub fn canonical_export_record<T: Schema>(
     value: &ValueRef<'_>,
-    validators: &[fn(&ValueRef<'_>) -> bool],
+    validators: &[CanonicalField],
 ) -> bool {
     let Shape::Struct(record) = T::shape() else {
         return false;
     };
     validators.len() == record.fields.len()
         && record_fields(&record, value, |index, _, value| validators[index](value))
+}
+
+/// Validate a tagged enum's exact case and fields, using the same ordered
+/// validators as records. No dynamic payload is allocated or coerced.
+#[doc(hidden)]
+pub fn canonical_export_enum<T: Schema>(
+    value: &ValueRef<'_>,
+    validators: &[&[CanonicalField]],
+) -> bool {
+    let (Shape::Enum(shape), ValueRef::Map(entries)) = (T::shape(), value) else {
+        return false;
+    };
+    let Some(tag) = shape.tag else {
+        return false;
+    };
+    let mut tags = entries
+        .iter()
+        .filter_map(|(key, value)| (key == tag).then_some(value));
+    let Some(ValueRef::Str(case)) = tags.next() else {
+        return false;
+    };
+    if tags.next().is_some() || validators.len() != shape.variants.len() {
+        return false;
+    }
+    let Some((index, variant)) = shape
+        .variants
+        .iter()
+        .enumerate()
+        .find(|(_, variant)| variant.name == *case)
+    else {
+        return false;
+    };
+    let fields = &variant.fields;
+    let validators = validators[index];
+    if fields.len() != validators.len()
+        || fields.iter().any(|field| field.name == tag)
+        || entries.len() > fields.len() + 1
+        || entries
+            .keys()
+            .any(|key| key != tag && !fields.iter().any(|field| field.name == key))
+    {
+        return false;
+    }
+    checked_fields(fields, *entries, |index, _, value| validators[index](value))
 }
 
 fn record_fields(
@@ -112,7 +158,15 @@ fn record_fields(
     {
         return false;
     }
-    record.fields.iter().enumerate().all(|(index, field)| {
+    checked_fields(&record.fields, *entries, canonical)
+}
+
+fn checked_fields(
+    fields: &[yog_data::schema::Field],
+    entries: yog_data::MapRef<'_>,
+    canonical: impl Fn(usize, &yog_data::schema::Field, &ValueRef<'_>) -> bool,
+) -> bool {
+    fields.iter().enumerate().all(|(index, field)| {
         let mut values = entries
             .iter()
             .filter_map(|(key, value)| (key == field.name).then_some(value));

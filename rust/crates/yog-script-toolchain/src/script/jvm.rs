@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use yog_script_build::{
-    JvmCompile, JvmProject, JvmSources, compile_published_jar, generate_java_with_records,
+    JvmCompile, JvmProject, JvmSources, compile_published_jar, generate_java_with_imports,
 };
 
 use super::{
@@ -47,12 +47,17 @@ pub(crate) fn generate(
         mod_id: &meta.id,
         content,
     };
-    let generated = generate_java_with_records(&snapshot.sources, &project, &snapshot.records)
-        .map_err(|problems| {
-            diagnostics::report_all(&problems);
-            problems.iter().for_each(|d| yog_logging::error!("{d}"));
-            "the Yog Script did not generate JVM source".to_owned()
-        })?;
+    let generated = generate_java_with_imports(
+        &snapshot.sources,
+        &project,
+        &snapshot.records,
+        &snapshot.enums,
+    )
+    .map_err(|problems| {
+        diagnostics::report_all(&problems);
+        problems.iter().for_each(|d| yog_logging::error!("{d}"));
+        "the Yog Script did not generate JVM source".to_owned()
+    })?;
     artifacts::publish(
         root,
         Backend::Java,

@@ -71,29 +71,62 @@ public abstract class YogExportValue<T> implements YogExportDecoder<T> {
         return new RecordValue<>(carrier, keys, required, fields);
     }
 
-    private static final class RecordValue<T> extends YogExportValue<T> {
-        final Class<T> carrier;
+    /** Shared ordered fields for records and named variant payloads. */
+    private static final class Fields {
         final String[] keys;
         final boolean[] required;
-        final YogExportValue<?>[] fields;
+        final YogExportValue<?>[] types;
+
+        Fields(String[] keys, boolean[] required, YogExportValue<?>[] types) {
+            this.keys = keys.clone();
+            this.required = required.clone();
+            this.types = types.clone();
+            if (keys.length != types.length || required.length != types.length)
+                throw new IllegalArgumentException("Export field contract arity mismatch");
+            var seen = new java.util.HashSet<String>();
+            for (int i = 0; i < types.length; i++) {
+                if (!seen.add(Objects.requireNonNull(this.keys[i])))
+                    throw new IllegalArgumentException("Duplicate export wire key");
+                Objects.requireNonNull(this.types[i]);
+                if (!this.required[i] && !(this.types[i] instanceof Optional<?>))
+                    throw new IllegalArgumentException("Nonnullable optional field requires an explicit default contract");
+            }
+        }
+
+        Map<String,Object> encode(java.util.function.IntFunction<Object> read) {
+            var result = new LinkedHashMap<String,Object>();
+            for (int i = 0; i < keys.length; i++) {
+                Object field = read.apply(i);
+                if (required[i] || field != null) result.put(keys[i], types[i].toTagged(field));
+            }
+            return result;
+        }
+
+        Object[] decode(Map<?,?> map) {
+            int present = 0;
+            Object[] result = new Object[types.length];
+            for (int i = 0; i < keys.length; i++) {
+                if (map.containsKey(keys[i])) {
+                    result[i] = types[i].fromTagged(map.get(keys[i]));
+                    present++;
+                } else if (required[i]) {
+                    throw new IllegalArgumentException("Missing export wire key " + keys[i]);
+                }
+            }
+            if (present != map.size()) throw new IllegalArgumentException("Unexpected export wire key");
+            return result;
+        }
+    }
+
+    private static final class RecordValue<T> extends YogExportValue<T> {
+        final Class<T> carrier;
+        final Fields fields;
         final YogExportRecord packed;
 
         RecordValue(Class<T> carrier, String[] keys, boolean[] required, YogExportValue<?>[] fields) {
             this.carrier = Objects.requireNonNull(carrier);
-            this.keys = keys.clone();
-            this.required = required.clone();
-            this.fields = fields.clone();
-            if (keys.length != fields.length || required.length != fields.length)
-                throw new IllegalArgumentException("Export record contract arity mismatch");
-            var seen = new java.util.HashSet<String>();
-            for (int i = 0; i < fields.length; i++) {
-                if (!seen.add(Objects.requireNonNull(this.keys[i])))
-                    throw new IllegalArgumentException("Duplicate export record wire key");
-                Objects.requireNonNull(this.fields[i]);
-                if (!this.required[i] && !(this.fields[i] instanceof Optional<?>))
-                    throw new IllegalArgumentException("Nonnullable optional field requires an explicit default contract");
-            }
-            packed = new YogExportRecord(carrier, this.fields);
+            this.fields = new Fields(keys, required, fields);
+            packed = new YogExportRecord(carrier, this.fields.types);
         }
 
         private T checked(Object value) {
@@ -111,28 +144,142 @@ public abstract class YogExportValue<T> implements YogExportDecoder<T> {
 
         @Override Object toTagged(Object value) {
             var record = checked(value);
-            var result = new LinkedHashMap<String,Object>();
-            for (int i = 0; i < keys.length; i++) {
-                Object field = packed.readField(record, i);
-                if (required[i] || field != null) result.put(keys[i], fields[i].toTagged(field));
-            }
-            return result;
+            return fields.encode(i -> packed.readField(record, i));
         }
 
         @Override T fromTagged(Object value) {
             if (!(value instanceof Map<?,?> map)) throw new IllegalArgumentException("Expected tagged record");
-            int present = 0;
-            Object[] result = new Object[fields.length];
-            for (int i = 0; i < keys.length; i++) {
-                if (map.containsKey(keys[i])) {
-                    result[i] = fields[i].fromTagged(map.get(keys[i]));
-                    present++;
-                } else if (required[i]) {
-                    throw new IllegalArgumentException("Missing export record wire key " + keys[i]);
-                }
+            return checked(packed.construct(fields.decode(map)));
+        }
+    }
+
+    /** One generated constructor/accessor contract, never an erased wire-name guess. */
+    public static final class EnumCase<T> {
+        final String key;
+        final java.util.function.Predicate<T> matches;
+        final java.util.function.Function<T,Object[]> read;
+        final java.util.function.Function<Object[],T> construct;
+        final Fields fields;
+        final RecordValue<?> flattened;
+
+        private EnumCase(String key, java.util.function.Predicate<T> matches,
+                         java.util.function.Function<T,Object[]> read,
+                         java.util.function.Function<Object[],T> construct,
+                         Fields fields, RecordValue<?> flattened) {
+            this.key = Objects.requireNonNull(key);
+            this.matches = Objects.requireNonNull(matches);
+            this.read = Objects.requireNonNull(read);
+            this.construct = Objects.requireNonNull(construct);
+            this.fields = fields;
+            this.flattened = flattened;
+        }
+
+        Map<String,Object> encode(T value) {
+            Object[] args = read.apply(value);
+            if (flattened != null) return flattened.fields.encode(i -> flattened.packed.readField(args[0], i));
+            if (args.length != fields.types.length) throw new IllegalArgumentException("Export variant arity mismatch");
+            return fields.encode(i -> args[i]);
+        }
+
+        T decode(Map<?,?> map) {
+            return construct.apply(flattened == null ? fields.decode(map) : new Object[] { flattened.fromTagged(map) });
+        }
+
+        String[] keys() { return flattened == null ? fields.keys : flattened.fields.keys; }
+    }
+
+    public static <T> EnumCase<T> unitCase(String key, T value) {
+        Objects.requireNonNull(value);
+        return new EnumCase<>(key, item -> item == value, item -> new Object[0], args -> value,
+                new Fields(new String[0], new boolean[0], new YogExportValue<?>[0]), null);
+    }
+
+    public static <T> EnumCase<T> namedCase(String key, java.util.function.Predicate<T> matches,
+            java.util.function.Function<T,Object[]> read, java.util.function.Function<Object[],T> construct,
+            String[] keys, boolean[] required, YogExportValue<?>... fields) {
+        return new EnumCase<>(key, matches, read, construct, new Fields(keys, required, fields), null);
+    }
+
+    public static <T> EnumCase<T> recordCase(String key, java.util.function.Predicate<T> matches,
+            java.util.function.Function<T,Object[]> read, java.util.function.Function<Object[],T> construct,
+            YogExportValue<?> record) {
+        if (!(record instanceof RecordValue<?> typed)) throw new IllegalArgumentException("Expected verified flattened record");
+        return new EnumCase<>(key, matches, read, construct, null, typed);
+    }
+
+    /** The generated constructor fixes the static type; the field descriptor has already decoded it. */
+    @SuppressWarnings("unchecked")
+    public static <T> T argument(Object[] args, int i) { return (T) args[i]; }
+
+    @SafeVarargs
+    public static <T> YogExportValue<T> enumeration(Class<T> carrier, String tag, EnumCase<T>... cases) {
+        var ordered = new ArrayList<EnumCase<T>>(cases.length);
+        for (var item : cases) ordered.add(Objects.requireNonNull(item));
+        return new Enumeration<>(carrier, tag, java.util.List.copyOf(ordered));
+    }
+
+    private static final class Enumeration<T> extends YogExportValue<T> {
+        final Class<T> carrier;
+        final String tag;
+        final java.util.List<EnumCase<T>> cases;
+
+        Enumeration(Class<T> carrier, String tag, java.util.List<EnumCase<T>> cases) {
+            this.carrier = Objects.requireNonNull(carrier);
+            this.tag = tag;
+            this.cases = cases;
+            if (cases.isEmpty()) throw new IllegalArgumentException("Empty export enum");
+            var seen = new java.util.HashSet<String>();
+            for (var item : cases) {
+                if (!seen.add(item.key)) throw new IllegalArgumentException("Duplicate export enum case");
+                if (tag == null && item.keys().length != 0
+                        || tag != null && java.util.Arrays.asList(item.keys()).contains(tag))
+                    throw new IllegalArgumentException("Invalid export enum tag");
             }
-            if (present != map.size()) throw new IllegalArgumentException("Unexpected export record wire key");
-            return checked(packed.construct(result));
+        }
+
+        private int index(Object value) {
+            T item = carrier.cast(Objects.requireNonNull(value));
+            for (int i = 0; i < cases.size(); i++) if (cases.get(i).matches.test(item)) return i;
+            throw new IllegalArgumentException("Unknown export enum case");
+        }
+
+        @Override public void pack(YogFrame.Packer out, Object value) {
+            if (tag == null) out.putU(index(value));
+            else out.putTagged(toTagged(value));
+        }
+
+        @Override public T unpack(YogFrame.Unpacker in) {
+            if (tag != null) return fromTagged(in.getTagged());
+            long i = in.getU();
+            if (i < 0 || i >= cases.size()) throw new IllegalArgumentException("Unknown packed enum case");
+            return cases.get((int)i).decode(Map.of());
+        }
+
+        @Override Object toTagged(Object value) {
+            var item = cases.get(index(value));
+            if (tag == null) return item.key;
+            var map = new LinkedHashMap<String,Object>();
+            map.put(tag, item.key);
+            map.putAll(item.encode(carrier.cast(value)));
+            return map;
+        }
+
+        @Override T fromTagged(Object value) {
+            Object key;
+            Map<?,?> fields;
+            if (tag == null) {
+                key = value;
+                fields = Map.of();
+            } else {
+                if (!(value instanceof Map<?,?> map)) throw new IllegalArgumentException("Expected tagged enum");
+                key = map.get(tag);
+                var payload = new LinkedHashMap<>(map);
+                payload.remove(tag);
+                fields = payload;
+            }
+            if (!(key instanceof String name)) throw new IllegalArgumentException("Expected enum case name");
+            for (var item : cases) if (item.key.equals(name)) return item.decode(fields);
+            throw new IllegalArgumentException("Unknown export enum case");
         }
     }
 

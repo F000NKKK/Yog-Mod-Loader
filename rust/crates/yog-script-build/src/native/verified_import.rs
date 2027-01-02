@@ -6,7 +6,7 @@ use super::{
     import_plan::Carriers,
 };
 use yog_codegen_ys::interop::{
-    CollectionLayout, EnumBinding, FieldBinding, RecordBinding, RustLayout,
+    CollectionLayout, EnumBinding, EnumPayloadBinding, FieldBinding, RecordBinding, RustLayout,
 };
 use yog_data::schema::ShapeNode;
 use yog_script_analyze::{
@@ -48,17 +48,21 @@ pub(super) fn enumeration<'a>(name: &str, scope: &Scope<'a>) -> Option<&'a EnumB
         .find(|enumeration| enumeration.name == name)
 }
 
-/// Resolve a checked enum member to its canonical shared carrier.
+/// Resolve checked enum cases and payload construction to one canonical carrier.
 pub(super) fn enum_literal(
     value: &Expr,
     types: &Types,
     scope: &Scope<'_>,
 ) -> Option<Result<String>> {
+    let (member, arguments) = match &value.kind {
+        ExprKind::Call { callee, args } => (callee.as_ref(), Some(args.as_slice())),
+        _ => (value, None),
+    };
     let ExprKind::Member {
         expr,
         name,
         safe: false,
-    } = &value.kind
+    } = &member.kind
     else {
         return None;
     };
@@ -75,17 +79,18 @@ pub(super) fn enum_literal(
         return None;
     }
     let classes = scope.classes?;
-    let (index, enumeration) = classes
-        .carriers
-        .iter()
-        .enumerate()
-        .find_map(|(i, carrier)| {
-            carrier
-                .enums
-                .iter()
-                .find(|e| &e.name == owner)
-                .map(|e| (i, e))
-        })?;
+    let (index, carrier, enumeration) =
+        classes
+            .carriers
+            .iter()
+            .enumerate()
+            .find_map(|(i, carrier)| {
+                carrier
+                    .enums
+                    .iter()
+                    .find(|e| &e.name == owner)
+                    .map(|e| (i, *carrier, e))
+            })?;
     Some((|| {
         if types.conversion(value).is_some() || types.recast(value).is_some() {
             return Err("verified enum requires its exact checked type".into());
@@ -98,10 +103,43 @@ pub(super) fn enum_literal(
             .used_verified_records
             .borrow_mut()
             .insert((index, enumeration.name.clone()));
-        Ok(format!(
+        let prefix = format!(
             "yog_verified_records::{}::Case{case}",
             super::import_plan::shared_enum_name(enumeration)
-        ))
+        );
+        let generator = Arguments::new(carrier.records, carrier.enums, types, scope, true);
+        match (&enumeration.variants[case].payload, arguments) {
+            (None, None) => Ok(prefix),
+            (Some(EnumPayloadBinding::Named { fields }), Some(args))
+                if fields.len() == args.len() =>
+            {
+                let values = args
+                    .iter()
+                    .zip(fields)
+                    .enumerate()
+                    .map(|(i, (arg, field))| {
+                        generator
+                            .request_value(arg, field)
+                            .map(|value| format!("part_{i}: {value}"))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(format!("{prefix} {{ {} }}", values.join(", ")))
+            }
+            (Some(EnumPayloadBinding::Wrapped { ty, layout, shape }), Some([arg])) => {
+                let field = FieldBinding {
+                    name: "Value".into(),
+                    wire_name: yog_data::schema::WRAPPED.into(),
+                    ty: ty.clone(),
+                    layout: layout.clone(),
+                    required: true,
+                    shape: shape.root.clone(),
+                    range: None,
+                };
+                let value = generator.request_value(arg, &field)?;
+                Ok(format!("{prefix}({value})"))
+            }
+            _ => Err("verified enum requires its exact case and payload arity".into()),
+        }
     })())
 }
 
@@ -115,7 +153,35 @@ fn loanable(layout: &RustLayout) -> bool {
         RustLayout::Optional { .. }
         | RustLayout::List { .. }
         | RustLayout::Map { .. }
-        | RustLayout::Tuple { .. } => false,
+        | RustLayout::Tuple { .. }
+        | RustLayout::TaggedEnum { .. } => false,
+    }
+}
+
+/// Owning a finite dependency value is independent of whether it can be lent
+/// as a scalar record. Tagged variants retain their own payload and layout.
+fn owned_value_layout(layout: &RustLayout) -> bool {
+    match layout {
+        RustLayout::Scalar { scalar } => scalar_type(*scalar).is_some(),
+        RustLayout::UnitEnum { .. } => true,
+        RustLayout::Record { fields, .. } => {
+            fields.iter().all(|field| owned_value_layout(&field.layout))
+        }
+        RustLayout::TaggedEnum { variants, .. } => {
+            variants.iter().all(|variant| match &variant.payload {
+                yog_codegen_ys::interop::RustVariantLayout::Unit => true,
+                yog_codegen_ys::interop::RustVariantLayout::Named { fields } => {
+                    fields.iter().all(|field| owned_value_layout(&field.layout))
+                }
+                yog_codegen_ys::interop::RustVariantLayout::Wrapped { layout, .. } => {
+                    owned_value_layout(layout)
+                }
+            })
+        }
+        RustLayout::Optional { of } | RustLayout::List { of } | RustLayout::Map { of } => {
+            owned_value_layout(of)
+        }
+        RustLayout::Tuple { items } => items.iter().all(|item| owned_value_layout(&item.layout)),
     }
 }
 
@@ -147,7 +213,7 @@ fn owned_list_record<'a>(
         .2
         .fields
         .iter()
-        .all(|field| loanable(&field.layout))
+        .all(|field| owned_value_layout(&field.layout))
         .then_some(found)
 }
 
@@ -532,8 +598,16 @@ impl<'a, 's> Arguments<'a, 's> {
                     return projected;
                 }
             }
+            if self.owned_text && arg.pass != Some(Pass::Move) {
+                return Err("owned payload collection requires an explicit move".into());
+            }
             let storage =
                 self.collection_value(&arg.value, collection, element, shape, arg.pass)?;
+            let storage = if self.owned_text {
+                format!("({storage}).into_owned()")
+            } else {
+                storage
+            };
             return Ok(if optional {
                 format!("Some({storage})")
             } else {
@@ -598,7 +672,6 @@ impl<'a, 's> Arguments<'a, 's> {
             return Err("verified list request requires an exact concrete List".into());
         };
         let storage = authored_list_element(element, expected, self.scope)
-            .filter(|_| expected != &Type::String)
             .ok_or("verified list request needs a checked native element layout")?;
         if pass == Some(Pass::Move) {
             if !matches!(value.kind, ExprKind::Ident(_))
@@ -615,6 +688,37 @@ impl<'a, 's> Arguments<'a, 's> {
     }
 
     fn value(&self, arg: &Arg, layout: &RustLayout) -> Result<String> {
+        if arg.name.is_none()
+            && arg.pass == Some(Pass::Move)
+            && let RustLayout::TaggedEnum { name, .. } = layout
+            && matches!(arg.value.kind, ExprKind::Ident(_))
+            && self.types.is_local(&arg.value)
+            && !self.scope.borrowed_parameter(&arg.value, self.types)
+        {
+            let enumeration = self
+                .enums
+                .iter()
+                .find(|e| &e.wire_name == name)
+                .ok_or("missing verified request enum")?;
+            if !matches!(self.types.of(&arg.value), Some(Type::Own(actual,args))
+                if actual == &enumeration.name && args.is_empty())
+                || self.types.conversion(&arg.value).is_some()
+                || self.types.recast(&arg.value).is_some()
+            {
+                return Err("verified enum move requires its exact checked type".into());
+            }
+            if !self
+                .types
+                .local_binding(&arg.value)
+                .is_some_and(|id| self.scope.owned_verified_enum_locals.contains(&id))
+            {
+                return Err("cannot move a borrowed tagged enum reply".into());
+            }
+            let ExprKind::Ident(local) = &arg.value.kind else {
+                unreachable!()
+            };
+            return emit::ident("v", local);
+        }
         if arg.name.is_some() || arg.pass.is_some() {
             return Err("verified Rust import requires exact positional arguments".into());
         }
@@ -641,7 +745,7 @@ impl<'a, 's> Arguments<'a, 's> {
                     value
                 })
             }
-            RustLayout::UnitEnum { name, .. } => {
+            RustLayout::UnitEnum { name, .. } | RustLayout::TaggedEnum { name, .. } => {
                 let enumeration = self
                     .enums
                     .iter()
@@ -651,10 +755,23 @@ impl<'a, 's> Arguments<'a, 's> {
                 {
                     return Err("verified enum argument type mismatch".into());
                 }
+                if enumeration.tag.is_some() {
+                    return enum_literal(value, self.types, self.scope).unwrap_or_else(|| {
+                        Err("owned tagged enum requires construction or an explicit move".into())
+                    });
+                }
                 emit::expression(value, self.types, self.scope)
             }
             RustLayout::Optional { of } => {
                 let RustLayout::Scalar { scalar } = of.as_ref() else {
+                    if matches!(value.kind, ExprKind::Null) && owned_value_layout(of) {
+                        return Ok("None".into());
+                    }
+                    if owned_value_layout(of) {
+                        return self
+                            .value_expr(value, of)
+                            .map(|value| format!("Some({value})"));
+                    }
                     return Err(
                         "verified optional request needs a checked native value layout".into(),
                     );
@@ -662,7 +779,12 @@ impl<'a, 's> Arguments<'a, 's> {
                 let expected =
                     scalar_type(*scalar).ok_or("unsupported verified optional argument scalar")?;
                 if expected == Type::String {
-                    return emit::nullable::request_text(value, self.types, self.scope);
+                    let text = emit::nullable::request_text(value, self.types, self.scope)?;
+                    return Ok(if self.owned_text {
+                        format!("({text}).map(::std::borrow::Cow::into_owned)")
+                    } else {
+                        text
+                    });
                 }
                 let layout = emit::local_scalar(&expected)?;
                 emit::nullable::scalar_value(value, layout, self.types, self.scope)
@@ -946,6 +1068,32 @@ pub(super) fn local(
 
 /// Borrow a non-null root compound from a checked Result local. Only this
 /// lexical view is emitted; generic native collection storage remains separate.
+/// A fresh enum literal or a direct Result.Unwrap owns its payload. An
+/// immutable Result already stored in a local instead lends its payload.
+pub(super) fn owns_enum_expression(value: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
+    if !matches!(types.of(value), Some(Type::Own(name,args)) if args.is_empty()
+        && enumeration(name,scope).is_some_and(|e| e.tag.is_some()))
+    {
+        return false;
+    }
+    if enum_literal(value, types, scope).is_some() {
+        return true;
+    }
+    let ExprKind::Call { callee, .. } = &value.kind else {
+        return false;
+    };
+    let ExprKind::Member {
+        expr, safe: false, ..
+    } = &callee.kind
+    else {
+        return false;
+    };
+    types
+        .method(value)
+        .is_some_and(|m| m.name == yog_script_ids::members::UNWRAP)
+        && super::rust_import::result::direct(expr, types, scope)
+}
+
 pub(super) fn compound_local(
     declared: Option<&yog_script_analyze::ast::Type>,
     value: &Expr,

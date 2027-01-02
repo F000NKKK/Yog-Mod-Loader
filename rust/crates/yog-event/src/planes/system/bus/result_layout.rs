@@ -12,6 +12,9 @@ use std::{
 
 use yog_data::{Schema, Shape, ShapeDoc};
 
+mod tagged;
+pub use tagged::{RustTaggedVariant, RustVariantLayout, VariantPayload};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Schema)]
 pub enum RustScalar {
     Unit,
@@ -84,6 +87,12 @@ pub enum RustLayout {
     /// A dictionary with exact string keys and recursively described values.
     Map {
         of: Box<RustLayout>,
+    },
+    /// A tagged enum with exact payload and wire names for each case.
+    TaggedEnum {
+        name: String,
+        tag: String,
+        variants: Vec<RustTaggedVariant>,
     },
 }
 
@@ -191,26 +200,33 @@ impl LayoutContext {
         // Schema writes named fields in declaration order, omitting skipped
         // fields. Use its keys and required flags directly. Do not reproduce
         // its rename/default rules in the interop macro.
-        if declared.len() != shape.fields.len() {
-            return None;
-        }
-        let fields = declared
-            .into_iter()
-            .zip(shape.fields.iter())
-            .map(|((rust_name, layout), field)| {
-                Some(RustFieldLayout {
-                    rust_name: rust_name.to_owned(),
-                    wire_name: field.name.to_owned(),
-                    required: field.required,
-                    layout: layout?,
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
+        let fields = checked_fields(declared, &shape.fields)?;
         Some(RustLayout::Record {
             name: shape.name.to_owned(),
             fields,
         })
     }
+}
+
+fn checked_fields(
+    declared: Vec<(&str, Option<RustLayout>)>,
+    fields: &[yog_data::schema::Field],
+) -> Option<Vec<RustFieldLayout>> {
+    if declared.len() != fields.len() {
+        return None;
+    }
+    declared
+        .into_iter()
+        .zip(fields)
+        .map(|((rust_name, layout), field)| {
+            Some(RustFieldLayout {
+                rust_name: rust_name.to_owned(),
+                wire_name: field.name.to_owned(),
+                required: field.required,
+                layout: layout?,
+            })
+        })
+        .collect()
 }
 
 /// Implemented by the exported-record macro and supported standard types.

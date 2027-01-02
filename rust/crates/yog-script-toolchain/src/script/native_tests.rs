@@ -1716,6 +1716,398 @@ fn verified_import_borrows_request_text_and_owns_nested_reply() {
 }
 
 #[yog_api::yog_export]
+#[data(tag = "case")]
+enum TaggedProbeChoice {
+    Idle,
+    #[data(rename = "signal-v2")]
+    Signal {
+        #[data(rename = "ch")]
+        channels: u16,
+        label: String,
+    },
+    Position(BorrowedPoint),
+    Level(u8),
+    Items(Vec<u64>),
+    TextItems(Vec<String>),
+}
+#[yog_api::yog_export]
+struct TaggedProbeEntry {
+    name: String,
+    choice: TaggedProbeChoice,
+}
+#[yog_api::yog_export]
+struct TaggedProbeBatch {
+    entries: Vec<TaggedProbeEntry>,
+    point: Option<BorrowedPoint>,
+}
+yog_api::import! {
+    from "tagged-probe" {
+        pub fn choice(value: TaggedProbeChoice) -> std::result::Result<u64, String>;
+        pub fn echo_choice(value: TaggedProbeChoice) -> std::result::Result<TaggedProbeChoice, String>;
+        pub fn batch(value: TaggedProbeBatch) -> std::result::Result<u64, String>;
+    }
+}
+
+#[test]
+fn verified_tagged_enum_provider_roundtrip() {
+    use yog_script_build::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = tagged_probe::__yog_import_metadata();
+    let output = lower_project_with_imports(
+        &[NativeSource {
+            name: "Caller.ys",
+            text: r#"using System.Collections.Generic;
+mod Caller {
+    public static u64 Run(string name, u64 sequence) {
+        let signalValue = Imports.EchoChoice(TaggedProbeChoice.Signal(65535u16, name)).Unwrap();
+        let signal = Imports.Choice(move signalValue).Unwrap();
+        let pointValue = Imports.EchoChoice(TaggedProbeChoice.Position(new BorrowedPoint(name, -17))).Unwrap();
+        let point = Imports.Choice(move pointValue).Unwrap();
+        let numericValue = Imports.EchoChoice(TaggedProbeChoice.Level(255u8)).Unwrap();
+        let numeric = Imports.Choice(move numericValue).Unwrap();
+        let emptyValue = Imports.EchoChoice(TaggedProbeChoice.Idle).Unwrap();
+        let empty = Imports.Choice(move emptyValue).Unwrap();
+        let mut items = new List<u64>();
+        items.Add(sequence);
+        let collectionValue = Imports.EchoChoice(TaggedProbeChoice.Items(move items)).Unwrap();
+        let collection = Imports.Choice(move collectionValue).Unwrap();
+        let mut texts = new List<string>();
+        texts.Add(name);
+        texts.Insert(0, "@literal");
+        let textValue = Imports.EchoChoice(TaggedProbeChoice.TextItems(move texts)).Unwrap();
+        let textCount = Imports.Choice(move textValue).Unwrap();
+        let mut entries = new List<TaggedProbeEntry>();
+        entries.Add(new TaggedProbeEntry(name, TaggedProbeChoice.Level(255u8)));
+        entries.Add(new TaggedProbeEntry("@literal", TaggedProbeChoice.Signal(65535u16, name)));
+        let count = Imports.Batch(new TaggedProbeBatch(move entries, new BorrowedPoint(name, -17))).Unwrap();
+        let noEntries = new List<TaggedProbeEntry>();
+        let none = Imports.Batch(new TaggedProbeBatch(move noEntries, null)).Unwrap();
+        return signal + point + numeric + empty + collection + textCount + count + none;
+    }
+}
+"#,
+        }],
+        &["tagged-probe:choice","tagged-probe:echo_choice","tagged-probe:batch"].map(|address| NativeImportSpec {
+            metadata: &metadata,
+            address,
+            class_name: "Imports",
+            optional_transport: false,
+        }),
+    )
+    .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(!output.code.contains(".clone()"));
+    let f = Fixture::new();
+    let api = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../yog-api")
+        .canonicalize()
+        .unwrap();
+    let abi = api.join("../yog-abi").canonicalize().unwrap();
+    let host = include_str!("native_tests/event_probe_host.rs.txt")
+        .replace("    call,\n", "    call: import_call,\n");
+    fs::write(
+        f.0.join("src/main.rs"),
+        format!(
+            "{}\n{host}\n{}",
+            output.code,
+            include_str!("native_tests/verified_tagged_enum_probe.rs.txt")
+        ),
+    )
+    .unwrap();
+    fs::write(f.0.join(MANIFEST),format!("[package]\nname='verified-tagged-enum-probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nyog-api={{path={:?}}}\nyog-abi={{path={:?}}}\n", api.to_string_lossy(),abi.to_string_lossy())).unwrap();
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"),
+        f.0.join("Cargo.lock"),
+    )
+    .unwrap();
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| f.0.join("target"))
+        .join("native-event-probe");
+    for profile in [&[][..], &["--release"][..]] {
+        let result = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .current_dir(&f.0)
+            .env("CARGO_TARGET_DIR", &target)
+            .args(["run", "--quiet"])
+            .args(profile)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let report = String::from_utf8_lossy(&result.stdout);
+        assert!(report.contains("PASS 420 exact tagged enum and nested record provider calls"));
+        println!("{profile:?}: {report}");
+    }
+}
+
+#[yog_api::yog_export]
+fn tagged_jvm_echo(value: TaggedProbeChoice) -> Result<TaggedProbeChoice, String> {
+    Ok(value)
+}
+
+#[yog_api::yog_export]
+fn tagged_jvm_count(value: TaggedProbeChoice) -> Result<u64, String> {
+    Ok(match value {
+        TaggedProbeChoice::Idle => 1,
+        TaggedProbeChoice::Signal { channels, label } => {
+            assert_eq!(channels, 65535);
+            label.len() as u64
+        }
+        TaggedProbeChoice::Position(point) => {
+            assert_eq!(point.x, -17);
+            point.world.len() as u64
+        }
+        TaggedProbeChoice::Level(level) => u64::from(level),
+        TaggedProbeChoice::Items(items) => {
+            assert_eq!(items.len(), 1);
+            items[0] & 15
+        }
+        TaggedProbeChoice::TextItems(items) => {
+            assert_eq!(items.len(), 2);
+            assert_eq!(items[0], "@literal");
+            items[1].len() as u64
+        }
+    })
+}
+
+#[test]
+fn jvm_project_generates_tagged_dependency_imports() {
+    let fixture = Fixture::new();
+    let config = "[mod]\nid='jvm-tagged-probe'\n[script]\ntarget='jvm'\n";
+    fs::write(fixture.0.join("yog.toml"), config).unwrap();
+    fs::remove_file(fixture.0.join("src/CellState.ys")).unwrap();
+    let caller = r#"using System.Collections.Generic;
+public static class Ui {
+    private static bool Check(TaggedProbeChoice value) {
+        let reply = TaggedProbe.EchoChoice(move value);
+        if (reply == null || reply.IsErr()) { return false; }
+        let count = TaggedProbe.Choice(reply.Unwrap());
+        return count != null && !count.IsErr();
+    }
+
+    public static bool Run(string key, u64 sequence) {
+        let mut items = new List<u64>();
+        items.Add(sequence);
+        let mut texts = new List<string>();
+        texts.Add(key);
+        texts.Insert(0, "@literal");
+        return Check(TaggedProbeChoice.Signal(65535u16, key))
+            && Check(TaggedProbeChoice.Position(new BorrowedPoint(key, -17)))
+            && Check(TaggedProbeChoice.Level(255u8))
+            && Check(TaggedProbeChoice.Idle)
+            && Check(TaggedProbeChoice.Items(move items))
+            && Check(TaggedProbeChoice.TextItems(move texts));
+    }
+}
+"#;
+    fs::write(fixture.0.join("src/Ui.ys"), caller).unwrap();
+    let meta = parse_yog_toml(config).unwrap();
+    let mut plan = TargetPlan::read(&fixture.0, &meta).unwrap();
+    plan.imports
+        .add_dependency("tagged-probe", &tagged_probe::__yog_import_metadata())
+        .unwrap();
+    assert!(matches!(
+        generate(&fixture.0, &meta, &plan).unwrap(),
+        NativeUnit::Absent
+    ));
+    let snapshot = plan.jvm_snapshot(&fixture.0).unwrap();
+    let result = yog_script_build::generate_java_with_imports(
+        &snapshot.sources,
+        &yog_script_build::JvmProject {
+            package: "yogscript.jvm_tagged_probe",
+            mod_id: "jvm-tagged-probe",
+            to_server: false,
+            files: None,
+            content: &[],
+        },
+        &snapshot.records,
+        &snapshot.enums,
+    );
+    if let Err(errors) = &result {
+        panic!("{errors:#?}\n{:#?}", snapshot.sources);
+    }
+    crate::script::check_project(&fixture.0, &[], &plan).unwrap();
+    let generated = crate::script::jvm::generate(&fixture.0, &meta, &[], &plan).unwrap();
+    let imports = generated
+        .files()
+        .iter()
+        .find(|f| f.source_path.ends_with("TaggedProbe.g.ys"))
+        .unwrap();
+    for token in [
+        "YogExportValue.enumeration(",
+        "signal-v2",
+        "world-id",
+        "recordCase(",
+        "namedCase(",
+    ] {
+        assert!(
+            imports.class.source.contains(token),
+            "missing {token}: {}",
+            imports.class.source
+        );
+    }
+    let Some(jdk) = std::env::var_os("YOG_TEST_JDK").or_else(|| std::env::var_os("JAVA_HOME"))
+    else {
+        assert!(
+            std::env::var_os("YOG_REQUIRE_JVM_TESTS").is_none(),
+            "JDK required"
+        );
+        return;
+    };
+    let api =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../java-api/build/libs/yog-java-api.jar");
+    if !api.is_file() {
+        assert!(
+            std::env::var_os("YOG_REQUIRE_JVM_TESTS").is_none(),
+            "Java API jar required"
+        );
+        return;
+    }
+    let published = generated
+        .files()
+        .iter()
+        .map(|file| artifacts::published_input(&fixture.0, Backend::Java, &file.source_path))
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let javac = PathBuf::from(jdk)
+        .join("bin")
+        .join(format!("javac{}", std::env::consts::EXE_SUFFIX));
+    let build = yog_script_build::JvmCompile {
+        javac: &javac,
+        release: 17,
+        classpath: std::slice::from_ref(&api),
+        work: &fixture.0.join("jvm"),
+    };
+    yog_script_build::compile_published_jar(
+        &generated,
+        &published,
+        &build,
+        &fixture.0.join("imports.jar"),
+    )
+    .unwrap();
+    println!("PASS exact tagged provider metadata -> generated JVM imports -> javac");
+    // Real Rust ABI handlers serve every frame. In the generated JVM source
+    // replace only the JNI transport with a transcript-checking test transport.
+    use yog_api::Message;
+    let registry = yog_api::__yog_export_registry().lock();
+    let serve = |name: &str, bytes: &[u8]| {
+        let entry = registry.iter().find(|entry| entry.name == name).unwrap();
+        let mut reply = Vec::new();
+        let status = unsafe {
+            (entry.handler)(
+                std::ptr::null_mut(),
+                yog_api::YogBytes::new(bytes),
+                &yog_api::YogReply::to_vec(&mut reply),
+            )
+        };
+        assert_eq!(status, 0);
+        reply
+    };
+    let hex = |bytes: &[u8]| -> String {
+        use std::fmt::Write as _;
+        let mut out = String::new();
+        for byte in bytes {
+            write!(out, "{byte:02x}").unwrap();
+        }
+        out
+    };
+    let mut frames = String::new();
+    for key in ["", "hello", "@texture:foo", "@@literal", "世界🌍", "a\0b"] {
+        for sequence in [0, 1, 1 << 63, u64::MAX - 1, u64::MAX] {
+            for value in [
+                TaggedProbeChoice::Signal {
+                    channels: 65535,
+                    label: key.into(),
+                },
+                TaggedProbeChoice::Position(BorrowedPoint {
+                    world: key.into(),
+                    x: -17,
+                }),
+                TaggedProbeChoice::Level(255),
+                TaggedProbeChoice::Idle,
+                TaggedProbeChoice::Items(vec![sequence]),
+                TaggedProbeChoice::TextItems(vec!["@literal".into(), key.into()]),
+            ] {
+                let request = value.to_bytes();
+                for (address, handler) in [
+                    ("tagged-probe:echo_choice", "tagged_jvm_echo"),
+                    ("tagged-probe:choice", "tagged_jvm_count"),
+                ] {
+                    use std::fmt::Write as _;
+                    writeln!(
+                        frames,
+                        "{address} {} {}",
+                        hex(&request),
+                        hex(&serve(handler, &request))
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+    drop(registry);
+    let work = fixture.0.join("parity");
+    fs::create_dir_all(&work).unwrap();
+    let input = work.join("frames.txt");
+    fs::write(&input, frames).unwrap();
+    let probe = work.join("TaggedEnumProbe.java");
+    fs::write(
+        &probe,
+        include_str!("native_tests/verified_tagged_enum_jvm_probe.java.txt"),
+    )
+    .unwrap();
+    let mut files = vec![probe];
+    for file in generated.files() {
+        let path = work.join(format!("{}.java", file.class.name));
+        let source = if file.source_path.ends_with("TaggedProbe.g.ys") {
+            file.class.source.replace(
+                "dev.yog.api.YogExportCalls.tryCall(",
+                "dev.yog.api.TaggedEnumProbe.tryCall(",
+            )
+        } else {
+            file.class.source.clone()
+        };
+        fs::write(&path, source).unwrap();
+        files.push(path);
+    }
+    let compiled = Command::new(&javac)
+        .args(["--release", "17", "-cp"])
+        .arg(&api)
+        .arg("-d")
+        .arg(&work)
+        .args(&files)
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let java = javac.with_file_name(format!("java{}", std::env::consts::EXE_SUFFIX));
+    let classpath = std::env::join_paths([work.as_path(), api.as_path()]).unwrap();
+    let run = Command::new(java)
+        .arg("-cp")
+        .arg(classpath)
+        .arg("dev.yog.api.TaggedEnumProbe")
+        .arg(input)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "PASS 12 malformed enum contracts and nested list roundtrip\nPASS 360 generated JVM calls with actual Rust provider frames"
+    );
+    println!("{}", String::from_utf8_lossy(&run.stdout));
+}
+
+#[yog_api::yog_export]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EnumMode {
     Standby,

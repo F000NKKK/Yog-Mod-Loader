@@ -9,13 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use yog_codegen::{Identifiers, Literals, camel, pascal};
 use yog_data::{
     Schema, ShapeDoc,
-    schema::{DefinitionDoc, ShapeNode},
+    schema::{DefinitionDoc, FieldDoc, ShapeNode},
 };
 use yog_event::bus::{
     AddressKind, ImportContract, ImportRequestLayout, ResultImportContract, ResultImportLayout,
 };
 pub use yog_event::bus::{
-    ImportMetadata, ObjectResultContract, RustEnumVariant, RustLayout, RustScalar, RustTupleElement,
+    ImportMetadata, ObjectResultContract, RustEnumVariant, RustFieldLayout, RustLayout, RustScalar,
+    RustTaggedVariant, RustTupleElement, RustVariantLayout,
 };
 use yog_script_analyze::words;
 use yog_script_ids::{clr, system};
@@ -128,13 +129,40 @@ impl RecordBinding {
     }
 }
 
-/// One unit enum shared by every method in its checked dependency contract.
+/// One checked case, preserving its source name and wire name separately.
+#[derive(Debug, Clone, PartialEq, Schema)]
+#[data(crate = "yog_data")]
+pub struct EnumCaseBinding {
+    pub rust_name: String,
+    pub wire_name: String,
+    #[data(default)]
+    pub payload: Option<EnumPayloadBinding>,
+}
+
+/// A named payload is encoded as case fields; a wrapped payload is a single
+/// source value, flattened on the wire only when its Schema is a record.
+#[derive(Debug, Clone, PartialEq, Schema)]
+#[data(crate = "yog_data", tag = "kind")]
+pub enum EnumPayloadBinding {
+    Named {
+        fields: Vec<FieldBinding>,
+    },
+    Wrapped {
+        ty: String,
+        layout: RustLayout,
+        shape: ShapeDoc,
+    },
+}
+
+/// One enum shared by every method in its checked dependency contract.
 #[derive(Debug, Clone, PartialEq, Schema)]
 #[data(crate = "yog_data")]
 pub struct EnumBinding {
     pub name: String,
     pub wire_name: String,
-    pub variants: Vec<RustEnumVariant>,
+    #[data(default)]
+    pub tag: Option<String>,
+    pub variants: Vec<EnumCaseBinding>,
 }
 
 impl EnumBinding {
@@ -148,10 +176,28 @@ impl EnumBinding {
         let variants = self
             .variants
             .iter()
-            .map(|variant| Ys::ident(&pascal(&variant.rust_name)))
+            .map(|variant| {
+                let name = Ys::ident(&pascal(&variant.rust_name));
+                match &variant.payload {
+                    None => name,
+                    Some(EnumPayloadBinding::Named { fields }) => {
+                        let fields = fields
+                            .iter()
+                            .map(|field| format!("{} {}", field.ty, Ys::ident(&field.name)))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!("{name}({fields})")
+                    }
+                    Some(EnumPayloadBinding::Wrapped { ty, .. }) => format!("{name}({ty} Value)"),
+                }
+            })
             .collect::<Vec<_>>()
             .join(", ");
-        format!("public enum {} {{ {variants} }}\n", Ys::ident(&self.name))
+        format!(
+            "{}public enum {} {{ {variants} }}\n",
+            collection_using(&variants),
+            Ys::ident(&self.name)
+        )
     }
 }
 
@@ -584,6 +630,11 @@ impl Builder {
                     .collect::<Result<Vec<_>>>()?;
                 Ok(format!("({})", types.join(", ")))
             }
+            RustLayout::TaggedEnum {
+                name,
+                tag,
+                variants,
+            } => self.tagged_enum(name, tag, variants, doc, node),
             RustLayout::UnitEnum { name, variants } => {
                 let ShapeNode::Def { name: wire_name } = node else {
                     return Err("unit enum wire shape mismatch".into());
@@ -620,16 +671,17 @@ impl Builder {
                 let binding = EnumBinding {
                     name: name.clone(),
                     wire_name: wire_name.clone(),
-                    variants: variants.clone(),
+                    tag: None,
+                    variants: variants
+                        .iter()
+                        .map(|case| EnumCaseBinding {
+                            rust_name: case.rust_name.clone(),
+                            wire_name: case.wire_name.clone(),
+                            payload: None,
+                        })
+                        .collect(),
                 };
-                if let Some(previous) = self.enums.get(&name) {
-                    if previous != &binding {
-                        return Err("conflicting enum definitions".into());
-                    }
-                } else {
-                    self.enums.insert(name.clone(), binding);
-                }
-                Ok(Ys::ident(&name))
+                self.insert_enum(binding)
             }
             RustLayout::Record { name, fields } => {
                 let ShapeNode::Def { name: wire_name } = node else {
@@ -649,32 +701,9 @@ impl Builder {
                 else {
                     return Err("missing record definition".into());
                 };
-                if fields.len() != wire_fields.len() {
-                    return Err("record field count mismatch".into());
-                }
-                let mut names = BTreeSet::new();
-                let mut wire_keys = BTreeSet::new();
-                let mut bindings = Vec::new();
-                for (field, wire) in fields.iter().zip(wire_fields) {
-                    let name = pascal(&field.rust_name);
-                    if field.wire_name != wire.name
-                        || field.required != wire.required
-                        || !identifier(&field.rust_name)
-                        || !identifier(&name)
-                        || !names.insert(name.clone())
-                        || !wire_keys.insert(wire.name.as_str())
-                    {
-                        return Err("record field name or requiredness mismatch".into());
-                    }
-                    bindings.push(FieldBinding {
-                        name,
-                        wire_name: wire.name.clone(),
-                        ty: self.ty(&field.layout, doc, &wire.shape, false)?,
-                        layout: field.layout.clone(),
-                        required: wire.required,
-                        shape: wire.shape.clone(),
-                        range: wire.range,
-                    });
+                let bindings = self.checked_fields(fields, wire_fields, doc)?;
+                if self.enums.contains_key(&name) {
+                    return Err("record collides with dependency enum".into());
                 }
                 let record = RecordBinding {
                     name: name.clone(),
@@ -691,6 +720,169 @@ impl Builder {
                 Ok(Ys::ident(&name))
             }
         }
+    }
+
+    fn insert_enum(&mut self, binding: EnumBinding) -> Result<String> {
+        if self.records.contains_key(&binding.name) {
+            return Err("record collides with dependency enum".into());
+        }
+        let name = binding.name.clone();
+        if let Some(previous) = self.enums.get(&name) {
+            if previous != &binding {
+                return Err("conflicting enum definitions".into());
+            }
+        } else {
+            self.enums.insert(name.clone(), binding);
+        }
+        Ok(Ys::ident(&name))
+    }
+
+    fn checked_fields(
+        &mut self,
+        fields: &[RustFieldLayout],
+        wire_fields: &[FieldDoc],
+        doc: &ShapeDoc,
+    ) -> Result<Vec<FieldBinding>> {
+        if fields.len() != wire_fields.len() {
+            return Err("payload field count mismatch".into());
+        }
+        let mut names = BTreeSet::new();
+        let mut wire_keys = BTreeSet::new();
+        fields
+            .iter()
+            .zip(wire_fields)
+            .map(|(field, wire)| {
+                let name = pascal(&field.rust_name);
+                if field.wire_name != wire.name
+                    || field.required != wire.required
+                    || !identifier(&field.rust_name)
+                    || !identifier(&name)
+                    || !names.insert(name.clone())
+                    || !wire_keys.insert(wire.name.as_str())
+                {
+                    return Err("payload field name or requiredness mismatch".into());
+                }
+                Ok(FieldBinding {
+                    name,
+                    wire_name: wire.name.clone(),
+                    ty: self.ty(&field.layout, doc, &wire.shape, false)?,
+                    layout: field.layout.clone(),
+                    required: wire.required,
+                    shape: wire.shape.clone(),
+                    range: wire.range,
+                })
+            })
+            .collect()
+    }
+
+    fn tagged_enum(
+        &mut self,
+        name: &str,
+        tag: &str,
+        variants: &[RustTaggedVariant],
+        doc: &ShapeDoc,
+        node: &ShapeNode,
+    ) -> Result<String> {
+        let ShapeNode::Def { name: wire_name } = node else {
+            return Err("tagged enum wire shape mismatch".into());
+        };
+        if name != wire_name || !identifier(name) || variants.is_empty() || tag.is_empty() {
+            return Err("tagged enum name or tag mismatch".into());
+        }
+        let name = pascal(name);
+        let Some(DefinitionDoc::Enum {
+            tag: Some(wire_tag),
+            variants: wire,
+            ..
+        }) = doc.definition(wire_name)
+        else {
+            return Err("missing tagged enum definition".into());
+        };
+        if wire_tag != tag || wire.len() != variants.len() {
+            return Err("tagged enum tag or case count mismatch".into());
+        }
+        let mut names = BTreeSet::new();
+        let mut keys = BTreeSet::new();
+        let variants = variants
+            .iter()
+            .zip(wire)
+            .map(|(case, wire)| {
+                let authored = pascal(&case.rust_name);
+                if !identifier(&case.rust_name)
+                    || !identifier(&authored)
+                    || !names.insert(authored)
+                    || !keys.insert(&case.wire_name)
+                    || case.wire_name != wire.name
+                {
+                    return Err("tagged enum case name or wire key mismatch".into());
+                }
+                let fields = wire.fields.as_deref().ok_or("missing tagged case fields")?;
+                if fields.iter().any(|field| field.name == tag) {
+                    return Err("tagged payload collides with tag".into());
+                }
+                let payload = match &case.payload {
+                    RustVariantLayout::Unit if fields.is_empty() => None,
+                    RustVariantLayout::Unit => return Err("unit case has payload".into()),
+                    RustVariantLayout::Named { fields: declared } => {
+                        Some(EnumPayloadBinding::Named {
+                            fields: self.checked_fields(declared, fields, doc)?,
+                        })
+                    }
+                    RustVariantLayout::Wrapped { layout, shape } => {
+                        let ty = self.ty(layout, shape, &shape.root, false)?;
+                        if let RustLayout::Record {
+                            fields: declared, ..
+                        } = layout.as_ref()
+                        {
+                            let ShapeNode::Def { name } = &shape.root else {
+                                return Err("wrapped record requires its definition".into());
+                            };
+                            let Some(DefinitionDoc::Struct {
+                                fields: original, ..
+                            }) = shape.definition(name)
+                            else {
+                                return Err("missing wrapped record definition".into());
+                            };
+                            let expected = self.checked_fields(declared, original, shape)?;
+                            let flattened = self.checked_fields(declared, fields, doc)?;
+                            if flattened != expected {
+                                return Err(
+                                    "wrapped record disagrees with flattened wire fields".into()
+                                );
+                            }
+                        } else {
+                            let [field] = fields else {
+                                return Err("wrapped case requires one wire value".into());
+                            };
+                            if field.name != yog_data::schema::WRAPPED
+                                || !field.required
+                                || field.range.is_some()
+                                || field.shape != shape.root
+                                || self.ty(layout, doc, &field.shape, false)? != ty
+                            {
+                                return Err("wrapped case wire value mismatch".into());
+                            }
+                        }
+                        Some(EnumPayloadBinding::Wrapped {
+                            ty,
+                            layout: *layout.clone(),
+                            shape: shape.clone(),
+                        })
+                    }
+                };
+                Ok(EnumCaseBinding {
+                    rust_name: case.rust_name.clone(),
+                    wire_name: case.wire_name.clone(),
+                    payload,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.insert_enum(EnumBinding {
+            name,
+            wire_name: wire_name.clone(),
+            tag: Some(tag.to_owned()),
+            variants,
+        })
     }
 }
 
@@ -748,7 +940,7 @@ fn scalar_type(scalar: RustScalar, node: &ShapeNode, allow_unit: bool) -> Result
 mod tests {
     use super::*;
     use yog_api::{import, yog_export};
-    use yog_event::bus::{RustFieldLayout, RustParameterLayout};
+    use yog_event::bus::RustParameterLayout;
     use yog_script_analyze::{Env, check_in, declarations};
 
     #[yog_export]
@@ -777,11 +969,27 @@ mod tests {
         Active,
     }
 
+    #[yog_export]
+    #[data(tag = "case")]
+    enum WireSelection {
+        Empty,
+        #[data(rename = "signal-v2")]
+        Signal {
+            #[data(rename = "ch")]
+            channels: u16,
+            label: String,
+        },
+        Number(u8),
+        Position(WireInput),
+        Stacks(Vec<WireStack>),
+    }
+
     import! {
         from "test-probe" {
             pub fn get_info(capability: String, pos: WireInput) -> ::std::result::Result<Option<WireReply>, String>;
             pub fn indexed(index: usize) -> ::std::result::Result<u64, String>;
             pub fn empty() -> ::std::result::Result<(), String>;
+            pub fn selection(value: WireSelection) -> ::std::result::Result<WireSelection, String>;
             pub fn mode(value: WireMode) -> ::std::result::Result<WireMode, String>;
             pub fn singleton(value: u8) -> ::std::result::Result<u8, String>;
         }
@@ -1007,6 +1215,99 @@ mod tests {
             },
         });
         assert!(result_binding(&import, &req, &reply, &layout, "ProbeImports", false).is_err());
+    }
+
+    #[test]
+    fn tagged_enum_declarations_preserve_payloads_and_wire_names() {
+        let (import, request, reply, layout) = contracts("selection");
+        let binding =
+            result_binding(&import, &request, &reply, &layout, "ProbeImports", false).unwrap();
+        let selection = &binding.enums[0];
+        assert_eq!(
+            selection.source(),
+            "using System.Collections.Generic;\npublic enum WireSelection { Empty, Signal(u16 Channels, string Label), Number(u8 Value), Position(WireInput Value), Stacks(List<WireStack> Value) }\n"
+        );
+        assert_eq!(selection.tag.as_deref(), Some("case"));
+        let Some(EnumPayloadBinding::Named { fields }) = &selection.variants[1].payload else {
+            panic!("named case");
+        };
+        assert_eq!(fields[0].wire_name, "ch");
+        assert_eq!(selection.variants[1].wire_name, "signal-v2");
+        assert_eq!(selection.case_index("Position"), Some(3));
+        assert_eq!(binding.records.len(), 2);
+        use yog_event::Message;
+        assert_eq!(
+            ResultBinding::from_bytes(&binding.to_bytes()),
+            Some(binding.clone())
+        );
+        let mut files = binding.files();
+        files.insert("UseSelection.ys".into(), "using System.Collections.Generic; public class UseSelection { public static WireSelection Create() { return WireSelection.Signal((u16)9, \"blue\"); } }".into());
+        for (name, source) in &files {
+            let other = files
+                .iter()
+                .filter(|(other, _)| *other != name)
+                .map(|(name, source)| declarations(name, source, Env::default()))
+                .collect::<Vec<_>>();
+            let others = other.iter().map(Vec::as_slice).collect::<Vec<_>>();
+            let checked = check_in(
+                name,
+                source,
+                Env {
+                    others: &others,
+                    ..Env::default()
+                },
+            );
+            assert!(
+                checked.problems.is_empty(),
+                "{name}: {:?}",
+                checked.problems
+            );
+        }
+
+        // Do not accept invented variant keys, wrong payload types, or flattened
+        // fields that disagree with the independently supplied record Schema.
+        for change in 0..4 {
+            let mut bad = request.clone();
+            let RustLayout::TaggedEnum { tag, variants, .. } = &mut bad.parameters[0].layout else {
+                panic!()
+            };
+            match change {
+                0 => *tag = "fake".into(),
+                1 => variants.swap(0, 1),
+                2 => {
+                    let RustVariantLayout::Named { fields } = &mut variants[1].payload else {
+                        panic!()
+                    };
+                    fields[0].layout = RustLayout::Scalar {
+                        scalar: RustScalar::U8,
+                    };
+                }
+                3 => {
+                    let RustVariantLayout::Wrapped { shape, .. } = &mut variants[3].payload else {
+                        panic!()
+                    };
+                    let ShapeNode::Def { name } = &shape.root else {
+                        panic!()
+                    };
+                    let DefinitionDoc::Struct { fields, .. } = &mut shape
+                        .defs
+                        .0
+                        .iter_mut()
+                        .find(|(key, _)| key == name)
+                        .unwrap()
+                        .1
+                    else {
+                        panic!()
+                    };
+                    fields[0].range = Some([0.0, 1.0]);
+                }
+                _ => unreachable!(),
+            }
+            assert!(
+                result_binding(&import, &bad, &reply, &layout, "ProbeImports", false).is_err(),
+                "mutation {change}"
+            );
+        }
     }
 
     #[test]

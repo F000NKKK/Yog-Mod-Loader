@@ -1,7 +1,10 @@
 //! Strict typed Result replies from native exports. The wire is the existing
 //! Substrate Data tagged map, not a second result protocol.
 mod record;
-pub use record::{call_export_list_result, call_export_record_result, canonical_export_record};
+pub use record::{
+    call_export_list_result, call_export_record_result, canonical_export_enum,
+    canonical_export_record,
+};
 
 use std::{
     collections::{BTreeMap, HashMap},

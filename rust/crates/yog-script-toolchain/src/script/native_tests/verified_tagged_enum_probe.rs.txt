@@ -1,0 +1,89 @@
+use yog_api::{Registry, yog_export, yog_data::Schema};
+static FRAMES: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct BorrowedPoint {
+    #[data(rename = "world-id")]
+    world: String,
+    x: i32,
+}
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data", tag = "case")]
+enum TaggedProbeChoice {
+    Idle,
+    #[data(rename = "signal-v2")]
+    Signal {
+        #[data(rename = "ch")]
+        channels: u16,
+        label: String,
+    },
+    Position(BorrowedPoint),
+    Level(u8),
+    Items(Vec<u64>),
+    TextItems(Vec<String>),
+}
+#[yog_export]
+fn choice(value: TaggedProbeChoice) -> Result<u64, String> {
+    Ok(match value {
+        TaggedProbeChoice::Idle => 1,
+        TaggedProbeChoice::Signal { channels, label } => { assert_eq!(channels, 65535); label.len() as u64 },
+        TaggedProbeChoice::Position(point) => { assert_eq!(point.x, -17); point.world.len() as u64 },
+        TaggedProbeChoice::Level(level) => u64::from(level),
+        TaggedProbeChoice::Items(items) => { assert_eq!(items.len(), 1); items[0] & 15 },
+        TaggedProbeChoice::TextItems(items) => { assert_eq!(items.len(), 2); assert_eq!(items[0], "@literal"); items[1].len() as u64 },
+    })
+}
+#[yog_export]
+fn echo_choice(value: TaggedProbeChoice) -> Result<TaggedProbeChoice, String> { Ok(value) }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct TaggedProbeEntry { name: String, choice: TaggedProbeChoice }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct TaggedProbeBatch { entries: Vec<TaggedProbeEntry>, #[data(default)] point: Option<BorrowedPoint> }
+#[yog_export]
+fn batch(value: TaggedProbeBatch) -> Result<u64, String> { Ok(value.entries.len() as u64 + u64::from(value.point.is_some())) }
+unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *const YogReply) -> YogStatus {
+    let entry = PROVIDERS.lock().unwrap().iter().find(|(at, _, _)| *at == id).copied();
+    if let Some((_, ctx, handler)) = entry {
+        assert!(id == address("tagged-probe:choice") || id == address("tagged-probe:echo_choice") || id == address("tagged-probe:batch"));
+        let bytes = unsafe { bytes.as_slice() };
+        FRAMES.lock().unwrap().push(bytes.to_vec());
+        if id == address("tagged-probe:batch") {
+            assert_eq!(TaggedProbeBatch::from_bytes(bytes).expect("exact nested record request").to_bytes(), bytes);
+        } else {
+            assert_eq!(TaggedProbeChoice::from_bytes(bytes).expect("exact provider enum request").to_bytes(), bytes);
+        }
+        unsafe { handler(ctx as *mut c_void, YogBytes::new(bytes), reply) }
+    } else { status::NO_HANDLER }
+}
+fn main() {
+    let mut registry = unsafe { Registry::from_raw(&API) };
+    for entry in yog_api::__yog_export_registry().lock().iter() {
+        registry.provide_export("tagged-probe", entry);
+    }
+    let mut count=0;
+    for name in ["", "hello", "@texture:foo", "@@literal", "世界🌍", "a\0b"] {
+        for sequence in [0,1,1<<63,u64::MAX-1,u64::MAX] {
+            assert_eq!(ys_Run(name,sequence), 3*name.len() as u64 + 259 + (sequence & 15));
+            let expected = [
+                TaggedProbeChoice::Signal { channels:65535, label:name.into() },
+                TaggedProbeChoice::Position(BorrowedPoint{world:name.into(),x:-17}),
+                TaggedProbeChoice::Level(255),
+                TaggedProbeChoice::Idle,
+                TaggedProbeChoice::Items(vec![sequence]),
+                TaggedProbeChoice::TextItems(vec!["@literal".into(),name.into()]),
+            ].map(|value|value.to_bytes());
+            let mut frames=FRAMES.lock().unwrap();
+            assert_eq!(frames.len(),14);
+            for (pair,expected) in frames[..12].chunks_exact(2).zip(expected) { assert_eq!(pair[0],expected); assert_eq!(pair[1],expected); }
+            let batch=TaggedProbeBatch{entries:vec![TaggedProbeEntry{name:name.into(),choice:TaggedProbeChoice::Level(255)},TaggedProbeEntry{name:"@literal".into(),choice:TaggedProbeChoice::Signal{channels:65535,label:name.into()}}],point:Some(BorrowedPoint{world:name.into(),x:-17})};
+            assert_eq!(frames[12],batch.to_bytes());
+            assert_eq!(frames[13],TaggedProbeBatch{entries:vec![],point:None}.to_bytes());
+            count+=frames.len();
+            frames.clear();
+        }
+    }
+    assert_eq!(count,420);
+    println!("PASS 420 exact tagged enum and nested record provider calls");
+}

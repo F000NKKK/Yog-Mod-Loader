@@ -126,6 +126,17 @@ pub fn compile_in_with_records(
     target: &Target<'_>,
     records: &[yog_codegen_ys::interop::RecordBinding],
 ) -> Result<JavaClass, Vec<Diagnostic>> {
+    compile_in_with_imports((name, src), checked, target, records, &[])
+}
+
+/// Lower provider declarations with the verified compound wire contracts.
+pub fn compile_in_with_imports(
+    (name, src): (&str, &str),
+    checked: &Checked,
+    target: &Target<'_>,
+    records: &[yog_codegen_ys::interop::RecordBinding],
+    enums: &[yog_codegen_ys::interop::EnumBinding],
+) -> Result<JavaClass, Vec<Diagnostic>> {
     let package = target.package;
     let class = class_name(name);
     let others: Vec<(String, &[yog_script_analyze::ast::Decl])> = target
@@ -141,6 +152,7 @@ pub fn compile_in_with_records(
     );
     g.mod_id = target.mod_id.map(str::to_string);
     g.verified_records = records;
+    g.verified_enums = enums;
     g.file(package, &class, &checked.file.decls);
     if g.report.out.is_empty() {
         let mut mods: Vec<String> = mods(&checked.file.decls)
@@ -203,6 +215,7 @@ pub(crate) struct Gen<'c> {
     code: Code<Java>,
     types: &'c Types,
     verified_records: &'c [yog_codegen_ys::interop::RecordBinding],
+    verified_enums: &'c [yog_codegen_ys::interop::EnumBinding],
     index: index::Index,
     report: yog_analysis::Report<'c>,
     /// The source's file name, as a panic says where.
@@ -313,6 +326,7 @@ impl<'c> Gen<'c> {
             code: Code::new(),
             types,
             verified_records: &[],
+            verified_enums: &[],
             index,
             report: yog_analysis::Report::new(name, src),
             file: file_name(name),

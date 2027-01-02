@@ -26,7 +26,7 @@ pub use messages::interop::{call_export, export_address};
 #[doc(hidden)]
 pub use messages::interop_result::{
     ExportResultScalar, ExportResultValue, call_export_list_result, call_export_record_result,
-    call_export_result, canonical_export_record,
+    call_export_result, canonical_export_enum, canonical_export_record,
 };
 #[doc(hidden)]
 pub use messages::objects::{

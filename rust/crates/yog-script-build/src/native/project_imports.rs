@@ -137,6 +137,7 @@ pub(super) type ObjectRequests = BTreeMap<String, Result<RequestBinding, String>
 pub struct JvmImports {
     pub sources: Vec<(String, String)>,
     pub records: Vec<yog_codegen_ys::interop::RecordBinding>,
+    pub enums: Vec<yog_codegen_ys::interop::EnumBinding>,
 }
 
 /// A verified immutable snapshot of the native import selections.
@@ -585,6 +586,13 @@ impl ProjectImports {
             supported.clone(),
             std::iter::empty(),
         )?;
+        let enums = supported
+            .clone()
+            .flat_map(|plan| &plan.generated.binding.enums)
+            .map(|item| (item.name.clone(), item.clone()))
+            .collect::<BTreeMap<_, _>>()
+            .into_values()
+            .collect();
         let records = supported
             .flat_map(|plan| &plan.generated.binding.records)
             .map(|record| (record.name.clone(), record.clone()))
@@ -603,7 +611,11 @@ impl ProjectImports {
                 )
             })
             .collect();
-        Ok(JvmImports { sources, records })
+        Ok(JvmImports {
+            sources,
+            records,
+            enums,
+        })
     }
 
     pub fn editor_sources(&self) -> Vec<(String, String)> {

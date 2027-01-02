@@ -472,7 +472,8 @@ fn offline_exact_result_layouts_keep_nominal_widths_and_wire_names() {
         [
             "layout-probe:exact",
             "layout-probe:scalar",
-            "layout-probe:machine_word"
+            "layout-probe:machine_word",
+            "layout-probe:unsupported",
         ]
     );
     let Optional { of } = &layouts[0].success else {
@@ -521,8 +522,8 @@ fn offline_exact_result_layouts_keep_nominal_widths_and_wire_names() {
         Vec::<ResultImportLayout>::from_bytes(&layouts.to_bytes()),
         Some(layouts)
     );
-    // The existing descriptor API still reports all actual Result schemas,
-    // even when an enum or cyclic record is not a supported exact layout.
+    // The descriptor API still reports schemas for cyclic records; only
+    // acyclic layouts (including data enums) have exact metadata.
     assert_eq!(layout_probe::__yog_import_contracts().len(), 8);
     assert_eq!(layout_probe::__yog_import_result_contracts().len(), 5);
     let imported = imported_layout::__yog_import_result_layouts();
@@ -530,7 +531,9 @@ fn offline_exact_result_layouts_keep_nominal_widths_and_wire_names() {
         panic!("import-defined record")
     };
     assert_eq!(fields[0].layout, scalar(RustScalar::U16));
-    assert!(other::__yog_import_result_layouts().is_empty());
+    let other_layouts = other::__yog_import_result_layouts();
+    assert_eq!(other_layouts.len(), 1);
+    assert_eq!(other_layouts[0].address, "other:configure");
     assert!(empty_shape_probe::__yog_import_result_layouts().is_empty());
 }
 
@@ -539,7 +542,7 @@ fn offline_request_layouts_retain_ordered_types_and_names() {
     use yog_api::event::bus::{ImportRequestLayout, RustLayout, RustScalar};
     let scalar = |scalar| RustLayout::Scalar { scalar };
     let layouts = other::__yog_import_request_layouts();
-    assert_eq!(layouts.len(), 6); // SignalSpec contains an unsupported enum.
+    assert_eq!(layouts.len(), 7); // SignalSpec contains a supported data enum.
     let scale = layouts.iter().find(|l| l.address == "other:scale").unwrap();
     assert_eq!(scale.parameters[0].name, "v");
     assert_eq!(scale.parameters[1].name, "by");
@@ -598,9 +601,14 @@ fn tuple_layout_uses_actual_element_schemas_without_inventing_records() {
     use yog_api::yog_data::schema::ShapeNode;
 
     let requests = tuple_layout_probe::__yog_import_request_layouts();
-    let [request] = requests.as_slice() else {
-        panic!("one supported exact request: {requests:?}");
+    let [request, tagged] = requests.as_slice() else {
+        panic!("two supported exact requests: {requests:?}");
     };
+    assert_eq!(tagged.address, "tuple-layout-probe:unsupported");
+    let RustLayout::Tuple { items } = &tagged.parameters[0].layout else {
+        panic!("expected pair with data enum");
+    };
+    assert!(matches!(items[1].layout, RustLayout::TaggedEnum { .. }));
     let RustLayout::Tuple { items } = &request.parameters[0].layout else {
         panic!("expected positional pair");
     };
@@ -715,4 +723,142 @@ fn unit_enum_layout_uses_compiled_wire_names() {
         VerifiedMode::from_bytes(&VerifiedMode::Active.to_bytes()).unwrap(),
         VerifiedMode::Active
     );
+}
+
+#[yog_export]
+#[derive(Debug, Clone, PartialEq)]
+struct TaggedPosition {
+    #[data(rename = "world")]
+    dimension: String,
+    coordinate: i32,
+}
+
+#[yog_export]
+#[derive(Debug, Clone, PartialEq)]
+#[data(tag = "case")]
+enum TaggedMode {
+    Idle,
+    #[data(rename = "signal-level")]
+    Signal {
+        channels: u16,
+        #[data(rename = "loss")]
+        attenuation: u8,
+    },
+    Text(String),
+    Position(TaggedPosition),
+}
+
+import! {
+    from "tagged-enum-probe" {
+        pub fn mode(value: TaggedMode) -> Result<TaggedMode, String>;
+    }
+}
+
+#[test]
+fn tagged_enum_layout_retains_source_payload_and_wire_names() {
+    use yog_api::event::bus::{RustLayout, RustScalar, RustVariantLayout};
+    let requests = tagged_enum_probe::__yog_import_request_layouts();
+    let [request] = requests.as_slice() else {
+        panic!("expected checked tagged enum contract")
+    };
+    let RustLayout::TaggedEnum {
+        name,
+        tag,
+        variants,
+    } = &request.parameters[0].layout
+    else {
+        panic!("expected tagged enum layout");
+    };
+    assert_eq!(name, "TaggedMode");
+    assert_eq!(tag, "case");
+    assert_eq!(variants.len(), 4);
+    assert_eq!(variants[1].rust_name, "Signal");
+    assert_eq!(variants[1].wire_name, "signal-level");
+    assert!(matches!(variants[0].payload, RustVariantLayout::Unit));
+    let RustVariantLayout::Named { fields } = &variants[1].payload else {
+        panic!("expected named case")
+    };
+    assert_eq!(fields[0].rust_name, "channels");
+    assert_eq!(
+        fields[0].layout,
+        RustLayout::Scalar {
+            scalar: RustScalar::U16
+        }
+    );
+    assert_eq!(fields[1].rust_name, "attenuation");
+    assert_eq!(fields[1].wire_name, "loss");
+    assert_eq!(
+        fields[1].layout,
+        RustLayout::Scalar {
+            scalar: RustScalar::U8
+        }
+    );
+    let RustVariantLayout::Wrapped { layout, .. } = &variants[2].payload else {
+        panic!("expected wrapped scalar")
+    };
+    assert_eq!(
+        layout.as_ref(),
+        &RustLayout::Scalar {
+            scalar: RustScalar::String
+        }
+    );
+    let RustVariantLayout::Wrapped { layout, .. } = &variants[3].payload else {
+        panic!("expected wrapped record")
+    };
+    let RustLayout::Record { fields, .. } = layout.as_ref() else {
+        panic!("expected record payload")
+    };
+    assert_eq!(fields[0].wire_name, "world");
+    assert_eq!(
+        fields[1].layout,
+        RustLayout::Scalar {
+            scalar: RustScalar::I32
+        }
+    );
+    assert_eq!(
+        tagged_enum_probe::__yog_import_result_layouts()[0].success,
+        request.parameters[0].layout
+    );
+    assert_eq!(
+        RustLayout::from_bytes(&request.parameters[0].layout.to_bytes()),
+        Some(request.parameters[0].layout.clone())
+    );
+    for value in [
+        TaggedMode::Idle,
+        TaggedMode::Signal {
+            channels: 256,
+            attenuation: 255,
+        },
+        TaggedMode::Text("Омск 🧪".into()),
+        TaggedMode::Position(TaggedPosition {
+            dimension: "world".into(),
+            coordinate: i32::MIN,
+        }),
+    ] {
+        assert_eq!(TaggedMode::from_bytes(&value.to_bytes()), Some(value));
+    }
+}
+
+#[yog_export]
+#[derive(Debug, Clone, PartialEq)]
+enum RecursiveTagged {
+    Leaf,
+    Children(Vec<RecursiveTagged>),
+}
+
+import! {
+    from "recursive-tagged-probe" {
+        pub fn echo(value: RecursiveTagged) -> Result<RecursiveTagged, String>;
+    }
+}
+
+#[test]
+fn recursive_tagged_enum_remains_unverified_without_losing_schema() {
+    let descriptor = recursive_tagged_probe::__yog_import_metadata();
+    assert_eq!(descriptor.contracts.len(), 1);
+    assert_eq!(descriptor.result_contracts.len(), 1);
+    assert!(descriptor.requests.is_empty());
+    assert!(descriptor.result_layouts.is_empty());
+    let value = RecursiveTagged::Children(vec![RecursiveTagged::Leaf]);
+    assert_eq!(RecursiveTagged::from_bytes(&value.to_bytes()), Some(value));
 }

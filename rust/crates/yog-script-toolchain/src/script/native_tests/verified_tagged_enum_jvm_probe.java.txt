@@ -1,0 +1,78 @@
+package dev.yog.api;
+
+import dev.yog.YogBus;
+import dev.yog.YogMessage;
+import dev.yog.data.YogFrame;
+import dev.yog.script.Result;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HexFormat;
+import java.util.Iterator;
+import yogscript.jvm_tagged_probe.UiScript.Ui;
+
+/** Replace only the JNI transport in this test, keeping real generated codecs. */
+public final class TaggedEnumProbe {
+    private static final HexFormat HEX = HexFormat.of();
+    private static Iterator<String> frames;
+    private static int calls;
+
+    public static <T,E> Result<T,E> tryCall(String address, YogExportType[] parameters,
+                                          Object[] values, YogExportResultType<T,E> reply) {
+        String[] expected = frames.next().split(" ");
+        if (!expected[0].equals(address)) throw new AssertionError(address);
+        var packer = YogFrame.Packer.take();
+        YogExportCalls.packRequest(packer, parameters, values);
+        String actual = HEX.formatHex(packer.finish());
+        if (!expected[1].equals(actual))
+            throw new AssertionError("request " + calls + " expected " + expected[1] + ", got " + actual);
+        calls++;
+        return YogExportCalls.tryReadReply(YogMessage.of(YogBus.OK, HEX.parseHex(expected[2])), reply);
+    }
+
+    enum Unit { IDLE, LEVEL }
+    sealed interface Choice permits Empty, Level {}
+    enum Empty implements Choice { IDLE }
+    record Level(int value) implements Choice {}
+    static int rejected;
+    static void reject(Runnable test) {
+        try {test.run();} catch (IllegalArgumentException ex) { rejected++; return; }
+        throw new AssertionError("malformed enum was accepted");
+    }
+    private static void malformedContracts() {
+        var byteValue=YogExportValue.scalar(YogExportScalar.U8,Integer.class);
+        var c=YogExportValue.enumeration(Choice.class,"kind",
+            YogExportValue.unitCase("idle",(Choice)Empty.IDLE),
+            YogExportValue.namedCase("level",item->item instanceof Level,item->new Object[]{((Level)item).value()},a->new Level(YogExportValue.argument(a,0)),new String[]{"value"},new boolean[]{true},byteValue));
+        if(!c.fromTagged(java.util.Map.of("kind","level","value",255L)).equals(new Level(255))) throw new AssertionError();
+        if(c.fromTagged(java.util.Map.of("kind","idle"))!=Empty.IDLE) throw new AssertionError();
+        reject(()->c.fromTagged(java.util.Map.of("value",1L)));
+        reject(()->c.fromTagged(java.util.Map.of("kind","unknown")));
+        reject(()->c.fromTagged(java.util.Map.of("kind",1L)));
+        reject(()->c.fromTagged(java.util.Map.of("kind","level")));
+        reject(()->c.fromTagged(java.util.Map.of("kind","level","value",256L)));
+        reject(()->c.fromTagged(java.util.Map.of("kind","level","value",-1L)));
+        reject(()->c.fromTagged(java.util.Map.of("kind","level","value","1")));
+        reject(()->c.fromTagged(java.util.Map.of("kind","level","value",1L,"extra",0L)));
+        reject(()->c.fromTagged(java.util.Map.of("kind","idle","value",0L)));
+        reject(()->YogExportValue.enumeration(Choice.class,"kind",YogExportValue.unitCase("idle",(Choice)Empty.IDLE),YogExportValue.unitCase("idle",(Choice)Empty.IDLE)));
+        var unit=YogExportValue.enumeration(Unit.class,null,YogExportValue.unitCase("idle",Unit.IDLE),YogExportValue.unitCase("level",Unit.LEVEL));
+        if(unit.fromTagged("level")!=Unit.LEVEL)throw new AssertionError();
+        reject(()->unit.fromTagged("unknown"));
+        var frame=new YogFrame.Packer(); frame.putU(2);
+        reject(()->unit.unpack(new YogFrame.Unpacker(frame.finish())));
+        var list=YogExportValue.list(c);
+        var values=new dev.yog.script.collections.generic.List<Choice>(); values.add(Empty.IDLE); values.add(new Level(255));
+        if(!list.fromTagged(list.toTagged(values)).get(1).equals(new Level(255)))throw new AssertionError();
+        System.out.println("PASS "+rejected+" malformed enum contracts and nested list roundtrip");
+    }
+
+    public static void main(String[] args) throws Exception {
+        malformedContracts();
+        frames = Files.readAllLines(Path.of(args[0])).iterator();
+        for (String name : new String[] {"", "hello", "@texture:foo", "@@literal", "世界🌍", "a\0b"})
+            for (long value : new long[] {0, 1, Long.MIN_VALUE, -2, -1})
+                if (!Ui.Run(name, value)) throw new AssertionError("generated caller rejected reply");
+        if (frames.hasNext() || calls != 360) throw new AssertionError("wrong number of calls: " + calls);
+        System.out.println("PASS " + calls + " generated JVM calls with actual Rust provider frames");
+    }
+}

@@ -426,3 +426,68 @@ fn compound_maps_use_the_same_nested_schema_validation() {
     entries.insert("comment", Value::List(vec![Value::Bool(true)]));
     assert!(decoded::<MapRecord>(&success(Value::Map(root))).is_none());
 }
+
+#[test]
+fn tagged_payloads_are_canonical_without_erasing_tuple_types() {
+    #[derive(Debug, Clone, PartialEq, yog_data::Schema)]
+    #[data(crate = "yog_data", tag = "case")]
+    enum Choice {
+        Empty,
+        #[data(rename = "pair-v2")]
+        Pair {
+            #[data(rename = "wire-data")]
+            data: (u8, String),
+        },
+        Count(u16),
+    }
+    impl super::super::ExportResultValue for Choice {
+        fn canonical(value: &ValueRef<'_>) -> bool {
+            super::canonical_export_enum::<Self>(
+                value,
+                &[&[], &[<(u8, String)>::canonical], &[u16::canonical]],
+            )
+        }
+    }
+    let source = Choice::Pair {
+        data: (255, "@name".into()),
+    };
+    for choice in [Choice::Empty, source.clone(), Choice::Count(u16::MAX)] {
+        let reply = Ok::<_, String>(choice.clone()).to_bytes();
+        assert_eq!(
+            WireResult::<Choice, String>::from_bytes(&reply).unwrap().0,
+            Ok(choice)
+        );
+    }
+    let Value::Map(fields) = source.write() else {
+        panic!("tagged map");
+    };
+    for (name, value) in [
+        ("case", Value::Str("Pair".into())),
+        (
+            "wire-data",
+            Value::List(vec![Value::Int(256), Value::Str("x".into())]),
+        ),
+        ("wire-data", Value::List(vec![Value::Int(1), Value::Int(2)])),
+        ("unexpected", Value::Null),
+    ] {
+        let mut bad = fields.clone();
+        bad.insert(name, value);
+        assert!(WireResult::<Choice, String>::from_bytes(&success(Value::Map(bad))).is_none());
+    }
+    let mut missing = fields;
+    missing.remove("wire-data");
+    assert!(WireResult::<Choice, String>::from_bytes(&success(Value::Map(missing))).is_none());
+    let tuple = [ValueRef::Int(1), ValueRef::Str("x")];
+    let duplicate = [
+        ("case", ValueRef::Str("pair-v2")),
+        ("case", ValueRef::Str("pair-v2")),
+        ("wire-data", ValueRef::List(&tuple)),
+    ];
+    assert!(!Choice::canonical(&ValueRef::Map(MapRef(&duplicate))));
+    let duplicate = [
+        ("case", ValueRef::Str("pair-v2")),
+        ("wire-data", ValueRef::List(&tuple)),
+        ("wire-data", ValueRef::List(&tuple)),
+    ];
+    assert!(!Choice::canonical(&ValueRef::Map(MapRef(&duplicate))));
+}

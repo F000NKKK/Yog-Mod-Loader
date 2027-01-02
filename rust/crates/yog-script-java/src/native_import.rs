@@ -1,7 +1,7 @@
 //! A Rust export carries one argument directly, or a zero/multi-field record.
 //! Scalar signatures preserve unsigned widths despite Java's erased boxing.
 
-use yog_codegen_ys::interop::{RustLayout, RustScalar};
+use yog_codegen_ys::interop::{EnumPayloadBinding, RustLayout, RustScalar};
 use yog_script_analyze::{
     Type,
     ast::{Method, Type as Written, TypeKind},
@@ -19,7 +19,7 @@ use yog_script_ids::{
 use crate::Gen;
 
 /// The JVM backend consumes the same verified value plans as native. Do not
-/// advertise enum/tuple/live-object or byte-vector layouts before their typed
+/// advertise tuple/live-object or byte-vector layouts before their typed
 /// JVM codec is implemented; unrelated dependency methods stay usable.
 pub fn supports_verified_import(binding: &yog_codegen_ys::interop::ResultBinding) -> bool {
     fn supported(layout: &RustLayout) -> bool {
@@ -39,7 +39,8 @@ pub fn supports_verified_import(binding: &yog_codegen_ys::interop::ResultBinding
             RustLayout::Record { fields, .. } => {
                 fields.iter().all(|field| supported(&field.layout))
             }
-            RustLayout::Tuple { .. } | RustLayout::UnitEnum { .. } => false,
+            RustLayout::UnitEnum { .. } | RustLayout::TaggedEnum { .. } => true,
+            RustLayout::Tuple { .. } => false,
         }
     }
     fn field_supported(field: &yog_codegen_ys::interop::FieldBinding) -> bool {
@@ -54,6 +55,13 @@ pub fn supports_verified_import(binding: &yog_codegen_ys::interop::ResultBinding
             .records
             .iter()
             .all(|record| record.fields.iter().all(field_supported))
+        && binding.enums.iter().all(|item| {
+            item.variants.iter().all(|case| match &case.payload {
+                None => true,
+                Some(EnumPayloadBinding::Named { fields }) => fields.iter().all(field_supported),
+                Some(EnumPayloadBinding::Wrapped { layout, .. }) => supported(layout),
+            })
+        })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -171,6 +179,9 @@ impl Gen<'_> {
         }
         if self.verified_record(t).is_some() {
             return self.verified_record_value(t, visiting);
+        }
+        if self.verified_enum(t).is_some() {
+            return self.verified_enum_value(t, visiting);
         }
         match &t.kind {
             TypeKind::Nullable(item)
@@ -293,6 +304,9 @@ impl Gen<'_> {
         if self.verified_record(t).is_some() {
             return self.verified_record_value(t, visiting);
         }
+        if self.verified_enum(t).is_some() {
+            return self.verified_enum_value(t, visiting);
+        }
         if positional
             && matches!(&t.kind, TypeKind::Path { path, args }
                 if path.len() == 1 && args.is_empty()
@@ -316,6 +330,80 @@ impl Gen<'_> {
             return None;
         }
         self.verified_records.iter().find(|r| r.name == name.text)
+    }
+
+    fn verified_enum(&self, t: &Written) -> Option<&yog_codegen_ys::interop::EnumBinding> {
+        let TypeKind::Path { path, args } = &t.kind else {
+            return None;
+        };
+        let [name] = path.as_slice() else { return None };
+        if !args.is_empty() {
+            return None;
+        }
+        self.verified_enums.iter().find(|r| r.name == name.text)
+    }
+
+    /// The same checked declaration carries both the packed case index and
+    /// the provider's original tag and payload keys. Constructor/accessor
+    /// lambdas are generated from the actual checked case fields.
+    fn verified_enum_value(&self, t: &Written, visiting: &mut Vec<String>) -> Option<String> {
+        let binding = self.verified_enum(t)?;
+        if visiting.contains(&binding.name)
+            || self.index.kind(&(binding.name.clone(), 0)) != Some(crate::index::Kind::Enum)
+        {
+            return None;
+        }
+        visiting.push(binding.name.clone());
+        let class = self.written(t, true);
+        let cases = binding.variants.iter().map(|case| {
+            let name = yog_codegen::pascal(&case.rust_name);
+            let (names, types) = self.index.enum_case(&binding.name, &name)?;
+            let name = Self::ident(&name);
+            let key = self.code.str(&case.wire_name);
+            if case.payload.is_none() {
+                return names.is_empty().then(|| format!("{EXPORT_VALUE}.unitCase({key}, {class}.{name})"));
+            }
+            let (keys, required, flattened) = match case.payload.as_ref()? {
+                EnumPayloadBinding::Named { fields } => {
+                    if fields.len() != names.len() || fields.len() != types.len()
+                        || !fields.iter().zip(names).zip(types).all(|((field, name), ty)| {
+                            field.name == *name && field.range.is_none()
+                                && (field.required || matches!(field.layout, RustLayout::Optional { .. }))
+                                && self.matches_layout(ty, &field.layout)
+                        }) { return None; }
+                    (fields.iter().map(|f| self.code.str(&f.wire_name)).collect::<Vec<_>>(),
+                     fields.iter().map(|f| f.required.to_string()).collect::<Vec<_>>(), false)
+                }
+                EnumPayloadBinding::Wrapped { layout, .. } => {
+                    if names != ["Value"] || types.len() != 1 || !self.matches_layout(&types[0], layout) {
+                        return None;
+                    }
+                    (vec![self.code.str("value")], vec!["true".into()], matches!(layout, RustLayout::Record { .. }))
+                }
+            };
+            if names.is_empty() {
+                return Some(format!("{EXPORT_VALUE}.unitCase({key}, {class}.{name})"));
+            }
+            let descriptors = types.iter().map(|ty| self.recursive_value_in(ty, visiting, false)).collect::<Option<Vec<_>>>()?;
+            let variant = format!("{class}.{name}");
+            let access = names.iter().map(|field| format!("(({variant})v).{}()", Self::ident(field))).collect::<Vec<_>>().join(", ");
+            let args = names.iter().enumerate().map(|(i, _)| format!("{EXPORT_VALUE}.argument(a, {i})")).collect::<Vec<_>>().join(", ");
+            let head = format!("{key}, v -> v instanceof {variant}, v -> new Object[] {{ {access} }}, a -> new {variant}({args})");
+            if flattened {
+                Some(format!("{EXPORT_VALUE}.<{class}>recordCase({head}, {})", descriptors.first()?))
+            } else {
+                Some(format!("{EXPORT_VALUE}.<{class}>namedCase({head}, new String[] {{ {} }}, new boolean[] {{ {} }}, {})", keys.join(", "), required.join(", "), descriptors.join(", ")))
+            }
+        }).collect::<Option<Vec<_>>>();
+        visiting.pop();
+        let tag = binding
+            .tag
+            .as_ref()
+            .map_or_else(|| "null".into(), |tag| self.code.str(tag));
+        Some(format!(
+            "{EXPORT_VALUE}.enumeration({class}{CLASS_LITERAL}, {tag}, {})",
+            cases?.join(", ")
+        ))
     }
 
     /// Tagged records use the original provider's field keys, never Java
@@ -406,6 +494,12 @@ impl Gen<'_> {
             (RustLayout::Record { name, .. }, _) => self
                 .verified_record(t)
                 .is_some_and(|r| r.wire_name == *name),
+            (RustLayout::UnitEnum { name, .. }, _) => self
+                .verified_enum(t)
+                .is_some_and(|r| r.wire_name == *name && r.tag.is_none()),
+            (RustLayout::TaggedEnum { name, tag, .. }, _) => self
+                .verified_enum(t)
+                .is_some_and(|r| r.wire_name == *name && r.tag.as_ref() == Some(tag)),
             _ => false,
         }
     }

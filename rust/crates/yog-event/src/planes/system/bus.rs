@@ -50,7 +50,8 @@ mod result_layout;
 pub use result_layout::{
     ExactRustLayout, ImportRequestLayout, LayoutContext, ResultImportLayout,
     ResultLayoutDescription, RustEnumVariant, RustFieldLayout, RustLayout, RustLayoutDescription,
-    RustLayoutProbe, RustParameterLayout, RustScalar, RustTupleElement,
+    RustLayoutProbe, RustParameterLayout, RustScalar, RustTaggedVariant, RustTupleElement,
+    RustVariantLayout, VariantPayload,
 };
 
 /// The checked logical result of an ordinary export which transfers a live

@@ -211,7 +211,7 @@ impl<'a> Body<'a> {
         let [index] = indexes else {
             return Err("native indexed write requires one index".into());
         };
-        if super::collections::owned_tuple_layout(element).is_some()
+        if super::collections::owned_value_layout(element).is_some()
             || crate::native::verified_import::owned_list_item(element, &self.scope).is_some()
         {
             return Err(
@@ -411,6 +411,15 @@ impl<'a> Body<'a> {
                     self.scope
                         .verified_compound_locals
                         .insert(Types::binding_id(name));
+                    if crate::native::verified_import::owns_enum_expression(
+                        value,
+                        self.types,
+                        &self.scope,
+                    ) {
+                        self.scope
+                            .owned_verified_enum_locals
+                            .insert(Types::binding_id(name));
+                    }
                     self.scope.nullable_values.remove(&name.text);
                     return Ok(());
                 }

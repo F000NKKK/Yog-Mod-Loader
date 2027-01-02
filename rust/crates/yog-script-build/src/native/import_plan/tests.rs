@@ -65,8 +65,25 @@ struct EnumRecord {
     position: u64,
 }
 
+#[yog_export]
+#[data(tag = "case")]
+enum ProbeChoice {
+    Idle,
+    #[data(rename = "signal-v2")]
+    Signal {
+        #[data(rename = "ch")]
+        channels: u16,
+        label: String,
+    },
+    Position(BorrowedPoint),
+    Level(u8),
+    Items(Vec<u64>),
+}
+
 import! {
     from "native-probe" {
+        pub fn choice(value: ProbeChoice) -> std::result::Result<u64, String>;
+        pub fn echo_choice(value: ProbeChoice) -> std::result::Result<ProbeChoice, String>;
         pub fn enum_value(mode: ProbeMode) -> std::result::Result<ProbeMode, String>;
         pub fn enum_record(value: EnumRecord) -> std::result::Result<Option<EnumRecord>, String>;
 
@@ -1542,6 +1559,79 @@ mod Caller {
     assert!(generate(&escape).is_err());
     let wrong_pass = program.replace("LendTuples(in values)", "LendTuples(move values)");
     assert!(generate(&wrong_pass).is_err());
+}
+
+#[test]
+fn tagged_enum_payloads_share_the_checked_native_carrier() {
+    use crate::native::{NativeImportSpec, NativeSource, lower_project_with_imports};
+    let metadata = native_probe::__yog_import_metadata();
+    let specs =
+        ["native-probe:choice", "native-probe:echo_choice"].map(|address| NativeImportSpec {
+            metadata: &metadata,
+            address,
+            class_name: "Imports",
+            optional_transport: false,
+        });
+    let plan =
+        NativeImportPlan::from_metadata(&metadata, specs[1].address, "Imports", false).unwrap();
+    assert!(plan.rust.contains("tag = \"case\""));
+    assert!(plan.rust.contains("Case1 {"));
+    assert!(plan.rust.contains("Case3(u8)"));
+    assert!(plan.rust.contains("canonical_export_enum::<Self>"));
+    let program = r#"
+using System.Collections.Generic;
+mod Caller {
+    public static u64 Run(string name) {
+        let signal = Imports.Choice(ProbeChoice.Signal((u16)9, name)).Unwrap();
+        let point = Imports.Choice(ProbeChoice.Position(new BorrowedPoint(name, -17))).Unwrap();
+        let numeric = Imports.Choice(ProbeChoice.Level((u8)255)).Unwrap();
+        let empty = Imports.Choice(ProbeChoice.Idle).Unwrap();
+        return signal + point + numeric + empty;
+    }
+}
+"#;
+    let generate = |text: &str| {
+        lower_project_with_imports(
+            &[NativeSource {
+                name: "Caller.ys",
+                text,
+            }],
+            &specs,
+        )
+    };
+    let output = generate(program).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(
+        output
+            .code
+            .matches("pub enum YogImportWireProbeChoice")
+            .count(),
+        1
+    );
+    assert!(
+        output
+            .code
+            .contains("YogImportWireProbeChoice::Case1 { part_0:")
+    );
+    assert!(output.code.contains("YogImportWireProbeChoice::Case2("));
+    assert!(output.code.contains("YogImportWireProbeChoice::Case3("));
+    assert!(!output.code.contains(".clone()"));
+    assert!(
+        generate(&program.replace("ProbeChoice.Level((u8)255)", "ProbeChoice.Level((u16)255)"))
+            .is_err()
+    );
+    let roundtrip = program.replace(
+        "let numeric = Imports.Choice(ProbeChoice.Level((u8)255)).Unwrap();",
+        "let choice = Imports.EchoChoice(ProbeChoice.Level((u8)255)).Unwrap(); let numeric = Imports.Choice(move choice).Unwrap();",
+    );
+    let output = generate(&roundtrip).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(!output.code.contains(".clone()"));
+    assert!(output.code.contains("Ok(value) => value"));
+    let borrowed = roundtrip.replace(
+        "let choice = Imports.EchoChoice(ProbeChoice.Level((u8)255)).Unwrap();",
+        "let reply = Imports.EchoChoice(ProbeChoice.Level((u8)255)); let choice = reply.Unwrap();",
+    );
+    assert!(generate(&borrowed).is_err());
+    assert!(generate(&roundtrip.replace("move choice", "choice")).is_err());
 }
 
 #[test]

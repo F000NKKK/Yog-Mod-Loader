@@ -2,8 +2,9 @@
 //! and tagged Result retain the provider's actual Schema keys and types.
 use std::{collections::BTreeSet, fmt::Write as _};
 use yog_codegen_ys::interop::{
-    CollectionLayout, EnumBinding, FieldBinding, GeneratedImport, ImportMetadata, RecordBinding,
-    RequestBinding, ResultBinding, RustLayout, RustScalar,
+    CollectionLayout, EnumBinding, EnumPayloadBinding, FieldBinding, GeneratedImport,
+    ImportMetadata, RecordBinding, RequestBinding, ResultBinding, RustLayout, RustScalar,
+    RustVariantLayout,
 };
 
 use super::Result;
@@ -70,15 +71,17 @@ pub(super) fn object_factory(
     );
     let mut source = String::new();
     if !project {
+        let mut typed_records = BTreeSet::new();
+        collect_enum_records(&request.enums, &mut typed_records);
         for enumeration in &request.enums {
-            renderer.enumeration(&mut source, &shared_enum_name(enumeration), enumeration);
+            renderer.enumeration(&mut source, &shared_enum_name(enumeration), enumeration)?;
         }
         for record in &request.records {
             renderer.record(
                 &mut source,
                 &renderer.record_name(&record.wire_name)?,
                 &record.fields,
-                false,
+                typed_records.contains(record.wire_name.as_str()),
             )?;
         }
     }
@@ -133,16 +136,25 @@ pub(super) fn project_adapters(
             collect_record_names(layout, &mut typed_records);
         }
     }
-    for index in used
+    let mut selected = used
         .iter()
         .copied()
         .chain(used_factories.iter().map(|index| plans.len() + index))
-    {
+        .collect::<BTreeSet<_>>();
+    for (index, _) in local_records {
+        if carriers[*index].enums.iter().any(|e| e.tag.is_some()) {
+            selected.insert(*index);
+        }
+    }
+    for &index in &selected {
+        collect_enum_records(carriers[index].enums, &mut typed_records);
+    }
+    for index in selected {
         let binding = carriers[index];
         let renderer = Renderer(binding, RecordPlacement::Project);
         for enumeration in binding.enums {
             if seen.insert(enumeration.name.clone()) {
-                renderer.enumeration(&mut records, &shared_enum_name(enumeration), enumeration);
+                renderer.enumeration(&mut records, &shared_enum_name(enumeration), enumeration)?;
             }
         }
         for record in binding.records {
@@ -172,7 +184,7 @@ pub(super) fn project_adapters(
         let renderer = Renderer(binding, RecordPlacement::Project);
         if let Some(enumeration) = binding.enums.iter().find(|e| &e.name == name) {
             if seen.insert(name.clone()) {
-                renderer.enumeration(&mut records, &shared_enum_name(enumeration), enumeration);
+                renderer.enumeration(&mut records, &shared_enum_name(enumeration), enumeration)?;
             }
             continue;
         }
@@ -245,7 +257,9 @@ fn contains_collection(layout: &RustLayout) -> bool {
         RustLayout::Record { fields, .. } => fields
             .iter()
             .any(|field| contains_collection(&field.layout)),
-        RustLayout::Scalar { .. } | RustLayout::UnitEnum { .. } => false,
+        RustLayout::Scalar { .. } | RustLayout::UnitEnum { .. } | RustLayout::TaggedEnum { .. } => {
+            false
+        }
     }
 }
 
@@ -335,7 +349,7 @@ enum TextStorage {
 fn contains_text(layout: &RustLayout) -> bool {
     match layout {
         RustLayout::Scalar { scalar } => *scalar == RustScalar::String,
-        RustLayout::UnitEnum { .. } => false,
+        RustLayout::UnitEnum { .. } | RustLayout::TaggedEnum { .. } => false,
         RustLayout::Map { .. } => true,
         RustLayout::Optional { of } | RustLayout::List { of } => contains_text(of),
         RustLayout::Tuple { items } => items.iter().any(|item| contains_text(&item.layout)),
@@ -347,7 +361,10 @@ fn contains_text(layout: &RustLayout) -> bool {
 
 fn requires_typed_reply(layout: &RustLayout) -> bool {
     match layout {
-        RustLayout::Tuple { .. } | RustLayout::UnitEnum { .. } | RustLayout::Map { .. } => true,
+        RustLayout::Tuple { .. }
+        | RustLayout::UnitEnum { .. }
+        | RustLayout::Map { .. }
+        | RustLayout::TaggedEnum { .. } => true,
         RustLayout::Optional { of } | RustLayout::List { of } => requires_typed_reply(of),
         RustLayout::Record { fields, .. } => fields
             .iter()
@@ -372,7 +389,40 @@ fn collect_record_names<'a>(layout: &'a RustLayout, names: &mut BTreeSet<&'a str
                 collect_record_names(&item.layout, names);
             }
         }
+        RustLayout::TaggedEnum { variants, .. } => {
+            for case in variants {
+                match &case.payload {
+                    RustVariantLayout::Unit => {}
+                    RustVariantLayout::Named { fields } => {
+                        for field in fields {
+                            collect_record_names(&field.layout, names);
+                        }
+                    }
+                    RustVariantLayout::Wrapped { layout, .. } => {
+                        collect_record_names(layout, names)
+                    }
+                }
+            }
+        }
         RustLayout::Scalar { .. } | RustLayout::UnitEnum { .. } => {}
+    }
+}
+
+fn collect_enum_records<'a>(enums: &'a [EnumBinding], names: &mut BTreeSet<&'a str>) {
+    for enumeration in enums {
+        for case in &enumeration.variants {
+            match &case.payload {
+                None => {}
+                Some(EnumPayloadBinding::Named { fields }) => {
+                    for field in fields {
+                        collect_record_names(&field.layout, names);
+                    }
+                }
+                Some(EnumPayloadBinding::Wrapped { layout, .. }) => {
+                    collect_record_names(layout, names)
+                }
+            }
+        }
     }
 }
 
@@ -423,8 +473,9 @@ impl Renderer<'_> {
             if requires_typed_reply(&binding.success_layout) {
                 collect_record_names(&binding.success_layout, &mut typed_records);
             }
+            collect_enum_records(&binding.enums, &mut typed_records);
             for enumeration in &binding.enums {
-                self.enumeration(&mut source, &shared_enum_name(enumeration), enumeration);
+                self.enumeration(&mut source, &shared_enum_name(enumeration), enumeration)?;
             }
             for record in &binding.records {
                 self.record(
@@ -514,7 +565,7 @@ impl Renderer<'_> {
             RustLayout::Optional { of } | RustLayout::List { of } | RustLayout::Map { of } => {
                 self.record_dependencies(source, seen, of)
             }
-            RustLayout::UnitEnum { name, .. } => {
+            RustLayout::UnitEnum { name, .. } | RustLayout::TaggedEnum { name, .. } => {
                 let enumeration = self
                     .0
                     .enums
@@ -522,7 +573,7 @@ impl Renderer<'_> {
                     .find(|e| &e.wire_name == name)
                     .ok_or("missing verified nested enum")?;
                 if seen.insert(enumeration.name.clone()) {
-                    self.enumeration(source, &shared_enum_name(enumeration), enumeration);
+                    self.enumeration(source, &shared_enum_name(enumeration), enumeration)?;
                 }
                 Ok(())
             }
@@ -624,7 +675,15 @@ impl Renderer<'_> {
         Ok(())
     }
 
-    fn enumeration(&self, source: &mut String, name: &str, enumeration: &EnumBinding) {
+    fn enumeration(
+        &self,
+        source: &mut String,
+        name: &str,
+        enumeration: &EnumBinding,
+    ) -> Result<()> {
+        if let Some(tag) = &enumeration.tag {
+            return self.tagged_enumeration(source, name, tag, enumeration);
+        }
         writeln!(source, "#[derive(Debug, Clone, Copy, PartialEq, Eq, ::yog_api::yog_data::Schema)]\n#[data(crate = \"::yog_api::yog_data\")]\npub enum {name} {{").unwrap();
         for (index, variant) in enumeration.variants.iter().enumerate() {
             writeln!(
@@ -642,6 +701,74 @@ impl Renderer<'_> {
             .collect::<Vec<_>>()
             .join(" | ");
         writeln!(source, "impl ::yog_api::ExportResultValue for {name} {{\n    fn canonical(value: &::yog_api::yog_data::ValueRef<'_>) -> bool {{\n        matches!(value, ::yog_api::yog_data::ValueRef::Str(text) if matches!(*text, {keys}))\n    }}\n}}").unwrap();
+        Ok(())
+    }
+
+    fn tagged_enumeration(
+        &self,
+        source: &mut String,
+        name: &str,
+        tag: &str,
+        enumeration: &EnumBinding,
+    ) -> Result<()> {
+        // Use the ordinary owned carrier for a finite sum type. Nested
+        // records use their already checked shared types, not duplicate
+        // layouts or a dynamic object envelope.
+        writeln!(source, "#[derive(Clone, ::yog_api::yog_data::Schema)]\n#[data(crate = \"::yog_api::yog_data\", tag = {tag:?})]\npub enum {name} {{").unwrap();
+        let mut validators = Vec::new();
+        for (index, variant) in enumeration.variants.iter().enumerate() {
+            writeln!(source, "    #[data(rename = {:?})]", variant.wire_name).unwrap();
+            let mut types = Vec::new();
+            match &variant.payload {
+                None => writeln!(source, "    Case{index},").unwrap(),
+                Some(EnumPayloadBinding::Named { fields }) => {
+                    writeln!(source, "    Case{index} {{").unwrap();
+                    for (i, field) in fields.iter().enumerate() {
+                        let optional = matches!(field.layout, RustLayout::Optional { .. });
+                        if field.range.is_some() || field.required == optional {
+                            return Err(
+                                "native tagged payload has unsupported provider constraints".into(),
+                            );
+                        }
+                        let default = if field.required { "" } else { ", default" };
+                        let ty = self.ty(&field.layout, TextStorage::Owned)?;
+                        writeln!(
+                            source,
+                            "        #[data(rename = {:?}{default})]\n        part_{i}: {ty},",
+                            field.wire_name
+                        )
+                        .unwrap();
+                        types.push(ty);
+                    }
+                    writeln!(source, "    }},").unwrap();
+                }
+                Some(EnumPayloadBinding::Wrapped { layout, .. }) => {
+                    let ty = self.ty(layout, TextStorage::Owned)?;
+                    writeln!(source, "    Case{index}({ty}),").unwrap();
+                    if let RustLayout::Record { fields, .. } = layout {
+                        for field in fields {
+                            types.push(self.ty(&field.layout, TextStorage::Owned)?);
+                        }
+                    } else {
+                        types.push(ty);
+                    }
+                }
+            }
+            validators.push(
+                types
+                    .iter()
+                    .map(|ty| format!("<{ty} as ::yog_api::ExportResultValue>::canonical"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+        }
+        source.push_str("}\n");
+        writeln!(source, "impl ::yog_api::ExportResultValue for {name} {{\n    fn canonical(value: &::yog_api::yog_data::ValueRef<'_>) -> bool {{\n        ::yog_api::canonical_export_enum::<Self>(value, &[").unwrap();
+        for case in validators {
+            writeln!(source, "            &[{case}],").unwrap();
+        }
+        source.push_str("        ])\n    }\n}\n");
+        Ok(())
     }
 
     fn enum_name(&self, wire_name: &str) -> Result<String> {
@@ -748,7 +875,9 @@ impl Renderer<'_> {
                     .ok_or("missing verified native wire record")?;
                 self.record_type(&self.record_name(name)?, &record.fields, text)
             }
-            RustLayout::UnitEnum { name, .. } => self.enum_name(name),
+            RustLayout::UnitEnum { name, .. } | RustLayout::TaggedEnum { name, .. } => {
+                self.enum_name(name)
+            }
             RustLayout::Tuple { items } => {
                 let items = items
                     .iter()

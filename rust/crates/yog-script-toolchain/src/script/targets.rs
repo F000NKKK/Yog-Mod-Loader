@@ -145,6 +145,7 @@ impl TargetPlan {
             return Ok(JvmImports {
                 sources,
                 records: Vec::new(),
+                enums: Vec::new(),
             });
         }
         let mut imports = self.imports.jvm_imports()?;
@@ -152,6 +153,7 @@ impl TargetPlan {
         Ok(JvmImports {
             sources,
             records: imports.records,
+            enums: imports.enums,
         })
     }
 }

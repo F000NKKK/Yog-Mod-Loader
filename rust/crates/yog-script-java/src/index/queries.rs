@@ -26,6 +26,15 @@ impl Index {
             .collect()
     }
 
+    pub(crate) fn enum_case(
+        &self,
+        name: &str,
+        case: &str,
+    ) -> Option<(&[String], &[yog_script_analyze::ast::Type])> {
+        let key = (name.to_owned(), case.to_owned());
+        Some((self.cases.get(&key)?, self.case_types.get(&key)?))
+    }
+
     /// Record `name`'s parameters' types, as written (none: not a record).
     pub(crate) fn record_types(&self, name: &str) -> &[yog_script_analyze::ast::Type] {
         self.record_types.get(name).map_or(&[], Vec::as_slice)

@@ -166,7 +166,7 @@ impl<'a> Kind<'a> {
     ) -> Result<Self> {
         match layout {
             RustLayout::Scalar { scalar } => Ok(Self::Scalar(*scalar)),
-            RustLayout::UnitEnum { name, .. } => {
+            RustLayout::UnitEnum { name, .. } | RustLayout::TaggedEnum { name, .. } => {
                 let binding = scope
                     .classes
                     .and_then(|classes| {
@@ -359,7 +359,9 @@ fn root_compounds<'a, 's>(
             };
             if !matches!(
                 layout,
-                RustLayout::UnitEnum { .. } | RustLayout::Record { .. }
+                RustLayout::UnitEnum { .. }
+                    | RustLayout::TaggedEnum { .. }
+                    | RustLayout::Record { .. }
             ) && !matches!(
                 (layout, shape),
                 (
@@ -401,6 +403,9 @@ impl Projection<'_> {
                 self.place
             )),
             Kind::Scalar(RustScalar::String) => Ok(format!("({}).as_str()", self.place)),
+            Kind::Enum(enumeration) if enumeration.tag.is_some() => Err(
+                "owned tagged enum requires an explicit move or a checked borrowed pattern".into(),
+            ),
             Kind::Scalar(_) | Kind::Enum(_) | Kind::Count => Ok(self.place),
             Kind::Nullable {
                 item:
@@ -488,7 +493,7 @@ fn project<'a>(e: &Expr, types: &Types, scope: &Scope<'a>) -> Option<Result<Proj
                     checked(
                         e,
                         Projection {
-                            place: if matches!(kind, Kind::Enum(_)) {
+                            place: if matches!(kind, Kind::Enum(enumeration) if enumeration.tag.is_none()) {
                                 format!("({place}).expect(\"checked non-null Rust enum\")")
                             } else {
                                 format!("({place}).as_ref().expect(\"checked non-null Rust import compound\")")

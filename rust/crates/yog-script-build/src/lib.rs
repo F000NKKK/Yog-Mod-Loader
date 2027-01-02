@@ -19,7 +19,7 @@ use yog_data::Diagnostic;
 pub use files::FilesBeside;
 pub use jvm::{
     GeneratedJava, JvmBuild, JvmCompile, JvmProject, JvmSources, build_jar, compile_generated_jar,
-    compile_published_jar, generate_java, generate_java_with_records,
+    compile_published_jar, generate_java, generate_java_with_imports, generate_java_with_records,
 };
 pub use macros::MacroLibrary;
 pub use yog_script_analyze::versions::targeted;
