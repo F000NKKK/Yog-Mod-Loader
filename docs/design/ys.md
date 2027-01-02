@@ -1099,8 +1099,15 @@ local or a resolved authored method call can forward the owned value without
 a second lookup; unsigned widths and floating-point representations are
 retained. In particular a checked scalar projection of a verified Rust Result
 may return the scalar itself, while the borrowed record still cannot escape.
-Optional fields, mutable nullable storage, nullable arguments and the existing
-provider wire ABI have not been extended by this return boundary.
+The eleven scalar layouts also support private nullable fields in authored
+sealed classes. An explicit field initializer or an exactly typed constructor
+argument establishes owned `Option<T>` storage in Rust. Ordinary assignment
+replaces that value, including `null`, without sentinel flags or boxing in
+native code. Null tests, coalescing and checked narrowing preserve the scalar
+representation; a copied immutable local keeps its value even if the field is
+later cleared. Readonly fields and receivers remain protected. This does not
+extend mutable nullable lexical bindings, borrowed nullable references or the
+provider wire ABI.
 
 Native unchecked `u64` addition, subtraction and multiplication retain the
 low 64 bits, matching the JVM's long representation. Explicit casts from

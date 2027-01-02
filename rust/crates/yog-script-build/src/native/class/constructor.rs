@@ -104,6 +104,18 @@ impl<'a> Fields<'a> {
                 .push(format!("{}: {rendered}", emit::ident("f", name)?));
             return Ok(());
         }
+        if let Some(layout) = declared
+            .strip_prefix("Option<")
+            .and_then(|v| v.strip_suffix('>'))
+        {
+            let rendered = emit::nullable::scalar_value(value, layout, types, scope)?;
+            if !self.initialized.insert(name) {
+                return Err("native constructor requires single field initialization".into());
+            }
+            self.expressions
+                .push(format!("{}: {rendered}", emit::ident("f", name)?));
+            return Ok(());
+        }
         let expected = types
             .of(value)
             .ok_or("native constructor value has no checked type")?;
@@ -249,6 +261,7 @@ impl<'a> Fields<'a> {
             )? {
                 params.push(rendered);
             } else if emit::text::written_string(&param.ty)
+                || emit::optional_scalar_type(&param.ty).is_some()
                 || emit::vector::declared(&param.ty, &checked.types).is_some()
             {
                 params.extend(super::method_parameters(
@@ -374,7 +387,7 @@ fn constant_i32(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> bool {
 fn literal(value: &Expr, types: &Types, scope: &emit::Scope<'_>) -> bool {
     matches!(
         value.kind,
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_)
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Null
     ) || matches!(&value.kind, ExprKind::Str(parts) if parts.iter().all(|part| matches!(part, yog_script_analyze::ast::StrSeg::Text(_))))
         || emit::typed_numeric_literal(value, types).is_some()
         || constant_i32(value, types, scope)

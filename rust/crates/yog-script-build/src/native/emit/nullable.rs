@@ -348,10 +348,25 @@ fn authored_copy_call(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<
     authored_owner(owner, scope).then(|| super::call(value, callee, args, types, scope))
 }
 
-/// Values outside a null test/coalesce can be read only after the analyzer
-/// has narrowed the exact immutable binding to its value. No unchecked
-/// unwrapping or additional lookup is introduced.
+/// Nullable fields and bindings preserve their checked Option carrier.
+/// A scalar projection requires checked non-null narrowing; no unchecked
+/// unwrapping or extra lookup is introduced.
 pub(super) fn read(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<String>> {
+    if let Some((field, layout)) = scalar_field(value, types, scope) {
+        return Some((|| {
+            if types.recast(value).is_some() {
+                return Err("native nullable field read cannot erase a conversion".into());
+            }
+            let field = format!("self.{}", ident("f", field)?);
+            match types.of(value) {
+                Some(Type::Nullable(item)) if local_scalar(item).ok() == Some(layout) => Ok(field),
+                Some(item) if local_scalar(item).ok() == Some(layout) => Ok(format!(
+                    "({field}).expect(\"checked non-null scalar field\")"
+                )),
+                _ => Err("native nullable field read requires checked exact type".into()),
+            }
+        })());
+    }
     let (name, item) = binding(value, types, scope)?;
     Some((|| {
         if scope.owned_object(value, types) {
@@ -440,6 +455,13 @@ pub(super) fn lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
     {
         return result;
     }
+    if let Some((field, layout)) = scalar_field(value, types, scope) {
+        if !matches!(types.of(value), Some(Type::Nullable(item)) if local_scalar(item).ok() == Some(layout))
+        {
+            return Err("native nullable field lookup requires its exact nullable type".into());
+        }
+        return Ok(format!("self.{}", ident("f", field)?));
+    }
     if let Some(result) = super::slots::lookup(value, types, scope) {
         return result;
     }
@@ -480,4 +502,37 @@ pub(super) fn lookup(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         return result;
     }
     dictionary::nullable_lookup(value, types, scope)
+}
+
+/// A field stores an owned Copy scalar Option. Only a checked direct
+/// receiver projection can read or replace it; no reference to the payload
+/// is produced. Resolve declared field storage even after narrowing.
+fn scalar_field<'e, 's>(
+    value: &'e Expr,
+    types: &Types,
+    scope: &'s Scope<'_>,
+) -> Option<(&'e str, &'s str)> {
+    let field = scope.instance_field(value, types)?;
+    Some((field, scope.optional_scalar_fields.get(field)?.as_str()))
+}
+
+pub(super) fn assign_field(
+    place: &Expr,
+    op: Option<&BinOp>,
+    value: &Expr,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    let (field, layout) = scalar_field(place, types, scope)?;
+    Some((|| {
+        if op.is_some()
+            || types.assigned(place).is_some()
+            || scope.readonly_receiver
+            || scope.readonly_fields.contains(field)
+        {
+            return Err("native nullable scalar field requires mutable exact assignment".into());
+        }
+        let code = scalar_value(value, layout, types, scope)?;
+        Ok(format!("self.{} = {code};\n", ident("f", field)?))
+    })())
 }

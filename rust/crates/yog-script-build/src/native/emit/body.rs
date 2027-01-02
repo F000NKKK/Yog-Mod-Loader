@@ -704,6 +704,12 @@ impl<'a> Body<'a> {
                     self.code.push_str(&result?);
                     return Ok(());
                 }
+                if let Some(result) =
+                    nullable::assign_field(place, op.as_ref(), value, self.types, &self.scope)
+                {
+                    self.code.push_str(&result?);
+                    return Ok(());
+                }
                 if nullable::binding(place, self.types, &self.scope).is_some() {
                     return Err("native nullable value locals are immutable".into());
                 }

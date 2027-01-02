@@ -315,7 +315,17 @@ pub(super) fn new_class(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<St
         if arg.name.is_some() || param.params || param.default.is_some() || arg.pass != param.pass {
             return Err("native class constructor needs exact arguments".into());
         }
-        if param.pass == Some(Pass::Move)
+        if param.pass.is_none()
+            && let Some(layout) = super::optional_scalar_type(&param.ty)
+        {
+            let item = layout
+                .strip_prefix("Option<")
+                .and_then(|v| v.strip_suffix('>'))
+                .ok_or("native nullable scalar constructor layout")?;
+            values.push(super::nullable::scalar_value(
+                &arg.value, item, types, scope,
+            )?);
+        } else if param.pass == Some(Pass::Move)
             && matches!(
                 scope.collections.written(&param.ty),
                 Some((yog_script_analyze::CollectionKind::List, _))

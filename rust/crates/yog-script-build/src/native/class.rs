@@ -234,6 +234,15 @@ impl<'a, 'r> ClassSource<'a, 'r> {
             }
             self.scope.require_sdk_dependency()?;
             layout.into()
+        } else if let Some(layout) = emit::optional_scalar_type(&field.ty) {
+            let item = layout
+                .strip_prefix("Option<")
+                .and_then(|v| v.strip_suffix('>'))
+                .ok_or("native nullable scalar field layout")?;
+            self.scope
+                .optional_scalar_fields
+                .insert(&field.name.text, item.to_owned());
+            layout
         } else if emit::text::written_string(&field.ty) {
             if !declaration.has(Modifier::Private) || !declaration.has(Modifier::Readonly) {
                 return Err("native string fields require private readonly ownership".into());

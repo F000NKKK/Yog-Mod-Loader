@@ -75,7 +75,7 @@ pub(super) fn optional_scalar_type(ty: &ast::Type) -> Option<String> {
 }
 
 /// Bind an ordinary immutable nullable scalar parameter to its checked lexical
-/// Option. Field and mutable storage remain outside this subset.
+/// Option. Mutable lexical bindings and borrowed parameters remain outside this subset.
 pub(super) fn optional_scalar_parameter(
     param: &ast::Param,
     scope: &mut Scope<'_>,
@@ -264,6 +264,7 @@ pub(super) struct Scope<'a> {
     pub constants: BTreeSet<&'a str>,
     pub fields: BTreeSet<&'a str>,
     pub readonly_fields: BTreeSet<&'a str>,
+    pub(super) optional_scalar_fields: BTreeMap<&'a str, String>,
     pub static_methods: BTreeSet<&'a str>,
     pub async_static_methods: BTreeSet<&'a str>,
     pub instance_methods: BTreeSet<&'a str>,
