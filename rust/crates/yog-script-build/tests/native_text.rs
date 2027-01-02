@@ -70,7 +70,6 @@ fn ownership_boundary_and_unsupported_string_operations_are_not_silently_lowered
     for source in [
         "mod M { public static string Escape(string text) => text; }",
         "mod M { public static i32 Unsupported(string x) => x.Substring(1).Length; }",
-        "mod M { public static i32 Unsupported(string x) => (x + \"!\").Length; }",
         "mod M { public static i32 Unsupported(string x) => x.IndexOf('a'); }",
         "mod M { public static i32 Unsupported(Func<string,string> map,string text) => map(text).Length; }",
         "using Yog.Native; mod M { [Provide(\"test:text\")] public static i32 Export(string value) => value.Length; }",
@@ -78,6 +77,65 @@ fn ownership_boundary_and_unsupported_string_operations_are_not_silently_lowered
     ] {
         assert!(lower("Refusal.ys", source).is_err(), "{source}");
     }
+}
+
+const CONCAT_TEXT: &str = r#"
+mod TextConcat {
+    public static i32 Length(string x) => (x + "!").Length;
+}
+"#;
+
+#[test]
+fn concatenated_text_native_and_jvm_preserves_utf16_length() {
+    let generated = lower("TextConcat.ys", CONCAT_TEXT).unwrap_or_else(|e| panic!("{e:#?}"));
+    let work = std::env::temp_dir().join(format!("yog-text-concat-{}", std::process::id()));
+    fs::create_dir_all(&work).unwrap();
+    let source = work.join("probe.rs");
+    fs::write(
+        &source,
+        format!(
+            r#"{}
+fn main() {{
+    for value in ["", "alpha", "α😀", "a\0b", "é", "e\u{{301}}"] {{
+        assert_eq!(ys_Length(value), value.encode_utf16().count() as i32 + 1);
+    }}
+}}
+"#,
+            generated.code
+        ),
+    )
+    .unwrap();
+    let exe = work.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for profile in [&[][..], &["-O"][..]] {
+        let output = Command::new(&rustc)
+            .args(["--edition=2024", "-D", "warnings"])
+            .args(profile)
+            .arg(&source)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(Command::new(&exe).status().unwrap().success());
+    }
+    fs::remove_dir_all(work).unwrap();
+    let Some(result) = support::run(
+        &[("TextConcat.ys", CONCAT_TEXT)],
+        r#"((java.util.function.Supplier<String>) () -> {
+            for (String value : new String[]{"", "alpha", "α😀", "a\0b", "é", "e\u0301"}) {
+                if (t.TextConcatScript.TextConcat.Length(value) != (value + "!").length()) return "FAIL";
+            }
+            return "PASS";
+        }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
 }
 
 const CLASS_TEXT: &str = r#"
