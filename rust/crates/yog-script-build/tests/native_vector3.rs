@@ -353,6 +353,8 @@ public sealed class Pointer {
     private Vector2 _position;
     public Pointer(Vector2 position) { _position = position; }
     public readonly Vector2 Position() => _position;
+    public Vector2 Point => _position;
+    public Vector3 Triple => new Vector3(_position.X, _position.Y, _position.X);
     public void Replace(Vector2 position) { this._position = position; }
     public readonly Vector2? TryPosition(bool present) {
         if (present) { return _position; }
@@ -367,7 +369,7 @@ using System.Numerics;
 public sealed class PointerProbe {
     public static f32 Run(f32 x, f32 y) {
         let p = new Pointer(new Vector2(x, y));
-        return p.Distance2(p.Position() * 2.0f32);
+        return p.Distance2(p.Point * 2.0f32);
     }
     public static f32 Replace(f32 x, f32 y) {
         let mut p = new Pointer(new Vector2(x, y));
@@ -376,7 +378,7 @@ public sealed class PointerProbe {
         position = new Vector2(y, x);
         p.Replace(position);
         position = new Vector2(0.0f32, 0.0f32);
-        return p.Position().Y + original.X + position.X;
+        return p.Triple.Y + original.X + position.X;
     }
     public static Vector2? First(Vector2? left, Vector2? right) => left ?? right;
     public static Vector2? Choose(bool first, Vector2? left, Vector2? right) => first ? left : right;
@@ -455,6 +457,25 @@ fn classes_accept_store_and_return_vectors_without_record_wrappers() {
         let dy = y * 2.0 - y;
         let expected = dx * dx + dy * dy;
         let actual = YsPointerProbe::ys_Run(x, y);
+        let point = generated_class::YsPointer::new(yog_api::graphics::Vec2::new(x, y));
+        let copy = point.ys_Point();
+        let triple = point.ys_Triple();
+        assert_eq!(
+            [
+                copy.x.to_bits(),
+                copy.y.to_bits(),
+                triple.x.to_bits(),
+                triple.y.to_bits(),
+                triple.z.to_bits()
+            ],
+            [
+                x.to_bits(),
+                y.to_bits(),
+                x.to_bits(),
+                y.to_bits(),
+                x.to_bits()
+            ]
+        );
         let replacement = YsPointerProbe::ys_Replace(x, y);
         let present = i % 2 == 0;
         let left = (i & 1 == 0).then(|| yog_api::graphics::Vec2::new(x, y));
@@ -512,6 +533,12 @@ fn classes_accept_store_and_return_vectors_without_record_wrappers() {
                 float dx=x*2f-x, dy=y*2f-y;
                 float expected=dx*dx+dy*dy, actual=t.PointerProbeScript.PointerProbe.Run(x,y);
                 float replacement=t.PointerProbeScript.PointerProbe.Replace(x,y), replacementExpected=x+x+0f;
+                var pointer = new t.PointerScript.Pointer(new dev.yog.script.numerics.Vector2(x,y));
+                var copy = pointer.Point();
+                var triple = pointer.Triple();
+                if (Float.floatToRawIntBits(copy.X)!=Float.floatToRawIntBits(x) || Float.floatToRawIntBits(copy.Y)!=Float.floatToRawIntBits(y) || Float.floatToRawIntBits(triple.X)!=Float.floatToRawIntBits(x) || Float.floatToRawIntBits(triple.Y)!=Float.floatToRawIntBits(y) || Float.floatToRawIntBits(triple.Z)!=Float.floatToRawIntBits(x)) throw new AssertionError("property "+i);
+                copy.X=42f;
+                if (Float.floatToRawIntBits(pointer.Point().X)!=Float.floatToRawIntBits(x)) throw new AssertionError("aliased property "+i);
                 boolean present=(i&1)==0;
                 var left = present ? new dev.yog.script.numerics.Vector2(x,y) : null;
                 var right = (i&2)==0 ? new dev.yog.script.numerics.Vector2(y,x) : null;

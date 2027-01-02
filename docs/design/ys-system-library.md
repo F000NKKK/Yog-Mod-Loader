@@ -2638,3 +2638,9 @@ not add implicit copies of local class instances; mutable collection loans,
 arbitrary class aliasing and escaping references are unchanged. Rust debug
 and optimized execution and the JVM run the same source, including reads of
 an original element changed by its owner and an index changed after capture.
+
+Computed read-only class properties can return the exact bundled
+`System.Numerics.Vector2` and `Vector3` values directly. Native getters
+use the SDK carriers by value, and JVM getters preserve value-copy
+semantics; a caller cannot mutate the class's stored vector through a
+returned value. This does not open a new serialized service ABI.

@@ -545,13 +545,13 @@ impl<'a, 'r> ClassSource<'a, 'r> {
                 emit::ident("f", field)?
             ));
         }
-        self.read_accessor(
-            declaration,
-            &name.text,
-            &self.scope.decl_type(ty)?,
-            value,
-            &[],
-        )
+        let result = if let Some(layout) = emit::vector::declared(ty, &self.checked.types) {
+            self.scope.require_sdk_dependency()?;
+            layout.to_owned()
+        } else {
+            self.scope.decl_type(ty)?
+        };
+        self.read_accessor(declaration, &name.text, &result, value, &[])
     }
 
     fn indexer(&self, declaration: &Decl, indexer: &Indexer) -> Result<String> {
