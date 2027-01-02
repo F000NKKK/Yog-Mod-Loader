@@ -71,6 +71,12 @@ tasks.register('nullableChannelProbe', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'NullableChannelProbe'
 }
+tasks.register('nbtBinaryProbe', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'NbtBinaryProbe'
+    args rootProject.file('../rust/crates/yog-data/tests/fixtures').absolutePath
+}
 tasks.named('check') {
-    dependsOn hostLogProbe, onceCycleProbe, countdownProbe, nullableDequeProbe, nullableConcurrentCollectionsProbe, nullableChannelProbe
+    dependsOn hostLogProbe, onceCycleProbe, countdownProbe, nullableDequeProbe, nullableConcurrentCollectionsProbe, nullableChannelProbe, nbtBinaryProbe
 }
