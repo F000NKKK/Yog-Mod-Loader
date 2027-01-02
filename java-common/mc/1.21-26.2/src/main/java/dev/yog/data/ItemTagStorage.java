@@ -13,6 +13,10 @@ final class ItemTagStorage {
         return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
     }
 
+    static CompoundTag detached(ItemStack stack) {
+        return read(stack);
+    }
+
     static void replace(ItemStack stack, CompoundTag tag) {
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
     }

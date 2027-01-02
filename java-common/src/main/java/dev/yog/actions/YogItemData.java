@@ -4,17 +4,20 @@ import dev.yog.NativeBridge;
 import dev.yog.YogNames;
 import dev.yog.YogServiceHost;
 import dev.yog.bus.YogTypes;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.Tag;
+import dev.yog.data.YogItemTag;
+import dev.yog.data.nbt.NbtTag;
+import dev.yog.data.nbt.NbtValue;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.component.CustomData;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
 
 /**
  * A held stack's Yog data ({@code saved} items, docs/design/storage.md):
- * bytes by key in its {@code minecraft:custom_data}'s {@code yog} compound.
+ * bytes by key in its typed {@code yog} compound, regardless of the game's
+ * item storage representation.
  */
 public final class YogItemData {
     private YogItemData() {}
@@ -26,22 +29,26 @@ public final class YogItemData {
 
     /** The bytes under {@code key} in {@code stack}'s Yog data (none: no stack, or none there). */
     public static YogTypes.Record of(ItemStack stack, String key) {
-        if (stack == null) return null;
-        CompoundTag tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-        CompoundTag yog = tag.getCompound(YogNames.Ns.YOG);
-        return yog.contains(key, Tag.TAG_BYTE_ARRAY) ? new YogTypes.Record(yog.getByteArray(key)) : null;
+        try {
+            var value = YogItemTag.field(stack, YogNames.Ns.YOG, key);
+            return value != null && value.tag() == NbtTag.BYTE_ARRAY ? new YogTypes.Record(value.asBytes()) : null;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     @YogServiceHost
     public static boolean write(String player, boolean offHand, String key, byte[] bytes) {
-        ItemStack stack = held(player, offHand);
-        if (stack == null) return false;
-        CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> {
-            CompoundTag yog = tag.getCompound(YogNames.Ns.YOG);
-            yog.putByteArray(key, bytes);
-            tag.put(YogNames.Ns.YOG, yog);
-        });
-        return true;
+        return put(held(player, offHand), key, bytes);
+    }
+
+    /** Store a record in the same typed namespace used by server and client reads. */
+    public static boolean put(ItemStack stack, String key, byte[] bytes) {
+        try {
+            return YogItemTag.putField(stack, YogNames.Ns.YOG, key, NbtValue.of(bytes));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /** What {@code player} holds ({@code offHand}: in its other hand); none offline or empty. */

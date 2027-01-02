@@ -54,6 +54,11 @@ public final class NbtValue {
         return new NbtValue(NbtTag.COMPOUND, Map.copyOf(fields));
     }
 
+    /** A named child, or null when the value is not a compound or the key is absent. */
+    public NbtValue field(String name) {
+        return tag == NbtTag.COMPOUND ? asCompound().get(name) : null;
+    }
+
     public byte asByte() { return (Byte) payload; }
     public short asShort() { return (Short) payload; }
     public int asInt() { return (Integer) payload; }

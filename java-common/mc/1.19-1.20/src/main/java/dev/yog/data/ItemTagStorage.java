@@ -12,6 +12,10 @@ final class ItemTagStorage {
         return tag == null ? new CompoundTag() : tag;
     }
 
+    static CompoundTag detached(ItemStack stack) {
+        return read(stack).copy();
+    }
+
     static void replace(ItemStack stack, CompoundTag tag) {
         stack.setTag(tag);
     }

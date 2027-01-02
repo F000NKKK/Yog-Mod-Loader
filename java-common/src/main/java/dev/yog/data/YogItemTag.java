@@ -22,6 +22,21 @@ public final class YogItemTag {
         return true;
     }
 
+    /** Read a typed field in a namespaced compound without exposing the game's tag. */
+    public static NbtValue field(ItemStack stack, String namespace, String key) throws IOException {
+        if (stack == null || stack.isEmpty()) return null;
+        return YogNbtBridge.field(ItemTagStorage.read(stack), namespace, key);
+    }
+
+    /** Replace one namespaced field; unrelated keys and components remain unchanged. */
+    public static boolean putField(ItemStack stack, String namespace, String key, NbtValue value) throws IOException {
+        if (stack == null || stack.isEmpty()) return false;
+        var root = ItemTagStorage.detached(stack);
+        YogNbtBridge.putField(root, namespace, key, value);
+        ItemTagStorage.replace(stack, root);
+        return true;
+    }
+
     /** Text for callers whose explicit interchange format is SNBT. */
     public static String snbt(ItemStack stack) {
         return ItemTagStorage.read(stack).toString();

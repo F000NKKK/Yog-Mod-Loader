@@ -1,5 +1,6 @@
 package dev.yog;
 
+import dev.yog.actions.YogItemData;
 import dev.yog.data.YogItemTag;
 import dev.yog.data.nbt.NbtBinary;
 import dev.yog.data.nbt.NbtValue;
@@ -42,6 +43,45 @@ public final class ItemTagProbe {
         check(YogItemTag.snbt(stack).contains("42"), "Explicit SNBT read");
     }
 
+    private static void savedRecords(ItemStack stack) throws Exception {
+        var before = NbtValue.compound(Map.of(
+                "other", NbtValue.of((short) 42),
+                "yog", NbtValue.compound(Map.of("old", NbtValue.of(new byte[] {1, 2}), "keep", NbtValue.of(99)))));
+        check(YogItemTag.replace(stack, before), "Initial record");
+        check(Arrays.equals(YogItemData.of(stack, "old").bytes(), new byte[] {1, 2}), "Legacy record read through host action");
+        byte[] source = {3, 4};
+        check(YogItemData.put(stack, "new", source), "New record through host action");
+        source[0] = 9;
+        var actual = YogItemTag.snapshot(stack);
+        check(actual.field("other").asShort() == 42, "Unrelated root field lost");
+        check(actual.field("yog").field("keep").asInt() == 99, "Unrelated namespace field lost");
+        check(Arrays.equals(actual.field("yog").field("old").asBytes(), new byte[] {1, 2}), "Old record lost");
+        check(Arrays.equals(actual.field("yog").field("new").asBytes(), new byte[] {3, 4}), "Record aliases caller");
+        check(Arrays.equals(YogItemData.of(stack, "new").bytes(), new byte[] {3, 4}), "Host action read after write");
+        check(YogItemData.of(stack, "missing") == null, "Missing record");
+        check(YogItemData.of(stack, "keep") == null, "Wrong record type");
+        check(YogItemData.of(null, "old") == null, "Missing stack");
+        check(!YogItemData.put(null, "new", source), "Missing stack written");
+        check(YogItemData.of(ItemStack.EMPTY, "old") == null, "Empty stack record");
+        check(!YogItemData.put(ItemStack.EMPTY, "new", source), "Empty stack record written");
+        check(YogItemTag.field(stack, "yog", "missing") == null, "Missing key");
+        check(YogItemTag.field(stack, "other", "missing") == null, "Noncompound namespace");
+        check(YogItemTag.field(ItemStack.EMPTY, "yog", "old") == null, "Empty stack key");
+        check(!YogItemTag.putField(ItemStack.EMPTY, "yog", "new", NbtValue.of(7)), "Empty stack written");
+        check(YogItemTag.putField(stack, "other", "new", NbtValue.of(7)), "Replace malformed namespace");
+        check(YogItemTag.field(stack, "other", "new").asInt() == 7, "Namespace recovery");
+        check(actual.field("other").asShort() == 42, "Detached snapshot mutated");
+        check(YogItemTag.snapshot(stack).field("yog").equals(actual.field("yog")), "Other namespace changed");
+        // A non-serializable replacement must not leave the original data half-edited.
+        var unchanged = YogItemTag.snapshot(stack);
+        try {
+            YogItemTag.putField(stack, "yog", "new", NbtValue.of("\ud800"));
+            throw new AssertionError("Invalid Unicode accepted");
+        } catch (IOException expected) {
+            check(unchanged.equals(YogItemTag.snapshot(stack)), "Failed field write mutated stack");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
@@ -77,6 +117,7 @@ public final class ItemTagProbe {
             matched++;
         }
         check(matched == 96, "Incomplete fixture corpus");
+        savedRecords(stack);
         var before = NbtValue.compound(Map.of("yog", NbtValue.compound(Map.of("saved", NbtValue.of(new byte[] {1, 2})))));
         check(YogItemTag.replace(stack, before), "Saved record replacement");
         var detached = YogItemTag.snapshot(stack);

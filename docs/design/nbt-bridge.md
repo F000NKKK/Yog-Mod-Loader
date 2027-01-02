@@ -63,7 +63,12 @@ interchange. The legacy tag is the whole item tag (including any vanilla
 fields stored there); modern replacement touches only `CUSTOM_DATA`.
 An absent/empty stack is distinct from a present stack with an empty
 compound. Invalid typed or textual input is rejected before replacement.
-Existing schema-based `YogItemData` storage services are unchanged.
+The schema-based `YogItemData` storage service keeps its existing wire
+contract and nested `yog` byte-array records; its three version-specific
+implementations have been replaced by one host shared by server and client.
+Typed field access converts only the requested value, not the whole stack's
+tag. A write materializes the new field before replacing the detached
+storage, preserving sibling keys, unrelated namespaces and components.
 
 `java-common/tests/item-data/ItemTagProbe.java` runs the same shared
 corpus on real ItemStack instances using bootstrapped vanilla registries.
@@ -90,3 +95,20 @@ Verified: 96/96 exact replacement/readback cases on each of Minecraft
 The legacy test uses a non-damageable stack because vanilla can normalize
 its own fields in the whole legacy tag. The modern test uses a pickaxe
 and confirms its separate damage component is unchanged.
+
+The saved-record regression exercises the actual shared `YogItemData.of`
+and `put` entry points with vanilla stacks. It checks legacy stored bytes,
+missing/wrong-type fields, detached bytes, sibling and unrelated namespace
+preservation, empty and missing stacks, malformed namespace replacement,
+and atomic rejection of malformed input. Compile the shared host action
+and service annotation against the Java SDK alongside the item probe.
+An isolated server-jar test can provide a failing player lookup stub:
+these stack-level entry points never look up a player. It does not prove
+player routing or the generated service's live Minecraft dispatch.
+
+The existing Yog Data format (`.ydata`) remains the one application data
+format. NBT, SNBT and Minecraft component storage are external adapters;
+the typed NBT tree currently preserves widths and list element kinds for
+these conversions. The public cross-language generic typed compound API
+and its Yog Data schema are follow-up work; no separate mod file format
+is introduced here.
