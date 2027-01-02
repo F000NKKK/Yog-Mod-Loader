@@ -56,6 +56,8 @@ pub use yog_abi::{YogBytes, YogReply, YogStatus};
 pub use yog_data;
 /// `#[derive(Schema)]`: a type read and written as Yog Data (stores, packets, frames).
 pub use yog_data::Schema;
+/// Lossless text access to Minecraft SNBT compound snapshots.
+pub use yog_data::snbt;
 /// Typed dependency injection shared by native mods and Yog Script.
 pub use yog_di as di;
 /// The names Yog shares — kinds, namespaces, lang keys — for a mod to use as the loader does.

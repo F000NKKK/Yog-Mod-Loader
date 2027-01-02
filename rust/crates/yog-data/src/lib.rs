@@ -19,6 +19,7 @@ mod image;
 mod meaning;
 mod res;
 mod shown;
+pub mod snbt;
 mod tag;
 
 pub use built_in::built_in;
