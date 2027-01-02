@@ -11,13 +11,13 @@ Requires Rust 1.100.0.
 ## Dependency
 
 ```sh
-cargo add yog-api@0.110.13
+cargo add yog-api@0.110.14
 ```
 
 ## First mod
 
 ```sh
-cargo install --locked yog-cli --version 0.64.18
+cargo install --locked yog-cli --version 0.64.19
 yog new my-mod
 cd my-mod
 yog build
