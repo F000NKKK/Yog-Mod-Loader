@@ -16,6 +16,14 @@ cargo add yog-data@0.15.2
 
 普通模组通常只需 [yog-api](https://crates.io/crates/yog-api) facade。
 
+## Minecraft NBT
+
+`yog_api::nbt` 提供 Java Edition 未压缩二进制 NBT 的类型化读写：
+12 种有效载荷类型、同构列表、有名称的文件根和匿名网络根。读取时限制嵌套深度，
+并允许配置字节数和值数量预算。字符串使用规范的 Java modified UTF-8，
+拒绝不成对的 UTF-16 代理项。`yog_api::snbt::SnbtCompound` 按结构编辑 SNBT 文本，
+保留其余字节。压缩和 Yog Script 绑定尚不属于此 API。
+
 ## 检查和源代码
 
 在仓库 rust/ 目录：

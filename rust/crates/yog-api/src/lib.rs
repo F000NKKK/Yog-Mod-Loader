@@ -56,6 +56,8 @@ pub use yog_abi::{YogBytes, YogReply, YogStatus};
 pub use yog_data;
 /// `#[derive(Schema)]`: a type read and written as Yog Data (stores, packets, frames).
 pub use yog_data::Schema;
+/// Typed binary Minecraft NBT, with explicit file and network roots.
+pub use yog_data::nbt;
 /// Lossless text access to Minecraft SNBT compound snapshots.
 pub use yog_data::snbt;
 /// Typed dependency injection shared by native mods and Yog Script.

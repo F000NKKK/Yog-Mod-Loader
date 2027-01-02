@@ -17,6 +17,7 @@ pub mod export;
 pub mod found;
 mod image;
 mod meaning;
+pub mod nbt;
 mod res;
 mod shown;
 pub mod snbt;
