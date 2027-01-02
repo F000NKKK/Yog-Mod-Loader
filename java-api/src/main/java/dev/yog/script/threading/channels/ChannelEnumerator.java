@@ -1,5 +1,6 @@
 package dev.yog.script.threading.channels;
 
+import dev.yog.script.collections.NullableStorage;
 import dev.yog.script.collections.generic.IAsyncEnumerator;
 import dev.yog.script.threading.CancellationToken;
 import dev.yog.script.threading.tasks.Task1;
@@ -30,15 +31,15 @@ final class ChannelEnumerator<T> implements IAsyncEnumerator<T> {
 
     private void step(Task1<Boolean> moved) {
         for (;;) {
-            final T now;
+            final Object now;
             try {
-                now = channel.tryRead(token);
+                now = channel.pollStored(token);
             } catch (CancellationException cancelled) {
                 moved.tryFail(cancelled);
                 return;
             }
             if (now != null) {
-                current = now;
+                current = NullableStorage.decode(now);
                 moved.finish(true);
                 return;
             }

@@ -2,6 +2,7 @@ package dev.yog.script.threading.channels;
 
 import dev.yog.script.TypedObject;
 import dev.yog.script.IDisposable;
+import dev.yog.script.collections.NullableStorage;
 import dev.yog.script.threading.CancellationToken;
 import dev.yog.script.threading.tasks.Task;
 import dev.yog.script.threading.tasks.Task1;
@@ -9,7 +10,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Objects;
 
 /**
  * Yog Script's {@code Channel<T>}: items in order, many writers, many
@@ -19,7 +19,7 @@ import java.util.Objects;
 public final class Channel1<T> extends TypedObject {
     private final int capacity;
     private final BoundedChannelFullMode fullMode;
-    private final ArrayDeque<T> items = new ArrayDeque<>();
+    private final ArrayDeque<Object> items = new ArrayDeque<>();
     /** Readers waiting for an item ({@code WaitToReadAsync}: true when one comes, false at the end). */
     private final List<Task1<Boolean>> readers = new ArrayList<>();
     /** Independently admitted reads own the next value, in request order. */
@@ -54,7 +54,6 @@ public final class Channel1<T> extends TypedObject {
             return Admission.Closed;
         }
         if (pendingReads != null && !pendingReads.isEmpty()) {
-            Objects.requireNonNull(item);
             return Admission.Direct;
         }
         if (items.size() >= capacity) {
@@ -69,7 +68,7 @@ public final class Channel1<T> extends TypedObject {
                 return Admission.Full;
             }
         }
-        items.addLast(item);
+        items.addLast(NullableStorage.encode(item));
         return Admission.Accepted;
     }
 
@@ -197,12 +196,12 @@ public final class Channel1<T> extends TypedObject {
 
     /** The next item, if there's one now (a waiting writer's moving in after it). */
     T tryRead() {
-        return tryRead(CancellationToken.None());
+        return NullableStorage.decode(pollStored(CancellationToken.None()));
     }
 
-    /** Observe cancellation before removing an item under the channel gate. */
-    T tryRead(CancellationToken token) {
-        T item;
+    /** Encoded value, or Java null when empty. Cancellation is checked under the gate. */
+    Object pollStored(CancellationToken token) {
+        Object item;
         Pending<T> moved = null;
         synchronized (this) {
             token.ThrowIfCancellationRequested();
@@ -224,14 +223,14 @@ public final class Channel1<T> extends TypedObject {
             return null;
         }
         Pending<T> moved = writers.removeFirst();
-        items.addLast(moved.item());
+        items.addLast(NullableStorage.encode(moved.item()));
         return moved;
     }
 
     /** ReadAsync owns its queue request, independently of any task observer. */
     Task1<T> readAsync(CancellationToken token) {
         Task1<T> task = new Task1<>();
-        T item;
+        Object item;
         Pending<T> moved = null;
         boolean queued;
         synchronized (this) {
@@ -259,7 +258,7 @@ public final class Channel1<T> extends TypedObject {
                 moved.done().finish();
             }
             finishIfDrained();
-            task.finish(item);
+            task.finish(NullableStorage.decode(item));
         }
         return task;
     }

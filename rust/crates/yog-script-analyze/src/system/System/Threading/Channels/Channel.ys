@@ -50,7 +50,7 @@ public readonly class ChannelWriter<T> {
 [Intrinsic]
 [Threads(ThreadSafety.Guarded)]
 public readonly class ChannelReader<T> {
-    /// The next item, if there's one now.
+    /// The next item, if there's one now. For nullable T, null can also be an item.
     public T? TryRead();
     /// The next item, waited for; a panic once the channel is completed and read.
     public Task<T> ReadAsync();
