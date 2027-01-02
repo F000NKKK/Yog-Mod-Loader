@@ -10,6 +10,9 @@ public final class Countdown {
     private final Task done = new Task();
 
     public Countdown(int initialCount) {
+        if (initialCount < 0) {
+            throw new YsPanic("negative countdown count", "Countdown");
+        }
         this.count = initialCount;
         if (initialCount == 0) {
             done.finish();
@@ -23,8 +26,8 @@ public final class Countdown {
     public boolean Signal(int signalCount) {
         boolean now;
         synchronized (this) {
-            if (signalCount > count) {
-                throw new YsPanic("signalled more than its count", "Countdown.Signal");
+            if (signalCount <= 0 || signalCount > count) {
+                throw new YsPanic("invalid countdown signal count", "Countdown.Signal");
             }
             count -= signalCount;
             now = count == 0;
@@ -40,8 +43,11 @@ public final class Countdown {
     }
 
     public synchronized void AddCount(int signalCount) {
-        if (count == 0) {
-            throw new YsPanic("a countdown that's set isn't counted again", "Countdown.AddCount");
+        if (signalCount <= 0 || count == 0) {
+            throw new YsPanic("invalid countdown increment", "Countdown.AddCount");
+        }
+        if (signalCount > Integer.MAX_VALUE - count) {
+            throw new YsPanic("countdown count overflow", "Countdown.AddCount");
         }
         count += signalCount;
     }

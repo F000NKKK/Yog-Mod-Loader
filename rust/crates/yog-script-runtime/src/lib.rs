@@ -5,6 +5,7 @@ mod cancellation;
 mod cancellation_links;
 mod channel;
 mod completion;
+mod countdown;
 mod deadline;
 mod delay_cancellation;
 mod error;
@@ -24,6 +25,7 @@ pub use cancellation::{
 };
 pub use channel::{BoundedChannelFullMode, Channel, ChannelReader, ChannelWriter, TryWriteError};
 pub use completion::{ScriptCompletionSource, TaskCompletionSource};
+pub use countdown::Countdown;
 pub use error::{TaskError, TaskStatus};
 pub use plan::{DriverPlan, SchedulerPlan};
 pub use scheduler::{ScheduledTask, Scheduler};
