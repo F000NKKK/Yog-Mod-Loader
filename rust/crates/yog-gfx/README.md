@@ -58,6 +58,13 @@ the GPU. Use the shared `TEXTURED_VERTEX_STRIDE`, `TEXTURED_VERTEX_UV_OFFSET`
 and `TEXTURED_QUAD_VERTICES` constants with the vertex buffer; the UV origin
 is at the top left. The vectors use the shared `graphics::Vec3` type.
 
+`gl::WorldQuadRenderer` owns the reusable shader, vertex array and streaming
+buffer. Create it on the render thread, call `begin(ctx)` once per world frame,
+then `draw(ctx, texture, &vertices)` for each packed quad. Depth and blending
+remain caller policies; the renderer never owns the textures or frame context.
+Call `release(ctx)` on the render thread when finished; partial initialization
+is rolled back automatically.
+
 ## Source and verification
 
 From the repository’s rust/ directory:

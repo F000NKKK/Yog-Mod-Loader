@@ -1,12 +1,14 @@
 //! Low-level GPU resource wrappers: [`Buffer`], [`VertexArray`], [`ShaderProgram`], [`Texture`].
 //!
-//! All types are plain handles (`u32`).  Create them via [`GfxContext`] methods;
+//! Low-level resource types are plain handles (`u32`). Create them via [`GfxContext`] methods;
 //! delete them explicitly with `ctx.delete_*` when no longer needed.
 
 use yog_abi::YogStr;
 
 use crate::GfxContext;
 use crate::core::DataType;
+mod world_quad;
+pub use world_quad::{WorldQuadInitError, WorldQuadRenderer};
 
 // ── Buffer ────────────────────────────────────────────────────────────────────
 
