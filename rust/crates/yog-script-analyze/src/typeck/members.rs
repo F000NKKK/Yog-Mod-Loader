@@ -614,9 +614,13 @@ impl Checker<'_, '_, '_> {
                     params: m
                         .params
                         .iter()
-                        .map(|p| Type::of_shape(&(p.shape)()))
+                        .map(|p| Type::of_request_shape(&(p.shape)()))
                         .collect(),
-                    passes: vec![None; m.params.len()],
+                    passes: m
+                        .params
+                        .iter()
+                        .map(|p| matches!((p.shape)(), yog_data::Shape::Bytes).then_some(Pass::In))
+                        .collect(),
                     required: m.params.iter().take_while(|p| p.required).count(),
                     ret: Type::of_shape(&m.reply),
                     generics: Vec::new(),

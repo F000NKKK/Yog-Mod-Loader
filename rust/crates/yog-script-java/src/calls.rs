@@ -595,7 +595,16 @@ impl Gen<'_> {
             }
             Some(Type::Yog(group)) => match yog::service(group, name) {
                 Some(s) => {
-                    let read = if s.on_handle {
+                    let read = if let Some(method) = s.script_call {
+                        let args = if s.on_handle && !a.is_empty() {
+                            format!("{target}, {a}")
+                        } else if s.on_handle {
+                            target.clone()
+                        } else {
+                            a.clone()
+                        };
+                        format!("{}.{method}({args})", s.record)
+                    } else if s.on_handle {
                         let sep = if a.is_empty() { "" } else { ", " };
                         format!("{NEW} {}({target}{sep}{a}).call()", s.record)
                     } else {

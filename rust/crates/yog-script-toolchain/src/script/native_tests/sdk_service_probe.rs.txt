@@ -1,5 +1,6 @@
 use yog_api::{BlockPos, PlacedBlock, PlayerInfo, Service};
-use yog_api::event::{block::{Place, RedstonePower, SetRedstoneOutput, State}, entity::{Nbt, AddEffect}, game::ModLoaded, player::{Info, GiveItem, SetSlot, Online}, world::{ScanRegion, Time}};
+use yog_api::event::{block::{Place, RedstonePower, SetRedstoneOutput, State}, entity::{Nbt, AddEffect}, game::ModLoaded, net::SendToPlayer, player::{Info, GiveItem, SetSlot, Online}, world::{ScanRegion, Time}};
+static PACKETS: Mutex<Vec<SendToPlayer>> = Mutex::new(Vec::new());
 static ONLINE_MODE: AtomicUsize = AtomicUsize::new(0);
 static ONLINE_READS: AtomicUsize = AtomicUsize::new(0);
 static GIFTS: Mutex<Vec<(String, String, u32)>> = Mutex::new(Vec::new());
@@ -77,6 +78,12 @@ unsafe extern "C" fn sdk_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *
     } else if id == address(ModLoaded::ADDRESS) {
         let Some(request) = ModLoaded::from_bytes(bytes) else { return status::BAD_PAYLOAD };
         (request.id == "yog-pipes").to_bytes()
+    } else if id == address(SendToPlayer::ADDRESS) {
+        let Some(request) = SendToPlayer::from_bytes(bytes) else { return status::BAD_PAYLOAD };
+        assert_eq!(request.to_bytes(), bytes);
+        let accepted = request.player == "test:live";
+        PACKETS.lock().unwrap().push(request);
+        accepted.to_bytes()
     } else if id == address(Online::ADDRESS) {
         let Some(_) = Online::from_bytes(bytes) else { return status::BAD_PAYLOAD };
         ONLINE_READS.fetch_add(1, Ordering::Relaxed);
@@ -250,6 +257,19 @@ fn main() {
         assert_eq!(yog_script_native::ys_OnlineOrdered(), if mode == 0 {((31*31)+3)*31+1} else {0});
         assert_eq!(ONLINE_READS.load(Ordering::Relaxed)-before, 6);
     }
+    for payload in [vec![], vec![0, 127, 128, 255], (0..=255).collect::<Vec<u8>>()] {
+        for player in ["test:live", "test:missing"] {
+            for _ in 0..2 {
+                let before = PACKETS.lock().unwrap().len();
+                assert_eq!(yog_script_native::ys_Send(player, "test:п🌍", &payload), player == "test:live");
+                let packets = PACKETS.lock().unwrap();
+                assert_eq!(packets.len() - before, 1);
+                let packet = packets.last().unwrap();
+                assert_eq!((&*packet.player, &*packet.channel, &packet.payload), (player, "test:п🌍", &payload));
+            }
+        }
+    }
+    println!("PASS 12 SDK raw packet requests: empty, all 256 byte values, repeated sends");
     println!("PASS 24 SDK text-list requests, Unicode, duplicate ordering, empty/malformed/unavailable replies");
     println!("PASS bounded scalar requests: 22 boundary calls and 4 nested calls; exactly-once source argument effects");
     println!("PASS native SDK frames: world redstone, absent/malformed reply, mod lookup, world time, nullable owned text (42 exactly-once calls), flat SDK PlayerInfo (36 exactly-once calls), region records (4 exactly-once calls), stable handle subjects (34 calls)");

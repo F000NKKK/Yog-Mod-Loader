@@ -47,6 +47,8 @@ pub const PACKAGE: &str = "dev.yog.bus";
 /// The classes of the events' and the services' records.
 pub const EVENTS: &str = events::CLASS;
 pub const SERVICES: &str = services::CLASS;
+/// Generated entry that accepts the script's unsigned byte array representation.
+pub const SCRIPT_BYTES_CALL: &str = "callScriptBytes";
 
 /// A payload field's Java name: `player_name` → `playerName`, `interface` → `interface_`.
 pub fn field(snake: &str) -> String {

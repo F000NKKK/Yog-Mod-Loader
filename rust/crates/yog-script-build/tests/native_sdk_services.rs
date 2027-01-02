@@ -490,3 +490,28 @@ fn native_sdk_handle_refuses_unchecked_owner_transfer_and_storage() {
         assert!(lower("M.ys", source).is_err(), "{source}");
     }
 }
+
+#[test]
+fn raw_sdk_requests_preserve_unsigned_array_layout() {
+    let source = r#"mod M {
+        public static bool Send(string player, string channel, in u8[] payload) =>
+            new Player(player).SendToPlayer(channel, in payload);
+    }"#;
+    let native = lower("M.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(native.requires_sdk());
+    assert!(native.code.contains("event::net::SendToPlayer"));
+    assert!(native.code.contains("payload: (&(v_payload)[..]).to_vec()"));
+    let checked = yog_script_analyze::check("M.ys", source);
+    let java = yog_script_java::compile("M.ys", source, &checked, "yogscript.m")
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(
+        java.source
+            .contains("YogServices.Net.SendToPlayer.callScriptBytes(player, channel, payload)"),
+        "{}",
+        java.source
+    );
+    for wrong in ["i32[]", "List<u8>"] {
+        let bad = source.replace("u8[]", wrong);
+        assert!(lower("M.ys", &bad).is_err(), "{bad}");
+    }
+}

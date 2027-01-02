@@ -3,6 +3,7 @@ import dev.yog.bus.YogServices.Block.RedstonePower;
 import dev.yog.bus.YogServices.Block.SetRedstoneOutput;
 import dev.yog.bus.YogServices.Block.State;
 import dev.yog.bus.YogServices.World.Time;
+import dev.yog.bus.YogServices.Net.SendToPlayer;
 import dev.yog.bus.YogServices.World.ScanRegion;
 import dev.yog.bus.YogTypes.PlacedBlock;
 import dev.yog.bus.YogServices.Entity.Nbt;
@@ -60,6 +61,11 @@ public class SdkWiringJvmProbe {
             onlineReads.incrementAndGet();
             return onlineMode.get() == 0 ? List.of("a", "", "п🌍", "a") : List.of();
         }),true);
+        var packets = new ArrayList<SendToPlayer>();
+        equal(SendToPlayer.provide(req -> {
+            packets.add(req);
+            return req.player().equals("test:live");
+        }), true);
         var gifts = new ArrayList<GiveItem>();
         equal(GiveItem.provide(req -> { gifts.add(req); return req.player().equals("test:live"); }),true);
         var slots = new ArrayList<SetSlot>();
@@ -223,6 +229,28 @@ public class SdkWiringJvmProbe {
             equal(invoke("OnlineOrdered",new Class<?>[]{}),mode == 0 ? ((31*31)+3)*31+1 : 0);
             equal(onlineReads.get()-before,6);
         }
+        var packetArgs = new Class<?>[]{String.class,String.class,int[].class};
+        int[] all = java.util.stream.IntStream.range(0,256).toArray();
+        for (int[] payload : new int[][]{new int[0],{0,127,128,255},all}) {
+            for (String player : List.of("test:live","test:missing")) {
+                for (int repeat=0; repeat<2; repeat++) {
+                    int before=packets.size();
+                    equal(invoke("Send",packetArgs,player,"test:п🌍",payload),player.equals("test:live"));
+                    equal(packets.size()-before,1);
+                    var packet=packets.get(packets.size()-1);
+                    equal(packet.player(),player);
+                    equal(packet.channel(),"test:п🌍");
+                    equal(packet.payload().length,payload.length);
+                    for (int i=0;i<payload.length;i++) equal(Byte.toUnsignedInt(packet.payload()[i]),payload[i]);
+                }
+            }
+        }
+        int before=packets.size();
+        for (int[] invalid : new int[][]{{-1},{256},{42,256},null}) {
+            equal(invoke("Send",packetArgs,"test:live","test:п🌍",invalid),false);
+            equal(packets.size(),before);
+        }
+        System.out.println("PASS 12 SDK raw packet requests and 4 invalid arrays refused before provider");
         System.out.println("PASS 12 SDK text-list requests, Unicode, duplicate ordering and empty reply");
         System.out.println("PASS bounded scalar requests: 22 boundary calls and 4 nested calls; exactly-once source argument effects");
         System.out.println("PASS JVM SDK frames: world redstone, absent result, world time, nullable owned text (28 exactly-once calls), flat SDK PlayerInfo (24 exactly-once calls), region records (2 exactly-once calls), stable handle subjects (22 calls)");

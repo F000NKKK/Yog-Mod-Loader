@@ -14,6 +14,8 @@ pub struct Service {
     /// It's a handle's (`player.Teleport(…)`): the handle is the record's
     /// first field.
     pub on_handle: bool,
+    /// The generated request entry for script arrays, when the wire contains raw bytes.
+    pub script_call: Option<&'static str>,
 }
 
 /// Group (or handle) `group`'s method `method`.
@@ -27,6 +29,11 @@ pub fn service(group: &str, method: &str) -> Option<Service> {
             java::record_path(m.domain, method)
         ),
         on_handle: m.on_handle,
+        script_call: m
+            .params
+            .iter()
+            .any(|f| matches!((f.shape)(), yog_data::Shape::Bytes))
+            .then_some(java::SCRIPT_BYTES_CALL),
     })
 }
 
@@ -60,7 +67,7 @@ pub fn native_service(group: &str, name: &str) -> Option<NativeService> {
             .iter()
             .map(|f| {
                 let shape = (f.shape)();
-                let ty = crate::Type::of_shape(&shape);
+                let ty = crate::Type::of_request_shape(&shape);
                 (f.name.to_owned(), shape, ty)
             })
             .collect(),

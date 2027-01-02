@@ -9,7 +9,7 @@ use crate::ServiceInfo;
 
 use super::frames;
 use super::types::{TYPES, boxed, java_type};
-use super::{Entry, Out, field, file, key_param, listen_target, name, target};
+use super::{Entry, Out, SCRIPT_BYTES_CALL, field, file, key_param, listen_target, name, target};
 
 /// The class it writes.
 pub(super) const CLASS: &str = "YogServices";
@@ -34,6 +34,48 @@ fn guard(s: &ServiceInfo, otherwise: &str) -> String {
     format!(
         "        if ({}) return {otherwise};\n",
         invalid.join(" || ")
+    )
+}
+
+/// Bridge the checked YS u8[] carrier (int[]) to the original packed
+/// byte[] record. Evaluate arguments at the static call boundary and reject
+/// invalid foreign Java inputs without contacting the provider.
+fn script_bytes(s: &ServiceInfo, o: &mut Out, reply: &str) -> String {
+    let Shape::Struct(record) = &s.shape else {
+        return String::new();
+    };
+    if !record
+        .fields
+        .iter()
+        .any(|f| matches!((f.shape)(), Shape::Bytes))
+    {
+        return String::new();
+    }
+    let mut params = Vec::new();
+    let mut args = Vec::new();
+    let mut convert = String::new();
+    let missing = frames::missing(&s.reply);
+    for f in &record.fields {
+        let shape = (f.shape)();
+        let name = field(f.name);
+        if matches!(shape, Shape::Bytes) {
+            let bytes = format!("packed_{name}");
+            params.push(format!("int[] {name}"));
+            args.push(bytes.clone());
+            let _ = write!(
+                convert,
+                "        if ({name} == null) return {missing};\n        byte[] {bytes} = new byte[{name}.length];\n        for (int i = 0; i < {name}.length; i++) {{\n            int value = {name}[i];\n            if (value < 0 || value > 255) return {missing};\n            {bytes}[i] = (byte)value;\n        }}\n"
+            );
+        } else {
+            params.push(format!("{} {name}", java_type(&shape, &mut o.records)));
+            args.push(name);
+        }
+    }
+    format!(
+        "\n\n    public static {reply} {SCRIPT_BYTES_CALL}({}) {{\n{convert}        return new {}({}).call();\n    }}",
+        params.join(", "),
+        s.name,
+        args.join(", ")
     )
 }
 
@@ -64,6 +106,7 @@ fn service_body(s: &ServiceInfo, o: &mut Out) -> String {
         frames::unpack(&s.reply, 0),
         frames::missing(&s.reply)
     );
+    body.push_str(&script_bytes(s, o, &reply));
     if let Shape::Struct(r) = &s.reply {
         let _ = write!(
             body,

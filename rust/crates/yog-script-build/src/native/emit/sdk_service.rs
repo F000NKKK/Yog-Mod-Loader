@@ -203,7 +203,7 @@ fn argument(
     scope: &Scope<'_>,
 ) -> Result<String> {
     if arg.name.is_some()
-        || arg.pass.is_some()
+        || arg.pass != matches!(shape, Shape::Bytes).then_some(ast::Pass::In)
         || types.of(&arg.value) != Some(ty)
         || types.conversion(&arg.value).is_some()
         || types.recast(&arg.value).is_some()
@@ -218,6 +218,10 @@ fn argument(
                 expression(&arg.value, types, scope)?
             )),
         },
+        Shape::Bytes => {
+            let slice = super::collections::contiguous_slice(&arg.value, &Type::U8, types, scope)?;
+            Ok(format!("({slice}).to_vec()"))
+        }
         Shape::Struct(s) if s.name == "BlockPos" => expression(&arg.value, types, scope),
         Shape::Bool | Shape::Float { .. } => expression(&arg.value, types, scope),
         Shape::Int { min, max }

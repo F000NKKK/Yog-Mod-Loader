@@ -120,4 +120,6 @@ mod Wiring {
         }
         return hash;
     }
+    static bool Send(string player, string channel, in u8[] payload) =>
+        new Player(player).SendToPlayer(channel, in payload);
 }

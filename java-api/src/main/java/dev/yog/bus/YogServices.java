@@ -9371,6 +9371,17 @@ public final class YogServices {
                 return false;
             }
 
+            public static boolean callScriptBytes(String kind, String id, int[] data) {
+                if (data == null) return false;
+                byte[] packed_data = new byte[data.length];
+                for (int i = 0; i < data.length; i++) {
+                    int value = data[i];
+                    if (value < 0 || value > 255) return false;
+                    packed_data[i] = (byte)value;
+                }
+                return new Register(kind, id, packed_data).call();
+            }
+
             /** Answers it: the request in, the reply out; false if someone answers it already. */
             public static boolean provide(dev.yog.api.YogBus.Provider<Register, Boolean> provider) {
                 return YogBus.provide(Address.AT, (in, out) -> {
@@ -15213,6 +15224,17 @@ public final class YogServices {
                 return null;
             }
 
+            public static YogTypes.PngBytes callScriptBytes(int[] yimage) {
+                if (yimage == null) return null;
+                byte[] packed_yimage = new byte[yimage.length];
+                for (int i = 0; i < yimage.length; i++) {
+                    int value = yimage[i];
+                    if (value < 0 || value > 255) return null;
+                    packed_yimage[i] = (byte)value;
+                }
+                return new Png(packed_yimage).call();
+            }
+
             /** {@link #call}'s reply read where it is (valid until this thread's next bus call); null when no one answered. */
             public YogTypes.PngBytes.View callView() {
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
@@ -16918,6 +16940,17 @@ public final class YogServices {
                 return false;
             }
 
+            public static boolean callScriptBytes(String player, String channel, int[] payload) {
+                if (payload == null) return false;
+                byte[] packed_payload = new byte[payload.length];
+                for (int i = 0; i < payload.length; i++) {
+                    int value = payload[i];
+                    if (value < 0 || value > 255) return false;
+                    packed_payload[i] = (byte)value;
+                }
+                return new SendToPlayer(player, channel, packed_payload).call();
+            }
+
             /** Answers it: the request in, the reply out; false if someone answers it already. */
             public static boolean provide(dev.yog.api.YogBus.Provider<SendToPlayer, Boolean> provider) {
                 return YogBus.provide(Address.AT, (in, out) -> {
@@ -17044,6 +17077,17 @@ public final class YogServices {
                     }
                 }
                 return false;
+            }
+
+            public static boolean callScriptBytes(String channel, int[] payload) {
+                if (payload == null) return false;
+                byte[] packed_payload = new byte[payload.length];
+                for (int i = 0; i < payload.length; i++) {
+                    int value = payload[i];
+                    if (value < 0 || value > 255) return false;
+                    packed_payload[i] = (byte)value;
+                }
+                return new SendToServer(channel, packed_payload).call();
             }
 
             /** Answers it: the request in, the reply out; false if someone answers it already. */
@@ -18936,6 +18980,17 @@ public final class YogServices {
                     }
                 }
                 return false;
+            }
+
+            public static boolean callScriptBytes(String player, boolean offHand, String key, int[] bytes) {
+                if (bytes == null) return false;
+                byte[] packed_bytes = new byte[bytes.length];
+                for (int i = 0; i < bytes.length; i++) {
+                    int value = bytes[i];
+                    if (value < 0 || value > 255) return false;
+                    packed_bytes[i] = (byte)value;
+                }
+                return new SetHeldItemData(player, offHand, key, packed_bytes).call();
             }
 
             /** Answers it: the request in, the reply out; false if someone answers it already. */
@@ -21150,6 +21205,17 @@ public final class YogServices {
                     }
                 }
                 return false;
+            }
+
+            public static boolean callScriptBytes(String modId, YogTypes.Where at, String owner, String ty, int[] bytes) {
+                if (bytes == null) return false;
+                byte[] packed_bytes = new byte[bytes.length];
+                for (int i = 0; i < bytes.length; i++) {
+                    int value = bytes[i];
+                    if (value < 0 || value > 255) return false;
+                    packed_bytes[i] = (byte)value;
+                }
+                return new Write(modId, at, owner, ty, packed_bytes).call();
             }
 
             /** Answers it: the request in, the reply out; false if someone answers it already. */

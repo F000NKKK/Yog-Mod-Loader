@@ -6,6 +6,15 @@ use super::model::Type;
 use yog_script_ids::system::{DICTIONARY, LIST};
 
 impl Type {
+    /// Raw request bytes use the language's unsigned byte array, rather
+    /// than a framed List of numbers. Other request shapes keep their usual type.
+    pub(crate) fn of_request_shape(shape: &Shape) -> Type {
+        match shape {
+            Shape::Bytes => Type::Array(Box::new(Type::U8), 1),
+            _ => Self::of_shape(shape),
+        }
+    }
+
     /// The type a value of `shape` has in a `.ys`.
     pub(crate) fn of_shape(shape: &Shape) -> Type {
         match shape {
