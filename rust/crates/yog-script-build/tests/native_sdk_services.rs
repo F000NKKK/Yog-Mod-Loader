@@ -515,3 +515,39 @@ fn raw_sdk_requests_preserve_unsigned_array_layout() {
         assert!(lower("M.ys", &bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn raw_readonly_arrays_forward_through_authored_stateless_calls() {
+    let source = r#"mod M {
+        public static bool Send(string player, string channel, in u8[] payload) =>
+            new Player(player).SendToPlayer(channel, in payload);
+        public static bool Forward(string player, string channel, in u8[] payload) =>
+            Send(player, channel, in payload);
+    }"#;
+    let native = lower("M.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(native.requires_sdk());
+    assert!(native.code.contains("ys_Send"), "{}", native.code);
+    let checked = yog_script_analyze::check("M.ys", source);
+    let java = yog_script_java::compile("M.ys", source, &checked, "yogscript.m")
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(
+        java.source.contains("Send(player, channel, payload)"),
+        "{}",
+        java.source
+    );
+}
+
+#[test]
+fn stateless_readonly_lists_use_the_same_checked_sequence_loan() {
+    let source = r#"using System.Collections.Generic;
+    mod M {
+        public static i32 Sum(in List<i32> values) {
+            let mut result = 0;
+            foreach (let value in values) { result += value; }
+            return result;
+        }
+        public static i32 Forward(in List<i32> values) => Sum(in values);
+    }"#;
+    let native = lower("M.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(native.code.contains("v_values: &[i32]"), "{}", native.code);
+}

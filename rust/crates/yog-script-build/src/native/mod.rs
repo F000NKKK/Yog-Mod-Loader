@@ -451,9 +451,7 @@ fn source<'a>(
                     {
                         return loan;
                     }
-                    if flat_sequence_loan(p)
-                        && let Some(sequence) = method_scope.readonly_sequence_parameter(p)
-                    {
+                    if let Some(sequence) = method_scope.readonly_sequence_parameter(p) {
                         method_scope
                             .borrowed_parameters
                             .insert(yog_script_analyze::Types::binding_id(&p.name));
@@ -578,11 +576,13 @@ fn stateless_callable<'a>(
     records: &record::Records<'_>,
     classes: &PublicClassMembers<'_>,
 ) -> Option<&'a Method> {
-    let scope = emit::Scope {
+    let mut scope = emit::Scope {
+        collections: types.collections(),
         classes: Some(classes),
         sdk_dependency: Some(&classes.uses_sdk),
         ..Default::default()
     };
+    records.bind(&mut scope);
     let DeclKind::Method(method) = &decl.kind else {
         return None;
     };
@@ -605,7 +605,9 @@ fn stateless_callable<'a>(
                 && records.optional_local_value(&p.ty).is_none()
                 && emit::optional_scalar_type(&p.ty).is_none()
                 && verified_import::readonly_parameter(p, &classes.carriers).is_none()
-                && !flat_sequence_loan(p)
+                && !scope
+                    .readonly_sequence_parameter(p)
+                    .is_some_and(|loan| loan.is_ok())
                 && !scope
                     .interface_parameter(p, types)
                     .is_some_and(|result| result.is_ok())
@@ -622,13 +624,6 @@ fn stateless_callable<'a>(
 
 fn stateless_scalar(ty: &yog_script_analyze::ast::Type) -> bool {
     emit::local_only_type(ty).is_some() || matches!(WireType::parse(ty), Ok(WireType::Scalar(_)))
-}
-
-/// Stateless native modules may lend the same flat scalar storage as
-/// ordinary methods; no array owner or provider wire argument is created.
-fn flat_sequence_loan(param: &Param) -> bool {
-    param.pass == Some(Pass::In)
-        && matches!(&param.ty.kind, yog_script_analyze::ast::TypeKind::Array { item, rank: 1 } if stateless_scalar(item))
 }
 
 /// A stateless readonly parameter loans only a proven Copy carrier. It
@@ -683,11 +678,13 @@ fn signature<'a>(
     records: &record::Records<'_>,
     classes: &PublicClassMembers<'_>,
 ) -> Result<(&'a MethodBody, String)> {
-    let scope = emit::Scope {
+    let mut scope = emit::Scope {
+        collections: types.collections(),
         classes: Some(classes),
         sdk_dependency: Some(&classes.uses_sdk),
         ..Default::default()
     };
+    records.bind(&mut scope);
     if !decl.has(Modifier::Static)
         || decl
             .modifiers
@@ -704,7 +701,9 @@ fn signature<'a>(
                     && (!decl.attributes.is_empty()
                         || match p.pass {
                             Some(Pass::In) => {
-                                !flat_sequence_loan(p)
+                                !scope
+                                    .readonly_sequence_parameter(p)
+                                    .is_some_and(|loan| loan.is_ok())
                                     && readonly_value_parameter(p, types, records).is_none()
                                     && verified_import::readonly_parameter(p, &classes.carriers)
                                         .is_none()

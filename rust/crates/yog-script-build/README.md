@@ -87,3 +87,12 @@ a fallback. Potentially effectful/failing callbacks remain on the
 general JVM path. No new native nullable storage/ABI is implied.
 
 Concrete owned `List<u8>` locals and fields use native `Vec<u8>` storage. Indexed reads and writes, insertion, removal, search, unsigned sorting, reversal and clear preserve the full 0–255 domain. `AddRange(in u8[])` and `ToArray()` copy into independent storage. An exact flat `in List<u8>` parameter borrows `&[u8]`: Count, indexing, foreach, search and explicit forwarding do not allocate; ToArray deliberately detaches. Mutating or escaping the borrow is rejected. This does not extend borrowed byte-list interfaces, nested byte lists, general LINQ numeric specialization, or the provider wire ABI.
+
+Authored static module methods now use the same checked readonly sequence
+parameter lowering as instance and struct methods. For example, a method
+receiving `in List<List<i32>>` can lend an indexed row to another method
+receiving `in List<i32>` without creating another list. Exact record and
+sealed-class elements use their original storage; the generator does not
+clone the input or manufacture a new owner. The existing layout, mutation,
+escape and provider-boundary restrictions still apply. This is a local
+generated-code call, not a new cross-runtime collection wire format.
