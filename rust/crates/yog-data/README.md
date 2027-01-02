@@ -34,9 +34,21 @@ let (_, decoded) = read_named(&bytes, NbtReadLimits::default()).unwrap();
 assert_eq!(decoded, fields);
 ```
 
-Binary compound field ordering is canonical, not byte-preserving; compression
-and version-specific SNBT type interpretation are separate concerns.
-The Yog Script binding is not part of this Rust API yet.
+Binary compound field ordering is canonical, not byte-preserving. The classic
+SNBT codec (`yog_api::snbt::{read_value, write_value}`) shares the same
+`NbtValue` representation with binary NBT. It preserves tag widths, arrays,
+finite float bits and strings; it refuses mixed lists, and writing non-finite
+numbers or binary typed empty lists to classic SNBT returns an explicit error
+rather than silently changing the value. Modern SNBT extensions and
+compression remain separate concerns.
+
+These are infrastructure codecs, not the normal mod authoring contract:
+mod-owned state uses schema-based Yog Data (`saved`, `synced`, scoped stores
+and typed item data). Host adapters own Minecraft-specific serialization,
+including legacy NBT and modern item data components. Typed APIs for the
+remaining game-owned data should likewise hide SNBT strings/bytes; the
+Yog Script host binding and migration of legacy game-data calls are not
+completed by these codecs.
 
 ## Source and verification
 

@@ -22,7 +22,11 @@ cargo add yog-data@0.15.2
 12 种有效载荷类型、同构列表、有名称的文件根和匿名网络根。读取时限制嵌套深度，
 并允许配置字节数和值数量预算。字符串使用规范的 Java modified UTF-8，
 拒绝不成对的 UTF-16 代理项。`yog_api::snbt::SnbtCompound` 按结构编辑 SNBT 文本，
-保留其余字节。压缩和 Yog Script 绑定尚不属于此 API。
+保留其余字节。`snbt::read_value` 与 `write_value` 使用与二进制 NBT 相同的
+`NbtValue` 模型。经典 SNBT 保留数值类型、数组、有限浮点数和字符串；不支持的异构列表、
+非有限浮点数及有类型的空列表在相应转换时显式拒绝，避免静默丢失。
+这些编解码器用于基础设施；模组作者使用类型化 SDK 与 Yog Data，Minecraft 序列化由宿主适配器负责。
+现代 SNBT 语法扩展、压缩及 Rust/Yog Script 剩余原始数据调用的迁移尚未完成。
 
 ## 检查和源代码
 

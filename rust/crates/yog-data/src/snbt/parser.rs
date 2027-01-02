@@ -2,6 +2,9 @@ use std::borrow::Cow;
 use std::fmt;
 use std::ops::Range;
 
+mod typed;
+pub use typed::read_value;
+
 /// The reason a structural SNBT read failed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SnbtErrorKind {
@@ -14,6 +17,9 @@ pub enum SnbtErrorKind {
     InvalidEscape,
     TrailingInput,
     DepthLimit,
+    MixedListTypes,
+    ByteLimit,
+    ValueLimit,
 }
 
 /// A structural parse error at a UTF-8 byte offset.
@@ -37,7 +43,7 @@ pub(super) struct Field<'a> {
 }
 
 // Minecraft's maximum NBT nesting depth. Reject before using the stack.
-const MAX_DEPTH: usize = 512;
+pub(super) const MAX_DEPTH: usize = 512;
 
 pub(super) struct Parser<'a> {
     input: &'a str,

@@ -138,7 +138,14 @@ and the Java hosts read it directly:
   strings, TSV lines and the per-kind C structs (`register_item`'s
   `YogItemDef` etc.);
 - smaller `.yog` files, no parsing JSON at game start;
-- SNBT stays only where the game itself speaks it (entity/block NBT).
+- Minecraft NBT/SNBT stay at the runtime/host boundary, not the mod-facing
+  domain API. Use typed SDK objects and schema-backed state in both Rust and
+  Yog Script. Host adapters handle legacy NBT and modern Data Components /
+  ValueInput/ValueOutput; format choice must not leak into mod logic. The
+  shared Rust `yog-data::nbt` and `snbt` codecs already share `NbtValue` for
+  binary NBT and classic SNBT. Modern SNBT grammar and remaining raw game-data
+  SDK calls still need version-aware adapters and typed migration; raw codecs
+  are an opt-in tool for interop, not a mandatory authoring path.
 
 This is ABI 2.0: every mod is rebuilt (they are anyway).
 

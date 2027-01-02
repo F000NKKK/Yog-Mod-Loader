@@ -84,7 +84,7 @@ impl<'a> SnbtCompound<'a> {
     }
 }
 
-fn quote(output: &mut String, value: &str) {
+pub(super) fn quote(output: &mut String, value: &str) {
     output.push('"');
     for c in value.chars() {
         if matches!(c, '\\' | '"') {
