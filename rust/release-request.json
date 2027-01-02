@@ -1,6 +1,7 @@
 {
-  "expected_sha": "ab39dd3c01bdce2561e6be9b91dc4a94fca0007e",
+  "expected_sha": "246c72d4cbde27bf31c22f423fb371356fd4dab5",
   "packages": [
+    "yog-script-java",
     "yog-script-build",
     "yog-script",
     "yog-script-analyzer",
