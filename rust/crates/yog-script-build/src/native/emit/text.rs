@@ -63,6 +63,33 @@ pub(super) fn read(e: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<
     }
 }
 
+/// The intrinsic string + string evaluates both operands once and owns its
+/// resulting buffer. Callers may lend it for the expression or keep ownership.
+pub(super) fn concatenate(e: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<String>> {
+    let ExprKind::Binary {
+        op: BinOp::Add,
+        left,
+        right,
+    } = &e.kind
+    else {
+        return None;
+    };
+    if types.of(e)? != &Type::String
+        || types.of(left)? != &Type::String
+        || types.of(right)? != &Type::String
+        || types.operator(e).is_some()
+        || types.conversion(e).is_some()
+        || types.recast(e).is_some()
+    {
+        return None;
+    }
+    Some((|| {
+        let left = expression(left, types, scope)?;
+        let right = expression(right, types, scope)?;
+        Ok(format!(r#"format!("{{}}{{}}", {left}, {right})"#))
+    })())
+}
+
 /// Only checked, explicitly owned local text can be transferred.
 pub(in crate::native) fn move_argument(
     e: &Expr,

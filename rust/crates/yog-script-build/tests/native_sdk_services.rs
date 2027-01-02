@@ -275,3 +275,33 @@ fn nullable_sdk_point_projects_from_decoded_owner() {
         .is_err()
     );
 }
+
+#[test]
+fn native_nullable_text_calls_and_logging_share_lexical_ownership() {
+    let source = r#"using Yog;
+using System.Logging;
+mod Logger {
+    public static void Run(string dimension) {
+        let error = new World(dimension).State(new BlockPos(0,0,0));
+        Report(error);
+        Report(null);
+        Report("empty");
+    }
+    private static void Report(string? error) {
+        if (error != null) {
+            GameLog.Write(LogLevel.Warning, "test", "prefix: " + error, null);
+            let message = "prefix: " + error;
+            GameLog.Write(LogLevel.Warning, "test", message, null);
+        }
+    }
+}"#;
+    let native = lower("Logger.ys", source).unwrap_or_else(|error| panic!("{error:#?}"));
+    assert!(native.code.contains("Option<&str>"), "{}", native.code);
+    assert!(native.code.contains("format!(\"{}{}\""), "{}", native.code);
+    assert!(
+        native.code.contains("let v_message: String"),
+        "{}",
+        native.code
+    );
+    assert!(!native.code.contains(".clone()"), "{}", native.code);
+}

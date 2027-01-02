@@ -820,7 +820,7 @@ fn method_parameters(
                 && !param.params
                 && param.lifetime.is_none()
                 && param.default.is_none()
-                && let Some(layout) = scope.optional_copy_parameter(param)
+                && let Some(layout) = scope.optional_value_parameter(param)
             {
                 return Ok(format!(
                     "mut {}: {layout}",

@@ -40,9 +40,15 @@ fn echo_choice(value: TaggedProbeChoice) -> Result<TaggedProbeChoice, String> { 
 struct TaggedProbeEntry { name: String, choice: TaggedProbeChoice }
 #[derive(Schema)]
 #[data(crate = "::yog_api::yog_data")]
-struct TaggedProbeBatch { entries: Vec<TaggedProbeEntry>, #[data(default)] point: Option<BorrowedPoint> }
+enum TaggedProbeMode { First, Second }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct TaggedProbeChoiceSet { choices: Vec<TaggedProbeChoice> }
+#[derive(Schema)]
+#[data(crate = "::yog_api::yog_data")]
+struct TaggedProbeBatch { entries: Vec<TaggedProbeEntry>, choices: Vec<TaggedProbeChoice>, modes: Vec<TaggedProbeMode>, #[data(default)] filter: Option<TaggedProbeChoiceSet>, #[data(default)] point: Option<BorrowedPoint> }
 #[yog_export]
-fn batch(value: TaggedProbeBatch) -> Result<u64, String> { Ok(value.entries.len() as u64 + u64::from(value.point.is_some())) }
+fn batch(value: TaggedProbeBatch) -> Result<u64, String> { Ok((value.entries.len() + value.choices.len() + value.modes.len()) as u64 + u64::from(value.point.is_some()) + value.filter.map_or(0, |filter| filter.choices.len() as u64)) }
 unsafe extern "C" fn import_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *const YogReply) -> YogStatus {
     let entry = PROVIDERS.lock().unwrap().iter().find(|(at, _, _)| *at == id).copied();
     if let Some((_, ctx, handler)) = entry {
@@ -65,7 +71,7 @@ fn main() {
     let mut count=0;
     for name in ["", "hello", "@texture:foo", "@@literal", "世界🌍", "a\0b"] {
         for sequence in [0,1,1<<63,u64::MAX-1,u64::MAX] {
-            assert_eq!(ys_Run(name,sequence), 3*name.len() as u64 + 259 + (sequence & 15));
+            assert_eq!(ys_Run(name,sequence), 3*name.len() as u64 + 265 + (sequence & 15));
             let expected = [
                 TaggedProbeChoice::Signal { channels:65535, label:name.into() },
                 TaggedProbeChoice::Position(BorrowedPoint{world:name.into(),x:-17}),
@@ -77,9 +83,9 @@ fn main() {
             let mut frames=FRAMES.lock().unwrap();
             assert_eq!(frames.len(),14);
             for (pair,expected) in frames[..12].chunks_exact(2).zip(expected) { assert_eq!(pair[0],expected); assert_eq!(pair[1],expected); }
-            let batch=TaggedProbeBatch{entries:vec![TaggedProbeEntry{name:name.into(),choice:TaggedProbeChoice::Level(255)},TaggedProbeEntry{name:"@literal".into(),choice:TaggedProbeChoice::Signal{channels:65535,label:name.into()}}],point:Some(BorrowedPoint{world:name.into(),x:-17})};
+            let batch=TaggedProbeBatch{entries:vec![TaggedProbeEntry{name:name.into(),choice:TaggedProbeChoice::Level(255)},TaggedProbeEntry{name:"@literal".into(),choice:TaggedProbeChoice::Signal{channels:65535,label:name.into()}}],choices:vec![TaggedProbeChoice::Idle,TaggedProbeChoice::Position(BorrowedPoint{world:name.into(),x:-17}),TaggedProbeChoice::Signal{channels:65535,label:name.into()}],modes:vec![TaggedProbeMode::Second, TaggedProbeMode::First],filter:Some(TaggedProbeChoiceSet{choices:vec![TaggedProbeChoice::Level(255)]}),point:Some(BorrowedPoint{world:name.into(),x:-17})};
             assert_eq!(frames[12],batch.to_bytes());
-            assert_eq!(frames[13],TaggedProbeBatch{entries:vec![],point:None}.to_bytes());
+            assert_eq!(frames[13],TaggedProbeBatch{entries:vec![],choices:vec![],modes:vec![],filter:None,point:None}.to_bytes());
             count+=frames.len();
             frames.clear();
         }

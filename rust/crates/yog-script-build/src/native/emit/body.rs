@@ -366,6 +366,17 @@ impl<'a> Body<'a> {
                     {
                         return Err("native borrowed string local requires its exact type".into());
                     }
+                    if let Some(owned) = super::text::concatenate(value, self.types, &self.scope) {
+                        let keyword = if *mutable { "mut " } else { "" };
+                        self.code.push_str(&format!(
+                            "let {keyword}{}: String = {};\n",
+                            ident("v", &name.text)?,
+                            owned?
+                        ));
+                        self.scope.owned_text.insert(Types::binding_id(name));
+                        self.scope.nullable_values.remove(&name.text);
+                        return Ok(());
+                    }
                     let value = self.emit(value)?;
                     let keyword = if *mutable { "mut " } else { "" };
                     self.code.push_str(&format!(
@@ -604,6 +615,11 @@ impl<'a> Body<'a> {
                             .is_some_and(|binding| self.scope.borrowed_text.contains(&binding))
                     {
                         return Err("native string assignment requires a local borrowed value, not owned storage".into());
+                    }
+                    if super::text::concatenate(value, self.types, &self.scope).is_some() {
+                        return Err(
+                            "native borrowed string assignment cannot retain temporary text".into(),
+                        );
                     }
                     let dest = self.emit(place)?;
                     let value = self.emit(value)?;

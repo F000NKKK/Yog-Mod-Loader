@@ -202,19 +202,65 @@ fn find_record<'a>(
         })
 }
 
-/// A concrete imported record may own its text and nested finite values
-/// inside a vector. It is not a class reference or an unverified wire shape.
-fn owned_list_record<'a>(
+/// A sequence element owns a finite, verified value rather than a live
+/// object reference. Records and enums share this nominal collection path.
+#[derive(Clone, Copy)]
+enum OwnedItem<'a> {
+    Record(&'a RecordBinding),
+    Enum(&'a EnumBinding),
+}
+
+fn owned_list_binding<'a>(
     name: &str,
     scope: &Scope<'a>,
-) -> Option<(usize, Carriers<'a>, &'a RecordBinding)> {
-    let found = find_record(name, &scope.classes?.carriers)?;
-    found
-        .2
-        .fields
+) -> Option<(usize, Carriers<'a>, OwnedItem<'a>)> {
+    let carriers = &scope.classes?.carriers;
+    if let Some((index, carrier, record)) = find_record(name, carriers) {
+        return record
+            .fields
+            .iter()
+            .all(|field| owned_value_layout(&field.layout))
+            .then_some((index, carrier, OwnedItem::Record(record)));
+    }
+    carriers
         .iter()
-        .all(|field| owned_value_layout(&field.layout))
-        .then_some(found)
+        .copied()
+        .enumerate()
+        .find_map(|(index, carrier)| {
+            let enumeration = carrier.enums.iter().find(|item| item.name == name)?;
+            let finite = enumeration.variants.iter().all(|case| match &case.payload {
+                None => true,
+                Some(EnumPayloadBinding::Named { fields }) => {
+                    fields.iter().all(|field| owned_value_layout(&field.layout))
+                }
+                Some(EnumPayloadBinding::Wrapped { layout, .. }) => owned_value_layout(layout),
+            });
+            finite.then_some((index, carrier, OwnedItem::Enum(enumeration)))
+        })
+}
+
+impl<'a> OwnedItem<'a> {
+    fn identity(self) -> &'a str {
+        match self {
+            Self::Record(record) => &record.name,
+            Self::Enum(enumeration) => &enumeration.name,
+        }
+    }
+    fn wire_identity(self) -> &'a str {
+        match self {
+            Self::Record(record) => &record.wire_name,
+            Self::Enum(enumeration) => &enumeration.wire_name,
+        }
+    }
+    fn rust_type(self, carrier: Carriers<'_>) -> Result<String> {
+        match self {
+            Self::Record(record) => super::import_plan::owned_record_type(carrier, record),
+            Self::Enum(enumeration) => Ok(format!(
+                "yog_verified_records::{}",
+                super::import_plan::shared_enum_name(enumeration)
+            )),
+        }
+    }
 }
 
 pub(super) fn owned_list_item(item: &Type, scope: &Scope<'_>) -> Option<String> {
@@ -224,8 +270,8 @@ pub(super) fn owned_list_item(item: &Type, scope: &Scope<'_>) -> Option<String> 
     if !args.is_empty() {
         return None;
     }
-    let (_, carrier, record) = owned_list_record(name, scope)?;
-    super::import_plan::owned_record_type(carrier, record).ok()
+    let (_, carrier, binding) = owned_list_binding(name, scope)?;
+    binding.rust_type(carrier).ok()
 }
 
 pub(super) fn written_owned_list_item(
@@ -239,8 +285,8 @@ pub(super) fn written_owned_list_item(
     if !args.is_empty() {
         return None;
     }
-    let (_, carrier, record) = owned_list_record(&name.text, scope)?;
-    super::import_plan::owned_record_type(carrier, record).ok()
+    let (_, carrier, binding) = owned_list_binding(&name.text, scope)?;
+    binding.rust_type(carrier).ok()
 }
 
 pub(super) fn construct_owned_list(item: &Type, scope: &Scope<'_>) -> Option<Result<String>> {
@@ -250,19 +296,16 @@ pub(super) fn construct_owned_list(item: &Type, scope: &Scope<'_>) -> Option<Res
     if !args.is_empty() {
         return None;
     }
-    let (index, carrier, record) = owned_list_record(name, scope)?;
+    let (index, carrier, binding) = owned_list_binding(name, scope)?;
     Some((|| {
         scope.require_sdk_dependency()?;
         scope
             .classes
-            .ok_or("verified record requires project scope")?
+            .ok_or("verified value requires project scope")?
             .used_verified_records
             .borrow_mut()
-            .insert((index, record.name.clone()));
-        Ok(format!(
-            "Vec::<{}>::new()",
-            super::import_plan::owned_record_type(carrier, record)?
-        ))
+            .insert((index, binding.identity().to_owned()));
+        Ok(format!("Vec::<{}>::new()", binding.rust_type(carrier)?))
     })())
 }
 
@@ -273,14 +316,21 @@ pub(super) fn owned_list_value(
     scope: &Scope<'_>,
 ) -> Result<String> {
     let Type::Own(name, args) = item else {
-        return Err("expected imported record".into());
+        return Err("expected imported value".into());
     };
     if !args.is_empty() || types.of(value) != Some(item) {
-        return Err("imported record list requires its exact element type".into());
+        return Err("imported value list requires its exact element type".into());
     }
-    let (_, carrier, record) = owned_list_record(name, scope)
-        .ok_or("imported record list requires finite owned layout")?;
-    Arguments::new(carrier.records, carrier.enums, types, scope, true).construct(record, value)
+    let (_, carrier, binding) = owned_list_binding(name, scope)
+        .ok_or("imported value list requires finite owned layout")?;
+    match binding {
+        OwnedItem::Record(record) => {
+            Arguments::new(carrier.records, carrier.enums, types, scope, true)
+                .construct(record, value)
+        }
+        OwnedItem::Enum(_) => enum_literal(value, types, scope)
+            .ok_or("imported enum list requires a fresh checked enum case")?,
+    }
 }
 
 pub(super) fn readonly_parameter<'a>(
@@ -974,12 +1024,30 @@ fn authored_list_element(layout: &RustLayout, item: &Type, scope: &Scope<'_>) ->
                 .collect::<Option<Vec<_>>>()?;
             Some(format!("({})", fields.join(", ")))
         }
-        (RustLayout::Record { name, .. }, Type::Own(source, args)) if args.is_empty() => {
-            let (_, carrier, record) = owned_list_record(source, scope)?;
-            if record.wire_name != *name {
+        (
+            RustLayout::Record { name, .. }
+            | RustLayout::UnitEnum { name, .. }
+            | RustLayout::TaggedEnum { name, .. },
+            Type::Own(source, args),
+        ) if args.is_empty() => {
+            let (_, carrier, binding) = owned_list_binding(source, scope)?;
+            if binding.wire_identity() != name
+                || !matches!(
+                    (layout, binding),
+                    (RustLayout::Record { .. }, OwnedItem::Record(_))
+                        | (
+                            RustLayout::UnitEnum { .. },
+                            OwnedItem::Enum(EnumBinding { tag: None, .. })
+                        )
+                        | (
+                            RustLayout::TaggedEnum { .. },
+                            OwnedItem::Enum(EnumBinding { tag: Some(_), .. })
+                        )
+                )
+            {
                 return None;
             }
-            super::import_plan::owned_record_type(carrier, record).ok()
+            binding.rust_type(carrier).ok()
         }
         _ => None,
     }

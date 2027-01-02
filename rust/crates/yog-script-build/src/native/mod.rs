@@ -480,7 +480,7 @@ fn source<'a>(
                                 "&str".into()
                             }
                             None => match if decl.attributes.is_empty() {
-                                method_scope.optional_copy_parameter(p)
+                                method_scope.optional_value_parameter(p)
                             } else {
                                 emit::optional_scalar_parameter(p, &mut method_scope)
                             } {
@@ -601,6 +601,7 @@ fn stateless_callable<'a>(
                     .interface_parameter(p, types)
                     .is_some_and(|result| result.is_ok())
                 && !emit::text::written_string(&p.ty)
+                && !emit::text::written_optional_string(&p.ty)
                 && !emit::callbacks::Callback::read(&p.ty, types, &emit::Scope::default())
                     .is_some_and(|signature| signature.is_ok())
         })

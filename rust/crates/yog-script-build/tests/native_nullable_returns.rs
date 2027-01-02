@@ -219,3 +219,66 @@ public sealed class Selection {
     };
     assert_eq!(result, "PASS");
 }
+
+#[test]
+fn nullable_text_parameters_borrow_owner_and_preserve_null_and_unicode() {
+    let source = r#"
+mod MaybeText {
+    public static i32 Count(string? value) {
+        if (value == null) { return -1; }
+        return value.Length;
+    }
+    public static string? Prefix(string? value) {
+        if (value == null) { return null; }
+        return "P:" + value;
+    }
+    public static i32 Forward(string? value) => Count(value);
+    public static i32 Temporary(string? value) => Count(Prefix(value));
+    public static i32 Literal() => Count("a" + "😀");
+    public static i32 Absent() => Count(null);
+    public static i32 Local(string value) {
+        let text = "P:" + value;
+        return Count(text);
+    }
+}"#;
+    let code = lower_project(&[NativeSource {
+        name: "MaybeText.ys",
+        text: source,
+    }])
+    .unwrap_or_else(|e| panic!("{e:#?}"))
+    .code;
+    assert!(code.contains("Option<&str>"));
+    assert!(!code.contains(".clone()"));
+    run_native(
+        &code,
+        r#"fn main() {
+        for value in [None, Some(""), Some("abc"), Some("😀м\0")] {
+            let count = value.map_or(-1, |s| s.encode_utf16().count() as i32);
+            assert_eq!(ys_Count(value), count);
+            assert_eq!(ys_Forward(value), count);
+            assert_eq!(ys_Temporary(value), if count == -1 {-1} else {count + 2});
+            assert_eq!(ys_Prefix(value), value.map(|s|format!("P:{s}")));
+        }
+        assert_eq!(ys_Literal(),3);
+        assert_eq!(ys_Absent(),-1);
+        assert_eq!(ys_Local("😀"),4);
+    }"#,
+        "nullable-text",
+    );
+    let Some(result) = support::run(
+        &[("MaybeText.ys", source)],
+        r#"((java.util.function.Supplier<String>) () -> {
+        for(String value : new String[]{null,"","abc","😀м"+(char)0}) {
+            int count = value == null ? -1 : value.length();
+            if(t.MaybeTextScript.MaybeText.Count(value) != count || t.MaybeTextScript.MaybeText.Forward(value) != count) return "borrow";
+            if(t.MaybeTextScript.MaybeText.Temporary(value) != (count == -1 ? -1 : count+2)) return "temporary";
+            if(!java.util.Objects.equals(t.MaybeTextScript.MaybeText.Prefix(value),value==null?null:"P:"+value)) return "prefix";
+        }
+        if(t.MaybeTextScript.MaybeText.Literal()!=3 || t.MaybeTextScript.MaybeText.Absent()!=-1 || t.MaybeTextScript.MaybeText.Local("😀")!=4) return "literal";
+        return "PASS";
+    }).get()"#,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}

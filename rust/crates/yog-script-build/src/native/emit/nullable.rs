@@ -148,6 +148,9 @@ pub(super) fn owned_text_return(value: &Expr, types: &Types, scope: &Scope<'_>) 
             .ok_or("native nullable text literal requires a checked string")?
             .map(|code| format!("Some(String::from({code}))"));
     }
+    if let Some(owned) = super::text::concatenate(value, types, scope) {
+        return owned.map(|value| format!("Some({value})"));
+    }
     if let Some(result) = crate::native::rust_import::result::returned_error(value, types, scope) {
         return result;
     }
@@ -260,7 +263,7 @@ fn authored_owner(owner: &str, scope: &Scope<'_>) -> bool {
         })
 }
 
-fn matches_copy_argument(
+fn matches_value_argument(
     arg: &ast::Arg,
     expected: &Type,
     types: &Types,
@@ -270,7 +273,7 @@ fn matches_copy_argument(
         return false;
     };
     arg.pass.is_none()
-        && scope.collection_item(item).is_ok()
+        && (item.as_ref() == &Type::String || scope.collection_item(item).is_ok())
         && types.conversion(&arg.value).is_none()
         && types.recast(&arg.value).is_none()
         && (types.of(&arg.value) == Some(expected)
@@ -296,7 +299,7 @@ pub(super) fn authored_argument_matches(
         && method
             .taken
             .get(index)
-            .is_some_and(|expected| matches_copy_argument(arg, expected, types, scope))
+            .is_some_and(|expected| matches_value_argument(arg, expected, types, scope))
 }
 
 pub(super) fn authored_argument(
@@ -312,6 +315,18 @@ pub(super) fn authored_argument(
     let Type::Nullable(item) = method.taken.get(index)? else {
         return None;
     };
+    if item.as_ref() == &Type::String {
+        return Some((|| {
+            if matches!(arg.value.kind, ExprKind::Null) {
+                return Ok("None".into());
+            }
+            if types.of(&arg.value) == Some(&Type::String) {
+                return super::expression(&arg.value, types, scope)
+                    .map(|value| format!("Some({value})"));
+            }
+            lookup(&arg.value, types, scope).map(|value| format!("({value}).as_deref()"))
+        })());
+    }
     Some(
         scope
             .collection_item(item)

@@ -511,7 +511,7 @@ impl<'a> Records<'a> {
                 continue;
             }
             check_param(param)?;
-            if is_struct && let Some(layout) = scope.optional_copy_parameter(param) {
+            if is_struct && let Some(layout) = scope.optional_value_parameter(param) {
                 params.push(format!("{}: {layout}", emit::ident("v", &param.name.text)?));
                 continue;
             }

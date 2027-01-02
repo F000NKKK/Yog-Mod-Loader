@@ -290,8 +290,16 @@ fn record_generics(fields: &[FieldBinding]) -> String {
         generics.push("Text: ::yog_api::yog_data::Schema".to_owned());
     }
     for (i, field) in fields.iter().enumerate() {
-        if let Some((slot, _)) = field_slot(field, i) {
-            generics.push(format!("{slot}: ::yog_api::yog_data::Schema"));
+        if let Some((slot, optional_wrapper)) = field_slot(field, i) {
+            // An optional nested record can be represented by one storage
+            // generic containing the entire Option. Schema's default applies
+            // to that generic, not to an explicit Option<Slot> wrapper.
+            let default = if !field.required && !optional_wrapper {
+                " + ::std::default::Default"
+            } else {
+                ""
+            };
+            generics.push(format!("{slot}: ::yog_api::yog_data::Schema{default}"));
         }
     }
     with_generics("", generics)

@@ -382,7 +382,20 @@ impl Scope<'_> {
             .map(|layout| format!("Option<{layout}>"))
     }
 
-    pub(super) fn optional_copy_parameter(&mut self, param: &ast::Param) -> Option<String> {
+    pub(super) fn optional_value_parameter(&mut self, param: &ast::Param) -> Option<String> {
+        if text::written_optional_string(&param.ty)
+            && param.pass.is_none()
+            && !param.extension
+            && !param.params
+            && param.lifetime.is_none()
+            && param.default.is_none()
+        {
+            self.nullable_values.insert(
+                param.name.text.clone(),
+                (Types::binding_id(&param.name), Type::String),
+            );
+            return Some("Option<&str>".into());
+        }
         if let Some(layout) = optional_scalar_parameter(param, self) {
             return Some(layout);
         }
@@ -1091,6 +1104,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
     }
     if let Some(code) = scope.declaration_constant(e, types) {
         return Ok(code.to_owned());
+    }
+    if let Some(result) = text::concatenate(e, types, scope) {
+        return result.map(|owned| format!("(&*{owned})"));
     }
     if let Some(result) = text::read(e, types, scope) {
         return result;

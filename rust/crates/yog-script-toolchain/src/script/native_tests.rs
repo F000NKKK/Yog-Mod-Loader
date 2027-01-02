@@ -1736,8 +1736,20 @@ struct TaggedProbeEntry {
     choice: TaggedProbeChoice,
 }
 #[yog_api::yog_export]
+enum TaggedProbeMode {
+    First,
+    Second,
+}
+#[yog_api::yog_export]
+struct TaggedProbeChoiceSet {
+    choices: Vec<TaggedProbeChoice>,
+}
+#[yog_api::yog_export]
 struct TaggedProbeBatch {
     entries: Vec<TaggedProbeEntry>,
+    choices: Vec<TaggedProbeChoice>,
+    modes: Vec<TaggedProbeMode>,
+    filter: Option<TaggedProbeChoiceSet>,
     point: Option<BorrowedPoint>,
 }
 yog_api::import! {
@@ -1778,9 +1790,20 @@ mod Caller {
         let mut entries = new List<TaggedProbeEntry>();
         entries.Add(new TaggedProbeEntry(name, TaggedProbeChoice.Level(255u8)));
         entries.Add(new TaggedProbeEntry("@literal", TaggedProbeChoice.Signal(65535u16, name)));
-        let count = Imports.Batch(new TaggedProbeBatch(move entries, new BorrowedPoint(name, -17))).Unwrap();
+        let mut choices = new List<TaggedProbeChoice>();
+        choices.Add(TaggedProbeChoice.Idle);
+        choices.Add(TaggedProbeChoice.Position(new BorrowedPoint(name, -17)));
+        choices.Add(TaggedProbeChoice.Signal(65535u16, name));
+        let mut modes = new List<TaggedProbeMode>();
+        modes.Add(TaggedProbeMode.Second);
+        modes.Add(TaggedProbeMode.First);
+        let mut filtered = new List<TaggedProbeChoice>();
+        filtered.Add(TaggedProbeChoice.Level(255u8));
+        let count = Imports.Batch(new TaggedProbeBatch(move entries, move choices, move modes, new TaggedProbeChoiceSet(move filtered), new BorrowedPoint(name, -17))).Unwrap();
         let noEntries = new List<TaggedProbeEntry>();
-        let none = Imports.Batch(new TaggedProbeBatch(move noEntries, null)).Unwrap();
+        let noChoices = new List<TaggedProbeChoice>();
+        let noModes = new List<TaggedProbeMode>();
+        let none = Imports.Batch(new TaggedProbeBatch(move noEntries, move noChoices, move noModes, null, null)).Unwrap();
         return signal + point + numeric + empty + collection + textCount + count + none;
     }
 }
