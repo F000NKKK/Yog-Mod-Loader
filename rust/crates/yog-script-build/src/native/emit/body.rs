@@ -144,10 +144,15 @@ impl<'a> Body<'a> {
         // Sealed inline objects keep their original identity. Unlike a
         // Copy value record, the iteration binding is a readonly loan.
         let class = self.scope.class_name(item);
-        let item = if sdk_list {
-            let record = super::sdk_record::shape(item)
-                .ok_or("native SDK list requires a checked record element")?;
-            record.name.to_owned()
+        let sdk_record = sdk_list && super::sdk_record::shape(item).is_some();
+        let text = item == &Type::String;
+        let item = if sdk_record {
+            super::sdk_record::shape(item)
+                .ok_or("native SDK list requires a checked record element")?
+                .name
+                .to_owned()
+        } else if text {
+            "::std::string::String".to_owned()
         } else if let Some(class) = class {
             format!("Ys{class}")
         } else if matches!(ty(self.types, iter)?, Type::Array(_, 1))
@@ -158,7 +163,10 @@ impl<'a> Body<'a> {
             self.scope.collection_item(item)?
         };
         if let Some(declared) = declared {
-            let layout = if sdk_list {
+            let layout = if text {
+                super::collections::written_owned_value_layout(declared)
+                    .ok_or("native text list element type mismatch")?
+            } else if sdk_record {
                 self.types
                     .written_yog(declared)
                     .ok_or("native SDK list element type mismatch")?
@@ -174,9 +182,18 @@ impl<'a> Body<'a> {
             }
         }
         let depth = self.loops.len();
-        let pattern = if class.is_some() || sdk_list { "" } else { "&" };
+        let pattern = if class.is_some() || sdk_record || text {
+            ""
+        } else {
+            "&"
+        };
+        let view = if text {
+            ".map(::std::string::String::as_str)"
+        } else {
+            ""
+        };
         self.code.push_str(&format!(
-            "'ys_loop_{depth}: for {pattern}{} in ({}).iter() ",
+            "'ys_loop_{depth}: for {pattern}{} in ({}).iter(){view} ",
             ident("v", &name.text)?,
             if owned_field {
                 super::collections::contiguous_slice(
@@ -200,11 +217,17 @@ impl<'a> Body<'a> {
         if class.is_some() {
             self.scope.borrowed_parameters.insert(binding);
         }
-        if sdk_list {
+        if sdk_record {
             self.scope.sdk_record_loans.insert(binding);
         }
+        if text {
+            self.scope.borrowed_text.insert(binding);
+        }
         let result = self.enclosed(body);
-        if sdk_list {
+        if text {
+            self.scope.borrowed_text.remove(&binding);
+        }
+        if sdk_record {
             self.scope.sdk_record_loans.remove(&binding);
         }
         if class.is_some() {

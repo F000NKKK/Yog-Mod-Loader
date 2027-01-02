@@ -1,5 +1,7 @@
 use yog_api::{BlockPos, PlacedBlock, PlayerInfo, Service};
-use yog_api::event::{block::{Place, RedstonePower, SetRedstoneOutput, State}, entity::{Nbt, AddEffect}, game::ModLoaded, player::{Info, GiveItem, SetSlot}, world::{ScanRegion, Time}};
+use yog_api::event::{block::{Place, RedstonePower, SetRedstoneOutput, State}, entity::{Nbt, AddEffect}, game::ModLoaded, player::{Info, GiveItem, SetSlot, Online}, world::{ScanRegion, Time}};
+static ONLINE_MODE: AtomicUsize = AtomicUsize::new(0);
+static ONLINE_READS: AtomicUsize = AtomicUsize::new(0);
 static GIFTS: Mutex<Vec<(String, String, u32)>> = Mutex::new(Vec::new());
 static SLOTS: Mutex<Vec<(String, u32, String, u32)>> = Mutex::new(Vec::new());
 static EFFECTS: Mutex<Vec<(String, String, i32, u8, bool)>> = Mutex::new(Vec::new());
@@ -75,6 +77,15 @@ unsafe extern "C" fn sdk_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *
     } else if id == address(ModLoaded::ADDRESS) {
         let Some(request) = ModLoaded::from_bytes(bytes) else { return status::BAD_PAYLOAD };
         (request.id == "yog-pipes").to_bytes()
+    } else if id == address(Online::ADDRESS) {
+        let Some(_) = Online::from_bytes(bytes) else { return status::BAD_PAYLOAD };
+        ONLINE_READS.fetch_add(1, Ordering::Relaxed);
+        match ONLINE_MODE.load(Ordering::Relaxed) {
+            0 => vec!["a".to_owned(), "".to_owned(), "п🌍".to_owned(), "a".to_owned()].to_bytes(),
+            1 => Vec::<String>::new().to_bytes(),
+            2 => vec![255],
+            _ => return status::NO_HANDLER,
+        }
     } else if id == address(GiveItem::ADDRESS) {
         let Some(request) = GiveItem::from_bytes(bytes) else { panic!("out-of-range GiveItem escaped") };
         let accepted = request.player == "test:live";
@@ -229,6 +240,17 @@ fn main() {
             if slot >= 0 { assert_eq!(slots.last().unwrap(), &("test:live".into(),0,"minecraft:stone".into(),u32::from(amp >= 0))); }
         }
     }
+    for mode in 0..4 {
+        ONLINE_MODE.store(mode, Ordering::Relaxed);
+        let before = ONLINE_READS.load(Ordering::Relaxed);
+        assert_eq!(yog_script_native::ys_OnlineCount(), if mode == 0 {4} else {0});
+        for (name, count) in [("a",2),("",1),("п🌍",1),("other",0)] {
+            assert_eq!(yog_script_native::ys_OnlineMatches(name), if mode == 0 {count} else {0});
+        }
+        assert_eq!(yog_script_native::ys_OnlineOrdered(), if mode == 0 {((31*31)+3)*31+1} else {0});
+        assert_eq!(ONLINE_READS.load(Ordering::Relaxed)-before, 6);
+    }
+    println!("PASS 24 SDK text-list requests, Unicode, duplicate ordering, empty/malformed/unavailable replies");
     println!("PASS bounded scalar requests: 22 boundary calls and 4 nested calls; exactly-once source argument effects");
     println!("PASS native SDK frames: world redstone, absent/malformed reply, mod lookup, world time, nullable owned text (42 exactly-once calls), flat SDK PlayerInfo (36 exactly-once calls), region records (4 exactly-once calls), stable handle subjects (34 calls)");
 }

@@ -103,4 +103,21 @@ mod Wiring {
     static bool NestedBounded(string name, i64 slot, i32 amplifier) =>
         new Player(name).SetSlot(slot, "minecraft:stone",
             new Entity(name).AddEffect("minecraft:speed", 1, amplifier, true) ? (i64)1 : (i64)0);
+    static i32 OnlineCount() => Player.Online().Count;
+    static i32 OnlineMatches(string name) {
+        let players: List<string> = Player.Online();
+        let mut matches = 0;
+        foreach (string player in players) {
+            if (player == name) { matches += 1; }
+        }
+        return matches;
+    }
+    static i32 OnlineOrdered() {
+        let players = Player.Online();
+        let mut hash = 0;
+        foreach (let player in players) {
+            hash = hash * 31 + player.Length;
+        }
+        return hash;
+    }
 }

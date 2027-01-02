@@ -240,9 +240,7 @@ fn reply(shape: &Shape) -> Result<String> {
         {
             Ok(String::new())
         }
-        Shape::List(inner) if matches!(inner(), Shape::Struct(s) if super::sdk_record::supported(&s)) => {
-            Ok(String::new())
-        }
+        Shape::List(inner) if super::sdk_record::supported_list_item(&inner()) => Ok(String::new()),
         Shape::Optional(inner) => match &inner() {
             // The decoded Option owns its string. A local may borrow its
             // contents only after checked non-null narrowing.

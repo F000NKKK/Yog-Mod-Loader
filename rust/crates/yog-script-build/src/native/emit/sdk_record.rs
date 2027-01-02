@@ -31,6 +31,27 @@ pub(super) fn supported(shape: &StructShape) -> bool {
     })
 }
 
+/// Lists retain the exact SDK vector. Only elements with an identical native
+/// value layout (or a borrowed UTF-8/record view) can enter the generic loop.
+pub(super) fn supported_list_item(shape: &Shape) -> bool {
+    match shape {
+        Shape::Str | Shape::Bool | Shape::Float { bits: 32 | 64 } => true,
+        Shape::Int { min, max } => matches!(
+            (*min, *max),
+            (-2147483648, 2147483647) | (i64::MIN, i64::MAX)
+        ),
+        Shape::Struct(record) => supported(record),
+        _ => false,
+    }
+}
+
+fn list_element(item: &Type) -> bool {
+    matches!(
+        item,
+        Type::String | Type::Bool | Type::I32 | Type::I64 | Type::F32 | Type::F64
+    ) || shape(item).is_some()
+}
+
 pub(super) fn shape(item: &Type) -> Option<StructShape> {
     let Type::Yog(name) = item else { return None };
     yog::native_record_shape(name).filter(supported)
@@ -84,7 +105,9 @@ pub(super) fn list_local(
     let (CollectionKind::List, item) = scope.collections.checked(types.of(value)?)? else {
         return None;
     };
-    let record = shape(item)?;
+    if !list_element(item) {
+        return None;
+    }
     let ExprKind::Call { callee, args } = &value.kind else {
         return None;
     };
@@ -94,10 +117,21 @@ pub(super) fn list_local(
             return Err("native SDK decoded list needs an immutable owner".into());
         }
         if let Some(declared) = declared {
-            let Some((CollectionKind::List, item)) = scope.collections.written(declared) else {
+            let Some((CollectionKind::List, written)) = scope.collections.written(declared) else {
                 return Err("native SDK decoded list requires an exact collection".into());
             };
-            if types.written_yog(item) != Some(record.name) {
+            let exact = if let Some(record) = shape(item) {
+                types.written_yog(written) == Some(record.name)
+            } else if item == &Type::String {
+                super::text::written_string(written)
+            } else {
+                super::local_scalar(item).is_ok_and(|layout| {
+                    scope
+                        .decl_type(written)
+                        .is_ok_and(|written| written == layout)
+                })
+            };
+            if !exact {
                 return Err("native SDK decoded list element type mismatch".into());
             }
         }

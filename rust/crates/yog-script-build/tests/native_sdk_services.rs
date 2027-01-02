@@ -359,6 +359,47 @@ fn sdk_decoded_lists_can_count_a_temporary_and_refuse_unproven_mutation() {
 }
 
 #[test]
+fn sdk_decoded_text_lists_borrow_elements_in_the_common_foreach() {
+    let source = r#"mod Probe {
+        static i32 Count() => Player.Online().Count;
+        static i32 Read(string wanted) {
+            let players: List<string> = Player.Online();
+            let mut found = 0;
+            foreach (string player in players) {
+                if (player == wanted) { found += 1; }
+            }
+            return found;
+        }
+    }"#;
+    let native = lower("Probe.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(
+        native
+            .code
+            .matches("::yog_api::event::player::Online")
+            .count(),
+        2
+    );
+    assert!(
+        native
+            .code
+            .contains(".iter().map(::std::string::String::as_str)"),
+        "{}",
+        native.code
+    );
+    assert!(!native.code.contains(".clone()"));
+    let checked = yog_script_analyze::check("Probe.ys", source);
+    yog_script_java::compile("Probe.ys", source, &checked, "yogscript.probe")
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    for source in [
+        "mod M { static i32 F() { let mut r = Player.Online(); return r.Count; } }",
+        "mod M { static i32 F() { let r = Player.Online(); r.Clear(); return r.Count; } }",
+        "mod M { static i32 F() { let r = Player.Online(); let a = r; return a.Count; } }",
+    ] {
+        assert!(lower("M.ys", source).is_err(), "{source}");
+    }
+}
+
+#[test]
 fn native_sdk_handles_keep_one_checked_lexical_subject() {
     let source = r#"mod Probe {
         static i64 WorldRead(string dim) {
