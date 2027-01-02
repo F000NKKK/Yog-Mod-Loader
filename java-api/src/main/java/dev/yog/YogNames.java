@@ -380,10 +380,11 @@ public final class YogNames {
         public static final String TEXT = "text";
         public static final String COLOR = "color";
         public static final String IMAGE = "image";
+        public static final String DATA_VALUE = "data_value";
         public static final String BYTES = "bytes";
 
         /** Every name of the group, in order. */
-        public static final java.util.List<String> ALL_VALUES = java.util.List.of(TAG, LANG, RES, TEXT, COLOR, IMAGE, BYTES);
+        public static final java.util.List<String> ALL_VALUES = java.util.List.of(TAG, LANG, RES, TEXT, COLOR, IMAGE, DATA_VALUE, BYTES);
     }
 
     public static final class BusWord {
@@ -842,6 +843,10 @@ public final class YogNames {
         public static final String SET_GAMEMODE = "yog:player/set_gamemode";
         public static final String INVENTORY = "yog:player/inventory";
         public static final String SET_SLOT = "yog:player/set_slot";
+        public static final String HELD_ITEM_CUSTOM_DATA = "yog:player/held_item_custom_data";
+        public static final String SET_HELD_ITEM_CUSTOM_DATA = "yog:player/set_held_item_custom_data";
+        public static final String OFFHAND_ITEM_CUSTOM_DATA = "yog:player/offhand_item_custom_data";
+        public static final String SET_OFFHAND_ITEM_CUSTOM_DATA = "yog:player/set_offhand_item_custom_data";
         public static final String HELD_ITEM_NBT = "yog:player/held_item_nbt";
         public static final String SET_HELD_ITEM_NBT = "yog:player/set_held_item_nbt";
         public static final String OFFHAND_ITEM_NBT = "yog:player/offhand_item_nbt";
@@ -858,7 +863,7 @@ public final class YogNames {
         public static final String ONLINE = "yog:player/online";
 
         /** Every name of the group, in order. */
-        public static final java.util.List<String> ALL_VALUES = java.util.List.of(DOMAIN, GIVE_ITEM, TELEPORT, TELEPORT_TO_DIM, KICK, SET_GAMEMODE, INVENTORY, SET_SLOT, HELD_ITEM_NBT, SET_HELD_ITEM_NBT, OFFHAND_ITEM_NBT, SET_OFFHAND_ITEM_NBT, HELD_ITEM_DATA, SET_HELD_ITEM_DATA, SLOT_ITEM, SET_SLOT_ITEM, ADD_XP, SET_MAY_FLY, INFO, SET_ITEM_COOLDOWN, PLACE_BLOCK_FROM_SLOT, ONLINE);
+        public static final java.util.List<String> ALL_VALUES = java.util.List.of(DOMAIN, GIVE_ITEM, TELEPORT, TELEPORT_TO_DIM, KICK, SET_GAMEMODE, INVENTORY, SET_SLOT, HELD_ITEM_CUSTOM_DATA, SET_HELD_ITEM_CUSTOM_DATA, OFFHAND_ITEM_CUSTOM_DATA, SET_OFFHAND_ITEM_CUSTOM_DATA, HELD_ITEM_NBT, SET_HELD_ITEM_NBT, OFFHAND_ITEM_NBT, SET_OFFHAND_ITEM_NBT, HELD_ITEM_DATA, SET_HELD_ITEM_DATA, SLOT_ITEM, SET_SLOT_ITEM, ADD_XP, SET_MAY_FLY, INFO, SET_ITEM_COOLDOWN, PLACE_BLOCK_FROM_SLOT, ONLINE);
     }
 
     public static final class ServiceMedia {

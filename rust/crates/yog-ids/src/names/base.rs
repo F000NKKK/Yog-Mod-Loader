@@ -449,6 +449,8 @@ names! {
         TEXT = crate::word::TEXT,
         COLOR = "color",
         IMAGE = crate::word::IMAGE,
+        /// The exact game value carried by Yog Data documents and frames.
+        DATA_VALUE = "data_value",
         /// Bytes as they are, base64 in text: `@bytes:iVBORw0…`.
         BYTES = crate::word::BYTES,
     }

@@ -168,3 +168,22 @@ and negative zero remain distinct, and different NaN payloads remain distinct.
 Equal NaN payloads compare equal. This applies to typed game data, not to the
 language's ordinary arithmetic floating-point operators. Rust and Java use their
 own hash implementations but both respect exact value equality.
+
+## Typed item custom-data services
+
+The shared service schema now carries `DataValue` itself, not a string or
+an opaque NBT byte array. `Player.HeldItemCustomData` and
+`Player.OffhandItemCustomData` return an optional typed snapshot;
+`SetHeldItemCustomData` and `SetOffhandItemCustomData` accept a compound.
+The Rust SDK service records and generated JVM records share the same named
+schema and the same canonical YData body in their request and reply frames.
+An offline player or empty hand returns no snapshot / false; a non-compound
+replacement is refused. The existing textual services remain during migration.
+The generated Yog Script surface intentionally omits these four methods until
+both script backends can represent the owned recursive value type.
+
+The shared 97-vector test additionally checks canonical request and reply
+bytes against the existing YData documents in both SDKs. The optional
+`TypedServiceProbe.java` exercises the four generated host handlers and their
+real method handles with an offline-player lookup stub; it is not a live
+player or world test. ItemTagProbe26 separately checks real item storage.

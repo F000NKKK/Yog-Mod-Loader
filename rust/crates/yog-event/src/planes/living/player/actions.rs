@@ -2,6 +2,7 @@
 
 use crate::Point;
 use yog_core::{BlockPos, PlayerInfo, SlotStack, Stack};
+use yog_data::DataValue;
 use yog_ids as ids;
 
 actions! {
@@ -19,6 +20,14 @@ actions! {
     Inventory { player: String } -> Vec<SlotStack> = ids::service_player::INVENTORY, "actions.YogQueries.playerInventory";
     /// Sets inventory `slot` of `player`.
     SetSlot { player: String, slot: u32, item: String, count: u32 } -> bool = ids::service_player::SET_SLOT, "actions.YogPlayerActions.playerSetSlot";
+    /// The main-hand stack's typed custom data; absent for air or an offline player.
+    HeldItemCustomData { player: String } -> Option<DataValue> = ids::service_player::HELD_ITEM_CUSTOM_DATA, "actions.YogItemData.readMain";
+    /// Replace the main-hand stack's custom data without touching other components.
+    SetHeldItemCustomData { player: String, value: DataValue } -> bool = ids::service_player::SET_HELD_ITEM_CUSTOM_DATA, "actions.YogItemData.writeMain";
+    /// The off-hand stack's typed custom data; absent for air or an offline player.
+    OffhandItemCustomData { player: String } -> Option<DataValue> = ids::service_player::OFFHAND_ITEM_CUSTOM_DATA, "actions.YogItemData.readOff";
+    /// Replace the off-hand stack's custom data without touching other components.
+    SetOffhandItemCustomData { player: String, value: DataValue } -> bool = ids::service_player::SET_OFFHAND_ITEM_CUSTOM_DATA, "actions.YogItemData.writeOff";
     /// The custom data (SNBT) of what `player` holds.
     HeldItemNbt { player: String } -> Option<String> = ids::service_player::HELD_ITEM_NBT, "actions.YogPlayerActions.getHeldItemNbt";
     /// Sets the custom data of what `player` holds.

@@ -83,6 +83,9 @@ pub(super) fn pack(shape: &Shape, value: &str, depth: usize) -> String {
         Shape::Str => format!("p.putStr({value});"),
         Shape::Atom => format!("p.putAtom({value});"),
         Shape::Bytes => format!("p.putBytes({value});"),
+        Shape::Named(n) if n.name() == yog_ids::typed::DATA_VALUE => {
+            format!("dev.yog.data.DataDocument.pack(p, {value});")
+        }
         Shape::Optional(inner) => format!(
             "p.putBool({value} != null); if ({value} != null) {{ {} }}",
             pack(&inner(), value, depth)
@@ -119,6 +122,9 @@ pub(super) fn unpack(shape: &Shape, depth: usize) -> String {
         Shape::Str => "u.getStr()".into(),
         Shape::Atom => "u.getAtom()".into(),
         Shape::Bytes => "u.getBytes()".into(),
+        Shape::Named(n) if n.name() == yog_ids::typed::DATA_VALUE => {
+            "dev.yog.data.DataDocument.unpack(u)".into()
+        }
         Shape::Optional(inner) => format!("(u.getBool() ? {} : null)", boxed(&inner(), depth)),
         Shape::List(item) => match item() {
             Shape::Int { min, max } if fits_int(min, max) => format!("u.getInts({})", min < 0),

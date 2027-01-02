@@ -18359,6 +18359,496 @@ public final class YogServices {
             }
         }
 
+        /** The main-hand stack's typed custom data; absent for air or an offline player. */
+        public record HeldItemCustomData(String player) {
+            public java.util.Map<String, Object> toData() {
+                java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+                m.put("player", player);
+                return m;
+            }
+
+            public static HeldItemCustomData fromData(Object data) {
+                java.util.Map<String, Object> m = YogData.map(data);
+                return new HeldItemCustomData(YogData.str(m.get("player"), ""));
+            }
+
+            public static HeldItemCustomData fromBytes(byte[] bytes) {
+                return fromData(YogData.decode(bytes));
+            }
+
+            public void pack(YogFrame.Packer p) {
+                int at = p.begin();
+                p.putStr(this.player);
+                p.end(at);
+            }
+
+            public static HeldItemCustomData unpack(YogFrame.Unpacker u) {
+                int end = u.begin();
+                String f_player = u.more(end) ? u.getStr() : "";
+                u.leave(end);
+                return new HeldItemCustomData(f_player);
+            }
+
+            public byte[] toFrame() {
+                YogFrame.Packer p = new YogFrame.Packer();
+                pack(p);
+                return p.finish();
+            }
+
+            /** Packed by one of this thread's packers: what the bus sends in place. */
+            public YogFrame.Packer packedFrame() {
+                YogFrame.Packer p = YogFrame.Packer.take();
+                pack(p);
+                return p;
+            }
+
+            public static HeldItemCustomData fromFrame(byte[] bytes) {
+                return readFrame(new YogFrame.Unpacker(bytes));
+            }
+
+            /** Read where the message is (the arena, in place). */
+            public static HeldItemCustomData fromFrame(YogMessage m) {
+                return readFrame(m.frame());
+            }
+
+            private static HeldItemCustomData readFrame(YogFrame.Unpacker u) {
+                HeldItemCustomData v = unpack(u);
+                u.finish();
+                return v;
+            }
+
+            /** {@code HeldItemCustomData} read where its frame is, each field when it's asked for ({@code yog-event}'s {@code java/views.rs}). */
+            public static final class View {
+                private final YogFrame.Unpacker u;
+                private final int o0;
+
+                public View(YogFrame.Unpacker u) {
+                    this.u = u;
+                    int end = u.begin();
+                    if (u.more(end)) { o0 = u.position(); u.getU(); } else { o0 = -1; }
+                    u.leave(end);
+                }
+
+                public String player() {
+                    if (o0 < 0) return "";
+                    u.seek(o0);
+                    return u.getStr();
+                }
+            }
+
+            private static final class Address {
+                static final int AT = YogBus.resolve(YogNames.ServicePlayer.HELD_ITEM_CUSTOM_DATA);
+            }
+
+            /** The host's method answering it ({@code NativeBridge}), and where it's provided. */
+            public static final String HOST = "actions.YogItemData.readMain";
+            public static final String ADDRESS = YogNames.ServicePlayer.HELD_ITEM_CUSTOM_DATA;
+
+            public dev.yog.data.DataValue call() {
+                YogMessage r = YogBus.call(Address.AT, packedFrame());
+                if (r.ok() && !r.isEmpty()) {
+                    try {
+                        YogFrame.Unpacker u = r.frame();
+                        dev.yog.data.DataValue v = (u.getBool() ? dev.yog.data.DataDocument.unpack(u) : null);
+                        u.finish();
+                        return v;
+                    } catch (YogData.DecodeException e) {
+                        // Not a reply: as if no one answered.
+                    }
+                }
+                return null;
+            }
+
+            /** Answers it: the request in, the reply out; false if someone answers it already. */
+            public static boolean provide(dev.yog.api.YogBus.Provider<HeldItemCustomData, dev.yog.data.DataValue> provider) {
+                return YogBus.provide(Address.AT, (in, out) -> {
+                    dev.yog.data.DataValue v = provider.answer(fromFrame(in));
+                    YogFrame.Packer p = out.frame();
+                    p.putBool(v != null); if (v != null) { dev.yog.data.DataDocument.pack(p, v); }
+                    return YogBus.OK;
+                });
+            }
+
+            /** The host method's result {@code out} (its "none" already null) packed as the reply. */
+            public static void reply(Object out, YogFrame.Packer p) {
+                dev.yog.data.DataValue v = (out == null ? null : (dev.yog.data.DataValue) out);
+                p.putBool(v != null); if (v != null) { dev.yog.data.DataDocument.pack(p, v); }
+            }
+        }
+
+        /** Replace the main-hand stack's custom data without touching other components. */
+        public record SetHeldItemCustomData(String player, dev.yog.data.DataValue value) {
+            public java.util.Map<String, Object> toData() {
+                java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+                m.put("player", player);
+                m.put("value", dev.yog.data.DataDocument.toData(value));
+                return m;
+            }
+
+            public static SetHeldItemCustomData fromData(Object data) {
+                java.util.Map<String, Object> m = YogData.map(data);
+                return new SetHeldItemCustomData(YogData.str(m.get("player"), ""), dev.yog.data.DataDocument.fromData(m.get("value")));
+            }
+
+            public static SetHeldItemCustomData fromBytes(byte[] bytes) {
+                return fromData(YogData.decode(bytes));
+            }
+
+            public void pack(YogFrame.Packer p) {
+                int at = p.begin();
+                p.putStr(this.player);
+                dev.yog.data.DataDocument.pack(p, this.value);
+                p.end(at);
+            }
+
+            public static SetHeldItemCustomData unpack(YogFrame.Unpacker u) {
+                int end = u.begin();
+                String f_player = u.more(end) ? u.getStr() : "";
+                dev.yog.data.DataValue f_value = u.more(end) ? dev.yog.data.DataDocument.unpack(u) : null;
+                u.leave(end);
+                return new SetHeldItemCustomData(f_player, f_value);
+            }
+
+            public byte[] toFrame() {
+                YogFrame.Packer p = new YogFrame.Packer();
+                pack(p);
+                return p.finish();
+            }
+
+            /** Packed by one of this thread's packers: what the bus sends in place. */
+            public YogFrame.Packer packedFrame() {
+                YogFrame.Packer p = YogFrame.Packer.take();
+                pack(p);
+                return p;
+            }
+
+            public static SetHeldItemCustomData fromFrame(byte[] bytes) {
+                return readFrame(new YogFrame.Unpacker(bytes));
+            }
+
+            /** Read where the message is (the arena, in place). */
+            public static SetHeldItemCustomData fromFrame(YogMessage m) {
+                return readFrame(m.frame());
+            }
+
+            private static SetHeldItemCustomData readFrame(YogFrame.Unpacker u) {
+                SetHeldItemCustomData v = unpack(u);
+                u.finish();
+                return v;
+            }
+
+            /** {@code SetHeldItemCustomData} read where its frame is, each field when it's asked for ({@code yog-event}'s {@code java/views.rs}). */
+            public static final class View {
+                private final YogFrame.Unpacker u;
+                private final int o0;
+                private final int o1;
+
+                public View(YogFrame.Unpacker u) {
+                    this.u = u;
+                    int end = u.begin();
+                    if (u.more(end)) { o0 = u.position(); u.getU(); } else { o0 = -1; }
+                    if (u.more(end)) { o1 = u.position(); u.skipBytes(); } else { o1 = -1; }
+                    u.leave(end);
+                }
+
+                public String player() {
+                    if (o0 < 0) return "";
+                    u.seek(o0);
+                    return u.getStr();
+                }
+
+                public dev.yog.data.DataValue value() {
+                    if (o1 < 0) return null;
+                    u.seek(o1);
+                    return dev.yog.data.DataDocument.unpack(u);
+                }
+            }
+
+            private static final class Address {
+                static final int AT = YogBus.resolve(YogNames.ServicePlayer.SET_HELD_ITEM_CUSTOM_DATA);
+            }
+
+            /** The host's method answering it ({@code NativeBridge}), and where it's provided. */
+            public static final String HOST = "actions.YogItemData.writeMain";
+            public static final String ADDRESS = YogNames.ServicePlayer.SET_HELD_ITEM_CUSTOM_DATA;
+
+            public boolean call() {
+                YogMessage r = YogBus.call(Address.AT, packedFrame());
+                if (r.ok() && !r.isEmpty()) {
+                    try {
+                        YogFrame.Unpacker u = r.frame();
+                        boolean v = u.getBool();
+                        u.finish();
+                        return v;
+                    } catch (YogData.DecodeException e) {
+                        // Not a reply: as if no one answered.
+                    }
+                }
+                return false;
+            }
+
+            /** Answers it: the request in, the reply out; false if someone answers it already. */
+            public static boolean provide(dev.yog.api.YogBus.Provider<SetHeldItemCustomData, Boolean> provider) {
+                return YogBus.provide(Address.AT, (in, out) -> {
+                    boolean v = provider.answer(fromFrame(in));
+                    YogFrame.Packer p = out.frame();
+                    p.putBool(v);
+                    return YogBus.OK;
+                });
+            }
+
+            /** The host method's result {@code out} (its "none" already null) packed as the reply. */
+            public static void reply(Object out, YogFrame.Packer p) {
+                boolean v = (Boolean) out;
+                p.putBool(v);
+            }
+        }
+
+        /** The off-hand stack's typed custom data; absent for air or an offline player. */
+        public record OffhandItemCustomData(String player) {
+            public java.util.Map<String, Object> toData() {
+                java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+                m.put("player", player);
+                return m;
+            }
+
+            public static OffhandItemCustomData fromData(Object data) {
+                java.util.Map<String, Object> m = YogData.map(data);
+                return new OffhandItemCustomData(YogData.str(m.get("player"), ""));
+            }
+
+            public static OffhandItemCustomData fromBytes(byte[] bytes) {
+                return fromData(YogData.decode(bytes));
+            }
+
+            public void pack(YogFrame.Packer p) {
+                int at = p.begin();
+                p.putStr(this.player);
+                p.end(at);
+            }
+
+            public static OffhandItemCustomData unpack(YogFrame.Unpacker u) {
+                int end = u.begin();
+                String f_player = u.more(end) ? u.getStr() : "";
+                u.leave(end);
+                return new OffhandItemCustomData(f_player);
+            }
+
+            public byte[] toFrame() {
+                YogFrame.Packer p = new YogFrame.Packer();
+                pack(p);
+                return p.finish();
+            }
+
+            /** Packed by one of this thread's packers: what the bus sends in place. */
+            public YogFrame.Packer packedFrame() {
+                YogFrame.Packer p = YogFrame.Packer.take();
+                pack(p);
+                return p;
+            }
+
+            public static OffhandItemCustomData fromFrame(byte[] bytes) {
+                return readFrame(new YogFrame.Unpacker(bytes));
+            }
+
+            /** Read where the message is (the arena, in place). */
+            public static OffhandItemCustomData fromFrame(YogMessage m) {
+                return readFrame(m.frame());
+            }
+
+            private static OffhandItemCustomData readFrame(YogFrame.Unpacker u) {
+                OffhandItemCustomData v = unpack(u);
+                u.finish();
+                return v;
+            }
+
+            /** {@code OffhandItemCustomData} read where its frame is, each field when it's asked for ({@code yog-event}'s {@code java/views.rs}). */
+            public static final class View {
+                private final YogFrame.Unpacker u;
+                private final int o0;
+
+                public View(YogFrame.Unpacker u) {
+                    this.u = u;
+                    int end = u.begin();
+                    if (u.more(end)) { o0 = u.position(); u.getU(); } else { o0 = -1; }
+                    u.leave(end);
+                }
+
+                public String player() {
+                    if (o0 < 0) return "";
+                    u.seek(o0);
+                    return u.getStr();
+                }
+            }
+
+            private static final class Address {
+                static final int AT = YogBus.resolve(YogNames.ServicePlayer.OFFHAND_ITEM_CUSTOM_DATA);
+            }
+
+            /** The host's method answering it ({@code NativeBridge}), and where it's provided. */
+            public static final String HOST = "actions.YogItemData.readOff";
+            public static final String ADDRESS = YogNames.ServicePlayer.OFFHAND_ITEM_CUSTOM_DATA;
+
+            public dev.yog.data.DataValue call() {
+                YogMessage r = YogBus.call(Address.AT, packedFrame());
+                if (r.ok() && !r.isEmpty()) {
+                    try {
+                        YogFrame.Unpacker u = r.frame();
+                        dev.yog.data.DataValue v = (u.getBool() ? dev.yog.data.DataDocument.unpack(u) : null);
+                        u.finish();
+                        return v;
+                    } catch (YogData.DecodeException e) {
+                        // Not a reply: as if no one answered.
+                    }
+                }
+                return null;
+            }
+
+            /** Answers it: the request in, the reply out; false if someone answers it already. */
+            public static boolean provide(dev.yog.api.YogBus.Provider<OffhandItemCustomData, dev.yog.data.DataValue> provider) {
+                return YogBus.provide(Address.AT, (in, out) -> {
+                    dev.yog.data.DataValue v = provider.answer(fromFrame(in));
+                    YogFrame.Packer p = out.frame();
+                    p.putBool(v != null); if (v != null) { dev.yog.data.DataDocument.pack(p, v); }
+                    return YogBus.OK;
+                });
+            }
+
+            /** The host method's result {@code out} (its "none" already null) packed as the reply. */
+            public static void reply(Object out, YogFrame.Packer p) {
+                dev.yog.data.DataValue v = (out == null ? null : (dev.yog.data.DataValue) out);
+                p.putBool(v != null); if (v != null) { dev.yog.data.DataDocument.pack(p, v); }
+            }
+        }
+
+        /** Replace the off-hand stack's custom data without touching other components. */
+        public record SetOffhandItemCustomData(String player, dev.yog.data.DataValue value) {
+            public java.util.Map<String, Object> toData() {
+                java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+                m.put("player", player);
+                m.put("value", dev.yog.data.DataDocument.toData(value));
+                return m;
+            }
+
+            public static SetOffhandItemCustomData fromData(Object data) {
+                java.util.Map<String, Object> m = YogData.map(data);
+                return new SetOffhandItemCustomData(YogData.str(m.get("player"), ""), dev.yog.data.DataDocument.fromData(m.get("value")));
+            }
+
+            public static SetOffhandItemCustomData fromBytes(byte[] bytes) {
+                return fromData(YogData.decode(bytes));
+            }
+
+            public void pack(YogFrame.Packer p) {
+                int at = p.begin();
+                p.putStr(this.player);
+                dev.yog.data.DataDocument.pack(p, this.value);
+                p.end(at);
+            }
+
+            public static SetOffhandItemCustomData unpack(YogFrame.Unpacker u) {
+                int end = u.begin();
+                String f_player = u.more(end) ? u.getStr() : "";
+                dev.yog.data.DataValue f_value = u.more(end) ? dev.yog.data.DataDocument.unpack(u) : null;
+                u.leave(end);
+                return new SetOffhandItemCustomData(f_player, f_value);
+            }
+
+            public byte[] toFrame() {
+                YogFrame.Packer p = new YogFrame.Packer();
+                pack(p);
+                return p.finish();
+            }
+
+            /** Packed by one of this thread's packers: what the bus sends in place. */
+            public YogFrame.Packer packedFrame() {
+                YogFrame.Packer p = YogFrame.Packer.take();
+                pack(p);
+                return p;
+            }
+
+            public static SetOffhandItemCustomData fromFrame(byte[] bytes) {
+                return readFrame(new YogFrame.Unpacker(bytes));
+            }
+
+            /** Read where the message is (the arena, in place). */
+            public static SetOffhandItemCustomData fromFrame(YogMessage m) {
+                return readFrame(m.frame());
+            }
+
+            private static SetOffhandItemCustomData readFrame(YogFrame.Unpacker u) {
+                SetOffhandItemCustomData v = unpack(u);
+                u.finish();
+                return v;
+            }
+
+            /** {@code SetOffhandItemCustomData} read where its frame is, each field when it's asked for ({@code yog-event}'s {@code java/views.rs}). */
+            public static final class View {
+                private final YogFrame.Unpacker u;
+                private final int o0;
+                private final int o1;
+
+                public View(YogFrame.Unpacker u) {
+                    this.u = u;
+                    int end = u.begin();
+                    if (u.more(end)) { o0 = u.position(); u.getU(); } else { o0 = -1; }
+                    if (u.more(end)) { o1 = u.position(); u.skipBytes(); } else { o1 = -1; }
+                    u.leave(end);
+                }
+
+                public String player() {
+                    if (o0 < 0) return "";
+                    u.seek(o0);
+                    return u.getStr();
+                }
+
+                public dev.yog.data.DataValue value() {
+                    if (o1 < 0) return null;
+                    u.seek(o1);
+                    return dev.yog.data.DataDocument.unpack(u);
+                }
+            }
+
+            private static final class Address {
+                static final int AT = YogBus.resolve(YogNames.ServicePlayer.SET_OFFHAND_ITEM_CUSTOM_DATA);
+            }
+
+            /** The host's method answering it ({@code NativeBridge}), and where it's provided. */
+            public static final String HOST = "actions.YogItemData.writeOff";
+            public static final String ADDRESS = YogNames.ServicePlayer.SET_OFFHAND_ITEM_CUSTOM_DATA;
+
+            public boolean call() {
+                YogMessage r = YogBus.call(Address.AT, packedFrame());
+                if (r.ok() && !r.isEmpty()) {
+                    try {
+                        YogFrame.Unpacker u = r.frame();
+                        boolean v = u.getBool();
+                        u.finish();
+                        return v;
+                    } catch (YogData.DecodeException e) {
+                        // Not a reply: as if no one answered.
+                    }
+                }
+                return false;
+            }
+
+            /** Answers it: the request in, the reply out; false if someone answers it already. */
+            public static boolean provide(dev.yog.api.YogBus.Provider<SetOffhandItemCustomData, Boolean> provider) {
+                return YogBus.provide(Address.AT, (in, out) -> {
+                    boolean v = provider.answer(fromFrame(in));
+                    YogFrame.Packer p = out.frame();
+                    p.putBool(v);
+                    return YogBus.OK;
+                });
+            }
+
+            /** The host method's result {@code out} (its "none" already null) packed as the reply. */
+            public static void reply(Object out, YogFrame.Packer p) {
+                boolean v = (Boolean) out;
+                p.putBool(v);
+            }
+        }
+
         /** The custom data (SNBT) of what `player` holds. */
         public record HeldItemNbt(String player) {
             public java.util.Map<String, Object> toData() {

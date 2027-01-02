@@ -3,6 +3,8 @@ import dev.yog.data.YogData;
 import dev.yog.data.NbtBinary;
 import dev.yog.data.DataValue;
 import dev.yog.data.DataDocument;
+import dev.yog.data.YogFrame;
+import dev.yog.bus.YogServices;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -45,6 +47,28 @@ public final class NbtYDataProbe {
             check(value.equals(decoded) && value.hashCode() == decoded.hashCode(), "equality " + count);
             check(Arrays.equals(nbt, NbtBinary.writeNetwork(decoded)), "decode " + count);
             check(Arrays.equals(ydata, DataDocument.encode(decoded, LIMITS)), "canonical " + count);
+            var request = new YogServices.Player.SetHeldItemCustomData("Steve", value);
+            var frame = request.toFrame();
+            int header = YogData.encode(null).length - YogData.encodeBody(null).length;
+            var body = Arrays.copyOfRange(ydata, header, ydata.length);
+            var expected = new YogFrame.Packer();
+            int at = expected.begin();
+            expected.putStr("Steve");
+            expected.putBytes(body);
+            expected.end(at);
+            check(Arrays.equals(frame, expected.finish()), "canonical request frame " + count);
+            check(value.equals(YogServices.Player.SetHeldItemCustomData.fromFrame(frame).value()), "typed frame " + count);
+            check(value.equals(new YogServices.Player.SetHeldItemCustomData.View(new YogFrame.Unpacker(frame)).value()), "typed view " + count);
+            check(value.equals(YogServices.Player.SetHeldItemCustomData.fromData(request.toData()).value()), "typed model " + count);
+            var reply = new YogFrame.Packer();
+            YogServices.Player.HeldItemCustomData.reply(value, reply);
+            var expectedReply = new YogFrame.Packer();
+            expectedReply.putBool(true);
+            expectedReply.putBytes(body);
+            check(Arrays.equals(reply.finish(), expectedReply.finish()), "canonical reply frame " + count);
+            var unpacker = new YogFrame.Unpacker(reply.finish());
+            check(unpacker.getBool() && value.equals(DataDocument.unpack(unpacker)), "typed optional reply " + count);
+            unpacker.finish();
             count++;
         }
         check(count == 97, "corpus size");
@@ -69,6 +93,12 @@ public final class NbtYDataProbe {
                 List.of(List.of(3L, 1L), List.of(3L, 2L)))) {
             reject(() -> DataDocument.decode(YogData.encode(malformed), LIMITS));
         }
-        System.out.println("PASS: " + count + " exact Rust/JVM YData vectors, depth 512/513, invalid inputs");
+        var array = DataValue.of(new byte[] {1, 2});
+        var model = (List<?>) DataDocument.toData(array);
+        var payload = (byte[]) ((List<?>) model.get(0)).get(1);
+        var copy = DataDocument.fromData(model);
+        payload[0] = 9;
+        check(array.equals(copy) && copy.asBytes()[0] == 1, "immutable model boundary");
+        System.out.println("PASS: " + count + " exact Rust/JVM YData vectors and typed request/reply frames, depth 512/513, invalid inputs");
     }
 }

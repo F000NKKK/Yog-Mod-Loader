@@ -60,6 +60,22 @@ pub(super) fn requires_to_server(methods: &[YogMethod]) -> bool {
 
 mod completion;
 
+// DataValue is an owned, recursive SDK value. Until both script backends can
+// lower its ownership and constructors, do not advertise it as an unknown type.
+fn contains_unlowered_data(shape: &Shape) -> bool {
+    match shape {
+        Shape::Named(named) => named.name() == yog_ids::typed::DATA_VALUE,
+        Shape::Struct(record) => record
+            .fields
+            .iter()
+            .any(|field| contains_unlowered_data(&(field.shape)())),
+        Shape::List(inner) | Shape::Map(inner) | Shape::Optional(inner) => {
+            contains_unlowered_data(&inner())
+        }
+        _ => false,
+    }
+}
+
 impl Surface {
     fn make() -> Self {
         let mut out = Surface::default();
@@ -67,6 +83,9 @@ impl Surface {
             let Shape::Struct(request) = &s.shape else {
                 continue;
             };
+            if contains_unlowered_data(&s.shape) || contains_unlowered_data(&s.reply) {
+                continue;
+            }
             let subject = request.fields.first().and_then(|f| {
                 yog_event::SUBJECTS
                     .iter()

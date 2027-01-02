@@ -10,25 +10,70 @@ import java.util.List;
 /** Typed game values in ordinary Yog Data, with no embedded NBT or SNBT. */
 public final class DataDocument {
     private static final int MAX_DEPTH = 512;
+    private static final int HEADER_BYTES = YogData.encode(null).length - YogData.encodeBody(null).length;
 
     private DataDocument() {}
 
     public static byte[] encode(DataValue value, DataLimits limits) throws IOException {
-        var nodes = new ArrayList<Object>();
-        push(value, 1, limits.maxValues(), nodes);
-        byte[] bytes = YogData.encode(nodes);
+        byte[] bytes = YogData.encode(model(value, limits));
         if (bytes.length > limits.maxBytes()) throw new IOException("YData byte limit");
         return bytes;
     }
 
     public static DataValue decode(byte[] bytes, DataLimits limits) throws IOException {
         if (bytes.length > limits.maxBytes()) throw new IOException("YData byte limit");
-        List<?> nodes;
         try {
-            nodes = list(YogData.decode(bytes));
+            return read(YogData.decode(bytes), limits);
         } catch (YogData.DecodeException error) {
             throw new IOException("Invalid Yog Data", error);
         }
+    }
+
+    private static List<Object> model(DataValue value, DataLimits limits) throws IOException {
+        var nodes = new ArrayList<Object>();
+        push(value, 1, limits.maxValues(), nodes);
+        return nodes;
+    }
+
+    /** The same typed document as a schema field, without a second encoding. */
+    public static Object toData(DataValue value) {
+        try {
+            return model(value, DataLimits.defaults());
+        } catch (IOException error) {
+            throw new IllegalArgumentException(error);
+        }
+    }
+
+    /** Reads one schema field. Malformed values are never silently coerced. */
+    public static DataValue fromData(Object value) {
+        try {
+            return read(value, DataLimits.defaults());
+        } catch (IOException error) {
+            throw new YogData.DecodeException(error.getMessage(), 0);
+        }
+    }
+
+    public static void pack(YogFrame.Packer packer, DataValue value) {
+        byte[] bytes = YogData.encodeBody(toData(value));
+        checkFrameSize(bytes);
+        packer.putBytes(bytes);
+    }
+
+    public static DataValue unpack(YogFrame.Unpacker unpacker) {
+        byte[] bytes = unpacker.getBytes();
+        checkFrameSize(bytes);
+        return fromData(YogData.decodeBody(bytes));
+    }
+
+    private static void checkFrameSize(byte[] bytes) {
+        // SDAT's header is omitted by the tagged frame codec.
+        if (bytes.length > DataLimits.defaults().maxBytes() - HEADER_BYTES) {
+            throw new YogData.DecodeException("YData byte limit", 0);
+        }
+    }
+
+    private static DataValue read(Object value, DataLimits limits) throws IOException {
+        List<?> nodes = list(value);
         if (nodes.size() > limits.maxValues()) throw new IOException("YData value limit");
         var decoder = new Decoder();
         for (int i = nodes.size() - 1; i >= 0; i--) {
@@ -63,7 +108,7 @@ public final class DataDocument {
             case FLOAT -> (long) Float.floatToRawIntBits(value.asFloat());
             case DOUBLE -> Double.doubleToRawLongBits(value.asDouble());
             case STRING -> spell(value.asString());
-            case BYTE_ARRAY -> value.payload();
+            case BYTE_ARRAY -> value.asBytes();
             case INT_ARRAY -> YogData.listOf((int[]) value.payload());
             case LONG_ARRAY -> YogData.listOf((long[]) value.payload());
             case LIST -> List.of((long) value.asList().kind().id, (long) value.asList().values().size());
@@ -178,7 +223,7 @@ public final class DataDocument {
                 case STRING -> DataValue.of(text(value));
                 case BYTE_ARRAY -> {
                     if (!(value instanceof byte[] bytes)) throw invalid();
-                    yield DataValue.owned(bytes);
+                    yield DataValue.of(bytes);
                 }
                 case INT_ARRAY -> DataValue.owned(ints(value));
                 case LONG_ARRAY -> DataValue.owned(longs(value));

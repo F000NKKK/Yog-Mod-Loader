@@ -3,6 +3,7 @@
 //! exceeding the underlying YData document's nesting limit.
 
 mod read;
+mod schema;
 mod write;
 
 use crate::Value;

@@ -15,16 +15,53 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 
 /**
- * A held stack's Yog data ({@code saved} items, docs/design/storage.md):
- * bytes by key in its typed {@code yog} compound, regardless of the game's
- * item storage representation.
+ * A held stack's typed custom data and namespaced saved records, regardless
+ * of the game's item storage representation.
  */
 public final class YogItemData {
     private YogItemData() {}
 
     @YogServiceHost
+    public static DataValue readMain(String player) {
+        return snapshot(held(player, InteractionHand.MAIN_HAND));
+    }
+
+    @YogServiceHost
+    public static DataValue readOff(String player) {
+        return snapshot(held(player, InteractionHand.OFF_HAND));
+    }
+
+    @YogServiceHost
+    public static boolean writeMain(String player, DataValue value) {
+        return replace(held(player, InteractionHand.MAIN_HAND), value);
+    }
+
+    @YogServiceHost
+    public static boolean writeOff(String player, DataValue value) {
+        return replace(held(player, InteractionHand.OFF_HAND), value);
+    }
+
+    private static DataValue snapshot(ItemStack stack) {
+        if (stack == null) return null;
+        try {
+            return YogItemTag.snapshot(stack);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static boolean replace(ItemStack stack, DataValue value) {
+        if (stack == null || value == null || value.kind() != DataKind.COMPOUND) return false;
+        try {
+            return YogItemTag.replace(stack, value);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    @YogServiceHost
     public static YogTypes.Record read(String player, boolean offHand, String key) {
-        return of(held(player, offHand), key);
+        return of(held(player, offHand ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND), key);
     }
 
     /** The bytes under {@code key} in {@code stack}'s Yog data (none: no stack, or none there). */
@@ -39,7 +76,7 @@ public final class YogItemData {
 
     @YogServiceHost
     public static boolean write(String player, boolean offHand, String key, byte[] bytes) {
-        return put(held(player, offHand), key, bytes);
+        return put(held(player, offHand ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND), key, bytes);
     }
 
     /** Store a record in the same typed namespace used by server and client reads. */
@@ -51,11 +88,11 @@ public final class YogItemData {
         }
     }
 
-    /** What {@code player} holds ({@code offHand}: in its other hand); none offline or empty. */
-    private static ItemStack held(String player, boolean offHand) {
+    /** What {@code player} holds in the named hand; none offline or empty. */
+    private static ItemStack held(String player, InteractionHand hand) {
         ServerPlayer p = NativeBridge.playerByName(player);
         if (p == null) return null;
-        ItemStack stack = p.getItemInHand(offHand ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND);
+        ItemStack stack = p.getItemInHand(hand);
         return stack.isEmpty() ? null : stack;
     }
 }

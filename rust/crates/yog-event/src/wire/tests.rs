@@ -146,3 +146,91 @@ fn narrow_integer_validation_excludes_full_width_and_unsigned_bit_carriers() {
         assert_eq!(bounded_integer(&shape), expected);
     }
 }
+
+#[test]
+fn typed_stack_services_preserve_owned_values_in_requests_and_replies() {
+    use yog_data::{DataKind, DataList, DataValue};
+    let value = DataValue::Compound(
+        [
+            (
+                "@text".into(),
+                DataValue::String("@item:not_a_reference".into()),
+            ),
+            (
+                "number".into(),
+                DataValue::Double(f64::from_bits(0xfff8_0000_0000_1234)),
+            ),
+            ("array".into(), DataValue::ByteArray(vec![-128, 0, 127])),
+            (
+                "empty".into(),
+                DataValue::List(DataList::new(DataKind::Long, vec![]).unwrap()),
+            ),
+        ]
+        .into(),
+    );
+    let main = player::SetHeldItemCustomData {
+        player: "Steve".into(),
+        value: value.clone(),
+    };
+    let off = player::SetOffhandItemCustomData {
+        player: "Steve".into(),
+        value: value.clone(),
+    };
+    assert_eq!(main.to_bytes(), off.to_bytes());
+    assert_eq!(
+        player::SetHeldItemCustomData::from_bytes(&main.to_bytes())
+            .unwrap()
+            .value,
+        value
+    );
+    assert_eq!(
+        player::SetOffhandItemCustomData::from_bytes(&off.to_bytes())
+            .unwrap()
+            .value,
+        value
+    );
+    type Reply = <player::HeldItemCustomData as Service>::Reply;
+    assert_eq!(
+        Reply::from_bytes(&Some(value.clone()).to_bytes()),
+        Some(Some(value))
+    );
+    assert_eq!(Reply::from_bytes(&Reply::None.to_bytes()), Some(None));
+}
+
+#[test]
+fn typed_stack_service_frames_use_the_canonical_ydata_body() {
+    use yog_data::{DataLimits, DataValue, binary, frame::Packer, nbt};
+    let corpus = include_str!("../../../yog-data/tests/fixtures/nbt_ydata.tsv");
+    let unhex = |text: &str| -> Vec<u8> {
+        text.as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect()
+    };
+    for line in corpus.lines() {
+        let (raw, document) = line.split_once('\t').unwrap();
+        let value =
+            DataValue::Compound(nbt::read_network(&unhex(raw), DataLimits::default()).unwrap());
+        let document = unhex(document);
+        let body = &document[binary::MAGIC.len() + 1..];
+        let mut request = Packer::new();
+        let at = request.begin();
+        request.put_str("Steve");
+        request.put_bytes(body);
+        request.end(at);
+        assert_eq!(
+            player::SetHeldItemCustomData {
+                player: "Steve".into(),
+                value: value.clone()
+            }
+            .to_bytes(),
+            request.finish()
+        );
+        let mut reply = Packer::new();
+        reply.put_bool(true);
+        reply.put_bytes(body);
+        assert_eq!(Some(value).to_bytes(), reply.finish());
+    }
+}

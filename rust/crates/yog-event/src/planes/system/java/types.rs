@@ -36,6 +36,9 @@ pub(super) fn java_type(shape: &Shape, records: &mut Vec<StructShape>) -> String
         Shape::Float { .. } => "double".into(),
         Shape::Bytes => "byte[]".into(),
         Shape::Any => "Object".into(),
+        Shape::Named(n) if n.name() == yog_ids::typed::DATA_VALUE => {
+            "dev.yog.data.DataValue".into()
+        }
         Shape::List(f) => format!("java.util.List<{}>", boxed(&java_type(&f(), records))),
         Shape::Map(f) => format!(
             "java.util.Map<String, {}>",
@@ -82,6 +85,7 @@ pub(super) fn boxed(java: &str) -> String {
 fn converts(shape: &Shape) -> bool {
     match shape {
         Shape::Struct(_) => true,
+        Shape::Named(n) if n.name() == yog_ids::typed::DATA_VALUE => true,
         Shape::List(f) if number_array(&f()).is_some() => true,
         Shape::List(f) | Shape::Map(f) | Shape::Optional(f) => converts(&f()),
         _ => false,
@@ -96,6 +100,9 @@ pub(super) fn to_data(shape: &Shape, value: &str, depth: usize) -> String {
     let e = format!("e{depth}");
     match shape {
         Shape::Struct(_) => format!("{value}.toData()"),
+        Shape::Named(n) if n.name() == yog_ids::typed::DATA_VALUE => {
+            format!("dev.yog.data.DataDocument.toData({value})")
+        }
         Shape::List(f) if number_array(&f()).is_some() => format!("YogData.listOf({value})"),
         Shape::List(f) => format!(
             "{value}.stream().map({e} -> {}).toList()",
@@ -123,6 +130,9 @@ pub(super) fn from_data(shape: &Shape, value: &str, depth: usize) -> String {
         Shape::Float { .. } => format!("YogData.number({value}, 0)"),
         Shape::Bytes => format!("({value} instanceof byte[] {e} ? {e} : new byte[0])"),
         Shape::Any => value.into(),
+        Shape::Named(n) if n.name() == yog_ids::typed::DATA_VALUE => {
+            format!("dev.yog.data.DataDocument.fromData({value})")
+        }
         Shape::List(f) if let Some(array) = number_array(&f()) => {
             format!("YogData.{}({value})", array_reader(array))
         }
