@@ -218,6 +218,21 @@ impl Gen<'_> {
                             };
                             format!("(({INT}) ({v}) & {mask})")
                         }
+                        // Float-to-unsigned casts truncate toward zero, then
+                        // saturate to the authored storage width. Java's long
+                        // conversion already maps NaN to zero and evaluates v once.
+                        None if matches!(types.0, Some(Type::F32 | Type::F64))
+                            && matches!(types.1, Some(Type::U8 | Type::U16 | Type::U32)) =>
+                        {
+                            let (max, storage) = match types.1 {
+                                Some(Type::U8) => (u32::from(u8::MAX), INT),
+                                Some(Type::U16) => (u32::from(u16::MAX), INT),
+                                _ => (u32::MAX, LONG),
+                            };
+                            format!(
+                                "(({storage}) java.lang.Math.min({max}L, java.lang.Math.max(0L, ({LONG}) ({v}))))"
+                            )
+                        }
                         None => format!("(({}) {v})", self.written(ty, false)),
                     }
                 }

@@ -822,6 +822,12 @@ JVM's rounding and saturation, including NaN-to-integer zero. `Math.Abs`,
 `Math.Min`, and `Math.Max` on exact f32 arguments are supported. Min/max
 evaluate both arguments once in order and preserve JVM NaN propagation and
 signed-zero ordering rather than using Rust's NaN-ignoring extrema.
+Explicit unchecked conversions between `u8`, `u16`, `u32` and
+`f32`/`f64` also preserve the unsigned magnitude. Converting a float
+back truncates toward zero and saturates to the destination range, with
+NaN mapping to zero. Both backends evaluate the operand once and retain
+primitive storage; checked native casts and floating-point conversions
+of `u64` are outside this subset.
 
 Flat depth-buffer reads, writes, forwarding, compound assignments, and
 readonly `foreach` share existing ownership proofs. The same source fixture
