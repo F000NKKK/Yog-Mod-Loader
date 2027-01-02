@@ -8,12 +8,9 @@ use yog_script_analyze::{
 };
 
 pub(super) fn emit(plan: PrimitiveLinq<'_>) -> Result<String> {
-    if !matches!(
-        plan.element,
-        Type::U8 | Type::I32 | Type::I64 | Type::Bool | Type::F32 | Type::F64
-    ) {
-        return Err("unsupported native LINQ element type".into());
-    }
+    // Every native Copy scalar already has an exact array/slice layout.
+    // Do not limit a callback-free query to the arithmetic pipeline widths.
+    super::local_scalar(&plan.element)?;
     let source = local(plan.source)?;
     match plan.operation {
         PrimitiveLinqOperation::Count => Ok(format!(
@@ -25,7 +22,7 @@ pub(super) fn emit(plan: PrimitiveLinq<'_>) -> Result<String> {
         PrimitiveLinqOperation::Any => Ok(format!("!({source}).is_empty()")),
         PrimitiveLinqOperation::ToArray => Ok(format!("({source}).to_vec()")),
         PrimitiveLinqOperation::SequenceEqual(other, _)
-            if matches!(plan.element, Type::U8 | Type::I32 | Type::I64 | Type::Bool) =>
+            if !matches!(plan.element, Type::F32 | Type::F64) =>
         {
             let right = local(other)?;
             Ok(format!("({source})[..] == ({right})[..]"))
